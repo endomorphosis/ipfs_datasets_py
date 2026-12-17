@@ -192,3 +192,40 @@ def test_preflight_has_no_model_parser_target_or_vocabulary_dependency():
     assert set(imports) == {"__future__", "hashlib", "json", "re", "canonical_source_guards"}
     assert set(inspect.signature(subject.analyze_decoder_source).parameters) == {
         "source_text", "context_text", "requires_context_resolution"}
+
+
+@pytest.mark.parametrize(("text", "marker"), [
+    ("Only with prior consent may the clerk transfer the file.", "Only with prior consent"),
+    ('"Only with consent" is a label the clerk may retain.', None),
+    ("The clerk may file not only with approval but also without it.", None),
+    ("Préface. The clerk may retain the application ONLY WITH the prior approval of the director.",
+     "ONLY WITH the prior approval"),
+    ("The clerk must release the record only with written consent from the custodian.",
+     "only with written consent"),
+    ("The clerk may copy the file only with an authorization signed by the director.",
+     "only with an authorization"),
+    ("The clerk may access the file only with permission from the custodian.",
+     "only with permission"),
+    ('The clerk may retain the label "only with the approval of the director".', None),
+    ('The clerk may publish only with a "prior" approval label.', None),
+    ("The clerk may retain the application with the approval of the director.", None),
+    ("The clerk retained the application only with the approval of the director.", None),
+])
+def test_approval_necessity_preflight_keeps_the_exact_unquoted_marker(text, marker):
+    result = subject.analyze_decoder_source(text)
+
+    if marker is None:
+        assert result["outcome"] == "unassessed"
+        assert result["diagnostics"] == []
+    else:
+        assert result["outcome"] == "unsupported_profile"
+        [diagnostic] = [
+            item for item in result["diagnostics"]
+            if item["code"] == "source.approval_necessity_unresolved"
+        ]
+        start = text.index(marker)
+        assert (diagnostic["start"], diagnostic["end"]) == (start, start + len(marker))
+        assert diagnostic["source_text"] == text[diagnostic["start"]:diagnostic["end"]] == marker
+
+    assert subject.validate_decoder_preflight(result) == result
+    assert all(result[field] is False for field in subject._FLAGS)

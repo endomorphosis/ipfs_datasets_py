@@ -2,7 +2,29 @@
 
 ## Current Lean verifier profile
 
-New accepted Lean receipts and proof-cache reuse require `lean-kernel-verification/v5`. A single bound dependency report must appear on stdout. The verifier also checks decoded JSON diagnostics on stderr so that Unicode escapes cannot conceal a second report. LF and CRLF delimit records, and Unicode separators inside JSON strings remain data. The receipt format stays `lean-kernel-receipt/v3` and the adapter stays `LeanKernelBackend@1`. Archived v2, v3 and v4 verifier records retain their identities and cannot authorize reuse. See [current acceptance rules](docs/HANDOFF.md#lean-diagnostic-records-and-cache-reuse) and [the earlier v3 qualification](docs/HANDOFF.md#evidence610--current-lean-verifier-profile).
+New proof receipts and cache reuse require `lean-kernel-verification/v7`.
+The backend fixes the approved axioms and imports before observing the
+toolchain. It checks that policy again before dispatch and before returning
+success. The verifier requires one bound dependency report on stdout and
+checks decoded diagnostics on both streams. LF and CRLF delimit records.
+Unicode separators in JSON strings remain data.
+
+Outcome replay requires the adapter's theorem or candidate authority.
+A successful theorem receipt supports at most independently checkable
+evidence. A caller can retain a lower evidence ceiling.
+
+The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
+`LeanKernelBackend@1`. Verifier v2 through v6 receipts remain readable as
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v5`. See [current acceptance rules](docs/HANDOFF.md#lean-policy-and-independent-review-evidence) and [the earlier v3 qualification](docs/HANDOFF.md#evidence610--current-lean-verifier-profile).
+
+## Checked proof feedback
+
+For LIR-22, [proof strategy learning](docs/ARCHITECTURE.md#checked-proof-strategies)
+compares different Lean submissions for one task. Only fully checked
+comparisons can change the strategy ordering. Reuse requires the selected
+TRAIN records, proof receipts and current verifier profile. See the
+[held-out token results](docs/TRAINING_HISTORY.md#proof-length-and-held-out-generation)
+for the limits of the earlier experiment.
 
 ## Authenticated checkpoint continuation — local software implementation
 
@@ -51,6 +73,31 @@ Shared, Native and incremental now support a constructed interpretation of one r
 Separate software scopes passed58 cases,1 default incremental control and6 selected incremental controls at their recorded source epochs. Three current installed Lean cases also passed and were independently audited:15,15 and26 named empty-axiom reports across separate builds. Two compiler/library invalidation controls also passed separately in21.747s. [One evidence capsule](../../../docs/autoformalization/evidence/legal-ir-reviewed-definition-realization-source-use-20261115.json) preserves the two-control RED, historical peer79/default-Lean1, source transitions and remaining gates. No arbitrary-model equivalence, statutory meaning, governing-definition application, training, convergence or corpus authority follows.
 
 ## Reviewed source-use identity and concrete preservation
+
+An action ending before “not more than three officers” can lose both the
+count and the recipient. The [typed compiler](../legal_ir/canonical_compiler.py)
+now reports unsupported semantics for this flat projection. It can
+still preserve a separate supported duty in explicit partial mode.
+A complete meaning for the retained §7214 occurrence remains pending.
+
+For §7213 the [approval check](docs/ARCHITECTURE.md#approval-and-permission)
+keeps “only with the approval of the Secretary of the Army” visible.
+The flat compiler abstains and the decoder stops before inference.
+The two unsigned readings still need independent review.
+
+The [nested governing definition check](docs/ARCHITECTURE.md#nested-governing-definitions)
+keeps the chosen definition bound to each generated instance even when the
+source and typed expression match. Reviewed graphs now expose that choice
+as a [dependency between definitions](docs/guides/legal_corpus_norm_definition_adapter.md#nested-uses-in-reviewed-graphs).
+A source-bound example also checks that the complete supervised target
+retains the same choice. [Physical release replay](docs/guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity)
+requires the viewer package and the materialized entity crosswalk to
+agree with the reviewed graph and law records. The [retained evidence checks](docs/ARCHITECTURE.md#retained-type-observations-and-storage)
+reject conflicting diagnostics and stale store observations. The fictional
+physical replay remains separate from the [nested Lean check](docs/ARCHITECTURE.md#checking-a-two-definition-dependency).
+A fresh source-bound build checked 40 conditional obligations across
+two definitions and two norms. The underlying legal interpretation
+remains a fixture and grants no statutory admission.
 
 The explicit `reviewed-source-use/v1` mode keeps disjoint, currently reviewed source uses separate even when their IR is identical; default profiles retain their existing refusals. Separate software cohorts passed **102** and **26** cases, and **two installed Lean cases** checked 15 named preservation obligations each. [Exact source-bound evidence](../../../docs/autoformalization/evidence/legal-ir-reviewed-source-use-bindings-20261115.json) preserves failures and qualification limits; these fictional reviewed units establish no statutory meaning, model, training or corpus authority.
 

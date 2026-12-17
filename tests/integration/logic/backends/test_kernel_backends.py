@@ -888,13 +888,13 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     theorem = next(row for row in task.theorem_registry["theorems"]
                    if row["template_id"] == "modal_operator_preserved")
 
-    def validate(supplement):
+    def validate(supplement, *, main_proof="by decide"):
         proposal = LeanstralProposal.from_mapping({
             "schema_version": LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
             "task_id": task.task_id,
             "target_modal_ir_hash": task.modal_ir_hash,
             "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
-            "proof": "by decide",
+            "proof": main_proof,
             "theorem_proofs": {theorem["theorem_id"]: supplement} if supplement is not None else {},
         })
         return validate_leanstral_proposal(
@@ -914,13 +914,122 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     assert main["receipt_id"] != extra["receipt_id"]
     assert main["request_digest"] != extra["request_digest"]
 
+    verbose_proof = "by\n  -- Longer proof of the same generated goal.\n  decide"
+    verbose = validate("by decide", main_proof=verbose_proof)
+    assert verbose.accepted, verbose.reasons
+    short_reward = checked.to_dict()["proof_reward"]
+    long_reward = verbose.to_dict()["proof_reward"]
+    assert short_reward["comparison_sha256"] == long_reward["comparison_sha256"]
+    assert main_only.to_dict()["proof_reward"]["comparison_sha256"] != short_reward["comparison_sha256"]
+    assert long_reward["proof_utf8_bytes"] == len(verbose_proof.encode("utf-8")) + len(b"by decide")
+    assert long_reward["reward"] < short_reward["reward"]
+
     rejected = validate("by exact Nat.zero")
     assert not rejected.accepted
     assert rejected.reasons == ("lean_proposal_kernel_error",)
     assert not rejected.kernel_receipts
+    assert "proof_reward" not in rejected.to_dict()
     last = json.loads((tmp_path / "commands.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert last["returncode"] == 1 and not last["resource_exhausted"] and not last["timed_out"]
     assert "type mismatch" in last["stdout"].lower() and "Nat.zero" in last["stdout"]
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
+def test_lean_native_proof_policy_learns_on_a_separate_source(tmp_path):
+    from hashlib import sha256
+
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackPartition, ProofFeedbackPartitionPolicy,
+    )
+    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
+    from ipfs_datasets_py.logic.modal import LeanstralProofPolicy, train_leanstral_proof_policy
+    from ipfs_datasets_py.logic.modal.leanstral import (
+        LEANSTRAL_PROPOSAL_SCHEMA_VERSION, LegalIRLeanTask, LeanstralProposal,
+        validate_leanstral_proposal,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
+
+    backend, bounds = _native_registry_kernel(tmp_path)
+    recipes = {
+        "direct-decide": "by decide",
+        "have-then-decide": "by\n  have h : True := True.intro\n  decide",
+    }
+
+    def fixture(section, text):
+        sample = build_us_code_sample(title="0", section=section, text=text)
+        task = LegalIRLeanTask.from_sample(sample, autoencoder_guidance={})
+        theorem_id = next(row["theorem_id"] for row in task.theorem_registry["theorems"]
+                          if row["template_id"] == "modal_operator_preserved")
+        proposals = {
+            strategy: LeanstralProposal.from_mapping({
+                "schema_version": LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
+                "task_id": task.task_id,
+                "target_modal_ir_hash": task.modal_ir_hash,
+                "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
+                "proof": proof,
+                "theorem_proofs": {theorem_id: "by decide"},
+            })
+            for strategy, proof in recipes.items()
+        }
+        return sample, task, theorem_id, proposals
+
+    # Two authored examples, unrelated to operative statutory text.
+    train, task, supplement, proposals = fixture("1", "The board shall publish a report.")
+    holdout, heldout_task, heldout_supplement, heldout_proposals = fixture(
+        "2", "The registrar shall retain records."
+    )
+    partition = ProofFeedbackPartitionPolicy(holdout_fraction=0.5, salt="native-fixture-v1")
+    assert partition.assign(train.sample_id) is ProofFeedbackPartition.TRAIN
+    assert partition.assign(holdout.sample_id) is ProofFeedbackPartition.HOLDOUT
+    policy = LeanstralProofPolicy(tuple(recipes))
+    trained, training_checks = train_leanstral_proof_policy(
+        policy, task, proposals, proof_sample=train, required_theorem_ids=(supplement,),
+        lean_kernel_backend=backend, lean_kernel_bounds=bounds, partition_policy=partition,
+    )
+    assert len(training_checks) == 2 and all(row.accepted for row in training_checks)
+    assert all(row.native_proofs_observed for row in training_checks)
+    assert [row.proof_reward.checked_proof_body_count for row in training_checks] == [2, 2]
+    assert trained.logits != policy.logits
+    assert trained.partition_policy_sha256 == stable_digest(partition.to_dict())
+
+    before_refusal = (tmp_path / "commands.jsonl").read_bytes()
+    with pytest.raises(ValueError, match="requires a TRAIN sample"):
+        train_leanstral_proof_policy(
+            trained, heldout_task, heldout_proposals, proof_sample=holdout,
+            required_theorem_ids=(heldout_supplement,), lean_kernel_backend=backend,
+            lean_kernel_bounds=bounds, partition_policy=partition,
+        )
+    assert (tmp_path / "commands.jsonl").read_bytes() == before_refusal
+    checks = {
+        strategy: validate_leanstral_proposal(
+            heldout_task, proposal, proof_sample=holdout, lean_kernel_backend=backend,
+            lean_kernel_bounds=bounds,
+        )
+        for strategy, proposal in heldout_proposals.items()
+    }
+    assert all(row.accepted for row in checks.values())
+    assert len({row.proof_reward.comparison_sha256 for row in checks.values()}) == 1
+    assert checks["direct-decide"].proof_reward.comparison_sha256 != training_checks[0].proof_reward.comparison_sha256
+    assert sha256(holdout.text.encode()).hexdigest() not in trained.source_sha256s
+    scores = {key: row.proof_reward.score for key, row in checks.items()}
+    def expected(weights):
+        return sum(score * weights[key] for key, score in scores.items())
+
+    assert trained.probabilities()["direct-decide"] > 0.5
+    assert expected(trained.probabilities()) > expected(policy.probabilities())
+    (tmp_path / "proof-policy.json").write_text(json.dumps({
+        "examples": "authored_engineering_fixtures",
+        "training": [row.to_dict() for row in training_checks],
+        "holdout": {key: row.to_dict() for key, row in checks.items()},
+        "initial_policy": policy.probabilities(),
+        "trained_policy": trained.probabilities(),
+        "trained_logits": trained.logits,
+        "heldout_uniform_reward": expected(policy.probabilities()),
+        "heldout_trained_reward": expected(trained.probabilities()),
+    }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
 @pytest.mark.parametrize("customization", [
@@ -1325,7 +1434,11 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # negative cache controls changed the complete owner. This pin never follows edits itself.
 # The two fixture constructors used below retain their exact previous ASTs.
 # Before the v5 stderr checks: d696ce1c6734de5b6853a05dc59b03a252cf31ff7a142df6442d19371a4e0038
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "9b2fbaf17aa0b8a3c6e6d22a6889020986959e27980703658bd9595805e13011"
+# Before strict sequence replay and manifest checks: 9b2fbaf17aa0b8a3c6e6d22a6889020986959e27980703658bd9595805e13011
+# Before the verifier-v5 archival fixture: d62cf0e28d807b5d793a16ee5a2ecdbb8eee7b6b076c89856e3506d5850c9dd3
+# Before the verifier-v6 archival fixture: dd3b5d19cf8537f3c61ae904e51e556c94aaa44b7505897c91d6ac53f355200a
+# Before index generation and publication durability tests: 6e1b2be33bf690273e5885b02cee326abaf033038df1f620167f1b095e75f9cb
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "95b536a8f2b9c3768a030ca7661acd7228024b2ccdb1bf2233fc8527a031ef57"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -1481,7 +1594,7 @@ def _assert_lean_native_v3_proof_cache_round_trip(
         expected_proposition=obligation.statement, bounds=bounds))
     assert profile_outcome.result.status is ResultStatus.PROVED and profile_outcome.receipt.accepted
     assert profile_outcome.receipt.native_identity.actual_version == version
-    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v5"
+    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v7"
     context = dict(schema_version=LEGAL_PROOF_CONTEXT_SCHEMA_VERSION, jurisdiction="fictional",
         interpretation_digest=stable_digest({"fictional_interpretation": 1}),
         dependency_versions={"fictional-definition": stable_digest({"definition": 1}),
@@ -2057,7 +2170,8 @@ def test_lean_fresh_backend_receipt_explicitly_binds_current_verification_profil
 
 @pytest.mark.parametrize("profile", [None, "lean-kernel-verification/v0", True, {}, [], 1,
                                     "lean-kernel-verification/v1", "lean-kernel-verification/v2",
-                                    "lean-kernel-verification/v3", "lean-kernel-verification/v4"])
+                                    "lean-kernel-verification/v3", "lean-kernel-verification/v4",
+                                    "lean-kernel-verification/v5", "lean-kernel-verification/v6"])
 def test_lean_old_or_wrong_verification_profile_cannot_be_reissued_as_current(profile):
     outcome, _, _ = _bound_lean_outcome()
     value = copy.deepcopy(outcome.receipt.to_dict())
@@ -2993,6 +3107,58 @@ def test_lean_compiler_result_requires_selected_runtime(monkeypatch, runtime, fa
 
 
 @pytest.mark.parametrize(
+    ("process_changes", "lifecycle_changes", "reason"),
+    [
+        pytest.param({}, {}, "", id="clean"),
+        pytest.param({"workspace_limit_exceeded": True}, {},
+                     "lean invocation exceeded a resource or output bound", id="workspace-limit"),
+        pytest.param({"workspace_cleaned": False}, {},
+                     "lean compiler workspace cleanup was not confirmed", id="workspace-cleanup"),
+        pytest.param({}, {"leader_reaped": False},
+                     "lean compiler process cleanup was not confirmed for the returned invocation", id="live-leader"),
+        pytest.param({"pid": 124}, {},
+                     "lean compiler process cleanup was not confirmed for the returned invocation", id="different-leader"),
+    ],
+)
+def test_lean_compiler_requires_clean_final_custody(monkeypatch, process_changes, lifecycle_changes, reason):
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.backends.process import NativeProcessIdentity, NativeToolLifecycleObservation
+
+    runner, invocations = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    original_run = runner.run
+    leader = NativeProcessIdentity(123, 4, 2, 123, 123)
+    lifecycle = NativeToolLifecycleObservation(
+        parent_pid=2, parent_birth_ticks=1, leader=leader, observed_descendants=(),
+        leader_reaped=True, descendant_tracking_complete=True, group_scan_complete=True,
+        remaining_group_members=(), remaining_tracked_descendants=(),
+        readers_started=2, readers_joined=2, stdin_writer_started=0, stdin_writer_joined=0,
+        workspace_device=7, workspace_inode=8, workspace_removed=True,
+    )
+
+    def modeled_result(tool_request, **kwargs):
+        result = original_run(tool_request, **kwargs)
+        assert result.returncode == 0 and result.command == tool_request.argv
+        return replace(result, **({"pid": leader.pid,
+            "native_lifecycle": replace(lifecycle, **lifecycle_changes)} | process_changes))
+
+    monkeypatch.setattr(runner, "run", modeled_result)
+    backend = LeanKernelBackend(
+        runner=runner, native_identity_probe=_fictional_native_identity,
+        native_probe=lambda: _available_native("lean", "fixture-not-an-executed-compiler"),
+    )
+    outcome = backend.run(_request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True",
+    ))
+
+    assert len(invocations) == 1
+    assert outcome.result.status is (ResultStatus.ERROR if reason else ResultStatus.PROVED)
+    assert outcome.result.reason == reason
+    assert outcome.receipt.accepted is outcome.receipt.expected_proposition_checked is (not reason)
+    assert (outcome.receipt.axiom_report is None) is bool(reason)
+
+
+@pytest.mark.parametrize(
     ("runtime", "output_truncated"),
     [
         pytest.param(ToolRuntime.NATIVE, False, id="native"),
@@ -3044,6 +3210,49 @@ def test_lean_version_result_requires_selected_runtime(monkeypatch, tmp_path, ru
         )
         assert outcome.receipt.native_identity is None
         assert not outcome.receipt.expected_proposition_checked
+
+
+@pytest.mark.parametrize("failure", [
+    pytest.param({"error": "modeled version capture failed"}, id="runner-error"),
+    pytest.param({"workspace_limit_exceeded": True}, id="workspace-limit"),
+    pytest.param({"workspace_cleaned": False}, id="workspace-cleanup"),
+])
+def test_lean_version_receipt_caches_only_healthy_native_observations(monkeypatch, tmp_path, failure):
+    from dataclasses import replace
+
+    executable = tmp_path / "modeled-lean"
+    executable.write_bytes(b"fictional executable identity fixture")
+    executable.chmod(0o700)
+    runner, compiler_requests = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    original_run = runner.run
+    version_requests = []
+
+    def modeled_result(tool_request, **kwargs):
+        if tool_request.argv[-1] != "--version":
+            return original_run(tool_request, **kwargs)
+        version_requests.append(tool_request)
+        return replace(_lean_output("Lean (version test)\n"), command=tool_request.argv,
+            **(failure if len(version_requests) == 1 else {}))
+
+    monkeypatch.setattr(runner, "run", modeled_result)
+    backend = LeanKernelBackend(executable=str(executable), runner=runner,
+        native_probe=lambda: _available_native("lean", str(executable)))
+    request = _request(family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True")
+
+    refused = backend.run(request)
+    assert refused.result.status is ResultStatus.UNAVAILABLE
+    assert refused.result.reason == "bounded native Lean version probe failed"
+    assert not refused.receipt.accepted and refused.receipt.native_identity is None
+    assert len(version_requests) == 1 and compiler_requests == []
+
+    healthy = backend.run(request)
+    assert healthy.receipt.accepted and healthy.receipt.native_identity.actual_version == "test"
+    assert len(version_requests) == 2 and len(compiler_requests) == 1
+
+    warm = backend.run(request)
+    assert warm.receipt.accepted and warm.receipt.native_identity == healthy.receipt.native_identity
+    assert len(version_requests) == 2 and len(compiler_requests) == 2
 
 
 @pytest.mark.parametrize("separator", [
@@ -3133,3 +3342,798 @@ def test_lean_escaped_single_stdout_dependency_preserves_proof():
     assert json.loads(escaped) == json.loads(stdout)
     accepted, report, diagnostics = evaluate_lean_kernel_output(_lean_output(escaped), **expected)
     assert accepted and report.declaration == expected["declaration"] and diagnostics == ()
+
+
+@pytest.mark.parametrize("scope", ["«Law».Inner", "Δ", "Law.«Inner»", "\nLaw"])
+def test_lean_unsupported_namespace_cannot_attach_another_theorems_source(scope):
+    source = ("def wanted : True := True.intro\n"
+              f"namespace {scope}\n"
+              "theorem wanted : False → False := fun h => h\n"
+              f"end {scope}\n")
+    with pytest.raises(LeanKernelError):
+        _bound_lean_outcome(source=source)
+
+
+@pytest.mark.parametrize("header", [
+    "import Init «Unreviewed»", "import «Unreviewed» Init", 'import Init "Unreviewed"',
+    "import Init «Hidden»Init", "import Init«Hidden»", "import Init /- comment -/ «Other»",
+])
+def test_lean_header_cannot_hide_opaque_tokens_among_allowed_imports(header):
+    with pytest.raises(LeanKernelError):
+        _bound_lean_outcome(source=header + "\ntheorem wanted : True := by trivial\n")
+
+
+def test_lean_quoted_theorem_name_cannot_be_replaced_by_its_first_argument():
+    source = ("def wanted : True := True.intro\n"
+              "theorem «another» wanted : wanted → wanted := fun h => h\n")
+    with pytest.raises(LeanKernelError):
+        _bound_lean_outcome(source=source)
+
+
+def test_lean_header_and_scope_keep_comments_and_ignore_literal_contents():
+    source = ('import Init /- «Unreviewed» -/\n'
+              'def info := "namespace «Law».Wrong"\n'
+              'namespace Law.Inner -- namespace Δ\n'
+              'section Note\n'
+              'theorem wanted : True := by trivial\n'
+              'end Note\nend Law.Inner\n')
+    outcome, calls, _ = _bound_lean_outcome(source=source, name="Law.Inner.wanted")
+    assert calls and outcome.receipt.accepted
+    assert outcome.receipt.imports == ("Init",)
+    assert outcome.receipt.generated_proof.startswith("theorem wanted : True")
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+@pytest.mark.parametrize("diagnostic", [
+    "Main.lean:1:0: error(lean.unknownIdentifier): Unknown identifier x\n",
+    "error(lean.typeMismatch): Type mismatch\n",
+    "warning: example error(lean.typeMismatch): in documentation\n",
+])
+def test_lean_named_errors_cannot_be_hidden_by_a_clean_dependency_report(stream, diagnostic):
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    process = _lean_output(stdout + (diagnostic if stream == "stdout" else ""),
+                           stderr=diagnostic if stream == "stderr" else "")
+    accepted, _, _ = evaluate_lean_kernel_output(process, **expected)
+    # Source-bound stdout is JSON-only. Stderr may contain plain warnings.
+    assert accepted is (stream == "stderr" and diagnostic.startswith("warning:"))
+    if diagnostic.startswith("error") or diagnostic.startswith("Main.lean"):
+        assert not accepted
+
+
+@pytest.mark.parametrize("field", ["metadata", "witness", "diagnostics"])
+def test_lean_result_must_replay_exact_receipt_scalars_and_diagnostics(field):
+    from dataclasses import replace
+    outcome, _, _ = _bound_lean_outcome()
+    if field == "diagnostics":
+        value = ("lean reported error diagnostics: fictional type mismatch",)
+    else:
+        value = getattr(outcome.result, field).to_dict()
+        if field == "metadata":
+            assert value["kernel_receipt"]["expected_proposition_checked"] is True
+            value["kernel_receipt"]["expected_proposition_checked"] = 1
+        else:
+            assert value["axiom_report"]["source_column"] == 0
+            value["axiom_report"]["source_column"] = False
+    with pytest.raises(LeanKernelError, match="outcome result"):
+        replace(outcome, result=replace(outcome.result, **{field: value}))
+
+
+def test_lean_outcome_cannot_raise_translation_ceiling():
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.families.models import EvidenceAuthority
+
+    outcome, _, _ = _bound_lean_outcome()
+    assert outcome.receipt.accepted
+    assert outcome.result.translation_ceiling is EvidenceAuthority.INDEPENDENTLY_CHECKABLE
+    assert replace(outcome).result == outcome.result
+    bounded = replace(outcome.result, translation_ceiling=EvidenceAuthority.BOUNDED)
+    assert replace(outcome, result=bounded).result == bounded
+    elevated = replace(outcome.result, translation_ceiling=EvidenceAuthority.AUTHORITATIVE)
+    with pytest.raises(LeanKernelError, match="outcome result.*translation ceiling"):
+        replace(outcome, result=elevated)
+
+
+@pytest.mark.parametrize("authority, status, error", [
+    ("satisfiability", "satisfiable", "outcome result authority"),
+    ("theorem", "disproved", "outcome result status"),
+])
+def test_lean_failed_outcome_cannot_replay_as_other_conclusion(authority, status, error):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.backends.results import SatisfiabilityResult, TheoremResult
+
+    outcome, calls, _ = _bound_lean_outcome(stdout="")
+    assert calls and outcome.receipt.accepted is False
+    assert replace(outcome).result == outcome.result
+    wire = outcome.result.to_dict()
+    result_type = SatisfiabilityResult if authority == "satisfiability" else TheoremResult
+    wire.update(result_type=result_type.result_type, authority=authority, status=status)
+    unrelated = result_type.from_dict(wire)
+    with pytest.raises(LeanKernelError, match=error):
+        replace(outcome, result=unrelated)
+
+
+def test_lean_accepted_receipt_cannot_retain_failure_diagnostics():
+    from dataclasses import replace
+    outcome, _, _ = _bound_lean_outcome()
+    with pytest.raises(LeanKernelError, match="diagnostics"):
+        replace(outcome.receipt, diagnostics=("lean reported error diagnostics: fictional type mismatch",))
+
+
+@pytest.mark.parametrize("change", ["expected_proposition_digest", "axiom_policy_digest", "approved_imports"])
+def test_lean_wire_identity_cannot_be_repaired_by_constructor_defaults(change):
+    outcome, _, _ = _bound_lean_outcome()
+    wire = outcome.receipt.to_dict()
+    if change == "approved_imports":
+        assert len(wire[change]) > 1
+        wire[change].reverse()
+    else:
+        assert wire[change]
+        wire[change] = ""
+    with pytest.raises(LeanKernelError, match="identity"):
+        LeanKernelReceipt.from_dict(wire)
+
+
+@pytest.mark.parametrize("source", [
+    "import Init\n  «Unreviewed»\ntheorem wanted : True := by trivial\n",
+    "import Init\n  Unreviewed\ntheorem wanted : True := by trivial\n",
+    "def wanted : True := True.intro namespace Law\ntheorem wanted : False → False := fun h => h\nend Law def x := 0\n",
+])
+def test_lean_unsupported_import_continuations_and_inline_scope_commands(source):
+    with pytest.raises(LeanKernelError):
+        _bound_lean_outcome(source=source)
+
+
+@pytest.mark.parametrize("continuation", ["Δ", "Extra def x := 0", "Foo!", "Extra Qualified.Name"])
+def test_lean_ambiguous_post_import_lines_are_rejected(continuation):
+    source = f"import Init\n  {continuation}\ntheorem wanted : True := by trivial\n"
+    with pytest.raises(LeanKernelError):
+        _bound_lean_outcome(source=source)
+
+
+def test_lean_post_import_split_declaration_remains_supported():
+    outcome, calls, _ = _bound_lean_outcome(
+        source="import Init\nabbrev Venue\n  := Nat\ntheorem wanted : True := by trivial\n")
+    assert calls and outcome.receipt.accepted
+    assert outcome.receipt.imports == ("Init",)
+
+
+def test_lean_command_quotation_is_not_a_proof_of_a_same_named_definition():
+    source = ("def wanted : True := True.intro\n"
+              "def quoted := `(command|\n"
+              "  theorem wanted : False → False := fun h => h\n"
+              ")\n")
+    outcome, calls, _ = _bound_lean_outcome(source=source)
+    assert not calls and not outcome.receipt.accepted
+    assert outcome.result.status is not ResultStatus.PROVED
+
+
+def test_lean_receipt_replay_uses_the_wire_read_before_defaults():
+    from collections import UserDict
+
+    outcome, _, _ = _bound_lean_outcome()
+
+    class ChangingWire(UserDict):
+        reads = 0
+
+        def __getitem__(self, key):
+            if key == "axiom_policy_digest":
+                self.reads += 1
+                if self.reads == 1:
+                    return ""
+            return super().__getitem__(key)
+
+    wire = ChangingWire(outcome.receipt.to_dict())
+    with pytest.raises(LeanKernelError, match="identity"):
+        LeanKernelReceipt.from_dict(wire)
+
+
+@pytest.mark.parametrize("closing", ["Inner", "Other"])
+def test_lean_partial_or_unmatched_namespace_close_cannot_change_the_selected_scope(closing):
+    source = (f"namespace Law.Inner\nend {closing}\n"
+              "theorem wanted : True := by trivial\n")
+    with pytest.raises(LeanKernelError):
+        _bound_lean_outcome(source=source)
+
+
+@pytest.mark.parametrize("field", ["approved_axioms", "approved_imports"])
+@pytest.mark.parametrize("shape", ["absent", "mapping", "text", "empty-map", "list"])
+def test_lean_policy_replay_requires_explicit_allowlist_arrays(field, shape):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    source = "theorem wanted : True := by trivial\n"
+    approved = () if field == "approved_axioms" and shape in {"absent", "empty-map"} else ("X",)
+    imports = () if field == "approved_imports" and shape in {"absent", "empty-map"} else ("Y",)
+    runner, _ = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    backend = LeanKernelBackend(runner=runner, native_identity_probe=_fictional_native_identity,
+        native_probe=lambda: _available_native("lean", "lean"),
+        approved_axioms=approved, approved_imports=imports)
+    request = _request(family="lean4", encoding="lean4", source=source,
+        expected_declaration="wanted", expected_proposition="True")
+    receipt = backend.run(request).receipt
+    assert receipt.accepted and receipt.axiom_policy_digest == lean.lean_axiom_policy_digest(approved, imports)
+    wire = receipt.to_dict()
+    metadata = wire["toolchain"]["metadata"]
+    names = metadata[field]
+    if shape == "list":
+        assert LeanKernelReceipt.from_dict(wire).to_dict() == wire
+        return
+    if shape == "absent":
+        del metadata[field]
+    elif shape == "text":
+        metadata[field], = names
+    else:
+        metadata[field] = {name: False for name in names}
+    wire["receipt_id"] = "lean-kernel-receipt:" + stable_digest(
+        {key: value for key, value in wire.items() if key != "receipt_id"})
+    with pytest.raises(LeanKernelError, match="policy|approved"):
+        LeanKernelReceipt.from_dict(wire)
+
+
+@pytest.mark.parametrize("change", ["allow-axiom", "allow-import", "withdraw-axiom", "unchanged"])
+def test_lean_capability_observation_cannot_reselect_proof_policy(change):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    requires_module = change == "allow-import"
+    source = ("import Unreviewed\n" if requires_module else "") + "theorem wanted : True := by trivial\n"
+    report = ("'wanted' does not depend on any axioms" if requires_module
+              else "'wanted' depends on axioms: [Classical.choice]")
+    runner, calls = _process_runner(_axiom_message(report))
+
+    def observe():
+        if change == "allow-axiom":
+            backend.approved_axioms = ("Classical.choice",)
+        elif change == "allow-import":
+            backend.approved_imports = ("Unreviewed",)
+        elif change == "withdraw-axiom":
+            backend.approved_axioms = ()
+        backend.axiom_policy_digest = lean.lean_axiom_policy_digest(
+            backend.approved_axioms, backend.approved_imports)
+        return _available_native("lean", "lean")
+
+    approved = ("Classical.choice",) if change in {"withdraw-axiom", "unchanged"} else ()
+    backend = LeanKernelBackend(runner=runner, native_probe=observe,
+        native_identity_probe=_fictional_native_identity, approved_axioms=approved)
+    request = _request(family="lean4", encoding="lean4", source=source,
+        expected_declaration="wanted", expected_proposition="True")
+    if change == "unchanged":
+        assert backend.run(request).receipt.accepted and len(calls) == 1
+        return
+    with pytest.raises(LeanKernelError, match="policy"):
+        backend.run(request)
+    assert calls == []
+
+
+@pytest.mark.parametrize("phase", ["identity", "compiler", "after-compile"])
+def test_lean_current_policy_withdrawal_prevents_success(phase):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    runner, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    probes = []
+
+    def withdraw():
+        backend.approved_imports = ()
+        backend.axiom_policy_digest = lean.lean_axiom_policy_digest((), ())
+
+    def identity():
+        probes.append(True)
+        if phase == "identity" or phase == "after-compile" and len(probes) == 2:
+            withdraw()
+        return _fictional_native_identity()
+
+    class WithdrawingRunner(BoundedToolRunner):
+        def run(self, request, **kwargs):
+            result = runner.run(request, **kwargs)
+            if phase == "compiler":
+                withdraw()
+            return result
+
+    backend = LeanKernelBackend(runner=WithdrawingRunner(), native_identity_probe=identity,
+        native_probe=lambda: _available_native("lean", "lean"))
+    request = _request(family="lean4", encoding="lean4",
+        source="import Init\ntheorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True")
+    with pytest.raises(LeanKernelError, match="policy"):
+        backend.run(request)
+    assert len(calls) == int(phase != "identity")
+
+
+@pytest.mark.parametrize("opener,closer", [("{", "}"), ("⦃", "⦄"), ("[", "]"), ("(", ")")])
+def test_lean_adjacent_binder_does_not_change_the_declaration_name(opener, closer):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    binder = "i : Inhabited Nat" if opener == "[" else "P : Prop"
+    source = f"theorem wanted{opener}{binder}{closer} : True := by trivial\n"
+    assert lean.extract_lean_theorem_name(source) == "wanted"
+    assert lean.extract_generated_proof(source, "wanted") == source.strip()
+    with pytest.raises(LeanKernelError, match="one source theorem"):
+        lean.extract_generated_proof(source, "want")
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
+def test_lean_native_cold_cache_proof_policy_same_obligation_and_rendered_length(tmp_path):
+    backend, bounds = _native_registry_kernel(tmp_path)
+    version = os.environ.get("IPFS_DATASETS_LEAN_VERSION", "4.34.1")
+    _exercise_cold_cache_policy(tmp_path, backend, bounds, version)
+
+
+def test_cold_cache_policy_replays_selection_and_refuses_fictional_compiler(tmp_path):
+    runner, calls = _process_runner(_axiom_message(
+        "'cache_native_fixture' does not depend on any axioms"))
+    backend = LeanKernelBackend(
+        runner=runner, native_probe=lambda: _available_native("lean", "lean"),
+        native_identity_probe=_fictional_native_identity,
+    )
+    bounds = ExecutionBounds(timeout_ms=30000, max_steps=100,
+                             max_memory_bytes=512 * 1024**2, max_output_bytes=65536)
+    _exercise_cold_cache_policy(tmp_path, backend, bounds, "test", fictional=True)
+    assert len(calls) == 3
+    assert not (tmp_path / "native-cold-cache-proof-policy.json").exists()
+
+
+def _exercise_cold_cache_policy(tmp_path, backend, bounds, version, *, fictional=False):
+    """Use the same disk and target path for mock refusals and the opt-in native test."""
+    from dataclasses import replace
+    from hashlib import sha256
+
+    from ipfs_datasets_py.logic.backends.kernel import lean
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackPartition,
+        ProofFeedbackPartitionPolicy,
+        ProofFeedbackTrainingTarget,
+        build_legal_ir_proof_feedback_record,
+        proof_feedback_sample_digest,
+    )
+    from ipfs_datasets_py.logic.ir_core.claims import Assumption, IRClaim, ProofObligation
+    from ipfs_datasets_py.logic.ir_core.protocols import (
+        AttemptStatus,
+        AuthorityKind,
+        BackendAttempt,
+        ProofReceipt,
+        ProofResult,
+        ResultAuthority as ProtocolResultAuthority,
+    )
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import (
+        LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION,
+        LEGAL_PROOF_CONTEXT_SCHEMA_VERSION,
+        LegalProofCache,
+        build_legal_proof_binding,
+    )
+    from ipfs_datasets_py.logic.modal.leanstral import (
+        LeanstralProofPolicy,
+        LeanstralProofReward,
+        train_leanstral_proof_policy_from_cache,
+    )
+    from ipfs_datasets_py.logic.parsers.kernel_targets import (
+        KernelGeneratedSource,
+        KernelTargetGenerator,
+        KernelTargetKind,
+        TargetTheoryModel,
+    )
+
+    fixture_owner = _load_native_proof_cache_fixture_owner()
+    sample = fixture_owner._reviewed_fixture(
+        sample_id="fictional-native-cache-policy-provision",
+        citation="FICTIONAL Cache Policy Test Act 1",
+        section="1",
+        text="A fictional board shall publish a fictional bulletin.",
+    )
+    artifact = fixture_owner._legal_artifact(sample)
+    source_ref = artifact.source_map.sources[0].ref_id
+    assumption = Assumption(
+        "assumption:fictional-cache-policy", "True", source_refs=(source_ref,),
+    )
+    obligation = ProofObligation(
+        "obligation:fictional-cache-policy", "True",
+        assumption_ids=(assumption.assumption_id,), logic_family="lean4",
+        source_refs=(source_ref,),
+        metadata={"fixture_only": True, "statutory_meaning_claimed": False},
+    )
+    artifact = replace(artifact, assumptions=(assumption,), proof_obligations=(obligation,))
+    theory, first_generated, _unused_translation = _native_cache_generated_fixture(
+        artifact, obligation, version,
+    )
+    theorem_id = theory.theorems[0].theorem_id
+    theory_pin = stable_digest(theory.to_dict())
+    artifact_pin, obligation_pin = artifact.digest, obligation.digest
+    sample_pin = proof_feedback_sample_digest(sample)
+    assert theory.theorems[0].attributes["formal_artifact_digest"] == artifact_pin
+    assert theory.theorems[0].attributes["proof_obligation_digest"] == obligation_pin
+    bodies = {
+        "direct": "exact True.intro",
+        "redundant": "have witness : True := True.intro\nexact witness",
+    }
+    generator = KernelTargetGenerator()
+    generated = {
+        strategy: generator.generate(
+            theory, kernel_target=KernelTargetKind.LEAN,
+            theorem_id=theorem_id, proof_body=body,
+        )
+        for strategy, body in bodies.items()
+    }
+    assert generated["direct"].to_dict() == first_generated.to_dict()
+    for strategy, value in generated.items():
+        replayed = generator.generate(
+            TargetTheoryModel.from_dict(theory.to_dict()),
+            kernel_target=KernelTargetKind.LEAN, theorem_id=theorem_id,
+            proof_body=bodies[strategy],
+        )
+        assert replayed.to_dict() == value.to_dict()
+        assert KernelGeneratedSource.from_dict(value.to_dict()).to_dict() == value.to_dict()
+        assert value.theorem_identity.statement == obligation.statement
+        assert value.theorem_identity.theorem_name == first_generated.theorem_identity.theorem_name
+    assert generated["direct"].source != generated["redundant"].source
+
+    # The profile bootstrap establishes the exact toolchain before the
+    # common proof-reuse context is selected. Both candidate requests are RAW
+    # lean4 and intentionally carry no proof-specific translation sidecar.
+    profile_outcome = backend.run(_request(
+        family="lean4", encoding="lean4", source=generated["direct"].source,
+        expected_declaration=first_generated.theorem_identity.theorem_name,
+        expected_proposition=obligation.statement, bounds=bounds,
+    ))
+    assert profile_outcome.result.status is ResultStatus.PROVED
+    assert profile_outcome.receipt.accepted
+    assert profile_outcome.receipt.native_identity.actual_version == version
+    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v7"
+    context = dict(
+        schema_version=LEGAL_PROOF_CONTEXT_SCHEMA_VERSION,
+        jurisdiction="fictional",
+        interpretation_digest=stable_digest({"fictional_cache_policy_interpretation": 1}),
+        dependency_versions={
+            "fictional-definition": stable_digest({"definition": 1}),
+            "kernel_target_theory": theory_pin,
+        },
+        backend_id="lean", backend_version=version,
+        toolchain=profile_outcome.receipt.toolchain.to_dict(),
+        expected_declaration=first_generated.theorem_identity.theorem_name,
+        expected_proposition=obligation.statement,
+        axiom_policy_digest=profile_outcome.receipt.axiom_policy_digest,
+    )
+    frozen_context = copy.deepcopy(context)
+    claim = IRClaim(
+        claim_id="claim:fictional-cache-proof-policy",
+        declaration_id=artifact.declaration_id, statement="True",
+        assumptions=artifact.assumptions, obligations=(obligation,), domain="legal",
+        source_refs=(source_ref,),
+        metadata={"artifact_digest": artifact_pin,
+                  "source_digest": artifact.declaration_digest,
+                  "proof_context_digest": stable_digest(context)},
+    )
+    cache_root = tmp_path / "checked-two-proof-cache"
+    cache_profile = "fictional-native-cache-proof-policy-v1"
+    candidates, evidence, record_cids, selected_ids = {}, {}, {}, {}
+    training_partition = ProofFeedbackPartitionPolicy(
+        holdout_fraction=0.0, salt="fictional-cache-policy-train-only",
+    )
+    issuer = "fictional-compiler" if fictional else "native-cache-policy-integration"
+    method = "fictional-compiler" if fictional else "actual-Lean-kernel/v3"
+    for strategy, body in bodies.items():
+        request = BackendRequest.for_claim(
+            claim, obligation.obligation_id,
+            request_id="request:fictional-cache-policy:" + strategy,
+            requested_backend_id="lean", bounds=bounds,
+            payload={"encoding": "lean4", "source": generated[strategy].source,
+                     "expected_declaration": context["expected_declaration"],
+                     "expected_proposition": obligation.statement,
+                     "legal_proof_context": context},
+        )
+        outcome = backend.run(request)
+        assert outcome.result.status is ResultStatus.PROVED and outcome.receipt.accepted
+        checked_source, _, translation = lean._payload_source(request)
+        assert checked_source == outcome.receipt.submitted_source == generated[strategy].source
+        assert translation is None and outcome.receipt.translation is None
+        assert outcome.receipt.request_digest == request.digest
+        assert outcome.receipt.expected_proposition_checked
+        assert outcome.receipt.native_identity_checked_after_compile
+        assert outcome.receipt.native_identity.actual_version == version
+        assert outcome.receipt.toolchain.to_dict() == context["toolchain"]
+        assert outcome.receipt.axiom_report.axioms == ()
+        attempt = BackendAttempt(
+            attempt_id="attempt:fictional-cache-policy:" + strategy,
+            request_digest=request.digest, backend_id="lean", backend_version=version,
+            status=AttemptStatus.SUCCEEDED, bounds=request.bounds,
+            usage=outcome.result.usage, output_digest=stable_digest(outcome.to_dict()),
+        )
+        result = ProofResult.for_attempt(
+            request, attempt, result_id="result:fictional-cache-policy:" + strategy,
+            authority=ProtocolResultAuthority(
+                kind=AuthorityKind.THEOREM_PROOF, issuer=issuer,
+                method=method, scope_digest=request.digest,
+                configuration_digest=stable_digest(context),
+            ),
+            status=outcome.result.status,
+            payload={"kernel_receipt": outcome.receipt.to_dict(),
+                     "fictional_source_fixture_only": True},
+        )
+        receipt = ProofReceipt.issue(
+            claim, request, attempt, result,
+            receipt_id="receipt:fictional-cache-policy:" + strategy,
+            verifier=issuer,
+        )
+        binding = build_legal_proof_binding(
+            artifact, receipt, claim=claim, request=request, attempt=attempt,
+            result=result, context=context,
+        )
+        record = LegalProofCache(root=cache_root).put(
+            artifact, profile=cache_profile, jurisdiction="fictional",
+            theorem_receipts=(receipt,), proof_bindings=(binding,),
+        )
+        # This exact-CID load is cold even after the second body changes the
+        # source/profile selector. It never selects the first record by accident.
+        cold = LegalProofCache(root=cache_root)
+        loaded = cold.get(record.content_cid)
+        assert loaded.schema_version == LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION
+        assert loaded.to_dict() == record.to_dict()
+        assert loaded.theorem_receipt_results(
+            expected_context=context, obligation_id=obligation.obligation_id,
+        ) == (receipt,)
+        unselected_target = ProofFeedbackTrainingTarget(
+            sample_id=sample.sample_id, sample_sha256=sample_pin,
+            obligation_id=obligation.obligation_id,
+            obligation_type="fictional_native_theorem", legal_ir_view="TDFOL.native",
+            formal_obligation_sha256=obligation_pin,
+            reviewed_target_sha256=context["interpretation_digest"],
+            dependency_manifest_sha256=stable_digest(context["dependency_versions"]),
+            legal_proof_record=loaded, current_sample=sample,
+            expected_artifact_digest=artifact_pin,
+            expected_legal_proof_digest=loaded.content_digest,
+            expected_proof_receipt_digest=receipt.digest,
+            expected_proof_context=context,
+        )
+        feedback = build_legal_ir_proof_feedback_record(
+            obligation, training_target=unselected_target,
+            partition_policy=training_partition,
+        )
+        assert feedback.positive and feedback.eligible_for_training
+        assert feedback.partition is ProofFeedbackPartition.TRAIN
+        assert feedback.kernel_reconstruction.verified
+        target = replace(unselected_target, expected_feedback_record_id=feedback.record_id)
+        assert target.matches(feedback)
+        selected_ids[strategy] = feedback.record_id
+        candidates[strategy] = (body, target, feedback)
+        record_cids[strategy] = record.content_cid
+        evidence[strategy] = {
+            "body": body, "generated": generated[strategy].to_dict(),
+            "native_outcome": outcome.to_dict(), "request": request.to_dict(),
+            "attempt": attempt.to_dict(), "result": result.to_dict(),
+            "protocol_receipt": receipt.to_dict(), "binding": binding,
+            "cache_cid": record.content_cid, "cache_record_digest": loaded.content_digest,
+            "feedback": feedback.to_dict(),
+        }
+
+    assert len(set(record_cids.values())) == 2
+    assert len({candidate[1].expected_proof_receipt_digest for candidate in candidates.values()}) == 2
+    assert len({candidate[1].expected_feedback_record_id for candidate in candidates.values()}) == 2
+    assert all(candidate[1].expected_proof_context.to_dict() == frozen_context
+               for candidate in candidates.values())
+    for strategy, candidate in candidates.items():
+        reloaded = LegalProofCache(root=cache_root).get(record_cids[strategy])
+        assert reloaded.content_digest == candidate[1].expected_legal_proof_digest
+        assert reloaded.theorem_receipt_results(
+            expected_context=context, obligation_id=obligation.obligation_id,
+        )[0].digest == candidate[1].expected_proof_receipt_digest
+
+    policy = LeanstralProofPolicy(("direct", "redundant"))
+    original_policy = copy.deepcopy(policy)
+
+    def update(proposals, *, selected=selected_ids, partition=training_partition, initial=policy):
+        return train_leanstral_proof_policy_from_cache(
+            initial, theory=theory, expected_theory_sha256=theory_pin,
+            theorem_id=theorem_id, candidates=proposals, expected_feedback_ids=selected,
+            partition_policy=partition,
+        )
+
+    swapped = dict(candidates)
+    swapped["direct"] = (bodies["redundant"], candidates["direct"][1], candidates["direct"][2])
+    with pytest.raises(ValueError, match="cached Lean source differs from rendered proof"):
+        update(swapped)
+    with pytest.raises(ValueError, match="selected strategy"):
+        update({"direct": candidates["redundant"], "redundant": candidates["direct"]})
+    with pytest.raises(ValueError, match="distinct checked proof sources"):
+        update(dict.fromkeys(policy.strategies, candidates["direct"]),
+               selected=dict.fromkeys(policy.strategies, selected_ids["direct"]))
+    with pytest.raises(ValueError, match="selected partition policy"):
+        update(candidates, partition=ProofFeedbackPartitionPolicy(holdout_fraction=1.0))
+    with pytest.raises(ValueError, match="one selected feedback"):
+        update(candidates, selected={"direct": selected_ids["direct"]})
+    body, target, feedback = candidates["direct"]
+    holdout_feedback = build_legal_ir_proof_feedback_record(
+        obligation, training_target=target,
+        partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=1.0, salt="cache-policy-holdout-control"),
+    )
+    assert holdout_feedback.partition is ProofFeedbackPartition.HOLDOUT
+    assert holdout_feedback.positive and holdout_feedback.eligible_for_training
+    holdout_target = replace(target, expected_feedback_record_id=holdout_feedback.record_id)
+    assert holdout_target.matches(holdout_feedback)
+    stale_feedback = copy.deepcopy(feedback)
+    stale_feedback.semantic_slots["actor"] = "present"
+    assert stale_feedback.record_id != stale_feedback.expected_record_id and not target.matches(stale_feedback)
+    for refused_candidate in ((body, holdout_target, holdout_feedback), (body, target, stale_feedback)):
+        refused = dict(candidates, direct=refused_candidate)
+        with pytest.raises(ValueError, match="exact current checked training evidence"):
+            update(refused)
+    assert policy == original_policy
+    if fictional:
+        with pytest.raises(ValueError, match="genuine native Lean observation"):
+            update(candidates)
+        assert policy == original_policy
+        return
+
+    command_path = tmp_path / "commands.jsonl"
+    before_cache_learning = command_path.read_bytes()
+    native_commands = [json.loads(line) for line in before_cache_learning.splitlines()]
+    assert sum(row["command"][-1:] == ["--version"] for row in native_commands) == 1
+    assert sum(row["command"][-2:] == ["--json", "Main.lean"] for row in native_commands) == 3
+    updated, rewards = update(candidates)
+    assert [item.submitted_source_sha256 for item in rewards] == [
+        sha256(generated[key].source.encode()).hexdigest() for key in policy.strategies
+    ]
+    assert policy == original_policy
+    assert len(rewards) == 2 and all(type(reward) is LeanstralProofReward for reward in rewards)
+    assert len({reward.comparison_sha256 for reward in rewards}) == 1
+    assert len({reward.submitted_source_sha256 for reward in rewards}) == 2
+    assert [reward.checked_proof_body_count for reward in rewards] == [1, 1]
+    assert [reward.proof_utf8_bytes for reward in rewards] == [len(body.encode()) for body in bodies.values()]
+    assert rewards[0].score > rewards[1].score
+    assert updated.logits != policy.logits
+    assert updated.probabilities()["direct"] > policy.probabilities()["direct"]
+    assert updated.source_sha256s == (sha256(sample.text.encode()).hexdigest(),)
+    assert updated.partition_policy_sha256 == stable_digest(training_partition.to_dict())
+    assert command_path.read_bytes() == before_cache_learning
+
+    # The renderer normalizes splitlines to LF. CRLF is the same checked
+    # proof body, and must not incur a different byte penalty or policy update.
+    crlf = dict(candidates)
+    crlf["redundant"] = (bodies["redundant"].replace("\n", "\r\n"),
+                         candidates["redundant"][1], candidates["redundant"][2])
+    crlf_policy, crlf_rewards = update(crlf)
+    assert crlf_policy == updated and crlf_rewards == rewards
+    assert policy == original_policy
+    assert command_path.read_bytes() == before_cache_learning
+
+    with pytest.raises(ValueError, match="already observed this source"):
+        update(candidates, initial=updated)
+    assert policy == original_policy and command_path.read_bytes() == before_cache_learning
+    assert theory_pin == stable_digest(theory.to_dict())
+    assert artifact_pin == artifact.digest and obligation_pin == obligation.digest
+    assert context == frozen_context and sample_pin == proof_feedback_sample_digest(sample)
+    (tmp_path / "native-cold-cache-proof-policy.json").write_text(
+        json.dumps({
+            "scope": "two real raw-Lean proofs for one fictional fixture obligation",
+            "artifact_digest": artifact_pin, "obligation_digest": obligation_pin,
+            "theory_sha256": theory_pin, "context": context,
+            "evidence": evidence,
+            "initial_policy": {"strategies": policy.strategies, "logits": policy.logits,
+                               "probabilities": policy.probabilities()},
+            "updated_policy": {"strategies": updated.strategies, "logits": updated.logits,
+                               "probabilities": updated.probabilities(),
+                               "source_sha256s": updated.source_sha256s,
+                               "toolchain_hash": updated.toolchain_hash,
+                               "partition_policy_sha256": updated.partition_policy_sha256},
+            "rewards": [reward.to_dict() for reward in rewards],
+            "same_context_cold_cache_replay": True,
+            "crlf_rendered_proof_replay_equal": True,
+            "swapped_body_refused": True,
+            "swapped_strategies_refused": True,
+            "independent_partition_checked": True,
+            "selected_feedback_ids": selected_ids,
+            "holdout_feedback_refused": True,
+            "stale_feedback_identity_refused": True,
+            "duplicate_source_refused": True,
+            "native_commands_added_by_cache_learning_or_refusal": 0,
+            "fictional_fixture_only": True,
+            "statutory_meaning_or_corpus_admission": False,
+            "resource_admission_scope": "caller-owned; not granted by this test",
+        }, sort_keys=True, indent=2) + "\n", encoding="utf-8",
+    )
+
+
+def _constructive_recipe_theory(statement, target="lean", *, attributes=None):
+    from ipfs_datasets_py.logic.parsers.kernel_targets import (
+        EnvironmentIdentity, KernelTargetKind, RouteSurface, TargetTheoryModel, TheoremIdentity,
+    )
+
+    target = KernelTargetKind(target)
+    environment = EnvironmentIdentity(
+        environment_id="env:constructive-recipe-fixture", kernel_target=target,
+        toolchain_id=target.value, toolchain_version="4.34.1",
+    )
+    theory_id = "theory:constructive-recipe-fixture"
+    return TargetTheoryModel(
+        theory_id=theory_id, name="ConstructiveRecipe",
+        source_surface=RouteSurface.KERNEL_NATIVE,
+        theorems=(TheoremIdentity.bind(
+            theorem_id="theorem:constructive-recipe", theorem_name="constructive_recipe_fixture",
+            statement=statement, theory_id=theory_id, source_surface=RouteSurface.KERNEL_NATIVE,
+            kernel_target=target, attributes=attributes or {},
+        ),),
+        imports=("Init",) if target is KernelTargetKind.LEAN else (),
+        environment=environment,
+    )
+
+
+def test_constructive_lean_recipe_is_an_explicit_unchecked_proposal():
+    from ipfs_datasets_py.logic.parsers.kernel_targets import KernelTargetGenerator
+
+    theorem = "∀ A B C : Prop, A ∧ (B ∧ C) → B"
+    theory = _constructive_recipe_theory(theorem)
+    generator = KernelTargetGenerator()
+    default = generator.generate(theory, kernel_target="lean")
+    proposal = generator.generate(theory, kernel_target="lean",
+                                  proof_profile="lean-constructive-intro-search/v1")
+
+    assert default.source != proposal.source and default.source_digest != proposal.source_digest
+    assert "kernel_obligation: reconstruction_required" in default.source
+    assert "cases ‹_ ∧ _›" in proposal.source
+    assert proposal.theorem_identity.statement == default.theorem_identity.statement == theorem
+    assert proposal.theorem_identity.attributes["generated_proof_profile"] == "lean-constructive-intro-search/v1"
+    assert "generated_proof_profile" not in default.theorem_identity.attributes
+    assert not default.kernel_accepted and not proposal.kernel_accepted
+    assert generator.generate(theory, kernel_target="lean") == default
+
+
+def test_constructive_proof_recipe_provenance_requires_actual_selection():
+    from ipfs_datasets_py.logic.parsers.kernel_targets import KernelTargetGenerator
+
+    theory = _constructive_recipe_theory("True", attributes={
+        "generated_proof_profile": "lean-constructive-intro-search/v1",
+        "fixture_context": "retain-this",
+    })
+    result = KernelTargetGenerator().generate(theory, kernel_target="lean")
+    assert "generated_proof_profile" not in result.theorem_identity.attributes
+    assert result.theorem_identity.attributes["fixture_context"] == "retain-this"
+
+
+@pytest.mark.parametrize("target,profile,body,reason", [
+    ("lean", "unknown", "", "unknown proof profile"),
+    ("lean", False, "", "unknown proof profile"),
+    ("lean", "lean-constructive-intro-search/v1", "trivial", "explicit proof body"),
+    ("rocq", "lean-constructive-intro-search/v1", "", "requires Lean"),
+])
+def test_constructive_proof_recipe_refuses_conflicting_requests(target, profile, body, reason):
+    from ipfs_datasets_py.logic.parsers.kernel_targets import KernelTargetError, KernelTargetGenerator
+
+    theory = _constructive_recipe_theory("True", target)
+    with pytest.raises(KernelTargetError, match=reason):
+        KernelTargetGenerator().generate(
+            theory, kernel_target=target, proof_body=body, proof_profile=profile,
+        )
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
+@pytest.mark.parametrize("goal,expected", [
+    ("∀ P Q R S : Prop, (P ∧ (Q ∧ R)) ∧ S → Q ∧ P", True),
+    ("∀ P Q : Prop, P → Q", False),
+], ids=["proved", "unsolved"])
+def test_native_constructive_lean_recipe_requires_kernel_acceptance(goal, expected, tmp_path):
+    from ipfs_datasets_py.logic.parsers.kernel_targets import KernelTargetGenerator
+
+    theory = _constructive_recipe_theory(goal)
+    generated = KernelTargetGenerator().generate(
+        theory, kernel_target="lean", proof_profile="lean-constructive-intro-search/v1",
+    )
+    assert not generated.kernel_accepted
+    backend, bounds = _native_registry_kernel(tmp_path)
+    outcome = backend.run(_request(
+        family="lean4", encoding=generated.encoding, source=generated.source,
+        expected_declaration=generated.theorem_identity.theorem_name,
+        expected_proposition=goal, bounds=bounds,
+    ))
+    receipt = outcome.receipt
+    assert receipt.submitted_source == generated.source
+    assert receipt.expected_proposition == goal
+    assert receipt.accepted is expected, receipt.diagnostics
+    if expected:
+        assert receipt.expected_proposition_checked
+        assert receipt.axiom_report.axioms == ()
+    else:
+        assert outcome.result.status is ResultStatus.ERROR
+        assert any("unsolved goals" in item for item in receipt.diagnostics)

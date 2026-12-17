@@ -752,6 +752,62 @@ def test_typed_temporal_window_preserves_independent_round_trip(source_window):
     assert independent.canonical_ir == result.canonical_ir
 
 
+@pytest.mark.parametrize(("phrase", "substitute"), [
+    pytest.param("not later than 10 business days", "not_later_than_11_business_days", id="quantity"),
+    pytest.param("no later than 10 days after sunrise", "no_later_than_10_days_after_sunset", id="anchor"),
+    pytest.param("not more than 10 days", "at_least_10_days", id="comparison_direction"),
+    pytest.param("no more than 10 days", "no_more_than_10_hours", id="unit"),
+    pytest.param("for 10 calendar days", "for_10_business_days", id="calendar"),
+    pytest.param("after consultation with a supervisor", "after_consultation_with_a_clerk", id="role"),
+    pytest.param("by 01/01/2030", "by_01/11/2030", id="numeric_date"),
+    pytest.param("annually", "file_annually", id="recurrence_surface"),
+])
+def test_typed_temporal_projection_rejects_a_different_surface(phrase, substitute):
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTrip
+
+    source = f"Company A shall submit backup report {phrase} unless emergency."
+    target = phrase.replace(" ", "_")
+    original = _request(source, vocabulary=_vocabulary(qualifiers=("emergency", target)))
+    runner = CanonicalSemanticRoundTrip()
+    exact = runner.run(original)
+    assert exact.status is OperationStatus.SUCCESS
+    assert exact.l1_result.canonical_ir == exact.l2_result.canonical_ir
+    [rule] = exact.l1_result.canonical_ir.rules
+    assert rule.temporal == (target,)
+    assert rule.exceptions == ("emergency",)
+
+    different = _request(source, vocabulary=_vocabulary(qualifiers=("emergency", substitute)))
+    rejected = runner.run(different)
+    assert rejected.status is OperationStatus.ABSTAINED
+    assert rejected.terminal_stage == "l1_compile"
+    assert rejected.l1_result.canonical_ir is None
+    assert any(issue.code == "typed_deontic.unmapped_temporal" for issue in rejected.l1_result.unsupported_semantics)
+
+
+def test_partial_temporal_roundtrip_cannot_admit_full_source_fidelity():
+    from ipfs_datasets_py.logic.bridge.recompilation import evaluate_semantic_recompilation_gate
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTrip
+
+    request = _request(
+        "Company A shall submit backup report within 10 business days unless emergency.",
+        vocabulary=_vocabulary(qualifiers=("emergency", "within_11_calendar_days")),
+        allow_explicit_partial=True,
+    )
+    cycle = CanonicalSemanticRoundTrip().run(request)
+    assert cycle.status is OperationStatus.SUCCESS
+    assert cycle.l1_result.canonical_ir == cycle.l2_result.canonical_ir
+    assert cycle.l1_result.unsupported_semantics[0].disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+    gate = evaluate_semantic_recompilation_gate(cycle)
+    assert not gate.admitted
+    assert gate.status is OperationStatus.ABSTAINED
+    assert gate.receipt is None
+    assert gate.declared_loss == ("partially_compiled_semantics",)
+    assert gate.differences[0]["stage"] == "l1_compile"
+    assert gate.differences[0]["unsupported_semantics"] == [
+        issue.to_dict() for issue in cycle.l1_result.unsupported_semantics
+    ]
+
 
 @pytest.mark.parametrize(("source_relation", "offered_relation", "offered_day"), [
     pytest.param("before", "before", 1, id="before-preserved"),
@@ -895,6 +951,21 @@ def test_inclusive_named_calendar_date_refuses_strict_substitution(direction):
                for item in result.unsupported_semantics)
 
 
+@pytest.mark.parametrize("separator", ["/", "-"])
+def test_numeric_deadline_must_not_silently_shorten_a_five_digit_year(separator):
+    date = f"01{separator}01{separator}2030"
+    vocabulary = _vocabulary(qualifiers=(f"by_{date}", f"by_{date}1", f"by_{date}x"))
+    compiler = TypedDeonticCanonicalCompiler()
+    valid = compiler.compile(_request(f"Company A shall submit backup report by {date}.", vocabulary=vocabulary))
+    assert valid.status is OperationStatus.SUCCESS
+    for suffix in ("1", "x"):
+        result = compiler.compile(
+            _request(f"Company A shall submit backup report by {date}{suffix}.", vocabulary=vocabulary)
+        )
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+
+
 @pytest.mark.parametrize(("phrase", "truncated", "malformed"), [
     ("before January 1, 20300", "before_january_1_2030", "before_january_1_20300"),
     ("after January 1 20300", "after_january_1_2030", "after_january_1_20300"),
@@ -913,3 +984,154 @@ def test_malformed_named_calendar_date_requires_temporal_abstention(phrase, trun
     assert any(item.code == "typed_deontic.unmapped_temporal"
                and item.disposition is UnsupportedDisposition.ABSTAIN
                for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("phrase", "offered"), [
+    ("before April 31, 2030", "before_april_31_2030"),
+    ("on February 29, 2025", "on_february_29_2025"),
+    ("on or after February 30", "on_or_after_february_30"),
+])
+def test_impossible_calendar_date_abstains_even_with_exact_vocabulary(phrase, offered):
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(f"Company A shall submit backup report {phrase}.",
+                 vocabulary=_vocabulary(qualifiers=(offered,)))
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert any(item.code == "typed_deontic.unmapped_temporal" for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("phrase", "qualifier"), [
+    ("by June 12 and archive the record", "by_june_12"),
+    ("by 02/30/2025", "by_02/30/2025"),
+])
+def test_temporal_projection_rejects_unsupported_scope_or_date(phrase, qualifier):
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(f"Company A shall submit backup report {phrase}.",
+                 vocabulary=_vocabulary(qualifiers=(qualifier,)))
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert any(item.code == "typed_deontic.unmapped_temporal" for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "recipient"),
+    [
+        pytest.param("three", "harbor director", id="original-fictional-clause"),
+        pytest.param("four", "harbor director", id="changed-ceiling"),
+        pytest.param("three", "harbor registrar", id="changed-recipient"),
+    ],
+)
+def test_unrepresented_action_upper_bound_abstains_even_in_partial_mode(
+    ceiling: str, recipient: str
+) -> None:
+    source = (
+        f"The agency may detail not more than {ceiling} officers assigned to "
+        f"the relief corps to assist the {recipient} in inspecting docks."
+    )
+    vocabulary = _vocabulary(actions=("detail",))
+    compiler = TypedDeonticCanonicalCompiler()
+
+    for allow_partial in (False, True):
+        result = compiler.compile(
+            _request(source, vocabulary=vocabulary, allow_explicit_partial=allow_partial)
+        )
+
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert result.error is not None
+        assert result.error.code.value == "unsupported_semantics"
+        assert any(
+            issue.code == "typed_deontic.unrepresented_action_upper_bound"
+            and issue.disposition is UnsupportedDisposition.ABSTAIN
+            for issue in result.unsupported_semantics
+        )
+
+
+def test_partial_upper_bound_keeps_only_the_independent_deadline_rule() -> None:
+    counted = (
+        "The agency may detail not more than three officers assigned to "
+        "the relief corps to assist the harbor director in inspecting docks."
+    )
+    independent = "Company A shall submit backup report within 10 days."
+    vocabulary = _vocabulary(actions=("detail", "submit"))
+    compiler = TypedDeonticCanonicalCompiler()
+    control = compiler.compile(_request(independent, vocabulary=vocabulary))
+
+    assert control.status is OperationStatus.SUCCESS
+    assert control.unsupported_semantics == ()
+    assert control.canonical_ir is not None
+    [control_rule] = control.canonical_ir.rules
+    assert (control_rule.modality, control_rule.actor, control_rule.action, control_rule.object) == (
+        "O", "company_a", "submit", "backup_report"
+    )
+    assert control_rule.temporal == ("within_10_days",)
+
+    source = f"{counted} {independent}"
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    partial = compiler.compile(
+        _request(source, vocabulary=vocabulary, allow_explicit_partial=True)
+    )
+
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    assert any(
+        issue.code == "typed_deontic.unrepresented_action_upper_bound"
+        and issue.disposition is UnsupportedDisposition.ABSTAIN
+        for issue in strict.unsupported_semantics
+    )
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir == control.canonical_ir
+    assert any(
+        issue.code == "typed_deontic.unrepresented_action_upper_bound"
+        and issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+        for issue in partial.unsupported_semantics
+    )
+
+
+def test_typed_projection_keeps_unrepresented_count_warning() -> None:
+    norm = _Norm({
+        "norm_type": "obligation", "actor": "agency", "action": "file",
+        "quality": {"parser_warnings": ["action_upper_bound_unrepresented"]},
+    })
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms((norm,), _vocabulary())
+
+
+@pytest.mark.parametrize("approval", ["the approval of the director", "prior written consent from the registrar"])
+def test_approval_necessity_withholds_opaque_action_in_strict_and_partial_modes(approval):
+    compiler = TypedDeonticCanonicalCompiler()
+    text = f"The agency may submit backup report only with {approval}."
+    for partial in (False, True):
+        result = compiler.compile(_request(text, allow_explicit_partial=partial))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert [item.code for item in result.unsupported_semantics] == [
+            "typed_deontic.approval_necessity_unresolved",
+        ]
+
+
+def test_approval_necessity_partial_keeps_only_unrelated_rule():
+    compiler = TypedDeonticCanonicalCompiler()
+    control = compiler.compile(_request("Company A shall submit backup report within 10 days."))
+    assert control.status is OperationStatus.SUCCESS
+    result = compiler.compile(_request(
+        "The agency may file notice only with the approval of the director. "
+        "Company A shall submit backup report within 10 days.",
+        allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == control.canonical_ir
+    [issue] = result.unsupported_semantics
+    assert issue.code == "typed_deontic.approval_necessity_unresolved"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+
+def test_projection_preserves_approval_warning_when_scope_is_unavailable() -> None:
+    norm = _Norm({
+        "norm_type": "permission", "actor": "agency", "action": "file",
+        "quality": {"parser_warnings": ["approval_necessity_unresolved"]},
+    })
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms((norm,), _vocabulary())

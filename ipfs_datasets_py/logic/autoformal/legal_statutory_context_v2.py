@@ -145,10 +145,9 @@ def source_selector_v2(
 
 
 def _build_packet(
-    checked, raw_html, selection, dependency_requests, expected_report_sha256
+    checked, raw_html, selection, requests_raw, expected_report_sha256
 ):
-    # Copy before slot creation so neither source requests nor selectors alias the result.
-    requests = json.loads(wire(dependency_requests))
+    requests = json.loads(requests_raw)
     slots = obligations.build_dependency_slots(
         view_id=checked["normalized_view"]["view_id"],
         origin_occurrence_id=selection["occurrence_id"],
@@ -203,14 +202,19 @@ def build_context_packet_v2(
     A different expected view marks stale local custody. External locators are
     only locators and do not supply external content or legal applicability.
     """
-    wire(dependency_requests)
+    requests_raw = wire(dependency_requests)
     checked = _checked_view(
         view_report, raw_html, expected_report_sha256, trusted_inputs
     )
     selection = views._selector(checked, char_start, char_end)
-    return _build_packet(
-        checked, raw_html, selection, dependency_requests, expected_report_sha256
+    packet = _build_packet(
+        checked, raw_html, selection, requests_raw, expected_report_sha256
     )
+    _require(
+        wire(dependency_requests) == requests_raw,
+        "V2 context inputs changed during packet construction",
+    )
+    return packet
 
 
 def validate_context_packet_v2(
@@ -224,18 +228,24 @@ def validate_context_packet_v2(
     **trusted_inputs,
 ):
     """Replay original source and the separately supplied exact selection/requests."""
-    wire(packet)
-    wire(dependency_requests)
-    wire(expected_selector)
+    packet_raw = wire(packet)
+    requests_raw = wire(dependency_requests)
+    selector_raw = wire(expected_selector)
     checked = _checked_view(
         view_report, raw_html, expected_report_sha256, trusted_inputs
     )
-    selection = _exact_selector(expected_selector, checked)
+    selection = _exact_selector(json.loads(selector_raw), checked)
     expected = _build_packet(
-        checked, raw_html, selection, dependency_requests, expected_report_sha256
+        checked, raw_html, selection, requests_raw, expected_report_sha256
     )
     _require(
-        wire(packet) == wire(expected),
+        wire(packet) == packet_raw
+        and wire(dependency_requests) == requests_raw
+        and wire(expected_selector) == selector_raw,
+        "V2 context inputs changed during packet validation",
+    )
+    _require(
+        packet_raw == wire(expected),
         "V2 context packet differs from original source/selection/open obligations",
     )
     return {

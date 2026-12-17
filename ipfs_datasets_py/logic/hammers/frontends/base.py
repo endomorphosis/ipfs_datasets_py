@@ -169,6 +169,8 @@ class SourcePosition:
         column: 0-indexed column number of the captured goal marker.
         end_line: Optional 1-indexed end line of the marker span.
         end_column: Optional 0-indexed end column of the marker span.
+        source_sha256: Digest of the exact UTF-8 input when the frontend
+            records one. Older anchors remain readable without a digest.
     """
 
     file: str = ""
@@ -176,6 +178,7 @@ class SourcePosition:
     column: int = 0
     end_line: Optional[int] = None
     end_column: Optional[int] = None
+    source_sha256: Optional[str] = None
 
     def validate(self) -> None:
         _require_nonempty_str(self.file, field_name="file", owner="SourcePosition")
@@ -187,9 +190,17 @@ class SourcePosition:
             raise ValueError("SourcePosition.end_line must be >= line")
         if self.end_column is not None and self.end_column < 0:
             raise ValueError("SourcePosition.end_column must be >= 0")
+        if self.source_sha256 is not None and (
+            type(self.source_sha256) is not str or len(self.source_sha256) != 64
+            or any(c not in "0123456789abcdef" for c in self.source_sha256)
+        ):
+            raise ValueError("SourcePosition.source_sha256 must be a lowercase SHA-256 digest")
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if self.source_sha256 is None:
+            data.pop("source_sha256")
+        return data
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "SourcePosition":

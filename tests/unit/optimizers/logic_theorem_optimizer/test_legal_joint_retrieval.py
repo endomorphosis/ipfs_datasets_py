@@ -3,6 +3,7 @@ import copy
 import hashlib
 import importlib
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -464,7 +465,8 @@ def test_selected_legacy_numerical_ast_policy_detects_math_or_exclusion_changes(
 
 
 def _reviewed_structural_query_fixture(owner, original, *, query=None,
-        lineage_group_id="fixture:heldout-unrelated-family", admission_version="v2"):
+        lineage_group_id="fixture:heldout-unrelated-family", admission_version="v2",
+        split_metadata=None, saved_query_fingerprint_text=None):
     """Extend the existing toy ledger with a source-only held-out query."""
     from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
@@ -476,9 +478,24 @@ def _reviewed_structural_query_fixture(owner, original, *, query=None,
         "split_sample_id": "sample:heldout-query"}
     sample = splits.LegalIRSplitExample.from_sample({"sample_id": query["split_sample_id"],
         "source_text": query["source_text"], "lineage_group_id": lineage_group_id})
-    manifest = splits.LegalIRSplitManifest(examples=(*old.examples, sample),
+    metadata = old.metadata if split_metadata is None else split_metadata
+    train_samples = old.examples
+    if split_metadata is not None:
+        source_texts = {
+            endpoint["split_sample_id"]: row["input"]["source_text"]
+            for endpoint, row in zip(inputs["body"]["source_endpoints"], inputs["source_lane"]["rows"], strict=True)
+        }
+        train_samples = tuple(
+            replace(example, token_fingerprint=splits.legal_ir_split_source_fingerprint(
+                source_texts[example.sample_id], metadata=metadata)[1])
+            for example in old.examples
+        )
+        fingerprint_text = query["source_text"] if saved_query_fingerprint_text is None else saved_query_fingerprint_text
+        _, fingerprint = splits.legal_ir_split_source_fingerprint(fingerprint_text, metadata=metadata)
+        sample = replace(sample, token_fingerprint=fingerprint)
+    manifest = splits.LegalIRSplitManifest(examples=(*train_samples, sample),
         assignments={**old.assignments, sample.sample_id: splits.HOLDOUT_SPLIT}, config_digest=old.config_digest,
-        protected_splits=old.protected_splits, metadata=old.metadata).to_dict()
+        protected_splits=old.protected_splits, metadata=metadata).to_dict()
     inputs["split_manifest"] = manifest
     split_sha = lanes._digest(manifest)
     inputs["expected_split_manifest_sha256"] = split_sha
@@ -593,6 +610,96 @@ def test_reviewed_inference_rejects_unbound_or_target_bearing_queries_before_for
     else:
         with pytest.raises(ValueError):
             _structural_call(model, reviewed_fixture_owner, case, query, lane, expected, top_k=1)
+
+
+@pytest.mark.parametrize("profile", ["token-set", "unicode"])
+@pytest.mark.parametrize("fingerprint", ["authentic", "unrelated", "omitted"])
+def test_reviewed_heldout_rank_replays_the_selected_query_fingerprint(
+        reviewed_fixture_owner, reviewed_case, profile, fingerprint):
+    import unicodedata
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    owner = reviewed_fixture_owner
+    metadata = {"near_duplicate_jaccard_threshold": 1.0}
+    if profile == "unicode":
+        metadata.update(campaign_split_profile=splits.UNICODE_CAMPAIGN_SPLIT_PROFILE,
+                        unicode_data_version=unicodedata.unidata_version)
+    original = reviewed_case["preparation_inputs"]["source_lane"]["rows"][0]["input"]["source_text"]
+    query = {"id": "query:fingerprinted-heldout", "split_sample_id": "sample:fingerprinted-heldout",
+             "source_text": "Lunar observatories catalogue distant pulsars." if fingerprint == "authentic"
+             else original + "!"}
+    saved_fingerprint_text = {
+        "authentic": None, "unrelated": "Cometary dust dislodges lunar sensors.", "omitted": "",
+    }[fingerprint]
+    case, query, lane, expected = _reviewed_structural_query_fixture(
+        owner, reviewed_case, query=query, split_metadata=metadata,
+        saved_query_fingerprint_text=saved_fingerprint_text,
+    )
+    manifest = splits.LegalIRSplitManifest.from_mapping(case["preparation_inputs"]["split_manifest"])
+    assert splits.validate_legal_ir_eval_splits(manifest).passed
+    if fingerprint != "authentic":
+        query_hash, actual_fingerprint = splits.legal_ir_split_source_fingerprint(query["source_text"], metadata=metadata)
+        train_hash, train_fingerprint = splits.legal_ir_split_source_fingerprint(original, metadata=metadata)
+        assert query_hash != train_hash and actual_fingerprint == train_fingerprint
+        repaired = replace(manifest, examples=tuple(
+            replace(sample, token_fingerprint=actual_fingerprint)
+            if sample.sample_id == query["split_sample_id"] else sample for sample in manifest.examples
+        ))
+        assert any(item.kind == "near_duplicate" for item in splits.validate_legal_ir_eval_splits(repaired).violations)
+
+    args, inputs = owner.reviewed_mask_arguments_v2(reviewed_case)
+    checkpoint = retrieval.train_reviewed_retriever(*args, **inputs, steps=0, joint_dimension=8)["checkpoint"]
+    model = retrieval.ReviewedLegalJointRetriever(checkpoint,
+        expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint))
+    if fingerprint == "authentic":
+        result = _structural_call(model, owner, case, query, lane, expected, top_k=1, mode="raw")
+        assert result["query_split_guard_verified"] and result["retrieved_count"] == 1
+    else:
+        with pytest.raises(ValueError, match="query source fingerprint differs from split population"):
+            _structural_call(model, owner, case, query, lane, expected, top_k=1, mode="raw")
+
+
+def test_reviewed_rank_uses_the_same_split_view_as_its_admission_replay(
+        reviewed_fixture_owner, reviewed_case, monkeypatch):
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_relation_mask_handoff as handoff
+
+    owner = reviewed_fixture_owner
+    original, selected, _, _ = _reviewed_structural_query_fixture(owner, reviewed_case)
+    foreign_query = {**selected, "source_text": "A separate observer can count stellar clusters."}
+    foreign, query, lane, expected = _reviewed_structural_query_fixture(
+        owner, reviewed_case, query=foreign_query,
+    )
+    args, inputs = owner.reviewed_mask_arguments_v2(reviewed_case)
+    checkpoint = retrieval.train_reviewed_retriever(*args, **inputs, steps=0, joint_dimension=8)["checkpoint"]
+    model = retrieval.ReviewedLegalJointRetriever(checkpoint,
+        expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint))
+    original_view = original["preparation_inputs"]["split_manifest"]
+    foreign_view = foreign["preparation_inputs"]["split_manifest"]
+    assert original_view != foreign_view
+    compile_masks, forward = handoff.compile_reviewed_train_relation_masks_v2, model._model.forward
+    replays, projections = [], []
+
+    def replace_after_replay(*args, **kwargs):
+        result = compile_masks(*args, **kwargs)
+        replays.append(result["reviewed_objective_mask_ready"])
+        if len(replays) == 1:
+            original["preparation_inputs"]["split_manifest"] = foreign_view
+        return result
+
+    def restore_during_projection(*args, **kwargs):
+        projections.append(True)
+        original["preparation_inputs"]["split_manifest"] = original_view
+        return forward(*args, **kwargs)
+
+    monkeypatch.setattr(handoff, "compile_reviewed_train_relation_masks_v2", replace_after_replay)
+    monkeypatch.setattr(model._model, "forward", restore_during_projection)
+    try:
+        with pytest.raises(ValueError, match="query source/exposure identity or declared held-out split differs"):
+            _structural_call(model, owner, original, query, lane, expected, top_k=1, mode="joint")
+    finally:
+        original["preparation_inputs"]["split_manifest"] = original_view
+    assert replays == [True] and projections == []
 
 
 def test_reviewed_inference_replays_current_revocations_and_abstains_without_using_history(
@@ -1461,3 +1568,196 @@ def test_reviewed_v4_posthoc_comparison_refuses_rebound_provenance_or_census(
         row["eligible_rows"] -= 1
     with pytest.raises(ValueError, match=message):
         _score_v4_fixed_comparison(rankings, references, candidates, ranking_depth=2)
+
+@pytest.mark.parametrize("swap", [False, True], ids=["unchanged", "split-and-pin-swap"])
+def test_reviewed_admission_checks_the_snapshot_used_to_rank(
+        reviewed_fixture_owner, reviewed_case, reviewed_trained, monkeypatch, swap):
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
+
+    owner = reviewed_fixture_owner
+    original, query, lane, expected = _reviewed_structural_query_fixture(owner, reviewed_case)
+    inputs = original["preparation_inputs"]
+    keys = ("split_manifest", "expected_split_manifest_sha256")
+    saved = {key: inputs[key] for key in keys}
+    if swap:
+        foreign = {**query, "source_text": "A separate observer can count stellar clusters."}
+        alternate, query, lane, expected = _reviewed_structural_query_fixture(owner, reviewed_case, query=foreign)
+        inputs.update({key: alternate["preparation_inputs"][key] for key in keys})
+        assert inputs["expected_split_manifest_sha256"] != saved["expected_split_manifest_sha256"]
+
+    checkpoint = reviewed_trained["checkpoint"]
+    model = retrieval.ReviewedLegalJointRetriever(
+        checkpoint, expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint))
+    validate = lanes.validate_lane_bundle
+    observed = []
+
+    def restore_before_admission(*args, **kwargs):
+        observed.append(inputs["expected_split_manifest_sha256"])
+        inputs.update(saved)
+        return validate(*args, **kwargs)
+
+    monkeypatch.setattr(lanes, "validate_lane_bundle", restore_before_admission)
+    try:
+        result = _structural_call(model, owner, original, query, lane, expected, top_k=1, mode="raw")
+    except ValueError:
+        if not swap:
+            raise
+        return
+    finally:
+        inputs.update(saved)
+    assert observed
+    if swap:
+        assert result["status"] != "retrieval_completed" and not result["retrieved_count"]
+    else:
+        assert result["status"] == "retrieval_completed" and result["retrieved_count"] == 1
+
+
+@pytest.mark.parametrize("mode", ["lexical", "raw", "joint"])
+@pytest.mark.parametrize("temperature", [1e-40, float.fromhex("0x0.0000000000001p-1022")])
+def test_reviewed_tiny_temperature_returns_finite_weighted_context(
+    reviewed_fixture_owner, reviewed_case, reviewed_query_case, mode, temperature,
+):
+    import math
+
+    args, inputs = _reviewed_case_arguments(reviewed_fixture_owner, reviewed_case)
+    checkpoint = retrieval.train_reviewed_retriever(
+        *args, **inputs, steps=0, temperature=temperature,
+    )["checkpoint"]
+    retriever = retrieval.ReviewedLegalJointRetriever(
+        checkpoint, expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint),
+    )
+    case, query, lane, expected = reviewed_query_case
+    outcome = _structural_call(
+        retriever, reviewed_fixture_owner, case, query, lane, expected, top_k=3, mode=mode,
+    )
+    assert outcome["status"] == "retrieval_completed"
+    assert outcome["retrieved_count"] == 1
+    row = outcome["rows"][0]
+    highest_score = max(row["scores"])
+    exponentials = [math.exp((score - highest_score) / temperature) for score in row["scores"]]
+    expected_weights = [weight / sum(exponentials) for weight in exponentials]
+    assert row["weights"] == pytest.approx(expected_weights, abs=1e-7)
+    assert sum(row["weights"]) == pytest.approx(1.0)
+    assert all(math.isfinite(value) for value in row["context"])
+    candidates = {entry["id"]: entry["vector"]
+                  for entry in case["preparation_inputs"]["formal_lane"]["rows"]}
+    expected_context = sum(
+        torch.tensor(candidates[identity]) * weight
+        for identity, weight in zip(row["retrieved_ids"], expected_weights, strict=True)
+    )
+    assert torch.allclose(torch.tensor(row["context"]), expected_context, rtol=0, atol=1e-6)
+    assert outcome["query_target_access"] is outcome["decoder_context_admitted"] is False
+    assert retriever.checkpoint == checkpoint
+
+
+def _rebind_reviewed_index(owner, case, successor):
+    """Keep the pair body and representations, re-review the changed endpoint dependency."""
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+
+    updated = owner.reviewed_pair_clone_v2(case)
+    inputs = updated["preparation_inputs"]
+    identity, = inputs["endpoint_admissions"]
+    args, kwargs = successor["norm_fixture"].reviewed_assessment_arguments_v2(admission, successor["case"])
+    report = admission.assess_reviewed_norm_admission_v3(*args, **kwargs)
+    assert report["semantic_use_eligible"] and report["fixture_only"]
+    digest = admission.norm_content_adjudication_sha256(report)
+    inputs["endpoint_admissions"][identity] = {
+        "report": report, "args": list(args), "kwargs": kwargs, "expected_report_sha256": digest,
+    }
+    updated["current_endpoint_observations"][identity] = {
+        key: copy.deepcopy(kwargs[key]) for key in ("observed_artifact_sha256s", "observed_pins")
+    }
+    artifact = inputs["body"]["ledger_id"] + ":admission:" + identity
+    artifact_pin, = [row for row in inputs["dependency_manifest"]["artifacts"] if row["artifact_id"] == artifact]
+    assert artifact_pin["artifact_sha256"] != digest
+    artifact_pin["artifact_sha256"] = updated["observed_artifacts"][artifact] = digest
+    owner.refresh_reviewed_pair_ledger_v3(updated)
+    return updated
+
+
+def test_reviewed_checkpoint_replays_governing_correction_outside_both_indexed_norms(
+        reviewed_fixture_owner, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import (
+        _lir02_complete_case, _lir02_corrected_governing_case,
+    )
+
+    owner = reviewed_fixture_owner
+    initial = _lir02_complete_case(tmp_path, sources, mixed=True, nested=True)
+    successor = _lir02_corrected_governing_case(initial)
+    for fixture in (initial, successor):
+        bound = sources.prepare_bound_norm_component_v2(**fixture["arguments"])
+        assert bound["norm_preparation"] == fixture["case"]["preparation"]
+    dependent, parent, duty, permission = initial["case"]["declaration"]["units"]
+    assert dependent["parent_unit_ids"] == [parent["unit_id"]]
+    uses = {duty["unit_id"], permission["unit_id"]}
+    pairs = owner.fixtures.reviewed_pair_fixture_v3(
+        reviewed_norm_case=initial["case"], include_definition=False)
+    index, query, lane, expected = _reviewed_structural_query_fixture(owner, pairs, admission_version="v3")
+    updated = _rebind_reviewed_index(owner, index, successor)
+    before, after = index["preparation"], updated["preparation"]
+    assert before["body"] == after["body"]
+    assert before["ordered_endpoint_sha256"] != after["ordered_endpoint_sha256"]
+    assert {row["unit_id"] for row in before["source_endpoints"]} == uses
+    assert {row["unit_id"] for row in before["formal_endpoints"]} == uses
+
+    args, options = owner.reviewed_mask_arguments_v2(index)
+    fitted = retrieval.train_reviewed_retriever_v3(*args, **options, steps=3, joint_dimension=8)
+    assert fitted["report"]["optimizer_steps"] == 3 and fitted["report"]["changed_parameter_names"]
+    checkpoint = fitted["checkpoint"]
+    path = tmp_path / "reviewed-joint.json"
+    pin = retrieval.checkpoint_digest(checkpoint)
+    file_pin = retrieval.save_checkpoint(checkpoint, path)
+    model = retrieval.ReviewedLegalJointRetriever(
+        retrieval.load_checkpoint(path, file_pin), expected_checkpoint_sha256=pin)
+
+    def rank(current):
+        return _structural_call(model, owner, current, query, lane, expected, top_k=3, mode="joint")
+
+    first = rank(index)
+    assert first["status"] == "retrieval_completed" and first["retrieved_count"] == 1
+    assert first["current_index_differs_from_training"] is False
+    assert first["current_index_handoff_sha256"] == checkpoint["training_handoff_sha256"]
+
+    # Change only the observation of the governing IR, leaving both endpoints and signatures intact.
+    identity, = index["current_endpoint_observations"]
+    ir = parent["ir_artifact_id"]
+    new_digest = updated["current_endpoint_observations"][identity]["observed_artifact_sha256s"][ir]
+    stale = owner.reviewed_pair_clone_v2(index)
+    observed = stale["current_endpoint_observations"][identity]["observed_artifact_sha256s"]
+    assert new_digest != observed[ir]
+    observed[ir] = new_digest
+    with monkeypatch.context() as guard:
+        guard.setattr(model._model, "forward", lambda *_: pytest.fail("stale index reached projection"))
+        denied = rank(stale)
+    assert denied["status"] == "abstained_current_index_unavailable"
+    assert "endpoint_current_training_admission_unavailable:" + identity in denied["abstention_reasons"]
+    assert denied["model_forward_executed"] is False and denied["retrieved_count"] == 0
+    assert denied["rows"][0]["context"] is None and denied["rows"][0]["retrieved_ids"] == []
+
+    # A change inside the real projection must withhold the in-flight result as well.
+    racing = owner.reviewed_pair_clone_v2(index)
+    forward = model._model.forward
+
+    def supersede(*inputs):
+        result = forward(*inputs)
+        racing["current_endpoint_observations"][identity]["observed_artifact_sha256s"][ir] = new_digest
+        return result
+
+    with monkeypatch.context() as guard:
+        guard.setattr(model._model, "forward", supersede)
+        with pytest.raises(ValueError, match="current index eligibility changed during inference"):
+            rank(racing)
+
+    revised = rank(updated)
+    assert revised["status"] == "retrieval_completed" and revised["retrieved_count"] == 1
+    assert revised["checkpoint_sha256"] == pin and model.checkpoint == checkpoint
+    assert revised["current_index_handoff_sha256"] != first["current_index_handoff_sha256"]
+    assert revised["rows"][0]["retrieved_ids"] == first["rows"][0]["retrieved_ids"]
+    selected = revised["rows"][0]["retrieved_endpoint_refs"]
+    assert {item["unit_id"] for item in selected} == uses
+    assert {item["admission_sha256"] for item in selected} == {
+        updated["preparation_inputs"]["endpoint_admissions"][identity]["expected_report_sha256"]}
+    assert not revised["decoder_context_admitted"] and not revised["legal_applicability_verified"]
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == file_pin
+    assert revised["current_index_differs_from_training"] is True

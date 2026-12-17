@@ -99,6 +99,41 @@ def _pins(owners):
     return result
 
 
+def _comparison_source_version(raw, descriptor, view_report, *, rendered=None):
+    """Construct the exact source version of a replayed comparison view."""
+    document = view_report["document"]
+    if rendered is None:
+        from . import legal_official_document_views as official
+
+        origin = "official"
+        text = document["document_text"]
+        profile = document["parser_profile"]
+        normalization = official.NORMALIZATION_PROFILE
+        view_identity = {"normalized_view_identity": view_report["normalized_view"]}
+    else:
+        from . import legal_parent_source_alignment as alignment
+
+        origin = "rendered"
+        text = rendered["text"]
+        profile = normalization = alignment.RENDER_PROFILE
+        view_identity = {"decoder_profile": document["decoder_profile"],
+                         "coordinate_origin": rendered["coordinate_origin"]}
+    identity = {key: descriptor[key] for key in
+                ("url", "legal_id", "edition", "package_id", "granule_id", "raw_sha256", "raw_bytes")}
+    identity.update(origin=origin, extraction_profile=profile, normalization_profile=normalization,
+                    extracted_text_sha256=_sha(text.encode("utf-8")), **view_identity)
+    identity_sha = _sha(base._plain(identity, contracts.MAX_RECORD_BYTES))
+    version = source.build_source_version(
+        source_id="official-comparison-" + origin + ":sha256:" + identity_sha,
+        release_id="govinfo:" + descriptor["package_id"] + ";granule=" + descriptor["granule_id"]
+            + ";raw-sha256=" + descriptor["raw_sha256"],
+        edition=str(descriptor["edition"]), provision_id=descriptor["legal_id"],
+        raw_bytes=raw, expected_raw_sha256=descriptor["raw_sha256"],
+        extracted_text=text, expected_extracted_sha256=identity["extracted_text_sha256"],
+        extraction_profile=profile, normalization_profile=normalization, media_type="text/html", historical_aliases=[])
+    return version, text
+
+
 def _inputs(arguments, bounds):
     """All raw pins and finite nested budgets precede operation-owner imports."""
     corpus_bytes = arguments["base_corpus_bytes"]
@@ -344,26 +379,9 @@ def build_parent_alignment_corpus(*, base_corpus_bytes, expected_base_corpus_pin
         for origin in ("official", "rendered"):
             if not available or origin == "rendered" and rendered is None:
                 continue
-            text = (view_report["document"]["document_text"] if origin == "official" else rendered["text"])
-            profile = (view_report["document"]["parser_profile"] if origin == "official" else owners[0].RENDER_PROFILE)
-            normalization = owners[1].NORMALIZATION_PROFILE if origin == "official" else owners[0].RENDER_PROFILE
-            identity = {key: descriptor[key] for key in ("url", "legal_id", "edition", "package_id", "granule_id", "raw_sha256", "raw_bytes")}
-            identity.update(origin=origin, extraction_profile=profile, normalization_profile=normalization,
-                            extracted_text_sha256=_sha(text.encode("utf-8")))
-            if origin == "official":
-                identity["normalized_view_identity"] = view_report["normalized_view"]
-            else:
-                identity["decoder_profile"] = view_report["document"]["decoder_profile"]
-                identity["coordinate_origin"] = rendered["coordinate_origin"]
-            identity_sha = _sha(base._plain(identity, contracts.MAX_RECORD_BYTES))
-            candidate_version = source.build_source_version(
-                source_id="official-comparison-" + origin + ":sha256:" + identity_sha,
-                release_id="govinfo:" + descriptor["package_id"] + ";granule=" + descriptor["granule_id"]
-                    + ";raw-sha256=" + descriptor["raw_sha256"],
-                edition=str(descriptor["edition"]), provision_id=descriptor["legal_id"],
-                raw_bytes=documents[index]["raw_bytes"], expected_raw_sha256=descriptor["raw_sha256"],
-                extracted_text=text, expected_extracted_sha256=identity["extracted_text_sha256"],
-                extraction_profile=profile, normalization_profile=normalization, media_type="text/html", historical_aliases=[])
+            candidate_version, text = _comparison_source_version(
+                documents[index]["raw_bytes"], descriptor, view_report,
+                rendered=rendered if origin == "rendered" else None)
             version_cid = candidate_version["record_cid"]
             if version_cid in comparison_versions:
                 version = comparison_versions[version_cid]

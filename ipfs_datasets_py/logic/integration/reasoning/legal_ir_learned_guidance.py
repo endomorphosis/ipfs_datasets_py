@@ -290,24 +290,34 @@ class TrustedFeedbackAblationEvidence(_SerializableMapping):
     block_reasons: tuple[str, ...] = ()
     metric_deltas: Mapping[str, float] = field(default_factory=dict)
     schema_version: str = TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION
+    metric_tolerance: float = 0.0
 
     @property
     def heldout_benefit(self) -> bool:
-        return (
-            self.heldout_improvement > 0.0 and self.heldout_improvement >= self.minimum_improvement
+        return _measured_feedback_benefit(
+            self.primary_metric, self.baseline_primary_value, self.candidate_primary_value,
+            self.heldout_improvement, self.minimum_improvement, self.metric_deltas,
         )
 
     @property
     def production_writes_allowed(self) -> bool:
+        training_ids = _trusted_feedback_sample_ids(self.training_sample_ids)
+        heldout_ids = _trusted_feedback_sample_ids(self.heldout_sample_ids)
+        if not (training_ids and heldout_ids):
+            return False
         return (
-            bool(self.holdout_id)
-            and bool(self.heldout_sample_ids)
-            and self.fixed_sample_set
-            and self.holdout_isolated
+            self.schema_version == TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION
+            and _measured_feedback_guards(
+                self.ablation_id, self.holdout_id, self.primary_metric,
+                self.metric_deltas, self.metric_tolerance, self.block_reasons,
+            )
+            and training_ids.isdisjoint(heldout_ids)
+            and self.fixed_sample_set is True
+            and self.holdout_isolated is True
             and self.heldout_benefit
-            and self.source_copy_guard_passed
-            and self.symbolic_validity_guard_passed
-            and self.metric_guardrails_passed
+            and self.source_copy_guard_passed is True
+            and self.symbolic_validity_guard_passed is True
+            and self.metric_guardrails_passed is True
             and not self.block_reasons
         )
 
@@ -332,6 +342,7 @@ class TrustedFeedbackAblationEvidence(_SerializableMapping):
                 for key, value in sorted(self.metric_deltas.items())
             },
             "metric_guardrails_passed": self.metric_guardrails_passed,
+            **({"metric_tolerance": self.metric_tolerance} if self.metric_tolerance else {}),
             "minimum_improvement": round(self.minimum_improvement, 12),
             "primary_metric": self.primary_metric,
             "production_writes_allowed": self.production_writes_allowed,
@@ -364,6 +375,72 @@ _TRUSTED_FEEDBACK_PRIMARY_METRICS = (
 )
 
 
+def _measured_feedback_guards(
+    experiment: str, holdout: str, metric: str, deltas: Mapping[str, float],
+    tolerance: float, reasons: Sequence[str],
+) -> bool:
+    """An aggregate can veto, but cannot override, an adverse measured guard."""
+    if (not all(type(name) is str and name and name.strip() == name
+                for name in (experiment, holdout, metric))
+            or type(reasons) not in (list, tuple) or reasons
+            or not isinstance(deltas, Mapping) or metric not in deltas):
+        return False
+    copies = {"source_copy_penalty", "source_copy_reward_hack_penalty"}.intersection(deltas)
+    symbolic = "symbolic_validity_success_rate"
+    if not copies or symbolic not in deltas:
+        return False
+    try:
+        return (
+            type(tolerance) in (int, float) and math.isfinite(tolerance) and tolerance >= 0
+            and all(type(deltas[name]) in (int, float) and math.isfinite(deltas[name])
+                    and deltas[name] >= -tolerance for name in copies | {symbolic})
+        )
+    except OverflowError:
+        return False
+
+
+def _measured_feedback_benefit(
+    metric: str, baseline: float, candidate: float, improvement: float,
+    minimum: float, deltas: Mapping[str, float],
+) -> bool:
+    """Bound a claimed gain by the observed pair, including repeated controls."""
+    if not (type(metric) is str and metric and metric.strip() == metric and isinstance(deltas, Mapping)):
+        return False
+    try:
+        if not all(type(value) in (int, float) and math.isfinite(value)
+                   for value in (baseline, candidate, improvement, minimum)):
+            return False
+        if minimum < 0 or improvement <= 0 or improvement < minimum:
+            return False
+        measured = (baseline - candidate if metric in _TRUSTED_FEEDBACK_LOWER_IS_BETTER
+                    else candidate - baseline)
+        if not math.isfinite(measured) or measured <= 0:
+            return False
+        # The producer rounds both means, their delta and the minimum repeat
+        # gain independently to 12 places. A repeat minimum can be below the
+        # mean. It cannot exceed it, even when the reported direction is loss.
+        tolerance = 2e-12 + math.ulp(baseline) + math.ulp(candidate)
+        if improvement - measured > tolerance:
+            return False
+        if metric in deltas:
+            delta = deltas[metric]
+            return (type(delta) in (int, float) and math.isfinite(delta)
+                    and delta >= 0 and abs(delta - measured) <= tolerance)
+        return True
+    except OverflowError:
+        return False
+
+
+def _trusted_feedback_sample_ids(value: Any) -> frozenset[str] | None:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        return None
+    sample_ids = tuple(value)
+    if any(type(item) is not str or not item or item.strip() != item for item in sample_ids):
+        return None
+    distinct = frozenset(sample_ids)
+    return distinct if len(distinct) == len(sample_ids) else None
+
+
 def evaluate_trusted_feedback_ablation(
     baseline_metrics: Mapping[str, Any] | Any,
     candidate_metrics: Mapping[str, Any] | Any,
@@ -383,29 +460,32 @@ def evaluate_trusted_feedback_ablation(
     are averaged across families, so a caller cannot obtain a pass by relying
     on mapping order.  The source-copy and symbolic-validity guards are always
     checked when present and missing hard-guard evidence blocks the receipt.
+    An empty training roster still yields diagnostic metrics, without permission
+    to update any sample.
     """
 
-    baseline = _flatten_ablation_metrics(_as_mapping(baseline_metrics))
-    candidate = _flatten_ablation_metrics(_as_mapping(candidate_metrics))
-    baseline_id = str(
-        baseline_holdout_id
-        or _as_mapping(baseline_metrics).get("holdout_id")
-        or _as_mapping(baseline_metrics).get("canary_id")
-        or holdout_id
-        or ""
+    baseline_input = _as_mapping(baseline_metrics)
+    baseline, baseline_families = _flatten_ablation_metrics(baseline_input)
+    candidate_input = _as_mapping(candidate_metrics)
+    candidate, candidate_families = _flatten_ablation_metrics(candidate_input)
+    # A preferred spelling cannot hide a different validation split.
+    baseline_ids = (baseline_holdout_id, baseline_input.get("holdout_id"), baseline_input.get("canary_id"))
+    candidate_ids = (candidate_holdout_id, candidate_input.get("holdout_id"), candidate_input.get("canary_id"))
+    observed_ids = [value for value in (holdout_id, *baseline_ids, *candidate_ids)
+                    if value is not None and value != ""]
+    resolved_holdout_id = observed_ids[0] if observed_ids and type(observed_ids[0]) is str else ""
+    fixed = (
+        bool(resolved_holdout_id)
+        and bool(holdout_id or (any(baseline_ids) and any(candidate_ids)))
+        and resolved_holdout_id.strip() == resolved_holdout_id
+        and all(type(value) is str and value == resolved_holdout_id for value in observed_ids)
     )
-    candidate_id = str(
-        candidate_holdout_id
-        or _as_mapping(candidate_metrics).get("holdout_id")
-        or _as_mapping(candidate_metrics).get("canary_id")
-        or holdout_id
-        or ""
-    )
-    resolved_holdout_id = str(holdout_id or baseline_id or candidate_id)
-    fixed = bool(resolved_holdout_id) and baseline_id == candidate_id == resolved_holdout_id
-    train_ids = tuple(sorted({str(value) for value in training_sample_ids if str(value)}))
-    heldout_ids = tuple(sorted({str(value) for value in heldout_sample_ids if str(value)}))
-    isolated = bool(heldout_ids) and not set(train_ids).intersection(heldout_ids)
+    train_scope = _trusted_feedback_sample_ids(training_sample_ids)
+    heldout_scope = _trusted_feedback_sample_ids(heldout_sample_ids)
+    train_ids = tuple(sorted(train_scope or ()))
+    heldout_ids = tuple(sorted(heldout_scope or ()))
+    overlapping_ids = set(train_ids).intersection(heldout_ids)
+    isolated = bool(train_ids and heldout_ids) and not overlapping_ids
     metric = str(primary_metric or "")
     if not metric:
         metric = next(
@@ -416,6 +496,11 @@ def evaluate_trusted_feedback_ablation(
             ),
             "",
         )
+    # Each compared score must have the same observation population.
+    matched = all(
+        baseline_families[name] == candidate_families[name]
+        for name in baseline_families.keys() & candidate_families.keys()
+    )
     before = _finite_float(baseline.get(metric)) if metric else None
     after = _finite_float(candidate.get(metric)) if metric else None
     raw_minimum = float(minimum_improvement)
@@ -467,9 +552,17 @@ def evaluate_trusted_feedback_ablation(
     reasons: list[str] = []
     if not fixed:
         reasons.append("fixed_holdout_identity_missing_or_mismatched")
-    if not heldout_ids:
+    if not matched:
+        reasons.append("heldout_metric_families_mismatched")
+    if train_scope is None:
+        reasons.append("training_sample_ids_invalid")
+    elif not train_ids:
+        reasons.append("training_samples_missing")
+    if heldout_scope is None:
+        reasons.append("heldout_sample_ids_invalid")
+    elif not heldout_ids:
         reasons.append("heldout_samples_missing")
-    if not isolated:
+    if overlapping_ids:
         reasons.append("train_holdout_overlap")
     if not metric or before is None or after is None:
         reasons.append("primary_metric_missing")
@@ -489,9 +582,13 @@ def evaluate_trusted_feedback_ablation(
     descriptor = {
         "baseline": baseline,
         "candidate": candidate,
+        **({"baseline_families": baseline_families, "candidate_families": candidate_families}
+           if any(names != (None,) for names in (*baseline_families.values(), *candidate_families.values()))
+           else {}),
         "heldout_sample_ids": heldout_ids,
         "holdout_id": resolved_holdout_id,
         "minimum_improvement": minimum,
+        **({"metric_tolerance": tolerance} if tolerance else {}),
         "primary_metric": metric,
         "training_sample_ids": train_ids,
     }
@@ -509,7 +606,8 @@ def evaluate_trusted_feedback_ablation(
         holdout_isolated=isolated,
         source_copy_guard_passed=copy_passed,
         symbolic_validity_guard_passed=symbolic_passed,
-        metric_guardrails_passed=not non_hard_regressions,
+        metric_tolerance=tolerance,
+        metric_guardrails_passed=matched and not non_hard_regressions,
         block_reasons=tuple(reasons),
         metric_deltas=deltas,
     )
@@ -1290,37 +1388,53 @@ def _family_metric_mapping(payload: Mapping[str, Any]) -> dict[str, dict[str, fl
     return result
 
 
-def _flatten_ablation_metrics(payload: Mapping[str, Any]) -> dict[str, float]:
-    """Return deterministic mean metrics from flat or per-family evidence."""
-
-    candidates: list[Mapping[str, Any]] = []
-    for key in (
-        "view_family_metrics",
-        "legal_ir_view_family_metrics",
-        "family_metrics",
-        "metrics",
-    ):
+def _flatten_ablation_metrics(
+    payload: Mapping[str, Any],
+) -> tuple[dict[str, float], dict[str, tuple[str | None, ...]]]:
+    """Keep the observed family membership of each deterministic mean."""
+    candidates = [(None, payload)]
+    for key in ("view_family_metrics", "legal_ir_view_family_metrics", "family_metrics", "metrics"):
         nested = payload.get(key)
         if isinstance(nested, Mapping):
             if all(isinstance(value, Mapping) for value in nested.values()):
-                candidates.extend(value for value in nested.values() if isinstance(value, Mapping))
+                if not all(type(name) is str and name for name in nested):
+                    return {}, {}
+                candidates = sorted(nested.items())
             else:
-                candidates.append(nested)
+                candidates = [(None, nested)]
             break
-    if not candidates:
-        candidates = [payload]
     values: dict[str, list[float]] = {}
-    aliases = {
-        "source_copy_loss": "source_copy_penalty",
-        "symbolic_validity": "symbolic_validity_success_rate",
-    }
-    for metrics in candidates:
-        for raw_name, raw_value in metrics.items():
-            name = aliases.get(str(raw_name), str(raw_name))
-            number = _finite_float(raw_value)
-            if number is not None:
-                values.setdefault(name, []).append(number)
-    return {name: sum(items) / len(items) for name, items in sorted(values.items()) if items}
+    observed: dict[str, list[str | None]] = {}
+    aliases = {"source_copy_loss": "source_copy_penalty", "symbolic_validity": "symbolic_validity_success_rate"}
+    for family, metrics in candidates:
+        declared = metrics.get("observed_metrics")
+        if "observed_metrics" in metrics:
+            if type(declared) not in (list, tuple) or not all(type(k) is str for k in declared):
+                return {}, {}
+            declared = {aliases.get(key, key) for key in declared}
+        seen = {}
+        for key, value in metrics.items():
+            name = aliases.get(key, key)
+            if type(name) is not str or (declared is not None and name not in declared):
+                continue
+            if type(value) not in (int, float):
+                continue
+            try:
+                number = float(value)
+            except OverflowError:
+                return {}, {}
+            if not math.isfinite(number):
+                continue
+            if (name in ("source_copy_penalty", "source_copy_reward_hack_penalty") and number < 0
+                    or name == "symbolic_validity_success_rate" and not 0 <= number <= 1
+                    or name in seen and seen[name] != number):
+                return {}, {}
+            seen[name] = number
+        for name, value in seen.items():
+            values.setdefault(name, []).append(value)
+            observed.setdefault(name, []).append(family)
+    means = {name: sum(items) / len(items) for name, items in sorted(values.items())}
+    return means, {name: tuple(identities) for name, identities in sorted(observed.items())}
 
 
 def _resolve_fixed_canary_id(

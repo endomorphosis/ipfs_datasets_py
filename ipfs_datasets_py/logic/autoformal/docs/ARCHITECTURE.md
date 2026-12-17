@@ -1,5 +1,61 @@
 # Architecture and owner map
 
+## Evidence for feedback updates
+
+LIR-22 uses the existing
+[feedback trainer](../../../optimizers/logic_theorem_optimizer/trusted_feedback_trainer.py),
+[comparison owner](../../../optimizers/logic_theorem_optimizer/proof_feedback_ablation.py)
+and [guidance evidence](../../integration/reasoning/legal_ir_learned_guidance.py).
+The comparison copies one committed, generalizable model state for every
+arm and repeat. It binds exact sample inputs, membership and source
+isolation. The trainer checks the selected training sample and the
+reported improvements before opening a write. For a four-arm result it
+also checks the baseline inside the transaction. Each accepted update
+advances the expected state for the remaining items in that batch.
+
+A fixed-holdout summary supports the existing summary checks. If a report
+also provides control arms, the trainer replays all their measurements
+and verifies the summary against them. An incomplete control record
+cannot fall back to the summary. The comparison does not authorize a
+new interpretation, certify a proof or establish model generalization.
+
+## Reservation cleanup
+
+For LIR-20 and LIR-23, the [decoder reservation](../../../optimizers/logic_theorem_optimizer/autoencoder_daemon_resources.py)
+keeps the productive deadline separate from the native cleanup deadline.
+It attempts disk retention and native release independently under the
+original cleanup limit. Failure leaves disk space charged. An explicit
+release still requires the owner to confirm durable artifacts.
+
+A [parented phase](../../../optimizers/logic_theorem_optimizer/parented_phase_resources.py)
+checks its native consumers before releasing its lease. A live consumer,
+a live process group or an inconclusive check retains custody. Once work
+has stopped, [ResourceLease.stop_auto_renewal](../../../optimizers/logic_theorem_optimizer/resource_scheduler.py)
+can signal the local heartbeat even when the cleanup deadline prevents a
+scheduler write. A renewal already in flight may finish. Only the scheduler
+can confirm release.
+
+The scheduler checks root child-process capacity under the first admission
+lock. An oversized request leaves the queue and ledger unchanged. A timeout
+waiting for that lock has a request identity for cleanup. A later empty
+snapshot alone cannot resolve a pending cleanup.
+
+## Native process evidence and mixed preservation
+
+For LIR-14 and LIR-22, the [process runner](../../backends/process.py)
+requires an integer status of zero for a successful exit. An absent or
+malformed code supplies neither a success nor a signal number. Explicit
+timeout, cancellation and resource observations keep their own causes.
+The [preservation owner](../legal_native_ast_preservation_native.py)
+also checks the command, runtime, process cleanup, compiled artifacts
+and axiom reports before it can accept a concrete build.
+
+For mixed expressions, both native input checks use the same JSON depth
+limit of 96 as [preparation](../legal_native_ast_preservation.py).
+Nesting in the serialized typed expression and its report can exceed
+the default depth of 64. The other profiles retain their existing limits.
+Size bounds, independent hashes and full semantic replay still apply.
+
 ## Leanstral audits and submitted proofs
 
 The [registry](../../modal/leanstral_theorems.py) builds the expected
@@ -26,6 +82,205 @@ use reflexivity for literal commitments. Both paths test string
 nonemptiness by UTF-8 byte count, which avoids reducing a list of
 characters in the kernel.
 
+## Checked proof strategies
+
+[Checked feedback](../../integration/reasoning/legal_ir_proof_feedback.py)
+assigns a positive proof to the selected sample's partition key. A record
+can carry a valid digest and a consistent TRAIN label for some other key.
+The target checks the selected sample ID against that key and recomputes
+the feedback ID after reading the sample. The primary trainer and auxiliary
+heads both use this check.
+
+[Leanstral](../../modal/leanstral.py) compares two to eight fixed strategy
+IDs. For fresh submissions, `train_leanstral_proof_policy` checks the
+same task and exact set of required theorem IDs under a shared kernel
+deadline and output budget. The proposer supplies the main proof and
+each required supplemental proof. The reward is `1024 / (1024 + B)`,
+where `B` counts their combined UTF-8 bytes after the renderer trims
+each body. A rejected or incomplete comparison retains its attempted
+validations and leaves the policy unchanged. The same applies if two
+submissions render the same module or the sample changes during checking.
+The main proof is limited to 12,000 UTF-8 bytes. For comparison, the
+trainer trims each proof body and treats CRLF and LF as the same line
+ending. The receipts preserve the exact checked source. Two proposals
+that differ only in line endings leave the policy and its source history
+unchanged.
+
+For one cached theorem, `train_leanstral_proof_policy_from_cache` takes
+the selected target theory and its independent digest, the theorem ID,
+each proposed body with its checked target and feedback, the independent
+`expected_feedback_ids` map keyed by strategy and a `partition_policy`.
+The caller must select those IDs and the split before processing
+candidates. The learner checks the exact current receipt and regenerates
+the full raw Lean module. It counts bytes after the generator's line-ending
+normalization. Translation sidecars, stale contexts, swapped assignments,
+duplicate submissions, HOLDOUT feedback and fictional compiler identities
+cannot produce a cached update. A comparison covers a single source,
+obligation, version set and toolchain. A failed comparison raises before
+the source is consumed.
+
+Both training entry points require the independently selected feedback
+partition policy. The fresh path assigns the exact sample ID before opening
+the Lean budget. HOLDOUT remains available for proof checking and
+evaluation. A live strategy update requires bounded native observations
+for every submitted proof. Fictional verifier receipts retain their
+diagnostic rewards without updating strategy weights. Every updated
+policy binds the partition policy digest. A policy with earlier observations
+and no split binding remains readable for ranking and requires a fresh
+policy to continue training.
+
+The returned policy applies one expected-reward gradient step on that
+fixed comparison. It retains at most 64 unique source hashes and a single
+toolchain identity. Weights order future attempts. Every future proof
+still requires verification. A policy update supplies no statutory
+interpretation, generator training permission or corpus admission.
+
+### Constructive Lean proof proposals
+
+`KernelTargetGenerator.generate` accepts the explicit
+`lean-constructive-intro-search/v1` proof profile for one selected Lean
+theorem. It emits a fixed tactic body that tries introductions,
+assumptions, reflexivity, constructors, conjunction elimination and
+bounded local search. The generated source retains the original
+statement, records the selected profile and reports an unchecked
+candidate. The existing Lean backend decides acceptance for the exact
+declaration and proposition under its ordinary resource and axiom
+policy. Combining a profile with a supplied proof body, selecting an
+unknown profile or choosing another kernel is refused.
+
+On eight fresh fictional goals and one submission per goal, neither
+learned ranking solved a goal. The fixed tactic baseline solved two.
+A separate constructive diagnostic chose the same recipe for every
+goal after the rankings had been scored and solved all eight. The
+opt-in generator's independent installed-Lean controls accepted a
+constructive goal and rejected an unsolved implication. These are
+proof tests on supplied formal statements.
+
+## Temporal qualifiers and proof readiness
+
+For LIR-07 and LIR-23, the [deontic parser](../../deontic/utils/deontic_parser.py)
+keeps a complete date or hearing qualifier separate from the action at
+a clause boundary. In “file by June 12 and archive the record”, cutting
+at the date would drop the second instruction. The parser retains the
+action and the [IR](../../deontic/ir.py) uses the two spans to detect
+this unresolved attachment. Formula promotion stops, and the
+[typed compiler](../../legal_ir/canonical_compiler.py) abstains on
+that qualifier. Projection revision v9 introduced these boundary checks.
+
+Projection revision v10 also holds an action cut before “no more than”
+or “not more than” unless a typed deadline accounts for the source span,
+amount, unit and calendar. The parser and IR use the same duration
+grammar, including the end of the phrase. For example, “3 day-shift
+trainees” cannot satisfy the deadline check with “3 day”. A retained
+warning also blocks the flat projection. Formula export checks the
+source again before using a saved readiness decision.
+
+Explicit partial compilation can keep a separate supported rule while
+reporting the omitted one. With no supported rule left it abstains. The
+counted clause still needs a reviewed relational representation.
+Earlier outputs retain their own compiler configurations and sources.
+
+The [formula builder](../../deontic/formula_builder.py) preserves the
+calendar relation, numeric field boundaries and duration comparator.
+Numeric dates must be possible in at least one day/month order. This
+check leaves locale and century undecided. February 29 without a year
+is possible. A date the parser marks unsupported stays in the evidence
+and blocks promotion. The check covers the parser’s named calendar and
+numeric `by` forms. It does not compute a legal deadline.
+
+All distinct supported temporal predicates and explicit procedure
+prerequisites survive rendering. Ordering alone remains provenance.
+The existing three-condition and three-exception limits still apply.
+An omitted substantive predicate blocks the formula. The legacy proof
+queue now requires both parser permission and current formula readiness.
+It preserves the caller’s Boolean or list validation format. The
+[typed exports](../../deontic/exports.py) keep parser diagnostics
+separate from active formula blockers. Eligibility for checking supplies
+no proof or legal review.
+
+The [decoder](../../deontic/decoder.py) can receive two records for
+“Upon receipt of an application”. One records receipt of the application,
+the other identifies the inspection it triggers. It renders the phrase
+once when both records have the same verified source span and anchor.
+Both records keep their provenance. A different occurrence, an extra
+relation or conflicting source evidence stays visible.
+
+## Approval and permission
+
+Projection v11 keeps the count and deadline checks from v10. The parser
+also retains a literal, unquoted “only with” approval requirement in
+`field_spans["approval_requirement"]`. For a cue inside an action the
+span extends through the end of the action. A fronted cue such as
+“Only with prior consent may …” retains the marker alone so an actor
+or approver boundary need not be inferred.
+
+The flat profile leaves the direction of the implication open. It
+does not add an ordinary `if` condition. A retained warning or a
+matching source cue blocks proof promotion and flat projection. When
+offsets are missing or stale, a unique literal action can still expose
+the cue. Explicit partial mode can keep an unrelated supported duty.
+Preflight checks the source before requesting any decoder output.
+
+This English pattern covers approval, consent, authorization and permission
+with a limited set of modifiers. Quoted cues, “not only with” and a
+bare “with” do not trigger it. An unflagged source still needs review.
+
+## From proof eligibility to dispatch
+
+For LIR-07, LIR-14 and LIR-23, the export manifest counts emitted proof
+candidates and repair rows. A parser flag alone cannot produce a candidate.
+A denial from the typed exporter also clears copied legacy candidate
+flags. The [TDFOL bridge](../../bridge/fol_tdfol.py) checks proof rows,
+formula records and available parser and norm views before selecting a
+formula. It rebuilds complete batches with the existing formula builder.
+If one view withholds a source, another view cannot promote that source.
+An unidentifiable refusal prevents separating the remaining inputs safely.
+
+Other identified sources in a mixed document can still proceed. A blocked
+source disables whole-document synthesis and compiler guidance. The
+[router](../../bridge/external_prover_router.py) checks incoming records
+before trying formula or text fallbacks. Each withheld source counts as a
+failed eligibility check with `dispatched=False`. If all sources are blocked,
+the router stays uninitialized and evaluation is partial. Parser success
+and router compatibility measures alone provide no kernel evidence.
+
+## Proof and review input integrity
+
+The [claim](../../ir_core/claims.py) and [backend](../../ir_core/protocols.py)
+readers validate ordered evidence before constructing immutable tuples.
+Treating a mapping as a list could otherwise preserve only its keys and
+hide a change under an existing digest. [Canonicalization](../../ir_core/canonical.py)
+reuses up to 512 immutable decoded JSON pointers for exact strings of at
+most 1,024 characters. Oversized paths and subclasses use the uncached
+decoder. Invalid escapes still fail on every call.
+
+The [offline proof cache](../../legal_ir/proof_cache.py) checks every
+declared sample identity against the corresponding verified record before
+inserting a batch. Older path-only manifests remain readable. This preflight
+cannot undo a later filesystem failure during insertion.
+
+For LIR-05 and LIR-06, V2 and V3 retain exact signed identifiers. The
+[review tracker](../legal_norm_content_adjudication_v1.py) rejects outer
+whitespace, control characters and format characters at either end of the
+source, release, edition and provision fields. The [reviewed span consumer](../../../optimizers/logic_theorem_optimizer/legal_span_consumer_binding.py)
+requires nondecreasing assessment times from preparation through callback
+entry and exit. A failed exit check suppresses the result. Any callback
+side effects remain the caller's responsibility.
+
+The V2 and V3 reviewers sign hashes of the material they examined.
+A declaration from either reviewed profile, even a superseded one, cannot
+establish an independent examination. The same rule covers the review
+subject, prepared units, typed AST projection, source bindings, context
+packet and the current preparation's complete inventory of producer hashes.
+The check recognizes top-level declaration schemas and compares whole
+documents by canonical hash, including differently formatted JSON copies. A separate review record
+can still cite those inputs. Opaque attachments retain their existing
+identity checks. A passing check alone cannot establish legal accuracy.
+
+Reviewed callbacks must also return control with ordinary JSON rows.
+The shared checkpoint digest intentionally treats arrays and tuples alike.
+The reviewed consumer checks row types again before accepting the result.
+
 ## Proof feedback and evaluation
 
 The [proof router](../../integration/reasoning/legal_ir_proof_router.py)
@@ -38,16 +293,58 @@ Missing verification supplies no failure-training label. Counterexample
 reduction requires independent replay. Conflicting obligation and
 translation identities invalidate carried evidence.
 
+The router keeps the checked statement and formula ID separately from
+the mutable Hammer goal. It validates intermediate Hammer results
+before reconstruction and checks them again on return. The runner
+checks the selected statement and supplied identifiers before creating
+guidance. A callback cannot replace another route's selected metadata.
+
+Generated graph edges bind the document hash and triple position.
+The deterministic route compares the source triple. The router and
+batch runner also check the selected document across solver and
+producer calls. A mismatched document invalidates the request before
+fallback. Older unpinned requests cannot establish document identity.
+Deterministic attestations require literal booleans.
+
+[Historical replay](../../../optimizers/logic_theorem_optimizer/legal_ir_proof_feedback_replay.py)
+recomputes each obligation's address before looking in the cache.
+For a graph edge, the address includes the document hash and triple
+position when supplied. The current Hammer adapter checks the selected
+document on cache hits and checks both the submitted document and the
+current binding across premise and router callbacks.
+
+For a positive summary with an attached route, replay verifies the
+goal, trust policy, backend and checker. It saves the proof and
+reconstruction receipt IDs and premise families derived from the
+route. Only the coordinator can reduce an attached result to a cache
+entry. Detached executor summaries retain their own identifiers.
+The v7 profile reads the complete stored result without filling in
+missing evidence. Earlier cache profiles require fresh execution.
+
 The [release coordinator](../legal_release_coordinator_v1.py) compares
 canonical reviewed source-version bytes. A nonblank packaged scope
 label must identify the reviewed instrument. This prevents value
 coercion and unrelated scope labels from passing a resealed release.
 
+The local coordinator snapshots the selected records, hashes their
+referenced files and records file identities under the release
+directory lock. It checks each named
+generation before linking the receipt and after synchronizing the
+directory. If a reference changes or the release directory moves, the
+coordinator refuses the seal and synchronizes removal of its own
+receipt if it can still confirm ownership. Cleanup failures accompany
+the original publication error. Verify the referenced bytes again when
+consuming the receipt from storage.
+
 The [roundtrip owner](../../legal_ir/canonical_roundtrip.py) sends the
 fixed stage name `t1_decompile` to the source-withheld decompiler.
 Caller labels can contain the original text. They stay on the outer
 request and L1 receipt. Saved cycles must bind their T1 request to
-the canonical IR and policy. Older cycles with caller-derived stage
+the canonical IR and policy. Each saved compiler stage also checks
+its request and source identifiers, policy and configuration. Successful
+traces bind the input request to the returned IR. Detecting a wholly
+consistent replacement request still requires an independently selected
+outer request. Older cycles with caller-derived stage
 labels retain their historical evidence only. The [F18 guide](guides/legal_span_conditions_fullspan_training_v1.md#checking-a-saved-candidate-pair)
 explains which saved model outputs the comparison authenticates.
 
@@ -65,6 +362,32 @@ Both require full replay of the same physical inputs. The worksheet ends
 at unanswered questions. Signing and adjudication retain their existing
 domains. Reviewed admission V2 and V3 share the
 [process evidence checks](guides/legal_norm_content_adjudication_v1.md#independent-process-evidence).
+
+## Proof cache identity and authority
+
+[Hammer](../../hammers/proof_cache.py) hashes each text obligation as
+the UTF-8 bytes of the exact string prefixed by
+`hammer-obligation-text/v2` and one zero byte. Spaces, tabs, Unicode
+composition and line endings can change a literal. Legacy keys stay
+readable by their original digest. Structured obligations retain canonical
+JSON key ordering. A fresh text lookup cannot inherit a normalized hash.
+
+The [common cache](../../common/proof_cache.py), Hammer, legal records and
+migration share strict decoding of persisted JSON. Duplicate fields and
+non-finite numbers fail decoding. Proof flags require boolean values.
+Migrating a legal record requires replay of its bound evidence before
+it can supply independent proof authority.
+
+The [store](../../common/duckdb_proof_store.py) evaluates each caller's
+trust and evidence limits against the serialized observation, including
+results produced or received while waiting. A refusal preserves the
+existing evidence. A theorem request can retry an ordinary advisory
+candidate. A candidate request cannot overwrite a theorem. The
+[coordinator](../../common/duckdb_proof_coordination.py) checks the live
+claim again after serialization and serializes store deletion with claim
+retirement. Invalidation prevents a late producer from publishing over
+a replacement. These concurrency guarantees apply within the owning
+process.
 
 ## Proof selection and source fingerprint replay
 
@@ -91,7 +414,200 @@ graph identity and structured retrieval the same definition selection.
 Declared norm uses retain their independent review evidence. The derived
 link carries no additional evidence and grants no authority.
 
+The reviewed graph adapter emits each nested application once from the
+dependent definition’s IR. It identifies both ASTs and the admission
+record without issuing a new review record. Structural containment runs
+in the opposite direction. The [selector contract](guides/legal_corpus_norm_definition_adapter.md#nested-uses-in-reviewed-graphs)
+explains how to cover both edges in a proposed crosswalk.
+
+In the mixed V3 project, the selected parent enters the complete IR digest
+and the child source-use binding. Two reviewed choices can share one
+typed expression and source occurrence but require different generated
+instances. Validation regenerates the project against the current graph.
+The single-definition realization profile refuses multiple definitions.
+
+### Checking a two-definition dependency
+
+The source-bound V2 preparation and native APIs accept the explicit pair
+`instance_identity_profile="reviewed-source-use/v1"` and
+`definition_application_profile="nested-whole-norm-definition-expansion/v1"`.
+Start with V4 preservation of the complete reviewed source component. Pass
+the same independently pinned component inputs, graph, admission and
+original review arguments through preparation, validation and native
+replay. A stored packet cannot select the profile.
+
+To compare a reviewed training batch with a prepared project, first
+match the admission assessment, bound component and permitted uses.
+Join rows by unit ID. Compute the complete IR digest from the row with
+the project's canonical DAG JSON encoding. Check the source bytes,
+original typed expression and ordered argument roles before comparing
+expanded expressions. A governing correction can change every expansion
+while leaving both training rows and their split unchanged. Preparation
+confers no theorem receipt or training authority.
+
+This profile requires four distinct occurrences. One unary Object
+definition uses a governing unary definition in its ordered Boolean body.
+Each has its own direct norm use. Both definitions must agree on the
+governing occurrence, role, binder, paths and interpretation. The nested
+application cites the graph edge. Each direct norm cites its own reviewed
+use record. No third review is inferred. The original assumptions, modal
+payloads and child modules remain intact.
+
+The constructive interpretation first realizes the governing definition.
+It evaluates the dependent body in that interpretation and proves both
+definitions in the final model. Independently, for arbitrary original
+atoms the generator derives the intermediate definition from the two
+original source premises. It expands the first norm with this derived
+body. The direct use of the governing definition needs only its own
+premise. Mixed evaluations use the Object restriction of the mixed atoms.
+
+The four-unit example uses the existing ceiling of 40 obligations. Twenty
+come from the original units, four establish exact definition bodies and
+realizations, six check the three direct occurrences, four preserve the
+units under the constructed interpretation, and six check source expansion
+and equivalence for the dependency and the two norms. Extra obligations
+must fit the same ceiling. Larger populations, recursion, unselected head
+uses and substitutions inside opaque modalities are refused.
+
+For the indirect FOL norm, pass the original preparation, the independently
+recorded realization digest and the exact whole-norm theorem name to
+`prepare_source_bound_nested_fol_type_probe_v2`. It reconstructs the
+original preservation project, checks both definition applications and
+generates `NestedWholeNorm.lean` from the independent consumer signature.
+The installed test loads the eleven original compiled modules in a bounded
+workspace. Its direct Lean transcript must contain the original and
+consumer axiom reports in that order, then a single successful type
+comparison. Both types must be closed and identical.
+
+`prepare_source_bound_nested_fol_kernel_claim_v2` takes that preparation
+and both raw streams with independent digests. The first definition ranges
+over five preceding parameters. The second also sees the first hypothesis.
+The conclusion uses the original norm and expanded AST in that order,
+under the same interpretation and time. Both hypotheses, including their
+open contexts, are part of the claim identity. The external assumption
+list stays empty. `validate_source_bound_nested_fol_kernel_claim_v2`
+regenerates the typed claim and checks the caller's projection digest.
+Execution authenticity and current legal review require their original
+owners. This reader cannot establish them from retained bytes.
+
+Use `prepare_source_bound_nested_fol_kernel_request_v2` in the existing
+kernel request planner for one indirect duty. Supply the original
+project, projection and raw streams, the independent realization,
+projection and stream digests, the exact theorem, the norm unit ID,
+the ordered pair of dependent and governing unit IDs, and finite bounds.
+The planner regenerates the projection and checks the bytes of the
+document it consumes. The resulting `BackendRequest` addresses the
+same claim and obligation, with both hypotheses still quantified.
+
+Retain the planned request digest independently. Pass the same planner
+keyword arguments as `nested_fol_target` together with
+`expected_nested_request_sha256` to
+`observe_reviewed_source_bound_native_component_v1`. Use the original
+issued handle and all the usual review, project and artifact inputs.
+The observer regenerates the request on entry and again after replay.
+Its `nested_fol_request_observation` records the current review and
+whole-project CIDs. Omitting both options preserves the original
+report. A request digest binds the type observation without attesting
+its execution. The request bounds are proposals, and the project check
+does not discharge a new backend request.
+
+For a separate check, supply the original arguments and an independently
+retained request digest to
+`prepare_source_bound_nested_fol_kernel_replay_v2`. The generated Lean
+file repeats the original type comparison, retrieves the selected theorem
+and checks its original type and body under a fresh name in a private
+kernel environment. It reads the declaration back and compares both
+expressions. The environment is discarded.
+
+The insertion uses the requested positive step bound. The difference of
+the raw allocation heartbeat readings covers the kernel insertion and
+readback. It excludes imports, project compilation and the type comparison.
+The installed test records the full runner interval, sampled resident
+memory, raw logs and returned file sizes separately.
+
+`read_source_bound_nested_fol_kernel_replay_v2` requires an exact copy of
+the prior standard output followed by a single request-specific interval,
+empty standard error and independent preparation and stream digests. It
+rebuilds the plan, checks the output and step bounds, and leaves execution
+authentication and proof authority false. A retained observation cannot
+substitute for the live backend invocation. The original definition
+hypotheses remain quantified.
+
+`measure_source_bound_nested_fol_kernel_replay_v2` uses the original
+live success handle and immutable packet. It checks the current review,
+project, request and toolchain at the boundaries of the measurement and
+reconstructs the one-module preparation from the independently pinned
+plan. The bounded native runner returns the source and eleven compiled
+dependencies unchanged. Both output streams and the serialized attempt
+and result count against the output limit, including the decimal size
+fields themselves.
+
+Run `test_source_bound_nested_installed_lean_measures_one_kernel_attempt`
+only as a single opt-in test in its own process. It needs the existing
+`IPFS_DATASETS_BOUND_NORM_NATIVE_LAKE` fixture, admitted scheduler path
+`IPFS_DATASETS_RESOURCE_SCHEDULER_PATH`, independently selected
+`IPFS_DATASETS_NESTED_SCHEDULER_POLICY_SHA256` and an unused absolute
+`IPFS_DATASETS_NESTED_MEASUREMENT_SCOPE` for a transient user scope.
+The parent reserves the project build first. After the build and type
+capture, the validation child reserves one CPU, 1,536 MiB and one
+subprocess before the test enters the 2 GiB scope with zero swap and
+16 tasks. The scope includes setup and charged cache. The elapsed time
+covers the runner through cleanup. Its child observations are samples,
+and the kernel interval covers only insertion and readback.
+
+A successful process still yields an unknown theorem result. The shared
+protocol refuses a proved or disproved status if the request or result
+explicitly withholds dispatch or execution qualification. Only a literal
+Boolean true clears an explicit flag. It grants no authority by itself.
+Older payloads without either field retain their validation rules. The
+measurement has no proof receipt or use for training or evaluation.
+
+The local component observation binds the retained compiler artifacts and
+the live result on the issuing thread. Even a clean build leaves actual
+source-definition truth, normative applicability, statutory interpretation,
+proof admission and release unresolved.
+
+## Physical release comparisons
+
+The [release coordinator](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity)
+now applies the same viewer graph and law checks on physical V2, both V3
+transports and V4. The legacy byte-only entry point keeps its original
+scope. The entity crosswalk covers the nested definition edge separately
+from structural containment. Its three evidence CIDs must match the two
+ASTs and admission in order. Physical replay can attest the correspondence
+of local artifacts while proof and legal interpretation remain pending.
+
+## Retained type observations and storage
+
+The physical type reader checks the original theorem file and generated
+probe for located errors in both pinned output streams. It recognizes
+severity before or after the file location, including parenthesized
+diagnostic codes. An error in either selected file invalidates the capture
+even when the expected type and axiom reports are present.
+
+The official V2 index compares the live entry to its sealed bytes across
+store calls. It checks acknowledgments again after readback and after
+replaying the packet. Even a miss requires a current review and unchanged
+key. A successful observation remains ineligible for proof reuse.
+The release coordinator syncs each open parent after creating or finding
+a path component, before writing into its child. The existing leaf and
+receipt publication checks still apply.
+
 ## Checked proof feedback and training updates
+
+For positive feedback the proof owner separately binds the assumptions
+and proof obligations. The feedback owner rebuilds the remaining
+formalization with `LegalIRFormalizationAdapter` from the same detached
+fields used for the sample digest. It uses the recorded compiler
+configuration, producer, license and source review status. The comparison
+keeps diagnostic identity, message, location and disposition. It ignores
+only the content hashes of the four externalized runtime fields for the
+embedding model, embedding vector, parser trace and losses. Their hashes
+must still have valid SHA-256 syntax. No second embedding read is needed.
+
+A matching projection establishes consistency with the parsed sample.
+It cannot decide whether that sample correctly interprets the law or
+whether a selected theorem establishes the intended legal property.
 
 `ProofFeedbackTrainingTarget` replays the independently selected proof
 receipt before matching a positive record. Reading the current sample
@@ -145,7 +661,16 @@ run a model. See [worker setup](HANDOFF.md#reuse-an-approved-validation-binding-
 
 ## Current Lean verifier profile
 
-New accepted Lean receipts and proof-cache reuse require `lean-kernel-verification/v5`. A single bound dependency report must appear on stdout. The verifier also checks decoded JSON diagnostics on stderr so that Unicode escapes cannot conceal a second report. LF and CRLF delimit records, and Unicode separators inside JSON strings remain data. The receipt format stays `lean-kernel-receipt/v3` and the adapter stays `LeanKernelBackend@1`. Archived v2, v3 and v4 verifier records retain their identities and cannot authorize reuse. See [current acceptance rules](HANDOFF.md#lean-diagnostic-records-and-cache-reuse) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
+New proof receipts and cache reuse require `lean-kernel-verification/v7`.
+The backend fixes the approved axioms and imports before observing the
+toolchain. It checks that policy again before dispatch and before returning
+success. The verifier requires one bound dependency report on stdout and
+checks decoded diagnostics on both streams. LF and CRLF delimit records.
+Unicode separators in JSON strings remain data.
+
+The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
+`LeanKernelBackend@1`. Verifier v2 through v6 receipts remain readable as
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v5`. See [current acceptance rules](HANDOFF.md#lean-policy-and-independent-review-evidence) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
 
 ## Exact split IDs for supervised span consumers
 
@@ -252,6 +777,12 @@ This is an engineering score-integrity correction. It grants no legal equivalenc
 ## Cross-context reviewed retrieval — 2026-11-15
 
 V4 versions the existing pair declaration, preparation, signing subject, review action/audience, mask handoff and joint checkpoint. Its endpoints are still fully replayed V3 admissions. A closed, sorted unique context set must exactly equal the endpoint scope union, with the existing endpoint context digest establishing membership. The subject and reviewer registry bind the complete context-set digest, and an additional review slot covers set completeness/membership. This permits explicitly reviewed cross-context correspondence or incompatibility without changing single-context admission or deriving legal applicability. Unknowns and analogies never become automatic negatives. The trainer/ranker dispatches through the V4 handoff before numerical allocation/current use; historical checkpoint restoration supplies integrity only. Public ranking retains an opaque set commitment and false legal-authority flags. The existing masked objective and numerical kernels are reused unchanged.
+
+Reviewed TRAIN endpoints also bind the split row's normalized jurisdiction to
+the jurisdiction in the replayed admission. The split config digest cannot
+recover a jurisdiction omitted when assigning the partitions. A missing or
+conflicting split jurisdiction therefore blocks the reviewed pair route before
+the system derives objective labels.
 
 ## Durable operation recovery in the existing supervisor
 
