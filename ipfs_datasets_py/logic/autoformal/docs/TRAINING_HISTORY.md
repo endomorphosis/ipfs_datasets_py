@@ -1,5 +1,44 @@
 # Training and experiment history
 
+## Offline ranking with native readback and independent TRAIN targets
+
+The frozen span decoder supplied up to four compatible copied-span
+candidates for each fictional single-clause input. The experiment used
+48 structurally eligible earlier TRAIN examples and 60 separately
+authored TRAIN examples. Of the 108 documents, 57 had a checked candidate
+and 52 had an exact checked candidate. Forty-one rosters contained both
+an exact and an inexact checked choice and supplied gradient updates.
+Eight of those 41 had an exact multiword action. All 150 selected TRAIN
+candidates compiled before their exact-reference rewards were assigned.
+
+Both arms fit a 13-weight linear residual for 96 Adam steps on one CPU
+thread. One maximized expected binary reward from Lean readback and exact
+authored IR agreement. The other maximized the marginal probability of
+all exact candidates. Both went from 33 to 40 exact first choices on
+the 41 informative TRAIN rosters. Neither used a proof-length term.
+
+| Exact compiled selection | First checked | Fixed slot rule | Supervised | Expected checked reward | Roster ceiling |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh fictional TEST | 3 / 30 | 7 / 30 | 9 / 30 | 9 / 30 | 12 / 30 |
+| Earlier independent retention | 4 / 24 | 6 / 24 | 7 / 24 | 7 / 24 | 8 / 24 |
+
+The trained arms matched the same documents and retained every exact
+first-choice result on both panels. Both recovered two of nine fresh
+multiword-action documents and seven of 21 atomic-action documents.
+One of the two recovered multiword actions also appeared in the
+separately authored TRAIN set. The learned arms recovered both members
+of two fresh action-extent pairs and zero of six actor/object reversal
+pairs. The results give no basis for preferring either learned objective.
+
+The primary fit attempt stopped on a missing Torch import. The admitted
+retry used the existing installed user-site Torch and the identical
+checked input ledger. Its capture operator also rechecked candidate ID,
+source digest and emitted IR identity before scoring. Both versions and
+the failed attempt are retained. The retry used deterministic CPU tensors
+and one Torch thread. Its device-discovery warning is in the terminal
+receipt. No weights were promoted.
+[Train ledger, fitted residuals, and independent results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/checked-roster-local-reranker-MCySrYf4/CLOSED-offline-reranker-native-feedback-and-independent-score.json)
+
 ## Retrospective action-phrase lowering on the frozen roster
 
 Replayed the six previously refused multiword action choices from the

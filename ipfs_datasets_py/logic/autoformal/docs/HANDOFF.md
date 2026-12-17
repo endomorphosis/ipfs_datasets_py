@@ -1,5 +1,29 @@
 # Current handoff
 
+## Learn a small ranker from checked fictional candidates
+
+The local experiment fits a 13-weight residual over the frozen copied-span
+roster. It uses relative decoder scores and source position features. The
+reward is positive when compiled readback preserves the emitted rule and
+that rule matches the independently authored TRAIN target. Both fitted
+objectives used the same features and checked alternatives. The fresh test
+rankings were saved before opening that panel's authored references.
+
+Both rankers selected 9 of 30 exact compiled rules on the fresh panel.
+The first checked candidate selected 3, the fixed slot rule selected 7,
+and the reference-based roster ceiling was 12. On the earlier independent
+panel both rankers selected 7 of 24, versus 4 for the first checked
+candidate and 6 for the slot rule. No method recovered both documents in
+a fresh actor/object reversal pair. All 16 fresh documents without a
+checked candidate had a wrong fixed modality or presence decision.
+Expanding or calibrating those decisions has a higher coverage ceiling
+than ranking a roster that contains no eligible rule.
+
+The experiment updates only the small ranking residual. The fresh panel
+contains two action phrases seen in the separately authored TRAIN
+panel, with disjoint whole sources. The fitted weights remain experimental.
+[Pinned training, native comparison, and independent results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/checked-roster-local-reranker-MCySrYf4/CLOSED-offline-reranker-native-feedback-and-independent-score.json)
+
 ## Preserve source-bound action phrases in flat Lean rules
 
 Select `FLAT_ACTION_PHRASE_PROFILE` when attaching raw span predictions and
