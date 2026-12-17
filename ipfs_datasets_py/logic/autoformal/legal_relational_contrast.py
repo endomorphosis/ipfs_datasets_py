@@ -4448,3 +4448,247 @@ def attribution_argument_proofs(schedules,tables):
             "profile":evidence["profile"],"contexts":cases,"proofs":jobs,"input_sha256":sha(wire(p))}
     require(bool(paths) and 0<len(results)<=18,"empty or invalid schedule")
     return "\n".join(lines),paths,results
+
+
+# Reified speech is distinct from the proposition, force or attitude attributed to it.
+_STATEMENT_METHODS=("content","context","form","kind","origin","source")
+_SPEECH_PROBES={
+    "reported":("dcec","Reports(Origin,Item)"),
+    "contentNow":("dcec","Claim(Item)"),
+    "withheld":("dcec","not(Reports(Origin,Item))"),
+    "believed":("dcec","B(reporter,Claim(Item))"),
+    "intended":("dcec","I(reporter,Claim(Item))"),
+    "obligatory":("dcec","O(Claim(Item))"),
+    "asTruth":("tdfol","∀x. ∀y. (Reports(x,y) → Claim(y))"),
+    "asDenial":("tdfol","∀x. ∀y. (Reports(x,y) → ¬(Claim(y)))"),
+    "asDuty":("tdfol","∀x. ∀y. (Reports(x,y) → O(Claim(y)))"),
+    "asPrediction":("tdfol","∀x. ∀y. (Reports(x,y) → X(Claim(y)))"),
+}
+
+
+def statement_models():
+    """Keep the activation bit separate. A vacuous implication cannot discharge the active query."""
+    from itertools import product
+
+    result=[]
+    for signal,now,later,belief,intent,duty in product((False,True),repeat=6):
+        values=(signal,now,not signal,belief,intent,duty,
+                not signal or now,not signal or not now,not signal or duty,not signal or later)
+        bits="".join(str(int(v)) for v in (signal,now,later,belief,intent,duty))
+        result.append(dict(case=bits,active=signal,answers=dict(zip(_SPEECH_PROBES,values,strict=True))))
+    return result
+
+
+def statement_comparisons():
+    """An existential witness in the fragment is not a frequency across statutes."""
+    cases=statement_models()
+    active=[r for r in cases if r["active"]]
+    rows=[]
+    for left,right in combinations(("contentNow","believed","intended","obligatory",
+                                    "asTruth","asDenial","asDuty","asPrediction"),2):
+        answers={}
+        for r in active:
+            b=r["answers"]
+            k=str(int(b[left]))+str(int(b[right]))
+            answers.setdefault(k,r["case"])
+        rows.append(dict(questions=[left,right],examples=answers,
+                         compatible="11" in answers,separable=bool({"01","10"} & set(answers)),
+                         opposed="01" in answers and "10" in answers and not {"00","11"} & set(answers)))
+    return dict(variables=["report","now","next","belief","intention","duty"],cases=cases,
+                comparisons=rows,active=len(active),inactive=len(cases)-len(active),
+                assumptions="One object and one agent. Independent modal and cognitive outputs. "
+                            "The content at zero and one may differ. Each reading needs a mapping. "
+                            "Negative truth and no report are separate.",
+                review_required=False,meaning_selected=False)
+
+
+def statement_proofs():
+    """Lower real native ASTs and check each binding and the conditional implications in Lean."""
+    import re
+    from ..formalization.autoencoder import native_family_lean_emitters as emit
+    from ..CEC.native.dcec_integration import parse_dcec_string
+    from ..intent_ir.formalize.modal_projections import _ast
+    from . import family_qualification
+
+    library={}
+    lines=["import USCode\nimport USCodeStatusArguments\nnamespace USCodeStatements\n"
+           "open USCodeAttribution USCodeModal USCodeLists LegalRelationalAstPreservation\n"
+           "set_option autoImplicit false\n"
+           'def data : String := include_str "statements.tsv"\n']
+    lines.append(_frame_correspondence(_STATEMENT_METHODS))
+    for key,(family,surface) in _SPEECH_PROBES.items():
+        parsed=(parse_dcec_string(surface) if family=="dcec" else family_qualification._strict_tdfol(surface)[0])
+        payload=dict(source=surface,ast=_ast(parsed))
+        native,metadata=emit.native_modal(payload,family)
+        require(native.startswith("def formula_0 ") and native.count("def formula_")==1,
+                "missing speech probe")
+        lines.append(native.replace("def formula_0 ","def "+key+" "))
+        library[key]={"family":family,**payload,"metadata":metadata,
+                      "ast_sha256":sha(wire(payload["ast"])),"lean_sha256":sha(lines[-1].encode())}
+    lines.append(_STATEMENT_LEAN)
+    code="\n".join(lines)
+    targets={"USCodeStatements."+n:"USCodeStatements.lean" for n in re.findall(r"^theorem (\w+)",code,re.M)}
+    return code+"\nend USCodeStatements\n"+"".join("#print axioms "+n+"\n" for n in targets),targets,library
+
+
+_STATEMENT_LEAN=r'''
+variable {E A : Type} (i : Interpretation E A) (t : Nat)
+
+theorem slotMeaning (o body context form kind origin source : String) :
+    frameSlots i o body context form kind origin source ↔
+    i.frameScalar (i.constant o) "content" = i.constant body ∧
+    i.frameScalar (i.constant o) "context" = i.constant context ∧
+    i.frameScalar (i.constant o) "form" = i.constant form ∧
+    i.frameScalar (i.constant o) "kind" = i.constant kind ∧
+    i.frameScalar (i.constant o) "origin" = i.constant origin ∧
+    i.frameScalar (i.constant o) "source" = i.constant source := Iff.rfl
+
+-- Connecting a frame to a report needs both the actual report relation
+-- and resolution of the origin and content slots. A frame alone is not testimony.
+theorem reportFromSlots (o body context form kind origin source : String)
+    (slots : frameSlots i o body context form kind origin source)
+    (speaker : i.function "Origin" [] = i.frameScalar (i.constant o) "origin")
+    (proposition : i.function "Item" [] = i.frameScalar (i.constant o) "content")
+    (said : i.atom "Reports" [i.constant origin,i.constant body] t) : reported i t := by
+  have data := (slotMeaning i o body context form kind origin source).mp slots
+  change i.atom "Reports" [i.function "Origin" [], i.function "Item" []] t
+  rw [speaker, proposition, data.2.2.2.2.1, data.1]
+  exact said
+
+def attribution : Origin E E :=
+  ⟨fun x y => i.atom "Reports" [x,y] t, fun y => i.atom "Claim" [y] t⟩
+
+theorem support :
+    reported i t ↔ (attribution i t).supports (i.function "Origin" []) (i.function "Item" []) := Iff.rfl
+
+theorem absence :
+    withheld i t ↔ Reserved (attribution i t) (i.function "Origin" []) (i.function "Item" []) := Iff.rfl
+
+theorem present : contentNow i t ↔ (attribution i t).actual (i.function "Item" []) := Iff.rfl
+
+theorem toTruth (bridge : asTruth i t) (h : reported i t) : contentNow i t :=
+  bridge (i.function "Origin" []) (i.function "Item" []) h
+
+theorem toDuty (bridge : asDuty i t) (h : reported i t) : obligatory i t :=
+  bridge (i.function "Origin" []) (i.function "Item" []) h
+
+theorem toNext (bridge : asPrediction i t) (h : reported i t) : contentNow i (t+1) :=
+  bridge (i.function "Origin" []) (i.function "Item" []) h
+
+theorem toNegative (bridge : asDenial i t) (h : reported i t) : ¬ contentNow i t :=
+  bridge (i.function "Origin" []) (i.function "Item" []) h
+
+theorem clash (h : reported i t) (pos : asTruth i t) (neg : asDenial i t) : False :=
+  toNegative i t neg h (toTruth i t pos h)
+
+theorem clashByOrigin (h : reported i t) (pos : asTruth i t) (neg : asDenial i t) : False :=
+  neg (i.function "Origin" []) (i.function "Item" []) h
+    (pos (i.function "Origin" []) (i.function "Item" []) h)
+
+theorem attitudeB :
+    believed i t ↔ i.cognitive "B" (i.agent "reporter") (contentNow i) t := Iff.rfl
+
+theorem attitudeI :
+    intended i t ↔ i.cognitive "I" (i.agent "reporter") (contentNow i) t := Iff.rfl
+
+-- Even the belief and intent probes are queried, never promoted to facts.
+-- The content of a list can be supplied via an exact checked enumeration.
+theorem groupedClaim (f : Facts) (p : RelationalFOL) (hp : supported p)
+    (meaning : contentNow i t ↔ f.head = true) (assigned : evaluate f p 0 = true)
+    (bridge : asTruth i t) (h : reported i t) :
+    holds f p ∧ f.head = true :=
+  ⟨(sound f p hp 0).mpr assigned, meaning.mp (toTruth i t bridge h)⟩
+
+theorem incompatibleReading (f : Facts) (p : RelationalFOL) (hp : supported p)
+    (meaning : contentNow i t ↔ f.head = true) (assigned : evaluate f p 0 = true)
+    (negative : holds f p → ¬ f.head = true) (bridge : asTruth i t) (h : reported i t) : False :=
+  let joint := groupedClaim i t f p hp meaning assigned bridge h
+  negative joint.1 joint.2
+
+structure Probe where
+  said : Bool
+  now : Bool
+  later : Bool
+  belief : Bool
+  intent : Bool
+  duty : Bool
+
+def view (q : Probe) : Interpretation Unit Unit where
+  agent := fun _ => ()
+  constant := fun _ => ()
+  function := fun _ _ => ()
+  atom := fun name _ n =>
+    if name = "Reports" then q.said = true else
+    if name = "Claim" then USCodeAlternatives.bit (q.now,q.later) n = true else False
+  cognitive := fun name _ _ _ =>
+    if name = "B" then q.belief = true else if name = "I" then q.intent = true else False
+  modal := fun name _ _ _ _ => name = "deontic:O" ∧ q.duty = true
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => ()
+  member := fun _ _ => False
+  subclass := fun _ _ => False
+
+def outputs (q : Probe) : List Bool :=
+  [q.said,q.now,!q.said,q.belief,q.intent,q.duty,!q.said || q.now,!q.said || !q.now,
+   !q.said || q.duty,!q.said || q.later]
+
+theorem reportedValue (q : Probe) : reported (view q) 0 ↔ q.said = true := Iff.rfl
+theorem claimValue (q : Probe) : contentNow (view q) 0 ↔ q.now = true := Iff.rfl
+theorem beliefValue (q : Probe) : believed (view q) 0 ↔ q.belief = true := Iff.rfl
+theorem intentValue (q : Probe) : intended (view q) 0 ↔ q.intent = true := Iff.rfl
+theorem dutyValue (q : Probe) : obligatory (view q) 0 ↔ q.duty = true :=
+  ⟨fun h => h.2,fun h => ⟨rfl,h⟩⟩
+theorem withheldValue (q : Probe) : withheld (view q) 0 ↔ (!q.said) = true := by
+  change (¬ q.said = true) ↔ (!q.said) = true
+  cases q.said <;> decide
+
+theorem onUnit {r : Unit → Unit → Prop} : (∀ x y, r x y) ↔ r () () :=
+  ⟨fun h => h () (),fun h _ _ => h⟩
+
+theorem truthValue (q : Probe) : asTruth (view q) 0 ↔ (!q.said || q.now) = true :=
+  onUnit.trans (USCodeAlternatives.implies (reportedValue q) (claimValue q))
+
+theorem denialValue (q : Probe) : asDenial (view q) 0 ↔ (!q.said || !q.now) = true := by
+  apply onUnit.trans
+  have n : (¬ q.now = true) ↔ (!q.now) = true := by cases q.now <;> decide
+  exact USCodeAlternatives.implies (reportedValue q) n
+
+theorem normValue (q : Probe) : asDuty (view q) 0 ↔ (!q.said || q.duty) = true :=
+  onUnit.trans (USCodeAlternatives.implies (reportedValue q) (dutyValue q))
+
+theorem predictionValue (q : Probe) : asPrediction (view q) 0 ↔ (!q.said || q.later) = true :=
+  onUnit.trans (USCodeAlternatives.implies (reportedValue q) Iff.rfl)
+
+def answers (q : Probe) : List Prop :=
+  let m := view q
+  [reported m 0,contentNow m 0,withheld m 0,believed m 0,intended m 0,obligatory m 0,
+   asTruth m 0,asDenial m 0,asDuty m 0,asPrediction m 0]
+
+inductive Aligned : List Prop → List Bool → Prop where
+  | nil : Aligned [] []
+  | cons {p : Prop} {b : Bool} {ps : List Prop} {bs : List Bool} :
+    (p ↔ b = true) → Aligned ps bs → Aligned (p :: ps) (b :: bs)
+
+theorem correspondence (q : Probe) :
+    Aligned (answers q) (outputs q) :=
+  .cons (reportedValue q) (.cons (claimValue q) (.cons (withheldValue q)
+  (.cons (beliefValue q) (.cons (intentValue q) (.cons (dutyValue q)
+  (.cons (truthValue q) (.cons (denialValue q) (.cons (normValue q) (.cons (predictionValue q) .nil)))))))))
+
+theorem counterexample :
+    ∃ m : Interpretation Unit Unit, reported m 0 ∧ ¬ contentNow m 0 ∧ ¬ believed m 0 ∧
+      ¬ intended m 0 ∧ ¬ obligatory m 0 ∧ ¬ contentNow m 1 :=
+  let q : Probe := ⟨true,false,false,false,false,false⟩
+  ⟨view q,rfl,fun h => Bool.noConfusion h,fun h => Bool.noConfusion h,fun h =>
+   Bool.noConfusion h,fun h => Bool.noConfusion h.2,fun h => Bool.noConfusion h⟩
+
+theorem possible :
+    ∃ m : Interpretation Unit Unit, reported m 0 ∧ contentNow m 0 ∧ believed m 0 ∧
+      intended m 0 ∧ obligatory m 0 ∧ contentNow m 1 :=
+  ⟨view ⟨true,true,true,true,true,true⟩,rfl,rfl,rfl,rfl,⟨rfl,rfl⟩,rfl⟩
+
+theorem off :
+    ∃ m : Interpretation Unit Unit, ¬ reported m 0 ∧ asTruth m 0 ∧ asDenial m 0 :=
+  ⟨view ⟨false,false,false,false,false,false⟩,fun h => Bool.noConfusion h,
+    fun _ _ h => False.elim (Bool.noConfusion h),fun _ _ h => False.elim (Bool.noConfusion h)⟩
+'''

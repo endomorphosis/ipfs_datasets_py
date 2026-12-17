@@ -2223,3 +2223,107 @@ def construction_segment(text, previous):
                          "target":[c+1,hi],"end":[hi,len(text)]},
             "annotations":annotations,"assumptions":assumptions,
             "embedded_operator":act[1].lower() if act else None}
+
+
+# Attribute a proposition to the named speaker, institution or instrument.
+# No predicate on its contents is interpreted by the surface recognizer.
+_SPEECH = {"finds and declares":"findingDeclaration","finds":"finding",
+           "declares":"declaration","recognizes":"recognition","determines":"determination",
+           "states":"statement","reaffirms":"reaffirmation","concludes":"conclusion",
+           "believes":"beliefReport","acknowledges":"acknowledgment",
+           "makes the following findings":"finding"}
+_PERSPECTIVE = {"purpose":"purpose","purposes":"purpose","objective":"objective","objectives":"objective",
+                "goal":"goal","goals":"goal","policy":"policy","policies":"policy","sense":"sense"}
+_REPORTER = r"(?P<origin>(?:the )?(?:Congress|Senate|House of Representatives))"
+_REPORTED = re.compile(_REPORTER+r" (?:hereby )?(?P<cue>"+"|".join(_SPEECH)+r")\b",re.I|re.ASCII)
+_POSITION = re.compile(r"(?P<pre>it is (?:hereby )?(?:declared to be )?)?(?:the )?(?P<cue>"+
+                       "|".join(_PERSPECTIVE)+r") of ",re.I|re.ASCII)
+_REPORTED_LINKS = ("the following findings","the following","as follows","that")
+_SUBJECT_SEPARATOR = re.compile(r" (is|are)\b",re.I|re.ASCII)
+_LOCATION_SEPARATOR = re.compile(r" (that|to)\b",re.I|re.ASCII)
+_POSITION_LINKS = ("as follows","the following","that","to")
+_PLACE_NAMES = ("the United States","the Congress","Congress","the Senate","the House of Representatives")
+_STATEMENT_ROLES = ("cue","origin","content")
+
+
+def statement_segment(text, *, grouped):
+    """Recognize an explicit statement heading or one bounded sentence.
+
+    Empty payload is allowed only with a separately checked enumeration.
+    Record offsets into the original string, including the parts outside
+    the three roles. A deictic origin still requires resolution.
+    """
+    require(type(grouped) is bool and type(text) is str and not re.search(r"[\x00-\x1f]",text),
+            "invalid statement input")
+    direct=_REPORTED.match(text)
+    indirect=None if direct else _POSITION.match(text)
+    if not direct and not indirect:
+        return None
+    def decline(reason):
+        return {"status":"open","gap":reason}
+    if grouped:
+        end=len(text)
+    elif text.endswith("."):
+        end=len(text)-1
+    else:
+        return decline("unfinished_content")
+    if end>8192:
+        return decline("statement_bound")
+    if direct:
+        start,stop=direct.span("origin")
+        cue=direct.span("cue")
+        kind=_SPEECH[direct["cue"].lower()]
+        form="direct"
+        pos=direct.end()
+        choices=_REPORTED_LINKS
+    else:
+        cue=indirect.span("cue")
+        kind=_PERSPECTIVE[indirect["cue"].lower()]
+        start=indirect.end()
+        location=bool(indirect["pre"])
+        form="location" if location else "subject"
+        sep=(_LOCATION_SEPARATOR if location else _SUBJECT_SEPARATOR).search(text,start,end)
+        if sep:
+            stop=sep.start()
+            pos=sep.start() if location else sep.end()
+        elif location and grouped:
+            stop=pos=end
+        else:
+            return decline("missing_statement_link")
+        if location and kind=="sense" and sep and sep[1].lower()!="that":
+            return decline("indirect_sense")
+        choices=_POSITION_LINKS
+    origin=text[start:stop]
+    if not origin.strip() or origin.strip()!=origin or len(origin)>160 or re.search(
+            r"[;:,.“”\"]|\b(?:and|or|not|if|unless|when|which|that|except|but|shall|may|must)\b",origin,re.I):
+        return decline("origin_boundary")
+    rest=text[pos:end]
+    if rest and not rest.startswith(" "):
+        return decline("unclear_attachment")
+    link=next((w for w in choices if rest.lower()==" "+w or rest.lower().startswith(" "+w+" ")),"")
+    if link in ("the following","the following findings","as follows") and not grouped:
+        return decline("missing_enumeration")
+    gap=pos+(len(link)+1 if link else 0)
+    payload=text[gap:end]
+    if grouped:
+        # A prefix is common context. Keep the collective option even
+        # when the prefix cannot sensibly be distributed over the list.
+        if payload and (not payload.startswith(" ") or not link and form=="direct"
+                        or not payload.strip() or len(payload)>2048):
+            return decline("shared_statement_prefix")
+    elif (not payload.startswith(" ") or len(payload)<2 or not payload[1].isalnum() and
+          payload[1] not in "“\"(" or payload.strip()!=payload[1:] or
+          re.search(r"^(?:not|if|unless|except|only|subject to|when|and|or|but|neither|no longer)\b",
+                    payload[1:],re.I)):
+        return decline("content_boundary")
+    if not grouped and direct and link!="that":
+        return decline("missing_complementizer")
+    if form=="location" and not link and kind in ("sense","policy") and origin.lower() not in {
+            v.lower() for v in _PLACE_NAMES}:
+        return decline("unbounded_institution")
+    positions={"cue":list(cue),"origin":[start,stop]}
+    if payload:
+        positions["content"]=[gap+1,end]
+    return {"status":"hypothesis","kind":kind,"form":form,"positions":positions,
+            "link":link,"grouped":grouped,"shared_prefix":bool(grouped and payload),
+            "implicit_speaker":form!="direct","assertion_inferred":False,"duty_inferred":False}

@@ -5954,7 +5954,8 @@ def _construction_line(row,text,item):
     return line,response
 
 
-def _construction_blocks(enumerations,header,additions,counts):
+def _construction_blocks(enumerations,header,additions,counts,*,total="hypothesis"):
+    """Extend a checked six-column ledger. A mapping may touch multiple blocks."""
     path=enumerations/"blocks.tsv"
     require(file_sha(path)==header["files"]["blocks.tsv"],"unbound construction baseline")
     with path.open("rb") as stream:
@@ -5977,7 +5978,7 @@ def _construction_blocks(enumerations,header,additions,counts):
     start=header["counts"]
     require(not additions and file_sha(path)==header["files"]["blocks.tsv"] and
             counts["previous_blocks"]==start["attached_blocks"] and counts["blank"]==start["blank"]
-            and counts["uses"]==counts["hypothesis"] and
+            and counts["uses"]==counts[total] and
             counts["blocks"]==start["blocks"]==counts["blank"]+counts["attached_blocks"]+
                 counts["untouched_nonempty"] and counts["untouched_nonempty"]+counts["gained"]==
                 start["untouched_nonempty"], "incomplete attribution ledger")
@@ -6781,3 +6782,478 @@ def local_status_arguments(*,status_arguments,status_arguments_sha256,**local):
     require(sorted(observed)==sorted(row for _,row in _construction_fields(frames))
             and len(observed)==parent["counts"]["frames"],"unobserved status assignment")
     return checked,objects,exe,frames
+
+
+_STATEMENTS="legal-uslm-statements/v1"
+
+
+def _statement_roster(local, *, body, roles):
+    """Join the original checked groups and remaining content pieces in book order."""
+    from . import legal_relational_contrast as contrast
+
+    inventory=local["inventory"]
+    manifest=u.open_inventory(inventory,manifest_sha256=local["inventory_sha256"])
+    cross=u.open_crosswalk(local["crosswalk"],inventory_sha256=local["inventory_sha256"],
+                           crosswalk_sha256=local["crosswalk_sha256"])
+    require(manifest["archive_sha256"]==body["archive_sha256"] and body["schema"]==u.BODY_SCHEMA
+            and body["crosswalk_sha256"]==local["crosswalk_sha256"],"different statement source")
+    enum=local["enumerations"]
+    header=_pinned_json(enum/"manifest.json",local["enumerations_sha256"])
+    table=local["enumerated"]
+    check=_pinned_json(table/"receipt.json",local["enumerated_sha256"])
+    require(check["enumerations_sha256"]==local["enumerations_sha256"] and check["passed"]
+            and roles["enumerated_sha256"]==local["enumerated_sha256"],"unbound enumeration proofs")
+    def verified(path,pin):
+        with path.open("rb") as f:
+            require(hashlib.file_digest(f,"sha256").hexdigest()==pin,"changed statement input")
+            f.seek(0)
+            yield from f
+    stream=u.body_blocks(local["bodies"],body)
+    previous=verified(local["constructions"]/"blocks.tsv",roles["files"]["blocks.tsv"])
+    groups=verified(enum/"inventory.jsonl",header["files"]["inventory.jsonl"])
+    links=verified(table/"links.jsonl",check["files"]["links.jsonl"])
+    def bindings():
+        for raw in groups:
+            r=json.loads(raw)
+            if r["status"]=="open":
+                continue
+            link=json.loads(next(links))
+            require(sha(raw)==link["record_sha256"] and r["id"]==link["id"] and
+                    r["mapping"]==link["mapping"],"shifted statement group")
+            if r["status"]=="group":
+                require(not link["outer_hypothesis"] and link["connector_options"]==r["connector_options"]
+                        and not link["meaning_selected"],"unexpected statement commitment")
+                yield r,link
+        require(next(links,None) is None,"trailing statement bindings")
+    ordered=iter(bindings())
+    current=next(ordered,None)
+    for entry,ce in zip(manifest["members"],cross["members"],strict=True):
+        member=entry["member"]
+        material,missing={},set()
+        for ctx,anchor in u.joined_contexts(inventory,entry,local["crosswalk"],ce):
+            m,n,text,parts=next(stream)
+            row=ctx.row
+            require((m,n,text)==(member,row["block"],row["text"]) and
+                    (row["node"],row["owner"] or 0,row["char"],row["utf8"])==parts[0][1:5],
+                    "wrong statement block")
+            line=next(previous).decode().removesuffix("\n").split("\t")
+            require(line[:2]==[member,str(n)] and len(line)==6 and line[4] in ("0","1")
+                    and line[5]==str(int(not text)),"unmatched statement coverage")
+            if line[4:]==["0","0"]:
+                missing.add(n)
+            material[n]=ctx,anchor,parts
+        blocked=set()
+        while current and current[0]["member"]==member:
+            r,link=current
+            current=next(ordered,None)
+            keys=[q["block"] for q in r["pieces"]]
+            require(not blocked.intersection(keys),"overlapping groups")
+            blocked.update(keys)
+            lead=material[r["block"]][0]
+            text=lead.row["text"][:r["pieces"][0]["stop"][0]]
+            selected=u.statement_segment(text,grouped=True)
+            if not selected:
+                continue
+            require(lead.key==r["id"] and lead.row["owner"]==r["owner"] and not lead.row["status_in_path"]
+                    and all(material[q["block"]][1]==q["source_join"] for q in r["pieces"]),
+                    "wrong statement anchor")
+            line,readback=_enumeration_line(r,material,link["group"],link["indices"])
+            require(link["line_sha256"]==sha(line) and link["readback_sha256"]==sha(readback)
+                    and list(map(list,contrast.enumeration_programs(r)))==r["programs"],
+                    "unbound group reading")
+            yield selected,lead,text,0,material,r,link,(line,readback)
+        for n in sorted(missing-blocked):
+            ctx,anchor,parts=material[n]
+            row=ctx.row
+            if row["container"]!="content":
+                continue
+            for p in parts:
+                if p[7] in ("b","g"):
+                    continue
+                text="".join(p[8:11])
+                selected=u.statement_segment(text,grouped=False)
+                if not selected:
+                    continue
+                if not row["owner"] or row["status_in_path"] or p[7]!="s":
+                    selected={"status":"open","gap":"status_or_fragment"}
+                yield selected,ctx,text,p[5],material,None,None,None
+        material.clear()
+    require(current is None and next(stream,None) is None and next(previous,None) is None,
+            "trailing statement material")
+
+
+def _statement_contexts(programs,entry):
+    """Pair the head-absent and head-present cases under unchanged facts.
+
+    Claim is the head for this conditional comparison. A recorded positive
+    report only forces that head under the explicit asTruth assumption.
+    """
+    from . import legal_relational_contrast as contrast
+
+    require(len(programs)==3 and [p[2] for p in programs]==["collective","union","intersection"]
+            and all(p[0]=="definition" and p[3]=="equivalence" for p in programs),
+            "unexpected statement connector profiles")
+    out={}
+    n=entry["arity"]
+    for profile,assumption in contrast._list_profiles("definition",n):
+        rec=entry["profiles"][profile]
+        require(rec["hypotheses"]==["equivalence/"+p[2] for p in programs] and rec["arity"]==n,
+                "changed statement trials")
+        answers=[]
+        steps=iter(rec["observations"])
+        for j,values in enumerate(contrast._list_masks(n,profile)):
+            pairs={}
+            for g in (0,1):
+                for h in (0,1):
+                    case=f"d{j}h{h}g{g}"
+                    answers_at_head=[bool(h)==v for v in (bool(g),any(values),all(values))]
+                    obs=next(steps)
+                    require(obs=={"case":case,"values":answers_at_head,"active":[True]*3},
+                            "wrong statement head answers")
+                    pairs[h,g]=obs
+            for g in (0,1):
+                absent,present=pairs[0,g],pairs[1,g]
+                require(all(x!=y for x,y in zip(absent["values"],present["values"],strict=True)),
+                        "incomplete statement witness")
+                answers.append(dict(absent=absent["case"],present=present["case"],items=list(values),
+                    collective=bool(g),compatible_with_truth=present["values"],
+                    compatible_with_denial=absent["values"],compatible_without_bridge=[True]*3))
+        require(next(steps,None) is None and rec["frames"]==2*len(answers),"extra statement model")
+        out[profile]={"assumptions":assumption,"contexts":answers}
+    require(out.keys()==entry["profiles"].keys(),"missing statement model profile")
+    return out
+
+
+def _statement_proposals(local):
+    """Preserve hashes and correspondence with each earlier group. Load only checked artifacts."""
+    folder=local["enumerated"]
+    header=_pinned_json(folder/"receipt.json",local["enumerated_sha256"])
+    summary=_pinned_json(folder/"comparisons.json",header["files"]["comparisons.json"])
+    selectors=folder/"formulas.jsonl"
+    require(file_sha(selectors)==header["files"]["formulas.jsonl"],"different statement selectors")
+    with selectors.open("rb") as f:
+        ids={r["index"]:r for r in map(json.loads,f)}
+    require(len(ids)==header["counts"]["templates"],"missing template for statements")
+    return summary,ids
+
+
+def _statement_record(selected,ctx,text,offset,material,group,link,comparisons,formulae,cases):
+    """Record alternatives, local symbols and source endpoints. Nothing in a report promotes its content."""
+    from . import corpus_index as index, legal_relational_contrast as contrast
+
+    row=ctx.row
+    n=row["block"]
+    require(type(offset) is int and offset>=0 and row["text"][offset:offset+len(text)]==text and
+            row["sha256"]==sha(row["text"].encode()),"changed statement excerpt")
+    item=dict(member=ctx.member,block=n,node=row["node"],owner=row["owner"],id=ctx.key+":"+str(offset),
+              excerpt=_span(row["text"],offset,offset+len(text)),source_sha256=row["sha256"],
+              parent=material[n][1],path=[v["node"] for v in ctx.path],annotations=row["flags"],
+              enumeration=link,**selected,**_LIMITS)
+    if selected["status"]=="open":
+        return item
+    require(selected==u.statement_segment(text,grouped=group is not None) and row["owner"]
+            and not row["status_in_path"] and row["owner"] in item["path"],"wrong statement role")
+    spans={k:_span(text,*v) for k,v in selected["positions"].items()}
+    warnings={"meaning_mapping","outer_context","no_authority_inferred","content_interpretation"}
+    if selected["implicit_speaker"]:
+        warnings.add("implicit_speaker")
+    if selected["shared_prefix"]:
+        warnings.add("distribution_of_shared_prefix")
+    links=[n]
+    item.update(slots=spans,alternatives=["report_only"],statement_checked_as_fact=False)
+    if group:
+        require(len(group["pieces"])==len(group["children"])+1+int(bool(group["continuation"]))
+                and link["record_sha256"]==sha(wire(group)) and group["id"]==link["id"]==ctx.key,
+                "different statement group")
+        if not group["connective"]:
+            warnings.add("unstated_connective")
+        if group["continuation"]:
+            warnings.add("unresolved_continuation")
+        warnings.update(group["warnings"])
+        warnings.discard("no_outer_rule")
+        k=link["group"]
+        entry=comparisons["groups"][k]
+        require(all(p["indices"]==link["indices"] for p in entry["profiles"].values())
+                and len(group["children"])==entry["arity"],"incorrect enumeration comparison")
+        if k not in cases:
+            cases[k]=_statement_contexts(group["programs"],entry)
+        operands=group["pieces"][1:1+len(group["children"])]
+        links.extend(v["block"] for v in operands)
+        anchors={"head":item["id"]+"/content"}
+        if "content" in spans:
+            anchors["prefix"]=item["id"]+"/shared"
+        items=[ctx.member+":"+str(v["block"])+"/item" for v in operands]
+        branches=[]
+        for program,i in zip(group["programs"],link["indices"],strict=True):
+            formula=formulae[i]
+            slots=index._list_slots(program,anchors,items)
+            require(program==formula["program"] and set(slots)==set(formula["markers"]),
+                    "different logical statement template")
+            branches.append(dict(index=i,formula_sha256=sha(wire(formula)),lean=formula["lean"],
+                name=program[2],slots=slots,projections=formula["projections"]))
+        item.update(choices=branches,operand_ids=items,group_pieces=group["pieces"],
+                    unresolved_tail=group["continuation"],connector=group["connective"],
+                    connector_options=group["connector_options"],alternatives=[p["name"] for p in branches])
+    commitment=sha(wire([item["id"],spans,link]))
+    symbols=dict(content="q"+commitment,context="c"+sha(wire([ctx.member,item["path"]])),
+                 form=selected["form"],kind=selected["kind"],origin="o"+sha(wire([ctx.key,spans["origin"]])),
+                 source="s"+row["sha256"])
+    frame,_=contrast._slot_frame("r"+commitment,symbols)
+    item.update(blocks=links,cautions=sorted(warnings),symbols=symbols,frame=frame,
+                checks=list(contrast._SPEECH_PROBES),
+                substitutions={"Origin":symbols["origin"],"Item":symbols["content"],"reporter":None},
+                assumptions=["origin_mapping","content_mapping","applicable_scope",
+                             "reporter_identity_if_cognitive","separate_bridge_if_used"])
+    return item
+
+
+def _statement_probes(frames):
+    from . import legal_relational_contrast as contrast
+
+    for q in frames["cases"]:
+        require(list(q["answers"])==list(contrast._SPEECH_PROBES),"wrong statement probe order")
+        bits="".join(str(int(q["answers"][k])) for k in contrast._SPEECH_PROBES)
+        yield _tsv("P",q["case"]),_tsv("P",q["case"],bits)
+
+
+def _statement_line(row):
+    """The reader receives only coordinates. Recover the relation, roles, content, and form from the book."""
+    s=row["excerpt"]
+    pos,roles=[],[]
+    for k in u._STATEMENT_ROLES:
+        q=row["slots"].get(k)
+        i,j=(q["char_start"],q["char_end"]) if q else (0,0)
+        require(not q or q==_span(s["text"],i,j),"displaced statement slot")
+        pos.extend([i,j])
+        roles.extend([q["utf8_start"],q["utf8_end"],q["text"]] if q else [0,0,""])
+    return (_tsv("S",row["member"],row["block"],s["char_start"],s["char_end"],int(row["grouped"]),*pos),
+            _tsv("S",row["id"],row["node"],row["owner"],s["utf8_start"],s["utf8_end"],
+                 row["form"],row["kind"],*roles,s["text"]))
+
+
+def _statement_readback():
+    keys={**u._SPEECH,**u._PERSPECTIVE}
+    require(not set(u._SPEECH) & set(u._PERSPECTIVE)
+            and all(re.fullmatch(r"[a-z ]+",k) and re.fullmatch(r"[a-zA-Z]+",v) for k,v in keys.items()),
+            "bad statement vocabulary")
+    kinds="\n".join(f'  | "{k}" => some "{v}"' for k,v in keys.items())
+    return _ENUM_READBACK.split("def main")[0].replace("import USCodeEnumerations",
+        "import USCodeStatements")+r'''
+open USCodeStatements
+
+def statementKind (s : String) : Option String :=
+  match s.toLower with
+'''+kinds+r'''
+  | _ => none
+
+def inspectProbe (s : String) : Option String := do
+  let [a,b,c,d,e,f] ← s.toList.mapM binary | none
+  let q : Probe := ⟨a,b,c,d,e,f⟩
+  return String.intercalate "\t" ["P",s,String.join ((outputs q).map encodeBit)]
+
+def statement (parts : Array Segment) (member : String) (fields : List String)
+    (predecessor : Option (Nat × Nat)) : Option String := do
+  let [block,start,stop,grouped,a,b,c,d,e,f] ← fields.mapM String.toNat? | none
+  guard (block > 0 && grouped ≤ 1 && start < stop)
+  let v ← parts[block-1]?
+  guard (stop ≤ v.words.length && v.owner != 0)
+  let s := sliceRole v.words start stop
+  guard (0 < b && a < b && b ≤ s.length && c < d && d ≤ s.length)
+  let cue := sliceRole s a b
+  let origin := sliceRole s c d
+  let tag ← statementKind cue
+  let first := (s.take a).toString.toLower
+  let mut form := "direct"
+  if c == 0 then
+    let who := origin.toLower
+    guard (["congress","the congress","the senate","senate","the house of representatives",
+            "house of representatives"].contains who)
+    guard (d < a && [" "," hereby "].contains (sliceRole s d a).toLower)
+  else
+    guard (b < c && (sliceRole s b c).toLower == " of ")
+    if first.startsWith "it is " then form := "location"
+    else
+      guard (first == "the " || first == "")
+      form := "subject"
+  let pre := max d b
+  if grouped == 1 then
+    guard (predecessor == some (block,stop) && start == 0)
+    guard ((e == 0 && f == 0) || (pre < e && e < f && f == s.length))
+  else
+    guard (predecessor.isNone && pre < e && e < f && f+1 == s.length && s.endsWith ".")
+  if e != 0 then guard (sliceRole s (e-1) e == " ")
+  return String.intercalate "\t"
+    (["S",s!"{member}:{block}:{start}",toString v.node,toString v.owner,
+      toString (v.words.take start).utf8ByteSize,toString (v.words.take stop).utf8ByteSize,form,tag] ++
+     role s a b ++ role s c d ++ role s e f ++ [s])
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut groups : Std.HashMap String (Array (List String)) := {}
+    for line in USCodeStatements.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      let row := line.toString.splitOn "\t"
+      match row with
+      | ["P",s] =>
+        let some result := inspectProbe s | throw (IO.userError "bad report assignment")
+        h.putStrLn result
+      | "C" :: _ =>
+        let some result := observeList row | throw (IO.userError "bad report content")
+        h.putStrLn result
+      | _ :: member :: _ => groups := groups.alter member (fun v => some ((v.getD #[]).push row))
+      | _ => throw (IO.userError "unknown statement record")
+    for book in books do
+      let rows := groups.getD book.member #[]
+      if !rows.isEmpty then
+        let parts ← book.foldM #[] appendPart
+        let mut pending := none
+        for row in rows do
+          match row with
+          | "L" :: _ :: base :: _ :: _ :: sizes :: _ :: "group" :: _ =>
+            unless pending.isNone do throw (IO.userError "previous group unbound")
+            let some a := base.toNat? | throw (IO.userError "bad group")
+            let some b := ((sizes.splitOn ",").headD "").toNat? | throw (IO.userError "bad length")
+            let some answer := recoverEnumeration parts row | throw (IO.userError "invalid grouped statement")
+            h.putStrLn answer
+            pending := some (a,b)
+          | "S" :: m :: fields =>
+            let some res := statement parts m fields pending |
+              throw (IO.userError ("bad statement " ++ String.intercalate ":" row))
+            pending := none
+            h.putStrLn res
+          | _ => throw (IO.userError "bad statement type")
+        unless pending.isNone do throw (IO.userError "last group unbound")
+        groups := groups.erase book.member
+      IO.println book.member
+    unless groups.isEmpty do throw (IO.userError "unexpected statement book")
+'''
+
+
+def _statement_sweep(local,library,out):
+    from . import legal_relational_contrast as contrast
+
+    roles=_pinned_json(local["constructions"]/"receipt.json",local["constructions_sha256"])
+    body=_pinned_json(local["bodies"]/"receipt.json",local["bodies_sha256"])
+    summary,selectors=_statement_proposals(local)
+    probes=contrast.statement_comparisons()
+    source=_statement_roster(local,body=body,roles=roles)
+    table,expected=bytearray(),bytearray()
+    counts,blocks=Counter(),Counter()
+    cases,observed={},set()
+    with (out/"inventory.jsonl").open("xb") as f:
+        for selected,ctx,text,i,material,group,link,prior in source:
+            r=_statement_record(selected,ctx,text,i,material,group,link,summary,selectors,cases)
+            require(r["id"] not in observed,"repeated statement")
+            observed.add(r["id"])
+            counts["enrolled"]+=1
+            counts[r["status"]]+=1
+            f.write(wire(r))
+            if r["status"]=="open":
+                counts["gap:"+r["gap"]]+=1
+                continue
+            blocks.update((ctx.member,b) for b in r["blocks"])
+            counts["block_uses"]+=len(r["blocks"])
+            counts["kind:"+r["kind"]]+=1
+            counts["alternatives"]+=len(r["alternatives"])
+            counts["grouped" if group else "single"]+=1
+            counts["shared_prefix"]+=int(r["shared_prefix"])
+            if prior:
+                counts["unresolved_continuation"]+=bool(group["continuation"])
+                counts["silent"]+=int(not r["connector"])
+                counts["pieces"]+=len(group["pieces"])
+                k=link["group"]
+                contexts=[x for v in cases[k].values() for x in v["contexts"]]
+                claims=[x["compatible_with_truth"] for x in contexts]
+                counts["both_answers_possible"]+=int(any(all(c) for c in claims)
+                        and any(not any(c) for c in claims))
+                counts["connector_pivotal"]+=int(any(c[1]!=c[2] for c in claims))
+                counts["collective_distinct"]+=int(any(c[0]!=c[1]==c[2] for c in claims))
+                table.extend(prior[0])
+                expected.extend(prior[1])
+            line,read=_statement_line(r)
+            table.extend(line)
+            expected.extend(read)
+    used={k:summary["groups"][k] for k in cases}
+    new,answers=bytearray(),bytearray()
+    for line,answer in _statement_probes(probes):
+        new.extend(line)
+        answers.extend(answer)
+        counts["probes"]+=1
+    for line,answer in _observation_rows({"groups":used,"models":summary["models"]}):
+        new.extend(line)
+        answers.extend(answer)
+        counts["list_frames"]+=1
+    table=bytes(new+table)
+    expected=bytes(answers+expected)
+    counts.update(templates=len(cases),formulas=len(library),observed_rows=expected.count(b"\n"))
+    require(counts["probes"]==len(probes["cases"])==64 and len(cases)>0 and
+            counts["observed_rows"]==counts["pieces"]+table.count(b"\n")
+            ==sum(counts[k] for k in ("probes","list_frames","pieces","grouped","hypothesis"))
+            and counts["hypothesis"]==counts["grouped"]+counts["single"]
+            and counts["enrolled"]==counts["hypothesis"]+counts["open"]
+            and counts["alternatives"]==counts["single"]+3*counts["grouped"]
+            and counts["formulas"]==len(contrast._SPEECH_PROBES)
+            and counts["list_frames"]==sum(2*len(v["contexts"]) for group in cases.values()
+                                             for v in group.values()),"incomplete statement inspection")
+    with (out/"blocks.tsv").open("xb") as f:
+        for line in _construction_blocks(local["constructions"],roles,blocks,counts,total="block_uses"):
+            f.write(line)
+    for key,data in (("statements.tsv",table),("cases.json",wire(cases)),
+                     ("probes.json",wire(probes)),("projections.json",wire(library))):
+        (out/key).write_bytes(data)
+    files={k:file_sha(out/k) for k in ("inventory.jsonl","blocks.tsv","statements.tsv","cases.json",
+                                        "probes.json","projections.json")}
+    return files,table,expected,counts
+
+
+def build_statements(*,out,**local):
+    """Attach scoped statements and keep truth, attitude, prediction and duty as separate probes."""
+    from . import legal_relational_contrast as contrast, corpus_index as index, family_qualification
+    from ..formalization.autoencoder import native_family_lean_emitters as emit
+    from ..parsers import flogic
+    from ..CEC.native import dcec_integration
+    from ..intent_ir.formalize import modal_projections
+
+    parent,objects,exe,_=local_status_arguments(**local)
+    code,paths,library=contrast.statement_proofs()
+    out.mkdir(parents=True,exist_ok=False)
+    files,table,expected,counts=_statement_sweep(local,library,out)
+    imported=_import_local({**objects,"statements.tsv":table},code,paths,executable=exe,
+                           binaries=parent["binaries"],module="USCodeStatements",out=out)
+    replay=(_compiled_replay(objects,receipt=imported,script_source=_statement_readback(),
+                expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_STATEMENTS,**_tree_pins(local),**_LIMITS,**imported,
+        "counts":counts,"objects":len(objects),"files":files,"imports_include_data":True,
+        "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+        "producers":{m.__name__:file_sha(Path(m.__file__)) for m in
+                     (u,contrast,index,emit,family_qualification,flogic,dcec_integration,modal_projections)},
+        "scope":"Statements preserve an attributed content. No truth, denial, belief, intent, obligation, "
+                "or future outcome is inferred. The corresponding implications are separate test assumptions. "
+                "One-element temporal and cognitive countermodels and content groupings are conditional. "
+                "List membership and scope are open. No continuation is assigned an effect.",
+        "import_passed":imported["passed"],"dispatch":replay,
+        "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_statements(*,statements,statements_sha256,**local):
+    """Reopen the captured statement library and the precise finite assignment roster."""
+    from . import legal_relational_contrast as contrast
+
+    parent,objects,exe,_=local_status_arguments(**local)
+    record=_checked_capture(statements,statements_sha256,
+        parent={**_tree_pins(local),"source_archive":parent["source_archive"]},
+        schema=_STATEMENTS,module="USCodeStatements",binaries=parent["binaries"],inputs=objects)
+    code,paths,library=contrast.statement_proofs()
+    counts=record["counts"]
+    require(record["source_sha256"]==sha(code.encode()) and record["theorems_sha256"]==sha(wire(paths))
+            and record["dispatch"]["source_sha256"]==sha(_statement_readback().encode())
+            and record["files"]["projections.json"]==sha(wire(library))
+            and record["files"]["probes.json"]==sha(wire(contrast.statement_comparisons()))
+            and record["dispatch"]["rows"]==counts["observed_rows"]==
+                sum(counts[k] for k in ("probes","list_frames","pieces","grouped","hypothesis"))
+            and counts["hypothesis"]==counts["grouped"]+counts["single"]
+            and counts["block_uses"]==counts["uses"],"changed statement proof catalog")
+    return record,objects,exe

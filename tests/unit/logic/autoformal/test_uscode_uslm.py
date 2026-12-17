@@ -392,3 +392,43 @@ def test_attribution_nothing_in_restricts_origin(modal,mode):
         u.construction_segment(s,dict(parent,cues=[]))
     with pytest.raises(ValueError):
         u.construction_segment(s,dict(parent,status="hypothesis"))
+
+
+@pytest.mark.parametrize("text,grouped,mode,origin,claim",[
+    ("The Congress hereby finds and declares that",True,"findingDeclaration","The Congress",None),
+    ("Congress makes the following findings",True,"finding","Congress",None),
+    ("The purposes of this chapter are to",True,"purpose","this chapter",None),
+    ("It is the sense of Congress that the choice is free.",False,"sense","Congress","the choice is free"),
+    ("The purpose of this section is to regulate fruit.",False,"purpose","this section","regulate fruit"),
+    ("It is the policy of the United States",True,"policy","the United States",None),
+    ("Congress finds that a tomato is a fruit.",False,"finding","Congress","a tomato is a fruit"),
+    ("The Senate declares that “sauce” shall include a tomato.",False,"declaration","The Senate",
+     "“sauce” shall include a tomato")])
+def test_statement_is_scoped_by_exact_roles_without_truth_or_modal_import(text,grouped,mode,origin,claim):
+    r=u.statement_segment(text,grouped=grouped)
+    assert r["status"]=="hypothesis" and r["kind"]==mode
+    assert not r["assertion_inferred"] and not r["duty_inferred"]
+    assert text[slice(*r["positions"]["origin"])]==origin
+    if claim:
+        assert text[slice(*r["positions"]["content"])]==claim
+    else:
+        assert "content" not in r["positions"]
+
+
+@pytest.mark.parametrize("text,grouped",[
+    ("Congress finds that",False), ("Congress finds  a short lead",True),
+    ("Congress finds no reason for action.",False), ("The purpose of the office is not to tax.",False),
+    ("Congress declares war.",False), ("The purpose of this section and part is to help.",False),
+    ("It is the sense of Congress to",True), ("It is the policy of the United States only if voting",True),
+    ("Congress finds a separate clause",True)])
+def test_unattached_findings_keep_their_gap(text,grouped):
+    assert u.statement_segment(text,grouped=grouped)["status"]=="open"
+    assert u.statement_segment("Congress shall declare that all go.",grouped=False) is None
+    assert u.statement_segment("The member finds that a tomato is edible.",grouped=False) is None
+
+
+def test_reported_shared_text_is_an_open_scope_obligation():
+    src="Congress finds that the government should"
+    r=u.statement_segment(src,grouped=True)
+    assert r["grouped"] and r["shared_prefix"] and r["kind"]=="finding"
+    assert src[slice(*r["positions"]["content"])]=="the government should"

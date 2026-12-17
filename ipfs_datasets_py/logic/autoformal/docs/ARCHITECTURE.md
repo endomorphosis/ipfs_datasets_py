@@ -2,6 +2,15 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_uslm.statement_segment` locates reported findings and purposes.
+`uscode_definitions.build_statements` consumes the checked list selectors,
+source roles and earlier block union. The occurrence frames use the
+F-logic parser. `legal_relational_contrast.statement_proofs` uses
+the native DCEC and TDFOL parsers and Lean emitter to test bridge
+assumptions. `statement_comparisons` measures agreement on the
+active cases. The two clash proofs need the same origin, proposition
+and report. No rule makes a report automatically binding.
+
 `uscode_roundtrip.prepare_attribution_pairs` binds the construction
 and status argument records to exact source joins. The same paired
 copy and grammar search owners handle the inverse direction.

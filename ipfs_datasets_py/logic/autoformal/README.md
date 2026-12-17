@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Findings and purposes](docs/guides/uscode_source_coordinates.md#findings-and-purposes)
+separate the text of a statement from its truth and effects. Compare
+two conditional clash proofs with compatible countermodels.
+
 [Status and participant training](docs/guides/uscode_source_coordinates.md#training-on-status-and-participant-readings)
 checks both reconstruction directions while retaining alternative
 readings. Compare exact roles as well as wording. The proof cache

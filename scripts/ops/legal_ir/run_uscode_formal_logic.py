@@ -827,6 +827,11 @@ def release_main(argv: list[str]) -> int:
     seval.add_argument("--proof-policy",nargs=4,metavar=("CACHE","CACHE_SHA256","POLICY","POLICY_SHA256"))
     seval.add_argument("--alphabet-check",type=Path)
     seval.add_argument("--alphabet-sha256")
+    def statement_inputs(cmd):
+        constructed_inputs(cmd)
+        cmd.add_argument("--status-arguments",type=Path,required=True)
+        cmd.add_argument("--status-arguments-sha256",required=True)
+    statement_inputs(commands.add_parser("statements",help="check findings, purposes and attributed declarations"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1561,6 +1566,14 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"same_owner":result["same_owner"],
                     "axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
+                return int(not result["passed"])
+        if args.command=="statements":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=240):
+                result=defs.build_statements(**attribution_options(),out=args.out)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                    "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])
     raise ValueError("unknown release command")
 

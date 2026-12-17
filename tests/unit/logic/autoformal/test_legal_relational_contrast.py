@@ -715,3 +715,59 @@ def test_competing_status_arguments_share_the_checked_classification_cache():
         c.attribution_argument_proofs(demand,tables)
     with pytest.raises(ValueError):
         c.attribution_arguments("permission","equivalence")
+
+
+def test_report_conditionals_have_explicit_bridges_and_vacuous_cases_do_not_count():
+    r=c.statement_comparisons()
+    assert r["active"]==r["inactive"]==32 and not r["review_required"] and not r["meaning_selected"]
+    rows={v["case"]:v["answers"] for v in r["cases"]}
+    assert len(rows)==64 and len(r["comparisons"])==28
+    a=rows["100000"]
+    assert a["reported"] and a["asDenial"] and not a["withheld"]
+    for k in ("contentNow","believed","intended","obligatory","asPrediction","asDuty","asTruth"):
+        assert not a[k]
+        assert rows["111111"][k]
+    off=rows["010000"]
+    assert off["withheld"] and off["asDenial"] and off["asTruth"] and off["contentNow"]
+    x={tuple(b["questions"]):b for b in r["comparisons"]}
+    assert x["asTruth","asDenial"]["opposed"] and not x["asTruth","asDenial"]["compatible"]
+    assert not x["contentNow","asTruth"]["separable"]
+    assert set(x["believed","intended"]["examples"])=={"11","00","01","10"}
+    assert rows["101001"]["asPrediction"] and not rows["101001"]["contentNow"]
+
+
+def test_projections_retain_cognitive_and_normative_distinctions_and_named_premises():
+    code,paths,library=c.statement_proofs()
+    assert set(library)==set(c._SPEECH_PROBES) and {v["family"] for v in library.values()}=={"dcec","tdfol"}
+    assert library["believed"]["ast"]["node_type"]=="CognitiveFormula"
+    assert library["intended"]["ast"]["operator"]["value"]=="I"
+    assert library["obligatory"]["ast"]["operator"]["value"]=="O"
+    assert "nextTime" in code and "assumptions" in library["asPrediction"]["metadata"]
+    assert "USCodeStatements.clashByOrigin" in paths and "USCodeStatements.clash" in paths
+    assert (code.count("#print axioms "),len(paths))==(31,31)
+    assert "theorem reportFromSlots" in code and "theorem correspondence" in code
+    assert not any(k in code for k in ("sorry","native_decide","unsafe","admit","axiom "))
+    assert all(meta["ast_sha256"]==c.sha(c.wire(meta["ast"])) for meta in library.values())
+
+
+@pytest.mark.parametrize("n",[2,4,7])
+def test_silent_report_uses_previous_collective_or_and_answers_and_detects_changes(n):
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as d
+
+    options=_list_example("definition",n,"equivalence")
+    _,_,records=_list_code([options])
+    results,index=c.list_contrasts(records,{options:1},multiple_joins=True)
+    entry=results["groups"][index[options]]
+    probes=d._statement_contexts(options,entry)
+    tested=[v for p in probes.values() for v in p["contexts"]]
+    assert len(tested)==(2**(n+1) if n<=4 else 4*(n+1))
+    assert any(p["compatible_with_truth"]==[False,True,False] for p in tested)
+    for r in tested:
+        assert r["compatible_without_bridge"]==[True]*3
+        assert r["compatible_with_truth"]==[r["collective"],any(r["items"]),all(r["items"])]
+        assert r["compatible_with_denial"]==[not b for b in r["compatible_with_truth"]]
+    with pytest.raises(ValueError,match="profiles"):
+        d._statement_contexts(options[::-1],entry)
+    entry["profiles"]["membership"]["observations"][0]["values"][0]=False
+    with pytest.raises(ValueError,match="wrong statement head"):
+        d._statement_contexts(options,entry)

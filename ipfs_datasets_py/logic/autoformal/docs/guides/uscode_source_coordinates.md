@@ -1367,6 +1367,82 @@ Neither the premises identifying the meanings nor their legal
 applicability have been established. No human review is needed
 to regenerate the measurements. The pass adds no touched blocks.
 
+## Findings and purposes
+
+The statement pass consumes the existing anonymous enumeration proof
+and statement-sized sentence parts from other untouched content blocks.
+Preserve the earlier coverage columns and the 119-102 source identity.
+Use the shell arrays through `attrib` above.
+
+```bash
+status=(--status-arguments "$OUT/status-arguments"
+        --status-arguments-sha256 "$(file_pin "$OUT/status-arguments/receipt.json")")
+"${usc[@]}" statements "${attrib[@]}" "${status[@]}" --out "$OUT/statements"
+```
+
+Start with `inventory.jsonl`. A heading such as “Congress finds that”
+anchors an attributed proposition. A purpose can be attached to a
+named instrument. Its speaker and any deictic reference still need
+a mapping. In each record, inspect the XML owner and path, statement
+and role offsets, frame slots, list selectors, shared prefix, explicit
+or missing connective, and any continuation. Items retain the checked
+collective, union and intersection templates from the earlier pass.
+The report reading does not transfer authority to an embedded modal.
+Earlier conditional modal proposals may still overlap this language.
+
+### What follows from a statement?
+
+The F-logic frame ties content, origin, context, form, kind and source
+to the occurrence. `projections.json` records six native DCEC queries
+and four TDFOL implications. They cover the report, its absence, the
+claim, belief, intention, obligation and tests of what follows now or
+at the next point. Read each as a conditional query. An agent name,
+the content mapping, the report itself and any bridge assumptions
+remain explicit. Absence of support leaves room for both truth values.
+
+`probes.json` contains 64 one-object assignments. Only the 32 with an
+active report enter the comparison. Among the 28 question pairs,
+24 admit both coexistence and separation. Two coincide on the active
+assignments. Two are opposed and both use the hypothetical denial
+bridge. Lean checks the clash in two ways, by separate implications
+and by applying the shared source premise directly. It also constructs
+a model with a report and no further conclusion and a model where
+all the positive conclusions hold. The assignment counts do not
+measure the frequency of disagreements in the law.
+
+`cases.json` varies the group head while holding the same item values.
+The three entries per answer follow the retained collective, union
+and intersection order. On a truth bridge the head must hold. On a
+denial bridge it must fail. Without either bridge each of the three
+readings can choose a compatible value for the head. Use all bit
+assignments through four items. For longer lists the checks cover
+uniform, singleton and complementary assignments. In all 22 templates
+the choice can matter on some assignments. This is a property of the
+models, conditional on the mapping from text to predicates.
+
+### Observed source coverage
+
+| Statement pass | Count |
+|---|---:|
+| Enrolled openings | 2,015 |
+| Unresolved | 157 |
+| Single parts | 837 |
+| Grouped introductions | 1,021 |
+| Grouped introductions with shared text | 288 |
+| Unstated connector | 236 |
+| Unassigned continuation | 12 |
+| Conditional readings | 3,900 |
+
+Lean 4.34.1 produced 31 empty axiom lists and matched 11,405 observations.
+These cover 64 report probes, 2,464 list assignments, 1,858 statements,
+1,021 grouping selectors and 5,998 source pieces. The 6,823 block uses
+have 6,806 distinct coordinates. Of those, 269 had an earlier attachment
+and 6,537 were new. The conditional union is 447,007 of 692,662 normalized
+blocks, leaving 244,783 untouched nonempty and 872 blank. A single partial
+attachment counts once. No independent review or selection of a governing
+meaning is required. Neither the assignment nor the language parser has
+been certified as a correct interpretation of a law.
+
 ## Training on status and participant readings
 
 Use the arrays above through `attrib` and the pinned partition inputs.

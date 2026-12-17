@@ -926,3 +926,55 @@ def test_prior_heads_keep_all_ties_and_preserve_distinct_questions():
     assert d._status_identity(x,y,a,b)["alignment"]=="shared_antecedent_candidate"
     b["deepest"]=[]
     assert d._status_identity(x,y,a,b)["alignment"]=="open_antecedent"
+
+
+def test_single_statement_coordinates_are_checked_without_asserting_the_claim():
+    s="Comment. Congress finds that fruït is good."
+    text=s[9:]
+    owner=8
+    ctx=u.Context("usc01.xml",dict(block=2,text=s,node=9,owner=owner,sha256=u.sha(s.encode()),
+        status_in_path=None,flags=[]),({"node":owner},{"node":9}))
+    inputs={2:(ctx,{"result":"unresolved"},[])}
+    v=u.statement_segment(text,grouped=False)
+    def take(arg,offset=9):
+        return d._statement_record(arg,ctx,text,offset,inputs,None,None,{}, {},{})
+    r=take(v)
+    assert r["alternatives"]==["report_only"] and r["blocks"]==[2]
+    assert not any(r[k] for k in ("human_review_required","statement_checked_as_fact","meaning_selected",
+                                  "assertion_inferred","duty_inferred","source_semantics_verified"))
+    assert r["substitutions"]["reporter"] is None and "origin ->" in r["frame"]
+    line,read=d._statement_line(r)
+    assert b"Congress" not in line and b"finding" not in line
+    assert "fruït is good" in read.decode() and r["excerpt"]["utf8_end"]==len(s.encode())
+    with pytest.raises(ValueError,match="excerpt"):
+        take(v,8)
+    with pytest.raises(ValueError,match="wrong statement role"):
+        take(dict(v,kind="beliefReport"))
+    r["slots"]["cue"]["utf8_end"]+=1
+    with pytest.raises(ValueError,match="displaced"):
+        d._statement_line(r)
+
+
+def test_statement_retains_shared_prefix_and_never_counts_the_continuation(tmp_path):
+    s="Congress finds that the meal contains"
+    r,xs=_extra_list(tmp_path,s+"—","; or",trailing="<continuation>if served.</continuation>")
+    assert r["status"]=="group"
+    v=u.statement_segment(s,grouped=True)
+    link=dict(id=r["id"],record_sha256=u.sha(u.wire(r)),indices=[0,1,2],group="g")
+    entry=dict(arity=2,profiles={"p":dict(indices=[0,1,2])})
+    forms={i:dict(index=i,program=p,lean="template",projections={},
+                 markers=["HeadMarker"]+(["Item0","Item1"] if i else ["GroupMarker"]))
+           for i,p in enumerate(r["programs"])}
+    def read():
+        return d._statement_record(v,xs[1][0],s,0,xs,r,link,{"groups":{"g":entry}},forms,{"g":{}})
+    x=read()
+    assert x["blocks"]==[1,2,3] and x["unresolved_tail"]==4 and x["connector_options"]==["or"]
+    assert x["alternatives"]==["collective","union","intersection"]
+    prefix=x["id"]+"/shared"
+    assert x["choices"][0]["slots"]["GroupMarker"]==[prefix,*x["operand_ids"]]
+    assert x["choices"][1]["slots"]["Item0"]==[prefix,x["operand_ids"][0]]
+    assert "distribution_of_shared_prefix" in x["cautions"]
+    assert "unresolved_continuation" in x["cautions"]
+    link["indices"]=[1,0,2]
+    with pytest.raises(ValueError,match="incorrect enumeration"):
+        read()
