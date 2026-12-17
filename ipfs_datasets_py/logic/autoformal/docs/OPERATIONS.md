@@ -10,6 +10,11 @@ and per-job logs in the existing workspace outside the release. Preserve
 every `entry_cid` when a section number resolves to several texts.
 The search result has no review, proof or training authority.
 
+For [ground action comparisons](guides/uscode_source_coordinates.md#separate-the-action-from-its-legal-force)
+pass `--compare-content` on an unguarded request. Independently
+regenerate each report before checking the exact Lean file. A theorem
+about a different norm can compile with an empty axiom report.
+
 For [batch source diagnostics](guides/uscode_source_coordinates.md#inspect-a-training-shard-without-running-the-decoder)
 use `--inspect-training-shard` with `--train-split` and `--retrieve-only`.
 Keep the path relative to the pinned manifest. Preserve any failure and

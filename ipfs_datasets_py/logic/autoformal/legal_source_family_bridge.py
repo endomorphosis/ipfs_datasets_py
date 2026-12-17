@@ -313,6 +313,42 @@ def _decode_core(ast, family, symbols):
             "object": arguments[1] if len(arguments) == 2 else ""}
 
 
+def _ground_content_fragments(rule, deontic_report):
+    """Rebuild the atom *inside* the verified operator, never a bare substitute for a norm.
+
+    The caller has regenerated the source binding and the inverse of the
+    complete ground term. Attach two independently parsed profiles of the
+    very same action atom to that comparison. No temporal operator is added.
+    """
+    _require(deontic_report["family"] == "deontic_fol" and len(deontic_report["formulas"]) == 1
+             and not any(rule[k] for k in ("conditions", "exceptions", "temporal")),
+             "content comparison requires one ground norm")
+    force = rule["modality"]
+    node = deontic_report["formulas"][0]["native_ast"]
+    _require(force in ("O", "P", "F") and node["node_type"] == "DeonticFormula"
+             and node["operator"]["value"] == force, "expected the original operator")
+    views = []
+    for family in ("fol", "temporal_fol"):
+        symbols = _Symbols(family)
+        args = [rule["actor"]] + ([rule["object"]] if rule["object"] else [])
+        atom = symbols.predicate(rule["action"], args)
+        concrete, expected = atom.to_string(), _ast(atom)
+        _require(expected == node["formula"] and
+                 [symbols.rows[key] for key in sorted(symbols.rows)] == deontic_report["symbol_table"],
+                 "ground content differs from the attested predicate or arguments")
+        view = routes.prepare_native_fragment(family=family, formula=concrete, expected_ast=expected)
+        # Attest the whole lowering including the wrapper, without trusting
+        # a copied subtree or emitting any user-supplied term as Lean code.
+        prefix, separator, term = view["lean_body"].partition(" := ")
+        wrapped = (f"namespace Occurrence0000\n{prefix} := (i.modal \"deontic:{force}\" [] none {term})\n"
+                   "end Occurrence0000\n")
+        _require(separator and view["family"] == family and view["native_ast"] == expected
+                 and view["formula"] == concrete and wrapped == deontic_report["lean_body"],
+                 "content must reconstitute the complete ground term")
+        views.append(view)
+    return views
+
+
 def prepare_source_family(candidate, interpretation, occurrence_bindings, *, family, dcec_literal_guard=False):
     """Compile explicitly interpreted source-bound rules to an actual native AST.
 

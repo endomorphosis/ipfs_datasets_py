@@ -486,3 +486,132 @@ def test_dcec_triple_compares_only_bound_ordered_inputs_and_unedited_proof(misma
         return
     with pytest.raises(ValueError):
         gate.prepare_literal_guard_comparison(batch, **kwargs)
+
+
+@pytest.mark.parametrize("force", ["O", "P", "F"])
+@pytest.mark.parametrize("obj", ["", "ledger", "Agency"])
+def test_content_comparison_retains_force_and_checks_separation(force, obj):
+    requests = _ground_requests(modality=force, obj=obj)
+    old = deepcopy(requests)
+    report = gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN, include_content=True)
+    assert gate.validate_ground_family_comparison(report, requests, toolchain=TOOLCHAIN, include_content=True)
+    assert requests == old
+    default = gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN)
+    assert default == gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN, include_content=False)
+    assert report["schema"] == "legal-source-ground-content-comparison/v1"
+    assert default["schema"] == "legal-source-ground-family-comparison/v1"
+    assert report["input_sha256"] == default["input_sha256"]
+    assert not any(report[k] for k in ("proof_authority", "formalized", "admitted", "source_semantics_verified",
+                                        "backend_executed", "all_logic_families_supported",
+                                        "cross_family_equivalence_verified"))
+    row, = report["comparisons"]
+    assert row["modality"] == force and row["content_is_complete_norm"] is False
+    assert {k: row[k] for k in default["comparisons"][0]} == default["comparisons"][0]
+    receipt = gate.bridge.prepare_source_family(**requests[0])
+    predicate = receipt["formulas"][0]["native_ast"]["formula"]
+    code = report["lean_source"]
+    assert report["lean_sha256"] == gate._sha(code)
+    for record, name in zip(row["content"], ("fol", "temporal_fol"), strict=True):
+        rebuilt = gate.bridge.routes.prepare_native_fragment(family=name, formula=record["formula"],
+                                                             expected_ast=predicate)
+        assert record["family"] == name
+        assert record["native_ast_sha256"] == rebuilt["native_ast_sha256"]
+        assert record["formula_sha256"] == gate._sha(rebuilt["formula"])
+        assert record["fragment_sha256"] == gate._sha(gate._json(rebuilt))
+        assert record["body_sha256"] == gate._sha(rebuilt["lean_body"])
+        assert rebuilt["lean_body"] in code and "i.modal" not in rebuilt["lean_body"]
+    assert "FolContent.formula_0 i = TemporalContent.formula_0 i" in code
+    assert f'= i.modal "deontic:{force}" [] none (FolContent.formula_0 i)' in code
+    assert "∃ j : Interpretation E A, FolContent.formula_0 j 0 ∧ ¬ Deontic.Occurrence0000.formula_0 j 0" in code
+    assert "Dcec.Occurrence0000.formula_0 (adaptGround i)" in code
+    assert code.count("#print axioms " + row["goal"]) == 1
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_family_comparison(report, requests, toolchain=TOOLCHAIN)
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_family_comparison(default, requests, toolchain=TOOLCHAIN, include_content=True)
+
+
+@pytest.mark.parametrize("other", [None, 0, 1, "yes", [], {}])
+def test_content_comparison_requires_explicit_boolean(other):
+    with pytest.raises(ValueError, match="content"):
+        gate.prepare_ground_family_comparison(_ground_requests(), toolchain=TOOLCHAIN, include_content=other)
+
+
+@pytest.mark.parametrize("fault", ["force", "counterexample", "content_ast", "dictionary", "retag", "claim",
+                                  "content_order", "code", "syntax", "report"])
+def test_content_comparison_rejects_rehashed_substitutions(fault):
+    requests = _ground_requests()
+    r = gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN, include_content=True)
+    row, = r["comparisons"]
+    before = deepcopy(r)
+    if fault == "force":
+        r["lean_source"] = r["lean_source"].replace('i.modal "deontic:O"', 'i.modal "deontic:P"')
+    elif fault == "counterexample":
+        r["lean_source"] = r["lean_source"].replace("∧ ¬ Deontic.", "∧ Deontic.")
+    elif fault == "content_ast":
+        row["content"][1]["native_ast_sha256"] = "f" * 64
+    elif fault == "dictionary":
+        row["aliases"][0]["constant"] = row["aliases"][1]["constant"]
+    elif fault == "retag":
+        row["modality"] = "F"
+    elif fault == "claim":
+        row["content_is_complete_norm"] = True
+    elif fault == "content_order":
+        row["content"].reverse()
+    elif fault == "code":
+        r["lean_source"] = r["lean_source"].replace("TemporalContent.formula_0 i", "FolContent.formula_0 i")
+    elif fault == "syntax":
+        row["content"][0]["formula"] = "P(" + row["content"][0]["formula"] + ")"
+        row["content"][0]["formula_sha256"] = gate._sha(row["content"][0]["formula"])
+    else:
+        row["content"][0]["fragment_sha256"] = row["content"][1]["fragment_sha256"]
+    r["lean_sha256"] = gate._sha(r["lean_source"])
+    assert before != r
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_family_comparison(r, requests, toolchain=TOOLCHAIN, include_content=True)
+
+
+def test_content_comparison_checks_odd_literals_and_keeps_both_goals():
+    odd = 'Córdoba #eval "False"'
+    requests = _ground_requests(actor=odd, obj="ℤ") + [
+        request(f, identity="other") for f in ("deontic_fol", "tdfol", "dcec")]
+    r = gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN, include_content=True)
+    code = r["lean_source"]
+    assert "#eval" not in code and "ℤ" not in code and code.count("#print axioms ") == 2
+    assert len(r["comparisons"]) == 2 and len({x["goal"] for x in r["comparisons"]}) == 2
+    assert r["comparisons"][0]["content"] != r["comparisons"][1]["content"]
+    assert gate.validate_ground_family_comparison(r, requests, toolchain=TOOLCHAIN, include_content=True)
+
+
+@pytest.mark.parametrize("fault", ["predicate", "constant", "dictionary", "modality", "guard", "operator"])
+def test_content_fragments_must_match_verified_modal_spine(fault):
+    requests = _ground_requests()
+    full = gate.bridge.prepare_source_family(**requests[0])
+    rule = deepcopy(requests[0]["candidate"]["canonical_ir"]["rules"][0])
+    if fault == "predicate":
+        rule["action"] = "destroy"
+    elif fault == "constant":
+        rule["actor"], rule["object"] = rule["object"], rule["actor"]
+    elif fault == "dictionary":
+        full["symbol_table"][0]["value"] = "different"
+    elif fault == "modality":
+        rule["modality"] = "P"
+    elif fault == "guard":
+        rule["conditions"] = ["uninterpreted"]
+    else:
+        full["formulas"][0]["native_ast"]["operator"]["value"] = "P"
+    with pytest.raises(ValueError):
+        gate.bridge._ground_content_fragments(rule, full)
+
+
+@pytest.mark.parametrize("key", ["family", "native_ast", "formula", "lean_body"])
+def test_content_fragments_check_returned_native_emission(monkeypatch, key):
+    original = gate.bridge.routes.prepare_native_fragment
+    def changed(**options):
+        x = original(**options)
+        if options["family"] == "temporal_fol":
+            x[key] = {} if key == "native_ast" else "changed"
+        return x
+    monkeypatch.setattr(gate.bridge.routes, "prepare_native_fragment", changed)
+    with pytest.raises(ValueError, match="reconstitute"):
+        gate.prepare_ground_family_comparison(_ground_requests(), toolchain=TOOLCHAIN, include_content=True)

@@ -1699,3 +1699,61 @@ def test_shared_wording_flag_is_an_explicit_reverse_only_option(tmp_path, capsys
             with pytest.raises(ValueError, match="shared_scan"):
                 func("X", tmp_path / "bad", shared_scan=shared, recover_wording=recover, **opts)
     assert not (tmp_path / "bad").exists()
+
+
+@pytest.mark.parametrize("guard,flag", [(True, True), (False, 0), (False, "false"), (False, None)])
+@pytest.mark.parametrize("section", [True, False])
+def test_content_check_only_for_explicit_ground_requests(tmp_path, flag, guard, section):
+    func = pilot.prepare_indexed_section_review if section else pilot.prepare_indexed_review
+    with pytest.raises(pilot.Refusal, match="content"):
+        func("x", tmp_path / "new", revision="b"*40, release_root=tmp_path, partitions=None,
+             checkpoint=None, checkpoint_sha256="c"*64, toolchain=TOOLCHAIN, trailing_guard=guard,
+             include_content=flag)
+    assert not (tmp_path / "new").exists()
+
+
+@pytest.mark.parametrize("selector", [["--legal-id", "usc:us:1:2"], ["--quote", "text"]])
+def test_content_flag_routed_with_unchanged_norm_order(tmp_path, monkeypatch, selector):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+    monkeypatch.setattr(cli, "_load_train_split", lambda *a: object())
+    seen = []
+    for method in ("prepare_indexed_section_review", "prepare_indexed_review"):
+        monkeypatch.setattr(pilot, method, lambda *a, label=method, **kw:
+                            seen.append((label, a, kw)) or {"path": "checked"})
+    base = ["--output", str(tmp_path / "out"), "--toolchain", TOOLCHAIN]
+    opts = ["--graphrag-root", str(tmp_path), "--train-split", "a", "1"*64, "c", "2"*64,
+            "--graphrag-revision", "a"*40, "--grounded-checkpoint", "model", "b"*64]
+    assert pilot.main(base + selector + opts + ["--compare-content", "--recover-wording"]) == 0
+    assert len(seen) == 1
+    assert seen[0][0] == ("prepare_indexed_section_review" if selector[0] == "--legal-id" else "prepare_indexed_review")
+    assert seen[0][2]["include_content"] is True and seen[0][2]["recover_wording"] is True
+    for invalid in (base + selector + opts + ["--trailing-guard"],
+                    base + ["--evaluation-summary", "old", "--lake-executable", "lake"]):
+        with pytest.raises(SystemExit) as err:
+            pilot.main(invalid + ["--compare-content"])
+        assert err.value.code == 2
+    assert len(seen) == 1 and not (tmp_path / "out").exists()
+
+
+def test_ground_content_preparation_preserves_reverse_questions(tmp_path, monkeypatch):
+    src, answer = example(text="The agency shall retain records.", cue="shall", modality="O", action="retain")
+    bound = pilot.indexed_request_for_prediction(src, answer, "a"*64)
+    requests = [dict(bound, family=f) for f in pilot.FAMILIES]
+    group, = pilot._indexed_comparisons(tmp_path, requests, TOOLCHAIN, include_content=True)
+    report = pilot.evaluation.read(group["report"])
+    assert group["request_count"] == 3 and group["request_start"] == 0
+    assert report["schema"] == "legal-source-ground-content-comparison/v1"
+    assert pilot.gate.validate_ground_family_comparison(report, requests, toolchain=TOOLCHAIN, include_content=True)
+    comparison, = report["comparisons"]
+    assert [f["family"] for f in comparison["content"]] == ["fol", "temporal_fol"]
+    assert [f["family"] for f in comparison["families"]] == list(pilot.FAMILIES)
+    assert pilot.Path(group["lean"]["path"]).read_text() == report["lean_source"]
+    called = []
+    def inverse(terms, **kwargs):
+        called.append(terms)
+        return {"rows": []}
+    monkeypatch.setattr(pilot, "recover_indexed_wording", inverse)
+    response = pilot._review_wording(tmp_path, requests, [group], {"release_root": tmp_path, "revision": "d"*40},
+                                     object(), trailing_guard=False)
+    assert called == [[_ground_terms()]]
+    assert pilot.evaluation.read(response["terms"]) == called[0]

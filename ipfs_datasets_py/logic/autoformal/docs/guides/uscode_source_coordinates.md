@@ -84,6 +84,60 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Separate the action from its legal force
+
+A sentence can describe an action, require it, permit it or forbid it.
+Use `--compare-content` with an indexed section or quote to check
+which part of the proposed formula is the action and which part
+applies the operator. Keep the original wording and section in view.
+A reference such as “such a report” still needs interpretation.
+
+The following is one replayed example on the frozen training split of
+`justicedao/ipfs_uscode` at `91ca1838853ac82d7a12dd4ab47d9686f47667f9`.
+Use the independently checked inventory, split and checkpoint. The
+passage number is zero-based. Choose an unused directory.
+
+```bash
+python -B scripts/ops/legal_ir/check_legal_uscode_family_bridge.py \
+  --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --train-split "$INVENTORY" "$INVENTORY_SHA256" "$PARTITIONS" "$PARTITIONS_SHA256" \
+  --grounded-checkpoint "$CHECKPOINT" "$CHECKPOINT_SHA256" \
+  --legal-id usc:us:22:8512 --span-offset 14 --span-limit 1 \
+  --compare-content --recover-wording \
+  --toolchain leanprover/lean4:v4.34.1 --output "$OUT/content"
+```
+
+1. Check the bound physical entry, exact text and both coordinate
+   systems in `spans.json` and `sources.json`. Search can normalize
+   whitespace. Compare the original `source_text` when checking a
+   source hash. Keep the refusal when a passage cannot be bound.
+2. Read `decisions.json` and each ordered triple in `requests.json`.
+   Deontic FOL, ground TDFOL and DCEC carry the operator. Two further
+   views express only the action in FOL and the non-temporal fragment
+   of temporal FOL. The same verified argument symbols must survive
+   both projections. This fragment has no clock or temporal inference.
+3. Use `legal_source_family_lake.validate_ground_family_comparison`
+   with `include_content=True`, the exact group of requests and pinned
+   toolchain. The validator reconstructs the complete report. This
+   mode is opt-in and cannot be combined with `--trailing-guard`.
+4. The command prepares Lean files. Check each file separately with
+   the specified Lean toolchain. Match every named theorem to its
+   empty axiom report. In each theorem the three complete formulas
+   agree under a stated interpretation of DCEC nullary functions.
+   The two action expressions agree, and the operator wraps that
+   action. A witness makes the action true and the full norm false.
+   Dropping the operator would therefore change the statement.
+5. Use `wording.json` to distinguish exact index recovery from
+   model output. Check the entry, span and text digest against the
+   starting position. Treat multiple matches as unresolved.
+
+Engineering evidence `ipfs-uscode-ground-content-20261217` covers
+127 narrow training examples and eight Lean files. In eight mutation
+controls, source regeneration rejected all eight while Lean could
+still prove two changed statements. Require both checks, then review
+the proposed legal interpretation separately. No example here
+qualifies a statute, proof reward or training target.
+
 ## Inspect a training shard without running the decoder
 
 Use a declared corpus path from the pinned `justicedao/ipfs_uscode`

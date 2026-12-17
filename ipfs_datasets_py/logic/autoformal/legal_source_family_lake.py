@@ -261,7 +261,33 @@ def _ground_conversion(aliases):
             "    | _ :: _ => i.function k args }")
 
 
-def prepare_ground_family_comparison(requests, *, toolchain):
+def _ground_content_theorem(rule, deontic_report):
+    """Compare both content profiles and exhibit a countermodel to dropping force."""
+    views = bridge._ground_content_fragments(rule, deontic_report)
+    parts, receipts = [], []
+    for label, view in zip(("FolContent", "TemporalContent"), views, strict=True):
+        parts.append(f"namespace {label}\n{view['lean_body']}\nend {label}")
+        receipts.append({"family": view["family"], "formula": view["formula"],
+                         "formula_sha256": view["formula_sha256"], "native_ast_sha256": view["native_ast_sha256"],
+                         "body_sha256": _sha(view["lean_body"]), "fragment_sha256": _sha(_json(view))})
+    # Only the three checked operator tags reach this literal. The witness
+    # changes both arbitrary interpretation fields. No such model is imposed
+    # on legal meaning, and the atom is not asserted of any legal subject.
+    force = rule["modality"]
+    parts.append(
+        "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
+        "    FolContent.formula_0 i = TemporalContent.formula_0 i ∧\n"
+        f'    Deontic.Occurrence0000.formula_0 i = i.modal "deontic:{force}" [] none (FolContent.formula_0 i) ∧\n'
+        "    Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i ∧\n"
+        "    TemporalGround.Occurrence0000.formula_0 i = Dcec.Occurrence0000.formula_0 (adaptGround i) ∧\n"
+        "    ∃ j : Interpretation E A, FolContent.formula_0 j 0 ∧ ¬ Deontic.Occurrence0000.formula_0 j 0 :=\n"
+        "  ⟨rfl, rfl, rfl, rfl,\n"
+        "    ⟨{ i with atom := fun _ _ _ => True, modal := fun _ _ _ _ _ => False },\n"
+        "     True.intro, fun h => h⟩⟩")
+    return parts, {"content": receipts, "modality": force, "content_is_complete_norm": False}
+
+
+def prepare_ground_family_comparison(requests, *, toolchain, include_content=False):
     """Generate one self-contained Lean file for ordered, source-identical triples.
 
     Each triple must use deontic FOL, ground TDFOL and DCEC, in that order.
@@ -270,8 +296,15 @@ def prepare_ground_family_comparison(requests, *, toolchain):
     those same values. No assumption about an arbitrary unmodified DCEC
     interpretation is introduced. The caller still has to check the generated
     Lean file and its named axiom reports separately.
+
+    With include_content=True, check two additional native projections
+    (FOL and the non-temporal part of temporal FOL). They denote the action
+    under the original operator. The theorem also separates that action from
+    the entire norm using an explicit interpretation.
     """
-    return _family_comparison(requests, toolchain, guarded=False)
+    if type(include_content) is not bool:
+        raise ValueError("explicit Boolean content selection required")
+    return _family_comparison(requests, toolchain, guarded=False, include_content=include_content)
 
 
 def prepare_literal_guard_comparison(requests, *, toolchain, include_dcec=False):
@@ -314,7 +347,9 @@ def _guard_theorem(rule, report, *, include_dcec=False):
     ))
 
 
-def _family_comparison(requests, toolchain, *, guarded, include_dcec=False):
+def _family_comparison(requests, toolchain, *, guarded, include_dcec=False, include_content=False):
+    if include_content and guarded:
+        raise ValueError("content comparison requires an unguarded ground triple")
     if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
         raise ValueError("explicit version-pinned Lean toolchain required")
     if _pins() != _IMPORTED_PINS:
@@ -365,12 +400,18 @@ def _family_comparison(requests, toolchain, *, guarded, include_dcec=False):
             parts.extend(branches)
         else:
             aliases = _ground_aliases(rule, reports)
-            parts.extend((_ground_conversion(aliases),
-                          "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
-                          "    Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i ∧\n"
-                          "    TemporalGround.Occurrence0000.formula_0 i = Dcec.Occurrence0000.formula_0 (adaptGround i) :=\n"
-                          "  ⟨rfl, rfl⟩"))
+            parts.append(_ground_conversion(aliases))
             extra = {"aliases": aliases}
+            if include_content:
+                content_parts, content_record = _ground_content_theorem(rule, reports[0])
+                parts.extend(content_parts)
+                extra.update(content_record)
+            else:
+                parts.append(
+                    "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
+                    "    Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i ∧\n"
+                    "    TemporalGround.Occurrence0000.formula_0 i = Dcec.Occurrence0000.formula_0 (adaptGround i) :=\n"
+                    "  ⟨rfl, rfl⟩")
         parts.append(f"end {namespace}")
         comparisons.append({"candidate_id": candidate["candidate_id"], "source_sha256": candidate["source_sha256"],
                             "canonical_ir_sha256": reports[0]["canonical_ir_sha256"],
@@ -382,7 +423,12 @@ def _family_comparison(requests, toolchain, *, guarded, include_dcec=False):
         raise ValueError("unsafe or oversized ground comparison")
     if _pins() != _IMPORTED_PINS:
         raise ValueError("source family gate producer changed during preparation")
-    if include_dcec:
+    if include_content:
+        schema = "legal-source-ground-content-comparison/v1"
+        scope = ("FOL and temporal FOL share only the action atom. The norm retains its original operator "
+                 "in deontic FOL, ground TDFOL and ground DCEC under explicit nullary conversion. "
+                 "No temporal operators or legal meaning asserted.")
+    elif include_dcec:
         schema = "legal-source-literal-guard-triple/v1"
         scope = ("One declared literal guards the complete modal expression. Active and inactive cases in "
                  "deontic FOL, non-temporal TDFOL and ground DCEC under the attested nullary conversion. "
@@ -400,9 +446,9 @@ def _family_comparison(requests, toolchain, *, guarded, include_dcec=False):
             "scope": scope}
 
 
-def validate_ground_family_comparison(report, requests, *, toolchain):
+def validate_ground_family_comparison(report, requests, *, toolchain, include_content=False):
     """Verify by regeneration from the original requests. A report cannot authorize its own source."""
-    expected = prepare_ground_family_comparison(requests, toolchain=toolchain)
+    expected = prepare_ground_family_comparison(requests, toolchain=toolchain, include_content=include_content)
     if type(report) is not dict or _json(report) != _json(expected):
         raise ValueError("ground comparison differs from authoritative regeneration")
     return True

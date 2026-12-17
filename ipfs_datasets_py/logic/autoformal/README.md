@@ -6,6 +6,10 @@ Use the [pinned ipfs_uscode release](docs/guides/uscode_source_coordinates.md#qu
 for exact sections, lexical or hybrid ranking and one-hop citation evidence.
 Keep each returned occurrence until its source and scope have been reviewed.
 
+[Separate the action from its legal force](docs/guides/uscode_source_coordinates.md#separate-the-action-from-its-legal-force)
+on a pinned section or quotation. Check three complete expressions
+and two projections of the action under the original operator.
+
 [Inspect one complete training shard](docs/guides/uscode_source_coordinates.md#inspect-a-training-shard-without-running-the-decoder)
 to recover source selectors across all training entries in a published
 corpus file. The file is checked in full even though the other splits

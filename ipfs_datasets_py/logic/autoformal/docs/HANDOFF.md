@@ -1,5 +1,12 @@
 # Current handoff
 
+## Review the action and the operator together
+
+[Compare five representations of a passage](guides/uscode_source_coordinates.md#separate-the-action-from-its-legal-force)
+and check the exact statement before checking its proof. Evidence
+`ipfs-uscode-ground-content-20261217` preserves a counterexample to
+removing the operator and two mutations that still compiled.
+
 ## Inspect one entire source file
 
 [Verify a training shard](guides/uscode_source_coordinates.md#inspect-a-training-shard-without-running-the-decoder)
