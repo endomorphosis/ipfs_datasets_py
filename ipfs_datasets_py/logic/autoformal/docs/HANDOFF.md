@@ -1,5 +1,16 @@
 # Current handoff
 
+## Measure checked feedback on free proof generation
+
+The 21,432-parameter local proof model completed matched supervised and
+checked-feedback fits with ten fictional TRAIN goals at 640 updates per
+arm. The feedback arm improved the checked training score, but neither
+arm produced a Lean-accepted proof for the eight held-out goals. All
+eight independent checker controls passed. The training panel kept proof
+validity ahead of length reward.
+
+[Training results and scope](TRAINING_HISTORY.md#train-a-small-local-proof-model-with-checked-length-feedback)
+
 ## Enumerate operative source candidates across the pinned release
 
 The OLRC inventory command's optional `--include-operative-roster`

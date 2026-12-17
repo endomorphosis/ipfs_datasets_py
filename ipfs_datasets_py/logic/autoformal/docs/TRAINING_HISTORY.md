@@ -1,5 +1,31 @@
 # Training and experiment history
 
+## Train a small local proof model with checked length feedback
+
+The existing 21,432-parameter causal model used ten fictional TRAIN
+obligations. The retained corpus contributed eight obligations and 24
+checked alternatives. Two distinct TRAIN obligations supplied four
+cache-identified accepted bodies, checked against the exact rendered
+Lean goals for this run. Lean also rejected a short tactic for each new
+goal. The feedback arm assigned zero reward to failures and discounted
+verified bodies by their UTF-8 byte length.
+
+Both arms started from the same model and optimizer state and received
+640 updates. On the fixed training alternatives, the feedback arm reached
+expected reward 0.98003 and proof-token cross-entropy 1.50488. The
+supervised arm reached 0.96006 and 1.72886. These metrics describe
+training on supplied Lean goals.
+
+Each arm generated freely for the same eight held-out fictional prompts.
+The feedback arm produced eight complete outputs, all rejected by Lean.
+The supervised arm had six incomplete outputs and two rejections. All
+eight separately retained checker controls passed. This experiment
+established neither a gain in accepted free proofs nor a length gain
+among accepted generated proofs. It did not measure legal-text
+reconstruction or train on statutory interpretations.
+
+[Frozen training and native scoring](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/checked-proof-token-cache-augmentation-qmlQSKcM/CLOSED-matched-local-proof-token-cache-augmentation.json)
+
 ## Fit a local ranker on wider checked rosters
 
 The previous four-candidate search lost fourteen exact assignments
