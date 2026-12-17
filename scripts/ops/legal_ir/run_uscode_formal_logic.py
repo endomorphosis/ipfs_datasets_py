@@ -899,6 +899,13 @@ def release_main(argv: list[str]) -> int:
     xeval.add_argument("--updates",nargs=2,action="append",default=[],metavar=("REPORT","SHA256"))
     xeval.add_argument("--proof-policy",nargs=4,metavar=("CACHE","CACHE_SHA256","POLICY","POLICY_SHA256"))
     quantity_inputs(commands.add_parser("powers",help="test passive status, permission and conflict readings"))
+    def power_inputs(cmd):
+        quantity_inputs(cmd)
+        cmd.add_argument("--powers",type=Path,required=True)
+        cmd.add_argument("--powers-sha256",required=True)
+    def power_options():
+        return dict(**quantity_options(),powers=args.powers,powers_sha256=args.powers_sha256)
+    power_inputs(commands.add_parser("list-scopes",help="test shared scopes against actual enumeration and definition terms"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1683,6 +1690,14 @@ def release_main(argv: list[str]) -> int:
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
                                         child_process_slots=2,timeout=240):
                 result=defs.build_powers(**quantity_options(),out=args.out)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                    "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
+                return int(not result["passed"])
+        if args.command=="list-scopes":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=240):
+                result=defs.build_list_scopes(**power_options(),out=args.out)
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])

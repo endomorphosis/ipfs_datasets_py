@@ -504,3 +504,37 @@ def test_passive_partial_scope_keeps_prior_fragment_assumptions():
     text="A member is eligible for a seat."
     for flags,kind,grouped in ((0,"f",False),(16,"s",False),(128,"s",False),(0,"s",True)):
         assert u.power_segment(text,kind=kind,flags=flags,container="content",grouped=grouped)["status"]=="open"
+
+
+@pytest.mark.parametrize(("lead","kind","direction","predicate"),[
+    ("In this subsection","local","condition","subsection"),
+    ("For purposes of this section","domain","condition","this section"),
+    ("Except as provided in section 2","exception","exception","section 2"),
+    ("If the term ends","condition","condition","the term ends"),
+    ("During the term","time","condition","the term"),
+    ("With respect to an exhibit","topic","condition","an exhibit"),
+    ("For purposes of applying section 3","application","condition","section 3"),
+])
+def test_list_scope_is_only_an_attachment_hypothesis(lead,kind,direction,predicate):
+    item=u.list_scope(lead,continuation=False)
+    assert item["status"]=="hypothesis" and item["kind"]==kind and item["qualifier"]==direction
+    assert lead[slice(*item["restricted"])]==predicate
+    assert lead[slice(*item["cue"])].lower() in u._LIST_SCOPE_MARKS
+    assert "distribution_over_children" in item["cautions"]
+    assert u.list_scope(lead,continuation=True)["gap"]=="continuation"
+
+
+@pytest.mark.parametrize("lead",[
+    "In this provision or subsection", "If the term ends, the board", "Notwithstanding section 1",
+    "Subject to the", "Only if the term ends", "When", "If the term", "For purposes of this section,",
+    "If the board shall decide", "In this subsection and", "If the person in", "In this “section”",
+])
+def test_scope_head_does_not_swallow_operators(lead):
+    assert u.list_scope(lead,continuation=False)["status"]=="open"
+
+
+def test_unscoped_head_and_bad_parameters():
+    assert u.list_scope("In these paragraphs",continuation=False) is None
+    for s,b in (("Under this title",1),("In this\nchapter",False),(" After notification",True)):
+        with pytest.raises(ValueError):
+            u.list_scope(s,continuation=b)

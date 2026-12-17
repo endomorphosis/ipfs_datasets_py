@@ -2478,3 +2478,96 @@ def power_segment(text, *, kind, flags, container, grouped=False):
             "positions":{"subject":[a,b-1],"cue":[b,c],"payload":[c+1,e],"ending":[e,len(text)]},
             "assumptions":assumptions,"signals":signals,
             "protected":[[v["char_start"],v["char_end"],v["kind"]] for v in spans]}
+
+
+
+# These are possible scope relations for a leading phrase. A temporal
+# expression is an unassigned predicate at the point of observation.
+_LIST_SCOPE_MARKS={
+    "for the purposes of":"domain", "for purposes of":"domain", "for the purpose of":"domain",
+    "for purpose of":"domain", "as used in":"domain", "when used in":"domain",
+    "in this":"local", "under this":"local",
+    "with respect to":"topic", "in the case of":"case", "in the event of":"case",
+    "in applying":"application", "for purposes of applying":"application",
+    "notwithstanding":"priority", "subject to":"condition", "if":"condition", "where":"condition",
+    "provided that":"condition", "only if":"necessary", "unless":"exception", "except when":"exception",
+    "except where":"exception", "except as provided in":"exception", "except as provided by":"exception",
+    "when":"time", "upon":"time", "during":"time", "after":"time", "before":"time", "while":"time",
+}
+_LIST_SCOPE_START=re.compile("(?:"+"|".join(map(re.escape,sorted(_LIST_SCOPE_MARKS,key=len,reverse=True)))+
+                             r")\b",re.I|re.ASCII)
+_SCOPE_FINITE=re.compile(
+    r"\b(?:has|have|had|do|does|is|are|was|were|consist|consists|includes?|means?|appl(?:y|ies)|"
+    r"requires?|provides?|refers?|permits?|determines?|finds?|authorizes?|establishes?)\b",re.I)
+_SCOPE_DANGLING=re.compile(
+    r"\b(?:otherwise|following|either|any|an?|the|and|or|to|only|as|for|by|who|which|whose|of|"
+    r"in|with|under|than|unless|when|then|that|if|entitled|including|but|except|without|be)$",re.I)
+
+
+def list_scope(text,*,continuation):
+    """Propose an outer gate for an enumeration. Never consume an unassigned continuation."""
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_context as context
+
+    require(isinstance(text,str) and text.strip()==text and not re.search(r"[\t\n\r\0]",text)
+            and type(continuation) is bool,"bad group introduction")
+    start=_LIST_SCOPE_START.match(text)
+    if not start:
+        return None
+    word=start[0].lower()
+    kind=_LIST_SCOPE_MARKS[word]
+    record={"cue":[0,start.end()],"kind":kind}
+    def gap(name):
+        return dict(record,status="open",gap=name)
+
+    if len(text.encode())>flat.MAX_SOURCE_BYTES:
+        return gap("oversize")
+    if continuation:
+        return gap("continuation")
+    if kind=="priority":
+        return gap("priority_conflict_rule")
+    if kind=="necessary":
+        return gap("reverse_implication")
+    a=start.end()
+    if text[a:a+1]!=" " or not text[a+1:].strip():
+        return gap("unfilled_head")
+    spans,issues=flat._protect(text)
+    if issues:
+        return gap("literal")
+    masked=flat._mask(text,spans)
+    body=masked[a+1:].rstrip()
+    if not body or not re.search(r"\w",body):
+        return gap("protected_head")
+    if re.search(r'["“”]',text):
+        return gap("quoted_head")
+    if _SCOPE_DANGLING.search(text):
+        return gap("unfinished_predicate")
+    if flat.MODAL.search(body) or _META_CLAUSE.search(body):
+        return gap("outer_operator")
+    if flat.QUALIFIER.search(body):
+        return gap("several_conditions")
+    if re.search(r"[,;:—]|\.\s+",body):
+        return gap("boundary")
+    # A finite condition may stand alone. For other heads a second
+    # predicate may already describe the matrix of the whole provision.
+    if kind not in ("exception","condition","time") and _SCOPE_FINITE.search(body):
+        return gap("another_clause")
+    if (word in ("if","when","where","unless","while","provided that","except when","except where")
+            and (len(body.split())<2 or not (_SCOPE_FINITE.search(body) or re.search(
+                r"\b\w{3,}(?:s|ed|en)\b",body,re.ASCII|re.I)))):
+        return gap("missing_predication")
+    if kind=="local" and not re.fullmatch(
+            r"title|subtitle|chapter|subchapter|part|subpart|section|subsection|paragraph|"
+            r"subparagraph|clause|subclause|division|article",body,re.I):
+        return gap("deictic_object")
+    warnings={"gate_interpretation","distribution_over_children","outer_context"}
+    if kind=="time":
+        warnings.add("time_predicate_not_calendar")
+    if kind in ("case","topic","domain","application","local"):
+        warnings.add("scope_domain")
+    if _INNER_NEGATION.search(body):
+        warnings.add("embedded_negative")
+    if re.search(r"\b(?:or|and)\b",body,re.I):
+        warnings.add("compound_qualifier")
+    return dict(record,status="hypothesis",qualifier="exception" if kind=="exception" else "condition",
+            restricted=[a+1,len(text)],cautions=sorted(warnings),
+            context_cues=context.source_cues(text),shielded=[[s["char_start"],s["char_end"]] for s in spans])

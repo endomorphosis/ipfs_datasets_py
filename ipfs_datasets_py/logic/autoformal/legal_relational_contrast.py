@@ -5388,3 +5388,156 @@ def power_proofs():
     return code,targets,{"authorization":probes,"arguments":{"space":"USCodePowerArguments",
              "request":request,"contexts":evidence["contexts"],"claims":evidence["claims"],
              "profile":evidence["profile"],"template_sha256":evidence["lean_sha256"]}}
+
+
+
+def _scoped_choices(items,sign,truth,group):
+    """All alternatives on the same child assignments. Missing scope is varied, never imputed."""
+    require(items and len(items)>=2 and type(group) is bool and type(truth) is bool and
+            all(type(v) is bool for v in items) and sign in _SCOPE_ROLES,"bad scope valuation")
+    live=truth==(sign=="condition")
+    changed=[not live or items[0],*items[1:]]
+    answers={}
+    for key,operator in (("union",any),("intersection",all)):
+        whole=operator(items)
+        distributed=operator([not live or x for x in items])
+        require(distributed==(not live or whole),"lost scope distribution")
+        answers[key]={"unscoped":whole,"whole":not live or whole,"each":distributed,
+                      "first":operator(changed),"joint":live and whole}
+    return dict(active=live,values=answers,collective={"unscoped":group,"whole":not live or group,
+                                                     "joint":live and group})
+
+
+def _scope_schedule(arity,qualifier,cases):
+    """Turn the existing measured group rows into attachment tests. Keep activation explicit."""
+    entries=[]
+    totals=Counter()
+    require(2<=arity<=61 and qualifier in _SCOPE_ROLES,"unexpected gate")
+    for profile,rows in sorted(cases.items()):
+        for row in rows["contexts"]:
+            items=[bool(b) for b in row["items"]]
+            require(len(items)==arity and row["compatible_with_truth"]==[row["collective"],any(items),all(items)],
+                    "different list facts")
+            for truth in (False,True):
+                observation=_scoped_choices(items,qualifier,truth,row["collective"])
+                case={"profile":profile,"case":row["present"],"items":items,"cue":truth,
+                      "group":row["collective"],**observation}
+                entries.append(case)
+                on=case["active"]
+                totals["frames"]+=1
+                totals["active"]+=on
+                for name,vals in observation["values"].items():
+                    for alt in ("unscoped","each","first","joint"):
+                        if vals["whole"]!=vals[alt]:
+                            require(not on,"broken active scope")
+                            totals[name+":"+alt+":off_separation"]+=1
+                if on:
+                    totals["both_active:connectors_differ"]+=any(items)!=all(items)
+                    totals["both_active:all_agree"]+=any(items)==all(items)==row["collective"]
+    return {"cases":entries,"counts":dict(totals),
+        "exhaustive_items":arity<=4,"unconditional_contradiction_proved":False}
+
+
+_GROUP_SCOPE_LEAN=r'''import USCode
+import USCodePowers
+namespace USCodeListScopes
+open USCodeQualification USCodeAlternatives USCodeMeanings USCodeLists LegalRelationalAstPreservation
+set_option autoImplicit false
+def data : String := include_str "scopes.tsv"
+
+def Gate (q : Qualifier) (guard body : Prop) : Prop := eligible q guard → body
+
+theorem scopeApplies (q : Qualifier) (a b : Prop) (h : eligible q a) :
+    Gate q a b ↔ b := ⟨fun x => x h, fun x _ => x⟩
+
+theorem absent (q : Qualifier) (a b : Prop) (h : ¬ eligible q a) :
+    Gate q a b := fun active => False.elim (h active)
+
+theorem gateBoth (q : Qualifier) (a b c : Prop) :
+    Gate q a (b ∧ c) ↔ Gate q a b ∧ Gate q a c :=
+  ⟨fun x => ⟨fun h => (x h).1,fun h => (x h).2⟩, fun x h => ⟨x.1 h,x.2 h⟩⟩
+
+-- Implication into a disjunction need not distribute constructively
+-- without an applicability decision. The finite tables have this decision.
+theorem gateEither (q : Qualifier) (a b c : Prop) (split : eligible q a ∨ ¬ eligible q a) :
+    Gate q a (b ∨ c) ↔ Gate q a b ∨ Gate q a c := by
+  constructor
+  · intro h
+    exact split.elim (fun pos => (h pos).elim (fun b => .inl (fun _ => b))
+      (fun c => .inr (fun _ => c))) (fun neg => .inl (absent q a b neg))
+  · intro h e
+    exact Or.elim h (fun l => .inl (l e)) (fun r => .inr (r e))
+
+theorem commonScope {q : Qualifier} {a b : Prop}
+    (on : eligible q a) (x : Gate q a b) (y : Gate q a (¬ b)) : False :=
+  y on (x on)
+
+theorem separateScopes (a b : Prop) :
+    (Gate .condition a b ∧ Gate .exception a (¬ b)) ↔
+    (a → b) ∧ (¬ a → ¬ b) := Iff.rfl
+
+theorem bothPossibleWithoutOverlap :
+    ∃ a b : Prop, Gate .condition a b ∧ Gate .exception a (¬ b) :=
+  ⟨True,True,fun h => h,fun h => h⟩
+
+theorem onlyFirstStillRequiresLast :
+    Gate .condition False (True ∧ False) ∧ ¬ (Gate .condition False True ∧ False) :=
+  ⟨fun h => False.elim h,fun p => p.2⟩
+
+theorem conditionalDefinition (q : Qualifier) (a : Prop) (op : Direction) (h b : Prop) :
+    Gate q a (Means op h b) ↔ Conditional (eligible q a) op h b := Iff.rfl
+
+theorem byMeaning {q : Qualifier} {a b h : Prop} (e : eligible q a)
+    (rule : Gate q a (Means .equivalence h b)) (evidence : b) : h :=
+  (rule e).mpr evidence
+
+theorem byInclusion {q : Qualifier} {a b h : Prop} (e : eligible q a)
+    (rule : Gate q a (Means .inclusion h b)) (evidence : b) : h :=
+  rule e evidence
+
+theorem byExclusion {q : Qualifier} {a b h : Prop} (e : eligible q a)
+    (rule : Gate q a (Means .exclusion h b)) (evidence : b) : ¬ h :=
+  rule e evidence
+
+theorem competing {q : Qualifier} {a b h : Prop} (e : eligible q a)
+    (positive : Gate q a (Means .inclusion h b))
+    (negative : Gate q a (Means .exclusion h b)) (evidence : b) : False :=
+  byExclusion e negative evidence (byInclusion e positive evidence)
+
+theorem noConversion (q : Qualifier) (a : Prop) :
+    Gate q a (Means .inclusion True False) ∧ ¬ Means .equivalence True False :=
+  ⟨fun _ h => False.elim h,fun h => h.mp trivial⟩
+
+theorem checkedGate (q : Qualifier) (a : Bool) (f : Facts) (p : RelationalFOL) (hp : supported p) :
+    Gate q (a = true) (holds f p) ↔ (!eligibleB q a || evaluate f p 0) = true := by
+  have cond : eligible q (a = true) ↔ eligibleB q a = true := by
+    cases q
+    · exact Iff.rfl
+    · exact negative Iff.rfl
+  exact implies cond (sound f p hp 0)
+
+theorem activeDirection (q : Qualifier) (a : Bool) (on : eligible q (a = true)) (f : Facts)
+    (p : RelationalFOL) (hp : supported p) :
+    Gate q (a = true) (holds f p) ↔ evaluate f p 0 = true :=
+  (scopeApplies q _ _ on).trans (sound f p hp 0)
+'''
+
+
+def list_scope_proofs():
+    """External activation preserves each original conditional DL/FOL term and its direction."""
+    import re
+
+    code=_GROUP_SCOPE_LEAN
+    for key in _CONTEXT_OPS:
+        code+=f'''
+theorem scoped_{key} (q : Qualifier) (a : Bool) (b h : Bool) :
+    Gate q (a = true) (Replies formula_{key} b h) ↔
+    (!eligibleB q a || evaluate (Point b h) formula_{key} 0) = true := by
+  have cond : eligible q (a = true) ↔ eligibleB q a = true := by
+    cases q
+    · exact Iff.rfl
+    · exact negative Iff.rfl
+  exact implies cond (response_{key} b h)
+'''
+    paths={"USCodeListScopes."+k:"USCodeListScopes.lean" for k in re.findall(r"^theorem (\w+)",code,re.M)}
+    return code+"\nend USCodeListScopes\n"+"".join("#print axioms "+k+"\n" for k in paths),paths

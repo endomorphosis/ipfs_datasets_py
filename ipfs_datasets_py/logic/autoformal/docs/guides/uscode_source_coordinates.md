@@ -1684,6 +1684,62 @@ printed 106 empty axiom reports. They check conditional statements,
 bounded argument claims and rule responses. They do not validate the
 natural-language correspondence.
 
+## Scope over lists
+
+```bash
+powered=("${quantified[@]}" --powers "$OUT/powers"
+         --powers-sha256 "$(file_pin "$OUT/powers/receipt.json")")
+"${usc[@]}" list-scopes "${powered[@]}" --out "$OUT/list-scopes"
+```
+
+Consider “In this section” above two clauses. Compare applying one
+condition to the list, distributing it to every item, applying it
+only to the first item, ignoring it and requiring it jointly with
+the content. For two items, applying a false condition just to
+the first can still require the second. A conditional can be true
+with no live case. Read the eligibility bit before counting agreement.
+For an exception the trigger polarity is reversed. A time expression
+is an unknown predicate at an observation. Dates are unresolved.
+
+The run reopened 43,108 intact anonymous groups. Of 29,378
+introductions with no earlier outer mapping, 7,326 had a recognized
+cue. The remaining 22,052 received no proposal here. The new
+inventory keeps 4,793 gaps, including unconsumed continuations,
+extra clauses, priority rules and necessary conditions. There are
+2,533 hypotheses and 866 unstated connectors among them.
+
+* `inventory.jsonl` binds the introduction, cue, remainder, ordered
+  item slots and optional definitions. `frames.flr` represents the
+  source and conditional relation. The old ontology, FOL, deontic
+  FOL and TDFOL projections are for the content. The additional
+  implication and scope proofs are in Lean. No time bounds or
+  deontic force follow from the new gate alone.
+* A literal scope join uses the same observation and enclosing node
+  on both paths, the child block digest, the edition-specific frame
+  and an existing directed definition. There are 2,947 equivalences,
+  355 inclusions and 18 exclusions. Another 405 term directions and
+  323 locations remain open. Of 1,116 lists with a join, 631 have
+  at least one joined term on every child. Only the defined direction
+  is available. A false inclusion premise cannot exclude the object.
+* `controls.json` holds 23 reusable schedules. All item assignments
+  are covered for 2,230 lists of up to four children. The other 303
+  use uniform, singleton and complement assignments. Of 2,096
+  distinct table rows, 1,048 are active. Union and intersection
+  disagree on 956 active rows. On 956 inactive rows, guarding only
+  the first item changes the conjunction. These are probes across
+  templates. They are neither corpus frequencies nor a count of
+  contradictions in the U.S. Code.
+
+The 19 empty axiom reports include a proof that opposing conclusions
+cannot both hold on the same proposition under a live shared gate,
+a witness of consistency with nonoverlapping gates and a conditional
+distribution law for disjunction that takes a decision premise.
+The original compiled formulas, child directions and normalized source
+positions reproduced all 17,316 rows. The union adds 5,019 positions
+to reach 472,492 partially mapped blocks out of 692,662, leaving
+219,298 nonempty blocks untouched and 872 blank. No gate is declared
+applicable. No checkpoint or reviewer decision is needed here.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

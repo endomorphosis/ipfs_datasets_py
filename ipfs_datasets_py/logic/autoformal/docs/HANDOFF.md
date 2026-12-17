@@ -2,6 +2,12 @@
 
 ## USLM 119-102
 
+[List scopes](guides/uscode_source_coordinates.md#scope-over-lists)
+link 3,320 child term readings to literal scope hypotheses. The
+17,316 native readbacks match. The partial union is 472,492 blocks
+and 219,298 nonempty ones remain untouched. The 956 disagreements
+on live synthetic frames measure connector sensitivity.
+
 [Power and permission](guides/uscode_source_coordinates.md#power-permission-and-duty)
 add 4,133 new blocks. The partial union is 467,473, leaving 224,317
 nonempty ones untouched. All 4,411 readbacks matched. Keep the 6,140

@@ -896,3 +896,44 @@ def test_reference_controls_and_closed_rule_identities():
         assert all(atom["polarity"]=="positive" for rule in v["payload"]["rules"] for atom in rule["body"])
     with pytest.raises(ValueError,match="colliding"):
         c._power_policy("principal:root","payload","resource:scope",positive=True,negative=False,source="a"*64)
+
+
+def test_shared_list_guard_versus_first_and_joint():
+    readings=c._scoped_choices([True,False],"exception",True,False)
+    assert not readings["active"]
+    assert readings["collective"]=={"unscoped":False,"whole":True,"joint":False}
+    assert readings["values"]["intersection"]==dict(unscoped=False,whole=True,each=True,first=False,joint=False)
+    assert readings["values"]["union"]["first"]
+    for q,yes in (("condition",True),("exception",False)):
+        trial=c._scoped_choices([False,True],q,yes,False)
+        assert trial["active"] and all(trial["values"]["union"].values())
+        assert not any(trial["values"]["intersection"].values())
+    for x in (([1,False],"condition",True,True),([False],"exception",True,False),
+              ([False,False],"priority",True,False),([True,True],"condition",0,True)):
+        with pytest.raises(ValueError):
+            c._scoped_choices(*x)
+
+
+@pytest.mark.parametrize("n",[2,3,4,5,61])
+def test_scope_uses_existing_profile_masks(n):
+    cases={p:{"contexts":[dict(present=f"{i}:{g}",items=v,collective=g,
+                   compatible_with_truth=[g,any(v),all(v)]) for i,v in enumerate(c._list_masks(n,p))
+                   for g in (False,True)]} for p,_ in c._list_profiles("definition",n)}
+    z=c._scope_schedule(n,"condition",cases)
+    assert z["exhaustive_items"]==(n<=4)
+    assert z["counts"]["frames"]==4*(2**n if n<=4 else 2*n+2)==2*z["counts"]["active"]
+    assert z["counts"]["intersection:first:off_separation"]>0
+    assert "intersection:each:off_separation" not in z["counts"]
+    assert not z["unconditional_contradiction_proved"]
+    cases["membership"]["contexts"][0]["compatible_with_truth"][0]=True
+    with pytest.raises(ValueError,match="different list facts"):
+        c._scope_schedule(n,"condition",cases)
+
+
+def test_list_scope_proofs_require_activation_and_shared_propositions():
+    code,paths=c.list_scope_proofs()
+    assert code.count("#print axioms ")==len(paths)==19
+    assert all("USCodeListScopes.scoped_"+op in paths for op in c._CONTEXT_OPS)
+    assert "theorem commonScope" in code and "theorem bothPossibleWithoutOverlap" in code
+    assert "theorem noConversion" in code and "eligible q a ∨ ¬ eligible q a" in code
+    assert "sorry" not in code and "native_decide" not in code

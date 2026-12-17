@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[List scopes](docs/guides/uscode_source_coordinates.md#scope-over-lists)
+compare competing attachments with the same child facts and track
+the difference between an inactive rule and an active conflict.
+
 [Permission and duty](docs/guides/uscode_source_coordinates.md#power-permission-and-duty)
 compare two conditional proofs, opposing premises and open cases.
 The finite policy queries use hypothetical actors and resources.

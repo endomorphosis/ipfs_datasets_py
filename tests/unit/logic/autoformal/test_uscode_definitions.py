@@ -1161,3 +1161,38 @@ def test_appropriation_is_an_unlinked_status_with_no_policy_call(tmp_path):
     assert "funding_not_observed" in r["assumptions"]
     assert "unlinked" in r["frame_fact"]
     assert not r["meaning_selected"] and not r["authority_inferred"] and not r["action_taken"]
+
+
+@pytest.mark.parametrize("op",["equivalence","exclusion","inclusion"])
+def test_scoped_terms_need_the_same_branch_and_direction(op):
+    from types import SimpleNamespace
+    location=dict(block=1,block_sha256="f"*64,kind="section",node=3,simple=True)
+    scoped=dict(node=3,status="literal_scope_hypothesis",observations=[location])
+    archive="a"*64
+    ctx=SimpleNamespace(member="u",row=dict(owner=2))
+    child=dict(block=2,node=4,sha256="1"*64)
+    frame=d.sha(d.wire(dict(member="u",address=3,archive=archive)))
+    t=dict(member="u",block=2,block_sha256=child["sha256"],owner=2,node=4,sequence=0,id="u:2:1",
+           scope=scoped,frame=frame,selector=op,terminal="u:2:1",body_key=0,frame_fact="frame",
+           scope_key=5,label_key=0,interpretation=op,template_index=1,path=[1,2,3,4])
+    template=dict(index=1,program=["definition",0,"collective",op,"",""])
+    def read(**changes):
+        return d._scope_children(ctx,scoped,[child],{("u",2):[dict(t,**changes)]},{op:template},archive)[0]
+    assert read()["bound"] and read()["lemma"].endswith("scoped_"+op)
+    assert read(interpretation="unresolved")["gap"]=="unresolved_direction"
+    assert read(scope=dict(scoped,node=5))["gap"]=="other_location"
+    assert read(scope=dict(scoped,observations=[dict(location,block=2)]))["gap"]=="other_location"
+    assert read(scope=dict(scoped,status="qualified_scope"))["gap"]=="unverified_location"
+    for bad in (dict(frame="0"*64),dict(template_index=0),dict(path=[1,2,4]),dict(owner=3),
+                dict(block_sha256="2"*64),dict(body_key=None)):
+        with pytest.raises(ValueError):
+            read(**bad)
+
+
+def test_list_replay_uses_compiled_operators_and_source_children():
+    code=d._scope_readback()
+    for key in ("USCodeListScopes.data","USCodeMeanings.data","USCodeEnumerations.terms",
+                "inspectTerm parts m i fields","recoverEnumeration parts","evaluate firstFact expr 0"):
+        assert key in code
+    for k,v in u._LIST_SCOPE_MARKS.items():
+        assert ('| "'+k+'" => some ("'+v+'",' in code)==(v not in ("priority","necessary"))

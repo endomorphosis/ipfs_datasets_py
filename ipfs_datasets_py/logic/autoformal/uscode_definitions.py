@@ -8818,3 +8818,362 @@ def local_powers(*,powers,powers_sha256,**local):
             and counts["observed_rows"]==record["dispatch"]["rows"]==counts["modal_frames"]+
                 counts["independent_frames"]+counts["hypothesis"],"changed power inventory")
     return record,objects,exe
+
+
+_LIST_SCOPES="legal-uslm-list-scopes/v1"
+
+
+def _scope_children(ctx,scope,children,terms,templates,archive):
+    """The same enclosing node AND the same source observation are needed for the literal join."""
+    out=[]
+    for j,z in enumerate(children,1):
+        for t in terms.get((ctx.member,z["block"]),()):
+            require((t["member"],t["block"],t["block_sha256"],t["node"],t["owner"])==
+                    (ctx.member,z["block"],z["sha256"],z["node"],ctx.row["owner"]),
+                    "definition and list refer to different sources")
+            op=t["interpretation"]
+            key=t["scope"]
+            r=dict(position=j,sequence=t["sequence"],id=t["id"],term_sha256=sha(wire(t)),
+                   status=key["status"],interpretation=op,bound=False)
+            out.append(r)
+            if key["status"]!="literal_scope_hypothesis" or scope["status"]!=key["status"]:
+                r["gap"]="unverified_location"
+            elif key["node"]!=scope["node"] or any(obs not in key["observations"] for obs in scope["observations"]):
+                r["gap"]="other_location"
+            elif op=="unresolved":
+                r["gap"]="unresolved_direction"
+            else:
+                f=templates[op]
+                require(scope["node"] and scope["observations"] and
+                    t["frame"]==sha(wire(dict(member=ctx.member,address=scope["node"],archive=archive))) and
+                    f["program"]==["definition",0,"collective",op,"",""] and
+                    op==t["selector"] and t["template_index"]==f["index"] and t["terminal"] and
+                    t["body_key"] is not None and scope["node"] in t["path"],"invalid scoped definition")
+                r.update(bound=True,frame=t["frame"],lemma="USCodeListScopes.scoped_"+op,
+                    template_sha256=sha(wire(f)),index=f["index"],terminal=t["terminal"],
+                    label_key=t["label_key"],body_key=t["body_key"],scope_key=t["scope_key"],
+                    frame_fact=t["frame_fact"])
+    return out
+
+
+def _scoped_enumeration(selected,text,r,link,material,prior,templates,archive,summary,formulas,cases):
+    from . import corpus_index as index, legal_relational_contrast as contrast
+
+    ctx=material[r["block"]][0]
+    first,*pieces=r["pieces"]
+    n=len(r["children"])
+    item={**_LIMITS,**selected,**{k:r[k] for k in ("id","member","block","node","owner","split","sha256")},
+          "introduction":text,"group_sha256":link["record_sha256"],"binding_sha256":sha(wire(link)),
+          "previous":r["gap"],"scope":_scope(ctx,text,{}),"applies":None}
+    if item["status"]=="open":
+        return item
+    require(len(pieces)==n and not r["continuation"] and selected==u.list_scope(text,continuation=False)
+            and ctx.row["sha256"]==first["sha256"]==r["sha256"] and link["record_sha256"]==sha(wire(r))
+            and ctx.key==r["id"],"unbound list scope")
+    g=link["group"]
+    entry=summary["groups"][g]
+    require(entry["arity"]==n and all(v["indices"]==link["indices"] for v in entry["profiles"].values()),
+            "different scoped group assumptions")
+    qualifier=selected["qualifier"]
+    key=g+"/"+qualifier
+    if key not in cases:
+        schedules=_statement_contexts(r["programs"],entry)
+        cases[key]={"group":g,"qualifier":qualifier,"indices":link["indices"],"arity":n,
+            "assumptions":{name:c["assumptions"] for name,c in schedules.items()},
+            **contrast._scope_schedule(n,qualifier,schedules)}
+    operands=[ctx.member+":"+str(z["block"])+"/item" for z in pieces]
+    branches=[]
+    for program,i,name in zip(r["programs"],link["indices"],("collective","union","intersection"),strict=True):
+        f=formulas[i]
+        slots=index._list_slots(program,{"head":ctx.key+"/group"},operands)
+        require(f["program"]==program==["definition",0 if name=="collective" else n,name,"equivalence","",""]
+                and set(slots)==set(f["markers"]),"unexpected list template")
+        branches.append(dict(name=name,index=i,slots=slots,formula_sha256=sha(wire(f)),lean=f["lean"],
+                             projections=f["projections"]))
+    terms=_scope_children(ctx,item["scope"],pieces,prior,templates,archive)
+    cuts={k:_span(text,*selected[k]) for k in ("cue","restricted")}
+    require(cuts["cue"]["text"]+" "+cuts["restricted"]["text"]==text,"ambiguous list offsets")
+    commitment=sha(wire([ctx.key,link,cuts]))
+    symbols=dict(origin="s"+r["sha256"],relation=item["kind"],qualifier=qualifier,
+                 target="g"+sha(wire(operands)),condition="a"+sha(wire([ctx.key,cuts])))
+    fact,_=contrast._slot_frame("l"+commitment,symbols)
+    warnings=set(item["cautions"])|set(r["warnings"])
+    warnings.discard("no_outer_rule")
+    if not r["connective"]:
+        warnings.add("unstated_connective")
+    item.update(cautions=sorted(warnings),spans=cuts,group=g,indices=link["indices"],comparison=key,
+        frame_fact=fact,symbols=symbols,terms=terms,connector=r["connective"],options=r["connector_options"],
+        operands=operands,pieces=r["pieces"],alternatives=branches,proof="USCodeListScopes.checkedGate",
+        coverage="outer applicability and group attachment only; child predicates vary independently")
+    return item
+
+
+def _scoped_line(item,r,link,material):
+    old,answer=_enumeration_line(r,material,link["group"],link["indices"])
+    _,m,b,g,ids,sizes,n,k,*coords=old.decode().removesuffix("\n").split("\t")
+    require((m,int(b),g,k,coords)==(item["member"],item["block"],item["group"],"group",["0"]*6)
+            and len(item["operands"])==int(n) and sha(old)==link["line_sha256"] and
+            sha(answer)==link["readback_sha256"],"wrong scope source")
+    children=[v for v in item["terms"] if v["bound"]]
+    refs=",".join(str(v["position"])+":"+str(v["sequence"]) for v in children) or "-"
+    results=",".join(f'{v["position"]}:{v["sequence"]}:{v["scope_key"]}:{v["interpretation"]}' for v in children) or "-"
+    spans=item["spans"]
+    fields=[spans[t][col] for t in ("cue","restricted") for col in ("utf8_start","utf8_end","text")]
+    return (_tsv("S",m,b,g,ids,sizes,n,spans["cue"]["char_end"],refs),
+            _tsv("S",item["id"],item["kind"],item["qualifier"],*fields,results)+answer)
+
+
+def _scope_controls(cases):
+    bits=lambda vs:"".join(str(int(x)) for x in vs)
+    for key,sc in sorted(cases.items()):
+        indices=",".join(map(str,sc["indices"]))
+        for trial in sc["cases"]:
+            label="/".join((key,trial["profile"],trial["case"],str(int(trial["cue"]))))
+            outcomes=[trial["active"]]
+            for name in ("collective","union","intersection"):
+                answers=trial[name] if name=="collective" else trial["values"][name]
+                outcomes.extend(answers[op] for op in ("unscoped","whole","each","first","joint") if op in answers)
+            yield (_tsv("V",label,indices,sc["qualifier"],int(trial["cue"]),int(trial["group"]),bits(trial["items"])),
+                   _tsv("V",label,indices,bits(outcomes)))
+
+
+def _scoped_sweep(local,out):
+    from . import legal_relational_contrast as contrast
+
+    source=_modal_sources(local)
+    header=source.header("powers")
+    archive=source.header("bodies")["archive_sha256"]
+    blocks=local["powers"]/"blocks.tsv"
+    require(file_sha(blocks)==header["files"]["blocks.tsv"],"wrong scope baseline")
+    with blocks.open("rb") as f:
+        gaps={(m,int(b)) for m,b,_,_,done,blank in (line.decode().rstrip("\n").split("\t") for line in f)
+              if done==blank=="0"}
+    require(len(gaps)==header["counts"]["untouched_nonempty"],"incomplete scope baseline")
+    cases={}
+    summary,formulas=_statement_proposals(local)
+    terms=defaultdict(list)
+    for t in _meaning_records(local["meanings"],local["meanings_sha256"],local=local):
+        terms[t["member"],t["block"]].append(t)
+    templates=source.json("meanings","formulas.json")
+    ledger,answers=bytearray(),bytearray()
+    counts=Counter()
+    additions=Counter()
+    with (out/"inventory.jsonl").open("xb") as f,(out/"frames.flr").open("xb") as facts:
+        for r,link,material,_,_ in _anonymous_enumerations(local,source):
+            counts["anonymous_groups"]+=1
+            m,b=r["member"],r["block"]
+            if (m,b) not in gaps:
+                continue
+            counts["missing_introductions"]+=1
+            text=material[b][0].row["text"][:r["pieces"][0]["stop"][0]]
+            selected=u.list_scope(text,continuation=bool(r["continuation"]))
+            if selected is None:
+                continue
+            item=_scoped_enumeration(selected,text,r,link,material,terms,templates,archive,summary,formulas,cases)
+            f.write(wire(item))
+            counts["enrolled"]+=1
+            if item["status"]=="open":
+                counts["open"]+=1
+                counts["gap:"+item["gap"]]+=1
+                continue
+            line,result=_scoped_line(item,r,link,material)
+            ledger.extend(line)
+            answers.extend(result)
+            facts.write((item["frame_fact"]+"\n").encode())
+            counts["hypothesis"]+=1
+            counts["kind:"+item["kind"]]+=1
+            counts["split:"+str(item["split"])]+=1
+            counts["location:"+item["scope"]["status"]]+=1
+            counts["block_uses"]+=len(r["pieces"])
+            counts["unstated_connective"]+=not bool(r["connective"])
+            counts["exhaustive_items"]+=cases[item["comparison"]]["exhaustive_items"]
+            bound=set()
+            for term in item["terms"]:
+                counts["child_terms"]+=1
+                if term["bound"]:
+                    counts["terms_bound"]+=1
+                    counts["direction:"+term["interpretation"]]+=1
+                    bound.add(term["position"])
+                else:
+                    counts["term_gap:"+term["gap"]]+=1
+            counts["some_bound"]+=bool(bound)
+            counts["all_children_linked"]+=len(bound)==len(item["operands"])
+            for piece in r["pieces"]:
+                additions[m,piece["block"]]+=1
+    values,expected=bytearray(),bytearray()
+    for line,result in _scope_controls(cases):
+        values.extend(line)
+        expected.extend(result)
+        counts["control_rows"]+=1
+    for sc in cases.values():
+        counts.update({"control:"+k:v for k,v in sc["counts"].items()})
+    expected.extend(answers)
+    values.extend(ledger)
+    counts.update(schedules=len(cases),observed_rows=expected.count(b"\n"))
+    require(counts["hypothesis"] and counts["enrolled"]==counts["open"]+counts["hypothesis"]
+            and counts["control_rows"]==counts["control:frames"]
+            and counts["observed_rows"]==counts["block_uses"]+2*counts["hypothesis"]+counts["control_rows"]
+            and counts["hypothesis"]+counts["control_rows"]==values.count(b"\n"),"incomplete scope sweep")
+    with (out/"blocks.tsv").open("xb") as f:
+        f.writelines(_construction_blocks(local["powers"],header,additions,counts,total="block_uses"))
+    (out/"scopes.tsv").write_bytes(values)
+    (out/"controls.json").write_bytes(wire(cases))
+    files={k:file_sha(out/k) for k in ("blocks.tsv","inventory.jsonl","scopes.tsv","frames.flr","controls.json")}
+    return files,bytes(values),bytes(expected),counts
+
+
+def _scope_readback():
+    """Re-evaluate the actual definition and enumeration modules, preserving all directions."""
+    marks="\n".join('  | "'+word+'" => some ("'+kind+'","'+
+        ("exception" if kind=="exception" else "condition")+'")' for word,kind in sorted(u._LIST_SCOPE_MARKS.items())
+        if kind not in ("priority","necessary"))
+    template=_MEANING_READBACK.split("open USCodeMeanings\n",1)[1]
+    return (_ENUM_READBACK.split("def main")[0].replace("import USCodeEnumerations","import USCodeListScopes")
+        +"\nopen USCodeMeanings USCodeQualification\n"+template.split("def checkPair")[0]
+        +"structure Entry where"+template.split("structure Entry where")[1].split("def checkEntries")[0]
+        +r'''
+def gateOf (word : String) : Option (String × String) :=
+  match word.toLower with
+'''+marks+r'''
+  | _ => none
+
+def sourceScope (parts : Array Segment) (terms : Array (String × List String))
+    (line : List String) : Option String := do
+  let ["S",m,b,g,ids,sizes,count,endWord,refs] := line | none
+  let [start,n,cut] ← [b,count,endWord].mapM String.toNat? | none
+  let limits ← (sizes.splitOn ",").mapM String.toNat?
+  guard (limits.length == n+1)
+  let old ← recoverEnumeration parts (["L",m,b,g,ids,sizes,count,"group"] ++ List.replicate 6 "0")
+  let p ← parts[start-1]?
+  let stop ← limits.head?
+  let s := (p.words.take stop).toString
+  guard (0 < cut && cut+1 < s.length && sliceRole s cut (cut+1) == " ")
+  let (kind,qualifier) ← gateOf (sliceRole s 0 cut)
+  let mut results := #[]
+  let mut prev := none
+  if refs != "-" then
+    for ref in refs.splitOn "," do
+      let [pos,i] ← (ref.splitOn ":").mapM String.toNat? | none
+      let (member,fields) ← terms[i]?
+      let loc ← fields.head?
+      guard (member == m && 1 ≤ pos && pos ≤ n && loc.toNat? == some (start+pos))
+      if let some j := prev then guard (j < i)
+      prev := some i
+      let (item,_) ← inspectTerm parts m i fields
+      let name := opName item.direction
+      let _ ← validTemplate name item.direction
+      guard (item.body.isSome)
+      results := results.push (ref ++ ":" ++ toString item.scope ++ ":" ++ name)
+  let decoded := if results.isEmpty then "-" else String.intercalate "," results.toList
+  return String.intercalate "\t" (["S",m++":"++b,kind,qualifier] ++ role s 0 cut ++ role s (cut+1) stop ++
+    [decoded]) ++ "\n" ++ old
+
+def scopeFacts (items : Array Bool) (g : Bool) : Facts :=
+  let fetch := fun (name : String) =>
+    let value := items[(name.drop 4).toString.toNat?.getD items.size]?.getD false
+    (value,value)
+  { Point g true with items := fetch }
+
+def scopeValues (line : List String) : Option String := do
+  let ["V",label,indices,sign,cue,groupBit,values] := line | none
+  let q ← match sign with
+    | "condition" => some Qualifier.condition
+    | "exception" => some Qualifier.exception
+    | _ => none
+  let [a,g] ← (cue++groupBit).toList.mapM binary | none
+  let items := (← values.toList.mapM binary).toArray
+  let n := items.size
+  guard (n ≥ 2 && n ≤ 61)
+  let ids ← formulaIds indices
+  let keys ← ids.mapM fun i => USCodeEnumerations.labels[i]?
+  guard (keys == ["definition:0:collective:equivalence::",
+                  s!"definition:{n}:union:equivalence::",s!"definition:{n}:intersection:equivalence::"])
+  let on := eligibleB q a
+  let raw := scopeFacts items g
+  let eachFact := scopeFacts (items.map fun b => !on || b) g
+  let firstFact := scopeFacts (items.modify 0 fun b => !on || b) g
+  let mut output := encodeBit on
+  for id in ids do
+    let expr ← USCodeEnumerations.terms[id]?
+    let base := evaluate raw expr 0
+    output := output ++ encodeBit base ++ encodeBit (!on || base)
+    if some id != ids.head? then
+      output := output ++ encodeBit (evaluate eachFact expr 0) ++ encodeBit (evaluate firstFact expr 0)
+    output := output ++ encodeBit (on && base)
+  return String.intercalate "\t" ["V",label,indices,output]
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut terms := #[]
+    for row in USCodeMeanings.data.toSlice.split '\n' do
+      if let "T" :: j :: member :: fields := row.toString.splitOn "\t" then
+        unless j.toNat? == some terms.size do throw (IO.userError "term ordering")
+        terms := terms.push (member,fields)
+    let mut groups : Std.HashMap String (Array (List String)) := {}
+    for row in USCodeListScopes.data.toSlice.split '\n' do
+      if row.isEmpty then continue
+      let line := row.toString.splitOn "\t"
+      match line with
+      | "S" :: member :: _ => groups := groups.alter member (fun v => some ((v.getD #[]).push line))
+      | _ =>
+        let some result := scopeValues line | throw (IO.userError "invalid alternative")
+        h.putStrLn result
+    for book in books do
+      let rows := groups.getD book.member #[]
+      if !rows.isEmpty then
+        let parts ← book.foldM #[] appendPart
+        for row in rows do
+          let some result := sourceScope parts terms row |
+            throw (IO.userError ("invalid scope " ++ String.intercalate ":" (row.take 3)))
+          h.putStrLn result
+      groups := groups.erase book.member
+      IO.println book.member
+    unless groups.isEmpty do throw (IO.userError "extra list member")
+''')
+
+
+def build_list_scopes(*,out,**local):
+    """Compare shared, item-specific and absent guards on the original anonymous enumerations."""
+    from . import legal_relational_contrast as contrast, corpus_index as index
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_context as context
+    from ..parsers import flogic
+
+    parent,objects,exe=local_powers(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    files,values,expected,counts=_scoped_sweep(local,out)
+    code,paths=contrast.list_scope_proofs()
+    imported=_import_local({**objects,"scopes.tsv":values},code,paths,executable=exe,
+                    binaries=parent["binaries"],module="USCodeListScopes",out=out)
+    replay=(_compiled_replay(objects,receipt=imported,script_source=_scope_readback(),
+                expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_LIST_SCOPES,**_tree_pins(local),**_LIMITS,**imported,
+        "counts":counts,"objects":len(objects),"files":files,"imports_include_data":True,
+        "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+        "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,index,contrast,flat,context,flogic)},
+        "scope":"Guard hypotheses for intact lists. Child propositions and eligibility are free inputs. "
+          "Exact location joins retain the earlier term direction, with no choice of authority, extension, "
+          "connector, calendar, order, priority, child meaning or applicable law.",
+        "independent_review_required":False,"import_passed":imported["passed"],"dispatch":replay,
+        "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_list_scopes(*,list_scopes,list_scopes_sha256,**local):
+    from . import legal_relational_contrast as contrast
+    parent,objects,exe=local_powers(**local)
+    record=_checked_capture(list_scopes,list_scopes_sha256,
+        parent={**_tree_pins(local),"source_archive":parent["source_archive"]},
+        schema=_LIST_SCOPES,module="USCodeListScopes",binaries=parent["binaries"],inputs=objects)
+    counts=record["counts"]
+    code,paths=contrast.list_scope_proofs()
+    require(record["source_sha256"]==sha(code.encode()) and record["theorems_sha256"]==sha(wire(paths))
+            and record["dispatch"]["source_sha256"]==sha(_scope_readback().encode())
+            and not record["independent_review_required"] and counts["previous_blocks"]==
+                parent["counts"]["attached_blocks"] and counts["gained"]+counts["untouched_nonempty"]==
+                parent["counts"]["untouched_nonempty"] and counts["enrolled"]==counts["hypothesis"]+counts["open"]
+            and counts["terms_bound"]==sum(counts.get("direction:"+key,0) for key in contrast._CONTEXT_OPS)
+            and counts["uses"]==counts["block_uses"] and counts["observed_rows"]==record["dispatch"]["rows"]==
+                counts["uses"]+2*counts["hypothesis"]+counts["control_rows"],"changed scope inventory")
+    return record,objects,exe

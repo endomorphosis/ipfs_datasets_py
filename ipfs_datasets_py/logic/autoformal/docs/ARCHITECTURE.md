@@ -2,6 +2,12 @@
 
 ## Alternative readings and proofs without review
 
+`list_scope` tests a shared introductory predicate for intact groups.
+`build_list_scopes` reopens the original terms and anonymous lists.
+`list_scope_proofs` keeps all three definition directions and makes
+the eligibility assumption explicit. No automatic precedence or
+calendar decision is made.
+
 `power_segment` isolates passive attributions. `build_powers` reuses
 the pinned modal models and six-column coverage ledger. `power_proofs`
 uses the typed policy route, AuthorizationIR, its Datalog evaluator and
