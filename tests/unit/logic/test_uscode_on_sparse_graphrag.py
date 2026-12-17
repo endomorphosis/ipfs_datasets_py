@@ -612,7 +612,16 @@ def test_cli_hits_packages_and_schedules_with_real_compiler(tmp_path: Path) -> N
                     "title": "5",
                     "section": "552",
                     "text": "Whoever knowingly and willfully falsifies a material fact shall be fined under this title.",
-                }
+                },
+                # The first sentence now compiles and agrees. Keep it in the
+                # mixed batch with a genuine unsupported procedural constraint.
+                {
+                    "entry_cid": "bafkreidef",
+                    "legal_id": "usc:us:5:553",
+                    "title": "5",
+                    "section": "553",
+                    "text": "The officer shall act only after the Mayor gives written approval.",
+                },
             ]
         ),
         encoding="utf-8",
@@ -691,3 +700,182 @@ def test_cli_graphrag_query_packages_when_there_are_gaps(tmp_path: Path) -> None
         validate_supervisor_board(board.read_text(encoding="utf-8"))
         assert (tmp_path / "pointer.json").is_file()
         assert (tmp_path / "hf" / "todos.parquet").is_file()
+
+
+def test_agreed_only_search_never_schedules_a_previous_pointer(tmp_path, monkeypatch):
+    module = _module()
+    hits = tmp_path / "hits.json"
+    hits.write_text(json.dumps([{
+        "entry_cid": "bafkreiabc", "legal_id": "usc:us:5:552", "title": "5", "section": "552",
+        "text": "Whoever knowingly and willfully falsifies a material fact shall be fined under this title.",
+    }]), encoding="utf-8")
+    queued = []
+    monkeypatch.setattr(module, "schedule_packaged_todos", lambda *a, **kw: queued.append(a))
+    pointer = tmp_path / "pointer.json"
+    for stale in (False, True):
+        if stale:
+            pointer.write_text('{"prior":true}', encoding="utf-8")
+        code = module.main([
+            "--hits", str(hits), "--query", "agency records", "--release-id", "cli-e2e-v1",
+            "--board", str(tmp_path / "board.md"), "--huggingface-package", str(tmp_path / "hf"),
+            "--pointer", str(pointer), "--schedule-queue", str(tmp_path / "queue.json"),
+        ])
+        assert code == 0
+        assert not queued
+        assert not (tmp_path / "board.md").exists()
+        assert not (tmp_path / "hf").exists()
+        assert not (tmp_path / "queue.json").exists()
+        assert pointer.exists() == stale
+        if stale:
+            assert pointer.read_text() == '{"prior":true}'
+
+
+def test_retrieve_only_saves_exact_raw_hit_without_starting_compiler_or_queue(tmp_path, monkeypatch):
+    import pytest
+
+    module = _module()
+    target = tmp_path / "stored.json"
+    board = tmp_path / "board.md"
+    package = tmp_path / "package"
+    called = []
+
+    def search(query, *, top_k):
+        called.append((query, top_k))
+        return {"results": [{"text": "  Word\n  by word.\t", "ambiguous_legal_id": True}],
+                "legal_authority": False}
+
+    monkeypatch.setattr(module, "run_uscode_autoformal", lambda **kw: pytest.fail("compiled"))
+    args = ["--query", "record", "--top-k", "2", "--retrieve-only", str(target),
+            "--board", str(board), "--huggingface-package", str(package)]
+    assert module.main(args, searcher=search) == 0
+    assert module.load_hits(target) == [{"text": "  Word\n  by word.\t", "ambiguous_legal_id": True}]
+    data = target.read_bytes()
+    with pytest.raises(SystemExit):
+        module.main(args, searcher=search)
+    with pytest.raises(SystemExit):
+        module.main(args + ["--schedule-queue", str(tmp_path / "queue")], searcher=search)
+    assert not board.exists() and not package.exists()
+    assert target.read_bytes() == data and called == [("record", 2)]
+
+
+def test_exact_lookup_cli_returns_every_match_and_never_ranks(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+
+    module = _module()
+    seen = []
+
+    def sections(legal_ids, **kwargs):
+        seen.append((legal_ids, kwargs))
+        return {"results": [{"entry_cid": "first"}, {"entry_cid": "second"}], "legal_authority": False}
+
+    monkeypatch.setattr(uscode_ingest, "retrieve_uscode_sections", sections)
+    monkeypatch.setattr(uscode_ingest, "pinned_sparse_graphrag_searcher",
+                        lambda **kw: pytest.fail("exact lookup entered ranking"))
+    target = tmp_path / "response.json"
+    args = ["--graphrag-revision", "a"*40, "--legal-id", "usc:us:5:552",
+            "--legal-id", "usc:us:5:553", "--with-graph", "--retrieve-only", str(target)]
+    for extra in (["--query", "records"], ["--top-k", "1"]):
+        with pytest.raises(SystemExit):
+            module.main(args+extra)
+    assert module.main(args) == 0 and len(seen) == 1
+    assert seen[0][0] == ["usc:us:5:552", "usc:us:5:553"] and seen[0][1]["with_graph"]
+    assert module.load_hits(target) == [{"entry_cid": "first"}, {"entry_cid": "second"}]
+
+
+def test_text_query_graph_cli_only_attaches_evidence_in_retrieval_mode(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+
+    module = _module()
+    calls = []
+
+    def bind(**kw):
+        calls.append(kw)
+        return lambda query: {"results": [], "graph": {"context_complete": False}, "query": query}
+
+    monkeypatch.setattr(uscode_ingest, "pinned_sparse_graphrag_searcher", bind)
+    monkeypatch.setattr(module, "run_uscode_autoformal", lambda **kw: pytest.fail("dispatch"))
+    args = ["--query", "record", "--graphrag-revision", "91ca1838853ac82d7a12dd4ab47d9686f47667f9",
+            "--with-graph"]
+    with pytest.raises(SystemExit):
+        module.main(args)
+    target = tmp_path / "result.json"
+    assert module.main(args + ["--retrieve-only", str(target)]) == 0
+    assert len(calls) == 1 and calls[0]["with_graph"]
+    assert json.loads(target.read_text())["graph"]["context_complete"] is False
+
+
+def test_saved_query_and_split_cli_require_pinned_text_retrieval_only(tmp_path):
+    import pytest
+    script = _module()
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+    output = tmp_path / "hits.json"
+    for extra in [["--query-receipt", "vector", "0"*64, "input"],
+                  ["--train-split", "inventory", "0"*64, "splits", "1"*64]]:
+        for args in [["--query", "record"],
+                     ["--legal-id", "usc:us:5:552", "--retrieve-only", str(output)],
+                     ["--query", "record", "--retrieve-only", str(output),
+                      "--graphrag-repo-id", "unknown/release"]]:
+            with pytest.raises(SystemExit) as refusal:
+                script.main(["--graphrag-revision", rev, *args, *extra])
+            assert refusal.value.code == 2
+        with pytest.raises(SystemExit):
+            script.main(["--query", "record", "--retrieve-only", str(output), *extra],
+                        searcher=lambda *_: pytest.fail("injected search was called"))
+    assert not output.exists()
+
+
+def test_saved_query_and_split_cli_binds_receipt_and_uses_existing_partitions(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import json
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        autoencoder_source_partitions, autoencoder_uscode_inventory,
+    )
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_embedding_production import (
+        input_entry, fixture_receipt, declared_native_receipt, resolver_for,
+    )
+
+    script = _module()
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+    name = "justicedao/ipfs_uscode"
+    pin = uscode_ingest.published_uscode_manifest(name, rev)
+    release = f"hf:{name}@{rev}#manifest-sha256:{pin.sha256}"
+    item, source = input_entry(tmp_path, text="public records")
+    item = replace(item, source=replace(item.source, source_kind="diagnostic", release_id=release))
+    batch = [(item, source)]
+    example = declared_native_receipt(fixture_receipt(batch))
+    ref = example.save(tmp_path / "receipt.json", resolver=resolver_for(batch))
+    output = tmp_path / "hits.json"
+    calls = []
+    def inventory(path, *, expected_sha256):
+        assert str(path) == "inventory" and expected_sha256 == "a"*64
+        return "checked inventory"
+    def splits(path, *, inventory, expected_sha256):
+        assert str(path) == "partitions" and inventory == "checked inventory" and expected_sha256 == "b"*64
+        return "checked partitions"
+    def binding(**options):
+        calls.append(options)
+        assert options["train_partitions"] == "checked partitions"
+        space = options["model_space"]
+        embed = options["query_embedder"]
+        assert space.dimension == 384 and embed(item.text, space)[0] == 1.0
+        with pytest.raises(ValueError):
+            embed("changed", space)
+        with pytest.raises(ValueError):
+            embed(item.text, replace(space, model_revision="c"*40))
+        return lambda query, **kw: {"results": [], "query": query}
+    monkeypatch.setattr(autoencoder_uscode_inventory, "load_uscode_source_inventory", inventory)
+    monkeypatch.setattr(autoencoder_source_partitions, "load_source_partitions", splits)
+    monkeypatch.setattr(uscode_ingest, "pinned_sparse_graphrag_searcher", binding)
+    opts = ["--graphrag-revision", rev, "--query", item.text, "--retrieve-only", str(output),
+            "--train-split", "inventory", "a"*64, "partitions", "b"*64,
+            "--query-receipt", str(ref["path"]), ref["sha256"], str(source)]
+    with pytest.raises((SystemExit, ValueError)):
+        script.main([*opts[:-2], "0"*64, str(source)])
+    assert not calls and not output.exists()
+    assert script.main(opts) == 0 and len(calls) == 1
+    data = json.loads(output.read_text())
+    assert data["query"] == item.text and data["query_receipt_sha256"] == ref["sha256"]

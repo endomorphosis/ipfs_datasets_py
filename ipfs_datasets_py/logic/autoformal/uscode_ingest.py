@@ -86,7 +86,7 @@ def normalize_uscode_hit(hit: Any) -> dict[str, Any]:
         score_value = float(score) if score is not None and score != "" else None
     except (TypeError, ValueError):
         score_value = None
-    return {
+    hit = {
         "canonical_citation": citation,
         "document_id": document_id,
         "entry_cid": entry_cid,
@@ -102,10 +102,91 @@ def normalize_uscode_hit(hit: Any) -> dict[str, Any]:
         or (hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""),
         "title": title,
     }
+    if raw.get("retrieval_profile") == "uscode-direct-root/v1":
+        # Preserve the exact pre-normalization text. Sentence segmentation
+        # still uses _sentences, while the coordinate owner can recover bytes.
+        exact = raw.get("text")
+        multiplicity = raw.get("legal_id_occurrences")
+        method = raw.get("retrieval_method", RETRIEVAL_METHOD)
+        if (not isinstance(exact, str) or not exact.strip() or not legal_id
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", entry_cid)
+                or hashlib.sha256(exact.encode()).hexdigest() != raw.get("text_sha256")
+                or not all(isinstance(raw.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", raw[k])
+                           for k in ("shard_sha256", "record_sha256"))
+                or type(raw.get("row_index")) is not int or raw["row_index"] < 0
+                or not isinstance(raw.get("shard"), str) or not raw["shard"]
+                or not isinstance(raw.get("release_id"), str) or not raw["release_id"].strip()
+                or method not in ("exact_legal_id", "declared_citation", "hybrid_rrf", RETRIEVAL_METHOD)
+                or type(multiplicity) is not int or multiplicity < 1):
+            raise ValueError("invalid published U.S. Code occurrence")
+        hit.update(text=exact, legal_id_occurrences=multiplicity, ambiguous_legal_id=multiplicity > 1,
+                   retrieval_profile=raw["retrieval_profile"], retrieval_method=method,
+                   release_id=raw["release_id"], shard=raw["shard"],
+                   shard_sha256=raw["shard_sha256"], row_index=raw["row_index"])
+    return hit
+
+
+def _training_population(partitions, release_id):
+    """Bind the existing train split to this release without assigning new splits."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_source_partitions import SourcePartitions
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_eval_splits import TRAINING_OPERATION
+
+    if type(partitions) is not SourcePartitions:
+        raise ValueError("supply verified SourcePartitions for training retrieval")
+    if partitions.inventory.summary()["release_id"] != release_id:
+        raise ValueError("training partition release does not match the search manifest")
+    entries = partitions.entry_cids_for("train")
+    partitions.authorize(TRAINING_OPERATION, entries)
+    return entries, {
+        "split": "train", "partitions_sha256": partitions.sha256,
+        "inventory_sha256": partitions.inventory.sha256, "training_qualified": False,
+    }
 
 
 def sparse_graphrag_searcher(engine_or_client: Any, **bound: Any) -> Callable[..., Any]:
     """Bind the public BM25 sparse GraphRAG entry point for U.S. Code ingest."""
+
+    manifest = bound.pop("published_manifest", None)
+    selection = None
+    if "train_partitions" in bound:
+        if manifest is None or "eligible_entry_cids" in bound:
+            raise ValueError("training retrieval requires a published manifest and one frozen selection")
+        resolver = engine_or_client.resolver
+        release_id = f"hf:{resolver.repo_id}@{resolver.revision}#manifest-sha256:{manifest.sha256}"
+        entries, selection = _training_population(bound.pop("train_partitions"), release_id)
+        bound["eligible_entry_cids"] = entries
+    if manifest is not None:
+        from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
+        from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryLimits
+
+        embedder = bound.pop("query_embedder", None)
+        space = bound.pop("model_space", None)
+        if (space is None) != (embedder is None):
+            raise ValueError("provide both the query embedder and its model space")
+        client = UscodeQueryClient(engine=engine_or_client, query_embedder=embedder)
+        # The direct root reads 62,931 length records. Graph order is by
+        # immutable CID. Dense ranking verifies all prebuilt vectors.
+        expanded = bound.get("with_graph", False) or space is not None
+        limits = bound.pop("limits", QueryLimits(
+            max_bytes=(448 if space is not None else 192 if expanded else 128) * 1024**2,
+            max_rows=1_500_000 if expanded else 524288, max_shards=256 if expanded else 128,
+            max_nodes=150000, max_edges=225000, max_depth=1, max_time_ms=300000 if expanded else 120000,
+        ))
+        client.reset_session(limits=limits, keep_manifest=False)
+
+        def published_search(query: str, **kwargs: Any) -> Any:
+            if "eligible_entry_cids" in bound and "eligible_entry_cids" in kwargs:
+                raise ValueError("a bound retrieval population cannot be replaced")
+            result = client.published_search_many([query], manifest=manifest, model_space=space,
+                                                  **{**bound, **kwargs})
+            if selection is not None:
+                if result["release_id"] != release_id:
+                    raise ValueError("training retrieval release changed")
+                result["population"].update(selection)
+            result.update(result.pop("queries")[0])
+            return result
+
+        return published_search
 
     from ipfs_datasets_py.retrieval.hf_graphrag.remote_search import bm25_search
 
@@ -114,6 +195,71 @@ def sparse_graphrag_searcher(engine_or_client: Any, **bound: Any) -> Callable[..
         return bm25_search(engine_or_client, query, **options)
 
     return search
+
+
+def published_uscode_manifest(repo_id: str, revision: str) -> Any | None:
+    """The direct root is byte-identical at these two immutable Hub revisions."""
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import ArtifactDescriptor
+
+    if repo_id == "justicedao/ipfs_uscode" and revision in {
+        "91ca1838853ac82d7a12dd4ab47d9686f47667f9",
+        "5700d4d428fe014148fcfd5bcd9ba3dd48a501c5",
+    }:
+        return ArtifactDescriptor(
+            "manifest.json", 852161,
+            "0c6c05582fda19f36c75b166c5c1afecdab156241ce73728f564802b52eacac6",
+        )
+    return None
+
+
+def _uscode_resolver(repo_id, revision, release_root, cache_dir):
+    from pathlib import Path
+
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import (
+        HuggingFaceHubTransport, ImmutableHubResolver, LocalRootTransport,
+    )
+
+    root = Path(release_root) if release_root is not None else None
+    cache = Path(cache_dir) if cache_dir is not None else None
+    if root is not None and cache is None and published_uscode_manifest(repo_id, revision) is not None:
+        return ImmutableHubResolver(repo_id=repo_id, revision=revision, local_root=root, read_only_local=True)
+    return ImmutableHubResolver(
+        repo_id=repo_id, revision=revision,
+        cache_dir=cache if cache is not None or root is None else root / ".resolver-cache",
+        transport=LocalRootTransport(root) if root is not None else HuggingFaceHubTransport(),
+        local_root=root,
+    )
+
+
+def retrieve_uscode_sections(
+    legal_ids: Sequence[str], *, repo_id: str, revision: str,
+    release_root: Any | None = None, cache_dir: Any | None = None, with_graph: bool = False,
+) -> dict[str, Any]:
+    """Return exact publisher occurrences and optional one-hop graph evidence."""
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryLimits
+
+    manifest = published_uscode_manifest(repo_id, revision)
+    if manifest is None:
+        raise ValueError("exact section lookup requires a recognized immutable ipfs_uscode release")
+    limits = QueryLimits(max_bytes=128 * 1024**2, max_rows=524288, max_shards=128,
+                         max_nodes=150000, max_edges=225000, max_depth=1, max_time_ms=180000)
+    client = UscodeQueryClient(_uscode_resolver(repo_id, revision, release_root, cache_dir), limits=limits)
+    return client.published_sections(legal_ids, manifest=manifest, with_graph=with_graph)
+
+
+def _release_searcher(repo_id, revision, release_root, cache_dir, bound):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import BoundedRemoteQueryEngine
+
+    manifest = published_uscode_manifest(repo_id, revision)
+    if manifest is not None:
+        if bound.get("published_manifest", manifest) != manifest:
+            raise ValueError("manifest does not match the pinned ipfs_uscode release")
+        bound["published_manifest"] = manifest
+    elif bound.get("with_graph") and not bound.get("published_manifest"):
+        raise ValueError("graph evidence requires a pinned direct-root manifest")
+    resolver = _uscode_resolver(repo_id, revision, release_root, cache_dir)
+    return sparse_graphrag_searcher(BoundedRemoteQueryEngine(resolver), **bound)
 
 
 def local_sparse_graphrag_searcher(
@@ -126,23 +272,7 @@ def local_sparse_graphrag_searcher(
 ) -> Callable[..., Any]:
     """Offline BM25 searcher over a pinned local sparse GraphRAG release."""
 
-    from pathlib import Path
-
-    from ipfs_datasets_py.retrieval.hf_graphrag.query import BoundedRemoteQueryEngine
-    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import (
-        ImmutableHubResolver,
-        LocalRootTransport,
-    )
-
-    root = Path(release_root)
-    resolver = ImmutableHubResolver(
-        repo_id=repo_id,
-        revision=revision,
-        cache_dir=Path(cache_dir) if cache_dir is not None else root / ".resolver-cache",
-        transport=LocalRootTransport(root),
-        local_root=root,
-    )
-    return sparse_graphrag_searcher(BoundedRemoteQueryEngine(resolver), **bound)
+    return _release_searcher(repo_id, revision, release_root, cache_dir, bound)
 
 
 def hub_sparse_graphrag_searcher(
@@ -154,21 +284,7 @@ def hub_sparse_graphrag_searcher(
 ) -> Callable[..., Any]:
     """BM25 searcher over a pinned Hugging Face sparse GraphRAG revision."""
 
-    from pathlib import Path
-
-    from ipfs_datasets_py.retrieval.hf_graphrag.query import BoundedRemoteQueryEngine
-    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import (
-        HuggingFaceHubTransport,
-        ImmutableHubResolver,
-    )
-
-    resolver = ImmutableHubResolver(
-        repo_id=repo_id,
-        revision=revision,
-        cache_dir=Path(cache_dir) if cache_dir is not None else None,
-        transport=HuggingFaceHubTransport(),
-    )
-    return sparse_graphrag_searcher(BoundedRemoteQueryEngine(resolver), **bound)
+    return _release_searcher(repo_id, revision, None, cache_dir, bound)
 
 
 def pinned_sparse_graphrag_searcher(
@@ -179,8 +295,13 @@ def pinned_sparse_graphrag_searcher(
     cache_dir: Any | None = None,
     **bound: Any,
 ) -> Callable[..., Any]:
-    """Prefer a local pinned root; otherwise fetch the Hub revision."""
+    """Search local or Hub files. Only known publisher snapshots select the direct layout.
 
+    Unknown revisions use the existing grouped engine unless the caller supplies
+    a separately verified ArtifactDescriptor as published_manifest.
+    On a published release, train_partitions can bind verified SourcePartitions
+    before ranking. The reader still verifies shared shards in full.
+    """
     if release_root is not None:
         return local_sparse_graphrag_searcher(
             release_root,
@@ -215,7 +336,7 @@ def retrieve_uscode_hits(
         rows = list(result)
     else:
         rows = []
-    hits = [normalize_uscode_hit(row) for row in rows if normalize_uscode_hit(row).get("text")]
+    hits = [hit for hit in map(normalize_uscode_hit, rows) if hit.get("text")]
     skip = {str(item) for item in exclude_document_ids if str(item)}
     if skip:
         hits = [hit for hit in hits if str(hit.get("document_id") or "") not in skip]
@@ -232,10 +353,18 @@ def inventory_uscode_documents(
 
     docs = [normalize_uscode_hit(item) for item in documents]
     docs = [item for item in docs if item.get("text")]
+    releases = {d.get("release_id") for d in docs}
+    if releases and releases != {None}:
+        if len(releases) != 1 or (release_id and release_id not in releases):
+            raise ValueError("retrieval and requested U.S. Code release must agree")
+        release_id = next(iter(releases))
+    methods = {d["retrieval_method"] for d in docs}
+    method = "mixed" if len(methods) > 1 else next(iter(methods), RETRIEVAL_METHOD)
     spans: list[dict[str, Any]] = []
     for ordinal, document in enumerate(docs):
         sentences = _sentences(document["text"]) or [document["text"]]
         unit_id = document["document_id"]
+        span_prefix = f"{unit_id}@{document['entry_cid']}" if document.get("ambiguous_legal_id") else unit_id
         for index, sentence in enumerate(sentences, start=1):
             identity = {
                 "canonical_citation": document["canonical_citation"],
@@ -259,11 +388,11 @@ def inventory_uscode_documents(
                     "canonical_citation": document["canonical_citation"],
                     "document_ordinal": ordinal,
                     "entry_cid": document["entry_cid"],
-                    "id": f"{unit_id}.span-{index}",
+                    "id": f"{span_prefix}.span-{index}",
                     "legal_id": document["legal_id"],
                     "reason": "",
                     "release_point": document["release_point"],
-                    "retrieval_method": RETRIEVAL_METHOD,
+                    "retrieval_method": document["retrieval_method"],
                     "retrieval_score": document["score"],
                     "section": document["section"],
                     "source_span_id": f"uscode-span-{digest}",
@@ -285,7 +414,7 @@ def inventory_uscode_documents(
         "retrieval": {
             "authority": False,
             "document_count": len(docs),
-            "method": RETRIEVAL_METHOD,
+            "method": method,
             "query": query,
             "span_count": len(spans),
         },
@@ -481,6 +610,10 @@ def inventory_uscode_source_coordinates(
         inputs.append({**metadata, "text": text})
         document_ordinal += bool(normalized)
     legacy = inventory_uscode_documents(inputs, query=query, release_id=release_id)
+    release_id = legacy["release_id"]
+    if len(release_id) + len(query) > bounds["max_metadata_bytes"]:
+        raise USCodeSourceCoordinatesError("query and effective release_id byte bound exceeded")
+    _source_coordinates_wire({"query": query, "release_id": release_id}, bounds["max_metadata_bytes"])
     if len(legacy["spans"]) != span_count:
         raise USCodeSourceCoordinatesError("sentence inventory profile changed")
     grouped: dict[int, list[dict]] = {}

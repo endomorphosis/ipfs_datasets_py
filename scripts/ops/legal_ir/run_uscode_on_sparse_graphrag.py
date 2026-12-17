@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Ingest U.S. Code through sparse GraphRAG and queue compiler gaps.
+"""Retrieve U.S. Code through sparse GraphRAG and optionally queue compiler gaps.
+
+Use --retrieve-only for a pinned occurrence export without compilation or
+queue activity. A saved query receipt enables hybrid ranking without inference.
 
 Retrieved documents are compiled. Failed jobs go to the accelerate supervisor
 todo loop and a Hugging Face todo package. They are not sent to the
@@ -184,10 +187,11 @@ def run_uscode_autoformal(
         agreement,
         board_path=None if agreement.get("agrees") else board_path,
         query=query,
-        release_id=release_id,
+        release_id=ledger["release_id"],
         upload=upload,
         native=native,
     )
+    receipt["agrees"] = agreement.get("agrees") is True
     receipt["admitted"] = False
     receipt["census_error"] = str(census.get("error") or "")
     receipt["census_stopped"] = bool(census.get("stopped"))
@@ -208,6 +212,41 @@ def schedule_packaged_todos(pointer: Path, **kwargs: Any) -> dict[str, Any]:
     return schedule_from_pointer(pointer, **kwargs)
 
 
+def _saved_query_options(query, release_id, receipt_args):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_embedding_production import (
+        load_embedding_production_receipt,
+    )
+    from ipfs_datasets_py.retrieval.hf_graphrag.remote_search import ModelSpace
+
+    filename, expected_sha256, source = receipt_args
+    path = Path(filename)
+    receipt = load_embedding_production_receipt(
+        path, expected_sha256=expected_sha256, expected_size_bytes=path.stat().st_size,
+    )
+    vector = receipt.diagnostic_query_vector(query, release_id=release_id, resolver=lambda _: Path(source))
+    model = receipt.to_dict()["model"]
+    label = (f"{model['model_id'].rsplit('/', 1)[-1]}@{model['revision']}"
+             f":d{model['dimension']}:pool=mean:norm=l2")
+    space = ModelSpace(model["model_id"], model["revision"], label, model["dimension"],
+                       pooling="mean", normalization="l2")
+
+    def embed(text, requested_space):
+        if text != query or requested_space != space:
+            raise ValueError("query receipt is bound to different text or model space")
+        return vector
+
+    return {"model_space": space, "query_embedder": embed}
+
+
+def _load_train_split(paths):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_source_partitions import load_source_partitions
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_uscode_inventory import load_uscode_source_inventory
+
+    source, source_pin, frozen, frozen_pin = paths
+    inventory = load_uscode_source_inventory(Path(source), expected_sha256=source_pin)
+    return load_source_partitions(Path(frozen), expected_sha256=frozen_pin, inventory=inventory)
+
+
 def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hits", type=Path, help="Sparse GraphRAG hit JSON (offline).")
@@ -216,6 +255,17 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--graphrag-repo-id", default="justicedao/ipfs_uscode")
     parser.add_argument("--graphrag-revision", default="", help="Immutable 40-hex release revision.")
     parser.add_argument("--graphrag-cache", type=Path, default=None)
+    parser.add_argument("--legal-id", action="append", help="Literal usc:us:<title>:<section> ID; repeatable.")
+    parser.add_argument("--with-graph", action="store_true",
+                        help="Include one-hop graph evidence and separately hydrate declared citations.")
+    parser.add_argument("--retrieve-only", type=Path,
+                        help="Write hydrated retrieval JSON to a new file and stop before compilation or queueing.")
+    parser.add_argument("--top-k", type=int, help="Number of results for --retrieve-only.")
+    parser.add_argument("--query-receipt", nargs=3, metavar=("RECEIPT", "SHA256", "QUERY_FILE"),
+                        help="Combine BM25 with a saved GTE-small diagnostic query. No model is run.")
+    parser.add_argument("--train-split", nargs=4,
+                        metavar=("INVENTORY", "INVENTORY_SHA256", "PARTITIONS", "PARTITIONS_SHA256"),
+                        help="Score only the train split in the verified source partitions.")
     parser.add_argument("--release-id", default="")
     parser.add_argument(
         "--board",
@@ -247,8 +297,23 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if (args.train_split or args.query_receipt) and (
+        args.retrieve_only is None or not args.query or args.legal_id or searcher is not None
+    ):
+        parser.error("saved vectors and train filters require --retrieve-only with a pinned --query")
+    if args.top_k is not None and (args.retrieve_only is None or not 1 <= args.top_k <= 1000):
+        parser.error("--top-k requires --retrieve-only and a value between 1 and 1000")
+    if args.with_graph and (args.retrieve_only is None or searcher is not None):
+        parser.error("--with-graph requires --retrieve-only and the pinned U.S. Code client")
+    if args.legal_id and (not args.retrieve_only or args.query or args.top_k or searcher is not None):
+        parser.error("--legal-id requires --retrieve-only, without text search or ranking")
+    if args.retrieve_only is not None:
+        if not (args.query or args.legal_id) or args.hits or args.database or args.schedule_queue:
+            parser.error("--retrieve-only takes a query without input hits, database, or scheduling")
+        if args.retrieve_only.exists() or args.retrieve_only.is_symlink():
+            parser.error("--retrieve-only needs a new output path")
     if args.hits is None and searcher is None:
-        if not args.query:
+        if not (args.query or args.legal_id):
             print("provide --hits, or --query with --graphrag-revision")
             return 2
         import re
@@ -256,14 +321,40 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
         if not re.fullmatch(r"[0-9a-f]{40}", str(args.graphrag_revision or "")):
             print("graphrag-revision must be an immutable 40-hex commit")
             return 2
-        from ipfs_datasets_py.logic.autoformal.uscode_ingest import pinned_sparse_graphrag_searcher
-
-        searcher = pinned_sparse_graphrag_searcher(
-            repo_id=args.graphrag_repo_id,
-            revision=args.graphrag_revision,
-            release_root=args.graphrag_root,
-            cache_dir=args.graphrag_cache,
+        from ipfs_datasets_py.logic.autoformal.uscode_ingest import (
+            pinned_sparse_graphrag_searcher, published_uscode_manifest, retrieve_uscode_sections,
         )
+
+        source = dict(repo_id=args.graphrag_repo_id, revision=args.graphrag_revision,
+                      release_root=args.graphrag_root, cache_dir=args.graphrag_cache)
+        if args.legal_id:
+            result = retrieve_uscode_sections(args.legal_id, with_graph=args.with_graph, **source)
+        else:
+            if args.train_split or args.query_receipt:
+                pin = published_uscode_manifest(args.graphrag_repo_id, args.graphrag_revision)
+                if pin is None:
+                    parser.error("saved vectors and train filters need a recognized ipfs_uscode manifest")
+                release_id = f"hf:{args.graphrag_repo_id}@{args.graphrag_revision}#manifest-sha256:{pin.sha256}"
+                if args.query_receipt:
+                    source.update(_saved_query_options(args.query, release_id, args.query_receipt))
+                    source["candidate_k"] = max(100, args.top_k or 0)
+                if args.train_split:
+                    source["train_partitions"] = _load_train_split(args.train_split)
+            if args.with_graph:
+                source["with_graph"] = True
+            searcher = pinned_sparse_graphrag_searcher(**source)
+    if args.retrieve_only is not None:
+        if not args.legal_id:
+            result = searcher(args.query, **({"top_k": args.top_k} if args.top_k is not None else {}))
+        if hasattr(result, "to_dict"):
+            result = result.to_dict()
+        if args.query_receipt:
+            result["query_receipt_sha256"] = args.query_receipt[1]
+        data = json.dumps(result, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        with args.retrieve_only.open("x", encoding="utf-8") as output:
+            output.write(data + "\n")
+        print(f"saved retrieval results to {args.retrieve_only}")
+        return 0
     if args.hits is not None and not args.hits.is_file():
         print(f"hits file is missing: {args.hits}")
         return 2
@@ -308,7 +399,9 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
             close()
     summary = receipt["summary"]
     locator = dict(receipt.get("locator") or receipt.get("huggingface", {}).get("locator") or {})
-    if args.schedule_queue is not None:
+    # Agreement creates no package. A pointer left by an older run cannot
+    # authorize a queue submission for this search.
+    if args.schedule_queue is not None and receipt.get("agrees") is not True:
         pointer = Path(
             ((receipt.get("huggingface") or {}).get("pointer") or {}).get("pointer_path")
             or args.pointer

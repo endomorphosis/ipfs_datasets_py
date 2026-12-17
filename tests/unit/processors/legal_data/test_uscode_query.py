@@ -1180,3 +1180,460 @@ def test_fixture_cases_drive_acceptance(tmp_path: Path) -> None:
     classified = classify_edge_authority(case["edge_type"])
     assert classified["legal_authority"] is case["expected_legal_authority"]
     assert classified["proof_authority"] is case["expected_proof_authority"]
+
+
+def _published_export(root, *, defect=None, vectors=False, graph=False):
+    """Use the production five-column encoder, including split single-term shards."""
+    from ipfs_datasets_py.processors.legal_data import uscode_hf_release as publisher
+    from ipfs_datasets_py.processors.legal_data.uscode_bm25 import FIELD_ORDER
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import ArtifactDescriptor, raw_sha256_cid
+    from ipfs_datasets_py.retrieval.hf_graphrag.schema import content_sha256
+
+    root.mkdir(exist_ok=True)
+    artifacts = []
+    seed = publisher.fixture_family_rows()["corpus"][0]
+    cids = [f"sha256:{n:064x}" for n in range(1, 4)]
+    corpus, documents, postings = [], [], []
+    schema = "uscode-sparse-graphrag-release-schema-v2"
+    for i, cid in enumerate(cids):
+        lid = "usc:us:5:552" if i < 2 else "usc:us:5:553"
+        sec = lid.rsplit(":", 1)[1]
+        corpus.append(dict(seed, schema_version=schema, entry_cid=cid, legal_id=lid,
+                           document_index=i, section=sec, text=f"§ {sec}\r\n  Café  record {i}.  "))
+        documents.append(dict(entry_cid=cid, legal_id=lid, title="5", section=sec, document_index=i,
+                              field_lengths={name: 10 if name == "body" else 0 for name in FIELD_ORDER}))
+        postings.append(dict(term="record", entry_cid=cid, tf=i+1))
+    if defect == "zero_frequency":
+        postings[1]["tf"] = 0
+    if defect == "negative_length":
+        documents[2]["field_lengths"]["body"] = -1
+    if defect == "duplicate_doc":
+        documents[0]["document_index"] = 1
+    if defect == "wrong_hydration":
+        corpus[2]["document_index"] = 1
+    if defect == "same_position":
+        postings[1]["entry_cid"] = cids[0]
+
+    def emit(family, rows, path):
+        data = publisher._encode_parquet_rows(rows, family=family)
+        if defect in ("wrapper", "record_sha256") and family == "bm25_documents":
+            material = pq.read_table(pa.BufferReader(data)).to_pylist()
+            if defect == "wrapper":
+                material[0]["entry_cid"] = cids[2]
+            else:
+                material[0]["record_sha256"] = "0"*64
+            target = pa.BufferOutputStream()
+            pq.write_table(pa.Table.from_pylist(material), target)
+            data = target.getvalue().to_pybytes()
+        dest = root / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        first, last = publisher._first_last_keys(rows, family)
+        if family == "routing_index":
+            first, last = rows[0]["relative_path"], rows[-1]["relative_path"]
+        row = dict(family=family, relative_path=path, row_count=len(rows),
+                   first_key=first, last_key=last, schema_id=publisher._FAMILY_SCHEMA_IDS[family],
+                   size_bytes=len(data), media_type="application/vnd.apache.parquet", sha256=content_sha256(data))
+        artifacts.append(row)
+        return dict({k: v for k, v in row.items() if k != "media_type"},
+                    content_cid=raw_sha256_cid(bytes.fromhex(row["sha256"])))
+
+    for family, batches in (("corpus", [corpus]), ("bm25_documents", [documents]),
+                            ("bm25_postings", [[p] for p in postings])):
+        routes = [emit(family, rows, f"data/{family}/part-{i:06d}.parquet") for i, rows in enumerate(batches)]
+        if family == "bm25_postings":
+            if defect == "unlisted":
+                routes.pop()
+            if defect == "route_hash":
+                routes[1]["sha256"] = "1"*64
+        emit("routing_index", routes, f"indexes/{family}_chunks-000000.parquet")
+    if graph:
+        sections = ["usc:us:5:552", "usc:us:5:553", None]
+        graph_ids = [f"sha256:{n:064x}" for n in (4, 5, 6)]
+        nodes = [dict(entry_cid=cid, legal_id=lid, node_type="section" if lid else "unresolved_citation")
+                 for cid, lid in zip(graph_ids, sections)]
+        edges = [dict(entry_cid=f"sha256:{7:064x}", edge_type="CITES", source_entry_cid=graph_ids[0],
+                      target_entry_cid=graph_ids[1], resolution_status="resolved"),
+                 dict(entry_cid=f"sha256:{8:064x}", edge_type="CITES_UNRESOLVED",
+                      source_entry_cid=graph_ids[0], target_entry_cid=graph_ids[2], resolution_status="unresolved")]
+        if defect == "endpoint":
+            edges[1]["target_entry_cid"] = cids[0]
+        for family, rows in (("graph_nodes", nodes), ("graph_edges", edges)):
+            route = emit(family, rows, f"data/{family}/part-000000.parquet")
+            emit("routing_index", [route], f"indexes/{family}_chunks-000000.parquet")
+    if vectors:
+        space = _published_space()
+        rows = [dict(entry_cid=cid, chunk_cid=cid, legal_id=None, dimension=2,
+                     model_id=space.model_id, model_revision=space.model_revision,
+                     vector_space_id=space.vector_space_id, embedding=embedding)
+                for cid, embedding in zip(cids, ([1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]))]
+        if defect == "wrong_model":
+            rows[1]["model_revision"] = "e" * 40
+        if defect == "wrong_chunk":
+            rows[1]["chunk_cid"] = cids[2]
+        if defect == "missing_vector":
+            rows.pop()
+        if defect == "wrong_norm":
+            rows[0]["embedding"] = [1, 1]
+        route = emit("vectors", rows, "data/vectors/part-000000.parquet")
+        emit("routing_index", [route], "indexes/vectors_chunks-000000.parquet")
+    base = dict(schema_version=schema, dataset_repo_id=REPO_ID, release_profile="publicus-ir-graphrag/v2",
+                default_excludes_recovery=True, tokenizer_id="uscode-legal-tokenizer/v1", bm25_k1=1.2,
+                bm25_b=0.75, release_point=seed["release_point"], artifacts=artifacts)
+    if vectors:
+        base.update(model_id=space.model_id, model_revision=space.model_revision,
+                    vector_space_id=space.vector_space_id)
+    base["manifest_digest"] = content_sha256(canonical_json_dumps(base))
+    if defect == "internal_digest":
+        base["bm25_b"] = 0.51
+    raw = canonical_json_dumps(base).encode()
+    (root / "manifest.json").write_bytes(raw)
+    return ArtifactDescriptor("manifest.json", len(raw), content_sha256(raw))
+
+
+def _published_client(root, cache, *, embedder=None, **limits):
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import ImmutableHubResolver, LocalRootTransport
+
+    return UscodeQueryClient(ImmutableHubResolver(
+        repo_id=REPO_ID, revision=PINNED_REVISION, transport=LocalRootTransport(root),
+        local_root=root, cache_dir=cache,
+    ), limits=QueryLimits(**limits), query_embedder=embedder)
+
+
+def test_published_search_scores_all_parts_once_and_keeps_distinct_occurrences(tmp_path):
+    import math
+    from ipfs_datasets_py.retrieval.hf_graphrag.schema import content_sha256
+
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    client = _published_client(root, tmp_path / "cache")
+    panel = client.published_search_many(["record", "Record record", "records"], manifest=pin)
+    a, b, c = panel["queries"]
+    assert a["results"] == b["results"] and not c["results"]
+    assert panel["document_frequencies"] == {"record": 3, "records": 0}
+    assert panel["document_count"] == 3 and panel["scoring"] == "aggregate_tf_sum_field_lengths"
+    assert panel["legal_authority"] is panel["proof_authority"] is panel["training_qualified"] is False
+    hits = a["results"]
+    assert [r["document_index"] for r in hits] == [2, 1, 0]
+    assert [r["legal_id_occurrences"] for r in hits] == [1, 2, 2]
+    assert [r["ambiguous_legal_id"] for r in hits] == [False, True, True]
+    assert hits[1]["legal_id"] == hits[2]["legal_id"] and hits[1]["entry_cid"] != hits[2]["entry_cid"]
+    assert hits[1]["text"] == "§ 552\r\n  Café  record 1.  "
+    assert hits[1]["text_sha256"] == content_sha256(hits[1]["text"])
+    assert hits[1]["row_index"] == 1 and hits[1]["shard"] == "data/corpus/part-000000.parquet"
+    for hit in hits:
+        tf = hit["document_index"] + 1
+        assert hit["score"] == pytest.approx(math.log1p(0.5 / 3.5) * 2.2 * tf / (1.2 + tf))
+        assert hit["legal_authority"] is hit["proof_authority"] is hit["training_qualified"] is False
+    trace = panel["fetch_trace"]
+    assert trace["route_justified"] and trace["file_count"] == 9
+    assert len({f["relative_path"] for f in trace["files"]}) == 9
+    assert client.published_bm25_search("record", manifest=pin, top_k=1)["results"] == hits[:1]
+
+
+@pytest.mark.parametrize("defect", [
+    "unlisted", "route_hash", "zero_frequency", "negative_length", "duplicate_doc", "same_position",
+    "wrong_hydration", "wrapper", "record_sha256", "internal_digest",
+])
+def test_published_query_never_returns_partial_rankings_from_invalid_exports(tmp_path, defect):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect=defect)
+    client = _published_client(root, tmp_path / "cache")
+    with pytest.raises(QueryIntegrityError):
+        client.published_bm25_search("record", manifest=pin)
+
+
+def test_published_query_fails_closed_on_middle_shard_loss_budget_or_wrong_pin(tmp_path):
+    from dataclasses import replace
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryBudgetExhausted, QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    client = _published_client(root, tmp_path / "cache")
+    assert client.published_bm25_search("record", manifest=pin)["results"]
+    with pytest.raises(QueryIntegrityError):
+        client.published_bm25_search("record", manifest=replace(pin, sha256="0"*64))
+    # 5 routes + 3 documents + 3 physical postings. Scoring any pointer
+    # would exceed this limit, even before the eventual corpus hydration.
+    with pytest.raises(QueryBudgetExhausted):
+        _published_client(root, tmp_path / "small", max_rows=11).published_bm25_search("record", manifest=pin)
+    shard = root / "data/bm25_postings/part-000001.parquet"
+    shard.unlink()
+    with pytest.raises(QueryIntegrityError):
+        _published_client(root, tmp_path / "cold").published_bm25_search("record", manifest=pin)
+    shard.write_bytes(b"bad")
+    with pytest.raises(QueryIntegrityError):
+        _published_client(root, tmp_path / "damaged").published_bm25_search("record", manifest=pin)
+
+
+def test_published_search_cannot_interpret_an_absent_term_as_a_corpus_request(tmp_path):
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    panel = _published_client(root, tmp_path / "cache").published_bm25_search("unlisted", manifest=pin)
+    assert not panel["results"]
+    assert all(f["route"]["family"] not in ("corpus", "bm25_postings") for f in panel["fetch_trace"]["files"])
+
+
+def _published_space():
+    from ipfs_datasets_py.retrieval.hf_graphrag.remote_search import ModelSpace
+
+    return ModelSpace(MODEL_ID, MODEL_REVISION, f"{MODEL_ID}@{MODEL_REVISION}:d2:pool=mean:norm=l2",
+                      2, pooling="mean")
+
+
+def test_published_hybrid_uses_pinned_space_and_keeps_vector_only_text(tmp_path):
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True)
+    calls = []
+
+    def embed(query, space):
+        calls.append((query, space))
+        return (1.0, 0.0) if query == "missing" else (0.0, 1.0)
+
+    client = _published_client(root, tmp_path / "cache", embedder=embed)
+    panel = client.published_search_many(["missing", "record"], manifest=pin, top_k=2,
+                                          model_space=_published_space(), candidate_k=2)
+    assert calls == [("missing", _published_space()), ("record", _published_space())]
+    assert panel["fusion"]["method"] == "rrf" and panel["vector_rows_scored_per_query"] == 3
+    assert panel["fetch_trace"]["file_count"] == 11
+    missing, lexical = panel["queries"]
+    hit = missing["results"][0]
+    assert not missing["candidates"]["bm25"]
+    assert hit["sources"] == ["vector"] and hit["vector_score"] == 1
+    assert hit["text"].endswith("record 0.  ") and hit["ambiguous_legal_id"]
+    assert hit["legal_authority"] is hit["proof_authority"] is False
+    best = lexical["results"][0]
+    assert (best["bm25_rank"], best["vector_rank"]) == (2, 1)
+    assert best["score"] == pytest.approx(0.5 / 62 + 0.5 / 61)
+
+
+@pytest.mark.parametrize("defect", ["wrong_model", "wrong_chunk", "missing_vector", "wrong_norm"])
+def test_published_hybrid_rejects_misbound_and_partial_vectors(tmp_path, defect):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, defect=defect)
+    client = _published_client(root, tmp_path / "cache", embedder=lambda *_: (1, 0))
+    with pytest.raises(QueryIntegrityError):
+        client.published_search_many(["record"], manifest=pin, model_space=_published_space())
+
+
+def test_published_hybrid_requires_exact_model_even_at_same_dimension(tmp_path):
+    from dataclasses import replace
+    from ipfs_datasets_py.retrieval.hf_graphrag.remote_search import ModelSpaceMismatchError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True)
+    client = _published_client(root, tmp_path / "cache", embedder=lambda *_: pytest.fail("embedded"))
+    with pytest.raises(ModelSpaceMismatchError):
+        client.published_search_many(["record"], manifest=pin,
+                                     model_space=replace(_published_space(), model_revision="9" * 40))
+
+
+def test_published_exact_ids_preserve_aliases_absences_and_explicit_graph_evidence(tmp_path):
+    root = tmp_path / "release"
+    pin = _published_export(root, graph=True)
+    client = _published_client(root, tmp_path / "cache")
+    ids = ["usc:us:5:552", "usc:us:5:554"]
+    plain = client.published_sections(ids, manifest=pin)
+    assert plain["graph"] is None
+    assert all(f["route"]["family"] not in {"graph_nodes", "graph_edges", "bm25_postings"}
+               for f in plain["fetch_trace"]["files"])
+    assert plain["occurrences"] == {ids[0]: 2, ids[1]: 0} and plain["missing"] == ids[1:]
+    observed = client.published_sections(ids, manifest=pin, with_graph=True)
+    assert observed["results"] == plain["results"]
+    assert [r["document_index"] for r in observed["results"]] == [0, 1]
+    assert all(r["ambiguous_legal_id"] for r in observed["results"])
+    graph = observed["graph"]
+    assert graph["scanned"] == {"nodes": 3, "edges": 2}
+    assert graph["section_nodes"][ids[1]] == []
+    assert graph["cited_legal_ids"] == ["usc:us:5:553"]
+    assert [e["edge_type"] for e in graph["edges"]] == ["CITES", "CITES_UNRESOLVED"]
+    assert graph["source_occurrences_bound"] is graph["context_complete"] is graph["proof_authority"] is False
+    assert list(observed["cited_documents"]) == ["usc:us:5:553"]
+    assert observed["cited_documents"]["usc:us:5:553"][0]["document_index"] == 2
+    # An incoming citation never reverses direction to bind a new document.
+    reverse = client.published_sections(["usc:us:5:553"], manifest=pin, with_graph=True)
+    assert len(reverse["graph"]["edges"]) == 1 and not reverse["cited_documents"]
+
+
+@pytest.mark.parametrize("limits", [{"max_nodes": 2}, {"max_edges": 1}, {"max_depth": 0}])
+def test_exact_graph_lookup_respects_scan_budgets(tmp_path, limits):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryBudgetExhausted
+
+    root = tmp_path / "release"
+    pin = _published_export(root, graph=True)
+    client = _published_client(root, tmp_path / "cache", **limits)
+    with pytest.raises(QueryBudgetExhausted):
+        client.published_sections(["usc:us:5:552"], manifest=pin, with_graph=True)
+
+
+def test_published_graph_does_not_conflate_corpus_and_graph_cids(tmp_path):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="endpoint", graph=True)
+    with pytest.raises(QueryIntegrityError, match="endpoint"):
+        _published_client(root, tmp_path / "cache").published_sections(
+            ["usc:us:5:552"], manifest=pin, with_graph=True,
+        )
+
+
+def test_published_results_survive_the_existing_ingest_and_coordinates_path(tmp_path):
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import (
+        inventory_uscode_documents, inventory_uscode_source_coordinates, pinned_sparse_graphrag_searcher,
+        retrieve_uscode_hits,
+    )
+
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    searcher = pinned_sparse_graphrag_searcher(repo_id=REPO_ID, revision=PINNED_REVISION,
+                                               release_root=root, published_manifest=pin)
+    hits = retrieve_uscode_hits(searcher, "record")
+    assert hits[1]["text"] == "§ 552\r\n  Café  record 1.  "
+    assert hits[1]["ambiguous_legal_id"] and hits[1]["row_index"] == 1
+    ledger = inventory_uscode_documents(hits)
+    assert len({r["id"] for r in ledger["spans"]}) == len(ledger["spans"]) == 3
+    assert ledger["spans"][0]["id"] == "usc:us:5:553.span-1"
+    coordinates = inventory_uscode_source_coordinates(hits)
+    assert coordinates["documents"][1]["source_text_sha256"] == hits[1]["text_sha256"]
+    assert coordinates["spans"][1]["source_text"] == hits[1]["text"].strip()
+    with pytest.raises(ValueError, match="occurrence"):
+        inventory_uscode_documents([dict(hits[1], text="modified")])
+
+
+def test_single_scan_graph_is_shared_and_never_changes_text_rank(tmp_path):
+    root = tmp_path / "release"
+    pin = _published_export(root, graph=True)
+    client = _published_client(root, tmp_path / "cache")
+    queries = ["record", "unlisted"]
+    before = client.published_search_many(queries, manifest=pin)
+    result = client.published_search_many(queries, manifest=pin, with_graph=True)
+    assert before["queries"] == result["queries"]
+    assert "graph" not in before and "cited_documents" not in before
+    assert result["graph"]["scanned"] == {"nodes": 3, "edges": 2}
+    assert result["graph"]["context_complete"] is False
+    assert result["graph"]["cited_legal_ids"] == ["usc:us:5:553"]
+    assert result["queries"][1]["results"] == []
+    referred, = result["cited_documents"]["usc:us:5:553"]
+    assert "score" not in referred and referred["retrieval_method"] == "declared_citation"
+    assert referred["entry_cid"] == result["queries"][0]["results"][0]["entry_cid"]
+    paths = [r["relative_path"] for r in result["fetch_trace"]["files"]]
+    assert len(paths) == len(set(paths)) and len([p for p in paths if p.startswith("data/corpus/")]) == 1
+    empty = client.published_bm25_search("unlisted", manifest=pin, with_graph=True)
+    assert empty["results"] == [] and empty["cited_documents"] == {} and empty["graph"]["nodes"] == {}
+    assert empty["graph"]["scanned"] == {"nodes": 0, "edges": 0}
+
+
+def test_published_hybrid_cites_a_section_outside_its_ranked_results(tmp_path):
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import (
+        inventory_uscode_documents, inventory_uscode_source_coordinates,
+        pinned_sparse_graphrag_searcher, retrieve_uscode_hits,
+    )
+
+    root = tmp_path / "release"
+    pin = _published_export(root, graph=True, vectors=True)
+    search = pinned_sparse_graphrag_searcher(
+        repo_id=REPO_ID, revision=PINNED_REVISION, release_root=root, published_manifest=pin,
+        query_embedder=lambda query, space: (1.0, 0.0), model_space=_published_space(), with_graph=True,
+    )
+    data = search("unlisted", top_k=1)
+    hit, = data["results"]
+    assert hit["legal_id"] == "usc:us:5:552" and hit["ambiguous_legal_id"]
+    assert data["graph"]["cited_legal_ids"] == ["usc:us:5:553"]
+    assert data["cited_documents"]["usc:us:5:553"][0]["entry_cid"] != hit["entry_cid"]
+    assert data["graph"]["source_occurrences_bound"] is False
+    hits = retrieve_uscode_hits(lambda _: data, "unlisted")
+    ledger = inventory_uscode_documents(hits)
+    assert ledger["release_id"] == data["release_id"]
+    assert ledger["retrieval"]["method"] == ledger["spans"][0]["retrieval_method"] == "hybrid_rrf"
+    coordinates = inventory_uscode_source_coordinates(hits)
+    assert coordinates["release_id"] == data["release_id"]
+    assert coordinates["spans"][0]["source_span_id"] == ledger["spans"][0]["source_span_id"]
+    for run in (inventory_uscode_documents, inventory_uscode_source_coordinates):
+        with pytest.raises(ValueError, match="release"):
+            run(hits, release_id="other")
+        with pytest.raises(ValueError, match="release"):
+            run(hits + [dict(hits[0], release_id=data["release_id"].replace(PINNED_REVISION, "e" * 40))])
+        with pytest.raises(ValueError, match="release"):
+            run(hits + [{"text": "Unrelated."}])
+
+
+def test_published_exact_hit_cannot_be_relabelled_as_a_bm25_search(tmp_path):
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import inventory_uscode_documents
+
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    result = _published_client(root, tmp_path / "cache").published_sections(["usc:us:5:553"], manifest=pin)
+    ledger = inventory_uscode_documents(result["results"])
+    assert ledger["retrieval"]["method"] == "exact_legal_id"
+    assert ledger["release_id"] == result["release_id"]
+    for key in ("text_sha256", "release_id", "row_index", "record_sha256", "shard_sha256", "entry_cid"):
+        damaged = dict(result["results"][0])
+        damaged.pop(key)
+        with pytest.raises(ValueError, match="occurrence"):
+            inventory_uscode_documents([damaged])
+
+
+def test_population_filter_precedes_both_rankings_and_disallows_crossing_citations(tmp_path):
+    import math
+    from ipfs_datasets_py.retrieval.hf_graphrag.schema import canonical_json_dumps, content_sha256
+
+    root = tmp_path / "data"
+    pin = _published_export(root, vectors=True, graph=True)
+    client = _published_client(root, tmp_path / "cache", embedder=lambda text, space: (-1.0, 0.0))
+    first, second, hidden = [f"sha256:{n:064x}" for n in range(1, 4)]
+    unfiltered = client.published_search_many(["record"], manifest=pin, model_space=_published_space(),
+                                             top_k=1, candidate_k=1)
+    assert unfiltered["queries"][0]["results"][0]["entry_cid"] == hidden
+    result = client.published_search_many(["record"], manifest=pin, model_space=_published_space(),
+                                          with_graph=True, top_k=1, candidate_k=1,
+                                          eligible_entry_cids=[second, first])
+    assert result["document_count"] == result["vector_rows_scored_per_query"] == 2
+    assert result["population"]["entry_cids_sha256"] == content_sha256(canonical_json_dumps([first, second]))
+    assert result["population"]["published_document_count"] == 3
+    assert result["document_frequencies"] == {"record": 2}
+    item, = result["queries"]
+    assert item["results"][0]["entry_cid"] == second
+    assert item["candidates"]["cosine"] == [{"entry_cid": second, "score": 0.0}]
+    # BM25 uses only the selected document population and its own IDF.
+    score = math.log1p(0.5 / 2.5) * 2 * 2.2 / 3.2
+    assert item["candidates"]["bm25"][0]["score"] == pytest.approx(score)
+    assert result["graph"]["scanned"] == {"nodes": 3, "edges": 2}
+    assert not result["graph"]["edges"] and not result["cited_documents"]
+    assert {n["legal_id"] for n in result["graph"]["nodes"].values()} == {"usc:us:5:552"}
+    assert not result["training_qualified"] and not result["population"]["semantic_isolation_verified"]
+    # A different selection on the same client must not inherit a stale document set.
+    single = client.published_search_many(["record"], manifest=pin, eligible_entry_cids=(hidden,), with_graph=True)
+    assert [h["entry_cid"] for h in single["queries"][0]["results"]] == [hidden]
+    assert single["document_frequencies"] == {"record": 1}
+    assert not single["graph"]["edges"]  # incoming reference belongs to an excluded source
+    ordinary = client.published_search_many(["record"], manifest=pin)
+    assert ordinary["document_count"] == 3 and "population" not in ordinary
+
+
+def test_population_hydrates_allowed_references_beyond_top_k(tmp_path):
+    root = tmp_path / "data"
+    pin = _published_export(root, graph=True, vectors=True)
+    client = _published_client(root, tmp_path / "cache", embedder=lambda text, space: (1.0, 0.0))
+    result = client.published_search_many(["missing"], manifest=pin, model_space=_published_space(),
+        with_graph=True, top_k=1, eligible_entry_cids=[f"sha256:{n:064x}" for n in (1,2,3)])
+    assert [h["legal_id"] for h in result["queries"][0]["results"]] == ["usc:us:5:552"]
+    assert result["graph"]["cited_legal_ids"] == ["usc:us:5:553"]
+    assert [edge["edge_type"] for edge in result["graph"]["edges"]] == ["CITES"]
+    assert len(result["cited_documents"]["usc:us:5:553"]) == 1
+
+
+@pytest.mark.parametrize("members", [[], [1], [3,3], [9], [1,2,3,4], [False], "all"])
+def test_incomplete_ambiguous_or_unknown_populations_fail_before_embedding(tmp_path, members):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "data"
+    pin = _published_export(root, vectors=True)
+    client = _published_client(root, tmp_path / "cache", embedder=lambda *_: pytest.fail("encoded before validation"))
+    selected = [f"sha256:{n:064x}" if type(n) is int else n for n in members] if type(members) is list else members
+    with pytest.raises(UscodeQueryInputError, match="population"):
+        client.published_search_many(["record"], manifest=pin, model_space=_published_space(),
+                                     eligible_entry_cids=selected)

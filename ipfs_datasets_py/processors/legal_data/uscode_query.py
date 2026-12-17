@@ -12,6 +12,8 @@ Domain adapter over the generic remote GraphRAG substrate:
 Public operations
 -----------------
 * ``bm25_search`` / ``vector_search`` — legal filter overlay on remote modes;
+* ``published_search_many`` / ``published_sections`` — pinned direct-root
+  ipfs_uscode Parquet search and occurrence-preserving graph lookup;
 * ``hybrid_search`` — weighted and reciprocal-rank fusion that **preserves
   component scores** in every hit and explanation;
 * ``neighbors`` — bounded adjacency with explicit authority labels;
@@ -65,6 +67,7 @@ from ipfs_datasets_py.retrieval.hf_graphrag.query import (
     QueryEngineError,
     QueryEngineResult,
     QueryInputError,
+    QueryIntegrityError,
     QueryLimits,
     ROUTE_FAMILIES,
     ROUTE_REASONS,
@@ -81,11 +84,17 @@ from ipfs_datasets_py.retrieval.hf_graphrag.remote_search import (
     RemoteSearchResult,
     SearchFilters,
     apply_filters,
+    assert_model_space_compatible,
     normalize_scores,
     sparse_io_summary,
     stable_rank,
 )
-from ipfs_datasets_py.retrieval.hf_graphrag.resolver import ImmutableHubResolver
+from ipfs_datasets_py.retrieval.hf_graphrag.resolver import (
+    ArtifactDescriptor,
+    ImmutableHubResolver,
+    ResolverError,
+    raw_sha256_cid,
+)
 from ipfs_datasets_py.retrieval.hf_graphrag.schema import (
     canonical_json_dumps,
     content_sha256,
@@ -1100,6 +1109,404 @@ def select_vector_shards_for_keys(
 # ---------------------------------------------------------------------------
 
 
+
+def _wire_check(condition: bool, message: str) -> None:
+    if not condition:
+        raise QueryIntegrityError(message)
+
+
+def _wire_key(key: str, family: str) -> tuple[str, str]:
+    """Decode the publisher's tuple order. A raw string comparison misroutes prefixes."""
+    from .uscode_release_schema import validate_entry_cid
+
+    _wire_check(isinstance(key, str), "missing published shard boundary")
+    if family == "bm25_postings":
+        term, sep, digest = key.rpartition(":sha256:")
+        cid = "sha256:" + digest
+        _wire_check(bool(sep and term), "invalid published term boundary")
+        pair = term, cid
+    else:
+        cid, sep, legal_id = key[:71], key[71:72], key[72:]
+        _wire_check(sep == ":" and cid.startswith("sha256:")
+                    and (family in {"graph_edges", "graph_nodes"} or
+                         (bool(legal_id) if family != "vectors" else not legal_id)),
+                    "invalid published document boundary")
+        pair = cid, legal_id
+    _wire_check(validate_entry_cid(cid) == cid, "invalid published boundary CID")
+    return pair
+
+
+class _PublishedUscodeRows:
+    """Direct-root, five-column Parquet layout emitted by uscode_hf_release.
+
+    The aggregate-TF export lacks field-level counts. The stock grouped-posting
+    scorer can still score it using total field length and unit field weight.
+    Every input is fetched through the existing per-session engine and budget.
+    """
+
+    schemas = {
+        "bm25_documents": "uscode-bm25-document/v1",
+        "bm25_postings": "uscode-bm25-posting/v1",
+        "corpus": "uscode-corpus-row/v1",
+    }
+
+    def __init__(self, engine: BoundedRemoteQueryEngine, manifest: ArtifactDescriptor, *,
+                 vectors: bool, graph: bool = False, lexical: bool = True):
+        self.engine = engine
+        if not isinstance(manifest, ArtifactDescriptor) or manifest.relative_path != engine.manifest_path:
+            raise UscodeQueryInputError("supply the pinned manifest descriptor for this release")
+        m = self.manifest = engine.load_manifest(descriptor=manifest)
+        _wire_check(
+            m.get("schema_version") == "uscode-sparse-graphrag-release-schema-v2"
+            and m.get("release_profile") == RELEASE_PROFILE
+            and m.get("dataset_repo_id") == engine.resolver.repo_id
+            and m.get("default_excludes_recovery") is True
+            and m.get("tokenizer_id") == "uscode-legal-tokenizer/v1"
+            and isinstance(m.get("release_point"), str) and bool(m["release_point"]),
+            "incompatible published U.S. Code release",
+        )
+        body = {k: v for k, v in m.items() if k != "manifest_digest"}
+        _wire_check(content_sha256(canonical_json_dumps(body)) == m.get("manifest_digest"),
+                    "published manifest internal digest mismatch")
+        self.release_id = (f"hf:{engine.resolver.repo_id}@{engine.resolver.revision}"
+                           f"#manifest-sha256:{manifest.sha256}")
+        artifacts = m.get("artifacts")
+        _wire_check(isinstance(artifacts, list) and all(isinstance(a, dict) for a in artifacts),
+                    "missing published artifacts")
+        by_path = {a["relative_path"]: a for a in artifacts}
+        _wire_check(len(by_path) == len(artifacts), "duplicate published artifact path")
+        self.routes = {}
+        schemas = dict(self.schemas)
+        if not lexical:
+            del schemas["bm25_postings"]
+        if graph:
+            schemas.update(graph_nodes="uscode-graph-node/v1", graph_edges="uscode-graph-edge/v1")
+        if vectors:
+            schemas["vectors"] = "uscode-vector-row/v1"
+        for family, schema in schemas.items():
+            grouped = {k: a for k, a in by_path.items() if a["family"] == family}
+            _wire_check(bool(grouped), f"missing published family {family}")
+            routed = set()
+            for path, a in sorted(by_path.items()):
+                if not path.startswith(f"indexes/{family}_chunks-"):
+                    continue
+                _wire_check(a["family"] == "routing_index" and a["schema_id"] == "uscode-routing-index/v1",
+                            "invalid published routing descriptor")
+                for row, _, _ in self._rows(a, "routing_index", (family,)):
+                    name = row.get("relative_path")
+                    _wire_check(name in grouped and name not in routed,
+                                "missing or duplicate published route")
+                    target = grouped[name]
+                    expected = {k: v for k, v in target.items() if k != "media_type"}
+                    expected["content_cid"] = raw_sha256_cid(bytes.fromhex(target["sha256"]))
+                    _wire_check(canonical_json_dumps(row) == canonical_json_dumps(expected)
+                                and target["schema_id"] == schema, "route disagrees with manifest")
+                    routed.add(name)
+            _wire_check(routed == grouped.keys(), f"incomplete published routes for {family}")
+            ranges = []
+            for name, a in sorted(grouped.items()):
+                lo, hi = (_wire_key(a[key], family) for key in ("first_key", "last_key"))
+                _wire_check(lo <= hi and (not ranges or ranges[-1][1] < lo),
+                            f"unordered or overlapping published ranges for {family}")
+                ranges.append((lo, hi, a))
+            self.routes[family] = ranges
+
+    def _rows(self, a, reason, keys):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        family = a["family"]
+        desc = ArtifactDescriptor.from_mapping(a)
+        _wire_check(desc.media_type == "application/vnd.apache.parquet"
+                    and desc.row_count is not None and 1 <= desc.row_count <= 4096,
+                    "invalid physical Parquet descriptor")
+        artifact = self.engine.fetch(
+            desc.relative_path, descriptor=desc, charge_rows=desc.row_count,
+            route=RouteJustification(family, reason, desc.relative_path, tuple(keys)),
+        )
+        try:
+            raw = artifact.read_verified()
+        except ResolverError as exc:
+            raise QueryIntegrityError(f"published shard changed: {desc.relative_path}") from exc
+        parquet = pq.ParquetFile(pa.BufferReader(raw))
+        _wire_check(parquet.schema_arrow.names == ["entry_cid", "legal_id", "family",
+                                                  "record_sha256", "record_json"]
+                    and all(pa.types.is_string(f.type) for f in parquet.schema_arrow)
+                    and parquet.metadata.num_rows == desc.row_count
+                    and sum(parquet.metadata.row_group(i).total_byte_size
+                            for i in range(parquet.num_row_groups)) <= 128 * 1024**2,
+                    "invalid published Parquet shape or size")
+        first = previous = None
+        ordinal = 0
+        for batch in parquet.iter_batches(batch_size=128, use_threads=False):
+            self.engine.usage.check(self.engine.limits)
+            for wrapper in batch.to_pylist():
+                encoded = wrapper["record_json"]
+                _wire_check(wrapper["family"] == family and isinstance(encoded, str)
+                            and content_sha256(encoded) == wrapper["record_sha256"],
+                            "published record hash or family mismatch")
+                row = json.loads(encoded)
+                _wire_check(isinstance(row, dict) and canonical_json_dumps(row) == encoded
+                            and wrapper["entry_cid"] == (row.get("entry_cid") or "")
+                            and wrapper["legal_id"] == (row.get("legal_id") or row.get("term") or ""),
+                            "published wrapper and payload disagree")
+                if family == "routing_index":
+                    key = row["relative_path"],
+                else:
+                    _wire_check(row.get("family") == family, "published payload family mismatch")
+                    key = (row["term"], row["entry_cid"]) if family == "bm25_postings" else (
+                        row["entry_cid"], row.get("legal_id") or "")
+                _wire_check(previous is None or previous < key, "unordered or duplicate published row key")
+                first = first or key
+                previous = key
+                yield row, ordinal, wrapper["record_sha256"]
+                ordinal += 1
+        _wire_check(ordinal == desc.row_count and ":".join(first) == a["first_key"]
+                    and ":".join(previous) == a["last_key"], "published shard boundaries disagree")
+
+    def documents(self, eligible_entry_cids=None):
+        from collections import Counter
+        from .uscode_bm25 import FIELD_ORDER
+        from .uscode_release_schema import validate_entry_cid
+
+        self.by_cid, self.counts = {}, Counter()
+        indexes = set()
+        for _, _, a in self.routes["bm25_documents"]:
+            for row, _, _ in self._rows(a, "control_plane", ("document_lengths",)):
+                cid, index = row["entry_cid"], row["document_index"]
+                sizes = row["field_lengths"]
+                _wire_check(validate_entry_cid(cid) == cid and cid not in self.by_cid
+                            and type(index) is int and index >= 0 and index not in indexes
+                            and isinstance(sizes, dict) and sizes.keys() == set(FIELD_ORDER)
+                            and all(type(x) is int and x >= 0 for x in sizes.values()),
+                            "invalid or duplicate BM25 document")
+                indexes.add(index)
+                self.by_cid[cid] = (index, sum(sizes.values()), row["legal_id"])
+                self.counts[row["legal_id"]] += 1
+        count = len(self.by_cid)
+        _wire_check(count == sum(a["row_count"] for _, _, a in self.routes["corpus"]),
+                    "corpus and BM25 document populations disagree")
+        k1, b = self.manifest["bm25_k1"], self.manifest["bm25_b"]
+        _wire_check(type(k1) in (int, float) and type(b) in (int, float)
+                    and math.isfinite(k1) and k1 > 0 and 0 <= b <= 1, "invalid BM25 parameters")
+        # A section edge has no occurrence selector. A partial alias group
+        # cannot be interpreted as identifying only the retained member.
+        self.population = self.by_cid.keys()
+        self.selected_sections = None
+        if eligible_entry_cids is not None:
+            items = eligible_entry_cids
+            if (type(items) not in (list, tuple) or not 1 <= len(items) <= count
+                    or any(type(cid) is not str or cid not in self.by_cid for cid in items)
+                    or len(set(items)) != len(items)):
+                raise UscodeQueryInputError("invalid published document population")
+            self.population = frozenset(items)
+            selected = Counter(self.by_cid[cid][2] for cid in items)
+            if any(self.counts[k] != v for k, v in selected.items()):
+                raise UscodeQueryInputError("population splits an ambiguous legal ID")
+            self.selected_sections = frozenset(selected)
+        total = sum(self.by_cid[cid][1] for cid in self.population)
+        self.config = {"k1": k1, "b": b, "body_weight": 1.0,
+                       "average_document_length": total / len(self.population)}
+
+    def postings(self, terms):
+        # A frequent term can start in one shard, span entire shards and end
+        # in another. Compute document frequency only after collecting all.
+        groups = {term: dict(document_indices=[], body_frequencies=[], document_lengths=[],
+                             entry_cids=[]) for term in terms}
+        for lo, hi, a in self.routes["bm25_postings"]:
+            selected = tuple(term for term in terms if lo[0] <= term <= hi[0])
+            if not selected:
+                continue
+            for row, _, _ in self._rows(a, "term_range", selected):
+                term, cid, tf = row["term"], row["entry_cid"], row["tf"]
+                _wire_check(cid in self.by_cid and type(tf) is int and 0 < tf <= self.by_cid[cid][1],
+                            "invalid published term frequency or unknown document")
+                if term in groups and cid in self.population:
+                    idx, length, _ = self.by_cid[cid]
+                    groups[term]["document_indices"].append(idx)
+                    groups[term]["body_frequencies"].append(tf)
+                    groups[term]["document_lengths"].append(length)
+                    groups[term]["entry_cids"].append(cid)
+        for group in groups.values():
+            df = len(group["entry_cids"])
+            group["idf"] = math.log1p((len(self.population) - df + 0.5) / (df + 0.5)) if df else 0.0
+        return groups
+
+    def reference_context(self, legal_ids):
+        """Observe one hop in the published graph, without inferring any edges.
+
+        Physical rows are ordered by CID, not adjacency. Scan each shard once
+        under the node, edge and I/O budgets. Only a declared resolved CITES
+        edge can add another section to the set of documents to hydrate.
+        """
+        if not legal_ids:
+            return {
+                "scanned": {"nodes": 0, "edges": 0}, "section_nodes": {}, "nodes": {},
+                "edges": [], "cited_legal_ids": [], "context_complete": False,
+                "source_occurrences_bound": False, "legal_authority": False, "proof_authority": False,
+            }
+        nodes, by_legal_id = {}, defaultdict(list)
+        counts = {name: sum(a["row_count"] for _, _, a in self.routes["graph_" + name])
+                  for name in ("nodes", "edges")}
+        self.engine.usage.check(self.engine.limits, extra_nodes=counts["nodes"],
+                                extra_edges=counts["edges"], projected_depth=1)
+        selected = set(legal_ids)
+        for _, _, a in self.routes["graph_nodes"]:
+            for item, _, _ in self._rows(a, "graph_node", legal_ids):
+                cid = item["entry_cid"]
+                _wire_check(cid not in nodes, "ambiguous graph node CID")
+                nodes[cid] = item
+                if item["node_type"] == "section":
+                    by_legal_id[item["legal_id"]].append(cid)
+            self.engine.usage.charge(nodes=a["row_count"])
+        subjects = {cid for name in selected for cid in by_legal_id.get(name, ())}
+        retained, edges, cited = set(subjects), [], set()
+        for _, _, a in self.routes["graph_edges"]:
+            for edge, _, _ in self._rows(a, "adjacency_range", legal_ids):
+                source, target = edge["source_entry_cid"], edge["target_entry_cid"]
+                _wire_check(source in nodes and target in nodes, "published graph endpoint missing")
+                if source not in subjects and target not in subjects:
+                    continue
+                if self.selected_sections is not None and any(
+                    nodes[cid]["node_type"] != "section"
+                    or nodes[cid]["legal_id"] not in self.selected_sections
+                    for cid in (source, target)
+                ):
+                    continue
+                retained.update((source, target))
+                edges.append(edge)
+                if (source in subjects and edge["edge_type"] == "CITES"
+                        and edge.get("resolution_status") == "resolved"
+                        and nodes[target]["node_type"] == "section"):
+                    cited.add(nodes[target]["legal_id"])
+            self.engine.usage.charge(edges=a["row_count"], depth=1)
+        return {
+            "scanned": counts,
+            "section_nodes": {key: by_legal_id.get(key, []) for key in legal_ids},
+            "nodes": {cid: nodes[cid] for cid in sorted(retained)},
+            "edges": edges, "cited_legal_ids": sorted(cited),
+            "context_complete": False, "source_occurrences_bound": False,
+            "legal_authority": False, "proof_authority": False,
+        }
+
+    def hydrate_with_references(self, selected, graph):
+        """Share hydration across ranked hits and cited sections. Keep every cited alias."""
+        groups = {key: [] for key in graph["cited_legal_ids"]} if graph else {}
+        if groups:
+            for cid, (_, _, key) in self.by_cid.items():
+                if key in groups:
+                    groups[key].append(cid)
+        cited = {cid for values in groups.values() for cid in values}
+        if len(cited) > MAX_TOP_K:
+            raise UscodeQueryInputError("too many cited documents to return all occurrences")
+        rows = self.hydrate(selected | cited)
+        return rows, {
+            key: [dict(rows[cid], retrieval_method="declared_citation") for cid in sorted(cids)]
+            for key, cids in groups.items()
+        }
+
+    def vector_rankings(self, queries, embedder, model_space, count):
+        """Use the published flat vectors. There is no centroid table in this profile."""
+        import numpy as np
+
+        m = self.manifest
+        if not isinstance(model_space, ModelSpace) or not callable(embedder):
+            raise UscodeQueryInputError("published hybrid search requires a ModelSpace and query_embedder")
+        space = ModelSpace(
+            model_id=m["model_id"], model_revision=m["model_revision"],
+            vector_space_id=m["vector_space_id"], dimension=model_space.dimension,
+            pooling="mean", normalization="l2",
+        )
+        assert_model_space_compatible(space, model_space)
+        expected_space = (f"{space.model_id.rsplit('/', 1)[-1]}@{space.model_revision}"
+                          f":d{space.dimension}:pool=mean:norm=l2")
+        _wire_check(space.vector_space_id == expected_space and model_space.pooling == "mean",
+                    "unsupported published model-space profile")
+        inputs = []
+        for query in queries:
+            vector = embedder(query, space)
+            assert_model_space_compatible(space, model_space, query_vector=vector)
+            inputs.append(vector)
+        q = np.asarray(inputs, dtype=np.float64)
+        norms = np.linalg.norm(q, axis=1, keepdims=True)
+        _wire_check(np.all(np.abs(norms - 1) <= 1e-5), "query vector is not L2 normalized")
+        q /= norms
+        seen = set()
+        best = [[] for _ in queries]
+        for _, _, a in self.routes["vectors"]:
+            keys, rows = [], []
+            for row, _, _ in self._rows(a, "exact_vector_score", (space.vector_space_id,)):
+                cid = row["entry_cid"]
+                vector = row["embedding"]
+                _wire_check(cid in self.by_cid and cid not in seen and row["chunk_cid"] == cid
+                            and row["model_id"] == space.model_id
+                            and row["model_revision"] == space.model_revision
+                            and row["vector_space_id"] == space.vector_space_id
+                            and type(row["dimension"]) is int and row["dimension"] == space.dimension
+                            and isinstance(vector, list) and len(vector) == space.dimension
+                            and all(type(x) in (int, float) for x in vector),
+                            "published vector identity, shape or occurrence mismatch")
+                seen.add(cid)
+                keys.append(cid)
+                rows.append(vector)
+            matrix = np.asarray(rows, dtype=np.float64)
+            norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+            _wire_check(np.all(np.abs(norms - 1) <= 1e-5), "invalid published L2 vector")
+            if self.selected_sections is not None:
+                keep = [i for i, cid in enumerate(keys) if cid in self.population]
+                if not keep:
+                    continue
+                matrix, norms = matrix[keep], norms[keep]
+                keys = [keys[i] for i in keep]
+            self.engine.usage.check(self.engine.limits, extra_rows=len(keys) * len(queries))
+            scores = (matrix / norms) @ q.T
+            # Rows are in verified ascending CID order, including ties at k.
+            for j, ranked in enumerate(best):
+                positions = np.argsort(-scores[:, j], kind="stable")[:count]
+                ranked.extend({"entry_cid": keys[i], "score": float(scores[i, j])} for i in positions)
+                ranked.sort(key=lambda hit: (-hit["score"], hit["entry_cid"]))
+                del ranked[count:]
+            self.engine.usage.charge(rows=len(keys) * len(queries))
+            self.engine.usage.check(self.engine.limits)
+        _wire_check(seen == self.by_cid.keys(), "incomplete published vector coverage")
+        return best
+
+    def hydrate(self, cids):
+        from .uscode_identity import parse_legal_id
+        from .uscode_release_schema import CorpusRecord
+
+        hits = {}
+        for lo, hi, a in self.routes["corpus"]:
+            selected = {cid for cid in cids if lo[0] <= cid <= hi[0]}
+            if not selected:
+                continue
+            for row, i, digest in self._rows(a, "hydrate_hit", sorted(selected)):
+                cid = row["entry_cid"]
+                if cid not in selected:
+                    continue
+                CorpusRecord.from_mapping(row)
+                idx, _, legal_id = self.by_cid[cid]
+                parsed = parse_legal_id(legal_id)
+                _wire_check(cid not in hits and row["legal_id"] == parsed.legal_id == legal_id
+                            and row["document_index"] == idx and row["admission_status"] == "admitted"
+                            and row["title"] == parsed.title and row["section"] == parsed.section
+                            and row["schema_version"] == self.manifest["schema_version"]
+                            and row["release_point"] == self.manifest["release_point"]
+                            and isinstance(row["text"], str) and row["text"].strip(),
+                            "published corpus and BM25 document disagree")
+                # Keep exact publisher fields, but never let additional payload
+                # keys overwrite a score, rank, explanation or authority flag.
+                source = {key: row[key] for key in CorpusRecord.__dataclass_fields__ if key in row}
+                hits[cid] = dict(source, family="corpus", retrieval_profile="uscode-direct-root/v1",
+                    record_sha256=digest, text_sha256=content_sha256(row["text"]),
+                    canonical_citation=parsed.canonical_citation, release_id=self.release_id,
+                    shard=a["relative_path"], shard_sha256=a["sha256"], row_index=i,
+                    legal_id_occurrences=self.counts[legal_id], ambiguous_legal_id=self.counts[legal_id] > 1,
+                    legal_authority=False, proof_authority=False, training_qualified=False)
+        _wire_check(cids == hits.keys(), "incomplete hydration of published hits")
+        return hits
+
+
 class UscodeQueryClient:
     """Legal hybrid and embedding-guided graph queries over a pinned release.
 
@@ -1277,6 +1684,162 @@ class UscodeQueryClient:
         )
 
     # -- public BM25 / vector (legal filters) --------------------------------
+
+    def published_sections(
+        self, legal_ids: Sequence[str], *, manifest: ArtifactDescriptor, with_graph: bool = False,
+    ) -> dict[str, Any]:
+        """Look up literal section identifiers without ranking or picking an alias.
+
+        Results contain every document with the requested ID. When enabled,
+        graph evidence and all occurrences of declared citations are separate.
+        An absent ID does not trigger nearest-neighbor substitution.
+        """
+        from .uscode_identity import parse_legal_id
+
+        if (not isinstance(legal_ids, Sequence) or isinstance(legal_ids, (str, bytes))
+                or not 1 <= len(legal_ids) <= 128 or type(with_graph) is not bool):
+            raise UscodeQueryInputError("supply 1 to 128 literal section IDs and a boolean graph flag")
+        for key in legal_ids:
+            parsed = parse_legal_id(_require_non_empty_str(key, "legal_id"))
+            if parsed.legal_id != key or parsed.jurisdiction != "us":
+                raise UscodeQueryInputError("a canonical US legal_id is required")
+        if len(set(legal_ids)) != len(legal_ids):
+            raise UscodeQueryInputError("duplicate literal legal_id")
+        self.reset_session(keep_manifest=False)
+        wire = _PublishedUscodeRows(self.engine, manifest, vectors=False, graph=with_graph, lexical=False)
+        wire.documents()
+        context = wire.reference_context(legal_ids) if with_graph else None
+        groups = {key: [] for key in legal_ids}
+        for cid, (_, _, key) in wire.by_cid.items():
+            if key in groups:
+                groups[key].append(cid)
+        selected = {cid for keys in groups.values() for cid in keys}
+        if len(selected) > MAX_TOP_K:
+            raise UscodeQueryInputError("too many exact matches; split the request without truncating aliases")
+        matches, cited = wire.hydrate_with_references(selected, context)
+        self.engine.usage.check(self.engine.limits)
+        return {
+            "schema": "uscode-published-sections/v1", "release_id": wire.release_id,
+            "release_point": wire.manifest["release_point"], "manifest_sha256": manifest.sha256,
+            "results": [dict(matches[cid], retrieval_method="exact_legal_id")
+                        for key in legal_ids for cid in sorted(groups[key])],
+            "occurrences": {key: len(groups[key]) for key in legal_ids},
+            "missing": [key for key in legal_ids if not groups[key]],
+            "graph": context,
+            "cited_documents": cited,
+            "fetch_trace": self.engine.fetch_trace(),
+            "legal_authority": False, "proof_authority": False, "training_qualified": False,
+        }
+
+    def published_search_many(
+        self, queries: Sequence[str], *, manifest: ArtifactDescriptor, top_k: int = DEFAULT_TOP_K,
+        model_space: ModelSpace | None = None, candidate_k: int = 100, with_graph: bool = False,
+        eligible_entry_cids: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Query the pinned U.S. Code export in a single budget.
+
+        With an explicit model space, the client query_embedder must supply a
+        matching normalized vector for each query. Fuse lexical and exhaustive
+        cosine candidates with reciprocal rank fusion. The caller must budget
+        for all vector files and comparisons in that case.
+
+        This profile has no grouped postings or per-field TF. Score all six
+        fields together. Document lengths and routed files are read once per
+        batch, and the original text and occurrence identity survive hydration.
+        A failed fetch or exhausted budget never returns a partial ranking.
+
+        With graph evidence enabled, one hop is read once for the union of
+        ranked section IDs. Edges bind section nodes, never a chosen alias.
+        Hydrated citations are separate, unranked, and cannot affect scores.
+
+        Optional eligible_entry_cids restricts the scoring population to whole
+        section groups. Only edges between selected section nodes are then
+        exposed. Shared shards are still read and validated in full. This
+        retrieval filter does not authorize training or prove split isolation.
+        """
+        from .uscode_tokenizer import tokenize_terms
+
+        if (not isinstance(queries, Sequence) or isinstance(queries, (str, bytes))
+                or not 1 <= len(queries) <= 64):
+            raise UscodeQueryInputError("supply 1 to 64 published search queries")
+        if _require_positive_int(top_k, "top_k") > MAX_TOP_K:
+            raise UscodeQueryInputError(f"top_k must be <= {MAX_TOP_K}")
+        if type(with_graph) is not bool:
+            raise UscodeQueryInputError("with_graph must be boolean")
+        terms = [sorted(set(tokenize_terms(_require_non_empty_str(q, "query")))) for q in queries]
+        if not all(terms):
+            raise UscodeQueryInputError("published queries need at least one lexical term")
+        self.reset_session(keep_manifest=False)
+        dense = model_space is not None
+        if dense and not top_k <= _require_positive_int(candidate_k, "candidate_k") <= MAX_TOP_K:
+            raise UscodeQueryInputError(f"candidate_k must be in [top_k, {MAX_TOP_K}]")
+        wire = _PublishedUscodeRows(self.engine, manifest, vectors=dense, graph=with_graph)
+        wire.documents(eligible_entry_cids)
+        if dense:
+            rankings = wire.vector_rankings(queries, self.search.query_embedder, model_space, candidate_k)
+        groups = wire.postings(sorted(set().union(*terms)))
+        panels = []
+        for query, tokens in zip(queries, terms):
+            hits = self.engine.score_bm25_postings(
+                {t: [groups[t]] for t in tokens}, top_k=candidate_k if dense else top_k,
+                bm25_config=wire.config,
+            )
+            self.engine.usage.check(self.engine.limits)
+            panel = {"query": query, "terms": tokens, "results": hits}
+            if dense:
+                vectors = rankings[len(panels)]
+                panel["candidates"] = {
+                    "bm25": [{"entry_cid": h["entry_cid"], "score": h["score"]} for h in hits],
+                    "cosine": vectors,
+                }
+                panel["results"] = fuse_hybrid_results(
+                    hits, vectors, config=FusionConfig(method="rrf"), top_k=top_k,
+                )
+            panels.append(panel)
+        selected = {h["entry_cid"] for panel in panels for h in panel["results"]}
+        context = None
+        if with_graph:
+            identifiers = sorted({wire.by_cid[cid][2] for cid in selected})
+            context = wire.reference_context(identifiers)
+        rows, cited = wire.hydrate_with_references(selected, context)
+        for panel in panels:
+            for hit in panel["results"]:
+                hit.update(rows[hit["entry_cid"]])
+                hit["retrieval_method"] = "hybrid_rrf" if dense else "sparse_bm25"
+        self.engine.usage.check(self.engine.limits)
+        selection = {}
+        if eligible_entry_cids is not None:
+            selection["population"] = {
+                "entry_cids_sha256": content_sha256(canonical_json_dumps(sorted(wire.population))),
+                "published_document_count": len(wire.by_cid),
+                "graph_policy": "selected_section_endpoints_only",
+                "shared_shards_read": True,
+                "semantic_isolation_verified": False,
+            }
+        return {
+            **selection,
+            **({"graph": context, "cited_documents": cited} if with_graph else {}),
+            "schema": "uscode-published-hybrid/v1" if dense else "uscode-published-bm25/v1",
+            "model_space": model_space.to_dict() if dense else None,
+            "vector_rows_scored_per_query": len(wire.population) if dense else 0,
+            "fusion": FusionConfig(method="rrf").to_dict() if dense else None,
+            "release_id": wire.release_id,
+            "release_point": wire.manifest["release_point"], "manifest_sha256": manifest.sha256,
+            "document_count": len(wire.population), "scoring": "aggregate_tf_sum_field_lengths",
+            "publisher_tokenizer_id": wire.manifest["tokenizer_id"],
+            "document_frequencies": {k: len(g["entry_cids"]) for k, g in groups.items()},
+            "bm25_config": wire.config, "queries": panels, "fetch_trace": self.engine.fetch_trace(),
+            "legal_authority": False, "proof_authority": False, "training_qualified": False,
+        }
+
+    def published_bm25_search(
+        self, query: str, *, manifest: ArtifactDescriptor, top_k: int = DEFAULT_TOP_K,
+        with_graph: bool = False,
+    ) -> dict[str, Any]:
+        """Hydrated sparse results for one direct-root U.S. Code query."""
+        answer = self.published_search_many([query], manifest=manifest, top_k=top_k, with_graph=with_graph)
+        answer.update(answer.pop("queries")[0])
+        return answer
 
     def bm25_search(
         self,
