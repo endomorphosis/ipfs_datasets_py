@@ -9,7 +9,13 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
 
-_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9_'-]*")
+# Preserve quantities and section numbers alongside the existing word tokens.
+# Only a standard thousands grouping can contribute a comma to a number.
+_TOKEN_RE = re.compile(
+    r"[A-Za-z][A-Za-z0-9_'-]*|"
+    r"(?:(?<![A-Za-z0-9_])[+-])?(?:[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]+)"
+    r"(?:\.[0-9]+)?(?:[A-Za-z][A-Za-z0-9_'-]*)?"
+)
 _ONTOLOGY_TERM_TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 _FRAME_ONTOLOGY_PREDICATE_TOKEN_RE = re.compile(r"[^a-z0-9]+")
 _FRAME_ONTOLOGY_POSITIONED_VALUE_RE = re.compile(r"^\s*\d+\s*:\s*(?P<value>.+?)\s*$")
@@ -562,7 +568,7 @@ class BM25FrameSelector:
         return f"Frame {frame.frame_id} had no lexical query matches; BM25 score {score:.3f}."
 
     def _tokenize(self, text: str) -> List[str]:
-        return [token.lower() for token in _TOKEN_RE.findall(text)]
+        return [token.lower().replace(",", "") for token in _TOKEN_RE.findall(text)]
 
     def _build_doc_freq(self, documents: Sequence[Sequence[str]]) -> Dict[str, int]:
         frequencies: Dict[str, int] = {}

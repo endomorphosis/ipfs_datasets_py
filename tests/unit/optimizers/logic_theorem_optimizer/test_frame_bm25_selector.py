@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.frame_bm25_selector import (
     BM25FrameSelector,
     DEFAULT_LEGAL_FRAME_FIXTURE,
@@ -60,6 +62,28 @@ def test_bm25_selector_tie_breaks_by_frame_id() -> None:
     results = selector.rank("alpha", top_k=2)
 
     assert [result.frame.frame_id for result in results] == ["a_frame", "b_frame"]
+
+
+@pytest.mark.parametrize(("query", "wrong", "matching", "numeric_term"), [
+    ("Records under section 7214", "Records under section 7213",
+     "Records under section 7214", "7214"),
+    ("Notice within 30 days", "Notice within 15 days",
+     "Notice within 30 days", "30"),
+    ("A reduction of -1.25 percent", "A reduction of -1.5 percent",
+     "A reduction of -1.25 percent", "-1.25"),
+    ("Cover exactly 2,500 units", "Cover exactly 500 units",
+     "Cover exactly 2500 units", "2500"),
+])
+def test_bm25_uses_numeric_source_terms_as_lexical_evidence(query, wrong, matching, numeric_term):
+    selector = BM25FrameSelector([
+        FrameCandidate(frame_id="a_wrong", label=wrong),
+        FrameCandidate(frame_id="z_match", label=matching),
+    ])
+
+    match, other = selector.rank(query, top_k=2)
+    assert match.frame.frame_id == "z_match"
+    assert match.score > other.score
+    assert numeric_term in match.matched_terms and numeric_term not in other.matched_terms
 
 
 def test_bm25_selector_top_k_zero_returns_empty_list() -> None:
