@@ -601,17 +601,21 @@ def test_exact_declared_title_and_section_scope_literals_preserve_applicability(
     assert all(v is False for v in report["authority"].values())
 
 
-def test_authored_continuation_refused_by_legacy_document_maps_without_relabeling_in_v2():
+def test_authored_continuation_keeps_its_legacy_owner_and_separate_v2_source_identity():
     from ipfs_datasets_py.logic.autoformal import legal_statutory_context
 
     request, inputs = authored_request()
-    with pytest.raises(ValueError):
-        legal_statutory_context.extract_document(
-            inputs["raw_html"],
-            url=inputs["descriptor"]["url"],
-            edition=2024,
-            legal_id="usc:us:10:1",
-        )
+    legacy = legal_statutory_context.extract_document(
+        inputs["raw_html"],
+        url=inputs["descriptor"]["url"],
+        edition=2024,
+        legal_id="usc:us:10:1",
+    )
+    continuation, = [row for row in legacy["paragraphs"] if row.get("continuation_of") is not None]
+    labeled = legacy["paragraphs"][continuation["continuation_of"]]
+    assert labeled["subsection_path"] == continuation["subsection_path"] == "(a)(1)"
+    assert continuation["text"] == "Such term includes a condition."
+    assert legacy["html_sha256"] == inputs["expected_raw_sha256"]
     report = bridge.prepare_definition_v2(request, **inputs)
     assert (
         report["source_version"]["extracted_view"]["extraction_profile"]
