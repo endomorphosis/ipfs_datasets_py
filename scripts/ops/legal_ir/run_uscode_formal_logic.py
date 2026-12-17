@@ -530,6 +530,34 @@ def release_main(argv: list[str]) -> int:
         if action == "learn-clause-strategies":
             proof_choice.add_argument("--evidence", type=Path, required=True)
             proof_choice.add_argument("--evidence-sha256", required=True)
+    lists = commands.add_parser("lists", help="inventory shared introductions and their actual items")
+    def list_inputs(command):
+        for name in ("inventory", "crosswalk", "navigation"):
+            command.add_argument("--"+name, type=Path, required=True)
+            command.add_argument("--"+name+"-sha256", required=True)
+        command.add_argument("--out", type=Path, required=True)
+    def list_options():
+        return {k: getattr(args, k) for s in ("inventory", "crosswalk", "navigation")
+                for k in (s, s+"_sha256")}
+    list_inputs(lists)
+    lists.add_argument("--bodies", type=Path, required=True)
+    lists.add_argument("--bodies-sha256", required=True)
+    list_templates = commands.add_parser("list-templates", help="verify each distinct use of a list structure")
+    joint_inputs(list_templates, joint=True)
+    list_templates.add_argument("--lists", type=Path, required=True)
+    list_templates.add_argument("--lists-sha256", required=True)
+    list_templates.add_argument("--out", type=Path, required=True)
+    coordinated = commands.add_parser("list-corpus", help="bind list proofs to source and replay comparisons")
+    def coordinated_inputs(command, *, compiled=False):
+        joint_inputs(command, joint=True)
+        list_inputs(command)
+        for name in ("lists", "templates")+(("coordinated",) if compiled else ()):
+            command.add_argument("--"+name, type=Path, required=True)
+            command.add_argument("--"+name+"-sha256", required=True)
+    def coordinated_options():
+        return {**joint_options(), **list_options(), **{k: getattr(args, k)
+            for k in ("lists", "lists_sha256", "templates", "templates_sha256")}}
+    coordinated_inputs(coordinated)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -934,6 +962,32 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"sha256": uslm.file_sha(args.out/"policy.json"),
                     **{k: result[k] for k in ("updates", "before", "after")}}))
                 return 0
+        if args.command == "lists":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=4900,
+                                        child_process_slots=0, timeout=180):
+                options = list_options()
+                result = defs.prepare_lists(options.pop("inventory"), bodies=args.bodies,
+                             bodies_sha256=args.bodies_sha256, out=args.out, **options)
+                print(json.dumps({"sha256": uslm.file_sha(args.out/"manifest.json"), "counts": result["counts"]}))
+                return 0
+        if args.command == "list-templates":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=10100,
+                                        child_process_slots=2, timeout=180):
+                result = defs.prove_list_templates(args.lists, lists_sha256=args.lists_sha256,
+                                                   out=args.out, **joint_options())
+                print(json.dumps({"sha256": uslm.file_sha(args.out/"receipt.json"),
+                       **{k: result[k] for k in ("counts", "axiom_reports", "passed", "native_seconds")}}))
+                return 0 if result["passed"] else 1
+        if args.command == "list-corpus":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=11600,
+                                        child_process_slots=2, timeout=180):
+                result = defs.build_list_corpus(out=args.out, **coordinated_options())
+                print(json.dumps({"sha256": uslm.file_sha(args.out/"receipt.json"),
+                       **{k: result[k] for k in ("counts", "axiom_reports", "passed", "native_seconds", "dispatch")}}))
+                return 0 if result["passed"] else 1
     raise ValueError("unknown release command")
 
 

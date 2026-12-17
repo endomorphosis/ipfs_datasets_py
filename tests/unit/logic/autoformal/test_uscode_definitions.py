@@ -349,3 +349,64 @@ def test_clause_preserves_unselected_negative_and_spelling():
     row["spans"]["atom"][-1] -= 1
     with pytest.raises(ValueError):
         d.qualifier_fields(row)
+
+
+def _mini_list(tmp_path, lead="The term “item” means—"):
+    raw = f"""<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0" identifier="/us/usc/t1">
+    <meta><docNumber>1</docNumber><docPublicationName>Online@119-102</docPublicationName></meta>
+    <main><title><section identifier="/us/usc/t1/s1"><num value="1">§1.</num>
+    <chapeau>{lead}</chapeau>
+    <paragraph><content>fruït; or</content></paragraph>
+    <paragraph><content>a vegetable.</content></paragraph>
+    </section></title></main></uscDoc>""".encode()
+    data = b"".join(u.wire(row) for row in u.parse_member(
+        raw, member="usc01.xml", release="119-102", inventory=Counter()))
+    (tmp_path/"usc01.xml.jsonl").write_bytes(data)
+    entry = {"member": "usc01.xml", "rows_sha256": u.sha(data), "xml_sha256": u.sha(raw), "counts": {"blocks": 3}}
+    material = {}
+    for ctx in u.contexts(tmp_path, entry):
+        s = ctx.row
+        link = {"result": "unique_literal", "split": "train", "parent": "sha256:"+"f"*64,
+                "char_span": [s["char"], s["char"]+len(s["text"])],
+                "utf8_span": [s["utf8"], s["utf8"]+len(s["text"].encode())]}
+        material[s["block"]] = ctx, link, [], {}
+    heads = {"usc01.xml:1:10": {"member": "usc01.xml", "block": 1, "head": d._span(lead, 10, 14),
+                "readings": [], "gaps": ["structural_fragment"], "frame": "a"*64,
+                "scope_status": "literal_scope_hypothesis", "hypothesis_sha256": "b"*64}}
+    return material[1][0], u._list_contexts(tmp_path, entry), material, heads, {}
+
+
+def test_list_binding_anchored_to_structural_residual(tmp_path):
+    args = _mini_list(tmp_path)
+    _, _, source, heads, _ = args
+    row = d._list_occurrence(*args)
+    assert row["status"] == "hypothesis" and row["program"]["definition"] == "usc01.xml:1:10"
+    assert row["split"] == "train" and not row["admitted"] and not row["human_review_required"]
+    line, readback = d._binding_rows(row, source, "g0", [1, 2, 3])
+    assert "fruït".encode() not in line and "fruït".encode() in readback and readback.count(b"\n") == 4
+    bad = deepcopy(row)
+    bad["pieces"][1]["suffix"] = "; and"
+    with pytest.raises(ValueError):
+        d._binding_rows(bad, source, "g0", [1, 2, 3])
+    heads["usc01.xml:1:10"]["head"]["text"] = "other"
+    with pytest.raises(ValueError, match="residual"):
+        d._list_occurrence(*args)
+
+
+def test_shared_language_not_a_license_to_assume_roles(tmp_path):
+    args = _mini_list(tmp_path, "A buyer may not sell unless—")
+    row = d._list_occurrence(*args)
+    assert row["program"]["qualifier"] == "exception"
+    assert row["program"]["prefix"] == " sell" and "shared_prefix" in row["warnings"]
+    assert row["program"]["mode"] == "PN"
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    assert len(list(c.list_programs(row))) == 9 and not row["meaning_selected"]
+    for edit in [dict(parent="other"), dict(split="holdout"), dict(result="unresolved"),
+                 dict(char_span=[1, 2]), dict(utf8_span=[1, 2])]:
+        copy = deepcopy(args[2][2][1])
+        args[2][2][1].update(edit)
+        assert d._list_occurrence(*args)["split"] is None
+        args[2][2][1].update(copy)
+    for lead in ["A buyer may sell or—", "A buyer may sell and shall buy—", "In this section—"]:
+        other = d._list_occurrence(*_mini_list(tmp_path, lead))
+        assert "program" not in other and other["gap"] in {"open_attachment", "several_modals", "missing_modal"}

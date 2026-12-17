@@ -902,7 +902,6 @@ def _modal_request(reading, qualifier=None, placement=None):
 
     sort = signatures.LogicSort("Object")
     letter, inner, outer = _MODAL_FORMS[reading]
-    kind = {"O": "obligation", "P": "permission", "F": "forbidden"}[letter]
 
     def predicate(name):
         return ast.mk_predicate("decl:"+name, name, [ast.mk_variable("var:"+name, "x", sort)])
@@ -925,19 +924,8 @@ def _modal_request(reading, qualifier=None, placement=None):
             act = ast.mk_and("decl:joint", eligible, act)
     else:
         require(placement is None, "missing qualifier")
-    modal = ast.mk_extension("decl:modal", family="tdfol", profile="tdfol_default",
-        features=("legacy."+kind, "legacy.classic_letter"), payload_schema="legacy.deontic/v1",
-        payload={"kind": kind, "letter": letter, "resolution": "deontic",
-                 "schema_version": "legacy.deontic/v1"}, children=(act,))
-    claim = ast.mk_not("decl:negation", modal) if outer else modal
-    formula = ast.mk_implies("decl:rule", guard, claim)
-    root = ast.mk_forall("decl:all", [ast.Binder("x", sort)], formula)
-    signature = signatures.LogicSignature("decl:signature", family="tdfol", profile="tdfol_default",
-        sorts=(sort,), symbols=tuple(signatures.declare_predicate(name, (sort,)) for name in names))
-    expression = ast.TypedExpression("decl:expression", root, signature)
-    return wire({"schema": bridge.REQUEST_SCHEMA, "interpretation_status": "authored_unreviewed_declaration",
-            "expression": expression.to_dict(), "source_binding": None,
-            "argument_roles": [{"symbol": name, "roles": ["bearer"]} for name in names]})
+    claim = _deontic(act, letter, outer)
+    return _bearer_request(names, sort, ast.mk_implies("decl:rule", guard, claim))
 
 
 def _modal_models(shared):
@@ -997,7 +985,7 @@ def _modal_templates(toolchain, *, requests=None, module_name="USCodeModal"):
     files, paths, mapping, records = {}, {}, {}, {}
     if requests is None:
         requests = {r: _modal_request(r) for r in _MODAL_FORMS}
-    require(module_name in ("USCodeModal", "USCodeScope"), "unsupported template root")
+    require(module_name in ("USCodeModal", "USCodeScope", "USCodeLists"), "unsupported template root")
     for reading, raw in requests.items():
         report = bridge.prepare_relational_norm_v1(raw, expected_request_sha256=sha(raw))
         fragment = report["native_fragment"]
@@ -2279,3 +2267,749 @@ def joint_proof_source(checks):
     bodies.append("\nend "+module+"\n")
     bodies.extend("#print axioms "+k+"\n" for k in paths)
     return "".join(bodies), paths, matrix
+
+
+def _deontic(operand, letter, outer, suffix=""):
+    from ..syntax_core import ast
+
+    kind = {"O": "obligation", "P": "permission", "F": "forbidden"}[letter]
+    modal = ast.mk_extension("decl:modal"+suffix, family="tdfol", profile="tdfol_default",
+        features=("legacy."+kind, "legacy.classic_letter"), payload_schema="legacy.deontic/v1",
+        payload={"kind": kind, "letter": letter, "resolution": "deontic",
+                 "schema_version": "legacy.deontic/v1"}, children=(operand,))
+    return ast.mk_not("decl:negation"+suffix, modal) if outer else modal
+
+
+def _bearer_request(names, sort, formula):
+    from ..syntax_core import ast, signatures
+
+    root = ast.mk_forall("decl:all", [ast.Binder("x", sort)], formula)
+    signature = signatures.LogicSignature("decl:signature", family="tdfol", profile="tdfol_default",
+        sorts=(sort,), symbols=tuple(signatures.declare_predicate(name, (sort,)) for name in names))
+    expression = ast.TypedExpression("decl:expression", root, signature)
+    return wire({"schema": bridge.REQUEST_SCHEMA, "interpretation_status": "authored_unreviewed_declaration",
+            "expression": expression.to_dict(), "source_binding": None,
+            "argument_roles": [{"symbol": name, "roles": ["bearer"]} for name in names]})
+
+
+def _binary_fold(items, combine):
+    """Balanced, nonempty. Preserve positions even for equal literals."""
+    require(bool(items), "missing operands")
+    if len(items) == 1:
+        return items[0]
+    m = len(items)//2
+    return combine(_binary_fold(items[:m], combine), _binary_fold(items[m:], combine))
+
+
+def list_programs(row):
+    """One ordered slot per child and explicit alternatives for shared versus separate force."""
+    from itertools import product
+
+    p = row["program"]
+    n = len(row["pieces"])-1
+    join = row["connective"]
+    require(2 <= n <= 64 and row["status"] == "hypothesis" and join in ("and", "or"),
+            "unsupported coordination")
+    for r, v in product(p["readings"], p["variants"]):
+        if p["family"] == "definition":
+            require(v in ("collective", "intersection", "union") and r == p["mode"]
+                    and r in ("inclusion", "exclusion", "equivalence"), "unrecognized list definition")
+            yield ("definition", 0 if v == "collective" else n, v, r, "", "")
+        else:
+            require(r in _CUE_READINGS[p["mode"]], "undeclared modal reading")
+            if p["family"] == "modal":
+                require(v in ("whole", "each", "some"), "bad modal distribution")
+                yield ("modal", n, v, r, join if v == "whole" else "", "")
+            else:
+                require(p["family"] == "qualified" and p["qualifier"] in _SCOPE_ROLES and
+                        v in _SCOPE_VARIANTS, "bad attachment")
+                yield ("qualified", n, v, r, join, p["qualifier"])
+
+
+def _list_request(program):
+    from ..syntax_core import ast, signatures
+
+    family, n, variant, reading, join, q = program
+    sort = signatures.LogicSort("Object")
+    names = []
+    def symbol(name):
+        names.append(name)
+        return ast.mk_predicate("list:"+name, name, [ast.mk_variable("var:"+name, "x", sort)])
+
+    def fold(items, conjunction):
+        connect = ast.mk_and if conjunction else ast.mk_or
+        it = iter(range(len(items)-1))
+        return _binary_fold(items, lambda a,b: connect("list:join"+str(next(it)), a, b))
+
+    if family == "definition":
+        head = symbol("HeadMarker")
+        right = symbol("GroupMarker") if variant == "collective" else fold(
+             [symbol("Item"+str(j)) for j in range(n)], variant == "intersection")
+        if reading == "equivalence":
+            rule = ast.mk_iff("list:means", head, right)
+        else:
+            rhs = head if reading == "inclusion" else ast.mk_not("list:outside", head)
+            rule = ast.mk_implies("list:membership", right, rhs)
+        return _bearer_request(names, sort, rule)
+    actor, live = symbol("CategoryMarker"), symbol("AppliesMarker")
+    guard = ast.mk_and("decl:guard", actor, live)
+    letter, inner, outer = _MODAL_FORMS[reading]
+    def action(expr, suffix=""):
+        return ast.mk_not("decl:omission"+suffix, expr) if inner else expr
+
+    items = [symbol("Item"+str(j)) for j in range(n)]
+    if family == "qualified":
+        group = fold(items, join == "and")
+        target = action(symbol("ConductMarker"))
+        eligible = group if q == "condition" else ast.mk_not("decl:waiver", group)
+        if variant == "gate":
+            guard = ast.mk_and("decl:activation", guard, eligible)
+        elif variant == "conditional":
+            target = ast.mk_implies("decl:conditional", eligible, target)
+        else:
+            target = ast.mk_and("decl:joint", eligible, target)
+        content = _deontic(target, letter, outer)
+    elif variant == "whole":
+        content = _deontic(action(fold(items, join == "and")), letter, outer)
+    else:
+        content = fold([_deontic(action(item, str(j)), letter, outer, str(j))
+                        for j, item in enumerate(items)], variant == "each")
+    return _bearer_request(names, sort, ast.mk_implies("decl:rule", guard, content))
+
+
+def _list_ontology(program):
+    family, n, variant, reading, *_ = program
+    require(family == "definition", "ontology projection is for definitions only")
+    terms = ["Item"+str(i) for i in range(n)]
+    join = "and" if variant == "intersection" else "or"
+    group = ("GroupMarker" if variant == "collective" else
+             _binary_fold(terms, lambda a,b: join+"("+a+", "+b+")"))
+    surface = {"inclusion": f"SubClassOf({group}, HeadMarker)",
+               "exclusion": f"DisjointClasses(HeadMarker, {group})",
+               "equivalence": f"EquivalentClasses(HeadMarker, {group})"}[reading]
+    expr, printed = _class_formula(surface, "entity")
+    head = ("atom", "HeadMarker")
+    concept = (("atom", "GroupMarker") if variant == "collective" else
+               _binary_fold([("atom", a) for a in terms], lambda a,b: (join, a, b)))
+    require(expr == {"inclusion": ("implies", concept, head), "exclusion": ("not", ("and", head, concept)),
+                     "equivalence": ("iff", head, concept)}[reading], "different ontology structure")
+    return dict(formula=surface, printed=printed, expression=expr)
+
+
+_LIST_LOGIC = r'''import USCode
+import USCodeAlternatives
+
+namespace USCodeLists
+open LegalRelationalAstPreservation USCodeAlternatives
+set_option autoImplicit false
+
+structure Facts where
+  rule : Frame
+  head : Bool
+  group : Bool
+  items : String → Bool × Bool
+
+def Facts.atomic (f : Facts) (name : String) (t : Nat) : Bool :=
+  if name == "HeadMarker" then f.head else
+  if name == "GroupMarker" then f.group else
+  if name == "CategoryMarker" then f.rule.category else
+  if name == "AppliesMarker" then f.rule.applies else
+  if name == "ConductMarker" then bit f.rule.conduct t else
+  bit (f.items name) t
+
+def Facts.interpretation (f : Facts) : Interpretation Unit Unit :=
+  { USCodeModal.interpret f.rule.context () with
+    atom := fun name _ t => f.atomic name t = true }
+
+def plain : RelationalFOL → Prop
+  | .predicate _ vs => vs = ["x"]
+  | .negation p => plain p
+  | .conjunction p q => plain p ∧ plain q
+  | .disjunction p q => plain p ∧ plain q
+  | .implication p q => plain p ∧ plain q
+  | .equivalence p q => plain p ∧ plain q
+  | .modal name p => ((name = "O" ∨ name = "P") ∨ name = "F") ∧ plain p
+  | .universal _ _ => False
+  | .existential _ _ => False
+
+def evaluate (f : Facts) : RelationalFOL → Nat → Bool
+  | .predicate name _, t => f.atomic name t
+  | .negation p, t => !evaluate f p t
+  | .conjunction p q, t => evaluate f p t && evaluate f q t
+  | .disjunction p q, t => evaluate f p t || evaluate f q t
+  | .implication p q, t => !evaluate f p t || evaluate f q t
+  | .equivalence p q, t => evaluate f p t == evaluate f q t
+  | .modal name p, _ =>
+      let table := if name == "O" then f.rule.duty else if name == "P" then f.rule.permit else f.rule.forbid
+      table.lookup (evaluate f p 0) (evaluate f p 1)
+  | .universal _ p, t => evaluate f p t
+  | .existential _ _, _ => false
+
+theorem either {a b : Prop} {x y : Bool} (l : a ↔ x = true) (r : b ↔ y = true) :
+    a ∨ b ↔ (x || y) = true := by
+  cases x
+  · exact ⟨fun h => h.elim (fun v => Bool.noConfusion (l.mp v)) r.mp, fun h => .inr (r.mpr h)⟩
+  · exact ⟨fun _ => rfl, fun _ => .inl (l.mpr rfl)⟩
+
+theorem equalBit {a b : Prop} {x y : Bool} (l : a ↔ x = true) (r : b ↔ y = true) :
+    (a ↔ b) ↔ (x == y) = true := by
+  constructor
+  · intro h
+    have eq := bitIdentity (l.symm.trans (h.trans r))
+    cases eq
+    cases x <;> rfl
+  · intro h
+    have eq : x = y := by
+      cases x <;> cases y
+      · rfl
+      · exact Bool.noConfusion h
+      · exact Bool.noConfusion h
+      · rfl
+    cases eq
+    exact l.trans r.symm
+
+abbrev atX := updateEnvironment (@emptyEnvironment Unit) "x" ()
+
+theorem agrees (f : Facts) (p : RelationalFOL) (hp : plain p) (t : Nat) :
+    relDenote f.interpretation p atX t ↔ evaluate f p t = true := by
+  induction p generalizing t with
+  | predicate name vs =>
+    have e : vs = ["x"] := hp
+    cases e
+    exact Iff.rfl
+  | negation a ha => exact negative (ha hp t)
+  | conjunction a b ha hb =>
+    obtain ⟨la, lb⟩ := hp
+    exact both (ha la t) (hb lb t)
+  | disjunction a b ha hb =>
+    obtain ⟨la, lb⟩ := hp
+    exact either (ha la t) (hb lb t)
+  | implication a b ha hb =>
+    obtain ⟨la, lb⟩ := hp
+    exact implies (ha la t) (hb lb t)
+  | equivalence a b ha hb =>
+    obtain ⟨la, lb⟩ := hp
+    exact equalBit (ha la t) (hb lb t)
+  | modal op a ha =>
+    obtain ⟨ops, va⟩ := hp
+    rcases ops with eitherOP | forb
+    · rcases eitherOP with oblig | perm
+      · have e : op = "O" := oblig
+        cases e
+        exact exactTable f.rule.duty (ha va) t
+      · have e : op = "P" := perm
+        cases e
+        exact exactTable f.rule.permit (ha va) t
+    · have e : op = "F" := forb
+      cases e
+      exact exactTable f.rule.forbid (ha va) t
+  | universal _ _ _ => exact hp.elim
+  | existential _ _ _ => exact hp.elim
+
+def supported : RelationalFOL → Prop
+  | .universal name p => name = "x" ∧ plain p
+  | .predicate .. | .negation .. | .conjunction .. | .disjunction .. | .implication ..
+  | .equivalence .. | .existential .. | .modal .. => False
+
+theorem sound (f : Facts) (p : RelationalFOL) (hp : supported p) (t : Nat) :
+    relDenote f.interpretation p emptyEnvironment t ↔ evaluate f p t = true := by
+  cases p with
+  | universal name body =>
+    obtain ⟨hn, h⟩ := hp
+    have e : name = "x" := hn
+    cases e
+    exact ⟨fun z => (agrees f body h t).mp (z ()), fun z x => by
+      cases x
+      exact (agrees f body h t).mpr z⟩
+  | _ => exact hp.elim
+
+def triggered (f : Facts) : RelationalFOL → Bool
+  | .implication a _ => evaluate f a 0
+  | .predicate .. | .negation .. | .conjunction .. | .disjunction .. | .universal ..
+  | .equivalence .. | .existential .. | .modal .. => true
+
+def active (f : Facts) : RelationalFOL → Bool
+  | .universal _ p => triggered f p
+  | .predicate .. | .negation .. | .conjunction .. | .disjunction .. | .implication ..
+  | .equivalence .. | .existential .. | .modal .. => false
+
+theorem activeGuard (f : Facts) (a b : RelationalFOL)
+    (h : supported (.universal "x" (.implication a b))) :
+    relDenote f.interpretation a atX 0 ↔ active f (.universal "x" (.implication a b)) = true :=
+  agrees f a h.2.1 0
+
+def holds (f : Facts) (p : RelationalFOL) : Prop :=
+  relDenote f.interpretation p emptyEnvironment 0
+
+theorem coexist (f : Facts) (p q : RelationalFOL) (hp : supported p) (hq : supported q)
+    (xp : evaluate f p 0 = true) (xq : evaluate f q 0 = true) : holds f p ∧ holds f q :=
+  ⟨(sound f p hp 0).mpr xp, (sound f q hq 0).mpr xq⟩
+
+theorem separates (f : Facts) (p q : RelationalFOL) (hp : supported p) (hq : supported q)
+    (xp : evaluate f p 0 = true) (xq : evaluate f q 0 = false) : holds f p ∧ ¬ holds f q :=
+  ⟨(sound f p hp 0).mpr xp, fun h => Bool.noConfusion (xq.symm.trans ((sound f q hq 0).mp h))⟩
+
+theorem contradiction (f : Facts) (p : RelationalFOL) (hp : supported p)
+    (x : evaluate f p 0 = false) (h : holds f p) : False :=
+  Bool.noConfusion (x.symm.trans ((sound f p hp 0).mp h))
+'''
+
+
+def _plain_term(node):
+    """A kernel proof of each instance's membership in the executable fragment."""
+    kind = node["node_type"]
+    if kind == "Predicate":
+        return "rfl"
+    if kind == "BinaryFormula":
+        return "⟨"+_plain_term(node["left"])+", "+_plain_term(node["right"])+"⟩"
+    if kind == "UnaryFormula":
+        return _plain_term(node["formula"])
+    require(kind == "DeonticFormula", "foreign body constructor")
+    tag = {"O": ".inl (.inl rfl)", "P": ".inl (.inr rfl)", "F": ".inr rfl"}[node["operator"]["value"]]
+    return "⟨"+tag+", "+_plain_term(node["formula"])+"⟩"
+
+
+def _list_formula(index, raw, program, toolchain, template_sources):
+    from . import legal_family_routes as routes
+    import re
+
+    sources, checks, rows = _modal_templates(toolchain, requests={index: raw}, module_name="USCodeLists")
+    shared = ("LegalRelationalAstPreservation/Prelude.lean", "LegalRelationalAstPreservation/Semantics.lean")
+    require(all(sha(sources[p].encode()) == template_sources[p] for p in shared), "different logic core")
+    row = rows[index]
+    instance = row["instance"]
+    path = instance.replace(".", "/")+".lean"
+    code = sources[path]
+    require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}", instance)
+            and code.startswith("import LegalRelationalAstPreservation.Semantics\nnamespace "+instance+"\n"),
+            "malformed list template")
+    code = code.partition("\n")[2]
+    lowered = row["tdfol"]
+    if program[0] == "definition":
+        row["description_logic"] = _list_ontology(program)
+        plain = routes.prepare_native_fragment(family="fol", formula=lowered["formula"],
+                                               expected_ast=lowered["native_ast"])
+        require(plain["lean_body"] == lowered["lean_body"], "different plain formula")
+        row["fol"] = plain
+    expr = lowered["native_ast"]
+    require(expr["node_type"] == "QuantifiedFormula" and expr["variable"]["name"] == "x"
+            and expr["quantifier"]["value"] == "∀", "foreign list binder")
+    code += ("\nnamespace "+instance+"\nopen USCodeLists\n"
+             "theorem supportedBody : supported typedNativeAst := ⟨rfl, "+_plain_term(expr["formula"])+"⟩\n"
+             "theorem checkedValue (f : Facts) (t : Nat) :\n"
+             "    formula_0 f.interpretation t ↔ evaluate f typedNativeAst t = true :=\n"
+             "  (denotation_matches_native _ _).symm.trans (sound f typedNativeAst supportedBody t)\n"
+             "#print axioms supportedBody\n#print axioms checkedValue\nend "+instance+"\n")
+    targets = [*checks, instance+".supportedBody", instance+".checkedValue"]
+    return code, targets, {**row, "program": list(program), "index": index}
+
+
+def list_proof_source(programs, *, toolchain, template_sources):
+    """Prepare each distinct schematic formula once, keeping ordered position IDs."""
+    import re
+    lines = [_LIST_LOGIC+"\nend USCodeLists\n"]
+    module = "USCodeLists.lean"
+    targets = {"USCodeLists."+name: module for name in re.findall(r"^theorem (\w+)", _LIST_LOGIC, re.M)}
+    lines += ["#print axioms "+name+"\n" for name in targets]
+    records = {}
+    require(0 < len(programs) <= 4096, "unsupported list inventory")
+    for j, p in enumerate(sorted(programs)):
+        code, names, rec = _list_formula(j, _list_request(p), p, toolchain, template_sources)
+        require(len(names) == 7 and not set(names).intersection(targets), "list identity collision")
+        records[p] = rec
+        targets.update({name: module for name in names})
+        lines.append(code)
+    lines += ["\nnamespace USCodeLists\nopen LegalRelationalAstPreservation\n"]
+    groups = []
+    values = list(records.values())
+    for i in range(0, len(values), 24):
+        label = "templates"+str(i)
+        groups.append(label)
+        lines.append("def "+label+" : Array RelationalFOL := #[\n    "+
+            ",\n    ".join(r["instance"]+".typedNativeAst" for r in values[i:i+24])+"]\n")
+    lines += ["def formulas : Array RelationalFOL := "+" ++ ".join(groups)+"\n"]
+    return "".join(lines), targets, records
+
+
+def _list_masks(n, profile):
+    """Complete small tables. Larger arities keep uniform and one-distinguished-item probes."""
+    from itertools import product
+
+    require(2 <= n <= 64, "invalid arity")
+    if profile == "membership":
+        if n <= 4:
+            yield from product((0, 1), repeat=n)
+        else:
+            for bit in (0, 1):
+                yield (bit,)*n
+        return
+    require(n > 4 and profile in ("singleton", "complement"), "unexpected definition profile")
+    bit = int(profile == "singleton")
+    for j in range(n):
+        yield tuple(bit if i == j else 1-bit for i in range(n))
+
+
+def _list_models(family, n, profile):
+    """Pin a finite set of assumptions per family, independent of the answers."""
+    from itertools import product
+
+    def possession(mask, count):
+        return [[t, 0] for t in range(count) if mask & (1 << t)]
+
+    def members(masks, count):
+        return {"Item"+str(i): possession(mask, count) for i, mask in enumerate(masks)}
+
+    require(2 <= n <= 64, "invalid item count")
+    if family == "definition":
+        for i, values in enumerate(_list_masks(n, profile)):
+            for g, h in product(range(2), repeat=2):
+                yield {"case": f"d{i}h{h}g{g}", "domains": {"Object": 1}, "worlds": 1, "at": 0,
+                       "atoms": {**members(values, 1), "HeadMarker": possession(h, 1),
+                                 "GroupMarker": possession(g, 1)}, "modal": {}}
+        return
+    require(family in ("qualified", "modal") and profile in ("shared", "independent", "positions"),
+            "invalid modal observation")
+    if profile == "positions":
+        for frame in _modal_models(True):
+            if frame["case"] not in ("s1113", "s1123"):
+                continue
+            atoms = dict(frame["atoms"])
+            if family == "modal":
+                del atoms["ConductMarker"]
+            for i in range(n):
+                for b in (1, 2):
+                    seq = [b if j == i else 3-b for j in range(n)]
+                    yield {**frame, "case": f"{frame['case']}p{i}b{b}",
+                           "atoms": {**atoms, **members(seq, 2)}}
+            if family == "modal":
+                break
+        return
+    if family == "qualified":
+        # This sweep ties the member slots. The positions sweep varies them.
+        for frame in _joint_frames(profile):
+            values = sum(1 << w for w, _ in frame["atoms"]["ClauseMarker"])
+            atoms = {k: a for k, a in frame["atoms"].items() if k != "ClauseMarker"}
+            yield {**frame, "atoms": {**atoms, **members([values]*n, frame["worlds"])}}
+        return
+    # In this profile the two variable slots take the old act and marker coordinates.
+    for frame in _joint_frames(profile):
+        atoms = frame["atoms"]
+        a = sum(1 << w for w, _ in atoms["ConductMarker"])
+        b = sum(1 << w for w, _ in atoms["ClauseMarker"])
+        yield {**frame, "atoms": {"CategoryMarker": atoms["CategoryMarker"],
+                 "AppliesMarker": atoms["AppliesMarker"], **members([a]*(n-1)+[b], frame["worlds"])}}
+
+
+def _list_bits(model, program, arity):
+    """Compute from roles directly, independently of both syntax trees."""
+    family, _, variant, reading, join, q = program
+    n = model["worlds"]
+    full = (1 << n)-1
+    def mask(name):
+        return sum(1 << t for t, _ in model["atoms"][name])
+    items = [mask("Item"+str(i)) for i in range(arity)]
+    def compose(conjunction):
+        value = items[0]
+        for other in items[1:]:
+            value = (value & other) if conjunction else value | other
+        return value
+    if family == "definition":
+        category = bool(mask("HeadMarker"))
+        body = bool(mask("GroupMarker") if variant == "collective" else compose(variant == "intersection"))
+        if reading == "equivalence":
+            return category == body, True
+        return not body or (category == (reading == "inclusion")), body
+
+    active = bool(mask("CategoryMarker") & mask("AppliesMarker") & 1)
+    op, negative, outside = _MODAL_FORMS[reading]
+    def action(value):
+        return (full ^ value) if negative else value
+    def claim(value):
+        return bool(model["modal"][op][0] & (1 << value)) != outside
+
+    if family == "qualified":
+        membership = compose(join == "and")
+        eligible = (full ^ membership) if q == "exception" else membership
+        target = action(mask("ConductMarker"))
+        if variant == "gate":
+            active = active and bool(eligible & 1)
+        elif variant == "conditional":
+            target = (full ^ eligible) | target
+        else:
+            target &= eligible
+        outcome = claim(target)
+    elif variant == "whole":
+        outcome = claim(action(compose(join == "and")))
+    else:
+        outcome = (all if variant == "each" else any)(claim(action(v)) for v in items)
+    return not active or outcome, active
+
+
+def _list_trials(records, programs, arity, models, assumptions):
+    """Use the actual native and typed trees of all options, even when a surface has nine."""
+    names = [p[3]+"/"+p[2] for p in programs]
+    require(2 <= len(names) <= 9 and len(names) == len(set(names)), "invalid comparison")
+    roster = [records[p] for p in programs]
+    predicates = {role["symbol"]: ["Object"] for rec in roster for role in rec["request"]["argument_roles"]}
+    observations = []
+    for model in models:
+        m = _interpretation(model, predicates, {"Object"}, set() if programs[0][0] == "definition" else set("OPF"))
+        row = {"case": model["case"], "values": [], "active": []}
+        for program, rec in zip(programs, roster, strict=True):
+            request = rec["request"]["expression"]["root"]
+            typed = _evaluate(request, m, projected=False, steps=[0])
+            native = _evaluate(rec["tdfol"]["native_ast"], m, projected=True, steps=[0])
+            direct = _list_bits(model, program, arity)
+            require(typed == native and typed[:2] == direct, "list formula altered")
+            if "description_logic" in rec:
+                truth = {k: int([0, 0] in v) for k,v in model["atoms"].items()}
+                require(bool(_evaluate_bits(rec["description_logic"]["expression"], truth, 1)) == typed[0],
+                        "different description logic extension")
+            row["values"].append(typed[0])
+            row["active"].append(typed[1])
+        observations.append(row)
+    return {**_reading_cross(observations, names, assumptions), "observations": observations,
+            "indices": [r["index"] for r in roster], "arity": arity}
+
+
+def _membership_support(models, trials):
+    """Hold the object, class extensions and context fixed, then vary only its head membership.
+
+    Record a conflict only if two *satisfiable* alternatives force opposite answers.
+    A rule that does not apply leaves both outcomes open. Absence is never negation.
+    """
+    obs = trials["observations"]
+    require(len(obs) == len(models) and len(obs) % 2 == 0 and obs, "incomplete membership contexts")
+    names = trials["hypotheses"]
+    contexts, counts = [], Counter()
+    for index in range(0, len(obs), 2):
+        lo, hi = models[index:index+2]
+        no, yes = obs[index:index+2]
+        require(lo["atoms"]["HeadMarker"] == [] and hi["atoms"]["HeadMarker"] == [[0, 0]]
+                and lo["case"] == no["case"] and hi["case"] == yes["case"]
+                and hi == {**lo, "case": hi["case"], "atoms": {**lo["atoms"], "HeadMarker": [[0, 0]]}}
+                and no["active"] == yes["active"] and len(no["values"]) == len(names),
+                "cannot compare incompatible contexts")
+        values = []
+        for a, b, active in zip(no["values"], yes["values"], no["active"], strict=True):
+            require((a or b) and ((a and b) == (not active)), "unsupported definitional response")
+            values.append("open" if a and b else "negative" if a else "positive")
+        counts.update(values)
+        opposite = [[i, j] for i, x in enumerate(values) if x == "positive"
+                          for j, y in enumerate(values) if y == "negative"]
+        contexts.append({"absent": no["case"], "present": yes["case"], "conclusions": values,
+                         "positive_against_negative": opposite})
+        counts["conflicting_contexts"] += bool(opposite)
+        counts["all_permit_absent"] += all(no["values"])
+        counts["all_permit_present"] += all(yes["values"])
+    return {"contexts": contexts, "counts": counts}
+
+
+def _list_profiles(family, n):
+    if family == "definition":
+        yield "membership", ("One object. Vary the head and the opaque group independently. "
+              + ("All combinations of item membership." if n <= 4 else "All items agree."))
+        if n > 4:
+            yield "singleton", "One object. Vary head and group. Only one item holds at a time."
+            yield "complement", "One object. Vary head and group. Only one item fails at a time."
+        return
+    slots = ("Qualifier items share one value, conduct varies separately." if family == "qualified"
+             else "All but the last item move together. The last varies separately.")
+    yield "shared", "One bearer. Two points. Vary guards, all nonempty ideal subsets, O all, P some, F none. "+slots
+    yield "independent", "One active bearer at one point. Independent O, P and F truth tables. "+slots
+    yield "positions", ("One active bearer. Both points ideal. O all, P some, F none. One item opposite "
+                        "to the remaining items at both points. Vary its position and orientation.")
+
+
+def list_contrasts(records, groups):
+    """Reuse observations by exact ordered formula tuple. Never pool distinct assumptions."""
+    counts, responses, models, bindings = Counter(), {}, {}, {}
+    demand = Counter()
+    for i, (options, uses) in enumerate(sorted(groups.items())):
+        key, family, n = f"g{i}", options[0][0], options[1][1]
+        require(type(uses) is int and uses > 0 and all(p[0] == family and
+                (p[1] == n or (p[1] == 0 and p[2] == "collective")) for p in options),
+                "different signature in comparison")
+        demand.update({p: uses for p in options})
+        profiles = {}
+        for profile, assumptions in _list_profiles(family, n):
+            label = f"{family}.{n}.{profile}"
+            if label not in models:
+                models[label] = {"assumptions": assumptions, "frames": list(_list_models(family, n, profile))}
+            frames = models[label]["frames"]
+            trials = _list_trials(records, options, n, frames, assumptions)
+            pairs = trials["pairs"]
+            if family == "definition":
+                evidence = _membership_support(frames, trials)
+                trials["membership"] = evidence
+                counts["fixed_memberships"] += len(evidence["contexts"])
+                counts["opposing_memberships"] += evidence["counts"]["conflicting_contexts"]
+                counts["unforced"] += evidence["counts"]["open"]
+            counts["profiles"] += 1
+            counts["pairs"] += len(pairs)
+            counts["coexistence"] += sum(p["coexistence_witnessed"] for p in pairs)
+            counts["separation"] += sum(p["both_active_separation_witnessed"] for p in pairs)
+            counts["activation_shift"] += sum(p["activation_differs"] for p in pairs)
+            counts["frames"] += len(frames)
+            counts["observations"] += len(options)*len(frames)
+            if family == "definition":
+                counts["description_logic"] += len(options)*len(frames)
+            profiles[profile] = {**trials, "models": label}
+        both = any(v["all_active_true"] for v in profiles.values())
+        different = any(p["both_active_separation_witnessed"] for v in profiles.values() for p in v["pairs"])
+        conflict = any(v.get("membership", {}).get("counts", {}).get("conflicting_contexts")
+                       for v in profiles.values())
+        counts["groups"] += 1
+        counts["bindings"] += uses
+        counts["uses"] += len(options)*uses
+        counts["bindings_with_common_model"] += both*uses
+        counts["bindings_with_separation"] += different*uses
+        counts["bindings_with_opposite_membership"] += conflict*uses
+        responses[key] = {"uses": uses, "family": family, "arity": n, "profiles": profiles}
+        bindings[options] = key
+    require(set(demand) == set(records), "unmatched formula")
+    return {"schema": "legal-list-comparison/v1", "counts": counts, "models": models, "groups": responses,
+            "independent_review_required": False, "meaning_selected": False,
+            "exhaustive_for_all_arities": False, "unconditional_contradiction_proved": False}, bindings
+
+
+_COORDINATION_LOGIC = r'''import USCode
+import USCodeLists
+
+namespace USCodeCoordination
+open LegalRelationalAstPreservation USCodeAlternatives USCodeLists USCodeModal
+set_option autoImplicit false
+
+def data : String := include_str "lists.tsv"
+
+theorem forcesPresent (f : Facts) (p : RelationalFOL) (hp : supported p)
+    (no : evaluate {f with head := false} p 0 = false)
+    (yes : evaluate {f with head := true} p 0 = true) :
+    ∀ b : Bool, holds {f with head := b} p ↔ b = true := by
+  intro b
+  cases b
+  · exact ⟨fun h => False.elim (contradiction _ p hp no h), fun h => Bool.noConfusion h⟩
+  · exact ⟨fun _ => rfl, fun _ => (sound _ p hp 0).mpr yes⟩
+
+theorem forcesAbsent (f : Facts) (p : RelationalFOL) (hp : supported p)
+    (no : evaluate {f with head := false} p 0 = true)
+    (yes : evaluate {f with head := true} p 0 = false) :
+    ∀ b : Bool, holds {f with head := b} p ↔ b = false := by
+  intro b
+  cases b
+  · exact ⟨fun _ => rfl, fun _ => (sound _ p hp 0).mpr no⟩
+  · exact ⟨fun h => False.elim (contradiction _ p hp yes h), fun h => Bool.noConfusion h⟩
+
+theorem openHead (f : Facts) (p : RelationalFOL) (hp : supported p)
+    (no : evaluate {f with head := false} p 0 = true)
+    (yes : evaluate {f with head := true} p 0 = true) :
+    ∀ b : Bool, holds {f with head := b} p := by
+  intro b
+  cases b
+  · exact (sound _ p hp 0).mpr no
+  · exact (sound _ p hp 0).mpr yes
+
+theorem oppositeSupports (f : Facts) (p q : RelationalFOL)
+    (h : ∀ b : Bool, holds {f with head := b} p ↔ b = true)
+    (k : ∀ b : Bool, holds {f with head := b} q ↔ b = false) :
+    holds {f with head := true} p ∧ holds {f with head := false} q ∧
+    ∀ b : Bool, ¬ (holds {f with head := b} p ∧ holds {f with head := b} q) := by
+  refine ⟨(h true).mpr rfl, (k false).mpr rfl, ?_⟩
+  intro b pair
+  exact Bool.noConfusion (((h b).mp pair.1).symm.trans ((k b).mp pair.2))
+
+variable {E : Type} (c : Context E) (i : Nat → Nat → Prop) (a b : Nat → Prop) (t : Nat)
+
+theorem dutyAnd :
+    (shared c i).obligation (fun u => a u ∧ b u) t ↔
+    (shared c i).obligation a t ∧ (shared c i).obligation b t :=
+  ⟨fun h => ⟨fun u hu => (h u hu).1, fun u hu => (h u hu).2⟩,
+   fun h u hu => ⟨h.1 u hu, h.2 u hu⟩⟩
+
+theorem permissionOr :
+    (shared c i).permission (fun u => a u ∨ b u) t ↔
+    (shared c i).permission a t ∨ (shared c i).permission b t := by
+  constructor
+  · rintro ⟨u, hu, choice⟩
+    exact choice.elim (fun ha => .inl ⟨u, hu, ha⟩) (fun hb => .inr ⟨u, hu, hb⟩)
+  · rintro (⟨u, hu, ha⟩ | ⟨u, hu, hb⟩)
+    · exact ⟨u, hu, .inl ha⟩
+    · exact ⟨u, hu, .inr hb⟩
+
+theorem prohibitionOr :
+    (shared c i).prohibition (fun u => a u ∨ b u) t ↔
+    (shared c i).prohibition a t ∧ (shared c i).prohibition b t :=
+  ⟨fun h => ⟨fun u hu x => h u hu (.inl x), fun u hu y => h u hu (.inr y)⟩,
+   fun h u hu choice => choice.elim (h.1 u hu) (h.2 u hu)⟩
+
+-- An explicit element of exactly the first class, plus an all-positive control.
+def witness (mixed : Bool) : Facts :=
+  let empty : Table := ⟨false, false, false, false⟩
+  ⟨⟨false, false, (false,false), (false,false), empty, empty, empty⟩, true, true,
+    fun name => let present := !mixed || name == "Item0"; (present, present)⟩
+'''
+
+
+def list_semantics_source(records):
+    """Generate proofs on the exact used terms, independent of any one lexical binding."""
+    import re
+
+    lines = [_COORDINATION_LOGIC]
+    values = sorted(records.items(), key=lambda pair: pair[1]["index"])
+    groups = []
+    for j in range(0, len(values), 24):
+        group = "keys"+str(j)
+        groups.append(group)
+        labels = []
+        for i, (key, rec) in enumerate(values[j:j+24], j):
+            label = ":".join(map(str, key))
+            require(re.fullmatch("[a-zA-Z0-9:]+", label) and len(key) == 6 and list(key) == rec["program"]
+                    and rec["index"] == i and re.fullmatch(
+                    r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}", rec["instance"]), "unknown template")
+            labels.append(json.dumps(label))
+        lines.append("def "+group+" : Array String := #["+ ", ".join(labels)+"]\n")
+    require(groups, "empty semantics")
+    lines.append("def identifiers : Array String := "+" ++ ".join(groups)+"\n")
+    for p, rec in values:
+        if p[0] != "definition" or p[2] != "union":
+            continue
+        n, r = p[1], p[3]
+        u = rec["instance"]
+        v = records[("definition", n, "intersection", r, "", "")]["instance"]
+        h = records[("definition", 0, "collective", r, "", "")]["instance"]
+        # These aliases reference the checked syntax. The three denotations share the same facts.
+        prefix = f"case{n}{r}"
+        common = "witness false" if r != "exclusion" else "{witness false with head := false}"
+        lines.append(f"""
+theorem {prefix}Overlap :
+    holds ({common}) {u}.typedNativeAst ∧
+    holds ({common}) {v}.typedNativeAst ∧
+    holds ({common}) {h}.typedNativeAst :=
+  ⟨(sound _ _ {u}.supportedBody 0).mpr rfl,
+   (sound _ _ {v}.supportedBody 0).mpr rfl,
+   (sound _ _ {h}.supportedBody 0).mpr rfl⟩
+""")
+        if r == "equivalence":
+            lines.append(f"""
+theorem {prefix}Opposite :
+    holds (witness true) {u}.typedNativeAst ∧
+    holds {{witness true with head := false}} {v}.typedNativeAst ∧
+    ∀ b : Bool, ¬ (holds {{witness true with head := b}} {u}.typedNativeAst ∧
+      holds {{witness true with head := b}} {v}.typedNativeAst) :=
+  oppositeSupports (witness true) _ _
+    (forcesPresent _ _ {u}.supportedBody rfl rfl)
+    (forcesAbsent _ _ {v}.supportedBody rfl rfl)
+""")
+        else:
+            direction, force = ("true", "forcesPresent") if r == "inclusion" else ("false", "forcesAbsent")
+            lines.append(f"""
+theorem {prefix}Open :
+    (∀ b : Bool, holds {{witness true with head := b}} {u}.typedNativeAst ↔ b = {direction}) ∧
+    (∀ b : Bool, holds {{witness true with head := b}} {v}.typedNativeAst) :=
+  ⟨{force} (witness true) _ {u}.supportedBody rfl rfl,
+   openHead (witness true) _ {v}.supportedBody rfl rfl⟩
+""")
+    source = "".join(lines)
+    targets = {"USCodeCoordination."+t: "USCodeCoordination.lean"
+               for t in re.findall(r"^theorem (\w+)", source, re.M)}
+    return (source+"\nend USCodeCoordination\n"+"".join("#print axioms "+t+"\n" for t in targets), targets)

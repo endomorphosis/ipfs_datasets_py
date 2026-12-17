@@ -2160,3 +2160,683 @@ def local_joint(bodies, library, arguments, unified, temporal, qualified, joint,
     u._stage_checked_files(joint, proof["files"], keep=False)
     inputs.update(dependencies)
     return proof, inputs, exe, observations, links, matrix
+
+
+_LIST_SCHEMA = "legal-uslm-coordination/v1"
+_LEAD_TRIGGER = re.compile(r" (except when|except where|provided that|unless|if|when)$")
+_LEAD_TAIL = re.compile(r"\b(?:until|except|before|after|provided|whenever|where|if|when|unless|or|and|than)$", re.I)
+
+
+def _list_sense(item, material, heads, at):
+    """Derive ordered, alternative roles. A shared prefix is an explicit mapping obligation."""
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_relational_contrast as contrast
+
+    row = material[item["block"]][0].row
+    text = row["text"][:item["pieces"][0]["stop"][0]]
+    quoted = list(_CUE.finditer(text))
+    if len(quoted) > 1:
+        return {"gap": "multiple_heads"}
+    protected, reasons = flat._protect(text)
+    if reasons:
+        return {"gap": "uncertain_lead"}
+    masked = flat._mask(text, protected)
+    matches = list(flat.MODAL.finditer(masked))
+    if quoted:
+        q, = quoted
+        operator = _OPERATORS.get(q["cue"].lower())
+        if not operator or any(m.start() < q.start("cue") or m.end() > q.end("cue") for m in matches):
+            return {"gap": "open_definition"}
+        head = _span(text, *q.span("curly" if q["curly"] is not None else "straight"))
+        if not head["text"].strip() or head["text"].strip() != head["text"]:
+            return {"gap": "empty_or_padded_term"}
+        key = item["id"]+":"+str(head["char_start"])
+        prior = heads[key]
+        require(prior["member"] == item["member"] and prior["block"] == item["block"]
+                and prior["head"] == head and not prior["readings"] and "structural_fragment" in prior["gaps"],
+                "definition not linked to original residual")
+        cue = _span(text, *q.span("cue"))
+        return {"family": "definition", "head": head, "definition": key, "cue": cue, "mode": operator,
+                "frame": prior["frame"], "scope_status": prior["scope_status"],
+                "head_sha256": prior["hypothesis_sha256"], "prefix": text[q.end():],
+                "readings": [operator], "variants": ["collective", "union", "intersection"]}
+    if len(matches) != 1:
+        return {"gap": "missing_modal" if not matches else "several_modals"}
+    match, = matches
+    left = text[:match.start()]
+    raw = match[0]
+    if not (raw in u._MODES and left.strip() and left.endswith(" ")):
+        return {"gap": "uncertain_modal"}
+    mode = u.cue_mode(left, raw)
+    readings = list(contrast._CUE_READINGS[mode])
+    if not readings:
+        return {"gap": "uncertain_polarity"}
+    tail = text[match.end():]
+    if tail and not tail.startswith((" ", ", ")):
+        return {"gap": "attached_cue"}
+    candidate = {"family": "modal", "cue": _span(text, *match.span()), "mode": mode,
+                 "subject": _span(text, 0, len(left)-1), "prefix": tail,
+                 "readings": readings, "variants": ["whole", "each", "some"]}
+    trigger = _LEAD_TRIGGER.search(masked.rstrip())
+    if trigger and trigger.end() == len(text) and text[match.end():trigger.start()].strip(" ,"):
+        # For example “shall notify if—”. Never use punctuation as an action.
+        connective = trigger[1]
+        candidate.update(family="qualified", prefix=text[match.end():trigger.start()],
+                         marker=_span(text, *trigger.span(1)),
+                         qualifier="exception" if connective.startswith(("unless", "except")) else "condition",
+                         variants=list(contrast._SCOPE_VARIANTS))
+    elif _LEAD_TAIL.search(tail):
+        return {"gap": "open_attachment"}
+    elif re.search(r"\b(?:mean|include|have the meaning) of$|\b(?:mean|have the meaning)$", tail, re.I):
+        return {"gap": "possible_definition"}
+    # Restrict to exact source ranges. A phrase can nominate several scoped definitions.
+    from . import corpus_index as index
+    block = material[item["block"]][3]
+    candidate["nominations"] = index._modal_candidates((None,)*5+(0, 0, "", left), block, heads, at)
+    return candidate
+
+
+def _list_occurrence(ctx, outline, material, heads, at):
+    """Lexical inventory by parent block. Keep earlier failures, flags and possible references."""
+    from . import legal_flat_scope_dependencies_v3 as flat
+
+    item = u.list_structure(ctx, outline, material)
+    item.update(_LIMITS)
+    if item["status"] == "open":
+        return item
+    warnings = set()
+    if item["surroundings"]:
+        warnings.add("inherited_context")
+    links = []
+    for i, part in enumerate(item["pieces"]):
+        node, link, pieces, refs = material[part["block"]]
+        body, address = node.row, node.path[-1]
+        stem = body["text"][:part["stop"][0]]
+        if i and flat.MODAL.search(stem):
+            warnings.add("embedded_modal")
+        if i and flat.QUALIFIER.search(stem):
+            warnings.add("embedded_qualifier")
+        if i and len(stem.split(". ")) > 1:
+            warnings.add("possible_sentence_break")
+        if body["flags"] or body["links"]:
+            warnings.add("annotations")
+        if address["heading"]:
+            warnings.add("heading")
+        if i and _CUE.search(stem):
+            warnings.add("embedded_definition")
+        if any(len(p) == 12 for p in pieces):
+            warnings.add("earlier_modal")
+        part.update(type=address["type"], number=address["number"], identifier=address["identifier"],
+                    source_join=link, fragments=sum(p[7] == "f" for p in pieces),
+                    view_sha256=sha(wire(pieces)), mentions=len(refs["mentions"]) if refs else 0,
+                    references=len(refs["references"]) if refs else 0,
+                    index_sha256=sha(wire(refs)) if refs else None)
+        links.append(link)
+    options = _list_sense(item, material, heads, at)
+    if options.get("prefix"):
+        warnings.add("shared_prefix")
+        if options["prefix"].startswith(","):
+            warnings.add("intervening_language")
+    item["warnings"] = sorted(warnings)
+    if _joint_section(links):
+        item["literal_parent"] = links[0]["parent"]
+        item["split"] = links[0]["split"]
+    else:
+        item["split"] = None
+    if options.get("gap"):
+        return {**item, **options}
+    item["status"] = "hypothesis"
+    item["program"] = options
+    return item
+
+
+def _joint_section(links):
+    """Never infer multi-block training eligibility from the lead's partition alone."""
+    if not links or any(r["result"] != "unique_literal" for r in links):
+        return False
+    for rec in links:
+        require(rec["split"] in ("train", "validation", "canary", "holdout") and rec["parent"]
+                and all(0 <= rec[k][0] < rec[k][1] for k in ("char_span", "utf8_span")),
+                "bad list crosswalk")
+    return (len({(r["split"], r["parent"]) for r in links}) == 1 and all(
+        a[k][1] <= b[k][0] for a, b in zip(links, links[1:]) for k in ("char_span", "utf8_span")))
+
+
+def _list_inputs(directory, crosswalk, bodies, navigation, *, inventory_sha256, crosswalk_sha256,
+                 bodies_sha256, navigation_sha256):
+    from . import corpus_index as index
+
+    manifest = u.open_inventory(directory, manifest_sha256=inventory_sha256)
+    cross = u.open_crosswalk(crosswalk, inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256)
+    raw = (bodies/"receipt.json").read_bytes()
+    require(sha(raw) == bodies_sha256, "body digest mismatch")
+    body = json.loads(raw)
+    raw = (navigation/"manifest.json").read_bytes()
+    require(sha(raw) == navigation_sha256, "navigation digest mismatch")
+    nav = json.loads(raw)
+    require(body["schema"] == u.BODY_SCHEMA and body["passed"] and body["inventory_sha256"] == inventory_sha256
+            and body["crosswalk_sha256"] == crosswalk_sha256 and manifest["archive_sha256"] == body["archive_sha256"]
+            and [r["member"] for r in body["members"]] == list(u.member_names()), "different list inputs")
+    heads, labels, stream = index._linked_bodies(bodies, body, navigation, nav)
+    for entry, link_entry in zip(manifest["members"], cross["members"], strict=True):
+        member = entry["member"]
+        outline = u._list_contexts(directory, entry)
+        material = {}
+        for ctx, link in u.joined_contexts(directory, entry, crosswalk, link_entry):
+            name, number, text, pieces, refs = next(stream, (None,)*5)
+            row = ctx.row
+            require((member, row["block"], row["text"]) == (name, number, text)
+                    and (row["node"], row["owner"] or 0, row["char"], row["utf8"]) == pieces[0][1:5],
+                    "body source mismatch")
+            material[number] = ctx, link, pieces, refs
+        total = 0
+        for ctx, _, _, _ in material.values():
+            if ctx.row["container"] == "chapeau":
+                total += 1
+                yield _list_occurrence(ctx, outline, material, heads, labels), material
+        require(total == entry["counts"].get("container:chapeau", 0), "missing lead")
+        material.clear()
+    require(next(stream, None) is None, "additional list material")
+
+
+def _count_list(row, counts):
+    counts["leads"] += 1
+    counts[row["status"]] += 1
+    if "gap" in row:
+        counts["gap:"+row["gap"]] += 1
+    if row["status"] != "open":
+        counts["with_connective"] += 1
+        counts["surface:"+row["connective"]] += 1
+    if row["status"] != "hypothesis":
+        return
+    parts = row["pieces"]
+    p = row["program"]
+    kind = p["family"]
+    order = len(parts)-1
+    combinations = len(p["readings"])*len(p["variants"])
+    counts["source_blocks"] += len(parts)
+    counts["fragments"] += sum(a["fragments"] for a in parts)
+    counts[kind] += 1
+    counts[kind+":"+p["mode"]] += 1
+    counts[kind+":uses"] += combinations
+    counts[kind+":binary" if order == 2 else kind+":longer"] += 1
+    counts["uses"] += combinations
+    counts["max_items"] = max(counts["max_items"], order)
+    counts["mentions"] += sum(a["mentions"] for a in parts)
+    counts["references"] += sum(a["references"] for a in parts)
+    counts["nominations"] += len(p.get("nominations", []))
+    counts["same_source:"+str(row["split"])] += 1
+    counts.update("warning:"+w for w in row["warnings"])
+    counts["no_flags"] += int(not row["warnings"])
+
+
+def prepare_lists(directory, crosswalk, bodies, navigation, *, out, **pins):
+    """Enumerate existing USLM parents against the verified Lean body, navigation and retained splits."""
+    from . import corpus_index as index, legal_flat_scope_dependencies_v3 as flat
+
+    out.mkdir(parents=True, exist_ok=False)
+    counts = Counter()
+    with (out/"inventory.jsonl").open("xb") as f:
+        for row, _ in _list_inputs(directory, crosswalk, bodies, navigation, **pins):
+            _count_list(row, counts)
+            f.write(wire(row))
+    require(counts["leads"] == counts["open"]+counts["with_connective"] and
+            counts["with_connective"] == counts["coordinated"]+counts["hypothesis"], "lost list status")
+    result = {"schema": _LIST_SCHEMA, **pins, "counts": counts, **_LIMITS,
+              "files": {"inventory.jsonl": file_sha(out/"inventory.jsonl")},
+              "scope": "Each flat list has an explicit premise assigning shared wording and items to predicates."
+                       " A connective alone cannot justify a distribution or choose a category.",
+              "producer": file_sha(Path(__file__)),
+              "dependencies": {o.__name__: file_sha(Path(o.__file__)) for o in (u, index, flat)}}
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+def _list_records(directory, digest):
+    raw = (directory/"manifest.json").read_bytes()
+    require(sha(raw) == digest, "list manifest pin")
+    manifest = json.loads(raw)
+    require(manifest["schema"] == _LIST_SCHEMA and all(manifest[k] is False for k in _LIMITS)
+            and set(manifest["files"]) == {"inventory.jsonl"}, "foreign list inventory")
+
+    def records():
+        users, seen = Counter(), set()
+        with (directory/"inventory.jsonl").open("rb") as stream:
+            require(hashlib.file_digest(stream, "sha256").hexdigest() == manifest["files"]["inventory.jsonl"],
+                    "inventory changed")
+            stream.seek(0)
+            for raw in stream:
+                value = json.loads(raw)
+                require(value["id"] not in seen and all(value[k] is False for k in _LIMITS)
+                        and wire(value) == raw, "duplicate or unsupported list")
+                seen.add(value["id"])
+                _count_list(value, users)
+                yield value
+        require(users == manifest["counts"], "list count mismatch")
+    return manifest, records()
+
+
+def _list_templates(lists, lists_sha256, checked, local):
+    from . import legal_relational_contrast as contrast
+
+    manifest, rows = _list_records(lists, lists_sha256)
+    parent = local["unified"]
+    raw = (parent/"receipt.json").read_bytes()
+    require(sha(raw) == checked["unified_sha256"], "wrong modal release")
+    modal = json.loads(raw)
+    require(manifest["inventory_sha256"] == modal["inventory_sha256"]
+            and manifest["bodies_sha256"] == checked["bodies_sha256"]
+            and manifest["navigation_sha256"] == modal["navigation_sha256"], "wrong body or navigation")
+    raw = (parent/"templates"/"receipt.json").read_bytes()
+    require(sha(raw) == modal["files"]["templates/receipt.json"], "different semantics")
+    sources = json.loads(raw)["sources"]
+    programs = Counter(p for row in rows if row["status"] == "hypothesis"
+                       for p in contrast.list_programs(row))
+    require(sum(programs.values()) == manifest["counts"]["uses"], "lost list choices")
+    return programs, sources
+
+
+def prove_list_templates(lists, *, lists_sha256, out, **local):
+    """Check all the exact used signatures. Lexical slots remain parameters until the separate binding pass."""
+    from . import legal_relational_contrast as contrast
+
+    checked, inputs, exe, *_ = local_joint(**local)
+    programs, shared = _list_templates(lists, lists_sha256, checked, local)
+    out.mkdir(parents=True, exist_ok=False)
+    code, paths, records = contrast.list_proof_source(programs, toolchain=local["toolchain"], template_sources=shared)
+    code += "end USCodeLists\n"
+    with (out/"formulas.jsonl").open("xb") as f:
+        for p, record in records.items():
+            f.write(wire({**record, "uses": programs[p]}))
+    counts = Counter(k[0] for k in programs)
+    counts.update(templates=len(programs), uses=sum(programs.values()))
+    report = _import_local(inputs, code, paths, executable=exe, binaries=checked["binaries"],
+                           module="USCodeLists", out=out)
+    result = {"schema": "legal-uslm-list-templates/v1", "lists_sha256": lists_sha256,
+              "joint_sha256": local["joint_sha256"], "toolchain": local["toolchain"], "counts": counts,
+              "formulas_sha256": file_sha(out/"formulas.jsonl"), "dependencies": {
+                  k.__name__: file_sha(Path(k.__file__)) for k in (u, contrast)},
+              "producer": file_sha(Path(__file__)), "source_archive": checked["source_archive"],
+              "scope": "Open hypothesis templates, before attachment. No term interpretation selected.",
+              **_LIMITS, **report}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_list_templates(lists, templates, *, lists_sha256, templates_sha256, **local):
+    """Recover the source parent, verified declarations and exactly demanded programs in order."""
+    from . import legal_relational_contrast as contrast
+
+    checked, inputs, exe, *_ = local_joint(**local)
+    raw = (templates/"receipt.json").read_bytes()
+    require(sha(raw) == templates_sha256, "wrong list proof identity")
+    report = json.loads(raw)
+    require(report["schema"] == "legal-uslm-list-templates/v1" and report["lists_sha256"] == lists_sha256
+            and report["module"] == "USCodeLists" and report["joint_sha256"] == local["joint_sha256"]
+            and report["toolchain"] == local["toolchain"] and report["source_archive"] == checked["source_archive"]
+            and report["imported_objects"] == len(inputs) and all(report[k] is False for k in _LIMITS),
+            "unrelated list proof")
+    modules = _checked_module(templates, report, checked["binaries"])
+    programs, shared = _list_templates(lists, lists_sha256, checked, local)
+    code, paths, records = contrast.list_proof_source(programs, toolchain=local["toolchain"], template_sources=shared)
+    require(not inputs.keys() & modules.keys() and sha((code+"end USCodeLists\n").encode()) == report["source_sha256"]
+            and report["theorems_sha256"] == sha(wire(paths)) and report["counts"]["templates"] == len(programs)
+            and report["counts"]["uses"] == sum(programs.values()), "different list proof demands")
+    with (templates/"formulas.jsonl").open("rb") as f:
+        require(hashlib.file_digest(f, "sha256").hexdigest() == report["formulas_sha256"], "list formulas changed")
+        f.seek(0)
+        for (p, rec), line in zip(records.items(), f, strict=True):
+            require(line == wire({**rec, "uses": programs[p]}), "list projection mismatch")
+    inputs.update(modules)
+    return report, inputs, exe, records
+
+
+def _tsv(*items):
+    cells = list(map(str, items))
+    require(not any(re.search(r"[\t\n\r\x00]", c) for c in cells), "unsafe table field")
+    return ("\t".join(cells)+"\n").encode()
+
+
+def _model_fields(frame, n):
+    worlds, atoms = frame["worlds"], frame["atoms"]
+    require(worlds in (1, 2) and frame["at"] == 0 and frame["domains"] == {"Object": 1}, "unknown frame")
+    def bit(name, index=0):
+        return str(int([index % worlds, 0] in atoms.get(name, [])))
+    def pair(name):
+        return bit(name) + bit(name, 1)
+    def table(op):
+        values = frame["modal"].get(op, [0]*worlds)
+        require(len(values) == worlds and len(set(values)) == 1, "non-stationary modal table")
+        return "".join(str((values[0] >> (i % (1 << worlds))) & 1) for i in range(4))
+    return [*(bit(s+"Marker") for s in ("Head", "Group", "Category", "Applies")), pair("ConductMarker"),
+            *map(table, "OPF"), ",".join(pair("Item"+str(j)) for j in range(n))]
+
+
+def _observation_rows(summary):
+    """No expected activations or output bits are passed to the Lean interpreter."""
+    for key, entry in sorted(summary["groups"].items()):
+        for name, group in sorted(entry["profiles"].items()):
+            models = summary["models"][group["models"]]["frames"]
+            ids = ",".join(map(str, group["indices"]))
+            for frame, row in zip(models, group["observations"], strict=True):
+                identity = "/".join([key, name, frame["case"]])
+                require(row["case"] == frame["case"], "shifted comparison")
+                bits = "".join(str(int(a))+str(int(t)) for a,t in zip(row["active"], row["values"], strict=True))
+                yield (_tsv("C", identity, ids, *_model_fields(frame, group["arity"])),
+                       _tsv("C", identity, ids, bits))
+
+
+def _binding_rows(row, material, group, indices):
+    """Give Lean locations and indices. Require its recovered text, roles and choices to match."""
+    p = row["program"]
+    start, items = row["block"], row["pieces"]
+    positions, anchors = [], []
+    for key in ("head" if "head" in p else "subject", "cue", "marker"):
+        if key in p:
+            s = p[key]
+            positions.extend((s["char_start"], s["char_end"]))
+            anchors.extend((s["utf8_start"], s["utf8_end"], s["text"]))
+        else:
+            positions.extend((0, 0))
+            anchors.extend((0, 0, ""))
+    stops = ",".join(str(k["stop"][0]) for k in items)
+    ids = ",".join(map(str, indices))
+    line = _tsv("L", row["member"], start, group, ids, stops, *positions)
+    recovered = bytearray(_tsv("L", row["id"], group, ids, row["connective"], p["family"], p["mode"],
+                               p.get("qualifier", ""), *anchors, p["prefix"]))
+    for i, item in enumerate(items):
+        ctx = material[start+i][0]
+        end = item["stop"][0]
+        text = ctx.row["text"]
+        require(item["block"] == start+i and ctx.row["owner"] == row["owner"] and item["suffix"] == text[end:]
+                and sha(text.encode()) == item["sha256"], "invalid piece link")
+        recovered.extend(_tsv("B", row["member"]+":"+str(start+i), item["node"], row["owner"], *item["begin"],
+                              *item["stop"], text[:end], item["suffix"]))
+    return line, bytes(recovered)
+
+
+def _list_tables(lists, records, *, lists_sha256, inventory, crosswalk, bodies, navigation,
+                 inventory_sha256, crosswalk_sha256, bodies_sha256, navigation_sha256):
+    """Recompute list positions from pinned USLM, including absent and unsupported cases."""
+    from . import legal_relational_contrast as contrast
+
+    pins = dict(inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256,
+                bodies_sha256=bodies_sha256, navigation_sha256=navigation_sha256)
+    manifest, rows = _list_records(lists, lists_sha256)
+    require(all(manifest[k] == v for k,v in pins.items()), "different list corpus")
+    groups = Counter(tuple(contrast.list_programs(r)) for r in rows if r["status"] == "hypothesis")
+    summary, labels = contrast.list_contrasts(records, groups)
+    counts = summary["counts"]
+    table, expected, links = bytearray(), bytearray(), {}
+    for line, recovered in _observation_rows(summary):
+        table.extend(line)
+        expected.extend(recovered)
+    require(expected.count(b"\n") == counts["frames"], "missing cases")
+    _, rows = _list_records(lists, lists_sha256)
+    source = _list_inputs(inventory, crosswalk, bodies, navigation, **pins)
+    blocks, verified = set(), Counter()
+    for (row, material), stored in zip(source, rows, strict=True):
+        require(wire(row) == wire(stored), "different list derivation")
+        if row["status"] != "hypothesis":
+            continue
+        programs = tuple(contrast.list_programs(row))
+        indices = [records[p]["index"] for p in programs]
+        key = labels[programs]
+        verified[programs] += 1
+        line, recovered = _binding_rows(row, material, key, indices)
+        for piece in row["pieces"]:
+            bid = row["member"], piece["block"]
+            require(bid not in blocks, "overlapping list pieces")
+            blocks.add(bid)
+        table.extend(line)
+        expected.extend(recovered)
+        links[row["id"]] = {"group": key, "indices": indices, "record_sha256": sha(wire(row)),
+                            "line_sha256": sha(line), "readback_sha256": sha(recovered)}
+    counts["blocks"] = len(blocks)
+    require(verified == groups and counts["bindings"] == len(links) == manifest["counts"]["hypothesis"]
+            and counts["uses"] == manifest["counts"]["uses"] and counts["blocks"] == manifest["counts"]["source_blocks"]
+            and table.count(b"\n") == counts["frames"]+len(links)
+            and expected.count(b"\n") == table.count(b"\n")+len(blocks), "list coverage mismatch")
+    return {"lists.tsv": bytes(table), "links.json": wire(links), "comparisons.json": wire(summary)}, bytes(expected), counts
+
+
+_LIST_READBACK = _MODAL_READBACK.split("def main")[0].replace("import USCodeUnified",
+    "import USCodeCoordination\nimport Std.Data.HashMap") + r'''
+open USCodeAlternatives USCodeLists USCodeCoordination
+
+def binary (c : Char) : Option Bool :=
+  if c == '1' then some true else if c == '0' then some false else none
+
+def tableOf (s : String) : Option Table := do
+  let [a,b,c,d] ← s.toList.mapM binary | none
+  return ⟨a,b,c,d⟩
+
+def itemPair (s : String) : Option (Bool × Bool) := do
+  let [a,b] ← s.toList.mapM binary | none
+  return (a,b)
+
+def encodeBit (b : Bool) : String := if b then "1" else "0"
+
+def formulaIds (s : String) : Option (List Nat) := do
+  let xs ← (s.splitOn ",").mapM String.toNat?
+  guard (xs.length ≥ 3 && xs.length ≤ 9 && xs.all (fun i => i < formulas.size))
+  return xs
+
+def observeList (line : List String) : Option String := do
+  let ["C", label, ids, head, g, cat, live, act, o, p, f, items] := line | none
+  let [h,group,category,applies] ← (head++g++cat++live).toList.mapM binary | none
+  let frame : Frame := ⟨category, applies, (false,false), ← itemPair act, ← tableOf o, ← tableOf p, ← tableOf f⟩
+  let pairs := (← (items.splitOn ",").mapM itemPair).toArray
+  let fetch := fun (name : String) => pairs[(name.drop 4).toString.toNat?.getD pairs.size]?.getD (false,false)
+  let facts : Facts := ⟨frame,h,group,fetch⟩
+  let mut bits := ""
+  for id in ← formulaIds ids do
+    let expr ← formulas[id]?
+    bits := bits ++ encodeBit (active facts expr) ++ encodeBit (evaluate facts expr 0)
+  return String.intercalate "\t" ["C",label,ids,bits]
+
+structure Segment where
+  node : Nat
+  owner : Nat
+  pos : Nat
+  bytePos : Nat
+  words : String
+
+def appendPart (parts : Array Segment) (p : Part) (_ : Bool) : IO (Array Segment) := do
+  if p.offset == 0 then
+    return parts.push ⟨p.node,p.owner,p.charPos,p.bytePos,p.form.source⟩
+  return parts.modify (p.block - 1) (fun v => {v with words := v.words ++ p.form.source})
+
+def sliceRole (s : String) (a b : Nat) : String := ((s.take b).drop a).toString
+
+def role (s : String) (a b : Nat) : List String :=
+  [toString (s.take a).utf8ByteSize, toString (s.take b).utf8ByteSize, sliceRole s a b]
+
+def connective (ending : String) (n : Nat) : Option (String × String) := do
+  let join ← if ending.endsWith " and" then some "and" else
+             if ending.endsWith " or" then some "or" else none
+  let sep := ((ending.dropEnd (join.length + 1)).trimAsciiStart).toString
+  guard (sep == "," || sep == ";" || (n == 2 && sep == ""))
+  return (join, sep)
+
+def definitional (cue : String) : Option String :=
+  match cue.toLower with
+  | "means" | "shall mean" => some "equivalence"
+  | "includes" | "shall include" => some "inclusion"
+  | "does not include" | "shall not include" => some "exclusion"
+  | _ => none
+
+structure Lead where
+  family : String
+  mode : String
+  qual : String
+  names : List String
+  variants : List String
+  wording : String
+
+def recoverLead (s : String) (a b c d e f : Nat) : Option Lead := do
+  guard (a < b && b < c && c < d && d ≤ s.length)
+  let cue := sliceRole s c d
+  if let some mode := definitional cue then
+    guard (e == 0 && f == 0 && a > 0 &&
+      ((sliceRole s (a-1) a == "“" && sliceRole s b (b+1) == "”") ||
+       (sliceRole s (a-1) a == "\"" && sliceRole s b (b+1) == "\"")) &&
+       b+1 < c && (sliceRole s (b+1) c).trimAscii.isEmpty)
+    return ⟨"definition", mode, "", [mode], ["collective","union","intersection"], (s.drop d).toString⟩
+  guard (a == 0 && b+1 == c && sliceRole s b c == " ")
+  let (m,mode) ← decodeMode (s.take c).toString cue
+  let names := (alternatives m).map readingName
+  guard (!names.isEmpty)
+  if f == 0 then
+    guard (e == 0)
+    return ⟨"modal", mode, "", names, ["whole","each","some"], (s.drop d).toString⟩
+  guard (d+1 < e && e < f && f == s.length && sliceRole s (e-1) e == " ")
+  let q ← USCodeQualification.qualifierOf (sliceRole s e f)
+  let qual := match q with | .exception => "exception" | .condition => "condition"
+  return ⟨"qualified", mode, qual, names, ["gate","conditional","joint"], sliceRole s d (e-1)⟩
+
+def Lead.labels (l : Lead) (n : Nat) (join : String) : List String :=
+  l.names.flatMap fun r => l.variants.map fun v =>
+    let arity := if v == "collective" then 0 else n
+    let mark := if l.family == "qualified" || v == "whole" then join else ""
+    String.intercalate ":" [l.family, toString arity, v, r, mark, l.qual]
+
+def recoverRow (parts : Array Segment) (line : List String) : Option String := do
+  let "L" :: member :: base :: label :: ids :: sizes :: coordinates := line | none
+  let start ← base.toNat?
+  let limits := (← (sizes.splitOn ",").mapM String.toNat?).toArray
+  let [a,b,c,d,e,f] ← coordinates.mapM String.toNat? | none
+  let n := limits.size - 1
+  guard (2 ≤ n && n ≤ 64 && 0 < start)
+  let first ← parts[start-1]?
+  let top ← limits[0]?
+  let s := (first.words.take top).toString
+  let lead ← recoverLead s a b c d e f
+  let penult ← parts[start+n-2]?
+  let cut ← limits[n-1]?
+  let (join, sep) ← connective (penult.words.drop cut).toString n
+  let keys ← (← formulaIds ids).mapM fun i => identifiers[i]?
+  guard (keys == lead.labels n join)
+  let mut out := String.intercalate "\t" (["L",member++":"++base,label,ids,join,lead.family,lead.mode,lead.qual] ++
+    role s a b ++ role s c d ++ role s e f ++ [lead.wording])
+  for j in [:limits.size] do
+    let block ← parts[start+j-1]?
+    let stop ← limits[j]?
+    let text := (block.words.take stop).toString
+    let tail := (block.words.drop stop).toString
+    guard (block.owner == first.owner && !text.isEmpty && !tail.isEmpty && !text.endsWith " ")
+    if j == 0 then
+      guard (["—",":","-"].contains tail.trimAsciiStart.toString)
+    else if j == n then
+      guard (tail.trimAsciiStart.toString == ".")
+    else if j < n-1 then
+      guard (tail.trimAsciiStart.toString == sep)
+    out := out ++ "\n" ++ String.intercalate "\t" ["B",s!"{member}:{start+j}",toString block.node,
+            toString block.owner,toString block.pos,toString block.bytePos,toString stop,
+            toString text.utf8ByteSize,text,tail]
+  return out
+
+def main : IO Unit := do
+  unless identifiers.size == formulas.size do throw (IO.userError "missing keys")
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut groups : Std.HashMap String (Array (List String)) := {}
+    for source in USCodeCoordination.data.toSlice.split '\n' do
+      if source.isEmpty then continue
+      let line := source.toString.splitOn "\t"
+      match line with
+      | "L" :: member :: _ => groups := groups.alter member (fun v => some ((v.getD #[]).push line))
+      | _ =>
+        let some result := observeList line | throw (IO.userError "invalid frame")
+        h.putStrLn result
+    for book in books do
+      let rows := groups.getD book.member #[]
+      let parts ← book.foldM #[] appendPart
+      for row in rows do
+        let some result := recoverRow parts row |
+          throw (IO.userError ("invalid list " ++ String.intercalate ":" (row.take 3)))
+        h.putStrLn result
+      groups := groups.erase book.member
+      IO.println book.member
+    unless groups.isEmpty do throw (IO.userError "extra list member")
+'''
+
+
+_LIST_CORPUS = "legal-uslm-list-corpus/v1"
+
+
+def build_list_corpus(lists, templates, *, lists_sha256, templates_sha256, inventory, crosswalk, navigation,
+                      inventory_sha256, crosswalk_sha256, navigation_sha256, out, **local):
+    """Join the checked alternatives to exact locations. Preserve all failed and one-way cases."""
+    from . import legal_relational_contrast as contrast
+
+    parent = dict(lists_sha256=lists_sha256, templates_sha256=templates_sha256)
+    checked, inputs, exe, records = local_list_templates(lists, templates, **parent, **local)
+    out.mkdir(parents=True, exist_ok=False)
+    pins = dict(inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256, navigation_sha256=navigation_sha256)
+    payloads, expected, counts = _list_tables(lists, records, lists_sha256=lists_sha256, inventory=inventory,
+                  crosswalk=crosswalk, navigation=navigation, bodies=local["bodies"],
+                  bodies_sha256=local["bodies_sha256"], **pins)
+    files = {}
+    for path, data in payloads.items():
+        (out/path).write_bytes(data)
+        files[path] = sha(data)
+    source, paths = contrast.list_semantics_source(records)
+    join = _import_local({**inputs, "lists.tsv": payloads["lists.tsv"]}, source, paths, executable=exe,
+                         binaries=checked["binaries"], module="USCodeCoordination", out=out)
+    test = (_compiled_replay(inputs, receipt=join, script_source=_LIST_READBACK, expected=expected,
+                             out=out, executable=exe) if join["passed"] else {"passed": False})
+    u._stage_checked_files(out, files, keep=False)
+    result = {"schema": _LIST_CORPUS, **pins, **parent, "source_archive": checked["source_archive"],
+              "joint_sha256": local["joint_sha256"], "bodies_sha256": local["bodies_sha256"],
+              "toolchain": local["toolchain"], "objects": len(inputs), "files": files, "counts": counts,
+              "producer": file_sha(Path(__file__)), "imports_include_data": True,
+              "producers": {m.__name__: file_sha(Path(m.__file__)) for m in (u, contrast)},
+              "scope": "Ordered hypotheses. Every slot assumes a mapping of the source phrase to a unary predicate."
+                       " Shared wording and references remain obligations. No assertion of actual membership."
+                       " Table readback is an execution check. Universal claims are limited to the named theorems.",
+              **join, **_LIMITS, "dispatch": test, "import_passed": join["passed"],
+              "passed": join["passed"] and test["passed"] and
+              test["rows"] == counts["bindings"]+counts["frames"]+counts["blocks"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_list_corpus(lists, templates, coordinated, *, lists_sha256, templates_sha256, coordinated_sha256,
+                      inventory_sha256, crosswalk_sha256, navigation_sha256, **local):
+    """Recover just this compilation and observation set. Recheck dispatch counts and source identities."""
+    from . import legal_relational_contrast as contrast
+
+    parent = dict(lists_sha256=lists_sha256, templates_sha256=templates_sha256)
+    checked, inputs, exe, records = local_list_templates(lists, templates, **parent, **local)
+    parent.update(inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256,
+                  navigation_sha256=navigation_sha256, source_archive=checked["source_archive"],
+                  joint_sha256=local["joint_sha256"], bodies_sha256=local["bodies_sha256"], toolchain=local["toolchain"])
+    receipt = _checked_capture(coordinated, coordinated_sha256, parent=parent, schema=_LIST_CORPUS,
+                module="USCodeCoordination", binaries=checked["binaries"], inputs=inputs)
+    manifest, rows = _list_records(lists, lists_sha256)
+    source, paths = contrast.list_semantics_source(records)
+    counts = receipt["counts"]
+    require(sha(source.encode()) == receipt["source_sha256"] and sha(wire(paths)) == receipt["theorems_sha256"]
+            and sha(_LIST_READBACK.encode()) == receipt["dispatch"]["source_sha256"]
+            and set(receipt["files"]) == {"lists.tsv", "comparisons.json", "links.json"}
+            and receipt["dispatch"]["rows"] == counts["bindings"]+counts["frames"]+counts["blocks"]
+            and counts["uses"] == checked["counts"]["uses"] and counts["blocks"] == manifest["counts"]["source_blocks"]
+            and counts["bindings"] == manifest["counts"]["hypothesis"]
+            and all(parent[k] == manifest[k] for k in ("inventory_sha256", "crosswalk_sha256", "navigation_sha256")),
+            "changed list corpus")
+    links = json.loads((coordinated/"links.json").read_bytes())
+    observations = json.loads((coordinated/"comparisons.json").read_bytes())
+    require(observations["counts"] == counts and len(links) == counts["bindings"]
+            and sha(wire(observations)) == receipt["files"]["comparisons.json"]
+            and sha(wire(links)) == receipt["files"]["links.json"], "incomplete list coverage")
+    groups = Counter()
+    for row in rows:
+        if row["status"] == "hypothesis":
+            entry = links[row["id"]]
+            group = observations["groups"][entry["group"]]
+            indices = [records[k]["index"] for k in contrast.list_programs(row)]
+            require(entry["record_sha256"] == sha(wire(row)) and entry["indices"] == indices
+                    and group["profiles"] and all(v["indices"] == indices for v in group["profiles"].values()),
+                    "disconnected reading")
+            groups[entry["group"]] += 1
+    require(dict(groups) == {k: v["uses"] for k, v in observations["groups"].items()}, "list group coverage changed")
+    return receipt, inputs, exe, records, observations, links

@@ -355,7 +355,12 @@
         "build_qualifier_corpus",
         "build_joint_qualifiers",
         "local_qualified",
-        "local_joint"
+        "local_joint",
+        "prepare_lists",
+        "prove_list_templates",
+        "local_list_templates",
+        "build_list_corpus",
+        "local_list_corpus"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -433,7 +438,8 @@
         "temporal_place",
         "temporal_rows",
         "prepare_qualifiers",
-        "qualifier_hypothesis"
+        "qualifier_hypothesis",
+        "list_structure"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"
@@ -551,7 +557,11 @@
         "qualifier_contrasts",
         "scope_proof_source",
         "joint_qualifier_contrasts",
-        "joint_proof_source"
+        "joint_proof_source",
+        "list_programs",
+        "list_proof_source",
+        "list_contrasts",
+        "list_semantics_source"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

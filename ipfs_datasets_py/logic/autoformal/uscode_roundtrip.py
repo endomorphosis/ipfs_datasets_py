@@ -2358,7 +2358,7 @@ def _clause_module(rows, forecasts, links, *, compact=False):
     require(len({r["id"] for r in rows}) == len(rows), "duplicate term evaluation")
     for j, row in enumerate(rows):
         key = row["id"]
-        require(re.fullmatch(r"usc[0-9]{2}A?\.xml:[0-9]+:[0-9]+", key), "bad occurrence")
+        require(source._clause_key(key), "bad occurrence")
         results = {name: _replay_clause_forecast(row, items[j], compact=compact) for name, items in forecasts.items()}
         support = [name for name, (accepted, _) in results.items() if accepted]
         names = []

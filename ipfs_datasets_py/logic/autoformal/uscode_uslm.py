@@ -1711,3 +1711,100 @@ def prepare_qualifiers(bodies, crosswalk, unified, *, bodies_sha256, crosswalk_s
               **definitions._LIMITS}
     (out/"manifest.json").write_bytes(wire(result))
     return result
+
+
+def _clause_key(key):
+    member, sep, offset = key.partition(":")
+    return bool(sep and member in member_names() and re.fullmatch(r"[1-9][0-9]*:(?:0|[1-9][0-9]*)", offset))
+
+
+def _list_contexts(directory, entry):
+    """Keep *all* child and sibling nodes, including empty and status-bearing nodes."""
+    from collections import defaultdict
+
+    nodes, children, blocks = {}, defaultdict(list), defaultdict(list)
+    for row in rows(directory, entry):
+        if "supplement" in row:
+            continue
+        key = row["node"]
+        if "block" in row:
+            require(key in nodes and nodes[key]["owner"] == row["owner"], "unattached list member")
+            blocks[key].append(row["block"])
+        else:
+            require(key not in nodes and (row["parent"] is None or row["parent"] in nodes),
+                    "out-of-order outline")
+            nodes[key] = row
+            children[row["parent"]].append(key)
+    return nodes, children, blocks
+
+
+def list_structure(ctx, outline, material):
+    """Identify only flat, uninterrupted, explicitly closed coordinations.
+
+    A failure still returns an outline record. The full input retains notes,
+    extra tails, higher lead-ins and child nodes with no body text.
+    """
+    nodes, children, blocks = outline
+    row = ctx.row
+    key = row["node"]
+    require(row["container"] == "chapeau" and ctx.path[-1] == nodes[key]
+            and row["block"] in blocks[key], "wrong list parent")
+    kids = children.get(key, [])
+    inherited = [n for step in ctx.path[:-1] for n in blocks.get(step["node"], [])
+                 if material[n][0].row["container"] in ("chapeau", "continuation", "proviso")]
+    item = {"id": ctx.key, "member": ctx.member, "block": row["block"], "node": key, "owner": row["owner"],
+            "sha256": row["sha256"], "surroundings": inherited,
+            "siblings": [n for n in blocks[key] if n != row["block"]], "children": kids,
+            "status": "open", "pieces": []}
+
+    def gap(reason):
+        return {**item, "gap": reason}
+
+    if item["siblings"]:
+        return gap("additional_parent_text")
+    if len(kids) < 2:
+        return gap("fewer_than_two_children")
+    if any(children.get(v) for v in kids):
+        return gap("nested_children")
+    if any(len(blocks.get(v, ())) != 1 for v in kids):
+        return gap("absent_or_multiple_child_blocks")
+    entries = [material[blocks[v][0]][0] for v in kids]
+    for i, (v, child) in enumerate(zip(kids, entries, strict=True), 1):
+        require(child.member == ctx.member and child.path == (*ctx.path, nodes[v])
+                and child.row["node"] == v and nodes[v]["parent"] == key, "foreign list item")
+        if child.row["block"] != row["block"]+i:
+            return gap("noncontiguous_blocks")
+    all_rows = [row]+[c.row for c in entries]
+    if any(not r["text"] for r in all_rows):
+        return gap("blank")
+    if any(r["owner"] != row["owner"] or not r["owner"] or r["status_in_path"] for r in all_rows):
+        return gap("owner_or_status")
+    if row["part"] != "chapeau" or any(r["container"] != "content" or r["part"] != "content"
+                                       for r in all_rows[1:]):
+        return gap("non_content")
+    if len({nodes[v]["type"] for v in kids}) != 1:
+        return gap("mixed_child_levels")
+    if len(kids) > 64:
+        return gap("arity_bound")
+    marker = re.search(r"([;,]?) (and|or)$", all_rows[-2]["text"])
+    if not marker:
+        return gap("no_final_connective")
+    if row["text"][-1] not in "—:-" or not all_rows[-1]["text"].endswith("."):
+        return gap("open_list")
+    delimiter, join = marker.groups()
+    if len(kids) > 2 and not delimiter:
+        return gap("missing_separator")
+    parts = []
+    for j, r in enumerate(all_rows):
+        s = r["text"]
+        ending = (s[-1] if j == 0 else "." if j == len(kids)
+                  else marker[0] if j == len(kids)-1 else delimiter)
+        if not s.endswith(ending):
+            return gap("inconsistent_separator")
+        stem = s[:-len(ending)].rstrip()
+        if not stem or stem.endswith((";", ",", "—")):
+            return gap("open_component")
+        parts.append({"block": r["block"], "node": r["node"], "sha256": r["sha256"],
+                      "begin": [r["char"], r["utf8"]], "stop": [len(stem), len(stem.encode())],
+                      "suffix": s[len(stem):]})
+    return {**item, "status": "coordinated", "connective": join, "pieces": parts}

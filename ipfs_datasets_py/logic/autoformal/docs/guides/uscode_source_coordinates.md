@@ -326,6 +326,80 @@ share Lean proofs. The compiled reader restores the original normalized
 text. The theorem states the conditional meaning of the encoded fields.
 It supplies no facts about the actor, setting or intended effect.
 
+## Coordinated lists and opposing conclusions
+
+Run these after `joint-qualifiers` with the same definitions, navigation
+index, body view, crosswalk and Bash variables. Use fresh output paths.
+
+```bash
+"${usc[@]}" lists "${join[@]}" "${nav[@]}" "${bodies[@]}" --out "$OUT/lists"
+lists=(--lists "$OUT/lists" --lists-sha256 "$(file_pin "$OUT/lists/manifest.json")")
+"${usc[@]}" list-templates "${local_build[@]}" "${lists[@]}" --out "$OUT/list-templates"
+coord=("${local_build[@]}" "${lists[@]}" "${join[@]}" "${nav[@]}"
+       --templates "$OUT/list-templates" --templates-sha256 "$(file_pin "$OUT/list-templates/receipt.json")")
+"${usc[@]}" list-corpus "${coord[@]}" --out "$OUT/list-corpus"
+coord+=(--coordinated "$OUT/list-corpus" --coordinated-sha256 "$(file_pin "$OUT/list-corpus/receipt.json")")
+```
+
+The second scan retained 118,326 introductions. It found 60,077 flat
+coordinations with an explicit final connector, including comma separators.
+The first scan retained 34,084 alternatives-bearing lists before the comma
+extension. Use the second inventory for the results below. The remaining
+82,979 introductions without a formula are retained with reasons, including
+24,533 with nested children and 8,756 with additional parent text. Status,
+mixed levels, open punctuation and missing or multiple blocks can block
+translation. The lead and items must occur in order within one owner.
+Only 19,598 lists have ordered nonoverlapping exact links to one training
+parent. The other partitions have 2,282 validation, 1,203 canary and 1,221
+holdout examples. The 11,043 without that kind of link have no split.
+
+| Type | Lists | Formula uses | Alternatives |
+| --- | ---: | ---: | --- |
+| Definition | 5,738 | 17,214 | Undivided group, union, intersection |
+| Modal | 27,815 | 93,894 | Operator over the whole list, each or some item |
+| Qualified modal | 1,794 | 7,668 | External gate, internal conditional or conjunction |
+
+The outer reading ranges over the modal cue's full menu. In particular,
+a negative permission can supply three readings before attachment.
+The shared prefix of 27,522 lists still needs a semantic interpretation.
+Embedded qualifiers, modalities, headings, annotations and inherited context
+are visible in the inventory. Only 521 of these lists have no warning flags.
+Even there the position of a predicate does not determine its meaning.
+
+The typed and TDFOL trees agree with a direct role evaluator on 493,614
+observations, including 9,216 checks of the corresponding description-logic
+expressions. The 725 distinct programs include 79 definition schemes with
+an additional plain FOL projection. Lean printed 5,083 empty axiom reports
+for this library. The binding module adds 83, including theorems about
+distribution under a common ideal relation and constructive examples
+for every used definition arity and operator. A separate native Lean program
+re-evaluates the compiled trees, extracts the marked source words, derives
+the choices from the cues and verifies the table order. Its 272,530 rows
+are 96,396 frame results, 35,347 bindings and 140,787 pieces with exact
+text, offsets and delimiters. Execution checks and theorem counts describe
+different observations. The proof chain starts with `import USCodeCoordination`.
+
+Use `links.json` to find the group and formula indices for a member and
+block. `comparisons.json` records the assumptions, observations, first
+witnesses, profiles and group counts. The 239 groups share 699 profiles
+across many source uses. Groups compare formulas on the same input.
+Independent operator tables, common ideal sets and asymmetric item positions
+are distinct probes. Position sweeps vary one item against all others.
+Membership is exhaustive through four items. Larger arities use uniform,
+singleton and complement probes. Search failure cannot prove equivalence.
+
+For a definition, hold the object, items and opaque group fixed. Try both
+values of the head. A positive argument requires only presence to work,
+a negative one requires only absence, and an open result allows both.
+Opposing conclusions require separately satisfiable arguments in the same
+context. Of 1,536 such assignments, 890 produce opposing supports. Across
+the 5,243 equivalences, a mixed assignment separates union from intersection.
+The 311 inclusions and 184 exclusions can leave the conclusion open.
+Each of the 35,347 lists also has an assignment on which all options are
+active and true. At least one jointly active pair separates for 34,852 lists.
+These outcomes describe conditional encodings reused at those locations.
+They establish neither the right reading nor an inconsistency in the law.
+
 ## Temporal alternatives on the same observations
 
 The temporal command takes pinned **local** builds. The four hashes are

@@ -470,7 +470,7 @@ def _modal_candidates(phrase, block, heads, labels):
     return answers
 
 
-def _modal_rows(bodies, body_report, navigation, nav):
+def _linked_bodies(bodies, body_report, navigation, nav):
     """Merge two ordered occurrence streams once. No case-folded or substring actor selection."""
     import hashlib
     import json
@@ -491,21 +491,33 @@ def _modal_rows(bodies, body_report, navigation, nav):
     u.require(len(heads) == nav["counts"]["heads"] and
               len(labels) == sum(nav["counts"].get("lookup:"+k, 0) for k in ("resolved", "ambiguous")),
               "navigation population changed")
-    blocks = iter(read("blocks.jsonl"))
-    block = next(blocks, None)
-    hits = 0
-    for member, number, text, pieces in u.body_blocks(bodies, body_report):
-        linked = block and (block["member"], block["block"]) == (member, number)
-        digest = u.sha(text.encode())
-        if linked:
-            u.require(block["archive"] == nav["archive"] and block["source_sha256"] == digest
-                      and block["node"] == pieces[0][1] and (block["owner"] or 0) == pieces[0][2]
-                      and block["region_offsets"] == list(pieces[0][3:5])
-                      and not block["applicability_assessed"], "changed modal source or coordinates")
+
+    def observations():
+        blocks = iter(read("blocks.jsonl"))
+        block = next(blocks, None)
+        hits = 0
+        for member, number, text, pieces in u.body_blocks(bodies, body_report):
+            linked = block and (block["member"], block["block"]) == (member, number)
+            digest = u.sha(text.encode())
+            if linked:
+                u.require(block["archive"] == nav["archive"] and block["source_sha256"] == digest
+                          and block["node"] == pieces[0][1] and (block["owner"] or 0) == pieces[0][2]
+                          and block["region_offsets"] == list(pieces[0][3:5])
+                          and not block["applicability_assessed"], "changed modal source or coordinates")
+            yield member, number, text, pieces, block if linked else None
+            if linked:
+                hits += 1
+                block = next(blocks, None)
+        u.require(block is None and hits == nav["counts"]["linked_blocks"], "missing or out-of-order indexed block")
+
+    return heads, labels, observations()
+
+
+def _modal_rows(bodies, body_report, navigation, nav):
+    from .uscode_uslm import sha
+
+    heads, labels, stream = _linked_bodies(bodies, body_report, navigation, nav)
+    for member, _, text, pieces, block in stream:
         for p in pieces:
             if len(p) == 12:
-                yield member, p, digest, _modal_candidates(p, block if linked else None, heads, labels)
-        if linked:
-            hits += 1
-            block = next(blocks, None)
-    u.require(block is None and hits == nav["counts"]["linked_blocks"], "missing or out-of-order indexed block")
+                yield member, p, sha(text.encode()), _modal_candidates(p, block, heads, labels)

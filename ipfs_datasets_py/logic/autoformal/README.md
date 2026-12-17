@@ -16,6 +16,10 @@ The [clause experiment](docs/TRAINING_HISTORY.md#conditional-clause-decoder)
 checks joint activation, consistency and counterexamples across scope
 and modality. It adds a separate training-only proof length policy.
 
+The [numbered list path](docs/guides/uscode_source_coordinates.md#coordinated-lists-and-opposing-conclusions)
+checks whether all alternatives can hold together, whether two active rules
+can differ, and whether the same facts can force opposite classifications.
+
 ## Current Lean verifier profile
 
 New proof receipts and cache reuse require `lean-kernel-verification/v7`.

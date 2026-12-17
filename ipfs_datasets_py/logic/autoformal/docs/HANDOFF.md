@@ -2,6 +2,16 @@
 
 ## USLM 119-102
 
+The [list library](guides/uscode_source_coordinates.md#coordinated-lists-and-opposing-conclusions)
+covers 35,347 introductions with 118,776 uses of 725 conditional templates.
+The final packaged run matched 272,530 rows after fixing a missing Lean
+HashMap import in the initial readback probe. The library and binding
+checks have 5,083 and 83 empty axiom reports. Union and intersection can
+force opposite answers in the 5,243 equivalences. Inclusions and exclusions
+remain one-way rules. All groups have a common active model. Work from
+`list-corpus` and its source pins. Do not add these blocks to the existing
+body totals or treat the 82,979 remaining leads as completed.
+
 The [joint scope experiments](guides/uscode_source_coordinates.md#joint-scope-and-modality)
 cover all 31,965 uses of the existing qualifier templates. Lean checked
 896 finite frame and qualifier combinations plus 14 shared results.

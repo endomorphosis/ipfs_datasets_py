@@ -1244,8 +1244,6 @@ _CLAUSE_POLICY = "legal-uslm-scope-proof-policy/v1"
 
 def _strategy_program(rows, forecasts, links, *, compact):
     """One goal per exact training prediction. Keep every failed or duplicate attempt."""
-    import re
-
     require(1 <= len(rows) <= 64 and len({r["id"] for r in rows}) == len(rows),
             "invalid proof-policy batch")
     name = "USCodeClauseDecoder"
@@ -1255,7 +1253,7 @@ def _strategy_program(rows, forecasts, links, *, compact):
         key = row["id"]
         require(row["split"] == "train" and row["source"] == key
                 and row["kind"] == pairs.parse_clause_term(row["term"])[0]
-                and re.fullmatch(r"usc[0-9]{2}A?\.xml:[0-9]+:[0-9]+", key)
+                and pairs.source._clause_key(key)
                 and all(obs[k]["status"] == "generated" or not obs[k]["generated"] for k in ("encode", "decode")),
                 "training predictions only")
         source = sha(row["wording"].encode())

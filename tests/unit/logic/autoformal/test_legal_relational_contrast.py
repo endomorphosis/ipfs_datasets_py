@@ -299,3 +299,80 @@ def test_joint_scopes_compare_all_pairs_within_a_common_world_and_emit_proofs():
     saved["contexts"]["condition_required"]["comparison"]["observations"][0]["case"] = "other"
     with pytest.raises(ValueError, match="common observations"):
         c.joint_qualifier_contrasts(formulas, saved)
+
+
+def _list_example(family, n, mode, join="or", qualifier="condition"):
+    if family == "definition":
+        readings, variants = [mode], ["collective", "union", "intersection"]
+    else:
+        readings = c._CUE_READINGS[mode]
+        variants = ["whole", "each", "some"] if family == "modal" else c._SCOPE_VARIANTS
+    row = {"program": dict(family=family, mode=mode, variants=variants, readings=readings,
+                           qualifier=qualifier), "connective": join, "pieces": [None]*(n+1), "status": "hypothesis"}
+    return tuple(c.list_programs(row))
+
+
+def _list_code(groups):
+    toolchain = "leanprover/lean4:v4.34.1"
+    files, *_ = c._modal_templates(toolchain, requests={"allowed": c._modal_request("allowed")})
+    return c.list_proof_source({p for g in groups for p in g}, toolchain=toolchain,
+                                template_sources={k: c.sha(v.encode()) for k, v in files.items()})
+
+
+def test_definitional_conflicts_are_conditional_and_one_way_is_open():
+    families = {kind: _list_example("definition", 2, kind) for kind in ["equivalence", "inclusion", "exclusion"]}
+    groups = {v: 2 for v in families.values()}
+    expressions, names, records = _list_code(groups)
+    assert len(names) == 8+7*len(records) and len(records) == 9
+    code, targets = c.list_semantics_source(records)
+    assert "USCodeCoordination.case2equivalenceOpposite" in targets
+    assert code.count("#print axioms ") == len(targets) == 13
+    assert all(k not in code+expressions for k in ("native_decide", "sorry", "admit", "unsafe"))
+    report, index = c.list_contrasts(records, groups)
+    assert report["counts"]["bindings_with_common_model"] == 6
+    assert report["counts"]["bindings_with_opposite_membership"] == 2
+    assert not report["independent_review_required"] and not report["meaning_selected"]
+    for label, key in families.items():
+        row = report["groups"][index[key]]["profiles"]["membership"]
+        fixed = row["membership"]
+        assert len(fixed["contexts"]) == 8 and all(pair["coexistence_witnessed"] for pair in row["pairs"])
+        if label == "equivalence":
+            assert fixed["counts"]["conflicting_contexts"] == 6 and fixed["counts"]["open"] == 0
+            assert any([1, 2] in t["positive_against_negative"] for t in fixed["contexts"])
+        else:
+            assert fixed["counts"]["open"] and not fixed["counts"]["conflicting_contexts"]
+            assert fixed["counts"]["negative" if label == "inclusion" else "positive"] == 0
+        changed = deepcopy(report["models"][row["models"]]["frames"])
+        changed[0]["atoms"]["Item0"] = [[0, 0]]
+        with pytest.raises(ValueError, match="incompatible"):
+            c._membership_support(changed, row)
+    rec = records[families["equivalence"][1]]
+    rec["description_logic"]["expression"] = ("atom", "HeadMarker")
+    with pytest.raises(ValueError, match="description logic"):
+        c.list_contrasts(records, groups)
+
+
+def test_alternatives_change_under_independent_operator_tables():
+    modal = _list_example("modal", 2, "O", join="and")
+    qualifier = _list_example("qualified", 3, "PN", qualifier="exception")
+    groups = {modal: 1, qualifier: 7}
+    _, _, records = _list_code(groups)
+    result, keys = c.list_contrasts(records, groups)
+    assert result["counts"]["uses"] == 66 and not result["unconditional_contradiction_proved"]
+    simple = result["groups"][keys[modal]]["profiles"]
+    shared = simple["shared"]["pairs"][0]
+    assert shared["alternatives"] == ["required/whole", "required/each"]
+    assert shared["disagreement"]["numerator"] == 0 and shared["jointly_active"] == 48
+    assert simple["independent"]["pairs"][0]["both_active_separation_witnessed"]
+    qualified = result["groups"][keys[qualifier]]["profiles"]
+    assert len(qualified["shared"]["pairs"]) == 36
+    assert any(p["activation_differs"] for p in qualified["shared"]["pairs"])
+    assert any(p["both_active_separation_witnessed"] for p in qualified["positions"]["pairs"])
+    frames = list(c._list_models("qualified", 3, "positions"))
+    assert len(frames) == 12 and any(f["atoms"]["Item0"] != f["atoms"]["Item1"] for f in frames)
+    assert {r["case"] for r in frames} == {v["case"] for v in qualified["positions"]["observations"]}
+    assert len(list(c._list_models("qualified", 64, "positions"))) == 256
+    assert len(list(c._list_models("definition", 64, "complement"))) == 256
+    records[modal[0]]["tdfol"] = records[modal[2]]["tdfol"]
+    with pytest.raises(ValueError, match="formula altered"):
+        c.list_contrasts(records, groups)

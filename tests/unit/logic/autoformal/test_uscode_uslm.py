@@ -204,3 +204,51 @@ def test_scoped_atoms_keep_every_veto(text, kind, position, profile):
 ])
 def test_no_unlicensed_qualifier(text):
     assert _qualifier(text)["status"] == "abstain"
+
+
+@pytest.mark.parametrize("key,ok", [
+    ("usc11a.xml:1:0", True), ("usc18a.xml:90:1", True), ("usc28a.xml:12:3", True),
+    ("usc05A.xml:9:19", True), ("usc11A.xml:1:0", False), ("usc05a.xml:1:0", False),
+    ("usc99.xml:1:0", False), ("usc01.xml:0:1", False), ("usc01.xml:01:0", False),
+    ("usc01.xml:1:01", False), ("usc01.xml:1:1:2", False), ("usc01.xml:1:0\n", False),
+])
+def test_clause_key_uses_exact_release_members(key, ok):
+    assert u._clause_key(key) is ok
+
+
+def _outline(tmp_path, document):
+    blocks = parse(document)
+    raw = b"".join(map(u.wire, blocks))
+    (tmp_path/"usc01.xml.jsonl").write_bytes(raw)
+    entry = {"member": "usc01.xml", "rows_sha256": u.sha(raw), "xml_sha256": u.sha(document),
+             "counts": {"blocks": sum("block" in b for b in blocks)}}
+    ctx = {c.row["block"]: (c,) for c in u.contexts(tmp_path, entry)}
+    return u.list_structure(ctx[1][0], u._list_contexts(tmp_path, entry), ctx)
+
+
+def test_list_nodes_order_and_punctuation(tmp_path):
+    lead = "<chapeau>The term “item” means—</chapeau>"
+    children = ("<paragraph><content>fruït;</content></paragraph>"
+                "<paragraph><content>container; or</content></paragraph>"
+                "<paragraph><content>leaf.</content></paragraph>")
+    def doc(text):
+        return DOC[:DOC.index(b"<chapeau>")] + (lead+text).encode() + DOC[DOC.index(b"</section>"):]
+    row = _outline(tmp_path, doc(children))
+    assert row["status"] == "coordinated" and row["connective"] == "or"
+    assert [q["node"] for q in row["pieces"]] == [row["node"], *row["children"]]
+    assert [q["suffix"] for q in row["pieces"]] == ["—", ";", "; or", "."]
+    assert row["pieces"][1]["stop"] == [5, 6]
+    comma = _outline(tmp_path, doc(children.replace(";", ",")))
+    assert [p["suffix"] for p in comma["pieces"]] == ["—", ",", ", or", "."]
+    for change, gap in [
+        (children.replace("leaf.", "leaf,"), "open_list"),
+        (children.replace("; or", ";"), "no_final_connective"),
+        (children.replace("fruït;", "fruït,"), "inconsistent_separator"),
+        (children+"<continuation>For one year.</continuation>", "additional_parent_text"),
+        (children+"<paragraph/>", "absent_or_multiple_child_blocks"),
+        (children.replace("<paragraph>", '<paragraph status="repealed">', 1), "owner_or_status"),
+        (children.replace("</paragraph>", "<subparagraph><content>More</content></subparagraph></paragraph>", 1),
+         "nested_children"),
+    ]:
+        bad = _outline(tmp_path, doc(change))
+        assert bad["status"] == "open" and not bad["pieces"] and bad["gap"] == gap

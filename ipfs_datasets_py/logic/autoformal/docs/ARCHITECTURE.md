@@ -2,6 +2,15 @@
 
 ## Alternative readings and proofs without review
 
+For [numbered lists](guides/uscode_source_coordinates.md#coordinated-lists-and-opposing-conclusions),
+`uscode_uslm.list_structure` retains actual child order and text boundaries.
+`uscode_definitions` rejoins the original residuals and `corpus_index`
+occurrences. `legal_relational_contrast` enumerates interpretations, emits
+the typed and native trees and checks the fixed-fact membership pairs.
+`local_list_corpus` reopens the same compiled chain and checks source
+bindings for downstream work. A common model, a separation and conditional
+incompatibility have distinct receipts within the comparison.
+
 The definition path of `uscode_roundtrip` uses the shared copy and aligned
 continuation backends. It keeps source-only handles, the requested reading,
 raw tokens, a normalized inverse and an ordered Lean role table separate.
