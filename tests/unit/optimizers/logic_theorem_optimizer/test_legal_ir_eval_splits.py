@@ -1106,6 +1106,64 @@ def test_absent_parent_keeps_existing_shared_reference_grouping() -> None:
     assert manifest.guard_result().passed
 
 
+@pytest.fixture
+def omitted_parent_samples():
+    return [
+        {"id": "paraphrase", "text": "distinct original feature", "lineage_group_id": "paraphrase",
+         "source_label": "external", "paraphrase_of": "src:通知A"},
+        {"id": "derivative", "text": "numeric output", "lineage_group_id": "derivative",
+         "parent_record_ids": ["src:通知A", "unavailable-source"]},
+        {"id": "other-parent", "text": "timber licenses", "lineage_group_id": "other-parent",
+         "parent_record_id": "src:通知a"},
+        {"id": "theorem", "text": "water retention records", "lineage_group_id": "theorem",
+         "theorem_id": "src:通知A"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "profile",
+    ["generic", None, "dependency-grouped-campaign-split/v1", "unicode-campaign-split/v1"],
+    ids=["generic", "lineage", "dependency-grouped", "unicode"],
+)
+def test_split_builders_keep_mixed_derivatives_of_the_same_omitted_parent_together(
+    omitted_parent_samples, profile,
+) -> None:
+    config = _citation_split_config()
+    manifest = (
+        build_legal_ir_eval_splits(omitted_parent_samples, config)
+        if profile == "generic"
+        else build_ir_campaign_splits(omitted_parent_samples, config, split_profile=profile)
+    )
+    assert manifest.assignments == {
+        "derivative": EXTERNAL_TEST_SPLIT,
+        "paraphrase": EXTERNAL_TEST_SPLIT,
+        "other-parent": TRAIN_SPLIT,
+        "theorem": TRAIN_SPLIT,
+    }
+    assert LegalIRSplitManifest.from_mapping(manifest.to_dict()).guard_result().passed
+
+
+def test_saved_split_replays_mixed_dependencies_when_the_shared_parent_is_omitted(
+    omitted_parent_samples,
+) -> None:
+    manifest = LegalIRSplitManifest(
+        examples=tuple(LegalIRSplitExample.from_sample(sample) for sample in omitted_parent_samples),
+        assignments={"paraphrase": EXTERNAL_TEST_SPLIT, "derivative": TRAIN_SPLIT,
+                     "other-parent": TRAIN_SPLIT, "theorem": TRAIN_SPLIT},
+        config_digest="reviewed-omitted-parent-split",
+    )
+    saved = LegalIRSplitManifest.from_mapping(manifest.to_dict(include_digest=False))
+    result = validate_legal_ir_eval_splits(saved)
+    assert not result.passed
+    violation, = result.violations
+    assert violation.key == "parent_record_id:src:通知A"
+    assert violation.sample_ids_by_split == {
+        EXTERNAL_TEST_SPLIT: ("paraphrase",), TRAIN_SPLIT: ("derivative",),
+    }
+    with pytest.raises(LegalIRSplitLeakageError):
+        require_training_split(saved, [{"sample_id": "derivative"}])
+
+
 @pytest.mark.parametrize("saved_keys", ["canonical", "omitted", "separated"])
 def test_split_guard_replays_saved_near_duplicate_fingerprints(saved_keys: str) -> None:
     samples = [

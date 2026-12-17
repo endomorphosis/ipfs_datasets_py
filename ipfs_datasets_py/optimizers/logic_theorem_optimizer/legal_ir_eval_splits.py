@@ -917,9 +917,17 @@ def _sibling_groups(examples: Sequence[LegalIRSplitExample]) -> dict[str, list[s
             groups[sibling].append(example.sample_id)
     for sibling, members in groups.items():
         role, _, parent = sibling.partition(":")
-        # Explicit dependencies name an enrolled sample by its exact ID.
-        if role in _PARENT_REFERENCE_FIELDS and parent in sample_ids and parent not in members:
-            members.append(parent)
+        if not parent or role not in _PARENT_REFERENCE_FIELDS:
+            continue
+        if parent in sample_ids:
+            if parent not in members:
+                members.append(parent)
+        elif role == "paraphrase_of":
+            # The exact parent still links both kinds of derivative when
+            # that parent is outside the selected population.
+            parent_key = f"parent_record_id:{parent}"
+            if parent_key in groups:
+                groups[parent_key] = list(dict.fromkeys((*groups[parent_key], *members)))
     return groups
 
 
