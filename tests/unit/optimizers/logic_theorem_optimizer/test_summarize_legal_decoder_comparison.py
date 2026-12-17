@@ -35,7 +35,15 @@ def saved_comparison(tmp_path):
     source = {"id": "authored-challenge", "source_text": text,
               "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
               "canonical_target_sha256": comparison.digest(target),
-              "family_group": "fixture", "actor_action_group": "clerk/file"}
+              "family_group": "fixture", "actor_action_group": "clerk/file",
+              "embedding": [1, -0.0] + [0.0] * 382}
+    alternate = "The clerk is required to file the permit."
+    challenge = [source, {**source, "id": "authored-challenge-alternate", "source_text": alternate,
+                          "source_sha256": hashlib.sha256(alternate.encode()).hexdigest(),
+                          "embedding": [2, -0.0] + [0.0] * 382}]
+    references = [{**row, "canonical_ir": target} for row in challenge]
+    projected = [[0.25] * 384, [0.5] * 384]
+    unprojected = [[0.75] * 384, [1.25] * 384]
     oov = {"id": "authored-oov", "source_text": "Another source.",
            "source_sha256": hashlib.sha256(b"Another source.").hexdigest()}
     prepared = tmp_path / "prepared"
@@ -48,11 +56,9 @@ def saved_comparison(tmp_path):
                          "source_sha256": hashlib.sha256(wording.encode()).hexdigest(), "canonical_ir": target})
         panels[panel] = rows
     corpus = _write(prepared / "corpus.json", {"splits": {
-        **panels, "development": [], "train": [training], "challenge": [source], "oov": [oov],
+        **panels, "development": [], "train": [training], "challenge": challenge, "oov": [oov],
     }})
-    target_file = _write(prepared / "sealed-evaluation-targets.json", {
-        "targets": [{**source, "canonical_ir": target}],
-    })
+    target_file = _write(prepared / "sealed-evaluation-targets.json", {"targets": references})
     source_checkpoint = {"schema": "authored-source-checkpoint", "codec": codec}
     latent_checkpoint = {"schema": "authored-latent-checkpoint", "codec": codec}
     source_ref = _write(tmp_path / "source-checkpoint.json", source_checkpoint)
@@ -66,6 +72,7 @@ def saved_comparison(tmp_path):
         "seeds": [13], "new_steps_per_arm": 4, "corpus_sha256": corpus["sha256"],
         "challenge_targets_sha256": target_file["sha256"],
         "source_checkpoint": source_ref, "latent_package": latent_ref,
+        "latent_contract": {"dimension": 384},
     })
     heads, entries = [], []
     for arm in comparison.ARMS:
@@ -78,12 +85,15 @@ def saved_comparison(tmp_path):
     frozen = _write(run / "frozen-heads.json", heads)
     entries.extend([{"name": "existing_source", "kind": "source"},
                     {"name": "existing_latent", "kind": "latent"}])
-    def generation(rows, checkpoint_pin, control, *, arm=None):
+    def generation(rows, checkpoint_pin, control, *, arm=None, vectors=None):
         batch = {"checkpoint_sha256": checkpoint_pin, "teacher_forcing": False, "target_access": False}
         if arm is not None:
             disabled = control == "disabled_latent"
             batch["latent_ablation"] = "disabled" if disabled else "none"
             rows = [{**row, "latent_input_enabled": producer.ARMS[arm][0] and not disabled} for row in rows]
+        if vectors is not None:
+            rows = [{**row, "latent_sha256": comparison.digest(vector)}
+                    for row, vector in zip(rows, vectors, strict=True)]
         batch["rows"] = deepcopy(rows)
         return {"rows": rows, "control": control, "generation_inputs_contained_references": False,
                 "reports": [batch]}
@@ -97,15 +107,23 @@ def saved_comparison(tmp_path):
                       "status": "decoded" if exact else "abstained",
                       "canonical_ir": target if exact else None,
                       "teacher_forcing": False, "target_access": False}
-        report = {"generation": generation([prediction], checkpoint_pin, "normal", arm=arm),
-                  "metrics": {"exact": int(exact), "decoded": int(exact),
-                              "rows": [{"id": source["id"], "exact": exact,
-                                        "facets": dict.fromkeys(comparison.FACETS, exact)}]}}
+        predictions = [prediction, {**prediction, "source_sha256": challenge[1]["source_sha256"],
+                                    "status": "abstained", "canonical_ir": None}]
+        standard = projected if arm is not None else unprojected if name == "existing_latent" else None
+        report = {"generation": generation(predictions, checkpoint_pin, "normal", arm=arm, vectors=standard),
+                  "metrics": producer.score(predictions, challenge, references)}
         _write(run / name / "challenge.json", report)
         controls = (comparison.CONTROLS if name.startswith("hybrid_") else
                     ("zero_latent", "rotated_latent") if name == "existing_latent" else ())
         for control in controls:
-            report["generation"] = generation([prediction], checkpoint_pin, control, arm=arm)
+            vectors = {
+                "zero_latent": [[0.0] * 384 for _ in challenge],
+                "rotated_latent": standard[1:] + standard[:1],
+                "disabled_latent": standard,
+                "unprojected_latent": unprojected,
+                "raw_embedding": [row["embedding"] for row in challenge],
+            }[control]
+            report["generation"] = generation(predictions, checkpoint_pin, control, arm=arm, vectors=vectors)
             _write(run / name / f"challenge-{control}.json", report)
         _write(run / name / "dataset-transfer.json", {
             "generation": generation([{**prediction, "source_sha256": oov["source_sha256"]}],
@@ -137,8 +155,94 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     observed = report["other_panel_recorded_metrics"]["source_facets-13"]["heldout"]
     assert (observed["count"], observed["decoded"], observed["abstained"], observed["exact"]) == (2, 1, 1, 1)
     assert report["dataset_transfer"]["existing_latent"]["semantic_accuracy"] is None
-    assert report["latent_sensitivity"]["hybrid_ce-13"]["disabled_latent"]["control_metrics"]["count"] == 1
+    assert report["latent_sensitivity"]["hybrid_ce-13"]["disabled_latent"]["control_metrics"]["count"] == 2
     assert report["statutory_semantic_accuracy_verified"] is False
+
+
+@pytest.mark.parametrize(("name", "control"), [
+    ("hybrid_ce-13", "zero_latent"),
+    ("existing_latent", "zero_latent"),
+    ("hybrid_ce-13", "rotated_latent"),
+    ("existing_latent", "rotated_latent"),
+    ("hybrid_ce-13", "unprojected_latent"),
+    ("hybrid_ce-13", "raw_embedding"),
+])
+def test_comparison_binds_interventions_to_observed_vector_digests(saved_comparison, name, control):
+    path = saved_comparison / name / f"challenge-{control}.json"
+    report = _read(path.with_name("challenge.json"))
+    report["generation"]["control"] = control
+    _write(path, report)
+    with pytest.raises(ValueError, match="saved challenge latent inputs differ"):
+        comparison.summarize(saved_comparison)
+
+
+@pytest.mark.parametrize("control", ["disabled_latent", "raw_embedding"])
+def test_comparison_preserves_exact_vector_digest_under_saved_control(saved_comparison, control):
+    path = saved_comparison / "hybrid_ce-13" / f"challenge-{control}.json"
+    report = _read(path)
+    # Re-encoding the first corpus integer as a float must not match its
+    # saved input digest. A disabled decoder must still receive its original vector.
+    changed = comparison.digest([1.0, -0.0] + [0.0] * 382)
+    report["generation"]["rows"][0]["latent_sha256"] = changed
+    report["generation"]["reports"][0]["rows"][0]["latent_sha256"] = changed
+    _write(path, report)
+    with pytest.raises(ValueError, match="saved challenge latent inputs differ"):
+        comparison.summarize(saved_comparison)
+
+
+def test_comparison_requires_the_comparison_latent_width(saved_comparison):
+    plan_path = saved_comparison / "plan.json"
+    plan = _read(plan_path)
+    plan["latent_contract"]["dimension"] = 8
+    plan_ref = _write(plan_path, plan)
+    summary_path = saved_comparison / "summary.json"
+    summary = _read(summary_path)
+    summary["plan_sha256"] = plan_ref["sha256"]
+    _write(summary_path, summary)
+    with pytest.raises(ValueError, match="comparison latent width must be 384"):
+        comparison.summarize(saved_comparison)
+
+
+@pytest.mark.parametrize(("role", "filename"), [
+    ("summary", "run/summary.json"),
+    ("plan", "run/plan.json"),
+    ("frozen_heads", "run/frozen-heads.json"),
+    ("sealed_targets", "prepared/sealed-evaluation-targets.json"),
+])
+def test_comparison_references_the_input_bytes_it_used(saved_comparison, monkeypatch, role, filename):
+    path = saved_comparison.parent / filename
+    observed = hashlib.sha256(path.read_bytes()).hexdigest()
+    original = comparison.representability
+
+    def move_while_scoring(*args):
+        result = original(*args)
+        replacement = path.with_suffix(".replacement")
+        replacement.write_bytes(path.read_bytes() + b"\n")
+        replacement.replace(path)
+        return result
+
+    monkeypatch.setattr(comparison, "representability", move_while_scoring)
+    output = comparison.summarize(saved_comparison)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() != observed
+    assert output["inputs"][role] == {"path": str(path.resolve()), "sha256": observed}
+
+
+@pytest.mark.parametrize("role", ["plan", "frozen_heads", "sealed_targets"])
+def test_comparison_refuses_missing_required_input_digest(saved_comparison, role):
+    summary_path = saved_comparison / "summary.json"
+    summary = _read(summary_path)
+    if role == "plan":
+        summary["plan_sha256"] = None
+    elif role == "frozen_heads":
+        summary["frozen_heads"]["sha256"] = None
+    else:
+        plan_path = saved_comparison / "plan.json"
+        plan = _read(plan_path)
+        plan["challenge_targets_sha256"] = None
+        summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    _write(summary_path, summary)
+    with pytest.raises(ValueError, match="exact input SHA-256 required"):
+        comparison.summarize(saved_comparison)
 
 
 @pytest.mark.parametrize(("panel", "damage", "message"), [

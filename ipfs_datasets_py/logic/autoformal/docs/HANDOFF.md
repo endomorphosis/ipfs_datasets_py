@@ -7507,3 +7507,12 @@ The replay also checks the ablation reported by each hybrid decoder batch and
 whether each row actually enabled its latent input. A normal batch relabeled
 as disabled cannot supply an intervention score. The same checks cover
 the held-out, regression, tuning, and dataset-transfer panels.
+
+Challenge intervention scores also require the saved input-vector digests.
+The four-arm replay checks float zeros at the planned width, rotation across
+the full source order, the unchanged projected vector for disabled input,
+the latent baseline's raw vector for unprojected input, and the frozen corpus
+embedding for raw input. The check uses the canonical JSON vector before
+tensor conversion. Saved observations establish cross-panel input consistency.
+The comparison report retains the digests of the captured summary, plan,
+frozen checkpoint manifest, and sealed targets that were used in scoring.

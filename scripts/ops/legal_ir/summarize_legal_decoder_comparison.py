@@ -12,6 +12,7 @@ from collections import Counter, defaultdict
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -24,6 +25,8 @@ FACETS = ("modality", "actor", "action", "object", "conditions", "exceptions", "
 ARMS = tuple(PRODUCER_ARMS)
 BASELINES = {"existing_source": ("source", "source_checkpoint"), "existing_latent": ("latent", "latent_package")}
 CONTROLS = ("zero_latent", "rotated_latent", "disabled_latent", "unprojected_latent", "raw_embedding")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_UNPINNED = object()
 
 
 def require(condition, message):
@@ -40,14 +43,18 @@ def digest(value):
         allow_nan=False, ensure_ascii=True).encode()).hexdigest()
 
 
-def _read_artifact(path, *, expected_sha256=None):
+def _read_artifact(path, *, expected_sha256=_UNPINNED):
+    if expected_sha256 is not _UNPINNED:
+        require(type(expected_sha256) is str and _SHA256.fullmatch(expected_sha256) is not None,
+                "exact input SHA-256 required: " + str(path))
     path = Path(path).resolve()
     require(path.is_file() and path.stat().st_size <= 128 * 1024**2, "missing or oversized input: " + str(path))
     with path.open("rb") as stream:
         raw = stream.read(128 * 1024**2 + 1)
     require(len(raw) <= 128 * 1024**2, "oversized input: " + str(path))
     identity = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
-    require(expected_sha256 is None or identity["sha256"] == expected_sha256, "artifact bytes differ: " + str(path))
+    require(expected_sha256 is _UNPINNED or identity["sha256"] == expected_sha256,
+            "artifact bytes differ: " + str(path))
 
     def unique(items):
         result = {}
@@ -66,20 +73,14 @@ def read(path):
     return _read_artifact(path)[0]
 
 
-def reference(path):
-    return {"path": str(Path(path).resolve()), "sha256": sha(path)}
-
-
 def frozen_run(directory):
     """Authenticate completion before any sealed-reference access."""
     frozen_path = directory / "frozen-heads.json"
     require(frozen_path.is_file(), "all branch checkpoints must be frozen before references are opened")
-    summary_path, plan_path = directory / "summary.json", directory / "plan.json"
-    summary, plan = read(summary_path), read(plan_path)
-    require(summary["plan_sha256"] == sha(plan_path), "plan digest differs")
-    require(summary["frozen_heads"]["sha256"] == sha(frozen_path), "frozen checkpoint manifest differs")
+    summary, summary_ref = _read_artifact(directory / "summary.json")
+    plan, plan_ref = _read_artifact(directory / "plan.json", expected_sha256=summary["plan_sha256"])
     require(summary["new_challenge_target_access_after_all_training"] is True, "completed freeze boundary missing")
-    frozen = read(frozen_path)
+    frozen, frozen_ref = _read_artifact(frozen_path, expected_sha256=summary["frozen_heads"]["sha256"])
     expected = {(arm, seed) for arm in ARMS for seed in plan["seeds"]}
     require(len(frozen) == len(expected) and {(r["arm"], r["seed"]) for r in frozen} == expected,
             "frozen branch coverage differs")
@@ -96,7 +97,7 @@ def frozen_run(directory):
         if name in by_name:
             require(all(row.get(field) == by_name[name][field] for field in ("arm", "seed", "checkpoint")),
                     "completed evaluation entry differs from frozen checkpoint: " + name)
-    return summary, plan, frozen
+    return summary, plan, frozen, {"summary": summary_ref, "plan": plan_ref, "frozen_heads": frozen_ref}
 
 
 def validate_ir(value):
@@ -174,19 +175,25 @@ def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recor
     return metrics
 
 
-def model_metrics(directory, name, filename, challenge, targets, *, checkpoint_sha256, control="normal",
-                  latent_enabled=None):
+def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpoint_sha256, control="normal",
+                       latent_enabled=None, expected_latent_digests=None):
     path = directory / name / filename
     report, artifact = _read_artifact(path)
     predictions = _generation_rows(report, checkpoint_sha256, control, latent_enabled=latent_enabled)
     recorded = report["metrics"]["rows"]
     require(len(predictions) == len(recorded) == len(challenge), "prediction coverage differs: " + name)
+    latent_digests = [] if latent_enabled is not None or name == "existing_latent" else None
     rows = []
     for source, prediction, metric in zip(challenge, predictions, recorded):
         require(metric["id"] == source["id"] and prediction["source_sha256"] == source["source_sha256"],
                 "prediction/source identity differs: " + name)
         require(prediction.get("target_access") is False and prediction.get("teacher_forcing") is False,
                 "free generation receipt missing")
+        if latent_digests is not None:
+            observed = prediction.get("latent_sha256")
+            require(type(observed) is str and _SHA256.fullmatch(observed) is not None,
+                    "saved challenge latent input digest missing: " + name)
+            latent_digests.append(observed)
         status = prediction["status"]
         require(status in ("decoded", "abstained"), "unknown prediction status")
         canonical = prediction.get("canonical_ir")
@@ -208,6 +215,8 @@ def model_metrics(directory, name, filename, challenge, targets, *, checkpoint_s
             "actor_action_group": source["actor_action_group"], "status": status, "exact": exact,
             "facets": facets, "qualifier_errors": errors,
             "candidate_sha256": digest(canonical) if canonical is not None else None})
+    require(expected_latent_digests is None or latent_digests == expected_latent_digests,
+            "saved challenge latent inputs differ: " + name + "/" + control)
     metrics = summarize_rows(rows)
     require(metrics["exact"] == report["metrics"]["exact"] and metrics["decoded"] == report["metrics"]["decoded"],
             "aggregate metrics differ")
@@ -217,7 +226,8 @@ def model_metrics(directory, name, filename, challenge, targets, *, checkpoint_s
         for row in rows:
             grouped[row[field]].append(row)
         groups[field] = {group: summarize_rows(items) for group, items in sorted(grouped.items())}
-    return {"artifact": artifact, "checkpoint_sha256": checkpoint_sha256, **metrics, "groups": groups, "rows": rows}
+    return {"artifact": artifact, "checkpoint_sha256": checkpoint_sha256, **metrics,
+            "groups": groups, "rows": rows}, latent_digests
 
 
 def paired(left, right):
@@ -324,17 +334,25 @@ def representability(plan, corpus, challenge_targets):
 
 
 def summarize(directory, *, corpus_path=None, target_path=None):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import _latent
+
     directory = Path(directory).resolve()
-    summary, plan, frozen = frozen_run(directory)
+    summary, plan, frozen, frozen_inputs = frozen_run(directory)
+    contract = plan.get("latent_contract")
+    require(type(contract) is dict and type(contract.get("dimension")) is int
+            and contract["dimension"] == 384, "comparison latent width must be 384")
+    dimension = contract["dimension"]
     corpus_path = Path(corpus_path) if corpus_path else directory.parent / "prepared/corpus.json"
     target_path = Path(target_path) if target_path else directory.parent / "prepared/sealed-evaluation-targets.json"
     corpus, corpus_ref = _read_artifact(corpus_path)
     require(corpus_ref["sha256"] == plan["corpus_sha256"], "source corpus digest differs")
     challenge = corpus["splits"]["challenge"]
     require(all("canonical_ir" not in row for row in challenge), "challenge references must remain separate")
-    require(sha(target_path) == plan["challenge_targets_sha256"], "sealed target digest differs")
+    require(len(challenge) >= 2, "challenge rotation requires multiple inputs")
+    embedding_digests = [digest(_latent(row["embedding"], dimension)) for row in challenge]
     # The completed summary and all frozen checkpoint hashes were verified above.
-    refs = read(target_path)["targets"]
+    target_packet, target_ref = _read_artifact(target_path, expected_sha256=plan["challenge_targets_sha256"])
+    refs = target_packet["targets"]
     require(len(refs) == len(challenge) and len({r["id"] for r in refs}) == len(refs), "reference coverage differs")
     refs = {row["id"]: row for row in refs}
     require(set(refs) == {row["id"] for row in challenge}, "reference identities differ")
@@ -352,9 +370,11 @@ def summarize(directory, *, corpus_path=None, target_path=None):
         entry["name"]: PRODUCER_ARMS[entry["arm"]][0] if entry["kind"] == "hybrid" else None
         for entry in summary["runs"]
     }
-    models = {name: model_metrics(directory, name, "challenge.json", challenge, targets,
-                                  checkpoint_sha256=checkpoint_pins[name], latent_enabled=latent_enabled[name])
-              for name in (entry["name"] for entry in summary["runs"])}
+    models, normal_vectors = {}, {}
+    for name in latent_enabled:
+        models[name], normal_vectors[name] = _challenge_metrics(
+            directory, name, "challenge.json", challenge, targets,
+            checkpoint_sha256=checkpoint_pins[name], latent_enabled=latent_enabled[name])
     other_panels = {}
     for entry in summary["runs"]:
         name = entry["name"]
@@ -383,28 +403,32 @@ def summarize(directory, *, corpus_path=None, target_path=None):
             **paired(models[f"{left}-{seed}"], models[f"{right}-{seed}"])} for seed in plan["seeds"]]
     replay = [{"seed": seed, **paired(models["existing_source"], models[f"source_ce-{seed}"])}
               for seed in plan["seeds"]]
-    for arm in ("hybrid_ce", "hybrid_facets"):
-        for seed in plan["seeds"]:
-            name = f"{arm}-{seed}"
-            sensitivity[name] = {}
-            for control in CONTROLS:
-                controlled = model_metrics(directory, name, "challenge-" + control + ".json", challenge, targets,
-                                           checkpoint_sha256=checkpoint_pins[name], control=control,
-                                           latent_enabled=latent_enabled[name])
-                sensitivity[name][control] = {"control_metrics": {k: v for k, v in controlled.items() if k != "rows"},
-                    "normal_to_control": paired(models[name], controlled)}
-    sensitivity["existing_latent"] = {}
-    for control in ("zero_latent", "rotated_latent"):
-        controlled = model_metrics(directory, "existing_latent", "challenge-" + control + ".json", challenge, targets,
-                                   checkpoint_sha256=checkpoint_pins["existing_latent"], control=control)
-        sensitivity["existing_latent"][control] = {
-            "control_metrics": {k: v for k, v in controlled.items() if k != "rows"},
-            "normal_to_control": paired(models["existing_latent"], controlled)}
+    zero_digests = [digest([0.0] * dimension)] * len(challenge)
+    for name, enabled in latent_enabled.items():
+        if not enabled and name != "existing_latent":
+            continue
+        normal = normal_vectors[name]
+        # Rotation precedes batching, so only the inputs move relative to the
+        # complete source order. The latent baseline receives unprojected inputs.
+        expected_vectors = {
+            "zero_latent": zero_digests,
+            "rotated_latent": normal[1:] + normal[:1],
+            "disabled_latent": normal,
+            "unprojected_latent": normal_vectors["existing_latent"],
+            "raw_embedding": embedding_digests,
+        }
+        sensitivity[name] = {}
+        for control in CONTROLS if enabled else ("zero_latent", "rotated_latent"):
+            controlled, _ = _challenge_metrics(
+                directory, name, "challenge-" + control + ".json", challenge, targets,
+                checkpoint_sha256=checkpoint_pins[name], control=control, latent_enabled=enabled,
+                expected_latent_digests=expected_vectors[control])
+            sensitivity[name][control] = {
+                "control_metrics": {k: v for k, v in controlled.items() if k != "rows"},
+                "normal_to_control": paired(models[name], controlled)}
     step_counts = {f"{r['arm']}-{r['seed']}": r["optimizer_steps"] for r in frozen}
     return {"schema": "legal-decoder-comparison-summary/v1", "inputs": {
-            "summary": reference(directory / "summary.json"), "plan": reference(directory / "plan.json"),
-            "frozen_heads": reference(directory / "frozen-heads.json"), "corpus": corpus_ref,
-            "sealed_targets": reference(target_path)},
+            **frozen_inputs, "corpus": corpus_ref, "sealed_targets": target_ref},
         "frozen_checkpoints_verified_before_reference_access": True,
         "challenge_count": len(challenge), "family_group_count": len({r["family_group"] for r in challenge}),
         "actor_action_group_count": len({r["actor_action_group"] for r in challenge}),
