@@ -549,7 +549,14 @@
         "read_attribution_pairs",
         "train_attribution_model",
         "check_attribution_runs",
-        "evaluate_attribution_models"
+        "evaluate_attribution_models",
+        "quantity_term",
+        "parse_quantity_term",
+        "quantity_prose",
+        "prepare_quantity_pairs",
+        "read_quantity_pairs",
+        "train_quantity_model",
+        "evaluate_quantity_models"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"
@@ -598,7 +605,10 @@
         "train_attribution_updates",
         "reopen_attribution_updates",
         "prove_attribution_strategies",
-        "learn_attribution_strategies"
+        "learn_attribution_strategies",
+        "train_quantity_updates",
+        "prove_quantity_strategies",
+        "learn_quantity_strategies"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"

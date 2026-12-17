@@ -2,6 +2,12 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_roundtrip.prepare_quantity_pairs` binds each candidate to the
+original readback and source partition, including any continuation.
+The shared paired-copy trainer and `uscode_proof_feedback` consume
+the same checked cases. `evaluate_quantity_models` locks on validation
+before replaying reserved examples and checking exact Lean emissions.
+
 `uscode_definitions.build_quantities` selects ordered operands from
 the original anonymous groupings. `legal_relational_contrast.quantity_proofs`
 uses the typed syntax owner, strict FOL route and native Lean emitter.

@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+[Quantity training](TRAINING_HISTORY.md#quantitative-decoder)
+locked model 11 after replaying 17 candidates. Holdout exact pairs
+were 15/16 free, 15/16 ranked and 16/16 with the rules that supplied the
+targets. The incorrect minimum preserved the words “excess of”.
+Keep both original alternatives and the error. The native proof
+strategy selected the 25-byte body after 48 checked training pairs.
+
 [Quantity equations](guides/uscode_source_coordinates.md#quantitative-alternatives)
 add 2,782 previously untouched positions. Of 692,662 blocks, 463,340
 have at least one conditional mapping and 228,450 nonempty blocks remain.

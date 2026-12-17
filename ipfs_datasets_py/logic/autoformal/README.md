@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Quantitative round trips](docs/guides/uscode_source_coordinates.md#training-on-quantitative-expressions)
+retain every predicted operation and ordered operand. The proof comparison
+does not decide between interpretations.
+
 [Quantity equations](docs/guides/uscode_source_coordinates.md#quantitative-alternatives)
 test sums, products, comparisons and alternative subtraction rules
 on identical inputs. The source operands keep their order and units

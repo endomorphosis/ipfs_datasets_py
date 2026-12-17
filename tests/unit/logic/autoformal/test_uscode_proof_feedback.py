@@ -392,3 +392,37 @@ def test_attribution_choice_keeps_all_real_readings_and_has_two_separate_negativ
             pr._attr_controls([forged],worlds,vocab)
     with pytest.raises(ValueError,match="no checked"):
         pr._attr_controls([r],worlds,set())
+
+
+def test_checked_arithmetic_choice_separates_sets_and_rejects_shared_readings():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+
+    p=pr.pairs
+    text="The excess of—\na, over\nb."
+    fields=p._quantity_rule(text)
+    r=dict(id="source",source="source",split="train",arity=2,wording=text,
+           term=p.quantity_term(fields),readings=fields[4])
+    frames={"2":c._quantity_models(2)}
+    vocab=set()
+    for d,start in (("encode",text),("decode",r["term"])):
+        for alt in p._quantity_language(start,d)[2]:
+            vocab.update(alt.split())
+    choices,certs,counts=pr._quantity_controls([r],frames,vocab)
+    assert len(choices)==2 and counts["used"]==counts["intersecting"]==counts["several"]==1
+    assert all(len({c["target"],*c["rejected"]})==3 for c in choices)
+    for v in certs["source"]["comparisons"]:
+        assert v["original"]==["difference","excess"] and not set(v["original"])&set(v["rival"])
+        probes={case["case"]:case["outputs"] for case in frames["2"]["cases"]}
+        def results(k,side):
+            return {probes[v[k]][op] for op in v[side]}
+        assert results("equal","original")==results("equal","rival")
+        assert not results("separate","original")&results("separate","rival")
+    for wrong in [dict(r,split="validation"),dict(r,readings=["difference"])]:
+        with pytest.raises(ValueError):
+            pr._quantity_controls([wrong],frames,vocab)
+    with pytest.raises(ValueError):
+        pr._quantity_controls([r],frames,set())
+    with pytest.raises(ValueError,match="ambiguous"):
+        pr._quantity_contrast(frames["2"],fields[4],["difference","distance"])
+    with pytest.raises(ValueError,match="separating"):
+        pr._quantity_contrast(dict(frames["2"],cases=[]),fields[4],["total"])

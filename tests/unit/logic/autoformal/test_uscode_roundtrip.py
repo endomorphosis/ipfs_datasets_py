@@ -787,3 +787,102 @@ def test_attribution_selection_prefers_same_free_score_at_smaller_size_before_lo
     assert p._rank_attribution_models([big,small]) is small
     big["arms"]["validation"]["counts"]["both_exact"]=2
     assert p._rank_attribution_models([small,big]) is big
+
+
+def _quantitative_row(text,*,key="usc02.xml:1",split="train"):
+    f=p._quantity_rule(text)
+    names=[v.capitalize()+str(len(f[3])) for v in f[4]]
+    return dict(id=key,source=key,wording=text,quantity=f[1],term=p.quantity_term(f),arity=len(f[3]),
+                readings=f[4],operators="+".join(f[4]),split=split,
+                equations=[dict(template=v,lean="USCodeQuantity.bridge"+v) for v in names])
+
+
+def _quantity_observation(r):
+    obs=dict(id=r["id"],row_sha256=p.sha(p.wire(r)),source_bound=True,encode_exact=True,decode_exact=True)
+    for d,v,k in (("encode","wording","term"),("decode","term","wording")):
+        ex=p._quantity_pair(r,d)
+        obs[d]=dict(ended=True,generated=True,tokens=ex["target"].split(),target_access=False,
+                    input_sha256=p.sha(r[v].encode()),value=r[k],status="generated")
+    return obs
+
+
+@pytest.mark.parametrize("text,expected",[
+    ("The excess of—\na, over\nb.",["difference","excess"]),
+    ("The difference between:\na; and\nb, over",["difference","distance"]),
+    ("The greater of—\na, or\nb; plus",["greatest"]),
+    ("The product of—\na by\nb.",["product"]),
+    ("Use the sum of—\nCosts in “α”;\na; and\nb, reduced by",["total"]),
+    ('Count the average of—\n"item" A; and\n"item" B.',["mean"]),
+    ("Use the lesser of—\nA;\nB;\nC; or\nD.",["least"])])
+def test_quantity_travels_both_ways_with_all_readings_and_boundaries(text,expected):
+    r=_quantitative_row(text)
+    assert r["readings"]==expected
+    assert p.quantity_prose(r["term"])==text
+    assert p.parse_quantity_term(r["term"])==p._quantity_rule(text)
+    for d,start,end in (("encode",text,r["term"]),("decode",r["term"],text)):
+        choice=p._quantity_pair(r,d)
+        tokens,table,options,control=p._quantity_language(start,d)
+        assert tokens==choice["source"] and choice["target"] in options and len(options)>=5
+        assert end==control==p._quantity_output(choice["target"].split(),d,table)
+        assert not any(v.startswith("operator") for v in (tokens if d=="encode" else choice["target"]).split())
+
+
+@pytest.mark.parametrize("s",["The difference between—\nA; and\nB.", "The excess of—\nA, over\nB."])
+def test_quantity_reversibility_alone_does_not_discharge_a_dropped_alternative(s):
+    row=_quantitative_row(s)
+    fields=p.parse_quantity_term(row["term"])
+    fields[-1]=["difference"]
+    weaker=p.quantity_term(fields)
+    assert weaker!=row["term"] and p.quantity_prose(weaker)==s
+    with pytest.raises(ValueError,match="unbound numerical"):
+        p._quantity_declaration(dict(row,term=weaker),weaker)
+    fields[-1]=["difference","difference"]
+    with pytest.raises(ValueError):
+        p.quantity_term(fields)
+    with pytest.raises(ValueError):
+        p.parse_quantity_term(row["term"]+'\n#eval "bad"')
+
+
+@pytest.mark.parametrize("wording",["The product of—\nA over\nB.", "The excess of—\nA; and\nB.",
+    "The average of—\nA by\nB.", "The difference between—\nA;\nB; and\nC.",
+    "The sum of—\nA; and\nB.\x00","The sum of—\nA; and\nB.\n"])
+def test_quantity_rule_rejects_unwarranted_connectors_and_arity(wording):
+    with pytest.raises(ValueError):
+        p._quantity_rule(wording)
+
+
+def test_quantity_proof_is_bound_to_both_emissions_and_slot_order():
+    row=_quantitative_row("The excess of—\nA, over\nB.")
+    obs=_quantity_observation(row)
+    code,paths,attempts,expected=p._quantity_module([row],{"train":[obs]},strategies=True)
+    assert len(paths)==6 and code.count(p._QUANTITY_GOAL)==2
+    assert "bridgeDifference2" in code and "bridgeExcess2" in code
+    assert expected.decode().endswith("\tA\t, over\tB\t.\n")
+    assert attempts[0]["arms"]["train"]["expected_proofs"]
+    wrong=deepcopy(obs)
+    wrong["encode"]["tokens"][0]="line"
+    with pytest.raises(ValueError):
+        p._quantity_module([row],{"train":[wrong]},strategies=True)
+    wrong=deepcopy(obs)
+    wrong["decode"]["target_access"]=True
+    with pytest.raises(ValueError,match="assisted"):
+        p._quantity_module([row],{"train":[wrong]},strategies=True)
+    wrong=deepcopy(row)
+    wrong["equations"][1]["lean"]="USCodeQuantity.bridgeTotal2"
+    with pytest.raises(ValueError,match="bridge"):
+        p._quantity_declaration(wrong,row["term"])
+    obs["decode"].pop("value")
+    obs["decode"].update(generated=False,ended=False,status="not_generated")
+    obs.update(decode_exact=False)
+    _,paths,attempts,expected=p._quantity_module([row],{"train":[obs]},strategies=True)
+    assert not expected and not paths and not attempts[0]["arms"]["train"]["expected_proofs"]
+
+
+def test_quantity_arity_schedule_preserves_pair_budget_and_forbids_reserved_roles():
+    rows=[_quantitative_row("Take the sum of—\nA; and\nB.",key=f"usc02.xml:{i}") for i in range(1,6)]
+    rows.append(_quantitative_row("Take the sum of—\nA;\nB; and\nC.",key="usc02.xml:6"))
+    repeated=p._quantity_schedule(rows,"arity")
+    assert len(repeated)==len(p._quantity_schedule(rows,"uniform"))==4*len(rows)
+    assert sum("usc02.xml:6/" in r["id"] for r in repeated)==8
+    with pytest.raises(ValueError):
+        p._quantity_schedule([dict(rows[0],split="holdout")],"arity")

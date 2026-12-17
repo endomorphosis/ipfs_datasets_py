@@ -1142,6 +1142,8 @@ def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, ep
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
     if alphabet_check is not None:
         settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
+    if schema==_QUANTITY_FIT:
+        settings["slot_policy"]+=" with visible numerical words, boundaries and punctuation"
     if schema in _ATTR_CODECS:
         settings["slot_policy"]+=" plus initial phrase, modal and attribution spellings"
         if schema==_ATTR_RUNS:
@@ -4609,7 +4611,10 @@ def _save_modal_pairs(out,partitions,pool,counts,groups,pair):
             require(partitions.binding_for(row["parents"][0]["parent"])["split"]==split,"different split")
             counts[split]+=1
             counts[split+":ambiguous"]+=int(len(row["readings"])>1)
-            if "modes" in row:
+            if "quantity" in row:
+                counts[split+":arity:"+str(row["arity"])]+=1
+                counts[split+":continuation"]+=int(row["continuation"])
+            elif "modes" in row:
                 counts[split+":mixed"]+=int(len(set(row["modes"]))>1)
             else:
                 counts[split+":participant"]+=int(row["participant"])
@@ -5017,24 +5022,34 @@ def _attr_declaration(row,term,*,strategies=False,recipe="reuse"):
 def _attr_module(rows,forecasts,*,strategies=False,recipe="reuse",runs=False):
     from functools import partial
     stream,output=partial(_attr_stream,runs=runs),partial(_attr_output,runs=runs)
-    module="USCodeAttributionDecoder.lean"
-    paths={"USCodeAttributionDecoder."+k:module for k in
+    return _packet_module(rows,forecasts,strategies,recipe,stream,output,quantity=False)
+
+
+def _quantity_module(rows,forecasts,*,strategies=False,recipe="reuse"):
+    return _packet_module(rows,forecasts,strategies,recipe,_quantity_stream,_quantity_output,quantity=True)
+
+
+def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity):
+    decoder="USCodeQuantityDecoder" if quantity else "USCodeAttributionDecoder"
+    module=decoder+".lean"
+    declare=_quantity_declaration if quantity else _attr_declaration
+    paths={} if quantity else {"USCodeAttributionDecoder."+k:module for k in
            ("reflectsStatus","reflectsActor","noClassification","independentRoles")}
-    code,items,attempts=[_ATTR_LEAN],[],[]
+    code,items,attempts=[_QUANTITY_LEAN if quantity else _ATTR_LEAN],[],[]
     expected=bytearray()
     require(rows and forecasts and all(len(v)==len(rows) for v in forecasts.values())
-            and len({r["id"] for r in rows})==len(rows),"invalid attribution predictions")
+            and len({r["id"] for r in rows})==len(rows),"invalid packet predictions")
     for j,row in enumerate(rows):
         key=row["id"]
-        require(source._clause_key(key),"unexpected attribution identifier")
+        require(source._clause_key(key+":0" if quantity else key),"unexpected source identifier")
         results={name:_replay_pair(row,v[j],stream,output) for name,v in forecasts.items()}
         support=[name for name,(fwd,rev) in results.items() if fwd and (rev or not strategies)]
         names=[]
         if support:
             term=forecasts[support[0]][j]["encode"]["value"]
-            require(all(forecasts[k][j]["encode"]["value"]==term for k in support),"different attribution predictions")
-            program,names,ns,observed=_attr_declaration(row,term,strategies=strategies,recipe=recipe)
-            require(not paths.keys() & set(names),"duplicate attribution theorem")
+            require(all(forecasts[k][j]["encode"]["value"]==term for k in support),"different packet predictions")
+            program,names,ns,observed=declare(row,term,strategies=strategies,recipe=recipe)
+            require(not paths.keys() & set(names),"duplicate packet theorem")
             code.append(program)
             paths.update(dict.fromkeys(names,module))
             expected.extend(observed)
@@ -5042,24 +5057,36 @@ def _attr_module(rows,forecasts,*,strategies=False,recipe="reuse",runs=False):
         attempts.append(dict(id=key,row_sha256=sha(wire(row)),arms={k:{
             "encode_exact":a,"decode_exact":b,"expected_proofs":names if k in support else []}
             for k,(a,b) in results.items()}))
-    require(len(paths)==(6 if strategies else 5)*len(items)+4,"lost attribution theorem")
+    if quantity:
+        wanted=sum(3+int(strategies)+len(row["readings"]) for row,res in zip(rows,attempts,strict=True)
+                   if any(r["expected_proofs"] for r in res["arms"].values()))
+    else:
+        wanted=(6 if strategies else 5)*len(items)+4
+    require(len(paths)==wanted,"lost decoder theorem")
     blocks=[]
     for i in range(0,len(items),32):
         block="block"+str(i)
         blocks.append(block)
         code.append("def "+block+" : List (String × Packet) := [\n  "+",\n  ".join(items[i:i+32])+"]\n")
     code.append("def decoded : List (List (String × Packet)) := ["+",".join(blocks)+"]\n")
-    code.append("end USCodeAttributionDecoder\n")
+    code.append("end "+decoder+"\n")
     return "".join(code),paths,attempts,bytes(expected)
 
 
 def _attr_check(inputs,exe,binaries,code,paths,expected,*,out):
+    return _packet_check(inputs,exe,binaries,code,paths,expected,out=out,quantity=False)
+
+
+def _packet_check(inputs,exe,binaries,code,paths,expected,*,out,quantity):
     from . import uscode_definitions as defs
 
+    decoder="USCodeQuantityDecoder" if quantity else "USCodeAttributionDecoder"
+    reader=_quantity_decoder_readback if quantity else _attr_readback
+    message="checked quantity roles\n" if quantity else "checked attribution roles\n"
     build=defs._import_local(inputs,code,paths,executable=exe,binaries=binaries,
-                             module="USCodeAttributionDecoder",out=out)
-    dispatch=(defs._compiled_replay(inputs,receipt=build,script_source=_attr_readback(),expected=expected,
-                    out=out,executable=exe,expected_stdout="checked attribution roles\n")
+                             module=decoder,out=out)
+    dispatch=(defs._compiled_replay(inputs,receipt=build,script_source=reader(),expected=expected,
+                    out=out,executable=exe,expected_stdout=message)
               if build["passed"] and expected else {"passed":False})
     return {**build,"import_passed":build["passed"],"dispatch":dispatch,
             "passed":bool(build["passed"] and dispatch["passed"] and dispatch["rows"]==expected.count(b"\n"))}
@@ -5206,3 +5233,558 @@ def evaluate_attribution_models(directory,*,manifest_sha256,partitions,models,ou
     return _finish_evaluation(out,lock,checked,results,attempts,started,
         "One exact forward term per source, including controls. The grammar supplies both weak targets and the "
         "deterministic control. Check separate status and directive readings. No meaning or authority selected.")
+
+
+_QUANTITY_COHORT="legal-uslm-quantity-cohort/v1"
+_QUANTITY_FIT="legal-uslm-quantity-copy/v1"
+_QUANTITY_FIELDS=("prefix","cue","delimiter","ordered_items","operators")
+_QUANTITY_HEAD=re.compile(r"aggregateOf ("+_LIST_STR+r") ("+_LIST_STR+r") ("+_LIST_STR+r") \[")
+_QUANTITY_ITEM=re.compile(r"\(("+_LIST_STR+r"), ("+_LIST_STR+r")\)")
+_QUANTITY_STOP=re.compile(r"\] \[(\.[a-z]+(?:, \.[a-z]+)?)\]\Z")
+_QUANTITY_END={**_LIST_END,"":"empty",**{p+" "+w:t+w.title()
+    for p,t in (("","bare"),(",","comma"),(";","semi")) for w in ("plus","minus","but","over","by","times")}}
+_QUANTITY_WORD={"sum":"Sum","average":"Average","aggregate":"Aggregate","difference":"Difference",
+    "lesser":"Lesser","smaller":"Smaller","larger":"Larger","greater":"Greater","maximum":"Maximum",
+    "product":"Product","total":"Total","excess":"Excess"}
+
+
+def _quantity_lex(wording):
+    """Lex only visible words and punctuation. Do not tag operations or query any model targets."""
+    from . import uscode_definitions as defs
+
+    require(type(wording) is str and len(wording.encode())<=16384 and
+            not re.search(r"[\x00-\x09\x0b-\x1f]",wording),"invalid quantity wording")
+    _,parts=source.enumeration_boundaries(wording.split("\n"))
+    require(parts and 3<=len(parts)<=10,"unrecognized quantity boundary")
+    text,end=parts[0]
+    cue=defs._ENUM_MEASURES.search(text)
+    require(cue and cue.start()>1 and text[cue.start()-1]==" " and cue[0].split()[0] in _QUANTITY_WORD,
+            "no arithmetic cue")
+    items=[]
+    for i,(s,t) in enumerate(parts[1:]):
+        # Only an internal boundary can introduce a second operand.
+        marker=re.search(r"[,;]? (?:over|by|times)$",s) if i==0 and len(parts)==3 and not t else None
+        if marker:
+            s,t=s[:marker.start()],marker[0]
+        require(s and t in _QUANTITY_END,"unrecognized quantity suffix")
+        items.append([s,t])
+    return [text[:cue.start()-1],cue[0],end,items]
+
+
+def _quantity_words(fields):
+    prefix,cue,stop,items=fields[:4]
+    return "\n".join([prefix+" "+cue+stop,*(s+t for s,t in items)])
+
+
+def _quantity_rule(wording):
+    from . import legal_relational_contrast as contrast
+    fields=_quantity_lex(wording)
+    cue=fields[1]
+    readings=list(contrast.quantity_options(cue,len(fields[-1])))
+    join,_=source.enumeration_boundaries(wording.split("\n"))
+    suffix=fields[-1][0][1]
+    require(readings and (join and cue!="excess of" or join is None and len(fields[-1])==2 and (
+            cue=="excess of" and suffix.endswith(" over") or cue=="product of" and
+            suffix.endswith((" by"," times")))),"unbound quantity rule")
+    return fields+[readings]
+
+
+def quantity_term(fields):
+    """A safe expression language. Well-typed rival readings may still be wrong for a given cue."""
+    from . import legal_relational_contrast as contrast
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+    require(isinstance(fields,(list,tuple)) and len(fields)==5,"wrong quantity fields")
+    prefix,cue,stop,items,ops=fields
+    require(all(type(v) is str for v in fields[:3]) and type(items) is list and 2<=len(items)<=9
+            and all(type(p) is list and len(p)==2 and all(type(s) is str for s in p) for p in items)
+            and type(ops) is list and 1<=len(ops)<=2 and all(type(v) is str and v in
+                contrast._QUANTITY_FOLDS+(contrast._QUANTITY_PAIRS if len(items)==2 else ()) for v in ops)
+            and len(set(ops))==len(ops),"invalid quantity constructor")
+    require(_quantity_lex(_quantity_words(fields))==list(fields[:4]),"ambiguous quantity spelling")
+    return ("aggregateOf "+" ".join(map(string,[prefix,cue,stop]))+
+            " ["+", ".join("("+string(s)+", "+string(t)+")" for s,t in items)+
+            "] ["+", ".join("."+v for v in ops)+"]")
+
+
+def parse_quantity_term(value):
+    require(type(value) is str and len(value.encode())<=65536,"unbounded quantity term")
+    head=_QUANTITY_HEAD.match(value)
+    require(head,"invalid aggregate constructor")
+    pos=head.end()
+    items=[]
+    while True:
+        item=_QUANTITY_ITEM.match(value,pos)
+        require(item and len(items)<9,"invalid quantity item")
+        items.append(list(map(json.loads,item.groups())))
+        pos=item.end()
+        if not value.startswith(", ",pos):
+            break
+        pos+=2
+    end=_QUANTITY_STOP.match(value,pos)
+    require(end,"malformed operation list")
+    fields=[*map(json.loads,head.groups()),items,end[1][1:].split(", .")]
+    require(quantity_term(fields)==value,"noncanonical quantity expression")
+    return fields
+
+
+def quantity_prose(value):
+    return _quantity_words(parse_quantity_term(value))
+
+
+def _quantity_stream(value,direction,*,inputs=None):
+    require(direction in ("encode","decode"),"unknown quantity direction")
+    term=direction=="decode"
+    fields=parse_quantity_term(value) if term else _quantity_lex(value)
+    prefix,cue,stop,items=fields[:4]
+    if inputs is None:
+        inputs,table=_literal_map([prefix,*(s for s,_ in items)],reserved=(),run_handle=True)
+    else:
+        table={v:k for k,v in inputs.items()}
+    require(prefix in inputs and all(s in inputs for s,_ in items),"unavailable quantity literal")
+    a,b=cue.split()
+    tokens=[inputs[prefix],"word"+_QUANTITY_WORD[a],"link"+b,"stop"+_QUANTITY_END[stop]]
+    if term:
+        tokens[0:0]=["aggregate"]
+        tokens.extend("operator"+v for v in fields[4])
+    for s,t in items:
+        tokens.extend(["operand" if term else "line",inputs[s],"stop"+_QUANTITY_END[t]])
+    return " ".join(tokens),table
+
+
+def _quantity_output(tokens,direction,table):
+    require(direction in ("encode","decode") and 10<=len(tokens)<=34,"invalid quantity tokens")
+    raw=list(tokens)
+    term=direction=="encode"
+    if term:
+        require(raw.pop(0)=="aggregate","missing aggregate")
+    labels=_decoded_tags(_QUANTITY_WORD)
+    ends=_decoded_tags(_QUANTITY_END)
+    prefix=table.get(raw[0])
+    word=labels.get(raw[1][4:])
+    tail=ends.get(raw[3][4:])
+    require(prefix and word and tail is not None and raw[2] in ("linkof","linkbetween","linkby"),
+            "damaged quantity lead")
+    cursor=4
+    options=[]
+    while cursor<len(raw) and raw[cursor].startswith("operator"):
+        options.append(raw[cursor][8:])
+        cursor+=1
+    require((1<=len(options)<=2 if term else not options) and
+            (len(raw)-cursor)%3==0 and len(raw)-cursor>=6,"missing operations or items")
+    items=[]
+    for i in range(cursor,len(raw),3):
+        stem=table.get(raw[i+1])
+        mark=ends.get(raw[i+2][4:])
+        require(stem and mark is not None,"damaged quantity operand")
+        items.append([stem,mark])
+    fields=[prefix,word+" "+raw[2][4:],tail,items,options]
+    value=quantity_term(fields) if term else _quantity_words(fields)
+    rebuilt,_=_quantity_stream(value,"decode" if term else "encode",inputs={v:k for k,v in table.items()})
+    require(rebuilt.split()==list(tokens),"changed arithmetic alphabet")
+    return value
+
+
+def _quantity_pair(row,direction):
+    a,b,inv=("wording","term","decode") if direction=="encode" else ("term","wording","encode")
+    start,table=_quantity_stream(row[a],direction)
+    end,_=_quantity_stream(row[b],inv,inputs={v:k for k,v in table.items()})
+    require(_quantity_output(end.split(),direction,table)==row[b],"non-reversible arithmetic pair")
+    return dict(id=row["id"]+"/"+direction,direction=direction,source=start,target=end)
+
+
+def _quantity_entry(r,raw,formulas,controls):
+    """Join a checked operator and ordered slots to the exact words Lean read from its book."""
+    from types import SimpleNamespace
+    from . import uscode_definitions as defs
+
+    n=r["arity"]
+    pieces=r["pieces"]
+    require(r["status"]=="hypothesis" and len(pieces)==n+1+int(r["continuation"] is not None)
+            and len(raw)==len(pieces)+2 and r["source_sha256"]==pieces[0]["sha256"]
+            and r["prior"]["id"]==r["id"]==r["member"]+":"+str(r["block"])
+            and all(r[k] is False for k in defs._LIMITS) and sha(b"".join(raw))==r["readback_sha256"]
+            and sha(b"".join(raw[1:]))==r["prior"]["readback_sha256"],"changed quantity observation")
+    material,words={},[]
+    for piece,line in zip(pieces,raw[2:],strict=True):
+        cols=line.decode().removesuffix("\n").split("\t")
+        require(len(cols)==10 and piece["sha256"]==piece["source_join"]["sha256"]
+                and piece["block"]==piece["source_join"]["block"],"lost quantity block")
+        words.append(cols[8]+cols[9])
+        material[piece["block"]]=(SimpleNamespace(row=dict(text=words[-1],owner=r["owner"])),)
+    require(defs._binding_segments(r,material)==b"".join(raw[2:]),"changed quantity material")
+    check=dict(r,status="group",gap="aggregate",mapping="group",children=list(range(n)))
+    roles=defs._quantity_operands(check,material)
+    require(roles["status"]=="hypothesis" and all(r[k]==v for k,v in roles.items()),
+            "different quantity roles")
+    wording="\n".join(words[:n+1])
+    fields=_quantity_rule(wording)
+    term=quantity_term(fields)
+    cue=r["operator"]
+    slots=[cue["utf8_start"],cue["utf8_end"],cue["text"]]
+    for operand in r["operands"]:
+        v=operand["value"]
+        slots.extend([v["utf8_start"],v["utf8_end"],v["text"],operand["separator"]])
+    require(raw[0]==defs._tsv("Q",r["id"],",".join(r["markers"]),*slots)
+            and fields[1]==cue["text"] and fields[4]==r["readings"] and fields[3]==[
+                [v["value"]["text"],v["separator"]+p["suffix"]]
+                for v,p in zip(r["operands"],pieces[1:n+1],strict=True)]
+            and quantity_prose(term)==wording,"lost operand boundary")
+    targets={"q:result":r["id"]+"/result",**{"q:item"+str(j):r["member"]+":"+str(piece["block"])+"/operand"
+             for j,piece in enumerate(pieces[1:n+1])}}
+    for marker,link in zip(r["markers"],r["equations"],strict=True):
+        template=formulas[marker]
+        require(link==dict(template=marker,lean=template["lean"],sha256=sha(wire(template)),slots=targets)
+                and template["arity"]==n,"wrong quantity bridge")
+    if len(fields[4])>1:
+        pair,=[v for v in controls[str(n)]["comparisons"] if {v["left"],v["right"]}==set(fields[4])]
+        require(r["same_result_tests"]==pair,"changed quantity contrast")
+    parents=[p["source_join"] for p in pieces]
+    require((r["split"] is not None)==defs._joint_section(parents) and
+            (r["split"] is None or r["split"]==parents[0]["split"]),"wrong arithmetic partition")
+    return dict(id=r["id"],source=r["id"],member=r["member"],split=r["split"],parents=parents,
+                normalized=wording,wording=wording,term=term,quantity=cue["text"],arity=n,readings=fields[4],
+                operators="+".join(fields[4]),equations=r["equations"],continuation=r["continuation"] is not None,
+                warnings=r["warnings"],sha256=sha(wire(r)),readback_sha256=r["readback_sha256"])
+
+
+def _checked_quantities(quantities,quantities_sha256):
+    from . import uscode_definitions as defs, legal_relational_contrast as contrast
+
+    m=defs._pinned_json(quantities/"receipt.json",quantities_sha256)
+    replay=m["dispatch"]
+    code,paths,formulas=contrast.quantity_proofs(m["arities"])
+    controls={str(n):contrast._quantity_models(n) for n in m["arities"]}
+    require(m["schema"]==defs._QUANTITIES and m["module"]=="USCodeQuantity" and m["passed"]
+            and m["import_passed"] and not m["diagnostics"] and replay["passed"] and replay["match"]
+            and m["axiom_reports"]==m["expected"]==len(paths)>0 and all(m[k] is False for k in defs._LIMITS)
+            and m["source_sha256"]==sha(code.encode()) and m["theorems_sha256"]==sha(wire(paths))
+            and replay["source_sha256"]==sha(defs._quantity_readback().encode())
+            and m["files"]["formulas.json"]==sha(wire(formulas)) and m["files"]["controls.json"]==sha(wire(controls))
+            and set(m["files"])=={"formulas.json","controls.json","inventory.jsonl","blocks.tsv","quantities.tsv"},
+            "different quantity theorem or interpretation")
+    source._stage_checked_files(quantities,m["files"],keep=False)
+    raw=(quantities/"observed.tsv").read_bytes()
+    require(sha(raw)==replay["observed_sha256"]==replay["expected_sha256"] and
+            raw.count(b"\n")==replay["rows"]==m["counts"]["observed_rows"],"different arithmetic readback")
+    lines=iter(raw.splitlines(keepends=True))
+    for _,control in defs._quantity_controls({int(k):v for k,v in controls.items()}):
+        require(next(lines,None)==control,"different arithmetic control")
+    return m,formulas,controls,lines
+
+
+def _quantity_sources(quantities,bodies,crosswalk,partitions,*,quantities_sha256,bodies_sha256,crosswalk_sha256):
+    from . import uscode_definitions as defs
+    book=defs._pinned_json(bodies/"receipt.json",bodies_sha256)
+    parents=source.open_crosswalk(crosswalk,inventory_sha256=book["inventory_sha256"],
+                                  crosswalk_sha256=crosswalk_sha256)
+    m,formulas,controls,lines=_checked_quantities(quantities,quantities_sha256)
+    require(parents["splits"]==partitions.verification_summary() and book["passed"]
+            and m["bodies_sha256"]==bodies_sha256 and m["crosswalk_sha256"]==crosswalk_sha256
+            and m["inventory_sha256"]==book["inventory_sha256"],"different quantity sources")
+    selected={}
+    counts=Counter()
+    with (quantities/"inventory.jsonl").open("rb") as stream:
+        for r in map(json.loads,stream):
+            counts[r["status"]]+=1
+            if r["status"]=="open":
+                continue
+            raw=[next(lines,b"") for _ in range(len(r["pieces"])+2)]
+            item=_quantity_entry(r,raw,formulas,controls)
+            for piece in r["pieces"]:
+                k=r["member"],piece["block"]
+                require(k not in selected,"overlapping quantity pieces")
+                selected[k]=(piece,r["owner"])
+            yield item
+    require(next(lines,None) is None and counts==Counter({k:m["counts"][k] for k in ("open","hypothesis")})
+            and m["counts"]["pieces"]==len(selected),"incomplete arithmetic census")
+    aligned=source._crosswalk_stream(crosswalk,parents)
+    for (member,block,text,parts),(k,parent) in zip(source.body_blocks(bodies,book),aligned,strict=True):
+        require(member==k and block==parent["block"],"unaligned quantity crosswalk")
+        if (member,block) in selected:
+            piece,owner=selected.pop((member,block))
+            require(piece["source_join"]==parent and piece["sha256"]==sha(text.encode()) and
+                    (piece["node"],owner,*piece["begin"])==parts[0][1:5],"different operand source")
+    require(not selected,"missing arithmetic source")
+
+
+def prepare_quantity_pairs(quantities,bodies,crosswalk,*,quantities_sha256,bodies_sha256,crosswalk_sha256,
+                           partitions,out):
+    """One target per source cluster. Competing operations stay in the same ordered expression."""
+    from . import uscode_definitions as defs, legal_relational_contrast as contrast
+    pins=dict(quantities_sha256=quantities_sha256,bodies_sha256=bodies_sha256,crosswalk_sha256=crosswalk_sha256)
+    counts,groups,pool=Counter(),defaultdict(list),[]
+    for item in _quantity_sources(quantities,bodies,crosswalk,partitions,**pins):
+        _screen_modal_pair(item,counts,_quantity_pair,"quantity token budget")
+        pool.append(item)
+    files=_save_modal_pairs(out,partitions,pool,counts,groups,_quantity_pair)
+    result=dict(schema=_QUANTITY_COHORT,partitions=partitions.verification_summary(),**pins,counts=counts,
+        files=files,producer=file_sha(Path(__file__)),decisions=file_sha(out/"decisions.jsonl"),
+        dependencies={k.__name__:file_sha(Path(k.__file__)) for k in (defs,source,contrast)},
+        exposure_titles=sorted(_EXPOSURE),near_duplicate_threshold=_NEAR,
+        unit="one enumerated quantitative subexpression per retained source cluster, continuation excluded",
+        target="all template readings, ordered quantities and surface suffixes. No unit or outer effect.",
+        meaning_selected=False,**_LIMITS)
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+def read_quantity_pairs(directory,*,manifest_sha256,partitions,split,operation):
+    from . import uscode_definitions as defs
+
+    rows=_read_modal_pairs(directory,manifest_sha256,partitions,split,operation,_QUANTITY_COHORT)
+    for r in rows:
+        fields=parse_quantity_term(r["term"])
+        n=r["arity"]
+        require(r["id"]==r["source"]==r["member"]+":"+str(r["parents"][0]["block"])
+                and type(r["continuation"]) is bool and n==len(fields[3])
+                and len(r["parents"])==1+n+int(r["continuation"]) and defs._joint_section(r["parents"])
+                and r["split"]==r["parents"][0]["split"]==split and r["quantity"]==fields[1]
+                and r["readings"]==fields[4] and r["operators"]=="+".join(r["readings"])
+                and r["wording"]==r["normalized"]==_quantity_words(fields) and fields==_quantity_rule(r["wording"])
+                and [sha(v.encode()) for v in r["wording"].split("\n")]==[p["sha256"] for p in r["parents"][:n+1]]
+                and [v["template"] for v in r["equations"]]==[op.capitalize()+str(n) for op in fields[4]],
+                "different quantity target")
+    return rows
+
+
+def _quantity_examples(rows):
+    return [_quantity_pair(r,d) for r in rows for d in ("encode","decode")]
+
+
+def _quantity_schedule(rows,schedule):
+    if schedule=="arity":
+        labels=sorted({r["arity"] for r in rows})
+        return _repeated_pairs(rows,schedule,_quantity_examples,"arity","arity",labels,balance_extra=True)
+    return _repeated_pairs(rows,schedule,_quantity_examples,"operations","operators",
+        ("total","least","greatest","product","mean","difference+excess","difference+distance"),
+        balance_extra=True)
+
+
+def _quantity_strata(r):
+    return ("options="+r["operators"],"arity="+str(r["arity"]),
+            "several" if len(r["readings"])>1 else "single","trailing" if r["continuation"] else "no_tail")
+
+
+def _quantity_metrics(loaded,rows,*,ablation=None,cycles=True):
+    def generate(v,d):
+        return _copy_generate(loaded,v,d,ablation=ablation,stream_for=_quantity_stream,
+                              emit=_quantity_output,maximum=35)
+    return _copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,examples=_quantity_examples(rows),
+        generate=generate,parse=parse_quantity_term,prose=quantity_prose,roles=_QUANTITY_FIELDS,keys=_quantity_strata)
+
+
+def train_quantity_model(directory,*,manifest_sha256,partitions,out,hidden=8,epochs=3,seed=1729,
+                         parent_report=None,parent_sha256=None,schedule="once"):
+    def read(split):
+        return read_quantity_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                   split=split,operation=_OPERATIONS[split])
+    train,valid=read("train"),read("validation")
+    batches=[_quantity_schedule(items,schedule) for items in _definition_batches(train)]
+    return _fit_copy(train,valid,batches,_quantity_examples(valid),manifest_sha256=manifest_sha256,out=out,
+        hidden=hidden,epochs=epochs,seed=seed,parent_report=parent_report,parent_sha256=parent_sha256,
+        schedule=schedule,schema=_QUANTITY_FIT,evaluate=_quantity_metrics,alphabet_check=manifest_sha256)
+
+
+_QUANTITY_SEARCH="quantity-expressions/v1"
+
+
+def _quantity_rivals(fields):
+    """Finite changes of arithmetic with every opaque operand retained in its original order."""
+    from . import legal_relational_contrast as contrast
+    n=len(fields[3])
+    for label in ("sum of","product of","lesser of","greater of","average of","difference between","excess of"):
+        other=list(contrast.quantity_options(label,n))
+        if not other or other==fields[4]:
+            continue
+        # The forward rival predicts a different equation with identical wording.
+        # The reverse rival changes only the cue and a required internal separator.
+        rival=[*fields[:4],other]
+        items=[p.copy() for p in fields[3]]
+        if label=="excess of":
+            items[0][1]=", over"
+        elif fields[1]=="excess of" or (fields[1]=="product of" and items[0][1].endswith((" by"," times"))):
+            items[0][1]="; and"
+        wording=_quantity_words([fields[0],label,fields[2],items])
+        require(_quantity_rule(wording)[4]==other,"unlicensed quantitative rival")
+        yield rival,wording
+
+
+def _quantity_candidate(fields,wording,direction,table):
+    encode=direction=="encode"
+    value=quantity_term(fields) if encode else wording
+    tokens,_=_quantity_stream(value,"decode" if encode else "encode",inputs={v:k for k,v in table.items()})
+    require(_quantity_output(tokens.split(),direction,table)==value,"changed alternative arithmetic")
+    return tokens
+
+
+def _quantity_language(value,direction):
+    stream,table=_quantity_stream(value,direction)
+    forward=direction=="encode"
+    fields=_quantity_rule(value) if forward else parse_quantity_term(value)
+    wording=_quantity_words(fields)
+    direct=quantity_term(fields) if forward else wording
+    options={_quantity_candidate(v,t,direction,table) for v,t in [(fields,wording),*_quantity_rivals(fields)]}
+    return stream,table,sorted(options),direct
+
+
+def _compare_quantities(loaded,rows):
+    def decode(value,direction):
+        return _constrained_local(loaded,value,direction,language=_quantity_language,
+            stream_for=_quantity_stream,emit=_quantity_output,policy=_QUANTITY_SEARCH,observable_only=True,maximum=35)
+    result=_compare_local(loaded,rows,policy=_QUANTITY_SEARCH,generate=decode,keys=_quantity_strata)
+    result["scope"]=("Quantity grammar supplies operand order, literal spans and punctuation. Model ranks "+
+        "candidate operations or surface cues. The rules-only control uses the weak target grammar.")
+    return result
+
+
+_QUANTITY_LEAN=r'''import USCode
+import USCodeQuantity
+namespace USCodeQuantityDecoder
+open USCodeQuantity
+set_option autoImplicit false
+
+structure Packet where
+  lead : String
+  cue : String
+  mark : String
+  items : List (String × String)
+  ops : List Op
+
+def aggregateOf (s c d : String) (items : List (String × String)) (ops : List Op) : Packet :=
+  ⟨s,c,d,items,ops⟩
+
+def Packet.words (p : Packet) : List String :=
+  (p.lead ++ " " ++ p.cue ++ p.mark) :: p.items.map (fun z => z.1 ++ z.2)
+
+def Packet.left (p : Packet) : Op := p.ops.headD .total
+def Packet.right (p : Packet) : Op := p.ops.getLastD .total
+'''
+
+_QUANTITY_GOAL="""(a : Arithmetic) (env : String → Rat) :
+    (∃ v, equation a emitted.left (values env) v ∧ equation a emitted.right (values env) v) ↔
+      amount a emitted.left (values env) = amount a emitted.right (values env)"""
+_QUANTITY_BODIES={
+    "reuse":"reconcile a _ _ _ rfl rfl",
+    "directions":("⟨fun ⟨_,l,r⟩ => l.2.symm.trans r.2,\n"
+                  "   fun eq => ⟨_,⟨rfl,rfl⟩,⟨rfl,eq⟩⟩⟩"),
+}
+
+
+def _quantity_decoder_readback():
+    from . import uscode_definitions as defs
+    script=defs._quantity_readback()
+    roles="def rolesFor"+script.split("def rolesFor")[1].split("def readAmount")[0]
+    return "import USCodeQuantityDecoder\nopen USCodeQuantity USCodeQuantityDecoder\n"+roles+r'''
+def answer (p : Packet) : Option (List String) := do
+  let candidates ← rolesFor p.cue
+  guard (candidates.map Prod.snd == p.ops)
+  let mut names := #[]
+  for (k,v) in candidates do
+    let n := p.items.length
+    let name := k ++ toString n
+    guard (checked.contains (name,n,v))
+    names := names.push name
+  return [String.intercalate "," names.toList,p.lead,p.cue,p.mark] ++ p.words ++
+    p.items.flatMap (fun z => [z.1,z.2])
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for block in decoded do
+      for (key,p) in block do
+        let some row := answer p | throw (IO.userError ("wrong quantity " ++ key))
+        h.putStrLn (String.intercalate "\t" (key :: row))
+  IO.println "checked quantity roles"
+'''
+
+
+def _quantity_declaration(row,term,*,strategies=False,recipe="reuse"):
+    from . import uscode_definitions as defs
+
+    fields=parse_quantity_term(term)
+    prefix,cue,stop,items,ops=fields
+    n=len(items)
+    markers=[s.capitalize()+str(n) for s in ops]
+    require(recipe in _QUANTITY_BODIES and row["term"]==term and fields==_quantity_rule(row["wording"])
+            and row["readings"]==ops and row["arity"]==n and row["quantity"]==cue and
+            markers==[v["template"] for v in row["equations"]],"unbound numerical term")
+    namespace="Expr"+sha(wire([row["id"],term]))
+    expected=defs._tsv(row["id"],",".join(markers),prefix,cue,stop,*row["wording"].split("\n"),
+                       *(s for v in items for s in v))
+    expr=re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+    places="["+",".join('env "q:item'+str(j)+'"' for j in range(n))+"]"
+    labels="["+", ".join("."+s for s in ops)+"]"
+    code=["namespace "+namespace,"def emitted : Packet := "+expr,
+          "def values (env : String → Rat) : List Rat := "+places,
+          "theorem complete : emitted.ops = "+labels+" := rfl",
+          "theorem ordered : emitted.items.map Prod.fst = ["+
+              ",".join(_list_literal(s) for s,t in items)+"] := rfl"]
+    names=["complete","ordered"]
+    for i,(marker,link) in enumerate(zip(markers,row["equations"],strict=True)):
+        k="left" if i==0 else "right"
+        require(link["lean"]=="USCodeQuantity.bridge"+marker,"changed bridge name")
+        names.append(k+"Bridge")
+        code.append(f'''theorem {k}Bridge (a : Arithmetic) (env : String → Rat) (t : Nat) :
+    native{marker} (valuation env (interpret a)) t ↔ equation a emitted.{k} (values env) (env "q:result") :=
+  bridge{marker} a env t''')
+    for k,proof in _QUANTITY_BODIES.items():
+        if strategies or k==recipe:
+            names.append(k if strategies else "semantics")
+            code.append("theorem "+names[-1]+" "+_QUANTITY_GOAL+" :=\n  "+proof)
+    code.extend("#print axioms "+k for k in names)
+    code.append("end "+namespace+"\n")
+    return "\n".join(code),["USCodeQuantityDecoder."+namespace+"."+k for k in names],namespace,expected
+
+
+def evaluate_quantity_models(directory,*,manifest_sha256,partitions,models,out,updates=(),proof_policy=None,**local):
+    """Replay all enrolled predictions, lock on validation and verify selected expressions and controls."""
+    from . import uscode_proof_feedback as feedback
+    import time
+    import torch
+
+    started=time.monotonic()
+    require(torch.get_num_threads()==1 and 0<len(models) and len(models)+3*len(updates)<=24,
+            "bounded CPU quantity evaluation")
+    def read(split):
+        return read_quantity_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                   split=split,operation=_OPERATIONS[split])
+    train,valid=read("train"),read("validation")
+    proof,inputs,exe=verified=feedback._quantity_evidence(directory,manifest_sha256,local)
+    parents,replays=_fit_roster(models,manifest_sha256,train,valid,scheme={_QUANTITY_FIT},
+        stages_for=lambda group,schedule,schema:_quantity_schedule(group,schedule),
+        tune_for=lambda group,schema:_quantity_examples(group))
+    require(all(r["alphabet_check"]==manifest_sha256 for r in parents.values())
+            and len({digest for _,digest in updates})==len(updates),"different quantity roster")
+    for path,digest in updates:
+        matched=feedback._reopen_witnesses(path,digest,frames=None,local=local,manifest_sha256=manifest_sha256,
+                                           train=train,validation=valid,parents=parents,quantities=True)
+        replays.extend((*entry,digest) for entry in matched)
+    recipe,policy="reuse",None
+    if proof_policy is not None:
+        evidence,cache_pin,document,digest=proof_policy
+        wanted=feedback._pinned(Path(document),digest)
+        target=wanted["parent_sha256"]
+        require(target in parents,"unknown quantity strategy parent")
+        location,=[p for p,v in models if v==target]
+        data=feedback._quantity_strategy_data(directory,manifest_sha256,partitions,location,target,local,verified=verified)
+        rebuilt=feedback._cached_list_policy(data,Path(evidence),cache_pin,quantity=True)
+        require(wire(rebuilt)==wire(wanted) and digest==sha(wire(rebuilt)),"quantity strategy mismatch")
+        recipe=rebuilt["preferred"]
+        policy=dict(cache=cache_pin,policy=digest,parent=target,updates=rebuilt["updates"])
+    selected=_rank_definition_models([r for _,_,r,_ in replays],groups=("several","single","trailing","41+"))
+    lock=_freeze(replays,selected,schema="legal-uslm-quantity-evaluation/v1",search_policy=_QUANTITY_SEARCH,
+        models=models,updates=updates,manifest_sha256=manifest_sha256,library_sha256=local["quantities_sha256"],
+        policy="validation both, worst challenge group, bound, cycles, summed directional NLL, smaller model",
+        extra={"proof_strategy":recipe,"proof_policy":policy,"source_archive":proof["source_archive"],
+               "proof_body_bytes":len(_QUANTITY_BODIES[recipe].encode()),
+               "inputs":"normalized chapeau and ordered source items, excluding the outer continuation",
+               "selection_uses_free_generation_only":False,"loss_breaks_ties":True})
+    rows,forecasts,results=_evaluate_locked(read,valid,replays,selected,out=out,lock=lock,
+        evaluate=lambda model,rs,report:_quantity_metrics(model,rs),compare=_compare_quantities)
+    feedback._quantity_links(local,rows)
+    code,paths,attempts,expected=_quantity_module(rows,forecasts,recipe=recipe)
+    (out/"attempts.json").write_bytes(wire(attempts))
+    checked=_packet_check(inputs,exe,proof["binaries"],code,paths,expected,out=out,quantity=True)
+    return _finish_evaluation(out,lock,checked,results,attempts,started,
+        "Check exact forward predictions and controls once per source. Compare application of each candidate "
+        "operation to the same supplied quantities. Rules-only uses the weak target grammar. No assumption "
+        "of actual amounts, units, outer effects or interpretation authority.")

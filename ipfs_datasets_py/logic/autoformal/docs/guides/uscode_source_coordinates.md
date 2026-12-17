@@ -1620,6 +1620,89 @@ normalized blocks, leaving 228,450 untouched nonempty and 872 blank.
 For 767 quantitative subexpressions a numeric literal or symbol was
 detected. No numeric literal is accepted as its legal value by this pass.
 
+## Training on quantitative expressions
+
+Use the verified quantity receipts above. The model sees one introduction
+and its ordered operands. It copies non-control strings through a local
+dictionary constructed from the current input. The original separator,
+punctuation and wording are reversible. The forward model must also
+predict the operation list. Both readings of signed versus floored or
+absolute subtraction belong in that list. The inverse model receives
+the proposed constructor. It can reconstruct the cue even when the
+associated operation is wrong. Score both directions and the operation
+list separately.
+
+```bash
+quantity=(--quantities "$OUT/quantities" --quantities-sha256 "$(file_pin "$OUT/quantities/receipt.json")")
+"${usc[@]}" quantity-pairs "${hf[@]}" "${bodies[@]}" "${quantity[@]}" \
+  --crosswalk "$OUT/crosswalk" --crosswalk-sha256 "$(file_pin "$OUT/crosswalk/manifest.json")" \
+  --out "$OUT/quantity-pairs"
+xp=("${hf[@]}" --pairs "$OUT/quantity-pairs" --pairs-sha256 "$(file_pin "$OUT/quantity-pairs/manifest.json")")
+quantified=("${introduced[@]}" "${quantity[@]}")
+qmodel=()
+quantity_parent() {
+  parent=()
+  if [[ "$1" != - ]]; then
+    local name="$OUT/quantity-fit-$1/report.json"
+    parent=(--parent-report "$name" --parent-sha256 "$(file_pin "$name")")
+  fi
+}
+while read -r id width epochs schedule start; do
+  quantity_parent "$start"
+  folder="$OUT/quantity-fit-$id"
+  "${usc[@]}" fit-quantities "${xp[@]}" --epochs "$epochs" --hidden "$width" --seed 1729 \
+    --schedule "$schedule" "${parent[@]}" --out "$folder" || exit 1
+  qmodel+=(--entry "$folder/report.json" "$(file_pin "$folder/report.json")")
+done <<'EOF'
+01 8 12 once -
+02 8 44 once 01
+03 8 36 operations 02
+04 16 56 once -
+05 16 44 uniform 04
+06 32 56 once -
+07 32 6 once 06
+08 32 15 uniform 07
+09 32 15 arity 07
+10 32 8 operations 09
+11 32 8 uniform 09
+EOF
+quantity_training=("${quantified[@]}" "${xp[@]}")
+for id in 01 02; do
+  if [[ "$id" == 01 ]]; then quantity_parent 05; else quantity_parent 10; fi
+  folder="$OUT/quantity-update-$id"
+  "${usc[@]}" update-quantities "${quantity_training[@]}" "${parent[@]}" \
+    --epochs 4 --reward-weight 0.35 --seed 1729 --out "$folder" || exit 1
+  qmodel+=(--updates "$folder/report.json" "$(file_pin "$folder/report.json")")
+done
+quantity_parent 05
+qproof="$OUT/quantity-strategies"
+qpolicy="$OUT/quantity-policy"
+"${usc[@]}" prove-quantity-strategies "${quantity_training[@]}" "${parent[@]}" --out "$qproof"
+qproofpin=$(file_pin "$qproof/receipt.json")
+"${usc[@]}" learn-quantity-strategies "${quantity_training[@]}" "${parent[@]}" \
+  --evidence "$qproof" --evidence-sha256 "$qproofpin" --out "$qpolicy"
+"${usc[@]}" evaluate-quantities "${quantity_training[@]}" "${qmodel[@]}" \
+  --proof-policy "$qproof" "$qproofpin" "$qpolicy/policy.json" "$(file_pin "$qpolicy/policy.json")" \
+  --out "$OUT/quantity-evaluation"
+```
+
+The [decoder experiment](../TRAINING_HISTORY.md#quantitative-decoder)
+records all 17 candidates and the frozen scores. The two feedback
+profiles use arithmetic counterexamples from the checked cache. The
+separate proof strategy uses a fixed statement about the existence of a
+common result. Only proofs of the same statement can compete on length.
+The proof score cannot choose the interpreting operation or trade away a
+missing alternative.
+
+`decisions.jsonl` accounts for the full source population. Only the
+training split receives gradient updates. Selection uses free validation
+before directional losses break ties. Check `lock.json` and
+`replayed.json` before interpreting the reserved results. `attempts.json`
+separates each model's exact predictions, including failures, from
+the union of forward terms in `observed.tsv`. No continuation enters
+the training target. Its source link still participates in the common
+parent and split check.
+
 ## Training on status and participant readings
 
 Use the arrays above through `attrib` and the pinned partition inputs.

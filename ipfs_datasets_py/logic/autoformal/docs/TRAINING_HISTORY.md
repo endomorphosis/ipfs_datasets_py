@@ -1,5 +1,84 @@
 # Training and experiment history
 
+## Quantitative decoder
+
+The [reproduction commands](guides/uscode_source_coordinates.md#training-on-quantitative-expressions)
+use the source-bound equations in USLM 119-102. Of 1,046 subexpressions,
+423 lacked a common literal binding. Component overlap removed 58,
+earlier exposure removed 27 and local duplication removed 33. That left
+428 training, 41 validation, 20 canary and 16 holdout expressions. All
+41 validation cases have two operands. The target comes from the source
+grammar. The counts measure exact reconstruction of this weak target.
+
+| ID | Width | Epochs added | Schedule | Forward | Inverse | Both | Same text with wrong roles | Nats per token forward / inverse |
+|---|---:|---:|---|---:|---:|---:|---:|---:|
+| 01 | 8 | 12 | once | 0 | 0 | 0 | 0 | 1.39258 / 1.54642 |
+| 02 | 8 | 44 | once | 9 | 39 | 9 | 29 | 0.68278 / 0.62350 |
+| 03 | 8 | 36 | operations | 2 | 41 | 2 | 39 | 0.61400 / 0.57100 |
+| 04 | 16 | 56 | once | 19 | 41 | 19 | 22 | 0.25227 / 0.31329 |
+| 05 | 16 | 44 | uniform | 41 | 41 | 41 | 0 | 0.19637 / 0.25493 |
+| 06 | 32 | 56 | once | 41 | 41 | 41 | 0 | 0.07762 / 0.08905 |
+| 07 | 32 | 6 | once | 41 | 41 | 41 | 0 | 0.08159 / 0.08819 |
+| 08 | 32 | 15 | uniform | 41 | 41 | 41 | 0 | 0.05887 / 0.07350 |
+| 09 | 32 | 15 | arity | 41 | 41 | 41 | 0 | 0.05429 / 0.07041 |
+| 10 | 32 | 8 | operations | 41 | 41 | 41 | 0 | 0.05057 / 0.06705 |
+| 11 | 32 | 8 | uniform | 41 | 41 | 41 | 0 | 0.05044 / 0.06657 |
+
+Each checked update has a matched continuation and a 50% blend.
+Each compares two alternatives per direction for each of the 428
+training expressions. The 101 alternative sets sharing a reading with
+the source were excluded as negative controls. Each accepted contrast
+has a common assignment where the result sets coincide and one where
+they are disjoint. The observations compare operations at the same
+supplied units and values. Each preserves operand order.
+
+| Parent | Update | Both | Nats per token forward / inverse |
+|---|---|---:|---:|
+| 05 | checked | 41 | 0.19566 / 0.25464 |
+| 05 | half | 41 | 0.19521 / 0.25452 |
+| 05 | matched | 41 | 0.19613 / 0.25451 |
+| 10 | checked | 41 | 0.05288 / 0.06704 |
+| 10 | half | 41 | 0.05062 / 0.06684 |
+| 10 | matched | 41 | 0.05036 / 0.06677 |
+
+Validation alone did not expose the missing longer sums. The training
+probe compares 49 two-, 12 three- and two four-operand expressions.
+Model 05 missed all 14 longer expressions and one average. Model 07
+recovered the three-operand cases. Models 08 and 09 each got 62/63
+and recovered both four-operand lists. Balancing operations in 10
+recovered the single average. Model 11 got 62/63 on this probe.
+Probe scores are diagnostics on training data.
+
+Lean checked 256 declarations for 48 exact training pairs from model
+05. The other 15 received no reward. Two proof bodies with 25 and
+92 UTF-8 bytes prove the same result. The reused `reconcile` proof rose
+from 0.5 to 0.77559 in the local policy under the existing
+`1024 / (1024 + bytes)` score. This result concerns proof recipes.
+It does not update the text weights.
+
+Selection replayed validation on all 17 candidates. Model 11
+(87,160 parameters) won on the sum of directional validation losses
+after ties on both directions, the worst observed challenge group,
+forward binding and cycles. The checked continuations did not improve
+validation accuracy. Both the disabled-copy and zero-output controls
+got 0/32 on the first validation examples of the selected checkpoint.
+
+| Split | Cases | Free text → Lean | Free Lean → text | Both exact | Both on multiple readings | Ranked grammar both | Rules both |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Validation | 41 | 41 | 41 | 41 | 7/7 | 41 | 41 |
+| Canary | 20 | 18 | 19 | 18 | 3/4 | 19 | 20 |
+| Holdout | 16 | 15 | 16 | 15 | 1/2 | 15 | 16 |
+
+The holdout loss was 0.06157/0.07117 nats per teacher-forced output
+token. One prediction kept the words “excess of” and predicted a
+minimum. On the canary set, one swapped absolute for floored difference
+and another repeated a later operand and dropped an item in the inverse.
+The native readback matched 77 distinct forward terms, including those
+supplied by the rule control. All 321 axiom reports were empty. The
+rules generate the weak targets themselves. Their perfect internal match
+does not qualify legal meaning or establish a learned advantage.
+These examples add no new blocks to coverage.
+
 ## Status and participant decoder
 
 One source part can describe a status, direct someone to assign it,
