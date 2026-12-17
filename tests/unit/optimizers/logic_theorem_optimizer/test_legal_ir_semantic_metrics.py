@@ -496,6 +496,61 @@ def _retrieved_payload_case():
     return owner,rankings,references,candidates,options
 
 
+
+def _retrieved_payload_case_with_query_rows():
+    owner, rankings, references, candidates, options = _retrieved_payload_case()
+    for producer in rankings.values():
+        for index, row in enumerate(producer["rows"]):
+            row.update(
+                source_sha256="12"[index] * 64,
+                source_split="holdout",
+                split_sample_id=f"heldout-{index}",
+                source_exposure_group=f"lineage-{index}",
+                query_input_sha256="34"[index] * 64,
+                query_vector_sha256="56"[index] * 64,
+            )
+    return owner, rankings, references, candidates, options
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("source_sha256", "e" * 64),
+    ("source_split", "validation"),
+    ("split_sample_id", "foreign-heldout-id"),
+    ("source_exposure_group", "foreign-lineage"),
+    ("query_input_sha256", "e" * 64),
+    ("query_vector_sha256", "e" * 64),
+])
+def test_retrieved_payload_metrics_refuse_inconsistent_reported_query_rows(field, value):
+    owner, rankings, references, candidates, options = _retrieved_payload_case_with_query_rows()
+    rankings["raw"]["rows"][0][field] = value
+    # Each arm still declares the same outer query/index commitments. The
+    # independent ranking package pin reflects the contradictory saved row.
+    with pytest.raises(ValueError, match="reported query"):
+        owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options())
+
+
+def test_retrieved_payload_metrics_keep_source_only_abstentions_in_matched_cohort():
+    owner, rankings, references, candidates, options = _retrieved_payload_case_with_query_rows()
+    # Lexical can abstain on a tokenless query while the same query has a
+    # vector-based return. Its observed row retains the raw source pin only.
+    lexical = deepcopy(rankings["raw"])
+    lexical["mode"] = "lexical"
+    row = lexical["rows"][0]
+    lexical["rows"][0] = {
+        "id": row["id"], "status": "abstained", "source_sha256": row["source_sha256"],
+        "retrieved_ids": [], "excluded_examples": [], "eligible_rows": row["eligible_rows"],
+        "abstention_reasons": ["lexical_query_unscorable"],
+    }
+    rankings["lexical"] = lexical
+    report = owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options())
+    assert report["methods"]["lexical"]["query_count"] == 2
+    assert report["methods"]["lexical"]["abstention_count"] == 1
+    assert report["methods"]["raw"]["retrieved_count"] == 2
+    lexical["rows"][0]["source_sha256"] = "e" * 64
+    with pytest.raises(ValueError, match="reported query"):
+        owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options())
+
+
 def test_retrieved_complete_payloads_bind_frozen_rankings_and_separate_local_matches_from_legal_relevance():
     owner,rankings,references,candidates,options=_retrieved_payload_case()
     report=owner.evaluate_complete_norm_retrieval_rankings(rankings,references,candidates,**options())
