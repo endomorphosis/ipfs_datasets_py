@@ -1952,6 +1952,18 @@ def validate_uscode_hf_release(
         raise UscodeHFReleaseIntegrityError(
             "manifest must point lineage_report at reports/lineage.json"
         )
+    # Reuse decodes only for immutable package records. Subclass accessors
+    # still run at their original validation points.
+    reuse_control_plane = type(release) is UscodeHuggingFaceRelease and all(
+        type(artifact) is ReleaseArtifact for artifact in release.artifacts
+    )
+    decoded_control_plane = {MANIFEST_FILENAME: manifest} if reuse_control_plane else {}
+
+    def read_control_plane(path: str) -> Any:
+        if path in decoded_control_plane:
+            return decoded_control_plane[path]
+        return json.loads(release.artifact(path).content.decode("utf-8"))
+
     # Control-plane compact reports must not embed full per-row lineage arrays.
     for plane_path in (
         ADMISSION_REPORT_PATH,
@@ -1960,7 +1972,9 @@ def validate_uscode_hf_release(
         MANIFEST_FILENAME,
         RELEASE_METADATA_FILENAME,
     ):
-        body = json.loads(release.artifact(plane_path).content.decode("utf-8"))
+        body = read_control_plane(plane_path)
+        if reuse_control_plane and plane_path != ADMISSION_REPORT_PATH:
+            decoded_control_plane[plane_path] = body
         if isinstance(body, Mapping) and "rows" in body and plane_path != LINEAGE_REPORT_PATH:
             # Compact reports may have counters but not verbose lineage rows.
             if (
@@ -1983,9 +1997,7 @@ def validate_uscode_hf_release(
         raise UscodeHFReleaseSafetyError(
             "manifest must declare additive_packaging=true"
         )
-    quality = json.loads(
-        release.artifact(QUALITY_REPORT_PATH).content.decode("utf-8")
-    )
+    quality = read_control_plane(QUALITY_REPORT_PATH)
     if quality.get("legacy_files_deleted") is not False:
         raise UscodeHFReleaseSafetyError(
             "quality report must declare legacy_files_deleted=false"
@@ -2028,7 +2040,11 @@ def validate_uscode_hf_release(
     if root_cid != release.release_root_cid or manifest.get("release_root_cid") != root_cid:
         raise UscodeHFReleaseIntegrityError("release_root_cid mismatch")
 
-    metadata = release.release_metadata_dict()
+    metadata = (
+        decoded_control_plane[RELEASE_METADATA_FILENAME]
+        if reuse_control_plane
+        else release.release_metadata_dict()
+    )
     shared_identity = {
         "build_config_cid": release.build_config_cid,
         "package_version": release.package_version,
@@ -2068,9 +2084,7 @@ def validate_uscode_hf_release(
         if not isinstance(value, str) or value.strip() != manifest.get(key):
             raise UscodeHFReleaseIntegrityError(f"release metadata {key} mismatch")
     # The release root binds this report independently of the root-bearing records.
-    reproducibility = json.loads(
-        release.artifact(REPRODUCIBILITY_REPORT_PATH).content.decode("utf-8")
-    )
+    reproducibility = read_control_plane(REPRODUCIBILITY_REPORT_PATH)
     if not isinstance(reproducibility, dict):
         raise UscodeHFReleaseIntegrityError("invalid release reproducibility report")
     for key in (

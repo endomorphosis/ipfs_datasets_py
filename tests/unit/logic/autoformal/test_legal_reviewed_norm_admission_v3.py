@@ -871,7 +871,8 @@ def official_bound_mixed_case(mixed_base):
     return _build_official_bound_mixed_case(mixed_base)
 
 
-def test_direct_official_bound_norm_replays_exact_sources_context_and_current_reviews(official_bound_mixed_case):
+def test_direct_official_bound_norm_replays_exact_sources_context_and_current_reviews(
+        official_bound_mixed_case, monkeypatch):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
 
     arguments = official_bound_mixed_case
@@ -887,10 +888,78 @@ def test_direct_official_bound_norm_replays_exact_sources_context_and_current_re
     admission_inputs = dict(preparation=report["norm_preparation"],
         expected_preparation_sha256=report["norm_preparation_sha256"],
         preparation_inputs=arguments["norm_preparation_inputs"], at_time_utc=fixture.EVALUATED)
+    source_replay_count = 0
+    validate_source_bindings = bindings.validate_source_bindings
+
+    def count_source_replay(*args, **kwargs):
+        nonlocal source_replay_count
+        source_replay_count += 1
+        return validate_source_bindings(*args, **kwargs)
+
+    monkeypatch.setattr(bindings, "validate_source_bindings", count_source_replay)
     identity, commitment = bindings.validate_bound_norm_component_for_admission_v1(
         prepared, admission_inputs, admission_version="v3")
+    assert source_replay_count == 1
     assert identity["bound_component_report_sha256"] == report_sha
     assert commitment == bindings.bound_norm_component_inputs_sha256(prepared)
+
+
+@pytest.mark.parametrize("mutation_target", ["caller", "detached", "during-preparation", "current-trust"])
+def test_direct_official_bound_norm_fences_caller_and_detached_replay_inputs(
+        official_bound_mixed_case, monkeypatch, mutation_target):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+    arguments = deepcopy(official_bound_mixed_case)
+    report = bindings.prepare_bound_norm_component_v2(**arguments)
+    handoff = dict(report=report, expected_report_sha256=norm.norm_review_sha256(report),
+                   preparation_inputs=arguments)
+    handoff_sha = bindings.bound_norm_component_inputs_sha256(handoff)
+    admission_inputs = dict(preparation=report["norm_preparation"],
+        expected_preparation_sha256=report["norm_preparation_sha256"],
+        preparation_inputs=arguments["norm_preparation_inputs"], at_time_utc=fixture.EVALUATED)
+    caller_registry = arguments["binding_replay_inputs"]["binding_registry"]
+    current_trust = None
+    if mutation_target == "current-trust":
+        from tests.unit.logic.autoformal import test_corpus_source_bindings as binding_fixture
+
+        current_trust = binding_fixture._lir02_current_source_trust(handoff, fixture.EVALUATED)
+    current_trust_sha = bindings.bound_norm_component_inputs_sha256(current_trust)
+
+    if mutation_target == "during-preparation":
+        validate_source_bindings = bindings.validate_source_bindings
+
+        def mutate_after_source_validation(*args, **kwargs):
+            checked = validate_source_bindings(*args, **kwargs)
+            detached_registry = kwargs["binding_registry"]
+            assert detached_registry is not caller_registry
+            detached_registry["generation"] += 1
+            return checked
+
+        monkeypatch.setattr(bindings, "validate_source_bindings", mutate_after_source_validation)
+    else:
+        require_current_reviews = bindings._require_current_binding_reviews
+
+        def mutate_after_current_reviews(checked, preparation_inputs, at_time_utc, *, trust_observations):
+            require_current_reviews(checked, preparation_inputs, at_time_utc,
+                                    trust_observations=trust_observations)
+            detached_registry = preparation_inputs["binding_replay_inputs"]["binding_registry"]
+            assert detached_registry is not caller_registry
+            if mutation_target == "current-trust":
+                registry = trust_observations[0]["registry"]
+                assert registry is not current_trust["registry"]
+            else:
+                registry = caller_registry if mutation_target == "caller" else detached_registry
+            registry["generation"] += 1
+
+        monkeypatch.setattr(bindings, "_require_current_binding_reviews", mutate_after_current_reviews)
+
+    message = ("current source binding trust changed during validation" if mutation_target == "current-trust"
+               else "bound component replay inputs changed during validation")
+    with pytest.raises(ValueError, match=message):
+        bindings.validate_bound_norm_component_for_admission_v1(
+            handoff, admission_inputs, admission_version="v3", current_source_binding_trust=current_trust)
+    assert (bindings.bound_norm_component_inputs_sha256(handoff) != handoff_sha) is (mutation_target == "caller")
+    assert bindings.bound_norm_component_inputs_sha256(current_trust) == current_trust_sha
 
 
 @pytest.mark.parametrize("observation_delay", [

@@ -289,6 +289,44 @@ def test_validate_corrupted_snapshot_in_existing_bundle_fails(tmp_path, snapshot
     assert invalid["status"] == "error"
 
 
+def test_hf_package_decodes_control_plane_once_per_validation(monkeypatch):
+    from ipfs_datasets_py.processors.legal_data import uscode_hf_release as hf
+
+    package = hf.build_uscode_hf_release(
+        hf.fixture_family_rows(),
+        legacy_files=hf.fixture_legacy_files(),
+        dry_run=True,
+        metadata_profile=hf.WIRE_METADATA_PROFILE,
+    )
+    expected = hf.validate_uscode_hf_release(package)
+    expected_paths = [
+        hf.MANIFEST_FILENAME,
+        hf.ADMISSION_REPORT_PATH,
+        hf.QUALITY_REPORT_PATH,
+        hf.REPRODUCIBILITY_REPORT_PATH,
+        hf.RELEASE_METADATA_FILENAME,
+    ]
+    paths_by_body = {
+        package.artifact(path).content.decode("utf-8"): path for path in expected_paths
+    }
+    assert len(paths_by_body) == len(expected_paths)
+    artifact_bytes = tuple((item.relative_path, item.content) for item in package.artifacts)
+    decoded_paths = []
+
+    def record_loads(body, *args, **kwargs):
+        if isinstance(body, str) and body in paths_by_body:
+            decoded_paths.append(paths_by_body[body])
+        return json.loads(body, *args, **kwargs)
+
+    monkeypatch.setattr(hf, "json", SimpleNamespace(loads=record_loads, dumps=json.dumps))
+    for _ in range(2):
+        decoded_paths.clear()
+        assert hf.validate_uscode_hf_release(package) == expected
+        assert decoded_paths == expected_paths
+
+    assert tuple((item.relative_path, item.content) for item in package.artifacts) == artifact_bytes
+
+
 # Complete structural component; all source text, signers and review decisions
 # are the existing fictional fixture. No native runner or fake compiler is used.
 @pytest.fixture(scope="module")
@@ -1137,7 +1175,7 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                 **source_options, **control["kwargs"])
 
     corpus_rows = [dict(entry_cid=(unit["source_version"]["raw_artifact"]["cid"]
-                        if material["official_dual_view"] else law["ipfs_cid"]),
+                        if material["official_dual_view"] else cid("viewer-entry:" + law["ipfs_cid"])),
         legal_id=document["legal_id"], text=law["text"],
         source_cid=unit["source_version"]["raw_artifact"]["cid"],
         release_point=hf.DEFAULT_APPROVED_RELEASE_POINT)
@@ -1146,6 +1184,16 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         corpus_rows[0]["text"] += "\nA different fictional viewer text."
     elif packaged_corpus_variant == "wrong-source":
         corpus_rows[0]["source_cid"] = cid("unrelated-fictional-viewer-source")
+    elif packaged_corpus_variant in ("positional-entry-cid", "mutable-entry-cid", "invalid-entry-cid"):
+        corpus_rows[0]["entry_cid"] = {
+            "positional-entry-cid": "row-12",
+            "mutable-entry-cid": "main",
+            "invalid-entry-cid": "not-a-content-digest",
+        }[packaged_corpus_variant]
+    elif packaged_corpus_variant == "noncanonical-entry-cid":
+        entry_cid = corpus_rows[0]["entry_cid"]
+        corpus_rows[0]["entry_cid"] = entry_cid.upper()
+        assert entry_cid != corpus_rows[0]["entry_cid"]
     elif packaged_corpus_variant == "wrong-release-point":
         corpus_rows[0]["release_point"] = "us/pl/117/263"
     elif packaged_corpus_variant == "mutable-release-point":
@@ -1158,8 +1206,16 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         del corpus_rows[0]
     elif packaged_corpus_variant == "duplicate-reviewed-source":
         corpus_rows.append(dict(corpus_rows[0], entry_cid=cid("duplicate-fictional-viewer-entry")))
-    elif packaged_corpus_variant in ("unselected-addition", "unselected-admitted", "unselected-quarantined"):
-        corpus_rows.append(dict(entry_cid=cid("extra-fictional-viewer-row"),
+    elif packaged_corpus_variant in (
+        "unselected-addition", "unselected-admitted", "unselected-quarantined",
+        "unselected-duplicate-entry-cid",
+    ):
+        extra_entry_cid = (
+            corpus_rows[0]["entry_cid"]
+            if packaged_corpus_variant == "unselected-duplicate-entry-cid"
+            else cid("extra-fictional-viewer-row")
+        )
+        corpus_rows.append(dict(entry_cid=extra_entry_cid,
             legal_id="fixture:extra-provision", text="An unselected fictional provision.",
             source_cid=cid("extra-fictional-viewer-source"), release_point=hf.DEFAULT_APPROVED_RELEASE_POINT))
         if packaged_corpus_variant == "unselected-admitted":
@@ -4948,6 +5004,44 @@ def test_physical_v4_viewer_corpus_may_include_unselected_sources(physical_closu
     context = control["preparation"].to_dict()["physical_context"]
     assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 3
     assert context["native_execution_performed"] is context["release_ready"] is False
+
+
+@pytest.mark.parametrize("variant", [
+    "positional-entry-cid", "mutable-entry-cid", "invalid-entry-cid", "noncanonical-entry-cid",
+])
+def test_physical_v4_requires_durable_selected_viewer_entry_cid(physical_closure_material_v3, variant):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    request = reviewed_physical_whole_norm_control_v2(
+        physical_closure_material_v3, packaged_corpus_variant=variant, derive_realization=False,
+    )
+    with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ.*invalid entry CID"):
+        release.validate_uscode_release_closure_v4(
+            request["physical_request_raw"], expected_request_sha256=request["physical_request_sha256"],
+        )
+
+
+@pytest.mark.parametrize("variant", [
+    "unselected-addition",
+    "unselected-duplicate-entry-cid",
+])
+def test_physical_v4_requires_unambiguous_selected_viewer_entry_cid(
+    physical_closure_material_v3, variant,
+):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    request = reviewed_physical_whole_norm_control_v2(
+        physical_closure_material_v3, packaged_corpus_variant=variant, derive_realization=False,
+    )
+    raw, pin = request["physical_request_raw"], request["physical_request_sha256"]
+    if variant == "unselected-duplicate-entry-cid":
+        with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ.*duplicate entry CID"):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
+
+    report = release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+    assert report["local_replay_complete"] is True
+    assert report["release_ready"] is report["admitted"] is False
 
 
 @pytest.mark.parametrize("mismatch", [False, True], ids=["extra-source", "hidden-reviewed-source"])

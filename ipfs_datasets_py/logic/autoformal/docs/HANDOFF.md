@@ -141,6 +141,20 @@ Next, replay a retained V3 rich context with fresh governing evidence.
 Check that the consumer rejects the stale binding before invocation,
 then inspect which definition the replacement context exposes.
 
+## Keep signed source evidence with the selected rows
+
+LIR-02, LIR-20 and LIR-21. The [admission and evaluation checks](ARCHITECTURE.md#check-the-source-used-by-admission-and-evaluation)
+cover source changes during preparation and after current review,
+malformed and duplicate entry CIDs across viewer shards and the V3 TRAIN
+source record on rich comparisons. The preliminary single-replay change
+missed file replacements at both boundaries. The final version limits
+reuse to fully embedded official histories. The package validator reduces
+control-record decodes from nine to five on the fixed wire fixture.
+
+Original producer pins remain valid for their own historical reports.
+Regenerate fresh evidence under the current producers before use. These
+signed fictional checks grant no statutory review or model qualification.
+
 ## Verify the physical release against reviewed sources
 
 LIR-09, LIR-14 and LIR-21. V2 and both V3 transports previously accepted

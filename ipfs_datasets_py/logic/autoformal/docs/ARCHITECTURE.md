@@ -509,6 +509,37 @@ the live result on the issuing thread. Even a clean build leaves actual
 source-definition truth, normative applicability, statutory interpretation,
 proof admission and release unresolved.
 
+## Check the source used by admission and evaluation
+
+For V2 and V3 reviewed norm admission,
+[`corpus_source_bindings.py`](../corpus_source_bindings.py) detaches and
+commits to the source, norm preparation and current trust inputs. When
+the initial version and every revision carry their own official document
+bytes, one full replay covers those immutable inputs for this operation.
+The validator checks the detached bytes again before returning. It
+also rechecks the caller's inputs, the selected review time and current
+trust. A different call needs a new replay.
+
+If any version depends on a live file, both original preparation checks
+remain in effect. Admission reopens the file after checking current
+reviews. A path, inode and byte count can all stay constant while a
+Parquet file changes. The mutation tests change one byte at each boundary.
+
+For the default V4 viewer, the release coordinator counts each advertised
+entry CID across every corpus shard before accepting a reviewed row.
+The selected entry must also be in the canonical spelling returned by
+the corpus schema validator. A position, mutable name or malformed token
+cannot identify that entry. Another row may carry unrelated text, but
+cannot reuse the reviewed CID.
+The package reader decodes each immutable control record once per check.
+Subclass readers keep their own validation calls.
+
+In a V3 rich held-out comparison, the TRAIN binding determines whether
+the evaluator needs the signed source replay. When required, carry the
+complete replay inputs and their independently selected digest together.
+The existing admission checks run outside the prediction callback. Never
+send the held-out reference to that callback.
+
 ## Physical release comparisons
 
 The [release coordinator](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity)

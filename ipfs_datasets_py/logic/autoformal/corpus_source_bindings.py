@@ -735,7 +735,8 @@ def _require_bound_context(old_context, supplied, *, official):
 
 def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         expected_binding_manifest_sha256, unit_bindings, expected_unit_bindings_sha256,
-        norm_preparation_inputs, expected_norm_preparation_inputs_sha256, mixed_sort):
+        norm_preparation_inputs, expected_norm_preparation_inputs_sha256, mixed_sort,
+        check_detached_source=None):
     from . import legal_norm_content_adjudication_v1 as admission
     from . import legal_norm_interpretation_review_v1 as norm
 
@@ -860,10 +861,15 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
             'original_context_availability': old_context['availability'],
             'supplied_context_declaration': supplied, 'known_input': known,
             'declared_legal_as_of_civil_date': link['legal_as_of_civil_date']})
-    closing = validate_source_bindings(binding_report, **binding_replay_inputs)
-    if (_digest(closing['manifest']) != expected_binding_manifest_sha256
-            or norm._snapshot(original)[1] != commitment
-            or norm._snapshot(detached)[1] != commitment
+    if check_detached_source is None:
+        closing = validate_source_bindings(binding_report, **binding_replay_inputs)
+        if _digest(closing['manifest']) != expected_binding_manifest_sha256:
+            _fail('bound component source, current trust, explicit inputs or preparation owners changed')
+    else:
+        # Admission owns a complete detached snapshot of this replay. Check
+        # those same bytes before returning its regenerated preparation.
+        check_detached_source()
+    if (norm._snapshot(original)[1] != commitment or norm._snapshot(detached)[1] != commitment
             or _bound_norm_source_pins(official) != pins or norm_pins() != prepared['producer_pins']):
         _fail('bound component source, current trust, explicit inputs or preparation owners changed')
     result = {'schema': schema, 'profile': profile,
@@ -970,6 +976,9 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     The admission clock must reach the independently selected history observation.
     A trust selection carried by the replay inputs is part of their commitment.
     A separate current release observation can impose an additional veto.
+    When every history epoch embeds its official source bytes, the detached
+    inputs allow one complete source replay. A file descriptor alone cannot
+    pin live content. Recheck file-backed history after downstream review.
     """
     from . import legal_norm_interpretation_review_v1 as norm
 
@@ -1003,15 +1012,30 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         (_bound_component_trust_selection(detached), current_trust) if trust is not None)
     if admission_version == 'v2':
         from . import legal_norm_content_adjudication_v1 as admission
-        validate = validate_bound_norm_component_v1
     else:
         from . import legal_reviewed_norm_admission_v3 as admission
-        validate = validate_bound_norm_component_v2
+
+    def check_detached_source():
+        if snapshot(detached)[1] != commitment:
+            _fail('bound component replay inputs changed during validation')
+
+    def prepare_from_detached_source(**arguments):
+        return _prepare_bound_norm_component(**arguments, mixed_sort=admission_version == 'v3',
+            check_detached_source=check_detached_source if embedded else None)
+
     try:
-        official = _replay_is_official(detached['preparation_inputs']['binding_replay_inputs']['history_replay_inputs'])
+        inputs = detached['preparation_inputs']
+        replay = inputs['binding_replay_inputs']
+        history_inputs = replay['history_replay_inputs']
+        official = _replay_is_official(history_inputs)
         pins = _bound_norm_source_pins(official)
-        checked = validate(detached['report'], expected_report_sha256=report_sha,
-                           **detached['preparation_inputs'])
+        # The selected epoch alone says nothing about earlier witnesses.
+        steps = history_inputs['revision_steps']
+        embedded = (official and type(steps) is list
+            and application._replay_profile(history_inputs['genesis_inputs']['adjudication_replay_inputs'])
+            and all(application._replay_profile(step['adjudication_replay_inputs']) for step in steps))
+        checked = _validate_bound_norm_component(prepare_from_detached_source, detached['report'],
+            expected_report_sha256=report_sha, **detached['preparation_inputs'])
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError) as error:
         raise contracts.CorpusContractError('bound component current replay failed: ' + str(error)) from error
 
@@ -1024,12 +1048,21 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         _fail('bound component original norm preparation inputs differ from admission replay')
     _require_current_binding_reviews(checked, detached['preparation_inputs'], preparation['at_time_utc'],
         trust_observations=trust_observations)
-    if snapshot(bound_component_inputs)[1] != commitment or snapshot(detached)[1] != commitment:
+    if not embedded:
+        # Keep both original preparation observations. Downstream trust may
+        # run after them and the same path can then denote different bytes.
+        check_detached_source()
+        closing = validate_source_bindings(inputs['binding_report'], **replay)
+        if _digest(closing['manifest']) != inputs['expected_binding_manifest_sha256']:
+            _fail('source binding changed during current review')
+    if snapshot(bound_component_inputs)[1] != commitment:
         _fail('bound component replay inputs changed during validation')
+    check_detached_source()
     if (snapshot(preparation_subject())[1] != preparation_commitment
             or snapshot(preparation)[1] != preparation_commitment):
         _fail('admission preparation inputs changed during bound component validation')
-    if snapshot(current_source_binding_trust)[1] != trust_commitment:
+    if (snapshot(current_source_binding_trust)[1] != trust_commitment
+            or snapshot(current_trust)[1] != trust_commitment):
         _fail('current source binding trust changed during validation')
     if checked['producer_pins'] != pins or _bound_norm_source_pins(official) != pins:
         _fail('source binding producers changed during bound component validation')
