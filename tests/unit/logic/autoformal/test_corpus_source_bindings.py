@@ -2283,7 +2283,7 @@ def test_legacy_bound_norm_preparation_is_not_independent_process_evidence(
 
     assert report["schema"] == "legal-bound-norm-component-preparation/v1"
     assert report["semantic_admission_performed"] is False
-    assert admission._is_review_draft(norm._wire(report))
+    assert admission._is_review_input(norm._wire(report), set())
 
 
 @pytest.mark.parametrize(
