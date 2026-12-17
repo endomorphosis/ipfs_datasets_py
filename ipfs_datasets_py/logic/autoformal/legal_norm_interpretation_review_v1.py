@@ -1105,3 +1105,303 @@ def validate_mixed_parent_norm_review_evidence_v1(report, correspondence, *, exp
 
 
 __all__ += ["prepare_mixed_parent_norm_review_evidence_v1", "validate_mixed_parent_norm_review_evidence_v1"]
+
+
+# Signing is an additive transport over an exact candidate. The original
+# preparation and worksheet profiles remain unsigned custody records.
+PARENT_CANDIDATE_SUBJECT_SCHEMA = "legal-parent-norm-candidate-review-subject/v1"
+PARENT_CANDIDATE_CLAIM_SCHEMA = "legal-parent-norm-candidate-review-signed-claim/v1"
+PARENT_CANDIDATE_SCHEMA = "legal-parent-norm-candidate-review-assessment/v1"
+PARENT_CANDIDATE_ACTION = "record_parent_norm_candidate_review/v1"
+PARENT_CANDIDATE_AUDIENCE = "legal-autoformalization-parent-norm-candidate-review/v1"
+
+MIXED_PARENT_CANDIDATE_SUBJECT_SCHEMA = "legal-mixed-parent-norm-candidate-review-subject/v1"
+MIXED_PARENT_CANDIDATE_CLAIM_SCHEMA = "legal-mixed-parent-norm-candidate-review-signed-claim/v1"
+MIXED_PARENT_CANDIDATE_SCHEMA = "legal-mixed-parent-norm-candidate-review-assessment/v1"
+MIXED_PARENT_CANDIDATE_ACTION = "record_mixed_parent_norm_candidate_review/v1"
+MIXED_PARENT_CANDIDATE_AUDIENCE = "legal-autoformalization-mixed-parent-norm-candidate-review/v1"
+
+_PARENT_CANDIDATE_SUBJECT_FIELDS = _SUBJECT_FIELDS | {"source_identity"}
+_PARENT_CANDIDATE_BUILD_FIELDS = {
+    "expected_preparation_sha256", "expected_manifest_sha256", "required_dependency_ids",
+    "correspondence", "expected_correspondence_sha256", "correspondence_inputs",
+}
+_PARENT_CANDIDATE_SIGNING_PINS = None
+
+
+def _parent_candidate_signing_pins(review):
+    """Bind the trusted graph and signature implementation, never offered paths."""
+    global _PARENT_CANDIDATE_SIGNING_PINS
+    root = Path(__file__).resolve().parent
+    modules = (
+        (review, "legal_graph_review.py"),
+        (review.graphs, "legal_semantic_graph.py"),
+        (review.contexts, "legal_statutory_context.py"),
+    )
+    for module, name in modules:
+        _need(Path(module.__file__).resolve() == root / name, "unexpected candidate signing owner")
+    paths = [root / name for _, name in modules] + [root.parent / "profile_g.py"]
+    pins = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+    if _PARENT_CANDIDATE_SIGNING_PINS is None:
+        _PARENT_CANDIDATE_SIGNING_PINS = dict(pins)
+    _need(pins == _PARENT_CANDIDATE_SIGNING_PINS, "candidate signing producers changed since first use")
+    return pins
+
+
+def _parent_candidate_subject(checked, manifest, required_ids, preparation_pin, manifest_pin,
+                              signing_pins, dependencies, review, subject_schema):
+    _need(_same(manifest, checked["dependency_manifest"]),
+          "candidate review requires the exact parent dependency manifest")
+    source_identity = checked["source_identity"]
+    correspondence_pin = checked["correspondence_sha256"]
+    root_id = "parent-norm-correspondence:" + correspondence_pin
+    inventory = dict(manifest, required_dependency_ids=checked["required_dependency_ids"],
+                     graph_id=root_id, graph_sha256=correspondence_pin)
+    artifacts, refs = _manifest(inventory, manifest, manifest_pin, required_ids, dependencies, review)
+    scope_pin = norm_review_sha256([subject_schema, checked["source_identity_sha256"], correspondence_pin])
+    return {
+        "schema": subject_schema,
+        "graph_id": root_id,
+        "graph_sha256": correspondence_pin,
+        "ast_sha256": checked["ast_sha256"],
+        "native_ast_sha256": checked["native_ast_sha256"],
+        "scope_id": "parent-norm-candidate-scope:" + scope_pin,
+        "source_identity": source_identity,
+        "context_slot_ids": checked["obligation_ids"],
+        "dependency_manifest_sha256": manifest_pin,
+        "required_dependency_ids": required_ids,
+        "dependency_artifacts": artifacts,
+        "graph_declared_dependency_refs": refs,
+        "native_binding": {
+            "preparation_sha256": preparation_pin,
+            "correspondence_sha256": correspondence_pin,
+            "source_identity_sha256": checked["source_identity_sha256"],
+            "source_scope_sha256": norm_review_sha256(checked["correspondence"]["source_scope"]),
+            "obligations_sha256": norm_review_sha256(checked["obligations"]),
+            "typed_expression_sha256": checked["ast_sha256"],
+            "native_ast_sha256": checked["native_ast_sha256"],
+            "producer_pins_sha256": norm_review_sha256(checked["producer_pins"]),
+            "signing_producer_pins_sha256": norm_review_sha256(signing_pins),
+        },
+    }
+
+
+def _parent_candidate_assessment(result, checked):
+    body = {key: value for key, value in result.items() if key != "assessment_sha256"}
+    issues = checked["correspondence"]["retained_unresolved"]
+    blockers = ["original_parent_context_required_unavailable",
+                "governing_definition_applicability_not_verified", "independent_semantic_validation_required"]
+    if issues:
+        blockers.append("original_source_issues_unresolved")
+    body.update(dict(
+        coverage_scope="exact_parent_candidate_signatures_and_declared_evidence_only",
+        norm_interpretation_ready=False, norm_readiness_blockers=blockers,
+        source_identity=checked["source_identity"], original_parent_context=checked["original_parent_context"],
+        original_unresolved=issues, obligation_ids=checked["obligation_ids"],
+        context_obligation_ids=checked["context_obligation_ids"],
+        selected_interpretation=None, accepted_interpretation=None, governing_definition_use=None,
+        original_signatures_cover_parent_review=False, authority=dict(FALSE_FLAGS),
+        semantic_mask=0, consumer_mask=0, training_mask=0, evaluation_gold_mask=0,
+        **FALSE_FLAGS,
+    ))
+    return {**body, "assessment_sha256": norm_review_sha256(body)}
+
+
+def _parent_candidate_operation(preparation, dependency_manifest, build_inputs, *, mixed,
+                                offered=None, assessment=None):
+    _keys(build_inputs, _PARENT_CANDIDATE_BUILD_FIELDS, "complete parent candidate review inputs")
+    original = dict(preparation=preparation, dependency_manifest=dependency_manifest,
+                    build_inputs=build_inputs, offered=offered, assessment=assessment)
+    detached, commitment = _snapshot(original)
+    inputs = detached["build_inputs"]
+    preparation_pin = inputs["expected_preparation_sha256"]
+    manifest_pin = inputs["expected_manifest_sha256"]
+    _sha(preparation_pin, "complete unsigned parent preparation")
+    _sha(manifest_pin, "complete parent dependency manifest")
+    _keys(inputs["correspondence_inputs"], _REPLAY_FIELDS, "complete original parent correspondence inputs")
+    scope_replay = inputs["correspondence_inputs"]["scope_replay_inputs"]
+    _need(type(scope_replay) is dict, "complete original parent scope replay required")
+    preparation_raw = _parent_review_pure_wire(detached["preparation"])
+    _need(hashlib.sha256(preparation_raw).hexdigest() == preparation_pin,
+          "independently pinned complete parent preparation differs")
+    offered_raw = None
+    required_ids = inputs["required_dependency_ids"]
+    if detached["offered"] is not None:
+        expected = detached["offered"]
+        _sha(expected["expected_subject_sha256"], "parent candidate review subject")
+        _keys(expected["subject"], _PARENT_CANDIDATE_SUBJECT_FIELDS, "parent candidate review subject")
+        offered_raw = _parent_review_pure_wire(expected["subject"])
+        _need(hashlib.sha256(offered_raw).hexdigest() == expected["expected_subject_sha256"],
+              "independently pinned parent candidate subject differs")
+        if assessment is not None:
+            required_ids = expected["subject"]["required_dependency_ids"]
+
+    from . import legal_graph_review as review
+
+    owners = _parent_review_owners()
+    _, dependencies, source = owners
+    graph = source._parent_owners()[0]
+    signing_pins = _parent_candidate_signing_pins(review)
+    schema, claim, action, audience, assessment_schema = (
+        (MIXED_PARENT_CANDIDATE_SUBJECT_SCHEMA, MIXED_PARENT_CANDIDATE_CLAIM_SCHEMA,
+         MIXED_PARENT_CANDIDATE_ACTION, MIXED_PARENT_CANDIDATE_AUDIENCE, MIXED_PARENT_CANDIDATE_SCHEMA)
+        if mixed else
+        (PARENT_CANDIDATE_SUBJECT_SCHEMA, PARENT_CANDIDATE_CLAIM_SCHEMA,
+         PARENT_CANDIDATE_ACTION, PARENT_CANDIDATE_AUDIENCE, PARENT_CANDIDATE_SCHEMA)
+    )
+
+    def validator():
+        return (validate_mixed_parent_norm_review_evidence_v1 if mixed
+                else validate_parent_norm_review_evidence_v1)
+
+    validate = validator()
+    validate_code = validate.__code__
+    checked = subject = subject_raw = output = output_raw = None
+
+    def fence():
+        _need(_parent_review_fingerprint(original) == commitment
+              and _parent_review_fingerprint(detached) == commitment,
+              "parent candidate review inputs changed during operation")
+        _need(validator() is validate and validate.__code__ is validate_code,
+              "parent candidate preparation validator changed during operation")
+        _need(_parent_candidate_signing_pins(review) == signing_pins,
+              "candidate signing producers changed during operation")
+        if checked is not None:
+            pins = source._with_documentary_pins(_parent_review_pins(owners, mixed=mixed), scope_replay)
+            _need(pins == checked["producer_pins"] and _parent_review_pure_wire(checked) == preparation_raw,
+                  "parent candidate review preparation or producers changed during operation")
+
+    def close_source():
+        if checked is not None:
+            binding = source._parent_binding(graph, scope_replay)
+            _need(_parent_review_pure_wire(binding) ==
+                  _parent_review_pure_wire(checked["correspondence"]["source_scope"]["parent_source_binding"]),
+                  "parent candidate review closing physical source differs")
+
+    def close_output():
+        if subject_raw is not None:
+            _need(_parent_review_pure_wire(subject) == subject_raw,
+                  "parent candidate review subject changed after signing encoding")
+        if output_raw is not None:
+            _need(_parent_review_pure_wire(output) == output_raw,
+                  "parent candidate review output changed after final encoding")
+
+    primary = None
+    try:
+        checked = validate(detached["preparation"], inputs["correspondence"],
+            expected_report_sha256=preparation_pin,
+            expected_correspondence_sha256=inputs["expected_correspondence_sha256"],
+            correspondence_inputs=inputs["correspondence_inputs"])
+        _need(_parent_review_pure_wire(checked) == preparation_raw,
+              "parent candidate review preparation differs from complete replay")
+        manifest = detached["dependency_manifest"]
+        subject = _parent_candidate_subject(checked, manifest, required_ids, preparation_pin,
+                                            manifest_pin, signing_pins, dependencies, review, schema)
+        subject_raw = _parent_review_pure_wire(subject)
+        _need(review.wire(subject) == subject_raw and _parent_review_pure_wire(subject) == subject_raw,
+              "parent candidate review subject changed during signing encoding")
+        _need(offered_raw is None or subject_raw == offered_raw,
+              "parent candidate review subject differs from complete replay")
+        output = subject
+        if assessment is not None:
+            manifest_raw = _parent_review_pure_wire(manifest)
+
+            def exact_subject(candidate, current_manifest):
+                _need(_parent_review_pure_wire(candidate) == subject_raw
+                      and _parent_review_pure_wire(current_manifest) == manifest_raw,
+                      "parent candidate review verifier received another subject or manifest")
+
+            domain = review._ReviewDomain(schema, claim, action, audience, assessment_schema,
+                                          exact_subject, MAX_OBLIGATIONS)
+            result = review._assess_reviews(subject, dependency_manifest=manifest, domain=domain,
+                expected_subject_sha256=detached["offered"]["expected_subject_sha256"],
+                expected_manifest_sha256=manifest_pin, **detached["assessment"])
+            output = _parent_candidate_assessment(result, checked)
+        output_raw = _parent_review_pure_wire(output)
+        _need(_wire(output) == output_raw, "parent candidate review output changed during encoding")
+        return json.loads(output_raw)
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        source._parent_finish((fence, close_source, fence, close_output), primary)
+
+
+def build_parent_norm_review_subject_v1(preparation, dependency_manifest, **inputs):
+    """Bind a signable subject to one independently replayed Object candidate."""
+    return _parent_candidate_operation(preparation, dependency_manifest, inputs, mixed=False)
+
+
+def validate_parent_norm_review_subject_v1(subject, preparation, dependency_manifest, *,
+                                          expected_subject_sha256, **inputs):
+    """Rebuild an independently pinned Object candidate signing subject."""
+    return _parent_candidate_operation(preparation, dependency_manifest, inputs, mixed=False,
+        offered=dict(subject=subject, expected_subject_sha256=expected_subject_sha256))
+
+
+def build_mixed_parent_norm_review_subject_v1(preparation, dependency_manifest, **inputs):
+    """Bind a signable subject to one independently replayed mixed candidate."""
+    return _parent_candidate_operation(preparation, dependency_manifest, inputs, mixed=True)
+
+
+def validate_mixed_parent_norm_review_subject_v1(subject, preparation, dependency_manifest, *,
+                                                expected_subject_sha256, **inputs):
+    """Rebuild an independently pinned mixed candidate signing subject."""
+    return _parent_candidate_operation(preparation, dependency_manifest, inputs, mixed=True,
+        offered=dict(subject=subject, expected_subject_sha256=expected_subject_sha256))
+
+
+def _assess_parent_candidate_reviews(subject, registry, policy, reviews, dependency_manifest, *,
+        preparation, expected_preparation_sha256, correspondence, expected_correspondence_sha256,
+        correspondence_inputs, expected_subject_sha256, expected_registry_sha256,
+        expected_policy_sha256, expected_reviews_sha256, expected_manifest_sha256,
+        at_time_utc, observed_artifact_sha256s, observed_pins, evidence_artifacts, mixed):
+    inputs = dict(expected_preparation_sha256=expected_preparation_sha256,
+        expected_manifest_sha256=expected_manifest_sha256, required_dependency_ids=None,
+        correspondence=correspondence, expected_correspondence_sha256=expected_correspondence_sha256,
+        correspondence_inputs=correspondence_inputs)
+    assessment = dict(registry=registry, policy=policy, reviews=reviews,
+        expected_registry_sha256=expected_registry_sha256, expected_policy_sha256=expected_policy_sha256,
+        expected_reviews_sha256=expected_reviews_sha256, at_time_utc=at_time_utc,
+        observed_artifact_sha256s=observed_artifact_sha256s, observed_pins=observed_pins,
+        evidence_artifacts=evidence_artifacts)
+    return _parent_candidate_operation(preparation, dependency_manifest, inputs, mixed=mixed,
+        offered=dict(subject=subject, expected_subject_sha256=expected_subject_sha256), assessment=assessment)
+
+
+def assess_parent_norm_reviews_v1(subject, registry, policy, reviews, dependency_manifest, **inputs):
+    """Authenticate exact Object candidate claims under explicitly selected trust."""
+    return _assess_parent_candidate_reviews(subject, registry, policy, reviews,
+        dependency_manifest, mixed=False, **inputs)
+
+
+def assess_mixed_parent_norm_reviews_v1(subject, registry, policy, reviews, dependency_manifest, **inputs):
+    """Authenticate exact mixed candidate claims under explicitly selected trust."""
+    return _assess_parent_candidate_reviews(subject, registry, policy, reviews,
+        dependency_manifest, mixed=True, **inputs)
+
+
+def _validate_parent_candidate_assessment(report, assessor, *args, **kwargs):
+    offered = _parent_review_pure_wire(report)
+    checked = assessor(*args, **kwargs)
+    _need(_parent_review_pure_wire(checked) == offered == _parent_review_pure_wire(report),
+          "parent candidate review assessment differs from complete replay")
+    return checked
+
+
+def validate_parent_norm_review_assessment_v1(report, *args, **kwargs):
+    """Repeat the complete fixed-domain Object candidate assessment."""
+    return _validate_parent_candidate_assessment(report, assess_parent_norm_reviews_v1, *args, **kwargs)
+
+
+def validate_mixed_parent_norm_review_assessment_v1(report, *args, **kwargs):
+    """Repeat the complete fixed-domain mixed candidate assessment."""
+    return _validate_parent_candidate_assessment(report, assess_mixed_parent_norm_reviews_v1, *args, **kwargs)
+
+
+__all__ += [
+    "build_parent_norm_review_subject_v1", "validate_parent_norm_review_subject_v1",
+    "assess_parent_norm_reviews_v1", "validate_parent_norm_review_assessment_v1",
+    "build_mixed_parent_norm_review_subject_v1", "validate_mixed_parent_norm_review_subject_v1",
+    "assess_mixed_parent_norm_reviews_v1", "validate_mixed_parent_norm_review_assessment_v1",
+]

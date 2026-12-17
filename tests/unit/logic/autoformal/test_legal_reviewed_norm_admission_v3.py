@@ -1767,3 +1767,77 @@ def test_directional_review_draft_is_not_independent_process_evidence(
     assert report["semantic_use_eligible"] is (not expected_blockers), report["blockers"]
     assert report["blockers"] == expected_blockers
     assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+
+
+# Use the exact replay and pending-trust fixtures of the candidate review owner.
+from tests.unit.logic.autoformal import test_legal_norm_interpretation_review_v1 as candidate_fixture
+
+owner = candidate_fixture.owner
+parent_candidate_review_evidence = candidate_fixture.parent_candidate_review_evidence
+
+
+@pytest.fixture(scope="module")
+def unsigned_parent_candidate_review_documents(owner, parent_candidate_review_evidence):
+    documents = {}
+    for profile in ("parent", "mixed_parent"):
+        original = parent_candidate_review_evidence[profile]
+        candidate = candidate_fixture._parent_candidate_claim_data(owner, original, profile)
+        domain = candidate_fixture._parent_candidate_domain(owner, profile)
+        subject = candidate["subject"]
+        assert subject["schema"] == domain.SUBJECT_SCHEMA
+        assert "signature" not in subject
+        data = candidate_fixture.pending(domain, candidate)
+        args, kwargs = candidate_fixture.assessment_arguments(owner, data)
+        assessment = getattr(owner, f"assess_{profile}_norm_reviews_v1")(*args, **kwargs)
+        assert assessment["schema"] == domain.SCHEMA
+        assert assessment["evidence_assessment_status"] == "pending"
+        assert assessment["review_count"] == assessment["authenticated_evidence_count"] == 0
+        assert assessment["trust_mode"] == "unavailable"
+        assert assessment["accepted_view_eligible"] is False
+        assert assessment["norm_interpretation_ready"] is False
+        documents[f"{profile}-subject"] = norm._wire(subject)
+        documents[f"{profile}-pending-assessment"] = norm._wire(assessment)
+    return documents
+
+
+@pytest.mark.parametrize("domain", ["v2", "v3"])
+@pytest.mark.parametrize("document", [
+    "parent-subject", "parent-pending-assessment",
+    "mixed_parent-subject", "mixed_parent-pending-assessment",
+])
+@pytest.mark.parametrize("placement", ["sole-review-attachment", "definition-use", "supplemental"])
+def test_parent_candidate_review_document_is_not_independent_process_evidence(
+    sibling, v2_saved, mixed_case, unsigned_parent_candidate_review_documents,
+    domain, document, placement,
+):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    raw = unsigned_parent_candidate_review_documents[document]
+    alias = "fixture:candidate-review-document:" + document
+    case["evidence"][alias] = raw
+    reference = {"artifact_id": alias, "sha256": fixture.sha(raw)}
+    if placement == "definition-use":
+        case["declaration"]["definition_uses"][0]["evidence_refs"] = [reference]
+        if domain == "v2":
+            fixture.reviewed_refresh_signed_preparation_v2(legacy, case)
+        else:
+            case["preparation"] = prepare(sibling, case)
+            refresh_signed_reviews(case, sibling)
+        expected_blockers = ["definition_or_cross_reference_process_evidence_missing_or_changed"]
+    else:
+        for claim in case["reviews"]:
+            for obligation in claim["context_closure"]["obligations"]:
+                refs = obligation["evidence_refs"]
+                if placement == "sole-review-attachment":
+                    refs[1:] = [deepcopy(reference)]
+                else:
+                    refs.append(deepcopy(reference))
+        fixture.reviewed_resign_v2(case)
+        expected_blockers = ([] if placement == "supplemental" else
+            ["whole_body_and_independent_process_evidence_required_for_each_review_obligation"])
+
+    assert_signatures_valid(case)
+    report = fixture.assess_reviewed_fixture_v2(legacy, case) if domain == "v2" else assess(sibling, case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"]
+    assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+    assert report["semantic_use_eligible"] is (not expected_blockers), report["blockers"]
+    assert report["blockers"] == expected_blockers
