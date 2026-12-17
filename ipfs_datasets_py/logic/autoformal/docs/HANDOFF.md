@@ -8404,6 +8404,17 @@ projection and decoder output quality remain outside this result.
 
 [Exact paired V4 receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/current-v4-fixed-rank-complete-context-YTnbvyVU/actual-fixed-pair-definition-complete-report.json)
 
+The retained three-mode cohort ranked the same three queries with
+lexical, raw GTE, and aligned retrieval. Its separate artifact contains
+literal typed references, and the posthoc report leaves query-to-TRAIN
+relevance scores unset. The original transient comparison inputs are
+unavailable at their recorded paths. The current joint and structured
+producer hashes differ from the retained cohort. An exact fresh
+comparison needs current producer verification and independent relevance
+judgments tied to the selected query and TRAIN population.
+
+[Historical comparison readback](/home/barberb/lift_coding/external/ipfs_datasets/workspace/test-logs/federal-corpus-audits/legal-ir-peer-revision-reconciliation-20261109-v01/legal-reviewed-lexical-source-v01/independent-comparison-v02.json) · [Posthoc scoring boundary](/home/barberb/lift_coding/external/ipfs_datasets/workspace/test-logs/federal-corpus-audits/legal-ir-peer-revision-reconciliation-20261109-v01/legal-retrieved-payload-source-v01/actual-frozen-payload-observation-v02.json)
+
 ## Verify the official review census through batch 1,536
 
 The pinned `us/pl/119/102` continuation reached 1,536 of 4,993
@@ -8421,3 +8432,43 @@ formalization, and training eligibility remain pending for this
 documentary population.
 
 [Exact readback and continuation pins](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-remaining-prefix1536-readback-aZcbUC8x/verified-grouped-remaining-prefix-1536.json)
+
+## Verify a fresh mixed V4 type capture on the same fictional plan
+
+The existing native owner and V4 reader verified a new capture of the
+same mixed TDFOL plan. The original build compiled ten modules and
+returned 30 empty-axiom observations. The type-probe build compiled
+eleven modules. Lean verified that the original and alias have closed
+`Prop` types and definitionally equal kernel expressions. The reader
+retained the quantified governing-definition premise and ordered
+officer, supervisor, event, and moment roles. This fixture covers a
+permission with event and time arguments. Combined count and temporal
+ordering remain separately scoped.
+
+The first caller stopped after the original build when it required
+the expected empty runner error log to be nonempty. A recovery used
+a new original invocation with the same plan, resource limits, and
+exact log-role hashes. The same-thread V4 report and type reader
+completed, and both compiler workspaces closed. The fixture has
+zero training and release masks and carries no corpus admission.
+
+[Corrected same-plan terminal and raw capture pins](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/current-mixed-v4-same-plan-native-corrected-1jJUytSm/terminal.json) · [Original caller failure](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/current-mixed-v4-same-plan-native-HhpzGhyP/terminal.json)
+
+## Verify the official review census through batch 2,048
+
+The unchanged pinned OLRC writer resumed from its verified prefix at
+1,536 and completed 512 more batches. The continuation readback kept
+the existing source, coordinate and receipt checks. It now takes
+explicit predecessor and terminal byte pins so later continuations
+can reuse the same reader. An intentionally incorrect predecessor
+digest refused before any readback artifact was created. The positive
+run rehashed all 1,536 predecessor receipts and reopened the new
+bundles against the measured plan.
+
+The verified corpus preparation now covers 24,824 of 50,181 measured
+document anchors, with 196,702 paired spans and 88,148 pending
+review requests. The new batches added 4,518 documents, 37,548 spans,
+and 16,520 pending requests. The continuation schedule has completed
+2,048 of 4,993 batches. Independent statutory review remains pending.
+
+[Readback, reconstruction controls, and same-plan mixed Lean capture](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-remaining-resume2048-and-mixed-lean-type-capture.json)
