@@ -7702,3 +7702,13 @@ template. A changed corpus template starts from its declared base, and
 the child's existing variant check still governs explicit overrides.
 Unchanged legacy jobs remain idle. Two old stale-base failures reproduced,
 and 63 local feedback and input-contract cases passed without training.
+
+### Reconcile the saved Qwen output population before parent completion
+
+The original v9 and v10 evaluation parent now joins the saved callback
+and evaluation rows to the ordered request before completing its
+receipt. A recorded settled callback failure or incomplete generation
+remains in the denominator. Ten old cases accepted absent, truncated
+or misattributed evidence. The selected Qwen and parent-audit suites
+passed 181 local software cases. Actual model runs still require the
+existing current lifecycle pins and resource admission.

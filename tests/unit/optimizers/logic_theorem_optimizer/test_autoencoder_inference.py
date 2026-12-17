@@ -2844,24 +2844,110 @@ def test_reviewed_inference_Qwen2_context_transport_matches_explicit_budget(dama
         with pytest.raises(ValueError):inference._check_reviewed_context_transport_policy(context,policy)
 
 
-@pytest.mark.parametrize("damage",[None,"policy","profile","schema","runtime"])
-def test_reviewed_inference_Qwen2_output_commitment_checked_after_bytes(tmp_path,damage):
-    worker,request,policy=_reviewed_Qwen2_parent_policy_data(tmp_path,"producer")
-    output=tmp_path/"outputs";output.mkdir();request["output_directory"]=str(output)
-    commitment={**policy,"source_sha256":request["source_sha256"],"exposure_sha256":"a"*64,"supplied_context_supported":"empty_permitted_and_retrieved_only"}
-    if damage=="policy":commitment["generation_policy"]["max_generation_seconds"]=2.0
-    elif damage=="runtime":commitment["runtime_profile"]="builtin-llama-bfloat16/v1"
-    generation=dict(schema="reviewed-decoder-source-producer-observation/v4",input_commitment=commitment,
-        input_profile_id="reviewed-decoder-qwen2-profiled-producer/v1:"+worker._digest(worker._json_bytes(commitment)))
-    if damage=="profile":generation["input_profile_id"]="reviewed-decoder-qwen2-profiled-producer/v1:"+"0"*64
-    elif damage=="schema":generation["schema"]="reviewed-decoder-source-producer-observation/v3"
-    paths={};descriptors={}
-    for name,value in(("evaluation",{}),("loader",{}),("generation",generation)):
-        path=output/(name+".json");path.write_bytes(worker._json_bytes(value));paths[name]=str(path);descriptors[name]=dict(path=str(path),bytes=path.stat().st_size,sha256=_sha(path))
-    cycle=dict(output_artifacts=descriptors,inference=dict(profile=request["schema"],**paths))
-    if damage is None:inference._check_reviewed_evaluation_outputs(cycle,request)
+def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None):
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluator
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    worker, request, policy = _reviewed_Qwen2_parent_policy_data(tmp_path, "producer")
+    if rich:
+        request["schema"] = "reviewed-source-evaluation-request/v10"
+    output = tmp_path / "outputs"
+    output.mkdir()
+    request["output_directory"] = str(output)
+
+    def save(path, value):
+        path.write_bytes(worker._json_bytes(value))
+        return {"path": str(path), "bytes": path.stat().st_size, "sha256": _sha(path)}
+
+    rows = [{"id": f"query-{i}", "unit_id": f"unit-{i}", "source_text": f"Fictional source {i}",
+             "canonical_ir": evaluator._producer_complete_norm()} for i in range(3)]
+    request["rows_artifact"] = save(tmp_path / "rows.json", rows)
+    arguments = [{"id": row["id"], "source_text": row["source_text"],
+                  "context": {"permitted": [], "retrieved": [{"id": "fictional-train"}] if rich else []}}
+                 for row in rows]
+    commitment = {**policy, "source_sha256": request["source_sha256"], "exposure_sha256": "a" * 64,
+                  "supplied_context_supported": ("complete_replayed_TRAIN_rich_examples" if rich
+                                                  else "empty_permitted_and_retrieved_only")}
+    commitment_sha = worker._digest(worker._json_bytes(commitment))
+    outputs = [{"id": row["id"], "candidate": None, "outcome": "error" if failure else "incomplete"} for row in rows]
+    raw = [{**item, "unit_id": row["unit_id"], "generated_token_ids": [1, 3], "generated_text": None,
+            "reason": "generation_time_limit_without_eos"} for row, item in zip(rows, outputs, strict=True)]
+    call = dict(completed=failure is None, entry_pair_match=failure != "setup", exit_pair_match=True,
+        exception_type="ValueError" if failure else None, raw_generation_outputs=None if failure else raw,
+        producer_outputs=None if failure else outputs, input_receipt=None,
+        source_arguments_sha256=worker._digest(worker._json_bytes(arguments)))
+    if failure == "setup":
+        call.pop("source_arguments_sha256")
+    generation = dict(schema="reviewed-decoder-source-producer-observation/v4", input_commitment=commitment,
+        input_commitment_sha256=commitment_sha, input_profile_id="reviewed-decoder-qwen2-profiled-producer/v1:" + commitment_sha,
+        calls=1, last_call=call)
+    reports = [dict(case_id=row["id"], reference=row["canonical_ir"], candidate=None, outcome=item["outcome"])
+               for row, item in zip(rows, outputs, strict=True)]
+    comparison = metrics.evaluate_complete_norm_payloads(reports)
+    payload = dict(configuration={"checkpoint_declarations": request["checkpoint_declarations"]},
+        producer_arguments=arguments, producer_outputs=outputs, reference_population=rows, comparison=comparison,
+        declared_compiler_identity=request["compiler_commit"], producer_exception_type=call["exception_type"])
+    evaluation = dict(schema_version="legal-ir-evaluation-artifact-v1", metrics={"complete_norm_payload": comparison},
+        compiler_artifact={"reviewed_source_span_producer_evaluation": payload},
+        metadata={"source_generation_observation": generation, "source_generation_input_commitment_sha256": commitment_sha})
+
+    def write():
+        descriptors = {name: save(output / (name + ".json"), value)
+                       for name, value in (("evaluation", evaluation), ("loader", {}), ("generation", generation))}
+        return dict(input_count=len(rows), output_artifacts=descriptors,
+                    inference=dict(profile=request["schema"], **{name: ref["path"] for name, ref in descriptors.items()}))
+
+    return worker, request, generation, evaluation, write
+
+
+@pytest.mark.parametrize("damage", [None, "policy", "profile", "schema", "runtime"])
+def test_reviewed_inference_Qwen2_output_commitment_checked_after_bytes(tmp_path, damage):
+    worker, request, generation, _, write = _reviewed_Qwen2_saved_output_case(tmp_path)
+    commitment = generation["input_commitment"]
+    if damage == "policy":
+        commitment["generation_policy"]["max_generation_seconds"] = 2.0
+    elif damage == "runtime":
+        commitment["runtime_profile"] = "builtin-llama-bfloat16/v1"
+    generation["input_profile_id"] = "reviewed-decoder-qwen2-profiled-producer/v1:" + worker._digest(worker._json_bytes(commitment))
+    if damage == "profile":
+        generation["input_profile_id"] = "reviewed-decoder-qwen2-profiled-producer/v1:" + "0" * 64
+    elif damage == "schema":
+        generation["schema"] = "reviewed-decoder-source-producer-observation/v3"
+    cycle = write()
+    if damage is None:
+        inference._check_reviewed_evaluation_outputs(cycle, request)
     else:
-        with pytest.raises(ValueError):inference._check_reviewed_evaluation_outputs(cycle,request)
+        with pytest.raises(ValueError):
+            inference._check_reviewed_evaluation_outputs(cycle, request)
+
+
+@pytest.mark.parametrize("rich", [False, True], ids=["source-v9", "rich-v10"])
+@pytest.mark.parametrize("damage", ["missing-evaluation", "missing-call", "missing-row", "wrong-outcome", "wrong-unit"])
+def test_reviewed_inference_Qwen2_outputs_bind_the_full_original_population(tmp_path, rich, damage):
+    _, request, generation, evaluation, write = _reviewed_Qwen2_saved_output_case(tmp_path, rich=rich)
+    if damage == "missing-evaluation":
+        evaluation.clear()
+    elif damage == "missing-call":
+        generation.pop("last_call")
+    elif damage == "missing-row":
+        generation["last_call"]["raw_generation_outputs"].pop()
+    elif damage == "wrong-outcome":
+        generation["last_call"]["raw_generation_outputs"][0]["outcome"] = "abstained"
+    else:
+        generation["last_call"]["raw_generation_outputs"][0]["unit_id"] = "different-unit"
+
+    with pytest.raises(ValueError, match="Qwen2|parent typed-structure"):
+        inference._check_reviewed_evaluation_outputs(write(), request)
+
+
+@pytest.mark.parametrize("rich", [False, True], ids=["source-v9", "rich-v10"])
+@pytest.mark.parametrize("failure", [None, "setup", "generation"])
+def test_reviewed_inference_Qwen2_keeps_every_incomplete_or_failed_row(tmp_path, rich, failure):
+    _, request, _, evaluation, write = _reviewed_Qwen2_saved_output_case(tmp_path, rich=rich, failure=failure)
+
+    inference._check_reviewed_evaluation_outputs(write(), request)
+    observed = evaluation["metrics"]["complete_norm_payload"]
+    assert observed["denominator"] == observed["outcome_counts"]["error" if failure else "incomplete"] == 3
 
 
 @pytest.mark.parametrize("rich", [False, True])

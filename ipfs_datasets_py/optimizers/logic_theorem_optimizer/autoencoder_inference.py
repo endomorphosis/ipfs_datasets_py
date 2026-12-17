@@ -187,7 +187,8 @@ def _parent_typed_structure_source_pins():
     return pins
 
 
-def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpoint_declarations, *, source_only=False):
+def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpoint_declarations, *,
+                                           source_only=False, allow_pre_generation_error=False):
     """Join the original inputs and outputs and verify the stored structural measurement."""
     from . import autoencoder_training_worker as worker
     from . import legal_ir_semantic_metrics as metrics
@@ -208,9 +209,13 @@ def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpo
     join_scope = "complete_raw_generation_rows"
     if raw is None:
         exception = last.get("exception_type")
+        entered = last.get("entry_pair_match")
+        pre_generation_error = (allow_pre_generation_error and entered is False
+            and last.get("input_receipt") is None and "source_arguments_sha256" not in last
+            and "source_records_sha256" not in last)
         if (last.get("completed") is not False or type(exception) is not str or not 0 < len(exception) <= 128
                 or payload.get("producer_exception_type") != exception
-                or last.get("entry_pair_match") is not True or last.get("exit_pair_match") is not True
+                or (entered is not True and not pre_generation_error) or last.get("exit_pair_match") is not True
                 or last.get("closeout_exception_type") is not None or type(outputs) is not list
                 or any(type(row) is not dict or row.get("outcome") != "error" or row.get("candidate") is not None for row in outputs)):
             raise ValueError("parent typed-structure batch error lacks original generation evidence")
@@ -240,6 +245,50 @@ def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpo
             or worker._json_bytes(exact) != worker._json_bytes(payload.get("comparison"))):
         raise ValueError("parent typed-structure original metric observation differs")
     return cases, join_scope
+
+
+def _check_profiled_qwen_evaluation_outputs(cycle, request, evaluation, generation, commitment_sha256):
+    """Join Qwen v9/v10 saved dispositions to their original request and scorer."""
+    from ...logic.autoformal import training_cycle_inputs as inputs
+    from . import autoencoder_training_worker as worker
+
+    metadata = evaluation.get("metadata") if type(evaluation) is dict else None
+    if (type(metadata) is not dict or evaluation.get("schema_version") != "legal-ir-evaluation-artifact-v1"
+            or type(generation.get("calls")) is not int or generation["calls"] != 1
+            or generation.get("input_commitment_sha256") != commitment_sha256
+            or metadata.get("source_generation_input_commitment_sha256") != commitment_sha256
+            or worker._json_bytes(metadata.get("source_generation_observation")) != worker._json_bytes(generation)):
+        raise ValueError("Qwen2 evaluation must bind the original generation observation")
+
+    rows = worker._parse_json(worker._reviewed_decoder_artifact(
+        worker.CheckpointArtifact.from_dict(request["rows_artifact"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))
+    if type(rows) is not list or type(cycle.get("input_count")) is not int or cycle["input_count"] != len(rows):
+        raise ValueError("Qwen2 evaluation population differs from the original request")
+    _reviewed_evaluation_measurement_cases(rows, evaluation, generation, request["checkpoint_declarations"],
+        source_only=request["schema"] == "reviewed-source-evaluation-request/v9", allow_pre_generation_error=True)
+
+    payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    last = generation["last_call"]
+    arguments_sha256 = last.get("source_arguments_sha256")
+    if (payload.get("declared_compiler_identity") != request["compiler_commit"] or
+            (last["completed"] is True or arguments_sha256 is not None) and
+            worker._digest(inputs._reviewed_wire(payload["producer_arguments"])) != arguments_sha256):
+        raise ValueError("Qwen2 evaluation compiler or producer arguments differ from the saved call")
+    if last["completed"] is True:
+        raw = last["raw_generation_outputs"]
+        fields = {"id", "unit_id", "outcome", "candidate", "generated_token_ids", "generated_text", "reason"}
+        if (last.get("entry_pair_match") is not True or last.get("exit_pair_match") is not True
+                or last.get("exception_type", False) is not None or "closeout_exception_type" in last
+                or payload.get("producer_exception_type", False) is not None
+                or worker._json_bytes(last.get("producer_outputs")) != worker._json_bytes(payload["producer_outputs"])
+                or any(set(item) != fields or type(row.get("unit_id")) is not str or not row["unit_id"]
+                       or item["unit_id"] != row["unit_id"]
+                       or item["outcome"] not in ("complete", "abstained", "incomplete", "invalid")
+                       or (item["outcome"] != "complete" and item["candidate"] is not None)
+                       for row, item in zip(rows, raw, strict=True))):
+            raise ValueError("Qwen2 evaluation dispositions differ from the ordered generation evidence")
+    elif last.get("producer_outputs") is not None:
+        raise ValueError("Qwen2 failed generation cannot contain successful producer outputs")
 
 
 def _build_parent_typed_structure_audit(cycle, request, cycle_reference, request_sha256, source_pins):
@@ -914,13 +963,14 @@ def _check_reviewed_evaluation_outputs(cycle, request):
         raise ValueError("reviewed output artifacts must bind the exact closed output paths")
     digest_omitted = request["schema"] == REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA
     source_bound = request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
+    profiled_qwen = request["schema"] in ("reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10")
     evaluation_bytes = None
     source_bound_outputs = {}
     for name, path in paths.items():
         reference = worker.CheckpointArtifact.from_dict(descriptors[name])
         if reference.path != path:
             raise ValueError("reviewed output artifact path differs from original request")
-        load_evaluation = digest_omitted and name == "evaluation"
+        load_evaluation = (digest_omitted or profiled_qwen) and name == "evaluation"
         body = worker._reviewed_decoder_artifact(reference, limit=REVIEWED_EVALUATION_OUTPUT_LIMIT,
                                                  load=load_evaluation or source_bound)
         if load_evaluation:
@@ -936,7 +986,7 @@ def _check_reviewed_evaluation_outputs(cycle, request):
         policy_keys = {"schema", "backend_identity", "assets", "model_checkpoint", "optimizer_checkpoint",
             "source_contexts_sha256", "admission_inputs_sha256", "max_source_tokens", "max_output_tokens",
             "operation", "training_requested", "restore_requested", "admission_profile", "generation_policy"}
-        qwen2 = digest_omitted or request["schema"] in ("reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10")
+        qwen2 = digest_omitted or profiled_qwen
         if digest_omitted:
             policy_keys.add("output_derivation")
         if qwen2:
@@ -959,9 +1009,13 @@ def _check_reviewed_evaluation_outputs(cycle, request):
             from ...logic.autoformal import training_cycle_inputs as inputs
             expected = "reviewed-decoder-digest-omitted-producer/v1:" + worker._digest(inputs._reviewed_wire(commitment))
         else:
-            expected = ("reviewed-decoder-qwen2-profiled-producer/v1:" if qwen2 else "reviewed-decoder-profiled-producer/v1:") + worker._digest(worker._json_bytes(commitment))
+            commitment_sha256 = worker._digest(worker._json_bytes(commitment))
+            expected = ("reviewed-decoder-qwen2-profiled-producer/v1:" if qwen2 else "reviewed-decoder-profiled-producer/v1:") + commitment_sha256
         if generation.get("input_profile_id") != expected:
             raise ValueError("generation output profile identity differs from its full commitment")
+        if profiled_qwen:
+            _check_profiled_qwen_evaluation_outputs(cycle, request, worker._parse_json(evaluation_bytes), generation,
+                                                    commitment_sha256)
         if digest_omitted:
             loader = worker._parse_json(worker._reviewed_decoder_artifact(
                 worker.CheckpointArtifact.from_dict(descriptors["loader"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))
