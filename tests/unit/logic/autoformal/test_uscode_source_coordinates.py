@@ -487,3 +487,70 @@ def test_lookup_rejects_drift_in_the_target_reply(monkeypatch):
         monkeypatch.setattr(ingest, "retrieve_uscode_sections", lambda *a, **kw: dict(valid, **change))
         with pytest.raises(ValueError):
             ingest.review_uscode_retrieval(page, house_archive=z, lookup_targets=True)
+
+
+def _subsection_observation(monkeypatch, target_xml, target_text, *, suffix="b/1"):
+    href = "/us/usc/t39/s7/" + suffix
+    z = _view_archive(monkeypatch, _section(f'Read <ref href="{href}">law</ref>.') + target_xml)
+    target = _view_row(target_text, "b", "7")
+    found = {**_review_page(target), "occurrences": {target["legal_id"]: 1}, "missing": [], "fetch_trace": {}}
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lambda *args, **kw: found)
+    observed = ingest.review_uscode_retrieval(_review_page(_view_row("Read .")), house_archive=z, lookup_targets=True)
+    lookup = observed["uslm_target_lookup"]
+    assert lookup["documents"][target["legal_id"]] == [target]
+    assert not lookup["subsection_resolved"] and not lookup["legal_authority"]
+    request, = lookup["references"]
+    assert request["status"] == "single_occurrence" and request["below_section"] == "/" + suffix
+    return request
+
+
+def test_structural_passage_anchor_preserves_repeated_language_and_unicode_byte_geometry(monkeypatch):
+    body = ('<section identifier="/us/usc/t39/s7"><heading>§ 7. Été</heading>'
+            '<subsection identifier="/us/usc/t39/s7/a"><paragraph identifier="/us/usc/t39/s7/a/1">'
+            '<num>(1)</num><content>東京 shall act.</content></paragraph></subsection>'
+            '<subsection identifier="/us/usc/t39/s7/b"><paragraph identifier="/us/usc/t39/s7/b/1">'
+            '<num>(1)</num><content>東京 shall act.</content></paragraph><paragraph>End.</paragraph></subsection></section>')
+    text = "§ 7. Été\n(1) 東京 shall act.\n(1)\t東京 \r\nshall act. \nEnd."
+    request = _subsection_observation(monkeypatch, body, text)
+    assert request["passage_status"] == "located_in_matched_body"
+    part = request["passage"]
+    lo, hi = text.rindex("(1)"), text.index(". \nEnd.") + 1
+    assert part["char_start"] == lo and part["char_end"] == hi
+    assert text.encode()[part["byte_start"]:part["byte_end"]] == text[lo:hi].encode()
+    assert part["text_sha256"] == hashlib.sha256(text[lo:hi].encode()).hexdigest()
+    assert part["target_entry_cid"] == "sha256:" + "b" * 64
+    assert part["xml_child_path"] == [2, 0] and part["xml_kind"] == "paragraph"
+    assert part["member"] == "usc39.xml" and len(part["member_sha256"]) == 64
+    assert not part["context_complete"]
+
+
+@pytest.mark.parametrize("contents,text,expected", [
+    ('<paragraph identifier="/us/usc/t39/s7/b/1">A B</paragraph>', "AB", "different_target_body"),
+    ('<paragraph identifier="/us/usc/t39/s7/b/1">A <ref>law</ref>B</paragraph>', "A B", "different_target_body"),
+    ('<paragraph identifier="/us/usc/t39/s7/b/1">A <ref>law</ref>B</paragraph>', "A lawB", "target_has_references"),
+    ('<paragraph identifier="/us/usc/t39/s7/b/1" status="repealed">A</paragraph>', "A", "unsupported_target_path"),
+    ('<paragraph identifier="/us/usc/t39/s7/b/1">A</paragraph>' * 2, "A A", "no_unique_identifier"),
+    ('<quotedContent><paragraph identifier="/us/usc/t39/s7/b/1">A</paragraph></quotedContent>', "A", "unsupported_target_path"),
+    ('<paragraph>A</paragraph>', "A", "no_unique_identifier"),
+    ('<content>A</content><notes><paragraph identifier="/us/usc/t39/s7/b/1">A</paragraph></notes>', "A", "no_unique_identifier"),
+    ('<paragraph>A</paragraph><paragraph identifier="/us/usc/t39/s7/b/1"> </paragraph>', "A", "empty_target"),
+])
+def test_subsection_anchor_refuses_to_guess_on_weak_or_ambiguous_evidence(monkeypatch, contents, text, expected):
+    request = _subsection_observation(monkeypatch, '<section identifier="/us/usc/t39/s7">' + contents + '</section>', text)
+    assert request["passage_status"] == expected and "passage" not in request
+
+
+@pytest.mark.parametrize("prefix,suffix,expected", [
+    ("", "", "no_unique_section"),
+    ('<section identifier="/us/usc/t39/s7" status="repealed">', '</section>', "unsupported_target_path"),
+    ('<section identifier="/us/usc/t39/s7"><subsection identifier="/us/usc/t39/s7/a">',
+     '</subsection></section>', "unsupported_target_path"),
+    ('<section identifier="/us/usc/t39/s7"><subsection status="transferred">',
+     '</subsection></section>', "unsupported_target_path"),
+    ('<section identifier="/us/usc/t39/s7">', '</section><section identifier="/us/usc/t39/s7"/>',
+     "no_unique_section"),
+])
+def test_subsection_anchor_checks_unique_section_and_ancestors(monkeypatch, prefix, suffix, expected):
+    target = '<paragraph identifier="/us/usc/t39/s7/b/1">text</paragraph>'
+    request = _subsection_observation(monkeypatch, prefix + target + suffix, "text")
+    assert request["passage_status"] == expected and "passage" not in request

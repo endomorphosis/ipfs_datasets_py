@@ -756,7 +756,7 @@ def _house_section_observations(xml: bytes, selected: set[str]):
         raise ValueError("wrong House comparison publication")
 
 
-def _reference_views(section):
+def _reference_views(section, *, selectors=None):
     """Render two views, with and without visible ref bodies, using the same layout.
 
     A path names zero-based XML children under the selected section. The
@@ -782,6 +782,7 @@ def _reference_views(section):
                     "xml_child_path": path, "href": node.get("href"), "value": value,
                 }))
             return
+        start = characters
         append(node.text)
         for i, child in enumerate(node):
             if node is section and child.tag in {_USLM + "sourceCredit", _USLM + "notes"}:
@@ -792,6 +793,8 @@ def _reference_views(section):
                 append(" ")
             visit(child, path + [i])
             append(child.tail)
+        if selectors is not None and node.get("identifier") in selectors:
+            selectors[node.get("identifier")].append((path, start, characters))
 
     visit(section, [])
     return _clean("".join(body)), _clean("".join(elided)), labels
@@ -832,6 +835,22 @@ def _compare_reference_body(text, views):
     return "different_text", []
 
 
+def _selected_house_members(house_archive, by_title):
+    import io
+    from zipfile import ZipFile
+
+    with ZipFile(io.BytesIO(house_archive)) as archive:
+        for entry in archive.infolist():
+            member = re.fullmatch(r"usc([0-9]{2}[Aa]?)\.xml", entry.filename)
+            if not member:
+                raise ValueError("unexpected archive member")
+            title = member[1].lstrip("0").lower()
+            if title not in by_title:
+                continue
+            data = archive.read(entry)
+            yield title, entry.filename, data, hashlib.sha256(data).hexdigest()
+
+
 def compare_uscode_reference_views(
     hits: Sequence[Mapping[str, Any]], *, release_id: str, house_archive: bytes,
 ) -> dict[str, Any]:
@@ -843,9 +862,7 @@ def compare_uscode_reference_views(
     Coordinates are half-open on the indexed text. No XML label is inserted,
     no target is followed and no published graph edge is inferred.
     """
-    import io
     from collections import Counter, defaultdict
-    from zipfile import ZipFile
 
     from ipfs_datasets_py.processors.legal_data.uscode_identity import parse_legal_id
 
@@ -883,24 +900,16 @@ def compare_uscode_reference_views(
 
     sections = defaultdict(list)
     members = {}
-    with ZipFile(io.BytesIO(house_archive)) as archive:
-        for entry in archive.infolist():
-            member = re.fullmatch(r"usc([0-9]{2}[Aa]?)\.xml", entry.filename)
-            if not member:
-                raise ValueError("unexpected archive member")
-            title = member[1].lstrip("0").lower()
-            if title not in by_title:
-                continue
-            data = archive.read(entry)
-            members[entry.filename] = hashlib.sha256(data).hexdigest()
-            for key, xml_id, number, element in _house_section_observations(data, by_title[title]):
-                views = _reference_views(element)
-                sections[key].append(({
-                    "member": entry.filename, "identifier": xml_id, "occurrence": number,
-                    "status_attribute": element.get("status"), "visible_references": len(views[2]),
-                    "full_view_sha256": hashlib.sha256(views[0].encode()).hexdigest(),
-                    "elided_view_sha256": hashlib.sha256(views[1].encode()).hexdigest(),
-                }, views))
+    for title, member, data, digest in _selected_house_members(house_archive, by_title):
+        members[member] = digest
+        for key, xml_id, number, element in _house_section_observations(data, by_title[title]):
+            views = _reference_views(element)
+            sections[key].append(({
+                "member": member, "identifier": xml_id, "occurrence": number,
+                "status_attribute": element.get("status"), "visible_references": len(views[2]),
+                "full_view_sha256": hashlib.sha256(views[0].encode()).hexdigest(),
+                "elided_view_sha256": hashlib.sha256(views[1].encode()).hexdigest(),
+            }, views))
 
     rows = []
     for source in sources:
@@ -976,6 +985,85 @@ def _reference_requests(review, primary):
     return requests, keys
 
 
+def _passage_intervals(section, text, targets, member, digest, entry_cid):
+    """Locate literal USLM children only in an otherwise matching body.
+
+    Use ordered non-whitespace offsets, not substring search. Boundaries trim
+    leading and trailing whitespace but keep every interior indexed byte.
+    """
+    selectors = {href: [] for href in targets}
+    full, _, labels = _reference_views(section, selectors=selectors)
+    if full != _clean(text):
+        return {href: {"passage_status": "different_target_body"} for href in targets}
+    if labels:
+        return {href: {"passage_status": "target_has_references"} for href in targets}
+
+    offsets = sorted({x for matches in selectors.values() for _, a, b in matches for x in (a, b)})
+    gaps = dict(zip(offsets, _reference_gaps(text, [(off, {}) for off in offsets]), strict=True))
+    allowed = {_USLM + s for s in ("subsection", "paragraph", "subparagraph", "clause", "subclause", "item", "subitem")}
+    answers = {}
+    for href, matches in selectors.items():
+        if len(matches) != 1:
+            answers[href] = {"passage_status": "no_unique_identifier"}
+            continue
+        path, a, b = matches[0]
+        node = section
+        valid = bool(path) and node.get("status") is None and node.get("identifier") == href[:-len(targets[href])]
+        for i in path:
+            node = node[i]
+            identifier = node.get("identifier")
+            if (node.tag not in allowed or node.get("status") is not None
+                    or (identifier is not None and identifier != href and not href.startswith(identifier + "/"))):
+                valid = False
+        if not valid:
+            answers[href] = {"passage_status": "unsupported_target_path"}
+            continue
+        if a == b:
+            answers[href] = {"passage_status": "empty_target"}
+            continue
+        lo, hi = gaps[a]["char_end"], gaps[b]["char_start"]
+        answers[href] = {
+            "passage_status": "located_in_matched_body",
+            "passage": {
+                "member": member, "member_sha256": digest, "xml_child_path": path, "xml_kind": node.tag[len(_USLM):],
+                "target_entry_cid": entry_cid, "char_start": lo, "char_end": hi,
+                "byte_start": gaps[a]["byte_end"], "byte_end": gaps[b]["byte_start"],
+                "text_sha256": hashlib.sha256(text[lo:hi].encode()).hexdigest(), "context_complete": False,
+            },
+        }
+    return answers
+
+
+def _locate_uslm_passages(house_archive, requests, documents):
+    """Attach mechanical locators to unique, below-section target occurrences."""
+    from collections import defaultdict
+
+    from ipfs_datasets_py.processors.legal_data.uscode_identity import parse_legal_id
+
+    targets = defaultdict(dict)
+    by_title = defaultdict(set)
+    for request in requests:
+        if request["status"] == "single_occurrence" and request["below_section"]:
+            key = request["legal_id"]
+            targets[key][request["href"]] = request["below_section"]
+            by_title[parse_legal_id(key).title].add(key)
+    if not targets:
+        return
+    answers = {}
+    for title, member, data, digest in _selected_house_members(house_archive, by_title):
+        for key, _, _, section in _house_section_observations(data, by_title[title]):
+            if key in answers:
+                answers[key] = {}
+                continue
+            row, = documents[key]
+            answers[key] = _passage_intervals(section, row["text"], targets[key], member, digest, row["entry_cid"])
+    for request in requests:
+        if request["status"] == "single_occurrence" and request["below_section"]:
+            request.update(answers.get(request["legal_id"], {}).get(request["href"], {
+                "passage_status": "no_unique_section",
+            }))
+
+
 def review_uscode_retrieval(
     result: Mapping[str, Any], *, house_archive: bytes, lookup_targets: bool = False,
     release_root: Any | None = None, cache_dir: Any | None = None,
@@ -984,7 +1072,10 @@ def review_uscode_retrieval(
 
     An opt-in lookup hydrates a single hop of literal USLM section IDs from
     the same ipfs_uscode revision. Supply release_root to keep it local.
-    No label becomes part of the indexed text, ranking or published graph.
+    A below-section locator can yield an exact slice when unique structural
+    evidence and matching text exist. The slice does not establish context
+    or legal applicability. No label becomes part of the indexed text,
+    ranking or published graph.
     """
     if (not isinstance(result, Mapping) or "population" in result or type(lookup_targets) is not bool
             or not isinstance(result.get("results"), list) or not isinstance(result.get("cited_documents", {}), Mapping)):
@@ -1042,6 +1133,7 @@ def review_uscode_retrieval(
             matches = documents[request["legal_id"]]
             request["status"] = ("missing" if not matches else
                                  "single_occurrence" if len(matches) == 1 else "multiple_occurrences")
+    _locate_uslm_passages(house_archive, requests, documents)
     return {"source_comparison": review, "uslm_target_lookup": {
         "schema": "uscode-uslm-section-lookup/v1", "release_id": review["release_id"],
         "house_archive_sha256": review["house_archive_sha256"], "references": requests,
