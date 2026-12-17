@@ -474,6 +474,125 @@ def test_conditioned_roster_keeps_nonoverlap_and_discloses_tied_winners():
     assert compatible["conditioning_sha256"] != incompatible["conditioning_sha256"]
 
 
+def _object_alternatives(source, scores, **kwargs):
+    return subject.propose_conditioned_joint_span_candidates(
+        source, scores, modality="O",
+        qualifier_spans={"conditions": [], "exceptions": [], "temporal": []},
+        object_presence_alternatives=True, **kwargs)
+
+
+@pytest.mark.parametrize("learned_present", [False, True])
+def test_conditioned_object_alternatives_keep_both_source_assignments(learned_present):
+    source = "Agency files notices"
+    scores = packet(source, present=("object",) if learned_present else ())
+    point(scores, "object", 2, 31.0)
+    scores["presence_logits"]["object"] = [-20.0, 20.0] if learned_present else [20.0, -20.0]
+    before = copy.deepcopy(scores)
+    result = _object_alternatives(source, scores, top_k=1, candidate_limit=2)
+    assert scores == before and result == _object_alternatives(source, scores, top_k=1, candidate_limit=2)
+    assert result["status"] == "proposed"
+    assert result["conditioning"]["object_presence_alternatives"] is True
+    assert result["object_presence_alternatives"]["learned_argmax_object_present"] is learned_present
+    assert [entry["rank"] for entry in result["candidates"]] == [1, 2]
+    assert [entry["object_present"] for entry in result["candidates"]] == [learned_present, not learned_present]
+    assert [entry["object_presence_logit"] for entry in result["candidates"]] == [20.0, -20.0]
+    assert [entry["object_presence_score"] for entry in result["candidates"]] == [0.0, -40.0]
+    first, second = result["candidates"]
+    assert first["objective_score"] - second["objective_score"] == 40.0
+    for entry in result["candidates"]:
+        present = entry["object_present"]
+        assert entry["canonical_ir"]["rules"][0]["object"] == ("notices" if present else "")
+        assert entry["span_diagnostics"]["object"]["present"] is present
+        assert entry["span_objective_score"] == (182.0 if present else 120.0)
+        assert entry["proof_authority"] is entry["admitted"] is entry["model_execution_performed"] is False
+
+
+def test_conditioned_object_alternatives_reserve_the_lower_scoring_branch():
+    source = "Agency files notices now"
+    scores = packet(source)
+    point(scores, "object", 2, 20.0)
+    point(scores, "object", 3, 19.0)
+    point(scores, "action", 3, 15.0)
+    scores["presence_logits"]["object"] = [1000.0, -1000.0]
+    result = _object_alternatives(source, scores, top_k=16, candidate_limit=2)
+    assert result["roster_truncated"] is True
+    assert [entry["object_present"] for entry in result["candidates"]] == [False, True]
+    assert result["search"]["runner_up_score"] > result["candidates"][1]["objective_score"]
+    assert result["search"]["unique_within_guard"] is False
+
+
+def test_conditioned_object_alternatives_handle_ties_and_logit_offsets():
+    source = "Agency files notices"
+    scores = packet(source)
+    point(scores, "object", 2, 20.0)
+    scores["presence_logits"]["object"] = [0.0, 0.0]
+    result = _object_alternatives(source, scores, top_k=1, candidate_limit=2)
+    assert result["status"] == "proposed"
+    assert result["independent_greedy"]["status"] == "abstained"
+    assert result["search"]["joint_score_margin"] == 0.0
+    assert result["search"]["unique_within_guard"] is False
+    assert [entry["object_present"] for entry in result["candidates"]] == [False, True]
+    shifted = copy.deepcopy(scores)
+    shifted["presence_logits"]["object"] = [16.0, 16.0]
+    shifted["start_logits"]["object"] = [value + 32.0 for value in scores["start_logits"]["object"]]
+    rerun = _object_alternatives(source, shifted, top_k=1, candidate_limit=2)
+    assert [entry["objective_score"] for entry in result["candidates"]] == [
+        entry["objective_score"] for entry in rerun["candidates"]]
+    assert result["scores_sha256"] != rerun["scores_sha256"]
+
+
+@pytest.mark.parametrize("budget", [1, 2, 4])
+def test_conditioned_object_alternatives_share_one_budget_and_withhold_partial_rosters(budget):
+    source = "Agency files notices"
+    scores = packet(source)
+    point(scores, "object", 2, 20.0)
+    cutoff = _object_alternatives(source, scores, top_k=1, candidate_limit=2, max_search_nodes=budget)
+    assert cutoff["reason"] == "search_budget_exhausted" and cutoff["candidates"] == []
+    branches = cutoff["object_presence_alternatives"]["branches"]
+    assert cutoff["search"]["visited_nodes"] == sum(branch["search"]["visited_nodes"] for branch in branches) == budget
+    assert cutoff["search"]["completed"] is cutoff["search"]["retained_domain_optimality_established"] is False
+    assert branches[0]["search"]["completed"] is (budget >= 2)
+    completed = _object_alternatives(source, scores, top_k=1, candidate_limit=2, max_search_nodes=5)
+    assert completed["status"] == "proposed" and completed["search"]["visited_nodes"] == 5
+    assert all(branch["search"]["completed"] for branch in completed["object_presence_alternatives"]["branches"])
+
+
+def test_conditioned_object_alternatives_allow_one_completed_feasible_branch():
+    source = "Agency acts"
+    scores = packet(source, present=("object",))
+    result = _object_alternatives(source, scores, top_k=16, candidate_limit=2)
+    assert result["status"] == "proposed" and result["search"]["completed"] is True
+    assert {entry["object_present"] for entry in result["candidates"]} == {False}
+    absent, present = result["object_presence_alternatives"]["branches"]
+    assert absent["search"]["feasible_assignments"] > 0
+    assert present["search"]["completed"] is True and present["search"]["feasible_assignments"] == 0
+
+
+@pytest.mark.parametrize("invalid", [0, 1, None, "true"])
+def test_conditioned_object_alternatives_require_exact_opt_in(invalid):
+    with pytest.raises(subject.JointSelectionError, match="object_presence_alternatives"):
+        subject.propose_conditioned_joint_span_candidates(
+            "Agency acts", packet("Agency acts"), modality="O",
+            qualifier_spans={"conditions": [], "exceptions": [], "temporal": []},
+            object_presence_alternatives=invalid)
+
+
+def test_conditioned_object_alternatives_require_two_slots_and_other_heads_stay_fixed():
+    source = "Agency files notices"
+    scores = packet(source)
+    with pytest.raises(subject.JointSelectionError, match="candidate_limit"):
+        _object_alternatives(source, scores, candidate_limit=1)
+    scores["presence_logits"]["temporal"] = [0.0, 0.0]
+    kwargs = {"modality": "O", "qualifier_spans": {"conditions": [], "exceptions": [], "temporal": None}}
+    old = subject.propose_conditioned_joint_span_candidates(source, scores, **kwargs)
+    assert old == subject.propose_conditioned_joint_span_candidates(
+        source, scores, object_presence_alternatives=False, **kwargs)
+    result = subject.propose_conditioned_joint_span_candidates(
+        source, scores, object_presence_alternatives=True, **kwargs)
+    assert result["reason"] == "ambiguous_fixed_head_decision" and result["candidates"] == []
+    assert result["search"]["visited_nodes"] == 0
+
+
 @pytest.mark.parametrize("value", [True, False, float("nan"), float("inf"), -float("inf"),
                                    0.1, 1e40, 10 ** 1000, "1", None])
 def test_invalid_or_non_float32_scores_rejected(value):

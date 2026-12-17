@@ -526,6 +526,35 @@ def test_source_conditioning_recovers_modal_and_local_atom_without_changing_obje
     assert _check_flat_phrases(source, plan, [prediction])['status'] == 'composed'
 
 
+@pytest.mark.parametrize('learned_presence', [False, True])
+def test_source_conditioning_checks_both_object_alternatives_on_request(learned_presence):
+    source, plan, _ = example('Registry may file notice if the permit is active.')
+    rows = _conditioned_scores(plan, object_present=learned_presence)
+    before = deepcopy(rows)
+    report = checked.propose_source_conditioned_flat_candidates(
+        source, plan, rows, expected_plan_sha256=plan['plan_sha256'], top_k=1, candidate_limit=2,
+        object_presence_alternatives=True)
+    assert rows == before and report['status'] == 'proposed'
+    assert report['object_presence_alternatives'] is True
+    assert report['admitted'] is report['proof_authority'] is False
+    clause, = report['clauses']
+    predictions = [item['clause_prediction'] for item in clause['proposals']]
+    assert {item['rule']['object'] for item in predictions} == {'', 'notice'}
+    assert len(predictions) == 2
+    for prediction in predictions:
+        assert prediction['rule']['conditions'] == ['the permit is active']
+        assert bool(prediction['attachments']['object']) == bool(prediction['rule']['object'])
+        assert _check_flat_phrases(source, plan, [prediction])['status'] == 'composed'
+
+
+def test_source_conditioning_requires_literal_object_search_flag():
+    source, plan, _ = example()
+    with pytest.raises(ValueError, match='object presence alternatives flag must be Boolean'):
+        checked.propose_source_conditioned_flat_candidates(
+            source, plan, _conditioned_scores(plan), expected_plan_sha256=plan['plan_sha256'],
+            object_presence_alternatives=1)
+
+
 def test_source_conditioning_rebases_attached_qualifier_to_second_occurrence():
     source, plan, _ = _flat_phrase_inputs([
         ('Registry shall file notice.', {'modality': 'O'}),
@@ -551,14 +580,16 @@ def test_source_conditioning_rebases_attached_qualifier_to_second_occurrence():
     ('Registry shall file if the permit is active when the notice arrives.',
      'multiple_source_qualifiers_outside_candidate_profile'),
 ])
-def test_source_conditioning_defers_unsupported_source_before_search(text, reason, monkeypatch):
+@pytest.mark.parametrize('object_presence_alternatives', [False, True])
+def test_source_conditioning_defers_unsupported_source_before_search(text, reason, object_presence_alternatives, monkeypatch):
     from ipfs_datasets_py.logic.legal_ir import joint_span_selection as selector
 
     source, plan, _ = example(text)
     monkeypatch.setattr(selector, 'propose_conditioned_joint_span_candidates',
                         lambda *args, **kwargs: pytest.fail('deferred source reached search'))
     report = checked.propose_source_conditioned_flat_candidates(
-        source, plan, _conditioned_scores(plan), expected_plan_sha256=plan['plan_sha256'])
+        source, plan, _conditioned_scores(plan), expected_plan_sha256=plan['plan_sha256'],
+        object_presence_alternatives=object_presence_alternatives)
     assert report['status'] == 'deferred'
     assert reason == (report['clauses'][0]['reason'] if report['clauses'] else report['reason'])
 

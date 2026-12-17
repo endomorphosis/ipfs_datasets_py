@@ -1,8 +1,9 @@
 """Pure, opt-in compatible span selection from saved decoder head scores.
 
-This is a different readout policy, never a repaired raw decoder result. Presence
-and modality decisions are fixed before search. The objective is a float64 sum
-of float32 start-plus-end scores; it has no legal or probabilistic interpretation.
+This is a different readout policy, never a repaired raw decoder result. The
+ordinary search fixes presence and modality before search. The conditioned
+roster can compare both object-presence branches under a single node budget.
+Scores have no legal or probabilistic interpretation.
 Optimality applies only to the declared candidate domain and completed search.
 The retained tokenizer and typed single-rule codec are used without constructing
 or invoking a model. Importing this module loads only the Python standard library.
@@ -22,6 +23,7 @@ ROSTER_SCHEMA = "joint-copied-span-candidates/v1"
 ROSTER_ORIGIN = "bounded_joint_source_span_candidate_roster"
 CONDITIONED_ROSTER_SCHEMA = "joint-copied-span-conditioned-candidates/v1"
 CONDITIONED_ROSTER_ORIGIN = "bounded_source_conditioned_joint_span_candidate_roster"
+OBJECT_ALTERNATIVES_SCHEMA = "joint-copied-span-conditioned-object-alternatives/v1"
 FIELDS = ("actor", "action", "object", "conditions", "exceptions", "temporal")
 OPTIONAL_FIELDS = FIELDS[2:]
 QUALIFIERS = FIELDS[3:]
@@ -228,7 +230,8 @@ def propose_joint_span_candidates(source_text, scores, *, top_k=8, max_search_no
 
 
 def propose_conditioned_joint_span_candidates(
-    source_text, scores, *, modality, qualifier_spans, top_k=8, max_search_nodes=50000, candidate_limit=4
+    source_text, scores, *, modality, qualifier_spans, top_k=8, max_search_nodes=50000,
+    candidate_limit=4, object_presence_alternatives=False
 ):
     """Propose a roster with exact caller-supplied modality and qualifier cues.
 
@@ -236,13 +239,21 @@ def propose_conditioned_joint_span_candidates(
     fix absence, or a list containing one exact token-aligned half-open
     character interval. That interval is scored from the saved heads and
     searched as a singleton, even when outside the learned top-k.
-    Actor, action and object keep their learned domains and scoring. The
-    caller must establish the provenance and meaning of the supplied cues.
+    Actor, action and copied object spans keep their learned domains. The
+    object alternative option requires two or more roster slots. It reserves
+    one for each feasible presence branch and uses the remaining slots for
+    the highest-scoring choices. Both branches share the node budget. An
+    incomplete search withholds the entire roster. The caller establishes
+    the provenance and meaning of the supplied cues.
     """
     _require(type(candidate_limit) is int and 1 <= candidate_limit <= MAX_CANDIDATE_LIMIT,
              "candidate_limit must be between 1 and 16")
+    _require(type(object_presence_alternatives) is bool, "object_presence_alternatives must be a Boolean")
+    _require(not object_presence_alternatives or candidate_limit >= 2,
+             "candidate_limit must be at least 2 for object presence alternatives")
     return _select(source_text, scores, top_k, max_search_nodes, candidate_limit,
-                   conditioning=(modality, qualifier_spans))
+                   conditioning=(modality, qualifier_spans),
+                   object_presence_alternatives=object_presence_alternatives)
 
 
 def _bind_conditioning(scores, modality, qualifier_spans):
@@ -282,47 +293,7 @@ def _span_diagnostics(source, tokens, present, selection):
             for field in FIELDS}
 
 
-def _select(source_text, scores, top_k, max_search_nodes, candidate_limit, *, conditioning=None):
-    _require(type(top_k) is int and 1 <= top_k <= MAX_TOP_K, "top_k must be between 1 and 16")
-    _require(type(max_search_nodes) is int and 1 <= max_search_nodes <= MAX_SEARCH_NODES,
-             "max_search_nodes must be between 1 and 50000")
-    clean = _validated(source_text, scores)
-    tokens = clean["tokens"]
-    if conditioning is not None:
-        bound_conditioning, pinned = _bind_conditioning(clean, *conditioning)
-    modality_index, modality_margin = _choice(clean["modality_logits"])
-    decisions = {"modality": MODALITIES[modality_index], "modality_logit_margin": modality_margin,
-                 "facets": {}}
-    present = {}
-    ambiguous = modality_margin <= AMBIGUITY_GUARD
-    rankings = {}
-    for field in FIELDS:
-        enabled, margin = True, None
-        if field in OPTIONAL_FIELDS:
-            choice, margin = _choice(clean["presence_logits"][field])
-            enabled = choice == 1
-            ambiguous |= margin <= AMBIGUITY_GUARD
-        present[field] = enabled
-        decisions["facets"][field] = {"present": enabled, "required": field not in OPTIONAL_FIELDS,
-            "presence_logit_margin": margin,
-            "origin": "fixed_saved_head_argmax_completed_independently_of_raw_early_refusal"}
-        if enabled:
-            rankings[field] = _rank_spans(clean, field)
-    greedy = _greedy(source_text, clean, rankings)
-    if conditioning is not None:
-        decisions.update(learned_modality=decisions["modality"], modality=bound_conditioning["modality"],
-                         modality_origin="exact_caller_source_cue")
-        ambiguous = decisions["facets"]["object"]["presence_logit_margin"] <= AMBIGUITY_GUARD
-        for field in QUALIFIERS:
-            decision = decisions["facets"][field]
-            if bound_conditioning["qualifier_spans"][field] is None:
-                ambiguous |= decision["presence_logit_margin"] <= AMBIGUITY_GUARD
-                continue
-            decision.update(learned_present=present[field], present=field in pinned, origin="exact_caller_source_cue")
-            present[field] = field in pinned
-            if present[field]:
-                rankings[field] = ([pinned[field]], None)
-    domains = {field: rankings[field][0][:top_k] for field in FIELDS if present[field]}
+def _domain_summary(domains, rankings):
     candidate_summary = {}
     for field, candidates in domains.items():
         full = rankings[field][0]
@@ -333,42 +304,22 @@ def _select(source_text, scores, top_k, max_search_nodes, candidate_limit, *, co
             "truncated": truncated, "boundary_score_margin_float32": boundary_margin,
             "boundary_tied_within_guard": boundary_margin is not None and boundary_margin <= AMBIGUITY_GUARD,
             "independent_best_span_margin_float32": rankings[field][1]}
-    truncated = any(item["truncated"] for item in candidate_summary.values())
-    search = {"visited_nodes": 0, "conflict_nodes": 0, "bound_pruned_nodes": 0,
+    return candidate_summary
+
+
+def _search_state():
+    return {"visited_nodes": 0, "conflict_nodes": 0, "bound_pruned_nodes": 0,
               "feasible_assignments": 0, "budget_exhausted": False, "completed": False,
               "retained_domain_optimality_established": False,
               "full_domain_optimality_established": False, "unique_within_guard": False,
               "best_score": None, "runner_up_score": None, "joint_score_margin": None,
               "best_observed_spans": None,
               "node_count_scope": "every attempted facet assignment, including conflicts and pruned nodes"}
-    roster = candidate_limit is not None
-    result = {"schema": ROSTER_SCHEMA if roster else SCHEMA,
-              "origin": ROSTER_ORIGIN if roster else ORIGIN, "status": "abstained", "reason": None,
-              "source_sha256": hashlib.sha256(source_text.encode("utf-8")).hexdigest(),
-              "scores_sha256": hashlib.sha256(_raw(clean)).hexdigest(), "input_token_count": len(tokens),
-              "top_k": top_k, "max_search_nodes": max_search_nodes, "ambiguity_guard": AMBIGUITY_GUARD,
-              "objective": "math.fsum_float64_of_float32_start_plus_end_in_canonical_facet_order/v1",
-              "candidate_domain_truncated": truncated, "candidate_summary": candidate_summary,
-              "fixed_decisions": decisions, "independent_greedy": greedy, "search": search}
-    if roster:
-        result.update(candidate_limit=candidate_limit, candidates=[], roster_truncated=False,
-                      cutoff_tied_within_guard=False)
-    else:
-        result.update(canonical_ir=None, span_diagnostics=None, formal_outputs=[],
-                      canonical_rule_valid=False, family_syntax_checked=False)
-    result.update(readout_policy_changed=True, raw_output_repaired=False, **FALSE)
-    if conditioning is not None:
-        result.update(schema=CONDITIONED_ROSTER_SCHEMA, origin=CONDITIONED_ROSTER_ORIGIN,
-                      conditioning=bound_conditioning, conditioning_sha256=hashlib.sha256(_raw(bound_conditioning)).hexdigest(),
-                      search_domain_scope="exact_conditioning")
-    if ambiguous:
-        result["reason"] = "ambiguous_fixed_head_decision"
-        return result
 
+
+def _search_domains(domains, keep, max_search_nodes, search):
     fields = tuple(domains)
     ranked = []
-    # Keep the runner-up for the single rule and one extra for the roster cutoff.
-    keep = candidate_limit + 1 if roster else 2
 
     def visit(depth, chosen, occupied):
         if depth == len(fields):
@@ -403,6 +354,176 @@ def _select(source_text, scores, top_k, max_search_nodes, candidate_limit, *, co
 
     visit(0, {}, 0)
     search["completed"] = not search["budget_exhausted"]
+    return ranked
+
+
+def _propose_object_alternatives(source, tokens, modality, present, rankings, presence_logits, result):
+    alternatives = result["object_presence_alternatives"]
+    search = result["search"]
+    limit = result["candidate_limit"]
+    node_limit = result["max_search_nodes"]
+    best_object_span = rankings["object"][0][0][0]
+    choices = []
+    leaders = set()
+    for branch in alternatives["branches"]:
+        object_present = branch["object_present"]
+        branch_presence = {**present, "object": object_present}
+        domains = {field: rankings[field][0][:result["top_k"]] for field in FIELDS if branch_presence[field]}
+        branch_search = branch["search"]
+        ranked = _search_domains(domains, limit + 1, node_limit - search["visited_nodes"], branch_search)
+        for metric in ("visited_nodes", "conflict_nodes", "bound_pruned_nodes", "feasible_assignments"):
+            search[metric] += branch_search[metric]
+        if branch_search["budget_exhausted"]:
+            search["budget_exhausted"] = True
+            result["reason"] = "search_budget_exhausted"
+            return result
+
+        branch["feasible"] = bool(ranked)
+        logits_index = int(object_present)
+        presence_score = presence_logits[logits_index] - max(presence_logits)
+        for index, (span_score, coordinates, selection) in enumerate(ranked):
+            score = math.fsum((span_score, presence_score, -best_object_span if object_present else 0.))
+            identity = (object_present, coordinates)
+            choices.append((score, identity, span_score, selection))
+            if index == 0:
+                leaders.add(identity)
+
+    search["completed"] = True
+    if not choices:
+        result["reason"] = "no_compatible_assignment_in_retained_domain"
+        return result
+
+    choices.sort(key=lambda item: (-item[0], item[1]))
+    best_score, _, _, best_selection = choices[0]
+    search.update(retained_domain_optimality_established=True,
+                  full_domain_optimality_established=not result["candidate_domain_truncated"],
+                  best_score=best_score, best_observed_spans={
+                      field: _span(source, tokens, candidate) for field, candidate in best_selection.items()})
+    if len(choices) > 1:
+        search.update(runner_up_score=choices[1][0], joint_score_margin=best_score - choices[1][0])
+    for _, identity, _, _ in choices:
+        if len(leaders) >= limit:
+            break
+        leaders.add(identity)
+    kept = [item for item in choices if item[1] in leaders]
+    omitted = [item for item in choices if item[1] not in leaders]
+    candidates = []
+    try:
+        for rank, (score, (object_present, _), span_score, selection) in enumerate(kept, 1):
+            branch_presence = {**present, "object": object_present}
+            presence_logit = presence_logits[int(object_present)]
+            candidates.append({"rank": rank, "objective_score": score, "span_objective_score": span_score,
+                "object_present": object_present, "object_presence_logit": presence_logit,
+                "object_presence_score": presence_logit - max(presence_logits),
+                "canonical_ir": _canonical(source, tokens, modality, branch_presence, selection),
+                "span_diagnostics": _span_diagnostics(source, tokens, branch_presence, selection),
+                "canonical_rule_valid": True, "family_syntax_checked": True, **FALSE})
+    except ValueError as error:
+        result.update(reason="generated_ir_rejected", detail=str(error))
+        return result
+    result.update(status="proposed", candidates=candidates, roster_truncated=bool(omitted),
+                  cutoff_tied_within_guard=any(abs(inc[0] - exc[0]) <= AMBIGUITY_GUARD
+                                              for inc in kept for exc in omitted))
+    return result
+
+
+def _select(source_text, scores, top_k, max_search_nodes, candidate_limit, *, conditioning=None,
+            object_presence_alternatives=False):
+    _require(type(top_k) is int and 1 <= top_k <= MAX_TOP_K, "top_k must be between 1 and 16")
+    _require(type(max_search_nodes) is int and 1 <= max_search_nodes <= MAX_SEARCH_NODES,
+             "max_search_nodes must be between 1 and 50000")
+    clean = _validated(source_text, scores)
+    tokens = clean["tokens"]
+    if conditioning is not None:
+        bound_conditioning, pinned = _bind_conditioning(clean, *conditioning)
+    modality_index, modality_margin = _choice(clean["modality_logits"])
+    decisions = {"modality": MODALITIES[modality_index], "modality_logit_margin": modality_margin,
+                 "facets": {}}
+    present = {}
+    ambiguous = modality_margin <= AMBIGUITY_GUARD
+    rankings = {}
+    for field in FIELDS:
+        enabled, margin = True, None
+        if field in OPTIONAL_FIELDS:
+            choice, margin = _choice(clean["presence_logits"][field])
+            enabled = choice == 1
+            ambiguous |= margin <= AMBIGUITY_GUARD
+        present[field] = enabled
+        decisions["facets"][field] = {"present": enabled, "required": field not in OPTIONAL_FIELDS,
+            "presence_logit_margin": margin,
+            "origin": "fixed_saved_head_argmax_completed_independently_of_raw_early_refusal"}
+        if enabled:
+            rankings[field] = _rank_spans(clean, field)
+    greedy = _greedy(source_text, clean, rankings)
+    if conditioning is not None:
+        decisions.update(learned_modality=decisions["modality"], modality=bound_conditioning["modality"],
+                         modality_origin="exact_caller_source_cue")
+        ambiguous = (not object_presence_alternatives
+                     and decisions["facets"]["object"]["presence_logit_margin"] <= AMBIGUITY_GUARD)
+        for field in QUALIFIERS:
+            decision = decisions["facets"][field]
+            if bound_conditioning["qualifier_spans"][field] is None:
+                ambiguous |= decision["presence_logit_margin"] <= AMBIGUITY_GUARD
+                continue
+            decision.update(learned_present=present[field], present=field in pinned, origin="exact_caller_source_cue")
+            present[field] = field in pinned
+            if present[field]:
+                rankings[field] = ([pinned[field]], None)
+    if object_presence_alternatives and "object" not in rankings:
+        rankings["object"] = _rank_spans(clean, "object")
+    domains = {field: rankings[field][0][:top_k] for field in FIELDS
+               if present[field] or (object_presence_alternatives and field == "object")}
+    candidate_summary = _domain_summary(domains, rankings)
+    truncated = any(item["truncated"] for item in candidate_summary.values())
+    search = _search_state()
+    roster = candidate_limit is not None
+    result = {"schema": ROSTER_SCHEMA if roster else SCHEMA,
+              "origin": ROSTER_ORIGIN if roster else ORIGIN, "status": "abstained", "reason": None,
+              "source_sha256": hashlib.sha256(source_text.encode("utf-8")).hexdigest(),
+              "scores_sha256": hashlib.sha256(_raw(clean)).hexdigest(), "input_token_count": len(tokens),
+              "top_k": top_k, "max_search_nodes": max_search_nodes, "ambiguity_guard": AMBIGUITY_GUARD,
+              "objective": "math.fsum_float64_of_float32_start_plus_end_in_canonical_facet_order/v1",
+              "candidate_domain_truncated": truncated, "candidate_summary": candidate_summary,
+              "fixed_decisions": decisions, "independent_greedy": greedy, "search": search}
+    if roster:
+        result.update(candidate_limit=candidate_limit, candidates=[], roster_truncated=False,
+                      cutoff_tied_within_guard=False)
+    else:
+        result.update(canonical_ir=None, span_diagnostics=None, formal_outputs=[],
+                      canonical_rule_valid=False, family_syntax_checked=False)
+    result.update(readout_policy_changed=True, raw_output_repaired=False, **FALSE)
+    if conditioning is not None:
+        if object_presence_alternatives:
+            bound_conditioning["object_presence_alternatives"] = True
+        result.update(schema=CONDITIONED_ROSTER_SCHEMA, origin=CONDITIONED_ROSTER_ORIGIN,
+                      conditioning=bound_conditioning, conditioning_sha256=hashlib.sha256(_raw(bound_conditioning)).hexdigest(),
+                      search_domain_scope="exact_conditioning")
+    if object_presence_alternatives:
+        presence_logits = clean["presence_logits"]["object"]
+        object_decision = decisions["facets"]["object"]
+        object_decision.update(learned_present=present["object"], present=None, origin="enumerated_object_presence")
+        result.update(schema=OBJECT_ALTERNATIVES_SCHEMA,
+                      search_domain_scope="exact_conditioning_with_both_object_presence_branches",
+                      objective="span_sum_minus_best_object_span_if_present_plus_centered_object_presence_logit/v1",
+                      object_presence_alternatives={
+                          "learned_argmax_object_present": present["object"],
+                          "learned_presence_logits": {"absent": presence_logits[0], "present": presence_logits[1]},
+                          "learned_presence_tied_within_guard":
+                              object_decision["presence_logit_margin"] <= AMBIGUITY_GUARD,
+                          "reserve_one_slot_per_feasible_branch": True,
+                          "branches": [{"object_present": state, "feasible": None, "search": _search_state()}
+                                       for state in (False, True)]})
+    if ambiguous:
+        result["reason"] = "ambiguous_fixed_head_decision"
+        return result
+
+    if object_presence_alternatives:
+        return _propose_object_alternatives(source_text, tokens, decisions["modality"], present,
+                                            rankings, presence_logits, result)
+
+    # Keep the runner-up for the single rule and one extra for the roster cutoff.
+    keep = candidate_limit + 1 if roster else 2
+    ranked = _search_domains(domains, keep, max_search_nodes, search)
     if ranked:
         search["best_score"] = ranked[0][0]
         search["best_observed_spans"] = {field: _span(source_text, tokens, candidate)

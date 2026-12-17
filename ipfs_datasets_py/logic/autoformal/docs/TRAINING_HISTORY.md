@@ -1,5 +1,39 @@
 # Training and experiment history
 
+## Learn object presence from checked alternatives
+
+The existing decoder supplied frozen span scores to both search arms. Their
+per-clause limits were the same 16 spans per facet, 50,000 visited search
+nodes, and four candidate slots. Alternate search reserved a slot for each
+feasible presence choice and applied the same copied-span and source checks
+to both branches. None of the evaluation searches exhausted its budget.
+
+All 108 earlier TRAIN references had a direct object. An independently
+authored fictional TRAIN panel added 12 absent-object and 12 present-object
+references. Seven absent-object references had an exact checked alternative
+and 80 total TRAIN clauses had a checked contrast across presence choices.
+The two 25-weight ranking objectives each ran 96 one-CPU Adam steps using
+82 informative rosters from the resulting 132 sources. Both reached 81
+exact first choices from 68 on those informative TRAIN rows. The decoder
+checkpoint was unchanged. Choices for the fresh panel were frozen before
+opening its authored references.
+
+| Held-out fictional panel | Fixed first checked | Fixed frozen ranker | Alternate first checked | Alternate refit | Fixed → alternate exact roster ceiling |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh object-presence panel | 10 / 32 | 13 / 32 | 18 / 32 | 22 / 32 | 14 / 32 → 23 / 32 |
+| Earlier object-presence panel | 14 / 36 | 19 / 36 | 17 / 36 | 20 / 36 | 20 / 36 → 20 / 36 |
+
+Both refit objectives gave identical counts. On the fresh panel the
+alternate ranker recovered both clauses in six of twelve object-presence
+pairs. The fixed ranker recovered none. Mean normalized prose loss was
+0.1317 for the alternate refit and 0.4129 for the fixed frozen ranker. On the
+earlier panel, four new exact options were offset by four exact options
+that left the bounded roster. This tradeoff remains part of the evaluation.
+The ranking and loss results concern fictional clauses. They establish
+neither verified statutory meaning nor legal admission.
+
+[Frozen fits, independently authored references, and checked comparison](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/object-presence-lean-trial-9725yEpg/CLOSED-object-presence-alternatives.json)
+
 ## Rank source-conditioned candidates using checked feedback
 
 Trained matched 13- and 24-weight residuals for 96 one-CPU Adam updates per

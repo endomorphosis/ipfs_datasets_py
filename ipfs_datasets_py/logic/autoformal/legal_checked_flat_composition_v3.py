@@ -222,16 +222,21 @@ def _attach_conditioned_option(option, roster, source, plan, clause, norm, evide
 
 
 def propose_source_conditioned_flat_candidates(source, source_plan, clause_scores, *, expected_plan_sha256,
-                                               top_k=8, max_search_nodes=50000, candidate_limit=4):
+                                               top_k=8, max_search_nodes=50000, candidate_limit=4,
+                                               object_presence_alternatives=False):
     """Search a bounded roster conditioned on source cues in the existing flat profile.
 
     Each score envelope must match the plan's ordered clause occurrence. The
     caller is responsible for the provenance of the model scores. Candidates
-    still need checked composition and proof-assistant evaluation.
+    still need checked composition and proof-assistant evaluation. The
+    object-presence opt-in searches under one per-clause bound and replays
+    the same attachment checks on each returned alternative.
     """
     from ..legal_ir import joint_span_selection as selector
 
     composition._require(producer_pins() == _PINS, 'checked composition producer drift')
+    composition._require(type(object_presence_alternatives) is bool,
+                         'object presence alternatives flag must be Boolean')
     composition._require(type(clause_scores) is list and len(clause_scores) <= 8,
                          'bounded ordered list of clause scores required')
     evidence = dependencies.prepare_flat_scope_dependencies(
@@ -248,6 +253,8 @@ def propose_source_conditioned_flat_candidates(source, source_plan, clause_score
     results = []
     reason = 'source_dependency_outside_declared_flat_profile'
     selector_path = Path(selector.__file__).resolve()
+    search_limits = {'top_k': top_k, 'max_search_nodes': max_search_nodes, 'candidate_limit': candidate_limit}
+    search_args = search_limits | ({'object_presence_alternatives': True} if object_presence_alternatives else {})
     if evidence['allows_flat_composition']:
         norms = {tuple(norm['segment_span']): norm for norm in evidence['modal_nodes']}
         for clause, row in zip(clauses, clause_scores, strict=True):
@@ -256,8 +263,7 @@ def propose_source_conditioned_flat_candidates(source, source_plan, clause_score
             roster, proposals, rejected = None, [], []
             if conditioning is not None:
                 roster = selector.propose_conditioned_joint_span_candidates(
-                    clause['source_text'], row['scores'], **conditioning, top_k=top_k,
-                    max_search_nodes=max_search_nodes, candidate_limit=candidate_limit)
+                    clause['source_text'], row['scores'], **conditioning, **search_args)
                 for option in roster['candidates']:
                     try:
                         prediction = _attach_conditioned_option(option, roster, source, source_plan,
@@ -276,10 +282,12 @@ def propose_source_conditioned_flat_candidates(source, source_plan, clause_score
     report = {'schema': _CANDIDATE_SCHEMA, 'source_sha256': source['source_sha256'],
         'source_plan_sha256': expected_plan_sha256, 'dependency_evidence': evidence,
         'status': 'proposed' if reason is None else 'deferred', 'reason': reason, 'clauses': results,
-        'limits': {'top_k': top_k, 'max_search_nodes': max_search_nodes, 'candidate_limit': candidate_limit},
+        'limits': search_limits,
         'subsequent_composition_profile': composition.FLAT_ACTION_PHRASE_PROFILE,
         'producer_pins': dict(_PINS) | {str(selector_path): hashlib.sha256(selector_path.read_bytes()).hexdigest()},
         **FALSE}
+    if object_presence_alternatives:
+        report['object_presence_alternatives'] = True
     report['report_sha256'] = composition.digest(report)
     return report
 

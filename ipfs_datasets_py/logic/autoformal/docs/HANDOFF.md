@@ -1,5 +1,27 @@
 # Current handoff
 
+## Search both object-presence alternatives
+
+Set `object_presence_alternatives=True` on
+`propose_source_conditioned_flat_candidates` to consider both present and
+absent object assignments. The two branches share the existing node limit
+for each clause. Each feasible branch gets a reserved slot within the
+caller-selected candidate limit. An incomplete search returns no candidates.
+The source dependency, copied-span and checked-composition gates still apply
+to each alternative. A checked Lean artifact establishes reconstruction of
+the emitted rule, and authored references assess whether that rule matches
+the source.
+
+The fresh fictional panel gave the alternate roster an exact candidate on
+23 of 32 clauses, up from 14 using the fixed object head. The refitted
+ranker selected 22 exact rules, compared with 13 using the existing frozen
+ranker and fixed roster. On the earlier 36-clause panel, alternate search
+recovered an exact option on four of six clauses that had no checked option.
+Its reserved slots displaced four earlier exact options at the same width.
+The mode remains opt-in.
+
+[Matched roster, fit, Lean readback, and test evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/object-presence-lean-trial-9725yEpg/CLOSED-object-presence-alternatives.json)
+
 ## Rank the checked, source-conditioned roster
 
 The local residual ranker fits on compiled and reconstructed TRAIN
