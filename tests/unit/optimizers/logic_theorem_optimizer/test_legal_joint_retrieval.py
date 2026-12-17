@@ -466,7 +466,7 @@ def test_selected_legacy_numerical_ast_policy_detects_math_or_exclusion_changes(
 
 def _reviewed_structural_query_fixture(owner, original, *, query=None,
         lineage_group_id="fixture:heldout-unrelated-family", admission_version="v2",
-        split_metadata=None, saved_query_fingerprint_text=None):
+        split_metadata=None, saved_query_fingerprint_text=None, share_first_statute_family=False):
     """Extend the existing toy ledger with a source-only held-out query."""
     from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
@@ -493,6 +493,10 @@ def _reviewed_structural_query_fixture(owner, original, *, query=None,
         fingerprint_text = query["source_text"] if saved_query_fingerprint_text is None else saved_query_fingerprint_text
         _, fingerprint = splits.legal_ir_split_source_fingerprint(fingerprint_text, metadata=metadata)
         sample = replace(sample, token_fingerprint=fingerprint)
+    if share_first_statute_family:
+        family = "fixture:shared-statute-family"
+        train_samples = (replace(train_samples[0], statute_family=family), *train_samples[1:])
+        sample = replace(sample, statute_family=family)
     manifest = splits.LegalIRSplitManifest(examples=(*train_samples, sample),
         assignments={**old.assignments, sample.sample_id: splits.HOLDOUT_SPLIT}, config_digest=old.config_digest,
         protected_splits=old.protected_splits, metadata=metadata).to_dict()
@@ -1347,15 +1351,15 @@ def test_reviewed_v4_tiny_joint_updates_restore_and_rank_current_index(steps, tm
     assert model.checkpoint == original_checkpoint
 
 
-@pytest.fixture(scope="module")
-def reviewed_v4_fixed_comparison():
+def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False):
     """Run the signed producer with fixed vectors and no learned-model execution."""
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
     case = owner.fixtures.reviewed_pair_fixture_v4()
     historical_handoff = owner.reviewed_mask_compile_v4(case)
     assert historical_handoff["reviewed_objective_mask_ready"] is True
-    indexed, query, lane, expected = _reviewed_structural_query_fixture(owner, case, admission_version="v4")
+    indexed, query, lane, expected = _reviewed_structural_query_fixture(owner, case, admission_version="v4",
+        share_first_statute_family=share_first_statute_family)
     current_index_handoff = owner.reviewed_mask_compile_v4(indexed)
     assert current_index_handoff["reviewed_objective_mask_ready"] is True
     current_index_sha256 = retrieval.checkpoint_digest(current_index_handoff)
@@ -1397,6 +1401,32 @@ def reviewed_v4_fixed_comparison():
         return rankings
 
     return retrieve, references, candidates, current_index_handoff, historical_handoff
+
+
+@pytest.fixture(scope="module")
+def reviewed_v4_fixed_comparison():
+    return _reviewed_v4_fixed_comparison()
+
+
+def test_reviewed_v4_rankings_filter_shared_statute_family_before_selecting_rich_examples():
+    retrieve, _, _, index, _ = _reviewed_v4_fixed_comparison(share_first_statute_family=True)
+    first = index["formal_endpoints"][0]
+    same_family = {row["id"] for row in index["formal_endpoints"]
+                   if row["split_sample_id"] == first["split_sample_id"]}
+    allowed = {row["id"] for row in index["formal_endpoints"]} - same_family
+    assert len(same_family) == 2 and len(allowed) == 4
+
+    for result in retrieve(("lexical", "raw"), len(allowed)).values():
+        row, = result["rows"]
+        assert row["eligible_rows"] == len(allowed)
+        assert set(row["retrieved_ids"]) == allowed
+        assert {item["id"]: item["reason"] for item in row["excluded_examples"]} == {
+            identity: "reference_source_family" for identity in same_family}
+        assert not result["model_forward_executed"]
+
+    refused = retrieve(("lexical",), len(allowed) + 1)["lexical"]["rows"][0]
+    assert refused["abstention_reasons"] == ["insufficient_permitted_training_examples"]
+    assert refused["retrieved_ids"] == []
 
 
 @pytest.fixture(scope="module")
