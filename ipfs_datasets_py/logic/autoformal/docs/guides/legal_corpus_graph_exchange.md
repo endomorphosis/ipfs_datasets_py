@@ -190,6 +190,14 @@ the retained original units. The opening and closing replays use the
 review time pinned by the request. Native execution and proof qualification
 remain separate operations.
 
+Use the same input pair with the Native physical preflight, build, and
+packet-replay APIs. The joined build receipt uses
+`legal-reviewed-source-bound-physical-definition-realization-native-build/v3`.
+For receipt serialization select `source_bound=True`. Replay checks that the
+receipt, crosswalk context, and current signed history carry the same digest.
+Reopening an observed live result also requires the original issuing thread
+and handle. Native execution requires the existing owned validation route.
+
 The default V1 byte replay still has a separate scope. It cannot certify
 the physical viewer checks. Local physical replay grants no statutory,
 proof, training, publication or remote-readback authority.

@@ -3689,13 +3689,16 @@ def physical_source_use_whole_norm_control_v2(physical_closure_material_v3):
 
 @pytest.fixture(scope="module")
 def source_bound_physical_context_packet(tmp_path_factory):
+    return _source_bound_physical_context_packet(tmp_path_factory.mktemp("physical-bound-source-history"))
+
+
+def _source_bound_physical_context_packet(root):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
         legal_release_coordinator_v1 as release,
     )
     from tests.unit.logic.autoformal import test_corpus_source_bindings as bound_fixture
 
-    root = tmp_path_factory.mktemp("physical-bound-source-history")
     history_dir = root / "history"
     history_dir.mkdir()
     case = bound_fixture._lir02_complete_case(history_dir, bindings, mixed=True)

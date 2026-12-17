@@ -7516,3 +7516,20 @@ embedding for raw input. The check uses the canonical JSON vector before
 tensor conversion. Saved observations establish cross-panel input consistency.
 The comparison report retains the digests of the captured summary, plan,
 frozen checkpoint manifest, and sealed targets that were used in scoring.
+
+### Signed source history in the physical Native route
+
+The existing physical Native owner accepts the complete signed history and
+its independent digest alongside the independently pinned physical request.
+The joined receipt binds the same history in the receipt and the physical
+context. Retained replay checks the current inputs and complete project.
+The live route uses a distinct handle domain and checks the original
+issuing process and native thread. See the
+[physical replay guide](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity).
+
+The prior Native adapter refused the joined preparation after the signed
+fixture replay succeeded. Twelve local software cases passed on the
+successor. The authored compiler fixture exercised all 30 conditional
+obligations and refused a packet whose alternate history, nested context,
+and outer pins had all been resealed. Installed Lean qualification and
+statutory admission for this profile remain pending.

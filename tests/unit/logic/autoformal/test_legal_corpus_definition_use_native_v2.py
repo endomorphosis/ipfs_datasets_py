@@ -157,7 +157,7 @@ def synthetic_compiler(monkeypatch, tmp_path):
     calls = []
 
     def install(preparation, *, result_changes=None, output_edit=None, after=None,
-                stdout=None, cancellation=None):
+                stdout=None, cancellation=None, physical_realization=False):
         modules = preparation.to_dict()["expected_modules"]
         artifacts = tuple(
             ".lake/build/lib/lean/" + name.replace(".", "/") + ".olean"
@@ -176,9 +176,14 @@ def synthetic_compiler(monkeypatch, tmp_path):
             assert request.environment["LEAN_NUM_THREADS"] == "1"
             assert request.limits.timeout_seconds == 12
             assert request.limits.max_output_files == len(modules) + len(expected_sources)
-            assert request.limits.max_output_bytes == 2 * 1024**2
             assert request.limits.resident_memory_bytes == 2 * 1024**3
-            assert request.limits.max_workspace_bytes == 128 * 1024**2
+            if physical_realization:
+                assert request.limits.max_output_bytes == 64 * 1024**2
+                assert request.limits.max_input_bytes == request.limits.max_file_bytes == 128 * 1024**2
+                assert request.limits.max_workspace_bytes == 256 * 1024**2
+            else:
+                assert request.limits.max_output_bytes == 2 * 1024**2
+                assert request.limits.max_workspace_bytes == 128 * 1024**2
             assert request.output_paths == artifacts + tuple(sorted(expected_sources))
             assert dict(request.input_files) == expected_sources
             assert cancellation is expected_cancellation
@@ -5821,6 +5826,141 @@ def reviewed_physical_realization_native_control_v2(tmp_path_factory):
 
 def reviewed_physical_realization_native_options_v2(c):
     return dict(c["physical_options"], expected_realization_sha256=c["realization_sha"])
+
+
+@pytest.fixture(scope="module")
+def source_bound_physical_native_case(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+    from tests.unit.logic.autoformal import test_corpus_release_cli as release_fixture
+
+    packet = release_fixture._source_bound_physical_context_packet(
+        tmp_path_factory.mktemp("native-source-bound-physical")
+    )
+    request, control = packet["request"], packet["control"]
+    preservation = control["preparation"]
+    arguments = (preservation, control["graph"], control["admission"], *control["args"])
+    options = dict(
+        physical_request_raw=packet["raw"],
+        expected_physical_request_sha256=packet["request_sha256"],
+        expected_preservation_sha256=request["pins"]["preservation"],
+        expected_graph_sha256=request["pins"]["graph"],
+        expected_admission_sha256=request["pins"]["admission"],
+        toolchain=preservation.to_dict()["toolchain"],
+        instance_identity_profile="reviewed-source-use/v1",
+        definition_application_profile="whole-norm-definition-expansion/v1",
+        **control["kwargs"],
+        **packet["source_options"],
+    )
+    assert request["native"] is None
+    prepared = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **options)
+    return (prepared, *arguments), dict(
+        options, expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(prepared)
+    )
+
+
+def test_source_bound_physical_native_preflight_replays_both_pins(
+        source_bound_physical_native_case, monkeypatch):
+    operands, options = source_bound_physical_native_case
+    reviewed_retained_no_tools_v2(monkeypatch)
+    preparation = native.validate_reviewed_physical_definition_realization_native_v2(*operands, **options)
+    assert preparation == operands[0]
+    manifest = preparation.to_dict()
+    assert manifest["schema"] == "legal-reviewed-source-bound-physical-definition-realization-preparation/v3"
+    assert manifest["bound_component_identity"] == operands[2]["admission_record"]["bound_component_identity"]
+    assert manifest["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert manifest["physical_context"]["physical_request_sha256"] == options["expected_physical_request_sha256"]
+    assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
+    assert manifest["preparation_only"] is True and manifest["semantic_use_eligible"] is False
+    assert all(value is False for value in manifest["authority"].values())
+
+
+@pytest.mark.parametrize("damage", (
+    "no-history", "missing-history-pin", "wrong-history-pin", "wrong-physical-pin",
+))
+def test_source_bound_physical_native_refuses_unbound_input_before_dispatch(
+        source_bound_physical_native_case, monkeypatch, tmp_path, damage):
+    operands, options = source_bound_physical_native_case
+    options = options.copy()
+    if damage == "no-history":
+        del options["bound_component_inputs"]
+        del options["expected_bound_component_inputs_sha256"]
+    elif damage == "missing-history-pin":
+        del options["expected_bound_component_inputs_sha256"]
+    elif damage == "wrong-history-pin":
+        options["expected_bound_component_inputs_sha256"] = "0" * 64
+    else:
+        options["expected_physical_request_sha256"] = "0" * 64
+    reviewed_retained_no_tools_v2(monkeypatch)
+    output = tmp_path / "would-build"
+    with pytest.raises(ValueError):
+        native.build_reviewed_physical_definition_realization_native_v2(
+            *operands, **options, lake_executable="/not-executed/lake", output_directory=output)
+    assert not output.exists()
+
+
+def test_source_bound_physical_native_replays_authored_packet_without_authority(
+        source_bound_physical_native_case, synthetic_compiler, monkeypatch, tmp_path):
+    operands, options = source_bound_physical_native_case
+    preparation = operands[0]
+    manifest = preparation.to_dict()
+    profiles = {key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
+    executable, calls = synthetic_compiler(preparation, physical_realization=True,
+        stdout=reviewed_native_stdout_v2(preparation))
+    output = tmp_path / "authored-source-bound-physical"
+    receipt = native.build_reviewed_physical_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable), output_directory=output, timeout_seconds=12)
+    assert len(calls) == 1
+    assert receipt["schema"] == "legal-reviewed-source-bound-physical-definition-realization-native-build/v3"
+    assert receipt["conditional_theorems"] == manifest["preservation_obligations"]
+    assert receipt["compiled_modules"] == manifest["expected_modules"]
+    assert receipt["theorem_axiom_dependencies"] == dict.fromkeys(manifest["preservation_obligations"], [])
+    assert receipt["bound_component_identity"] == manifest["bound_component_identity"]
+    assert receipt["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert receipt["physical_context"]["physical_request_sha256"] == options["expected_physical_request_sha256"]
+
+    packet = reviewed_live_success_packet_v2(output)
+    raw = dict(packet)["build-receipt.json"]
+    assert native.reviewed_physical_definition_realization_receipt_bytes_v2(
+        receipt, source_bound=True, **profiles) == raw
+    with pytest.raises(ValueError):
+        native.reviewed_physical_definition_realization_receipt_bytes_v2(
+            receipt, source_bound=False, **profiles)
+    pins = dict(options,
+        expected_receipt_sha256=sha(raw),
+        expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(packet, **profiles),
+        expected_binary_sha256=receipt["binary_sha256"],
+        observation_profile=native._REVIEWED_REPLAY_FICTIONAL,
+    )
+    reviewed_retained_no_tools_v2(monkeypatch)
+    result = native.load_reviewed_physical_definition_realization_native_v2(packet, *operands, **pins)
+    assert result["bound_component_identity"] == manifest["bound_component_identity"]
+    assert result["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert result["physical_context"]["physical_request_sha256"] == options["expected_physical_request_sha256"]
+    assert result["obligations"] == manifest["preservation_obligations"]
+    assert result["retained_observations_consistent"] is result["current_complete_semantics_replayed"] is True
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+    for flag in ("native_execution_authenticated", "live_native_success_authenticated",
+                 "original_admitted_parent_custody_authenticated", "release_ready", "Lean_admitted"):
+        assert result[flag] is False
+    assert all(value is False for value in result["authority"].values())
+
+    altered_fields = {key: value for key, value in receipt.items() if key not in {"record_cid", "cid_scope"}}
+    alternate_history = sha(b"another source history")
+    altered_context = {key: value for key, value in receipt["physical_context"].items()
+                       if key not in {"record_cid", "cid_scope"}}
+    altered_context["bound_component_inputs_sha256"] = alternate_history
+    altered_fields["physical_context"] = contracts.seal_record(altered_context)
+    altered_fields["physical_context_sha256"] = sha(canonical(altered_fields["physical_context"]))
+    altered_fields["bound_component_inputs_sha256"] = alternate_history
+    altered = native.reviewed_physical_definition_realization_receipt_bytes_v2(
+        contracts.seal_record(altered_fields), source_bound=True, **profiles)
+    altered_packet = tuple(sorted({**dict(packet), "build-receipt.json": altered}.items()))
+    with pytest.raises(ValueError, match="retained receipt differs from current whole reviewed semantics or producers"):
+        native.load_reviewed_physical_definition_realization_native_v2(altered_packet, *operands, **dict(pins,
+            expected_receipt_sha256=sha(altered),
+            expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(
+                altered_packet, **profiles),
+        ))
 
 
 def test_reviewed_physical_realization_native_replays_both_envelopes_and_same_unit_consumer(
