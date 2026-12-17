@@ -6335,6 +6335,106 @@ def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector():
                                                 review_views, physical_views)
 
 
+@pytest.fixture(scope="module")
+def official_alignment_physical_selection(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_bindings as bindings, legal_official_document_views as physical_views,
+    )
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as signed
+
+    case = signed._lir02_complete_case(
+        tmp_path_factory.mktemp("official-alignment-physical"), bindings, mixed=True)
+    arguments = signed._lir02_arguments(case)
+    prepared = bindings.prepare_bound_norm_component_v2(**arguments)
+    inputs = arguments["norm_preparation_inputs"]
+    unit = inputs["declaration"]["units"][0]
+    assert prepared["context_bindings"][0]["unit_id"] == unit["unit_id"]
+    source = inputs["source_inputs"][unit["unit_id"]]
+    raw = source["raw_bytes"]
+    raw_pin = hashlib.sha256(raw).hexdigest()
+    current = bindings._current_inputs(arguments["binding_replay_inputs"]["history_replay_inputs"])
+    documents = current["adjudication_replay_inputs"]["alignment_replay_inputs"]["document_inputs"]
+    original, = [row for row in documents if row["expected_raw_sha256"] == raw_pin]
+    trusted = {key: original[key] for key in
+               ("descriptor", "expected_descriptor_sha256", "expected_raw_sha256", "expected_raw_bytes")}
+    trusted["limits"] = original["view_report"]["limits"]
+    report = physical_views.prepare_official_document_view(raw, **trusted)
+    assert report == original["view_report"]
+    descriptor = trusted["descriptor"]
+    row = dict(source_url=descriptor["url"], legal_id=descriptor["legal_id"],
+               raw_html_sha256=raw_pin, text=report["document"]["document_text"])
+    pins = dict(descriptor=descriptor, descriptor_sha256=trusted["expected_descriptor_sha256"],
+                report_sha256=original["expected_view_report_sha256"], limits=trusted["limits"])
+    return unit, source, row, pins, report, trusted
+
+
+@pytest.mark.parametrize("damage", [None, "identity", "selector"], ids=["exact", "wrong-identity", "shifted-selector"])
+def test_official_dual_view_replays_the_normalized_alignment_source(official_alignment_physical_selection, damage):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts, corpus_source, legal_official_document_views as physical_views,
+        legal_release_coordinator_v1 as release, legal_statutory_context as review_views,
+    )
+
+    unit, source, row, pins, report, trusted = official_alignment_physical_selection
+    raw = source["raw_bytes"]
+    version, occurrence = unit["source_version"], unit["occurrence"]
+    coordinate_keys = ("start_char", "end_char", "start_utf8", "end_utf8")
+    coordinates = {key: occurrence[key] for key in coordinate_keys}
+    assert version["source_id"] != row["source_url"]
+    assert source["extracted_text"] == row["text"]
+    quote = occurrence["span_text"]
+    if damage == "selector":
+        start, end = occurrence["start_char"], occurrence["end_char"]
+        quote = row["text"][start + 1:end + 1]
+        assert quote != occurrence["span_text"]
+    selector, = physical_views.exact_view_occurrences(
+        report, raw, expected_report_sha256=pins["report_sha256"], text=quote, **trusted)
+    if damage == "identity":
+        body = {key: value for key, value in version.items() if key not in {"record_cid", "cid_scope"}}
+        different = corpus_contracts.seal_record({**body, "release_id": version["release_id"] + ";other-release"})
+        different_occurrence = corpus_source.build_source_occurrence(different,
+            expected_raw_sha256=row["raw_html_sha256"], extracted_text=row["text"],
+            expected_extracted_sha256=version["extracted_view"]["sha256"], **coordinates)
+        unit = dict(unit, source_version=different, occurrence=different_occurrence)
+
+    if damage is None:
+        assert release._official_physical_selector(
+            unit, source, row, pins, selector, review_views, physical_views) == coordinates
+    else:
+        reason = ("normalized official source version differs" if damage == "identity"
+                  else "physical occurrence text differs")
+        with pytest.raises(release.ReleaseCoordinatorError, match=reason):
+            release._official_physical_selector(unit, source, row, pins, selector, review_views, physical_views)
+
+
+@pytest.mark.parametrize("same_occurrence", [True, False], ids=["exact", "other-occurrence"])
+def test_official_normalized_view_disambiguates_repeated_quotes_by_coordinates(
+        official_alignment_physical_selection, same_occurrence):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source, legal_official_document_views as physical_views,
+        legal_release_coordinator_v1 as release, legal_statutory_context as review_views,
+    )
+
+    unit, source, row, pins, report, trusted = official_alignment_physical_selection
+    version = unit["source_version"]
+    first, selected, *_ = physical_views.exact_view_occurrences(
+        report, source["raw_bytes"], expected_report_sha256=pins["report_sha256"],
+        text="covered officer", **trusted)
+    assert first["text"] == selected["text"] and first["occurrence_id"] != selected["occurrence_id"]
+    assert selected["utf8_byte_start"] > selected["char_start"]
+    coordinates = dict(start_char=selected["char_start"], end_char=selected["char_end"],
+                       start_utf8=selected["utf8_byte_start"], end_utf8=selected["utf8_byte_end"])
+    unit = dict(unit, occurrence=corpus_source.build_source_occurrence(
+        version, expected_raw_sha256=row["raw_html_sha256"], extracted_text=row["text"],
+        expected_extracted_sha256=version["extracted_view"]["sha256"], **coordinates))
+    if same_occurrence:
+        assert release._official_physical_selector(
+            unit, source, row, pins, selected, review_views, physical_views) == coordinates
+    else:
+        with pytest.raises(release.ReleaseCoordinatorError, match="normalized reviewed occurrence geometry differs"):
+            release._official_physical_selector(unit, source, row, pins, first, review_views, physical_views)
+
+
 def test_physical_v4_replays_large_complete_official_coordinate_report(tmp_path):
     from ipfs_datasets_py.logic.autoformal import (
         legal_corpus_definition_use_lake_v2 as wire, legal_release_coordinator_v1 as release,

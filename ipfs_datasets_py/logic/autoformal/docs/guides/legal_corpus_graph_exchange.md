@@ -167,6 +167,14 @@ namespace. This check also applies when the exact descriptor-bound bytes
 are reopened at a temporary path. Matching file bytes under two declared
 revisions does not establish that they belong to the same release.
 
+For an official comparison source reviewed in the full normalized view,
+the selector rebuilds the GovInfo source-version record from the pinned
+acquisition descriptor, raw HTML and full view report. The reviewed record
+and the physical selector must agree in both Unicode and UTF-8 coordinates.
+Those coordinates distinguish repeated text in the same view. The URL/SHA
+route requires unique occurrences in both of its separate text views.
+Source-history replay and the physical packet remain separate inputs.
+
 The default V1 byte replay still has a separate scope. It cannot certify
 the physical viewer checks. Local physical replay grants no statutory,
 proof, training, publication or remote-readback authority.

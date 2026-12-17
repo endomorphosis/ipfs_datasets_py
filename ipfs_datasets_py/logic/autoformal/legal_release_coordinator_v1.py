@@ -1216,25 +1216,28 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
     version, occurrence = unit["source_version"], unit["occurrence"]
     source_view, raw, raw_artifact = version["extracted_view"], source["raw_bytes"], version["raw_artifact"]
     edition = version["edition"]
+    normalized_official = (source_view["extraction_profile"] == physical_views.PARSER_PROFILE
+                           and source_view["normalization_profile"] == physical_views.NORMALIZATION_PROFILE)
+    reviewed_html = (version["release_id"] == "sha256:" + raw_artifact["sha256"]
+                     and source_view["extraction_profile"] == review_views.SCHEMA
+                     and source_view["normalization_profile"] == review_views.NORMALIZATION_PROFILE)
     _need(type(edition) is str and len(edition) == 4 and edition.isascii() and edition.isdecimal()
-          and raw_artifact["media_type"] == "text/html"
-          and version["release_id"] == "sha256:" + raw_artifact["sha256"]
-          and source_view["extraction_profile"] == review_views.SCHEMA
-          and source_view["normalization_profile"] == review_views.NORMALIZATION_PROFILE,
+          and raw_artifact["media_type"] == "text/html" and (reviewed_html or normalized_official),
           "explicit reviewed official HTML source profile required")
     descriptor = expected["descriptor"]
     _need(type(descriptor) is dict
           and (descriptor.get("url"), descriptor.get("edition"), descriptor.get("legal_id"))
-               == (version["source_id"], int(edition), document["legal_id"])
-          and document["source_url"] == version["source_id"]
+               == (document["source_url"], int(edition), document["legal_id"])
+          and (normalized_official or document["source_url"] == version["source_id"])
           and raw_artifact["sha256"] == document["raw_html_sha256"]
           and descriptor.get("raw_sha256") == document["raw_html_sha256"],
           "reviewed HTML and retained physical law identity differ")
-    reviewed = review_views.extract_document(raw, url=version["source_id"], edition=int(edition),
-                                             legal_id=document["legal_id"])
-    _need(reviewed["document_text"] == source["extracted_text"]
-          and reviewed["document_text_sha256"] == source_view["sha256"],
-          "original reviewed HTML extraction differs")
+    if reviewed_html:
+        reviewed = review_views.extract_document(raw, url=version["source_id"], edition=int(edition),
+                                                 legal_id=document["legal_id"])
+        _need(reviewed["document_text"] == source["extracted_text"]
+              and reviewed["document_text_sha256"] == source_view["sha256"],
+              "original reviewed HTML extraction differs")
     report = physical_views.prepare_official_document_view(raw, descriptor=descriptor,
         expected_descriptor_sha256=expected["descriptor_sha256"],
         expected_raw_sha256=raw_artifact["sha256"], expected_raw_bytes=descriptor["raw_bytes"],
@@ -1243,16 +1246,25 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
           and report["status"] == "comparison_view_extracted"
           and report["document"]["document_text"] == document["text"],
           "pinned full physical HTML view differs from the retained law row")
+    if normalized_official:
+        regenerated, reviewed_text = _official_alignment_corpus._comparison_source_version(raw, descriptor, report)
+        _need(_canonical(regenerated) == _canonical(version), "normalized official source version differs")
+        _need(reviewed_text == source["extracted_text"], "original normalized reviewed HTML extraction differs")
     physical_views.occurrence_region_intersections(report, selector)
     _need(selector["text"] == occurrence["span_text"] and selector["text_sha256"] == occurrence["span_sha256"],
           "physical occurrence text differs from the reviewed source occurrence")
-    quotation = occurrence["span_text"]
-    for text, start in ((reviewed["document_text"], occurrence["start_char"]),
-                        (document["text"], selector["char_start"])):
-        _need(quotation and text.find(quotation) == start and text.find(quotation, start + 1) == -1,
-              "reviewed quotation requires one unambiguous occurrence in each complete HTML view")
-    return {"start_char": selector["char_start"], "end_char": selector["char_end"],
-            "start_utf8": selector["utf8_byte_start"], "end_utf8": selector["utf8_byte_end"]}
+    if reviewed_html:
+        quotation = occurrence["span_text"]
+        for text, start in ((reviewed["document_text"], occurrence["start_char"]),
+                            (document["text"], selector["char_start"])):
+            _need(quotation and text.find(quotation) == start and text.find(quotation, start + 1) == -1,
+                  "reviewed quotation requires one unambiguous occurrence in each complete HTML view")
+    coordinates = {"start_char": selector["char_start"], "end_char": selector["char_end"],
+                   "start_utf8": selector["utf8_byte_start"], "end_utf8": selector["utf8_byte_end"]}
+    if normalized_official:
+        _need(all(occurrence[key] == value for key, value in coordinates.items()),
+              "normalized reviewed occurrence geometry differs")
+    return coordinates
 
 
 def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_request_sha256: str,
@@ -1358,7 +1370,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         paths = (Path(__file__), Path(law_owner.__file__), Path(identity_owner.__file__),
                  Path(coordinates.__file__), Path(entity_owner.__file__))
         if dual_view:
-            paths += tuple(Path(owner.__file__) for owner in (parent_pages, review_views, physical_views))
+            paths += tuple(Path(owner.__file__) for owner in _DUAL_VIEW_OWNER_MODULES)
         for source_path in paths:
             source_path = source_path.resolve(strict=True)
             info = source_path.lstat()
@@ -1439,7 +1451,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     extra_roles = {"reviewed_crosswalk", "entity_parquet"}
     if dual_view:
         _need(reviewed_version == 4, "official dual-view crosswalk requires V4")
-        parent_pages, review_views, physical_views = _DUAL_VIEW_OWNER_MODULES
+        parent_pages, review_views, physical_views = _retained_law_pages, _review_html_views, _physical_html_views
         extra_roles.add("retained_law")
     physical_generation = physical_owner_snapshot()
     physical_callbacks = selected_physical_callbacks()
@@ -3648,8 +3660,10 @@ from . import meta_ontology as _joined_meta_owner_v1
 from . import legal_parent_parquet_pages as _retained_law_pages
 from . import legal_statutory_context as _review_html_views
 from . import legal_official_document_views as _physical_html_views
+from . import corpus_parent_alignment_adapter as _official_alignment_corpus
 
-_DUAL_VIEW_OWNER_MODULES = (_retained_law_pages, _review_html_views, _physical_html_views)
+_DUAL_VIEW_OWNER_MODULES = (_retained_law_pages, _review_html_views, _physical_html_views,
+    _official_alignment_corpus, _official_alignment_corpus.base, _official_alignment_corpus.source)
 
 
 def _dual_view_callbacks():
@@ -3661,7 +3675,9 @@ def _dual_view_callbacks():
         _retained_law_pages.preflight_parent_pages,
         _retained_law_pages.read_selected_parent_rows, _review_html_views.extract_document,
         _physical_html_views.prepare_official_document_view, _physical_html_views.document_view_report_sha256,
-        _physical_html_views.occurrence_region_intersections)
+        _physical_html_views.occurrence_region_intersections,
+        _official_alignment_corpus._comparison_source_version, _official_alignment_corpus._sha,
+        _official_alignment_corpus.base._plain, _official_alignment_corpus.source.build_source_version)
 
 
 _DUAL_VIEW_CALLBACK_STATES = _release_callback_states_v3(_dual_view_callbacks())
@@ -3697,5 +3713,6 @@ _JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_g
         "_joined_entity_owner_v1", "_joined_sentence_owner_v1", "_joined_byte_owner_v1",
         "_joined_meta_owner_v1", "_JOIN_RELEASE_OWNER_MODULES_V1", "_DUAL_VIEW_OWNER_MODULES",
         "_DUAL_VIEW_CALLBACK_STATES", "_retained_law_pages", "_review_html_views", "_physical_html_views",
+        "_official_alignment_corpus",
         "_JOIN_RELEASE_BINDING_HELPER_V1", "_JOIN_RELEASE_REGISTRY_HELPER_V1",
         "_JOIN_RELEASE_REGISTRY_ANCHOR_V1", "_JOIN_RELEASE_EXTERNAL_BINDINGS_V1", '_RELEASE_ORIGINAL_PARENT_ENTRY_CODE_V3', '_RELEASE_ORIGINAL_PARENT_ENTRY_GUARD_V3', '_RELEASE_ORIGINAL_PARENT_ENTRY_NAMES_V3', '_RELEASE_ORIGINAL_PARENT_ENTRY_STATES_V3'))
