@@ -27,6 +27,12 @@ artifacts and provides no Lake trace/cache reuse or newer `module`-header suppor
 The sealed execution contract binds the declared Lean version, exact installed
 Lean/Lake binaries and version probes, all implementation owners, platform,
 command/environment and the complete selected installed library population.
+`version_probes_sha256` covers the canonical probe records, including the
+commands, standard output, standard error and exit codes. A change in either
+accepted observation changes the contract CID, so every module receives a new
+recipe. Historical contracts without the digest remain readable and require a
+fresh compile before the current build can reuse their replacements.
+
 The library closure includes `.olean`, `.olean.server`, `.olean.private`, `.ir`,
 `.ir.sig` and shared libraries, including implicit `Init`. It is streamed both
 before and after execution under the caller's existing validation lease. The

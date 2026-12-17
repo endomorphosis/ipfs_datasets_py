@@ -471,7 +471,10 @@ def _previous(raw, expected_sha256, artifacts, *, parent=False, reviewed=False, 
     if (value["profile"] != ((_realization_profile(instance_identity_profile, **_realization_application_keywords(definition_application_profile)) if _is_realization(reviewed) else _reviewed_profile(instance_identity_profile)) if reviewed else PARENT_PROFILE if parent else PROFILE) or value["qualified"] is not True
             or any(value[key] is not False for key in flags)):
         _fail("independently pinned qualified technical cache required")
-    contract = contracts.validate_record(value["execution_contract"], schema=_reviewed_domain_value(reviewed, "contract") if reviewed else PARENT_CONTRACT_SCHEMA if parent else CONTRACT_SCHEMA, fields=_realization_contract_fields(definition_application_profile))
+    contract = value["execution_contract"]
+    contract = contracts.validate_record(contract,
+        schema=_reviewed_domain_value(reviewed, "contract") if reviewed else PARENT_CONTRACT_SCHEMA if parent else CONTRACT_SCHEMA,
+        fields=_realization_contract_fields(definition_application_profile, contract))
     if contract["profile"] != ((_realization_profile(instance_identity_profile, **_realization_application_keywords(definition_application_profile)) if _is_realization(reviewed) else _reviewed_profile(instance_identity_profile)) if reviewed else PARENT_PROFILE if parent else PROFILE):
         _fail("prior execution contract profile differs")
     if parent or reviewed:
@@ -674,11 +677,14 @@ def _build_incremental_corpus(preparation, *, candidate_inputs=None, component_i
     if deadline - time.monotonic() < 10:
         _fail("insufficient complete build deadline for bounded version probes")
     executable, binaries, probes = native.shared._installed_toolchain(lake_executable, toolchain)
+    probe_bytes = canonical_dag_json_bytes(probes)
+    probes = json.loads(probe_bytes)
     _deadline(deadline, cancellation)
     lean = Path(executable).parent / "lean"
     closure, closure_raw = _toolchain_closure(executable, deadline, cancellation)
     contract_payload = {"schema": contract_schema, "profile": profile, "toolchain": toolchain,
         "binary_sha256": binaries, "toolchain_closure": closure, "owner_pins": owner_pins,
+        "version_probes_sha256": _sha(probe_bytes),
         "platform": {"system": platform.system(), "machine": platform.machine(), "libc": list(platform.libc_ver())},
         "argv_recipe": ["installed-sibling-lean", "-o", "compiled/<module>.olean", "<module>.lean"],
         "environment": {"LEAN_PATH": "compiled", "LEAN_NUM_THREADS": "1"}}
@@ -1422,14 +1428,19 @@ def _realization_application_keywords(definition_application_profile):
     return {"definition_application_profile": definition_application_profile}
 
 
-def _realization_contract_fields(definition_application_profile):
+def _realization_contract_fields(definition_application_profile, contract):
     _realization_application_keywords(definition_application_profile)
+    # Old closed contracts remain readable. They cannot match a new recipe CID.
+    probe_fields = set()
+    if type(contract) is dict and "version_probes_sha256" in contract:
+        contracts.require_sha256(contract["version_probes_sha256"], "installed version probes SHA256")
+        probe_fields.add("version_probes_sha256")
     if definition_application_profile is None:
-        return CONTRACT_FIELDS
+        return CONTRACT_FIELDS | probe_fields
     if CONTRACT_FIELDS != {"profile", "toolchain", "binary_sha256", "toolchain_closure",
             "owner_pins", "platform", "argv_recipe", "environment"}:
         _fail("closed interned realization execution contract fields required")
-    return CONTRACT_FIELDS | {"realization_binding"}
+    return CONTRACT_FIELDS | probe_fields | {"realization_binding"}
 
 
 def _realization_contract_keywords(contract, definition_application_profile):
@@ -1465,7 +1476,7 @@ def _realization_contract_binding(contract, *, instance_identity_profile=None,
     if definition_application_profile is None:
         _fail("interned binding resolution requires explicit whole-norm selection")
     checked = contracts.validate_record(contract, schema=REALIZATION_CONTRACT_SCHEMA,
-        fields=_realization_contract_fields(definition_application_profile))
+        fields=_realization_contract_fields(definition_application_profile, contract))
     if checked["profile"] != _realization_profile(instance_identity_profile,
             **_realization_application_keywords(definition_application_profile)):
         _fail("interned binding belongs to another execution profile")
