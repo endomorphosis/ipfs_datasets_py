@@ -5850,10 +5850,27 @@ kernel request limits under the caller's existing lease.
 The managed replay receipt pins `kernel-replay-observation.json` after the
 fresh streams reproduce the retained type and contain the request-bound
 heartbeat interval. Refused results preserve raw diagnostics and omit the
-type capture and replay observation. The existing type-only packet keeps
-its schema. The managed software cases use an isolated scheduler fixture
-and authored Lake results. A genuine capture requires current operator
-admission. Proof, legal and training authority remain unchanged.
+type capture and replay observation.
+
+To reopen a saved body replay, pass the same `kernel_replay` selection and
+independent `expected_replay_preparation_sha256` to
+`validate_retained_managed_modal_type_capture_v2`, along with the selected
+receipt and probe-input digests. Keep the historical observer and streams
+available. The reader rebuilds the augmented project, independently
+recomputes both fresh observations, and checks the saved compiler command,
+resource limits, cleanup report and packet inventory. The existing
+type-only packet and its provenance input keep their schema.
+
+On the existing physical V4 `validate-closure` route with the pinned V7
+handoff and kernel bounds, use `--managed-kernel-replay DIRECTORY`,
+`--managed-kernel-receipt-sha256 SHA` and
+`--managed-kernel-preparation-sha256 SHA` together. The CLI validates the
+packet after rebuilding the selected request and returns its observation
+in `managed_kernel_replay_packet`. The packet sits outside the closure
+attachment committed by the request digest. The managed software cases use
+an isolated scheduler fixture and authored Lake results. Reopening a packet
+gives a historical observation. Proof, legal and training authority remain
+unchanged, and a genuine capture requires current operator admission.
 
 ## Evidence607 — Exact required citation scoring
 
