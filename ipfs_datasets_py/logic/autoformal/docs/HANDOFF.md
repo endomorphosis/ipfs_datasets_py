@@ -7718,3 +7718,14 @@ remains in the denominator. Ten old cases accepted absent, truncated
 or misattributed evidence. The selected Qwen and parent-audit suites
 passed 181 local software cases. Actual model runs still require the
 existing current lifecycle pins and resource admission.
+
+### Bind the Hammer Lean dependency report to its reconstruction
+
+The Hammer reconstructor now uses the canonical Lean diagnostic and
+dependency-report readers. Acceptance requires one informational
+report at the generated declaration's appended command in its checked
+file. Compiler errors on either stream, cancellation, invalid status
+and a reported sorry dependency refuse. Nine cases reproduced missing
+checks on the former reader. All 37 selected reconstruction tests
+passed with stub process results. Installed Lean and Coq cases were
+left outside this run.
