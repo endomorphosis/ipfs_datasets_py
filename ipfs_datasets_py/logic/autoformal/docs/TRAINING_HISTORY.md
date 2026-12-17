@@ -22,6 +22,37 @@ Evaluation opened references after source-only prediction and preparation.
 This experiment establishes neither a learned advantage on controlled
 source nor statutory applicability.
 
+## Kernel-reward training of a modality head
+
+The same 19,879-parameter span decoder supplied frozen source features.
+Two detached heads each received 120 exact expected-reward policy-gradient
+updates over 108 fictional training rules. The local Lean run checked three
+modalities and two fixed proof bodies against the original fixture meaning
+for each rule. It recorded 216 matching checks and 432 expected refusals of
+the fixed proof recipes for wrong modalities. No kernel gradient or
+production proof-cache write was involved.
+
+| Exact typed rule | Fresh, familiar vocabulary | Fresh, novel vocabulary | Earlier exposed panels |
+| --- | ---: | ---: | ---: |
+| Frozen model | 12/18 | 0/18 | 22/32 |
+| Analytic rank-two head | 12/18 | 0/18 | 23/32 |
+| Supervised head | 18/18 | 0/18 | 31/32 |
+| Binary kernel reward | 14/18 | 0/18 | 26/32 |
+| Kernel reward with length discount | 14/18 | 0/18 | 26/32 |
+
+The controlled parser recovered all 36 rules. Every learned arm abstained
+on all 18 clauses with new actor, action, and object vocabulary. Frozen
+copying failed on those clauses even when the modality was right. The
+length-shaped policy selected the 3-byte proof with probability 0.941,
+versus 0.5 with binary reward. Expected proof body length fell from
+41.5 to 7.55 bytes. Installed Lean checked both selected recipes for the
+corresponding accepted outputs. Compiled-artifact readback reproduced all
+18 distinct checked typed rules and nine original wordings.
+
+This experiment ran on the source pinned at `a5a3ae79f` and left the
+parent checkpoint unchanged. The learned overlays remain private.
+[Local run, closed processes, and exact evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/kernel-reward-modality-head-9DkSHcpm/HANDOFF-kernel-reward-modality-policy.json)
+
 ## Proof length and held-out generation
 
 The 2026-12-16 offline experiment used one fictional obligation with two
