@@ -9032,6 +9032,59 @@ The 487 passing cases include two installed Lean tests and use fictional
 inputs. Title 10 review, actual learned evaluation and statutory corpus
 admission remain pending.
 
+### Export Title 10 review packets from retained official XML
+
+The existing source census CLI can replay a saved official XML preparation
+into blank reviewer packets. It checks the independently selected input,
+source custody and preparation digests before writing into a new directory.
+
+```sh
+python scripts/ops/legal_ir/census_uscode_sources.py official-xml-review-packets \
+  --review-directory "$REVIEW_DIR" \
+  --expected-review-inputs-sha256 "$INPUT_SHA256" \
+  --expected-source-custody-sha256 "$CUSTODY_SHA256" \
+  --expected-preparation-manifest-sha256 "$RETAINED_MANIFEST_SHA256" \
+  --output-directory "$PACKET_DIR"
+```
+
+To issue packets under the current producer lineage, also supply
+`--expected-retained-preparation-file-sha256` and
+`--expected-current-preparation-manifest-sha256`. The command replays the
+current preparation and checks that the ordered requests are identical.
+The new subjects have their own identities. Any signatures for the
+retained subjects remain scoped to those subjects.
+
+An offline replay used three pinned XML documents and retained all five
+requests, including the documentary notes selection. It produced five
+blank guides with 45 active answers, 35 deferred questions and zero
+recorded reviews. The current packet SHA-256 is
+`2aa468803367b8bdaec4f45331877021ef7bb7e088e4427c65aff091a9607ad3`.
+It preserves the retained export with its original identity. Governing
+edition, applicability and substantive review remain pending. All 12
+focused CLI tests passed. An earlier broader packet run ended without
+a final JUnit report, so its results are outside this qualification.
+
+### Require complete calendar clauses, proof obligations and modal replay
+
+Quoted controlled calendar input must parse completely before lowering.
+An incomplete date clause or a trailing unconsumed clause cannot fall
+through to structural lowering. Twelve baseline cases reproduced that
+behavior. The corrected implementation passed 148 software cases and
+two installed Lean 4.34.1 controls for the strict absolute deadline.
+
+The external benchmark keeps the required status of each reference proof
+obligation. Marking a required obligation optional or supplying a numeric
+flag cannot earn obligation coverage, even alongside a legacy ID alias.
+Legacy ID-only predictions retain their existing behavior. Four false
+acceptances reproduced, and 396 local benchmark and promotion cases passed.
+
+The existing pinned Lean workflow now selects the modal expansion
+signature case in its physical replay matrix. The exact selected step
+passed locally on AArch64. It verified ten compiled modules and thirty
+empty axiom reports, and the test rejected separate changes to an
+argument role and an unused declaration's sort. The execution used the
+installed local toolchain witness. The hosted runner was not used.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
