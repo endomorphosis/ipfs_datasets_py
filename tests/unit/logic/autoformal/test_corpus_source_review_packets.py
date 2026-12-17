@@ -1181,3 +1181,194 @@ def test_official_packet_refuses_instead_of_returning_a_prefix(owner, official_p
 def test_official_packet_rejects_mixed_public_replay_profiles(owner, official_packet_case):
     with pytest.raises(contracts.CorpusContractError, match="one complete source-review packet replay profile"):
         build(owner, official_packet_case, alignment_corpus_bytes={})
+
+
+
+def _write_saved_official_packet_inputs(output, case, preparation):
+    inputs = deepcopy(case["arguments"])
+    inputs.pop("expected_preparation_manifest_sha256")
+    documents = []
+    for index, doc in enumerate(inputs["document_inputs"]):
+        name = f"document-{index:03}.xml"
+        raw = doc.pop("raw_bytes")
+        (output / name).write_bytes(raw)
+        doc["raw_xml_file"] = name
+        documents.append(dict(source_version_cid=doc["source_version"]["record_cid"],
+            xml_start_byte=0, xml_end_byte=len(raw), raw_bytes=len(raw),
+            raw_sha256=doc["expected_raw_sha256"], extracted_sha256=doc["expected_extracted_sha256"]))
+
+    selections = []
+    for unit in inputs["occurrence_inputs"]:
+        occurrence = unit["source_occurrence"]
+        index = next(i for i, doc in enumerate(documents)
+                     if doc["source_version_cid"] == occurrence["source_version_cid"])
+        text = occurrence["span_text"].encode("utf-8")
+        raw = (output / inputs["document_inputs"][index]["raw_xml_file"]).read_bytes()
+        start = raw.index(text)
+        selections.append({
+            "document_index": index, "xml_start_byte": start, "xml_end_byte": start + len(text),
+            "raw_bytes": len(text), "raw_sha256": sha(text), "text_sha256": occurrence["span_sha256"],
+            "source_occurrence_cid": occurrence["record_cid"], "retained_unit_label": unit["retained_unit_label"],
+            **{field: occurrence[field] for field in ("start_char", "end_char", "start_utf8", "end_utf8")},
+        })
+    records = {
+        "review-inputs": dict(schema="legal-olrc-uslm-source-review-inputs/v1", inputs=inputs),
+        "source-custody": dict(schema="legal-olrc-uslm-source-review-custody/v1",
+                               documents=documents, selections=selections),
+        "review-preparation": dict(schema="legal-olrc-uslm-source-review-preparation/v1",
+                                    preparation=preparation),
+    }
+    paths = {}
+    for name, record in records.items():
+        raw = pretty(record)
+        (output / f"{name}.json").write_bytes(raw)
+        paths[name] = sha(raw)
+    flags = [
+        "official-xml-review-packets", "--review-directory", str(output),
+        "--expected-review-inputs-sha256", paths["review-inputs"],
+        "--expected-source-custody-sha256", paths["source-custody"],
+        "--expected-preparation-manifest-sha256", sha(canonical(preparation["manifest"])),
+    ]
+    return flags, paths["review-preparation"]
+
+
+def _saved_official_packet_cli():
+    import runpy
+
+    cli = Path(__file__).resolve().parents[4] / "scripts/ops/legal_ir/census_uscode_sources.py"
+    return runpy.run_path(str(cli))["main"]
+
+
+def _historical_official_preparation(case, monkeypatch):
+    real_pins = source_review._official_pins
+    with monkeypatch.context() as historical:
+        historical.setattr(source_review, "_official_pins",
+            lambda owners: {**real_pins(owners), "/retained/official_source_fixture.py": "a" * 64})
+        inputs = {k: v for k, v in case["arguments"].items() if k != "expected_preparation_manifest_sha256"}
+        return source_review.prepare_official_source_review_requests_v2(**inputs)
+
+
+def _assert_delivered_blank_packet(delivery, preparation):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1
+
+    packet = delivery["packet"]
+    assert legal_norm_content_adjudication_v1._is_review_input(pretty(delivery), set())
+    assert [r["source_review_request_ref"]["record_cid"] for r in packet["unit_packets"]] == [
+        r["record_cid"] for r in preparation["requests"]]
+    assert [r["source_review_subject_ref"]["record_cid"] for r in packet["unit_packets"]] == [
+        r["record_cid"] for r in preparation["subjects"]]
+    assert delivery["source_preparation_manifest_sha256"] == packet["manifest"]["source_preparation_ref"]["sha256"]
+    assert packet["manifest"]["counts"]["recorded_reviews"] == 0
+    for guide in packet["response_guides"]:
+        assert guide["status"] == "blank_not_a_review"
+        assert guide["reviewer_declaration"]["principal_id"] is None
+        assert all(a["disposition"] is a["finding"] is a["rationale"] is None for a in guide["answers"])
+        assert all(a["answer"] is None for a in guide["deferred_questions"])
+
+
+def test_saved_official_packet_cli_preserves_exact_current_replay(tmp_path, official_packet_case, owner):
+    original = tmp_path / "inputs"
+    original.mkdir()
+    preparation = official_packet_case["preparation"]
+    flags, retained_sha = _write_saved_official_packet_inputs(original, official_packet_case, preparation)
+    output = tmp_path / "output"
+    _saved_official_packet_cli()([*flags, "--output-directory", str(output)])
+    delivery = json.loads((output / "review-packets.json").read_bytes())
+    assert delivery["schema"] == "legal-olrc-uslm-source-review-packet-delivery/v1"
+    assert delivery["source_preparation_file_sha256"] == retained_sha
+    assert "retained_source_preparation_file_sha256" not in delivery
+    _assert_delivered_blank_packet(delivery, preparation)
+    owner.validate_source_review_packets(delivery["packet"], **official_packet_case["arguments"])
+
+
+def test_saved_official_packet_cli_reissues_for_explicitly_pinned_current_lineage(
+        tmp_path, official_packet_case, owner, monkeypatch):
+    current = official_packet_case["preparation"]
+    retained = _historical_official_preparation(official_packet_case, monkeypatch)
+    assert current["requests"] == retained["requests"] and current["subjects"] != retained["subjects"]
+    original = tmp_path / "inputs"
+    original.mkdir()
+    flags, retained_sha = _write_saved_official_packet_inputs(original, official_packet_case, retained)
+    current_sha = official_packet_case["arguments"]["expected_preparation_manifest_sha256"]
+    output = tmp_path / "output"
+    main = _saved_official_packet_cli()
+    with pytest.raises(ValueError, match="independent regeneration"):
+        main([*flags, "--output-directory", str(output)])
+    assert not output.exists()
+    main([*flags, "--output-directory", str(output), "--expected-retained-preparation-file-sha256", retained_sha,
+          "--expected-current-preparation-manifest-sha256", current_sha])
+    delivery = json.loads((output / "review-packets.json").read_bytes())
+    assert delivery["schema"] == "legal-olrc-uslm-source-review-packet-current-lineage/v1"
+    assert delivery["retained_source_preparation_manifest_sha256"] == sha(canonical(retained["manifest"]))
+    assert delivery["retained_source_preparation_file_sha256"] == retained_sha
+    assert "source_preparation_file_sha256" not in delivery
+    assert delivery["source_preparation_manifest_sha256"] == current_sha
+    _assert_delivered_blank_packet(delivery, current)
+    owner.validate_source_review_packets(delivery["packet"], **official_packet_case["arguments"])
+    assert sha((original / "review-preparation.json").read_bytes()) == retained_sha
+
+
+@pytest.mark.parametrize("change, message", [
+    ("untrusted_inputs", "independently pinned review digest differs"),
+    ("wrong_manifest", "independently pinned source preparation manifest differs"),
+    ("document_changed", "independently pinned review digest differs"),
+    ("escaped_filename", "exact original XML filename required"),
+    ("forged_selection", "XML selection digest differs from original source bytes"),
+    ("wrong_retained_file", "independently pinned review digest differs"),
+    ("wrong_current", "independently pinned current source preparation manifest differs"),
+    ("mixed_requests", "current preparation changed the retained request population or bodies"),
+])
+def test_saved_official_packet_cli_refuses_replay_drift_before_output(
+        tmp_path, official_packet_case, monkeypatch, change, message):
+    retained = _historical_official_preparation(official_packet_case, monkeypatch)
+    if change == "mixed_requests":
+        body = deepcopy(retained["requests"][0])
+        for k in ("record_cid", "cid_scope"):
+            del body[k]
+        retained["requests"][0] = contracts.seal_record({**body, "governing_edition": "different"})
+    original = tmp_path / "inputs"
+    original.mkdir()
+    flags, retained_sha = _write_saved_official_packet_inputs(original, official_packet_case, retained)
+    current_sha = official_packet_case["arguments"]["expected_preparation_manifest_sha256"]
+    if change == "wrong_manifest":
+        flags[flags.index("--expected-preparation-manifest-sha256") + 1] = "0" * 64
+    elif change in ("untrusted_inputs", "document_changed"):
+        name = "review-inputs.json" if change == "untrusted_inputs" else "document-000.xml"
+        path = original / name
+        path.write_bytes(path.read_bytes() + b" ")
+    elif change in ("escaped_filename", "forged_selection"):
+        if change == "escaped_filename":
+            path, option = original / "review-inputs.json", "--expected-review-inputs-sha256"
+            wire = json.loads(path.read_bytes())
+            wire["inputs"]["document_inputs"][0]["raw_xml_file"] = "../document-000.xml"
+        else:
+            path, option = original / "source-custody.json", "--expected-source-custody-sha256"
+            wire = json.loads(path.read_bytes())
+            wire["selections"][0]["raw_sha256"] = "0" * 64
+        raw = pretty(wire)
+        path.write_bytes(raw)
+        flags[flags.index(option) + 1] = sha(raw)
+    elif change == "wrong_retained_file":
+        retained_sha = "0" * 64
+    elif change == "wrong_current":
+        current_sha = "0" * 64
+    output = tmp_path / "output"
+    with pytest.raises(ValueError, match=message):
+        _saved_official_packet_cli()([*flags, "--output-directory", str(output),
+            "--expected-retained-preparation-file-sha256", retained_sha,
+            "--expected-current-preparation-manifest-sha256", current_sha])
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("extra_pin", [
+    "--expected-retained-preparation-file-sha256",
+    "--expected-current-preparation-manifest-sha256",
+])
+def test_saved_official_packet_cli_refuses_unpaired_lineage_pin(tmp_path, official_packet_case, extra_pin):
+    original = tmp_path / "inputs"
+    original.mkdir()
+    flags, _ = _write_saved_official_packet_inputs(original, official_packet_case, official_packet_case["preparation"])
+    output = tmp_path / "output"
+    with pytest.raises(SystemExit, match="2"):
+        _saved_official_packet_cli()([*flags, extra_pin, "c" * 64, "--output-directory", str(output)])
+    assert not output.exists()
