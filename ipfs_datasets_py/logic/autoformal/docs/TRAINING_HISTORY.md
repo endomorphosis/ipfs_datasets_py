@@ -1,5 +1,60 @@
 # Training and experiment history
 
+## Matched source-grounding fit and artifact-only reverse pass
+
+The two local CPU arms started with identical weights, used the same
+Adam settings and each made 480 updates. Both saw 264 calendar and
+384 natural training examples, with six examples from each domain
+per batch. The 48 tuning examples were balanced across the two
+domains. Thirty training rows required exact coordinates because a
+facet occurred more than once. All three grounding heads received
+nonzero gradients in the enabled arm. There was one fit seed and
+no tuning-based checkpoint selection.
+
+The independent fictional panel had 24 documents, including 20 supported
+documents with 36 authored rules. Exact IDs, exact text, and normalized
+text did not intersect either fit split across whole documents, authored
+rule slices, or proposed rule slices. Model predictions, checked
+composition, and compiled candidate bytes were frozen before scoring.
+
+| Measurement | Calendar parent | Matched control | Grounded | Grounded with residuals disabled at inference |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh exact rules, greedy | 0 / 36 | 2 / 36 | 2 / 36 | 2 / 36 |
+| Fresh exact rules, compatible readout | 0 / 36 | 3 / 36 | 5 / 36 | 2 / 36 |
+| Fresh compiled documents, compatible readout | 0 | 3 | 4 | 3 |
+| Fresh compiled documents exact against the reference | 0 / 20 | 0 / 20 | 1 / 20 | 0 / 20 |
+| Earlier natural exact rules, compatible readout | 0 / 40 | 10 / 40 | 8 / 40 | 6 / 40 |
+| Controlled calendar retention | 6 / 48 | 10 / 48 | 13 / 48 | 13 / 48 |
+| Fresh normalized prose edit loss, including abstentions | 1.000 | 0.907 | 0.862 | 0.910 |
+
+The compatible readout changes only raw overlap refusals and keeps the
+selected modality and optional-field presence decisions. The boundary
+model proposed 24 intervals and 22 matched the reference. The grounded
+arm's fixed search domain included the exact rule for nine of those 22.
+No matched pair had both documents recovered exactly.
+
+Lean 4.34.1 compared the retained compiled formulas with separately
+authored formulas. Four rule instances matched definitionally across the
+five compiled candidates. Five other comparisons rejected equality, and
+a separate changed-modality control rejected the same short proof. An
+artifact-only inverse prototype then recovered all nine emitted rule
+instances in compiled order from the elaborated declarations, using
+neither source text nor candidate IR. Lean rechecked those nine recovered
+formulas without axioms. Original order was used only when subsequently
+joining the compiled results to independent scoring. The edit loss uses
+normalized deterministic prose and charges one for an abstained supported
+document. Rendering all authored rules through the same decompiler
+gives 0.226. The one exactly translated document gives 0.032.
+
+The inverse experiment covers two-argument flat deontic rules with
+instantaneous or bounded duration responses under the declared fictional
+interpretation. The first inverse proof script failed because its
+generated binder used a different variable name. The corrected run and
+the original script are preserved. All 206 selected composition, score
+capture, joint selection and replay regression cases passed. This fit did
+not perform a new proof-reward update or weight-space intervention.
+[Training, blind build, independent evaluation, and source-withheld readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/grounded-natural-span-proof-ISpFww4a/CLOSED-grounded-fit-proof-and-artifact-only-roundtrip.json)
+
 ## Natural-prose span continuation and compatible readout
 
 Continued the same 31,559-parameter width-48 checkpoint on CPU for

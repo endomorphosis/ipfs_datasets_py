@@ -1,5 +1,37 @@
 # Current handoff
 
+## Local grounded span model and compiled round trip
+
+Two CPU continuations started from the same checkpoint and each made
+480 updates on identical ordered calendar and natural-prose examples.
+One arm trained source-grounding supervision for the trigger, actor
+and modality. On 20 independently authored supported documents, that
+arm recovered five of 36 reference rules. With the bounded compatible
+readout, it recovered one whole two-rule document whose Lean formulas
+matched the independent reference without axioms. Three other builds
+from this arm contained mismatches. All four out-of-profile documents
+stayed out of compilation.
+
+The artifact-only inverse prototype recovered all nine emitted rule
+instances from five distinct compiled candidates across the experiment.
+It reproduced the typed rules and normalized prose from the compiled
+declarations, then checked formula equality in Lean. This round trip
+preserves the emitted rule even when the original prediction is wrong.
+Whole-panel normalized character edit loss, charging one for each
+abstention, was 0.862. The rule text for the exact document had 0.032
+loss. This measures deterministic normalized prose from compiled
+artifacts. A learned inverse and reviewed U.S. Code coverage remain
+open.
+
+The boundary model missed 14 of 36 reference intervals. Among the 22
+exact intervals, all correct spans ranked in the top 16 for 19, and just
+nine also had the right modality and presence decisions. On the previous
+natural panel, the grounded arm recovered eight of 40 rules versus ten
+for its matched control. It kept all six exact results from the calendar
+parent and recovered seven additional calendar cases. These outcomes
+leave checkpoint promotion open.
+[Local training, independent scoring, and compiled round-trip evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/grounded-natural-span-proof-ISpFww4a/CLOSED-grounded-fit-proof-and-artifact-only-roundtrip.json)
+
 ## Capture source-only span scores before testing a joint readout
 
 Use [the retained score capture](../../formalization/autoencoder/retained_span_score_capture.py)
