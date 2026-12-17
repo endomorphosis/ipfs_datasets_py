@@ -3316,6 +3316,86 @@ def _source_bound_nested_observation(request, compiled, fixture_only):
     })
 
 
+def _replay_source_bound_modal_request(plan, *operands, **options):
+    """Regenerate the selected wire from the current signed physical inputs."""
+    from . import legal_corpus_definition_use_native_v2 as native
+    from ..ir_core.protocols import ExecutionBounds
+
+    pin, raw = plan
+    _need(hashlib.sha256(raw).hexdigest() == pin, "detached modal request differs from its independent digest")
+    request = native._parse(raw, native.MAX_RECORD_BYTES)
+    payload = request["payload"]
+    context = payload.get("context")
+    unit = context.get("unit") if type(context) is dict else None
+    _need(type(unit) is dict and type(unit.get("unit_id")) is str and bool(unit["unit_id"]),
+          "planned modal request requires its selected reviewed unit")
+    planner, modules = native._physical_planned_request_modules()
+    _, replayed = planner.prepare_reviewed_physical_whole_norm_kernel_request_v2(
+        *operands, expected_theorem=request["declaration_id"], expected_unit_id=unit["unit_id"],
+        bounds=ExecutionBounds.from_dict(request["bounds"]), resource_profile=payload.get("resource_profile"),
+        **options)
+    for module in modules:
+        native._live_check_module_bindings(module)
+    _need(native._physical_whole_norm_request_wire(replayed, replayed.digest) == plan,
+          "planned modal request differs from current signed physical replay")
+    return request, modules
+
+
+def _source_bound_modal_request_fields(request, compiled, opened):
+    """Correlate a replayed request with the exact covered project and declaration."""
+    payload = request["payload"]
+    context = payload["context"]
+    theorem = request["declaration_id"]
+    module = context["source_namespace"]
+    path = context["source_path"]
+    project = payload["project"]
+    binding = context["theorem_binding"]
+    _need(
+        all(context[field] == compiled[field] for field in (
+            "physical_request_sha256", "physical_context_sha256", "realization_sha256",
+            "preservation_sha256", "graph_sha256", "admission_sha256"))
+        and binding.get("source_definition_premise_all_times") is True
+        and binding.get("pointwise_modal_congruence_premise_required") is True
+        and binding.get("desired_equivalence_hypothesis") is False
+        and compiled.get("source_definition_premise_all_times") is True
+        and compiled.get("pointwise_modal_congruence_premise_required") is True,
+        "modal request differs from the checked source component and premise profile")
+    for role, kind in (("unit", "norm"), ("source_definition", "definition")):
+        selected = context[role]
+        matches = [row for row in opened["units"] if row["unit_id"] == selected["unit_id"]]
+        _need(len(matches) == 1 and matches[0]["kind"] == kind
+              and all(matches[0].get(key) == value for key, value in selected.items()),
+              "modal request differs from the exact checked unit or source definition")
+    _need(
+        project["toolchain"] == compiled["toolchain"]
+        and project["expected_modules"] == compiled["compiled_modules"]
+        and project["module_imports"] == opened["module_imports"]
+        and {row["path"]: row["sha256"] for row in project["files"]} == compiled["executed_source_sha256"]
+        and module in compiled["compiled_modules"]
+        and path == module.replace(".", "/") + ".lean"
+        and path in compiled["executed_source_sha256"],
+        "modal request differs from the checked compiler and executed source closure")
+    _need(
+        theorem == context["theorem"] and theorem.rpartition(".")[0] == module
+        and compiled["definition_application_obligations"].count(theorem) == 1
+        and [row["axiom_dependencies"] for row in compiled["obligations"]
+             if row["declaration"] == theorem] == [[]],
+        "one exact checked modal declaration with no axiom dependencies required")
+    artifact_path = "compiled/" + module.replace(".", "/") + ".olean"
+    matches = [row for row in compiled["compiled_artifacts"] if row["path"] == artifact_path]
+    _need(len(matches) == 1, "modal declaration requires its exact compiled artifact")
+    return {
+        "declaration": theorem,
+        "claim_digest": request["claim_digest"],
+        "obligation_digest": request["obligation_digest"],
+        "context_sha256": payload["context_sha256"],
+        "unit": context["unit"], "source_definition": context["source_definition"],
+        "proposition_utf8_sha256": context["proposition_utf8_sha256"],
+        "executed_declaration_source_sha256": compiled["executed_source_sha256"][path],
+        "compiled_declaration_artifact": matches[0],
+    }
+
+
 def _assess_release_source_bound_current_review(args, kwargs, admission, selection, *,
         bound_component_inputs, expected_bound_component_inputs_sha256, expected_bound_component_identity):
     from inspect import signature
@@ -3355,7 +3435,8 @@ def observe_reviewed_source_bound_native_component_v1(
         toolchain, bound_component_inputs, expected_bound_component_inputs_sha256,
         instance_identity_profile=None, definition_application_profile=None,
         nested_fol_target=None, expected_nested_request_sha256=None,
-        physical_request_raw=None, expected_physical_request_sha256=None, **kwargs):
+        physical_request_raw=None, expected_physical_request_sha256=None,
+        modal_planned_request=None, expected_modal_request_sha256=None, **kwargs):
     """Join a complete source-bound component to its original conditional Lean check.
 
     Current review observations, source-history and output pins are supplied
@@ -3371,11 +3452,25 @@ def observe_reviewed_source_bound_native_component_v1(
     Optionally supply the nested planner's keyword inputs and an independent
     request digest. Only the whole project has live execution custody here.
     The separately retained type is a proposed target for a future proof.
+    The physical modal profile optionally links a separately pinned plan
+    to the checked declaration in the original build. This link concerns
+    the compiled source proposition and does not capture an elaborated type.
     """
     from . import corpus_contracts as contracts, corpus_qualification as qualification, corpus_source_bindings as sources
     from . import legal_corpus_definition_use_native_v2 as native
 
     _joined_release_guard()
+    physical_modal = (physical_request_raw is not None
+                      and definition_application_profile == "modal-whole-norm-definition-expansion/v1")
+    _need((modal_planned_request is None) == (expected_modal_request_sha256 is None),
+          "modal request and independent digest required together")
+    modal_plan = None
+    if modal_planned_request is not None:
+        _need(physical_modal and instance_identity_profile == "reviewed-source-use/v1"
+              and expected_physical_request_sha256 is not None
+              and bound_component_inputs is not None and expected_bound_component_inputs_sha256 is not None,
+              "modal request requires the physical source-bound modal profile")
+        modal_plan = native._physical_whole_norm_request_wire(modal_planned_request, expected_modal_request_sha256)
     selection = _physical_v4_current_review_selection(current_review, source_bound=True)
     _need(type(expected_compiled_artifact_sha256s) is dict
           and 0 < len(expected_compiled_artifact_sha256s) <= native.MAX_REVIEWED_PRESERVATION_MODULES,
@@ -3396,7 +3491,6 @@ def observe_reviewed_source_bound_native_component_v1(
         expected_physical_request_sha256=expected_physical_request_sha256) if physical else {})
     native._live_entry_guard(reviewed_version)
     entry = native._live_handle_entry(handle, reviewed_version=reviewed_version, **profiles)
-    physical_modal = physical and definition_application_profile == "modal-whole-norm-definition-expansion/v1"
     _need(instance_identity_profile == "reviewed-source-use/v1"
           and (physical_modal or definition_application_profile in (
               "whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1")),
@@ -3440,6 +3534,9 @@ def observe_reviewed_source_bound_native_component_v1(
         reader = native._reviewed_physical_retained_packet_v2 if physical else native._reviewed_retained_packet
         base = (loader, _assess_release_source_bound_current_review, _reviewed_native_whole_project_coverage,
                 _assess_release_current_review, sources.validate_bound_norm_component_for_admission_v1, reader)
+        if modal_plan is not None:
+            base = (*base, _replay_source_bound_modal_request, _source_bound_modal_request_fields,
+                    native._physical_whole_norm_request_wire, native._live_check_module_bindings)
         if nested_fol_target is None:
             return base
         return (*base, planner.prepare_source_bound_nested_fol_kernel_request_v2,
@@ -3574,6 +3671,31 @@ def observe_reviewed_source_bound_native_component_v1(
     if nested_fol_target is not None:
         extra["nested_fol_request_observation"] = delegates[-1](
             nested_request(), compiled, reviewed_admission["fixture_only"])
+    if modal_plan is not None:
+        replay_request, bind_request, request_wire, module_fence = delegates[6:10]
+        planned, planning_modules = replay_request(modal_plan, realization, preservation, graph, admission, *args,
+            toolchain=toolchain, bound_component_inputs=bound_component_inputs,
+            **input_pins, **profiles, **physical_options, **kwargs)
+        fields = bind_request(planned, compiled, opened)
+        for module in planning_modules:
+            module_fence(module)
+        native._live_integrity_checker(owners, reviewed_version=reviewed_version)
+        _need(request_wire(modal_planned_request, expected_modal_request_sha256) == modal_plan,
+              "selected modal request changed during release observation")
+        extra["modal_whole_norm_request_observation"] = contracts.seal_record({
+            "schema": "legal-corpus-source-bound-physical-modal-request-observation/v1",
+            **fields, "planned_request_sha256": expected_modal_request_sha256,
+            "checked_whole_project_cid": compiled["record_cid"],
+            "current_review_observation_cid": review["record_cid"],
+            "fixture_only": reviewed_admission["fixture_only"],
+            "checked_under_explicit_hypotheses": True,
+            "source_definition_premise_all_times": True,
+            "pointwise_modal_congruence_premise_required": True,
+            "elaborated_type_verified": False,
+            "request_dispatched": False,
+            "proof_receipt_issued": False, "proof_authority": False,
+            "training_mask": 0, "evaluation_gold_mask": 0,
+        })
     _release_callback_fence_v3(callbacks(), states)
     _need(original_inputs(admission) == pinned_inputs
           and native._live_handle_entry(handle, reviewed_version=reviewed_version, **profiles) is entry,
