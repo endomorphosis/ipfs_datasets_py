@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +26,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_art
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import (
     LegalIREvaluationCache,
     LegalIREvaluationCacheKey,
+    stable_digest,
 )
 
 
@@ -264,6 +266,69 @@ def test_graph_round_trips_through_typed_evaluation_artifact_and_detects_tamperi
     bad_artifact = type(artifact).from_dict(tampered)
     with pytest.raises(LegalIRArtifactGraphProvenanceError, match="checksum"):
         LegalIRArtifactGraphBundle.from_evaluation_artifact(bad_artifact)
+
+
+@pytest.mark.parametrize("entrypoint", ["graph-loader", "cache-put", "cache-reopen"])
+def test_compiler_artifact_must_match_embedded_graph(tmp_path, entrypoint) -> None:
+    artifact = legal_ir_evaluation_artifact_from_compilation(
+        _key(), sample=_sample(), compilation_result=_compiled(),
+    )
+    changed_compiler = {**artifact.compiler_artifact, "decoded_modal_text": "P(provide_notice)"}
+    changed = dataclasses.replace(artifact, compiler_artifact=changed_compiler)
+    assert changed.compiler_artifact[LEGAL_IR_ARTIFACT_GRAPH_KEY] == (
+        artifact.compiler_artifact[LEGAL_IR_ARTIFACT_GRAPH_KEY]
+    )
+    message = "compiler artifact differs from its graph projection"
+    if entrypoint == "graph-loader":
+        with pytest.raises(LegalIRArtifactGraphProvenanceError, match=message):
+            LegalIRArtifactGraphBundle.from_evaluation_artifact(changed)
+        return
+
+    # The runner can supply outer metrics independently of the compiler artifact.
+    artifact = dataclasses.replace(artifact, metrics={"cross_entropy_loss": 0.4})
+    cache = LegalIREvaluationCache(tmp_path)
+    cache.put(artifact)
+    path = cache.entry_path(artifact.key)
+    original_raw = path.read_bytes()
+    if entrypoint == "cache-put":
+        with pytest.raises(LegalIRArtifactGraphProvenanceError, match=message):
+            cache.put(changed)
+        assert cache.get(artifact.key) == artifact
+        assert path.read_bytes() == original_raw
+        return
+
+    envelope = json.loads(original_raw)
+    payload = envelope["artifact"]
+    payload["compiler_artifact"]["decoded_modal_text"] = "P(provide_notice)"
+    envelope["payload_sha256"] = stable_digest(payload)
+    path.write_text(json.dumps(envelope), encoding="utf-8")
+    reopened = LegalIREvaluationCache(tmp_path)
+    assert reopened.get(artifact.key) is None
+    assert reopened.summary()["corrupt_entries"] == 1
+    assert reopened.get_or_compute(artifact.key, lambda: artifact) == artifact
+    assert LegalIREvaluationCache(tmp_path).get(artifact.key) == artifact
+
+
+def test_cold_cache_recovers_from_overflowing_graph_node_duration(tmp_path) -> None:
+    artifact = legal_ir_evaluation_artifact_from_compilation(
+        _key(), sample=_sample(), compilation_result=_compiled(),
+    )
+    cache = LegalIREvaluationCache(tmp_path)
+    cache.put(artifact)
+    path = cache.entry_path(artifact.key)
+
+    envelope = json.loads(path.read_bytes())
+    payload = envelope["artifact"]
+    graph = payload["compiler_artifact"][LEGAL_IR_ARTIFACT_GRAPH_KEY]
+    graph["nodes"][COMPILATION_NODE]["materialization_seconds"] = 10**400
+    envelope["payload_sha256"] = stable_digest(payload)
+    path.write_text(json.dumps(envelope), encoding="utf-8")
+
+    reopened = LegalIREvaluationCache(tmp_path)
+    assert reopened.get(artifact.key) is None
+    assert reopened.summary()["corrupt_entries"] == 1
+    assert reopened.get_or_compute(artifact.key, lambda: artifact) == artifact
+    assert LegalIREvaluationCache(tmp_path).get(artifact.key) == artifact
 
 
 def test_default_compiler_payload_uses_decoded_text_not_dataclass_repr() -> None:

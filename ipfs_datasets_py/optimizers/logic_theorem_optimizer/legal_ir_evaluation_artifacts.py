@@ -35,6 +35,7 @@ from ipfs_datasets_py.logic.integration.reasoning import (
     legal_ir_view_contracts,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import (
+    LEGAL_IR_ARTIFACT_GRAPH_KEY,
     InvalidEvaluationArtifactError,
     LegalIREvaluationArtifact,
     LegalIREvaluationCache,
@@ -65,7 +66,6 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_uncertainty im
 
 LEGAL_IR_ARTIFACT_GRAPH_SCHEMA_VERSION: Final = "legal-ir-evaluation-artifact-graph-v1"
 LEGAL_IR_ARTIFACT_NODE_SCHEMA_VERSION: Final = "legal-ir-evaluation-artifact-node-v1"
-LEGAL_IR_ARTIFACT_GRAPH_KEY: Final = "_legal_ir_artifact_graph"
 MAX_EVALUATION_GRAPH_OBLIGATIONS: Final = 256
 
 NORMALIZATION_NODE: Final = "normalization"
@@ -347,7 +347,10 @@ class LegalIRArtifactNode:
                 raise LegalIRArtifactGraphProvenanceError(
                     f"{kind} artifact node has unknown dependency {dependency!r}"
                 )
-        seconds = float(self.materialization_seconds or 0.0)
+        try:
+            seconds = float(self.materialization_seconds or 0.0)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise InvalidEvaluationArtifactError("materialization_seconds must be numeric") from exc
         if not math.isfinite(seconds) or seconds < 0.0:
             raise InvalidEvaluationArtifactError("materialization_seconds must be finite")
         try:
@@ -387,7 +390,7 @@ class LegalIRArtifactNode:
             ),
             dependencies=tuple(str(item) for item in payload.get("dependencies", ()) or ()),
             producer_id=str(payload.get("producer_id") or ""),
-            materialization_seconds=float(payload.get("materialization_seconds", 0.0) or 0.0),
+            materialization_seconds=payload.get("materialization_seconds", 0.0),
             created_at=str(payload.get("created_at") or ""),
             payload_sha256=str(payload.get("payload_sha256") or ""),
             schema_version=str(payload.get("schema_version") or ""),
@@ -549,6 +552,13 @@ class LegalIRArtifactGraphBundle:
         bundle = cls.from_dict(raw_graph)
         if bundle.key != artifact.key:
             raise LegalIRArtifactGraphProvenanceError("artifact graph key does not match cache key")
+        outer_compiler = {
+            name: value for name, value in artifact.compiler_artifact.items()
+            if name != LEGAL_IR_ARTIFACT_GRAPH_KEY
+        }
+        embedded_compiler = bundle.nodes[COMPILATION_NODE].payload.get("compiler_artifact")
+        if not isinstance(embedded_compiler, Mapping) or stable_digest(outer_compiler) != stable_digest(embedded_compiler):
+            raise LegalIRArtifactGraphProvenanceError("compiler artifact differs from its graph projection")
         return bundle
 
     def to_evaluation_artifact(self) -> LegalIREvaluationArtifact:
