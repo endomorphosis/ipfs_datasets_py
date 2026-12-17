@@ -315,7 +315,29 @@ proof-strategy reuse. The full nine-test run failed on the existing
 generated registry case. A separate capture showed the compiler stopped
 after reaching 541,462,528 bytes under its 512 MiB resident limit. The
 unchanged checkout passed that case in a separate run under the same
-limits. Registry qualification on v8 remains open.
+limits. The subsequent registry proof change is qualified below.
+
+### Check literal registry equalities by reflexivity
+
+The generated audit supplies small proof terms for the fixed theorem
+templates. Repeated literal roles and digests use reflexivity. The
+remaining byte-length checks use a decision procedure. The registry,
+all declared propositions and the evidence hashes stay identical. New
+compiler inputs and requests receive fresh identities. The proposal
+owner still checks the exact proof submitted for every supplied theorem.
+
+All nine installed Lean 4.34.1 cases passed under the existing limits,
+including the complete nine-declaration registry. The permission and
+prohibition controls passed and the changed round-trip premise was
+refused. In the matched registry measurements, sampled peak RSS was
+526,725,120 bytes before the change and 492,851,200 bytes after it.
+An earlier run exceeded the unchanged limit. These observations
+qualify the selected fictional obligations and preserve the previous
+resource refusal.
+
+[Publicus proof evidence](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ef81168a6adc94446aa5a354582b8ec36043baec/releases/20261217-lean-registry-native-4066c3fc)
+retains the nine registry receipts, their actual compiler observations,
+and the managed warm and cold proof-cache records.
 
 The composed proof, split and feedback suites passed 1,808 local
 software cases, with nine installed-Lean tests separated from that run.
@@ -356,6 +378,39 @@ revocation and postponement of a principal revocation at both boundaries.
 All four passed with seven existing trust-lineage and source-bound
 successor cases. The result preserves the effect of an existing review
 decision. It supplies no new statutory review.
+
+## Keep subject-to conditions explicit in reconstruction
+
+Controlled reconstruction checks the complete rendered sentence for
+parser-recognized `subject to` clauses. It refuses an opaque phrase that
+would become a separate condition, including a phrase split across the
+action and object or embedded in an exception. Explicit conditions and
+parser-excluded phrases such as `subject to the jurisdiction` still
+recompile to the original fields. Eight baseline controls changed the
+condition on round trip. All 484 selected local reconstruction and
+compiler cases passed with the three tracked benchmark fixtures present.
+
+## Bind saved structured generation to its checkpoint context
+
+The existing structured comparison verifies the context contract
+recorded by every continuation batch against the selected checkpoint.
+Both tuning and final evaluation reject a missing or different digest
+before scoring. Plain parent runs keep their existing context contract.
+All four baseline mismatches passed incorrectly. The corrected saved
+evaluation and comparison suites passed 65 local cases.
+
+## Exclude same-family candidates before reviewed retrieval ranks them
+
+The reviewed ranker applies the held-out query's pinned statute-family
+exclusion alongside its lineage exclusion. This matches the existing
+rich-context consumer, even when the split records use different
+lineage groups. The signed fictional control previously counted six
+eligible rows. Lexical and fixed-vector ranking now return the four
+permitted rows, and requests for five abstain. Preexisting proof and
+checkpoint identities stay attached to their original results.
+
+The composed registry, reconstruction and saved-evaluation software
+suite passed 1,157 cases. The installed-Lean cases ran separately.
 
 ## Lean policy and independent review evidence
 
