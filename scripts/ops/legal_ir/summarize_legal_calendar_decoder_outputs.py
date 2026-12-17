@@ -5,9 +5,11 @@ import argparse
 from collections import Counter
 from datetime import date
 import hashlib
+from math import fsum
 from pathlib import Path
 import re
 import sys
+import unicodedata
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -165,15 +167,45 @@ def _completed_flat_readback(build, readback):
     return candidates, recovered_rows
 
 
-def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref):
+def normalized_prose_token_loss(predicted, reference):
+    """Return normalized word edit distance on deterministic rendered prose."""
+    require(type(predicted) is str and type(reference) is str, "prose loss requires exact strings")
+    output, target = [unicodedata.normalize("NFKC", text).casefold().split()
+                      for text in (predicted, reference)]
+    if len(output) < len(target):
+        output, target = target, output
+    previous = list(range(len(target) + 1))
+    for index, emitted in enumerate(output, start=1):
+        row = [index]
+        for position, expected in enumerate(target, start=1):
+            row.append(min(previous[position] + 1, row[-1] + 1,
+                           previous[position - 1] + (emitted != expected)))
+        previous = row
+    return previous[-1] / max(1, len(output))
+
+
+def _render_flat_ir(ir):
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRule
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
+
+    require(type(ir) is dict and set(ir) == {"rules"} and type(ir["rules"]) is list
+            and 1 <= len(ir["rules"]) <= 64, "canonical flat prose rule inventory required")
+    return "\n".join(decompile_rule(CanonicalRule.from_dict(rule)) for rule in ir["rules"])
+
+
+def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref, *, measure_normalized_prose=False):
     """Join three independently pinned reports for authored-reference evaluation.
 
     The trusted runner's build and readback references must be selected before
     scoring. They bind the emitted IR, retained artifacts, and the checked
     declarations. The source SHA and canonical target SHA in the separately
     selected target reference bind the expected typed rules. This comparison
-    carries no statutory or training authority.
+    carries no statutory or training authority. Optional normalized prose
+    loss compares deterministic renderings and includes every built row.
+    Failed or non-preserving readback receives unit loss. Missing candidates
+    outside the build roster are the caller's responsibility.
     """
+    require(type(measure_normalized_prose) is bool, "normalized prose measurement requires a Boolean")
     build, readback = read_ref(build_ref), read_ref(readback_ref)
     candidates, recovered_rows = _completed_flat_readback(build, readback)
     source_ids = {row["candidate_id"] for row in candidates}
@@ -195,14 +227,26 @@ def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref):
         counts.update(readback_reconstructed=int(ir is not None), emitted_ir_preserved=int(preserves),
                       exact_reference=int(exact), preserved_but_wrong=int(preserves and not exact),
                       readback_differs_from_emitted=int(ir is not None and not preserves))
-        results.append({"id": identity, "module": built["module"], "source_sha256": built["source_sha256"],
-                        "readback_status": recovered["status"], "emitted_ir_preserved": preserves,
-                        "exact_authored_reference_match": exact})
-    return {"schema": "legal-flat-compiled-reference-comparison/v1", "rows": results,
-            "totals": {"built": len(candidates), **dict(counts)}, "build": build_ref,
-            "readback": readback_ref, "target_reference": target_ref,
-            "references_opened_after_readback_verification": True,
-            "source_semantics_verified": False, "admitted": False, "proof_authority": False}
+        row = {"id": identity, "module": built["module"], "source_sha256": built["source_sha256"],
+               "readback_status": recovered["status"], "emitted_ir_preserved": preserves,
+               "exact_authored_reference_match": exact}
+        if measure_normalized_prose:
+            target_prose = _render_flat_ir(expected)
+            observed_prose = recovered.get("normalized_prose")
+            canonical_prose = None if ir is None else _render_flat_ir(ir)
+            require(observed_prose == canonical_prose, "compiled prose differs from reconstructed typed IR")
+            row["normalized_prose_token_loss"] = (
+                normalized_prose_token_loss(observed_prose, target_prose) if preserves else 1.)
+        results.append(row)
+    report = {"schema": "legal-flat-compiled-reference-comparison/v1", "rows": results,
+              "totals": {"built": len(candidates), **dict(counts)}, "build": build_ref,
+              "readback": readback_ref, "target_reference": target_ref,
+              "references_opened_after_readback_verification": True,
+              "source_semantics_verified": False, "admitted": False, "proof_authority": False}
+    if measure_normalized_prose:
+        report["normalized_prose"] = {"rows": len(results), "failed_readback_loss": 1.,
+            "mean_token_loss": fsum(row["normalized_prose_token_loss"] for row in results) / len(results)}
+    return report
 
 
 def summarize(run_directory, build_directory, output):

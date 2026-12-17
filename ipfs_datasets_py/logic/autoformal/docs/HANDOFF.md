@@ -1,5 +1,33 @@
 # Current handoff
 
+## Rank the checked, source-conditioned roster
+
+The local residual ranker fits on compiled and reconstructed TRAIN
+candidates from the opt-in source-conditioned selector. It uses per-facet
+span scores and uncovered source words in addition to the existing rank
+features. The best measured configuration selected 19 of 36 exact fictional
+rules on the fresh panel. The first checked candidate selected 14, and
+the roster contained an exact candidate for 20. No ranking method recovered
+both cases in any object-presence pair. The object head fixed a wrong
+presence decision on six clauses with no exact candidate.
+
+Set `measure_normalized_prose=True` on `score_flat_compiled_reference_batch`
+to measure normalized word edit loss from compiled readback against the
+same deterministic renderer applied to the independently selected reference
+IR. Failed compiled readback receives unit loss. Report absent candidates
+from the full source population separately. The experiment assigns them unit
+loss in corpus averages.
+
+Proof-body length applies at the existing Leanstral proof-policy layer. The
+flat candidate readback check generates its own fixed `rfl` proof and supplies
+no proof-length comparison between different lexical candidates. The local
+proof experiment checked two authored recipes on each of four obligations,
+trained on two sources using cold-cache feedback, and measured length on
+two disjoint sources.
+
+[Local ranker, reconstruction loss, and qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/conditioned-proof-feedback-ranker-lcPnDfUG/CLOSED-conditioned-ranker-and-reconstruction-loss.json)
+[Separate cache-based proof-length evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/proof-policy-four-fictional-obligations-m57ob0mK/CLOSED-private-four-source-proof-policy-small.json)
+
 ## Propose flat rosters conditioned on source cues
 
 Call `propose_source_conditioned_flat_candidates` in the existing checked

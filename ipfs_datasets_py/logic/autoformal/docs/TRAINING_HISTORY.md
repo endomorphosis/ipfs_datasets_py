@@ -1,5 +1,46 @@
 # Training and experiment history
 
+## Rank source-conditioned candidates using checked feedback
+
+Trained matched 13- and 24-weight residuals for 96 one-CPU Adam updates per
+objective. The 108 fictional TRAIN clauses reused their original decoder
+scores and compiled under the expanded roster. Of these clauses, 85 had a
+checked candidate, 71 had an exact checked candidate, and 69 had both an
+exact and an inexact checked candidate. Both training objectives used the
+same rows. Candidate scores and selections on the new panel were frozen
+before opening independent references.
+
+| First-choice result | First checked | Transferred earlier fit | Refit 13 features | Refit 24 features | Checked roster ceiling |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh fictional TEST | 14 / 36 | 18 / 36 | 18 / 36 | 19 / 36 | 20 / 36 |
+| Earlier independent retention | 10 / 24 | 11 / 24 | 11 / 24 | 11 / 24 | 12 / 24 |
+| Fresh mean normalized prose loss | 0.2124 | 0.1918 | 0.1916 | 0.1881 | — |
+
+On the fresh panel both 24-feature objectives recovered five more clauses
+without losing any exact first checked result. Both selected exact rules for
+three of six action-extent pairs and one of six actor/object reversal pairs.
+The six object-presence pairs had no pair with an exact candidate on both
+sides. Six of the 16 fresh clauses without any exact candidate had an
+incorrect fixed object-presence decision. The remaining ten had no exact
+candidate at the retained span and roster widths. Match rates use the full
+panel and the reported normalized prose loss charges unit loss for every
+clause without a selected result. The prose renderer is deterministic and
+uses extracted typed IR. Its loss measures normalized word edits, and the
+separate source-surface loss retains differences from the original wording.
+
+The existing Leanstral proof strategy policy was also tested separately on
+two fictional TRAIN sources and two disjoint HOLDOUT sources. All eight
+authored proofs checked under local Lean. Training using the reopened cache
+made zero new Lean calls and moved the shorter recipe probability from
+0.50000 to 0.50924. Expected held-out proof-body size fell from 60.00 to
+59.52 bytes on one goal and from 40.00 to 39.46 on the other. Both recipes
+remained valid on each holdout. The proof experiment trains a choice among
+fixed recipes. The lexical ranker has no proof-body length term because its
+proof witnesses come from the verifier.
+
+[Ranker weights, frozen selections, test receipt, and loss readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/conditioned-proof-feedback-ranker-lcPnDfUG/CLOSED-conditioned-ranker-and-reconstruction-loss.json)
+[Proof-strategy training and held-out proof lengths](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/proof-policy-four-fictional-obligations-m57ob0mK/CLOSED-private-four-source-proof-policy-small.json)
+
 ## Frozen-model experiment with source-conditioned rosters
 
 The existing local checkpoint ran 72 source-only forwards on 36 newly
