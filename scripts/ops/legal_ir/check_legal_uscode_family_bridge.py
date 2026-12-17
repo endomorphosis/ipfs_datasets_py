@@ -116,6 +116,10 @@ def _trigger(source, prediction, modality):
 
 def request_for_prediction(source, prediction, model_name):
     """Prepare a candidate-only request without changing any decoded facet."""
+    return _bind_prediction(source, prediction, model_name, positions=None)
+
+
+def _bind_prediction(source, prediction, model_name, *, positions):
     text = source["source_text"]
     _require(hashlib.sha256(text.encode()).hexdigest() == source["source_sha256"] == prediction.get("source_sha256"),
              "source_prediction_hash_disagreement")
@@ -128,15 +132,25 @@ def request_for_prediction(source, prediction, model_name):
              "malformed_canonical_rule")
     for facet in ("conditions", "exceptions", "temporal"):
         _require(type(rule[facet]) is list, "malformed_canonical_qualifier_list")
-        _require(not rule[facet], "unreviewed_qualifier_interpretation:" + facet)
+        if positions and facet == positions["field"]:
+            _require(rule[facet] == [text[slice(*positions["guard"])]], "missing_or_changed_guard_literal")
+        else:
+            _require(not rule[facet], "unreviewed_qualifier_interpretation:" + facet)
     diagnostics = prediction.get("span_diagnostics", {}).get("facets")
     _require(type(diagnostics) is dict, "missing_predicted_facet_diagnostics")
     facets = {facet: predicted_span(text, rule[facet], diagnostics.get(facet)) for facet in ("actor", "action")}
     _require(type(rule["object"]) is str, "malformed_canonical_object")
     facets["object"] = predicted_span(text, rule["object"], diagnostics.get("object"))
     for facet in ("conditions", "exceptions", "temporal"):
-        predicted_span(text, "", diagnostics.get(facet))
-    facets.update(modality=_trigger(text, prediction, rule["modality"]), conditions=[], exceptions=[], temporal=[])
+        value = rule[facet][0] if rule[facet] else ""
+        binding = predicted_span(text, value, diagnostics.get(facet))
+        facets[facet] = [binding] if binding else []
+    facets["modality"] = _trigger(text, prediction, rule["modality"])
+    if positions:
+        for key in ("actor", "modality", "action", "object", "guard"):
+            binding = facets[positions["field"]][0] if key == "guard" else facets[key]
+            _require(binding and [binding["start_char"], binding["end_char"]] == positions[key],
+                     "guarded_source_pointer_disagrees:" + key)
     # Do not bind a copied facet to part of its own modal cue.
     trigger = facets["modality"]
     for name in ("actor", "action", "object"):
@@ -148,6 +162,9 @@ def request_for_prediction(source, prediction, model_name):
                  "canonical_ir": deepcopy(ir)}
     interpretation = bridge.interpretation_skeleton(candidate)
     interpretation.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+    if positions:
+        declaration, = interpretation["rules"][0][positions["field"]]
+        declaration["expression"] = bridge.literal_guard_expression(declaration["literal"])
     occurrence = {"occurrence_id": identity + "::whole-view-candidate", "rule_index": 0,
                   "start_char": 0, "end_char": len(text), "source_text": text, "facets": facets}
     return {"candidate": candidate, "interpretation": interpretation, "occurrence_bindings": [occurrence]}
@@ -357,6 +374,17 @@ def trailing_guard_positions(text):
         literal = text[a:b]
         _require(literal and literal == literal.strip() and len(literal.encode()) <= 4096, "bounded_guard_field_required")
     return {**fields, "separator": sep, "field": "conditions" if marker[0] == "if" else "exceptions"}
+
+
+def indexed_guard_request_for_prediction(source, prediction, checkpoint_sha256):
+    """Check five predicted intervals against the single trailing guard profile.
+
+    This explicit opt-in declares the literal to be an opaque guard. It never
+    splits a predicted object, adds a missing condition or chooses a polarity
+    for the decoder. Every predicted field must already agree.
+    """
+    positions = trailing_guard_positions(source["source_text"])
+    return _bind_prediction(source, prediction, checkpoint_sha256, positions=positions)
 
 
 def indexed_request_for_prediction(source, prediction, checkpoint_sha256):

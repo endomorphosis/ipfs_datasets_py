@@ -298,3 +298,108 @@ def test_read_ground_lean_refuses_conditional_rule(family):
     report = prepare(case(qualified=True), family)
     with pytest.raises(ValueError):
         bridge.read_ground_lean_rule(report["lean_body"], family=family, symbol_table=report["symbol_table"])
+
+
+def _one_guard(*, condition=True, literal="the court agrees", modality="O", actor="Agency"):
+    candidate, _, occurrences = case(modality=modality, actor=actor, obj="records", qualified=False)
+    field = "conditions" if condition else "exceptions"
+    marker = "if" if condition else "unless"
+    rule = candidate["canonical_ir"]["rules"][0]
+    rule[field] = [literal]
+    text = candidate["source_text"][:-1] + " " + marker + " " + literal + "."
+    candidate.update(source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+    occurrence = occurrences[0]
+    occurrence.update(source_text=text, end_char=len(text))
+    occurrence["facets"][field] = [{"start_char": len(text) - len(literal) - 1, "end_char": len(text) - 1,
+                                    "source_text": literal, "canonical_value": literal}]
+    decl = bridge.interpretation_skeleton(candidate)
+    decl.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+    decl["rules"][0][field][0]["expression"] = bridge.literal_guard_expression(literal)
+    return candidate, decl, occurrences
+
+
+@pytest.mark.parametrize("family", ["deontic_fol", "tdfol"])
+@pytest.mark.parametrize("modality", ["O", "P", "F"])
+@pytest.mark.parametrize("condition", [True, False])
+@pytest.mark.parametrize("literal", ["the court agrees", "café 東京", "records", "Agency"])
+def test_single_guard_lean_inverse_reads_the_formula_with_shared_argument_names(family, modality, condition, literal):
+    inputs = _one_guard(condition=condition, literal=literal, modality=modality)
+    result = prepare(inputs, family)
+    assert result["canonical_roundtrip"] == inputs[0]["canonical_ir"]
+    body, table = result["lean_body"], result["symbol_table"]
+    assert ("¬" in body) is not condition and body.index("→ ((") < body.index("i.modal")
+    assert literal not in body
+    assert len(table) == (4 if literal in ("records", "Agency") else 5)
+    inverse = bridge.read_literal_guard_lean_rule(body, family=family, symbol_table=table)
+    assert inverse.to_dict() == inputs[0]["canonical_ir"]
+    with pytest.raises(ValueError):
+        bridge.read_ground_lean_rule(body, family=family, symbol_table=table)
+
+
+def test_single_guard_lean_inverse_takes_polarity_from_term_and_rejects_dcec():
+    pos, neg = _one_guard(condition=True), _one_guard(condition=False)
+    a, b = prepare(pos), prepare(neg)
+    assert a["symbol_table"] == b["symbol_table"] and a["lean_body"] != b["lean_body"]
+    result = bridge.read_literal_guard_lean_rule(b["lean_body"], family="tdfol", symbol_table=a["symbol_table"])
+    assert result.to_dict() == neg[0]["canonical_ir"] and result.to_dict() != pos[0]["canonical_ir"]
+    with pytest.raises(ValueError):
+        bridge.read_literal_guard_lean_rule(b["lean_body"], family="dcec", symbol_table=b["symbol_table"])
+    with pytest.raises(ValueError):
+        prepare(pos, "dcec")
+
+
+@pytest.mark.parametrize("change", [
+    "extra_constant", "payload", "guard_arity", "boolean_arity", "wrong_guard", "duplicate",
+    "empty", "missing", "operator", "extra", "clock", "other_head", "double", "unqualified",
+    "extra_field", "unhashable", "unlisted_argument",
+])
+def test_single_guard_lean_inverse_requires_exact_typed_atoms_and_implication(change):
+    inputs = _one_guard(condition=False)
+    report = prepare(inputs)
+    table, body = report["symbol_table"], report["lean_body"]
+    condition = next(r for r in table if r["value"] == "the court agrees")
+    guard = next(r for r in table if r.get("arity") == 1)
+    if change == "extra_constant":
+        table.append({"kind": "constant", "value": "unused", "symbol": "entity:" + "0"*64})
+    elif change == "payload":
+        condition["value"] = "another meaning"
+    elif change in ("guard_arity", "boolean_arity"):
+        guard["arity"] = True if change == "boolean_arity" else 2
+    elif change == "wrong_guard":
+        guard["value"] = "Other"
+    elif change == "duplicate":
+        table.append(dict(condition))
+    elif change == "missing":
+        table.remove(condition)
+    elif change == "empty":
+        table.clear()
+    elif change == "operator":
+        body = body.replace(" → ((", " ∧ ((")
+    elif change == "extra":
+        body += "\n-- an extra declaration\n"
+    elif change == "clock":
+        body = body.replace("] t)", "] (t + 1))", 1)
+    elif change == "other_head":
+        inputs[1]["rules"][0]["exceptions"][0]["expression"]["predicate"]["name"] = "OtherGuard"
+        actual = prepare(inputs)
+        table, body = actual["symbol_table"], actual["lean_body"]
+    elif change == "double":
+        actual = prepare(case())
+        table, body = actual["symbol_table"], actual["lean_body"]
+    elif change == "unqualified":
+        actual = prepare(case(qualified=False))
+        table, body = actual["symbol_table"], actual["lean_body"]
+    elif change == "extra_field":
+        condition["surplus"] = "unused"
+    elif change == "unhashable":
+        condition["symbol"] = []
+    elif change == "unlisted_argument":
+        body = body.replace(condition["symbol"], "entity:"+"a"*64)
+    with pytest.raises(ValueError):
+        bridge.read_literal_guard_lean_rule(body, family="deontic_fol", symbol_table=table)
+
+
+@pytest.mark.parametrize("value", ["within 3 days", "always", "before 2020-01-01", "  ", None, 1])
+def test_literal_guard_refuses_clock_and_nonliteral_values(value):
+    with pytest.raises(ValueError):
+        bridge.literal_guard_expression(value)

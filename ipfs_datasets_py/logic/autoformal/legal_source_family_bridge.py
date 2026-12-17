@@ -445,6 +445,74 @@ def read_ground_lean_rule(lean_body: str, *, family: str, symbol_table: list) ->
     return CanonicalRoundTripIR.from_dict({"rules": [rule]})
 
 
+# A single declared proposition over an uninterpreted, exact qualifier literal.
+# An action in this profile has arity two, so even a homonymous action cannot
+# collide with this unary guard. The symbol table also binds each arity.
+_LITERAL_HOLDS = "IndexedLiteralHolds"
+_LITERAL_GUARD_ATOM = re.compile(
+    r'\(fun t => i\.atom "(S[0-9a-f]{64})" \[\(i\.constant "(entity:[0-9a-f]{64})"\)\] t\)'
+)
+
+
+def literal_guard_expression(literal: str) -> dict:
+    """Declare one unanalysed source literal as a proposition at evaluation time."""
+    _text(literal, "guard literal")
+    _require(not _KNOWN_TIME_LITERAL.fullmatch(literal), "temporal literal needs an explicit clock")
+    return {"op": "atom", "predicate": {"name": _LITERAL_HOLDS, "arguments": [literal]}}
+
+
+def _literal_guard_parts(lean_body):
+    """Read only the closed, single-implication grammar of the native emitter."""
+    prefix = _GROUND_PREFIX + "(fun t => ("
+    suffix = " t))\nend Occurrence0000\n"
+    _require(type(lean_body) is str and len(lean_body) <= 1536 and lean_body.startswith(prefix)
+             and lean_body.endswith(suffix), "expected one generated guarded occurrence")
+    parts = lean_body[len(prefix):-len(suffix)].split(" t) → (")
+    _require(len(parts) == 2, "expected one implication to the entire norm")
+    guard, norm = parts
+    negative = "(fun t => ¬ ("
+    waiver = guard.startswith(negative) and guard.endswith(" t))")
+    atom = guard[len(negative):-4] if waiver else guard
+    match = _LITERAL_GUARD_ATOM.fullmatch(atom)
+    _require(match is not None, "expected a single declared literal guard")
+    return ("exceptions" if waiver else "conditions"), match.groups(), guard, norm
+
+
+def read_literal_guard_lean_rule(lean_body: str, *, family: str, symbol_table: list) -> CanonicalRoundTripIR:
+    """Recover a guarded binary norm from the term and content-addressed symbols.
+
+    The positive antecedent activates the norm. A negated antecedent represents
+    an exception. The payload is one opaque proposition. No original text,
+    annotation, candidate, polarity hint or rule identifier is needed.
+    """
+    _require(type(family) is str and family in ("deontic_fol", "tdfol"), "unsupported literal guard family")
+    field, (predicate, argument), _, norm = _literal_guard_parts(lean_body)
+    _require(type(symbol_table) is list and 3 <= len(symbol_table) <= 5, "literal guard dictionary required")
+    table = {}
+    for row in symbol_table:
+        _require(type(row) is dict and type(row.get("symbol")) is str
+                 and re.fullmatch(r"(?:entity:|S)[0-9a-f]{64}", row["symbol"]) and row["symbol"] not in table,
+                 "unique content-addressed symbols required")
+        table[row["symbol"]] = row
+    _require(predicate in table and argument in table, "missing guard symbol")
+    payload = _text(table[argument].get("value"), "guard literal")
+    signature = literal_guard_expression(payload)["predicate"]
+    symbols = _Symbols(family)
+    symbols.predicate(signature["name"], signature["arguments"])
+    _require(_wire(symbols.rows) == _wire({key: table[key] for key in (predicate, argument)}),
+             "literal guard signature or symbol differs")
+    # An actor or object can have exactly the same surface value as the
+    # qualifier. Keep its shared constant if it occurs in the modal body.
+    body_table = [row for key, row in table.items()
+                  if key not in (predicate, argument) or '"' + key + '"' in norm]
+    core = read_ground_lean_rule(_GROUND_PREFIX + norm + "\nend Occurrence0000\n",
+                                 family=family, symbol_table=body_table).to_dict()
+    rule = core["rules"][0]
+    _require(bool(rule["object"]), "a guarded binary action is required")
+    rule[field] = [payload]
+    return CanonicalRoundTripIR.from_dict(core)
+
+
 __all__ = ["prepare_source_family", "validate_source_family", "interpretation_skeleton",
-           "read_ground_lean_rule",
+           "read_ground_lean_rule", "literal_guard_expression", "read_literal_guard_lean_rule",
            "producer_pins", "digest", "SCHEMA", "PROFILE", "SUPPORTED_FAMILIES"]

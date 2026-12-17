@@ -312,3 +312,91 @@ def test_ground_comparison_requires_regeneration_even_after_rehash(change):
     assert gate._json(report) != gate._json(before)
     with pytest.raises(ValueError, match="regeneration"):
         gate.validate_ground_family_comparison(report, items, toolchain=TOOLCHAIN)
+
+
+def _literal_pair(word="if", payload="the judge agrees"):
+    out = []
+    for family in ("deontic_fol", "tdfol"):
+        req = request(family)
+        c = req["candidate"]
+        text = c["source_text"][:-1] + " " + word + " " + payload + "."
+        c.update(source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+        field = "conditions" if word == "if" else "exceptions"
+        c["canonical_ir"]["rules"][0][field] = [payload]
+        b = req["occurrence_bindings"][0]
+        b.update(source_text=text, end_char=len(text))
+        b["facets"][field] = [{"start_char": len(text)-1-len(payload), "end_char": len(text)-1,
+                               "source_text": payload, "canonical_value": payload}]
+        d = bridge.interpretation_skeleton(c)
+        d.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+        d["rules"][0][field][0]["expression"] = bridge.literal_guard_expression(payload)
+        req["interpretation"] = d
+        out.append(req)
+    return out
+
+
+@pytest.mark.parametrize("word", ["if", "unless"])
+@pytest.mark.parametrize("literal", ["the judge agrees", "agency", 'Café "東京" end axiom sorry'])
+def test_literal_guard_comparison_keeps_both_branches_and_distinct_family_terms(word, literal):
+    requests = _literal_pair(word, literal)
+    before = deepcopy(requests)
+    report = gate.prepare_literal_guard_comparison(requests, toolchain=TOOLCHAIN)
+    assert gate.validate_literal_guard_comparison(report, requests, toolchain=TOOLCHAIN)
+    assert requests == before
+    assert report["schema"] == "legal-source-literal-guard-comparison/v1"
+    assert all(report[k] is False for k in ("backend_executed", "admitted", "formalized", "source_semantics_verified",
+                                            "proof_authority", "all_logic_families_supported"))
+    body = report["lean_source"]
+    row, = report["comparisons"]
+    assert row["guard_field"] == ("conditions" if word == "if" else "exceptions")
+    assert [x["family"] for x in row["families"]] == ["deontic_fol", "tdfol"]
+    assert "Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i" in body
+    assert "def payload " in body and "def consequent " in body
+    assert ("¬ payload i t" if word == "unless" else "payload i t") + " → (" in body
+    assert ("payload i t" if word == "unless" else "¬ payload i t") + " → Deontic." in body
+    assert literal not in body and "adaptGround" not in body and "Dcec" not in body
+    assert body.count("#print axioms ") == 1 and "#print axioms " + row["goal"] in body
+    with pytest.raises(ValueError):
+        gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("edit", ["one", "wrong_order", "ground", "wrong_family", "source", "symbol", "scope",
+                                  "condition", "same_formula_other_binding", "changed_source_span", "repeated"])
+def test_guard_pair_comparison_refuses_missing_or_incompatible_requests(edit):
+    requests = _literal_pair()
+    if edit == "one":
+        requests.pop()
+    elif edit == "wrong_order":
+        requests.reverse()
+    elif edit == "ground":
+        requests = [request(f) for f in ("deontic_fol", "tdfol")]
+    elif edit == "wrong_family":
+        requests[1]["family"] = "dcec"
+    elif edit == "source":
+        requests[0]["candidate"]["source_sha256"] = "f"*64
+    elif edit == "symbol":
+        for r in requests:
+            r["interpretation"]["rules"][0]["conditions"][0]["expression"]["predicate"]["name"] = "Proxy"
+    elif edit == "scope":
+        for r in requests:
+            r["interpretation"]["activation_scope"] = "invented"
+    elif edit == "condition":
+        requests[1] = _literal_pair("unless")[1]
+    elif edit == "same_formula_other_binding":
+        requests[1]["occurrence_bindings"][0]["occurrence_id"] = "different"
+    elif edit == "changed_source_span":
+        for r in requests:
+            r["occurrence_bindings"][0]["facets"]["conditions"][0]["end_char"] -= 1
+    elif edit == "repeated":
+        requests.extend(deepcopy(requests))
+    with pytest.raises(ValueError):
+        gate.prepare_literal_guard_comparison(requests, toolchain=TOOLCHAIN)
+
+
+def test_literal_guard_comparison_rechecks_theorem_when_hash_repaired():
+    requests = _literal_pair("unless")
+    report = gate.prepare_literal_guard_comparison(requests, toolchain=TOOLCHAIN)
+    report["lean_source"] = report["lean_source"].replace("¬ payload i t", "payload i t")
+    report["lean_sha256"] = gate._sha(report["lean_source"])
+    with pytest.raises(ValueError):
+        gate.validate_literal_guard_comparison(report, requests, toolchain=TOOLCHAIN)

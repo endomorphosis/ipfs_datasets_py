@@ -947,3 +947,105 @@ def test_trailing_guard_lens_copies_unicode_literal_and_preserves_delimiter(word
 def test_trailing_guard_lens_withholds_incomplete_or_competing_context(text):
     with pytest.raises(pilot.Refusal):
         pilot.trailing_guard_positions(text)
+
+
+def _guard_prediction(word="if", cue="shall", payload="the agency agrees", *, comma=False, actor="The agency"):
+    main = "the records"
+    body = main + (", " if comma else " ") + word + " " + payload
+    src, pred = _literal_prediction(actor, cue, "retain", body)
+    name = "conditions" if word == "if" else "exceptions"
+    pred["canonical_ir"]["rules"][0].update({"object": main, name: [payload]})
+    diagnostics = pred["span_diagnostics"]["facets"]
+    diagnostics["object"].update(char_end=diagnostics["object"]["char_start"] + len(main), text=main)
+    start = len(src["source_text"]) - 1 - len(payload)
+    diagnostics[name].update(char_start=start, char_end=start + len(payload), text=payload, present=True)
+    return src, pred
+
+
+@pytest.mark.parametrize("word,field", [("if", "conditions"), ("unless", "exceptions")])
+@pytest.mark.parametrize("cue", ["may", "shall not", "must"])
+@pytest.mark.parametrize("comma", [False, True])
+def test_guarded_index_request_is_opt_in_and_all_facet_pointers_match(word, field, cue, comma):
+    src, pred = _guard_prediction(word, cue, "l’agent reçoit l’offre", comma=comma)
+    before = deepcopy((src, pred))
+    for fn in (pilot.request_for_prediction, pilot.indexed_request_for_prediction):
+        with pytest.raises(pilot.Refusal, match="unreviewed_qualifier"):
+            fn(src, pred, "c"*64)
+    bound = pilot.indexed_guard_request_for_prediction(src, pred, "c"*64)
+    assert (src, pred) == before and bound["candidate"]["canonical_ir"] == pred["canonical_ir"]
+    rule = pred["canonical_ir"]["rules"][0]
+    literal = rule[field][0]
+    declaration = bound["interpretation"]["rules"][0]
+    assert declaration[field] == [{"literal": literal, "expression": pilot.bridge.literal_guard_expression(literal)}]
+    assert bound["interpretation"]["activation_scope"] == pilot.bridge.ACTIVATION_SCOPE
+    assert bound["interpretation"]["exception_scope"] == pilot.bridge.EXCEPTION_SCOPE
+    occurrence, = bound["occurrence_bindings"]
+    span, = occurrence["facets"][field]
+    assert literal == span["canonical_value"] == src["source_text"][span["start_char"]:span["end_char"]]
+    for family in ("deontic_fol", "tdfol"):
+        answer = pilot.bridge.prepare_source_family(**bound, family=family)
+        assert not answer["source_semantics_verified"] and not answer["formalized"]
+        assert pilot.bridge.read_literal_guard_lean_rule(
+            answer["lean_body"], family=family, symbol_table=answer["symbol_table"]
+        ).to_dict() == pred["canonical_ir"]
+    with pytest.raises(ValueError):
+        pilot.bridge.prepare_source_family(**bound, family="dcec")
+
+
+@pytest.mark.parametrize("change", [
+    "drop", "move", "add", "calendar", "wrong_position", "other_occurrence", "swap_actor",
+    "literal", "wrong_type", "overlap", "gap", "whole", "abstain", "unmarked",
+    "swap_modality", "disabled", "wrong_source", "missing_diagnostic", "wrong_absence",
+])
+def test_guarded_index_never_invents_a_payload_or_repairs_the_predicted_span(change):
+    src, pred = _guard_prediction("unless", payload="the records")
+    rule = pred["canonical_ir"]["rules"][0]
+    facets = pred["span_diagnostics"]["facets"]
+    if change == "drop":
+        rule["exceptions"] = []
+        facets["exceptions"] = deepcopy(facets["conditions"])
+    elif change == "move":
+        rule["conditions"], rule["exceptions"] = rule["exceptions"], []
+        facets["conditions"], facets["exceptions"] = facets["exceptions"], facets["conditions"]
+    elif change == "add":
+        rule["conditions"] = ["the records"]
+        facets["conditions"] = deepcopy(facets["exceptions"])
+    elif change == "calendar":
+        rule["temporal"] = ["the records"]
+        facets["temporal"] = deepcopy(facets["exceptions"])
+    elif change == "wrong_position":
+        facets["exceptions"]["char_start"] += 1
+    elif change == "other_occurrence":
+        facets["exceptions"] = deepcopy(facets["object"])
+    elif change == "swap_actor":
+        facets["actor"] = deepcopy(facets["exceptions"])
+        rule["actor"] = "the records"
+    elif change == "literal":
+        rule["exceptions"] = ["some records"]
+    elif change == "wrong_type":
+        rule["exceptions"] = "the records"
+    elif change == "overlap":
+        facets["object"] = deepcopy(facets["exceptions"])
+    elif change == "gap":
+        rule["object"] = "records"
+        facets["object"].update(text="records", char_start=facets["object"]["char_start"]+4)
+    elif change == "whole":
+        src, pred = _literal_prediction("The agency", "shall", "retain", "the records unless the records")
+    elif change == "unmarked":
+        src, pred = example()
+    elif change == "abstain":
+        pred["status"] = "abstained"
+    elif change == "swap_modality":
+        rule["modality"] = "P"
+    elif change == "disabled":
+        pred["grounding_diagnostics"]["trigger_residual_enabled"] = False
+    elif change == "wrong_source":
+        src["source_sha256"] = "0"*64
+    elif change == "missing_diagnostic":
+        del facets["exceptions"]
+    elif change == "wrong_absence":
+        facets["temporal"]["present"] = True
+    before = deepcopy((src, pred))
+    with pytest.raises(pilot.Refusal):
+        pilot.indexed_guard_request_for_prediction(src, pred, "c"*64)
+    assert (src, pred) == before

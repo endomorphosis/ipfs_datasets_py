@@ -266,22 +266,62 @@ def prepare_ground_family_comparison(requests, *, toolchain):
     interpretation is introduced. The caller still has to check the generated
     Lean file and its named axiom reports separately.
     """
+    return _family_comparison(requests, toolchain, guarded=False)
+
+
+def prepare_literal_guard_comparison(requests, *, toolchain):
+    """Generate two ground views with one explicit literal activation or exception.
+
+    No DCEC projection is made. Under an arbitrary interpretation, the active
+    branch is equivalent to the consequent. When inactive the implication
+    holds without asserting the consequent or its negation.
+    """
+    return _family_comparison(requests, toolchain, guarded=True)
+
+
+def _guard_theorem(rule, report):
+    """Give the modal body and literal separate names and check both branches."""
+    field, _, guard, consequent = bridge._literal_guard_parts(report["lean_body"])
+    # read_literal_guard_lean_rule already matched the entire grammar and the
+    # dictionary. Guard and consequent contain only terms from that grammar.
+    waiver = field == "exceptions"
+    positive = guard[len("(fun t => ¬ ("):-4] if waiver else guard
+    if rule[field] == [] or bool(rule["conditions"]) == bool(rule["exceptions"]):
+        raise ValueError("one condition or exception is required")
+    active, inactive = ("¬ payload i t", "payload i t") if waiver else ("payload i t", "¬ payload i t")
+    clash = "activation blocked" if waiver else "blocked activation"
+    return (field, (
+        f"def payload {{E A : Type}} (i : Interpretation E A) : Nat → Prop := {positive}",
+        f"def consequent {{E A : Type}} (i : Interpretation E A) : Nat → Prop := {consequent}",
+        "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
+        "    Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i ∧\n"
+        "    ∀ t : Nat,\n"
+        f"      ({active} → (Deontic.Occurrence0000.formula_0 i t ↔ consequent i t)) ∧\n"
+        f"      ({inactive} → Deontic.Occurrence0000.formula_0 i t) :=\n"
+        "  ⟨rfl, fun _ => ⟨fun h => ⟨fun f => f h, fun p _ => p⟩,\n"
+        f"    fun blocked activation => False.elim ({clash})⟩⟩",
+    ))
+
+
+def _family_comparison(requests, toolchain, *, guarded):
     if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
         raise ValueError("explicit version-pinned Lean toolchain required")
     if _pins() != _IMPORTED_PINS:
         raise ValueError("source family gate producer changed since import")
     inputs = _inputs(requests)
-    families = bridge.SUPPORTED_FAMILIES
+    families = ("deontic_fol", "tdfol") if guarded else bridge.SUPPORTED_FAMILIES
     size = len(families)
+    inverse_reader = bridge.read_literal_guard_lean_rule if guarded else bridge.read_ground_lean_rule
     if len(inputs) % size:
-        raise ValueError("complete ground family triples required")
+        raise ValueError("complete literal guard pairs required" if guarded else "complete ground family triples required")
 
     parts = [_prelude(), "namespace LegalSourceFamily"]
     comparisons = []
     for offset in range(0, len(inputs), size):
         group = inputs[offset:offset + size]
         if tuple(entry["family"] for entry in group) != families:
-            raise ValueError("expected an ordered triple of deontic_fol, tdfol and dcec")
+            raise ValueError("expected an ordered pair of deontic_fol and tdfol" if guarded
+                             else "expected an ordered triple of deontic_fol, tdfol and dcec")
         first = group[0]
         if any(_json({**entry, "family": first["family"]}) != _json(first) for entry in group[1:]):
             raise ValueError("ground comparisons require the same source, interpretation and bindings")
@@ -292,10 +332,10 @@ def prepare_ground_family_comparison(requests, *, toolchain):
         parts.append(f"namespace {namespace}")
         reports = []
         rows = []
-        for view, entry in zip(_GROUND_VIEWS, group, strict=True):
+        for view, entry in zip(_GROUND_VIEWS[:size], group, strict=True):
             report = _regenerate_adapter(entry)
             body = report["lean_body"]
-            inverse = bridge.read_ground_lean_rule(body, family=entry["family"], symbol_table=report["symbol_table"])
+            inverse = inverse_reader(body, family=entry["family"], symbol_table=report["symbol_table"])
             if _json(inverse.to_dict()) != _json(candidate["canonical_ir"]):
                 raise ValueError("ground Lean inverse differs from source-bound rule")
             reports.append(report)
@@ -303,16 +343,22 @@ def prepare_ground_family_comparison(requests, *, toolchain):
                          "bridge_sha256": _sha(_json(report)), "request_sha256": _sha(_json(entry))})
             parts.append(f"namespace {view}\n{body}end {view}")
 
-        aliases = _ground_aliases(candidate["canonical_ir"]["rules"][0], reports)
-        parts.extend((_ground_conversion(aliases),
-                      "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
-                      "    Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i ∧\n"
-                      "    TemporalGround.Occurrence0000.formula_0 i = Dcec.Occurrence0000.formula_0 (adaptGround i) :=\n"
-                      "  ⟨rfl, rfl⟩",
-                      f"end {namespace}"))
+        if guarded:
+            field, branches = _guard_theorem(candidate["canonical_ir"]["rules"][0], reports[0])
+            parts.extend(branches)
+            extra = {"guard_field": field}
+        else:
+            aliases = _ground_aliases(candidate["canonical_ir"]["rules"][0], reports)
+            parts.extend((_ground_conversion(aliases),
+                          "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
+                          "    Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i ∧\n"
+                          "    TemporalGround.Occurrence0000.formula_0 i = Dcec.Occurrence0000.formula_0 (adaptGround i) :=\n"
+                          "  ⟨rfl, rfl⟩"))
+            extra = {"aliases": aliases}
+        parts.append(f"end {namespace}")
         comparisons.append({"candidate_id": candidate["candidate_id"], "source_sha256": candidate["source_sha256"],
                             "canonical_ir_sha256": reports[0]["canonical_ir_sha256"],
-                            "goal": f"LegalSourceFamily.{namespace}.preserved", "aliases": aliases, "families": rows})
+                            "goal": f"LegalSourceFamily.{namespace}.preserved", **extra, "families": rows})
     parts.append("end LegalSourceFamily")
     parts.extend("#print axioms " + row["goal"] for row in comparisons)
     source = "\n\n".join(parts) + "\n"
@@ -320,10 +366,17 @@ def prepare_ground_family_comparison(requests, *, toolchain):
         raise ValueError("unsafe or oversized ground comparison")
     if _pins() != _IMPORTED_PINS:
         raise ValueError("source family gate producer changed during preparation")
-    return {**_SCOPE, "schema": "legal-source-ground-family-comparison/v1", "toolchain": toolchain,
+    if guarded:
+        schema = "legal-source-literal-guard-comparison/v1"
+        scope = ("A single declared literal guards the complete modal expression. Active and inactive "
+                 "cases in deontic FOL and non-temporal TDFOL only. Legal meaning is unreviewed.")
+    else:
+        schema = "legal-source-ground-family-comparison/v1"
+        scope = "Equality of ground denotations under explicit nullary conversion. Legal meaning is unreviewed."
+    return {**_SCOPE, "schema": schema, "toolchain": toolchain,
             "input_sha256": _sha(_json(inputs)), "comparisons": comparisons, "lean_source": source,
             "lean_sha256": _sha(source), "producer_pins": dict(_IMPORTED_PINS), "backend_executed": False,
-            "scope": "Equality of ground denotations under explicit nullary conversion. Legal meaning is unreviewed."}
+            "scope": scope}
 
 
 def validate_ground_family_comparison(report, requests, *, toolchain):
@@ -334,6 +387,15 @@ def validate_ground_family_comparison(report, requests, *, toolchain):
     return True
 
 
+def validate_literal_guard_comparison(report, requests, *, toolchain):
+    """Recreate both guarded terms and the exact active/inactive theorem."""
+    expected = prepare_literal_guard_comparison(requests, toolchain=toolchain)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("literal guard comparison differs from authoritative regeneration")
+    return True
+
+
 __all__ = ["prepare_ground_family_comparison", "validate_ground_family_comparison",
+           "prepare_literal_guard_comparison", "validate_literal_guard_comparison",
            "prepare_source_family_legal", "validate_preparation", "build_source_family_legal",
            "SourceFamilyPreparation", "SourceFamilyReceipt", "SCHEMA", "MAX_ROWS"]
