@@ -8936,6 +8936,37 @@ controls. Published checksums retain their existing scope.
 Statutory meaning, the complete reviewed corpus and model quality
 remain separate qualifications.
 
+### Bind proof and training reuse to the evidence that qualified it
+
+Require content digests for current interpretation and dependency revisions
+when building or reusing a proof-cache context. The installed Lean cache test
+used three native commands for the cold check and zero during exact reuse and
+mismatch checks. An earlier invocation stopped at its borrowed fixture hash.
+The fixture pin was refreshed before the successful invocation.
+
+Count distinct reviewed statutory uses after resolving their canonical U.S.
+Code identities. Signed input aliases remain in the evidence. Overlapping
+uses of the same section and span cannot satisfy a distinct-use condition
+twice. Distinct subsections and disjoint spans retain their separate uses.
+
+In source-withheld reconstruction, check opaque actor and predicate phrases
+for clause markers before returning prose. A round trip that adds an
+exception or condition must fail before emitting text. Explicitly typed
+conditions and exceptions remain renderable through their structured fields.
+
+Read the registered worker receipt from the durable training-cycle completion
+before reporting metrics or proceeding to checkpoint observation and queue
+handoff. A receipt for the same candidate with changed bytes must fail this
+check. The focused checks used temporary durable registrations and fixture
+workers.
+
+Local qualification recorded 770 distinct passing cases: 332 proof-cache and
+native checks, 62 reviewed-use checks, 286 reconstruction and recompilation
+checks, and 90 training-cycle checks across the focused and pinned sibling
+suites. The inputs were fictional. These runs establish software behavior
+under the tested fixtures and provide no new reviewed statutory decisions
+or training checkpoints.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
