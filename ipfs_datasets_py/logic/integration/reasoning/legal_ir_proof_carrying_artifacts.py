@@ -107,6 +107,22 @@ class LegalIRProofArtifactDiagnostic:
         )
 
 
+def _supplied_flags(owner: type, data: Mapping[str, Any]) -> dict[str, Any]:
+    """Pass through explicit values. Only omitted flags use the declared default."""
+    return {
+        item.name: data[item.name]
+        for item in fields(owner)
+        if type(item.default) is bool and item.name in data
+    }
+
+
+def _require_boolean_flags(record: Any) -> None:
+    # Otherwise e.g. "false" would become true under the original digest.
+    for item in fields(record):
+        if type(item.default) is bool and type(getattr(record, item.name)) is not bool:
+            raise LegalIRProofArtifactError(f"{item.name} must be a Boolean")
+
+
 @dataclass(frozen=True)
 class LegalIRProofVerificationPolicy:
     """Explicit accept/reject policy carried with a LegalIR artifact."""
@@ -137,10 +153,7 @@ class LegalIRProofVerificationPolicy:
     schema_version: str = LEGAL_IR_PROOF_VERIFICATION_POLICY_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
-        # A truthy string such as "false" must never bind to a true policy flag.
-        for option in fields(self):
-            if type(option.default) is bool and type(getattr(self, option.name)) is not bool:
-                raise LegalIRProofArtifactError(f"{option.name} must be a Boolean")
+        _require_boolean_flags(self)
         object.__setattr__(
             self,
             "accepted_build_ids",
@@ -211,11 +224,7 @@ class LegalIRProofVerificationPolicy:
     def from_dict(cls, data: Mapping[str, Any]) -> "LegalIRProofVerificationPolicy":
         policy = cls(
             policy_id=str(data.get("policy_id") or ""),
-            **{
-                option.name: data[option.name]
-                for option in fields(cls)
-                if type(option.default) is bool and option.name in data
-            },
+            **_supplied_flags(cls, data),
             accepted_build_ids=tuple(
                 str(item) for item in _sequence(data.get("accepted_build_ids"))
             ),
@@ -260,6 +269,9 @@ class LegalIRProofEvidenceBinding:
     failure_reasons: tuple[str, ...] = ()
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        _require_boolean_flags(self)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "backend_proved": bool(self.backend_proved),
@@ -285,6 +297,7 @@ class LegalIRProofEvidenceBinding:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "LegalIRProofEvidenceBinding":
         return cls(
+            **_supplied_flags(cls, data),
             obligation_id=str(data.get("obligation_id") or ""),
             formula_id=str(data.get("formula_id") or ""),
             guidance_ids=tuple(str(item) for item in _sequence(data.get("guidance_ids"))),
@@ -293,17 +306,10 @@ class LegalIRProofEvidenceBinding:
             ),
             receipt_ids=tuple(str(item) for item in _sequence(data.get("receipt_ids"))),
             route_status=str(data.get("route_status") or ""),
-            route_trust_satisfied=bool(data.get("route_trust_satisfied")),
-            proved=bool(data.get("proved")),
-            trusted=bool(data.get("trusted")),
-            backend_proved=bool(data.get("backend_proved")),
-            native_reconstruction=bool(data.get("native_reconstruction")),
-            native_reconstruction_verified=bool(data.get("native_reconstruction_verified")),
             reconstruction_status=str(data.get("reconstruction_status") or ""),
             unsupported_diagnostic_keys=tuple(
                 str(item) for item in _sequence(data.get("unsupported_diagnostic_keys"))
             ),
-            source_traceable=bool(data.get("source_traceable")),
             source_fact_ids=tuple(str(item) for item in _sequence(data.get("source_fact_ids"))),
             failure_reasons=tuple(str(item) for item in _sequence(data.get("failure_reasons"))),
             metadata=_mapping(data.get("metadata")),
@@ -1335,11 +1341,15 @@ def _validate_obligation_evidence(
         unsupported_diagnostics=value.unsupported_diagnostics,
         source_map=value.source_map,
     )
-    carried = {binding.obligation_id: binding for binding in value.evidence_bindings}
     bindings = {binding.obligation_id: binding for binding in recomputed_bindings}
-    for obligation_id, recomputed in bindings.items():
-        carried_binding = carried.get(obligation_id)
-        if carried_binding is not None and carried_binding.to_dict() != recomputed.to_dict():
+    for carried_binding in value.evidence_bindings:
+        obligation_id = carried_binding.obligation_id
+        recomputed = bindings.get(obligation_id)
+        if recomputed is None:
+            continue
+        carried_data = carried_binding.to_dict()
+        recomputed_data = recomputed.to_dict()
+        if carried_data != recomputed_data:
             diagnostics.append(
                 _diagnostic(
                     "stale_evidence_binding",
@@ -1347,8 +1357,8 @@ def _validate_obligation_evidence(
                     "evidence_bindings",
                     obligation_id=obligation_id,
                     metadata={
-                        "carried": carried_binding.to_dict(),
-                        "recomputed": recomputed.to_dict(),
+                        "carried": carried_data,
+                        "recomputed": recomputed_data,
                     },
                 )
             )

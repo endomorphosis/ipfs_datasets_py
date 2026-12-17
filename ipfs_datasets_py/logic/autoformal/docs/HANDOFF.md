@@ -9264,3 +9264,11 @@ A nonempty Hammer reconstruction receipt ID identifies one canonical
 receipt. Validation accepts exact repeats and refuses differing records
 under the same ID in either order. Proof interchange preserves the
 original evidence alongside the validation error.
+
+Every carried proof evidence binding is checked against the summary
+reconstructed for its obligation. An exact repeat remains valid. A stale
+binding gives the same validation error anywhere in the artifact, and
+proof interchange carries that error with the preserved evidence.
+The seven Boolean evidence fields use the same checks as policy flags.
+A string or list cannot take the place of a proof or trust verdict, even
+when conversion to a Boolean would preserve the package fingerprint.
