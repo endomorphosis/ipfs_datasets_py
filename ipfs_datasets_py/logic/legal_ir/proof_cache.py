@@ -200,6 +200,18 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
         raise
 
 
+def _sync_directory(path: Path) -> None:
+    # Opening directories as descriptors is available on POSIX. Retain the
+    # existing atomic-replace behavior on platforms without directory fsync.
+    if os.name != "posix":
+        return
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def _index_generation(info: os.stat_result) -> tuple[int, ...]:
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
@@ -1086,9 +1098,19 @@ class LegalProofCache:
                             os.lstat(record_path)
                         except FileNotFoundError:
                             missing = True
+                        if self._disk_index_stamp is None:
+                            # Preserve legacy selections in an explicit generation
+                            # before a new record can appear in the directory scan.
+                            # This also anchors an empty cache's first transaction.
+                            _sync_directory(record_path.parent)
+                            self._persist_index(None)
+                        _sync_directory(record_path.parent.parent)
                     self._persist_record(record)
                     if missing:
                         created_record = record_path
+                    if record_path is not None:
+                        # The record must survive before a durable index can refer to it.
+                        _sync_directory(record_path.parent)
                     # DQK-067 leaves mutable JSON untouched after cutover.
                     if legacy_index:
                         self._persist_index(record)
@@ -1104,14 +1126,18 @@ class LegalProofCache:
                         # selector. Remove only the payload of this failed put.
                         created_record.unlink(missing_ok=True)
                     raise
-                self._index_record(record)
                 if record_path is not None:
-                    # The replacement already committed. Losing its stamp
-                    # requires a reload; it cannot undo the durable selection.
+                    # The index already refers to the record. A sync failure
+                    # leaves durability uncertain and must preserve the payload.
+                    self._disk_selectors_need_reload = True
+                    _sync_directory(record_path.parent.parent)
                     try:
                         self._disk_index_stamp = self._current_disk_index_stamp()
                     except OSError:
-                        self._disk_selectors_need_reload = True
+                        pass
+                    else:
+                        self._disk_selectors_need_reload = False
+                self._index_record(record)
         self._shadow_write(record)
         return record
 
@@ -1443,7 +1469,7 @@ class LegalProofCache:
             return
         _atomic_write_json(path, record.to_dict())
 
-    def _persist_index(self, record: LegalProofRecord) -> None:
+    def _persist_index(self, record: LegalProofRecord | None) -> None:
         path = self._index_path()
         if path is None:
             return

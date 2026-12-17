@@ -2190,6 +2190,128 @@ def test_failed_index_replace_preserves_committed_proof_selection(tmp_path, monk
         assert view.get_by_source_digest(revision.source_digest, profile=revision.profile).content_cid == revision.content_cid
 
 
+def test_put_syncs_proof_directory_before_publishing_index(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("directory descriptor sync requires POSIX")
+    cache = LegalProofCache(root=tmp_path)
+    cache.put(_legal_artifact(), profile="legal-current")
+    record = LegalProofRecord.build(_legal_artifact(), profile="legal-new")
+    records = tmp_path / "records"
+    payload = records / f"{record.content_cid}.json"
+    index = tmp_path / "index.json"
+    directories = {(p.stat().st_dev, p.stat().st_ino): p for p in (tmp_path, records)}
+    events = []
+    sync_fd, replace_file = os.fsync, os.replace
+
+    def fsync(descriptor):
+        info = os.fstat(descriptor)
+        sync_fd(descriptor)
+        if stat.S_ISDIR(info.st_mode):
+            events.append(("sync", directories.get((info.st_dev, info.st_ino))))
+
+    def replace(source, target, **kwargs):
+        replace_file(source, target, **kwargs)
+        events.append(("replace", target))
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(cache, "_shadow_write", lambda record: events.append(("shadow", record.content_cid)))
+    assert cache.put(record).content_cid == record.content_cid
+    publication = events[events.index(("replace", payload)):]
+    assert publication == [
+        ("replace", payload),
+        ("sync", records),
+        ("replace", index),
+        ("sync", tmp_path),
+        ("shadow", record.content_cid),
+    ]
+
+
+@pytest.mark.parametrize("failure", ["record-directory", "index-directory"])
+def test_put_directory_sync_failure_preserves_valid_index(tmp_path, monkeypatch, failure):
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("directory descriptor sync requires POSIX")
+    cache = LegalProofCache(root=tmp_path)
+    old = cache.put(_legal_artifact(), profile="legal-strict")
+    observer = LegalProofCache(root=tmp_path)
+    new = LegalProofRecord.build(_legal_artifact(), profile=old.profile, jurisdiction="fictional-new")
+    records = tmp_path / "records"
+    payload = records / f"{new.content_cid}.json"
+    index = tmp_path / "index.json"
+    previous_index = index.read_bytes()
+    directory = records if failure == "record-directory" else tmp_path
+    dir_info = directory.stat()
+    shadow_writes = []
+    sync_fd = os.fsync
+
+    def fsync(descriptor):
+        info = os.fstat(descriptor)
+        did_replace_index = index.read_bytes() != previous_index
+        if (
+            stat.S_ISDIR(info.st_mode)
+            and (info.st_dev, info.st_ino) == (dir_info.st_dev, dir_info.st_ino)
+            and payload.is_file()
+            and did_replace_index == (failure == "index-directory")
+        ):
+            raise OSError("directory sync unavailable")
+        sync_fd(descriptor)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fsync)
+        patch.setattr(cache, "_shadow_write", shadow_writes.append)
+        with pytest.raises(OSError, match="directory sync unavailable"):
+            cache.put(new)
+    assert not shadow_writes
+    did_replace_index = failure == "index-directory"
+    assert payload.is_file() is did_replace_index
+    assert (index.read_bytes() != previous_index) is did_replace_index
+    expected = new if did_replace_index else old
+    for store in (cache, observer, LegalProofCache(root=tmp_path)):
+        assert store.get_by_profile(old.profile).content_cid == expected.content_cid
+        assert store.get(old.content_cid).to_dict() == old.to_dict()
+        if did_replace_index:
+            assert store.get(new.content_cid).to_dict() == new.to_dict()
+    assert cache.put(new).to_dict() == new.to_dict()
+
+
+def test_interrupted_first_put_does_not_create_a_proof_selection(tmp_path, monkeypatch):
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    new = LegalProofRecord.build(_legal_artifact(), profile="legal-strict")
+    payload = tmp_path / "records" / f"{new.content_cid}.json"
+    index = tmp_path / "index.json"
+    replace_file = os.replace
+    shadow_writes = []
+
+    def replace(source, target, **kwargs):
+        if target == index and payload.is_file():
+            raise KeyboardInterrupt
+        return replace_file(source, target, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", replace)
+        patch.setattr(cache, "_shadow_write", shadow_writes.append)
+        with pytest.raises(KeyboardInterrupt):
+            cache.put(new)
+    assert not shadow_writes
+    recovered = LegalProofCache(root=tmp_path)
+    assert recovered.get(new.content_cid).to_dict() == new.to_dict()
+    with pytest.raises(LegalProofCacheError, match="no proof record indexed"):
+        recovered.get_by_profile(new.profile)
+    with pytest.raises(LegalProofCacheError, match="no proof record for source_digest"):
+        recovered.get_by_source_digest(new.source_digest)
+    assert _load_json(index)["record_cids"] == []
+    assert recovered.put(new).to_dict() == new.to_dict()
+    assert LegalProofCache(root=tmp_path).get_by_profile(new.profile).to_dict() == new.to_dict()
+
+
 def test_record_metadata_error_cannot_remove_a_committed_proof(tmp_path, monkeypatch):
     import os
 
@@ -2232,6 +2354,7 @@ def test_other_cache_cannot_read_a_record_during_index_rollback(tmp_path, monkey
     cid = record.content_cid
     staged, reading = Event(), Event()
     lock = observer._disk_cache_lock
+    persist_index = writer._persist_index
 
     @contextmanager
     def observe_read_lock(*, exclusive):
@@ -2240,7 +2363,9 @@ def test_other_cache_cannot_read_a_record_during_index_rollback(tmp_path, monkey
         with lock(exclusive=False):
             yield
 
-    def fail_index(*args):
+    def fail_index(record):
+        if record is None:
+            return persist_index(record)
         assert (tmp_path / "records" / f"{cid}.json").is_file()
         staged.set()
         assert reading.wait(10)
