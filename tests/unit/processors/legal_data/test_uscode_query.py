@@ -1953,3 +1953,154 @@ def test_quote_lookup_bound_exhaustion_never_returns_partial_matches(tmp_path):
     with pytest.raises(QueryBudgetExhausted):
         _published_client(root, tmp_path / "limited", max_rows=15).published_quotes(
             ["record", "Café", "§", "552"], manifest=pin)
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_published_rank_only_reuses_scores_and_never_hydrates_corpus(tmp_path, dense):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=dense, graph=True)
+    client = _published_client(root, tmp_path / "warm", embedder=lambda *_: (1.0, 0.0))
+    options = dict(manifest=pin, candidate_k=3, top_k=3)
+    if dense:
+        options["model_space"] = _published_space()
+    texts = ["record", "Record record", "missing"]
+    detailed = client.published_search_many(texts, **options)
+    body = root / "data/corpus/part-000000.parquet"
+    body.unlink()
+    cold = _published_client(root, tmp_path / "ranks", embedder=lambda *_: (1.0, 0.0))
+    result = cold.published_search_many(texts, rank_only=True, **options)
+    assert result["schema"] == "uscode-published-ranks/v1"
+    assert result["rank_only"] and not result["text_hydrated"]
+    assert "rank_only" not in detailed and "graph" not in result
+    assert all(result[k] is False for k in (
+        "vector_input_binding_verified", "legal_authority", "proof_authority", "training_qualified",
+    ))
+    for k in ("model_space", "document_count", "vector_rows_scored_per_query", "document_frequencies",
+              "bm25_config", "release_id", "manifest_sha256", "fusion"):
+        assert result[k] == detailed[k]
+    for actual, expected in zip(result["queries"], detailed["queries"], strict=True):
+        assert actual == {**expected, "results": [
+            {"entry_cid": h["entry_cid"], "score": h["score"]} for h in expected["results"]
+        ]}
+    trace = result["fetch_trace"]
+    assert trace["route_justified"]
+    assert not any(f["relative_path"].startswith(("data/corpus/", "data/graph_")) for f in trace["files"])
+    # Nothing about the rank-only result establishes that a text is available.
+    with pytest.raises(QueryIntegrityError):
+        cold.published_search_many(texts, **options)
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_published_rank_only_large_batch_charges_scores_and_preserves_section_groups(tmp_path, dense):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryBudgetExhausted
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=dense)
+    calls = []
+
+    def embed(q, _):
+        calls.append(q)
+        return (1.0, 0.0)
+
+    client = _published_client(root, tmp_path / "cache", embedder=embed, max_rows=20000)
+    aliases = [f"sha256:{n:064x}" for n in (1, 2)]
+    options = dict(manifest=pin, candidate_k=3, top_k=2, eligible_entry_cids=aliases)
+    if dense:
+        options["model_space"] = _published_space()
+    qs = ["record", "missing"] * 512
+    with pytest.raises(UscodeQueryInputError):
+        client.published_search_many(qs[:65], **options)
+    with pytest.raises(UscodeQueryInputError, match="population"):
+        client.published_search_many(qs, rank_only=True, **{**options, "eligible_entry_cids": aliases[:1]})
+    assert calls == []
+    page = client.published_search_many(qs, rank_only=True, **options)
+    assert calls == (qs if dense else [])
+    assert page["document_count"] == 2 and page["document_frequencies"]["record"] == 2
+    assert [row["query"] for row in page["queries"]] == qs
+    assert all([h["entry_cid"] for h in q["results"]] == [h["entry_cid"] for h in page["queries"][0]["results"]]
+               for q in page["queries"][::2])
+    assert {h["entry_cid"] for q in page["queries"] for h in q["results"]} == set(aliases)
+    assert client.engine.usage.snapshot()["rows"] >= (3072 if dense else 1024)
+    files = page["fetch_trace"]["files"]
+    assert len({f["relative_path"] for f in files}) == len(files)
+    calls.clear()
+    tight = _published_client(root, tmp_path / "small", embedder=embed, max_rows=100)
+    with pytest.raises(QueryBudgetExhausted):
+        tight.published_search_many(qs, rank_only=True, **options)
+    assert calls == []
+
+
+@pytest.mark.parametrize("queries,options", [
+    ([], {}),
+    (["record"] * 1025, {}),
+    (["record"], {"with_graph": True}),
+    (["record"], {"rank_only": 1}),
+    (["record"], {"rank_only": None}),
+    (["record"] * 1024, {"top_k": 129, "candidate_k": 129}),
+    (["record"] * 1024, {"model_space": _published_space(), "candidate_k": 129}),
+    (["record" + " " * 512], {}),
+    (["record\ud800"], {}),
+    ([" ".join(f"e{j*48+i}" for i in range(48)) for j in range(350)], {}),
+])
+def test_published_rank_only_bounded_protocol_before_fetch(tmp_path, queries, options):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    client = _published_client(root, tmp_path / "cache", embedder=lambda *_: pytest.fail("query encoded"))
+    with pytest.raises(UscodeQueryInputError):
+        client.published_search_many(queries, manifest=pin, **{"rank_only": True, **options})
+    assert client.engine.usage.snapshot()["shards"] == 0
+
+
+def test_published_rank_only_requires_all_postings_and_vector_shards(tmp_path):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, defect="wrong_norm")
+    cold = _published_client(root, tmp_path / "cache", embedder=lambda *_: (1.0, 0.0))
+    with pytest.raises(QueryIntegrityError):
+        cold.published_search_many(["record"], manifest=pin, rank_only=True, model_space=_published_space())
+    (root / "data/bm25_postings/part-000001.parquet").unlink()
+    with pytest.raises(QueryIntegrityError):
+        cold.published_search_many(["record"], manifest=pin, rank_only=True)
+
+
+def test_published_rank_only_freezes_batch_before_embedding_and_keeps_tail_tiles(tmp_path):
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True)
+    batch = ["positive", "vertical", "negative"] * 43
+    originals = batch.copy()
+    embed_vectors = {"positive": (1.0, 0.0), "vertical": (0.0, 1.0), "negative": (-1.0, 0.0)}
+
+    def embed(query, _):
+        batch.clear()
+        return embed_vectors[query]
+
+    client = _published_client(root, tmp_path / "cache", embedder=embed, max_rows=20000)
+    result = client.published_search_many(batch, manifest=pin, model_space=_published_space(),
+                                          rank_only=True, top_k=1, candidate_k=3)
+    assert not batch
+    assert [row["query"] for row in result["queries"]] == originals
+    for i, row in enumerate(result["queries"]):
+        cid = f"sha256:{1 + i % 3:064x}"
+        assert row["candidates"]["cosine"][0] == {"entry_cid": cid, "score": 1.0}
+        assert row["results"][0]["entry_cid"] == cid
+
+
+def test_published_rank_only_rechecks_unstable_sequence_size(tmp_path):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    class Stale(list):
+        def __len__(self):
+            return 1
+
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    client = _published_client(root, tmp_path / "cache")
+    with pytest.raises(UscodeQueryInputError):
+        client.published_search_many(Stale(["record"] * 1025), manifest=pin, rank_only=True)
+    assert client.engine.usage.snapshot()["shards"] == 0

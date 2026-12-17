@@ -1479,21 +1479,26 @@ class _PublishedUscodeRows:
         for keys, matrix in blocks:
             comparisons = len(keys) * len(q)
             self.engine.usage.check(self.engine.limits, extra_rows=comparisons)
-            scores = matrix @ q.T
-            # Per-shard order already breaks ties by ascending CID. Exclude
-            # the entire origin section before the cutoff, even for aliases.
-            for j, ranked in enumerate(best):
-                positions = np.argsort(-scores[:, j], kind="stable")
-                added = 0
-                for i in positions:
-                    if exclude_sections is not None and self.by_cid[keys[i]][2] == exclude_sections[j]:
-                        continue
-                    ranked.append({"entry_cid": keys[i], "score": float(scores[i, j])})
-                    added += 1
-                    if added == count:
-                        break
-                ranked.sort(key=lambda hit: (-hit["score"], hit["entry_cid"]))
-                del ranked[count:]
+            # Bound the score matrix to the original 64-query width while
+            # consuming each checked vector block only once.
+            for start in range(0, len(q), 64):
+                stop = min(start + 64, len(q))
+                scores = matrix @ q[start:stop].T
+                # Per-shard order already breaks ties by ascending CID. Exclude
+                # the entire origin section before the cutoff, even for aliases.
+                for j in range(start, stop):
+                    ranked = best[j]
+                    positions = np.argsort(-scores[:, j - start], kind="stable")
+                    added = 0
+                    for i in positions:
+                        if exclude_sections is not None and self.by_cid[keys[i]][2] == exclude_sections[j]:
+                            continue
+                        ranked.append({"entry_cid": keys[i], "score": float(scores[i, j - start])})
+                        added += 1
+                        if added == count:
+                            break
+                    ranked.sort(key=lambda hit: (-hit["score"], hit["entry_cid"]))
+                    del ranked[count:]
             self.engine.usage.charge(rows=comparisons)
             self.engine.usage.check(self.engine.limits)
         return best
@@ -1979,7 +1984,7 @@ class UscodeQueryClient:
     def published_search_many(
         self, queries: Sequence[str], *, manifest: ArtifactDescriptor, top_k: int = DEFAULT_TOP_K,
         model_space: ModelSpace | None = None, candidate_k: int = 100, with_graph: bool = False,
-        eligible_entry_cids: Sequence[str] | None = None,
+        eligible_entry_cids: Sequence[str] | None = None, rank_only: bool = False,
     ) -> dict[str, Any]:
         """Query the pinned U.S. Code export in a single budget.
 
@@ -2001,28 +2006,60 @@ class UscodeQueryClient:
         section groups. Only edges between selected section nodes are then
         exposed. Shared shards are still read and validated in full. This
         retrieval filter does not authorize training or prove split isolation.
+
+        Set rank_only=True for up to 1,024 queries against the same release
+        and population. This returns occurrence CIDs and scores only. It never
+        reads corpus or graph shards, so it cannot attest text availability.
+        These rows require separate source verification before use as texts.
+        The ordinary hydrated result retains its 64-query limit.
         """
         from .uscode_tokenizer import tokenize_terms
 
+        if type(rank_only) is not bool:
+            raise UscodeQueryInputError("rank_only must be boolean")
+        limit = 1024 if rank_only else 64
         if (not isinstance(queries, Sequence) or isinstance(queries, (str, bytes))
-                or not 1 <= len(queries) <= 64):
-            raise UscodeQueryInputError("supply 1 to 64 published search queries")
+                or not 1 <= len(queries) <= limit):
+            raise UscodeQueryInputError(f"supply 1 to {limit} published search queries")
         if _require_positive_int(top_k, "top_k") > MAX_TOP_K:
             raise UscodeQueryInputError(f"top_k must be <= {MAX_TOP_K}")
         if type(with_graph) is not bool:
             raise UscodeQueryInputError("with_graph must be boolean")
+        if rank_only:
+            if with_graph:
+                raise UscodeQueryInputError("rank_only cannot return graph evidence")
+            # Snapshot the batch before the first embedder callback.
+            from itertools import islice
+
+            size = len(queries)
+            queries = tuple(islice(queries, limit + 1))
+            if not 1 <= len(queries) <= limit or len(queries) != size:
+                raise UscodeQueryInputError("inconsistent ranking batch size")
+            for q in queries:
+                if type(q) is not str or len(q) > 512:
+                    raise UscodeQueryInputError("expected at most 512 characters per ranking query")
+                try:
+                    q.encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    raise UscodeQueryInputError("expected valid UTF-8 ranking queries") from exc
         terms = [sorted(set(tokenize_terms(_require_non_empty_str(q, "query")))) for q in queries]
         if not all(terms):
             raise UscodeQueryInputError("published queries need at least one lexical term")
-        self.reset_session(keep_manifest=False)
         dense = model_space is not None
         if dense and not top_k <= _require_positive_int(candidate_k, "candidate_k") <= MAX_TOP_K:
             raise UscodeQueryInputError(f"candidate_k must be in [top_k, {MAX_TOP_K}]")
+        vocabulary = sorted(set().union(*terms))
+        if rank_only and (len(queries) * (candidate_k if dense else top_k) > 131072
+                          or len(vocabulary) > 16384):
+            raise UscodeQueryInputError("ranking batch exceeds 131072 candidates per channel or 16384 terms")
+        self.reset_session(keep_manifest=False)
         wire = _PublishedUscodeRows(self.engine, manifest, vectors=dense, graph=with_graph)
         wire.documents(eligible_entry_cids)
         if dense:
+            if rank_only:
+                self.engine.usage.check(self.engine.limits, extra_rows=len(queries) * len(wire.population))
             rankings = wire.vector_rankings(queries, self.search.query_embedder, model_space, candidate_k)
-        groups = wire.postings(sorted(set().union(*terms)))
+        groups = wire.postings(vocabulary)
         panels = []
         for query, tokens in zip(queries, terms):
             hits = wire.score_lexical(groups, tokens, candidate_k if dense else top_k)
@@ -2036,22 +2073,30 @@ class UscodeQueryClient:
                 panel["results"] = fuse_hybrid_results(
                     hits, vectors, config=FusionConfig(method="rrf"), top_k=top_k,
                 )
+            if rank_only:
+                panel["results"] = [{"entry_cid": h["entry_cid"], "score": h["score"]} for h in panel["results"]]
             panels.append(panel)
-        selected = {h["entry_cid"] for panel in panels for h in panel["results"]}
-        context = None
-        if with_graph:
-            identifiers = sorted({wire.by_cid[cid][2] for cid in selected})
-            context = wire.reference_context(identifiers)
-        rows, cited = wire.hydrate_with_references(selected, context)
-        for panel in panels:
-            for hit in panel["results"]:
-                hit.update(rows[hit["entry_cid"]])
-                hit["retrieval_method"] = "hybrid_rrf" if dense else "sparse_bm25"
+        if rank_only:
+            details = {"schema": "uscode-published-ranks/v1", "rank_only": True, "text_hydrated": False,
+                       "vector_input_binding_verified": False}
+        else:
+            selected = {h["entry_cid"] for panel in panels for h in panel["results"]}
+            context = None
+            if with_graph:
+                identifiers = sorted({wire.by_cid[cid][2] for cid in selected})
+                context = wire.reference_context(identifiers)
+            rows, cited = wire.hydrate_with_references(selected, context)
+            for panel in panels:
+                for hit in panel["results"]:
+                    hit.update(rows[hit["entry_cid"]])
+                    hit["retrieval_method"] = "hybrid_rrf" if dense else "sparse_bm25"
+            details = {"schema": "uscode-published-hybrid/v1" if dense else "uscode-published-bm25/v1"}
+            if with_graph:
+                details.update(graph=context, cited_documents=cited)
         self.engine.usage.check(self.engine.limits)
         return {
             **wire.population_evidence(),
-            **({"graph": context, "cited_documents": cited} if with_graph else {}),
-            "schema": "uscode-published-hybrid/v1" if dense else "uscode-published-bm25/v1",
+            **details,
             "model_space": model_space.to_dict() if dense else None,
             "vector_rows_scored_per_query": len(wire.population) if dense else 0,
             "fusion": FusionConfig(method="rrf").to_dict() if dense else None,
