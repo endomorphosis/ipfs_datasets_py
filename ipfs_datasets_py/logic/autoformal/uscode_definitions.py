@@ -2249,9 +2249,13 @@ def _list_sense(item, material, heads, at):
 
 def _list_occurrence(ctx, outline, material, heads, at):
     """Lexical inventory by parent block. Keep earlier failures, flags and possible references."""
+    return _list_details(u.list_structure(ctx, outline, material), material, heads, at)
+
+
+def _list_details(item, material, heads, at):
+    """Share original source and glossary checks across connected and nested outlines."""
     from . import legal_flat_scope_dependencies_v3 as flat
 
-    item = u.list_structure(ctx, outline, material)
     item.update(_LIMITS)
     if item["status"] == "open":
         return item
@@ -2263,6 +2267,12 @@ def _list_occurrence(ctx, outline, material, heads, at):
         node, link, pieces, refs = material[part["block"]]
         body, address = node.row, node.path[-1]
         stem = body["text"][:part["stop"][0]]
+        if i and part.get("arity"):
+            # An embedded introduction may have its own modality. Do not silently distribute it.
+            label = list_lead(stem)
+            part["intro"] = {k:label[k] for k in ("family","mode","qualifier","gap") if k in label}
+            if "family" in label:
+                warnings.add("inner_program")
         if i and flat.MODAL.search(stem):
             warnings.add("embedded_modal")
         if i and flat.QUALIFIER.search(stem):
@@ -2313,8 +2323,8 @@ def _joint_section(links):
         a[k][1] <= b[k][0] for a, b in zip(links, links[1:]) for k in ("char_span", "utf8_span")))
 
 
-def _list_inputs(directory, crosswalk, bodies, navigation, *, inventory_sha256, crosswalk_sha256,
-                 bodies_sha256, navigation_sha256):
+def _list_inputs(directory, crosswalk, bodies, navigation, *, nested=False, inventory_sha256,
+                 crosswalk_sha256, bodies_sha256, navigation_sha256):
     from . import corpus_index as index
 
     manifest = u.open_inventory(directory, manifest_sha256=inventory_sha256)
@@ -2344,7 +2354,15 @@ def _list_inputs(directory, crosswalk, bodies, navigation, *, inventory_sha256, 
         for ctx, _, _, _ in material.values():
             if ctx.row["container"] == "chapeau":
                 total += 1
-                yield _list_occurrence(ctx, outline, material, heads, labels), material
+                original = _list_occurrence(ctx, outline, material, heads, labels)
+                if not nested:
+                    yield original, material
+                else:
+                    child = None
+                    if original.get("gap") == "nested_children":
+                        tree = u.nested_root(ctx, outline, material)
+                        child = _list_details(tree, material, heads, labels)
+                    yield original, material, child
         require(total == entry["counts"].get("container:chapeau", 0), "missing lead")
         material.clear()
     require(next(stream, None) is None, "additional list material")
@@ -2555,6 +2573,13 @@ def _binding_rows(row, material, group, indices):
     line = _tsv("L", row["member"], start, group, ids, stops, *positions)
     recovered = bytearray(_tsv("L", row["id"], group, ids, row["connective"], p["family"], p["mode"],
                                p.get("qualifier", ""), *anchors, p["prefix"]))
+    recovered.extend(_binding_segments(row,material))
+    return line, bytes(recovered)
+
+
+def _binding_segments(row,material):
+    start, items = row["block"], row["pieces"]
+    recovered = bytearray()
     for i, item in enumerate(items):
         ctx = material[start+i][0]
         end = item["stop"][0]
@@ -2563,7 +2588,7 @@ def _binding_rows(row, material, group, indices):
                 and sha(text.encode()) == item["sha256"], "invalid piece link")
         recovered.extend(_tsv("B", row["member"]+":"+str(start+i), item["node"], row["owner"], *item["begin"],
                               *item["stop"], text[:end], item["suffix"]))
-    return line, bytes(recovered)
+    return bytes(recovered)
 
 
 def _list_tables(lists, records, *, lists_sha256, inventory, crosswalk, bodies, navigation,
@@ -3412,3 +3437,628 @@ def local_scoped_uses(*,scoped,scoped_sha256,graphs,graphs_sha256,list_graphs,li
     u._stage_checked_files(scoped,proof["files"],keep=False)
     inputs.update(objects)
     return proof,inputs,exe,templates,comparisons,links
+
+
+_NESTED = "legal-uslm-nested/v1"
+
+
+def _count_nested(row, counts):
+    """Count locations and separate inner occurrences. Blocks can appear at several depths."""
+    from . import legal_relational_contrast as contrast
+
+    counts["leads"] += 1
+    state = row["status"]
+    counts[state] += 1
+    if "gap" in row:
+        counts["gap:"+row["gap"]] += 1
+    if state == "open":
+        require("gap" in row and not row["pieces"], "open nested item with attached body")
+        return
+    require(state in ("nested", "hypothesis") and ("gap" in row) == (state == "nested"), "unknown tree state")
+    shape = contrast.nested_signatures(row["pieces"])
+    programs = contrast.nested_programs(row)
+    require(bool(programs) == (state == "hypothesis"), "lost program")
+    mixed = len({op for n,op in shape if n}) > 1
+    heads = sum(n > 0 for n,_ in shape)
+    counts["trees"] += 1
+    counts["mixed"] += mixed
+    counts["groups"] += heads
+    counts["leaf_positions"] += len(shape)-heads
+    counts["positions"] += len(shape)
+    counts["depth:"+str(max(p["depth"] for p in row["pieces"]))] += 1
+    counts.update("warning:"+k for k in row["warnings"])
+    if programs:
+        lead = row["program"]
+        counts[lead["family"]] += 1
+        counts[lead["family"]+":"+lead["mode"]] += 1
+        counts["root_uses"] += len(programs)
+        counts["with_mixed_root"] += mixed
+        counts["root_positions"] += len(shape)
+        counts["root_with_inner_program"] += "inner_program" in row["warnings"]
+        counts["same_source:"+str(row["split"])] += 1
+
+
+def _nested_sources(lists, *, lists_sha256, inventory, crosswalk, bodies, navigation,
+                    inventory_sha256, crosswalk_sha256, bodies_sha256, navigation_sha256):
+    """Compare with the full previous inventory first, including failures, under identical source pins."""
+    pins = dict(inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256,
+                bodies_sha256=bodies_sha256, navigation_sha256=navigation_sha256)
+    manifest, rows = _list_records(lists, lists_sha256)
+    require(all(manifest[k] == v for k,v in pins.items()), "different nested source")
+    source = _list_inputs(inventory, crosswalk, bodies, navigation, nested=True, **pins)
+    for (original, material, row), recorded in zip(source, rows, strict=True):
+        require(wire(original) == wire(recorded), "flat inventory changed")
+        if recorded.get("gap") == "nested_children":
+            require(row and row["id"] == recorded["id"], "missing nested source")
+            yield row, material
+        else:
+            require(row is None, "unrequested source")
+
+
+def prepare_nested(lists, *, lists_sha256, inventory, crosswalk, bodies, navigation, out, **pins):
+    """Preserve unresolved introductions and lower only explicitly closed, same-owner trees."""
+    from . import corpus_index as index, legal_flat_scope_dependencies_v3 as flat, legal_relational_contrast as contrast
+
+    manifest, rows = _list_records(lists, lists_sha256)
+    old = {(r["member"], p["block"]) for r in rows if r["status"] == "hypothesis" for p in r["pieces"]}
+    out.mkdir(parents=True, exist_ok=False)
+    counts = Counter()
+    keys, roots, shapes = set(), set(), set()
+    with (out/"inventory.jsonl").open("xb") as f:
+        for row, _ in _nested_sources(lists, lists_sha256=lists_sha256, inventory=inventory, crosswalk=crosswalk,
+                                       bodies=bodies, navigation=navigation, **pins):
+            _count_nested(row, counts)
+            if row["status"] != "open":
+                shapes.add(contrast.nested_signatures(row["pieces"]))
+                locations = {(row["member"], p["block"]) for p in row["pieces"]}
+                keys.update(locations)
+                if row["status"] == "hypothesis":
+                    roots.update(locations)
+            f.write(wire(row))
+    require(counts["leads"] == manifest["counts"]["gap:nested_children"]
+            and counts["open"]+counts["trees"] == counts["leads"]
+            and counts["trees"] == counts["nested"]+counts["hypothesis"], "nested residual mismatch")
+    result = {"schema": _NESTED, "lists_sha256": lists_sha256, **pins, **_LIMITS, "counts": counts,
+              "shape_count": len(shapes), "distinct_blocks": len(keys), "overlap_flat_blocks": len(old & keys),
+              "root_blocks": len(roots), "overlap_flat_root_blocks": len(old & roots),
+              "flat_and_nested_root_blocks": len(old | roots), "flat_and_nested_blocks": len(old | keys),
+              "producer": file_sha(Path(__file__)), "inventory_file_sha256": file_sha(out/"inventory.jsonl"),
+              "dependencies": {m.__name__: file_sha(Path(m.__file__)) for m in (u,index,flat,contrast)},
+              "scope": "Exact source cuts. Each internal introduction requires its own interpretation."
+                       " A parsed tree does not by itself supply a rule or an eligibility label."}
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+def _nested_records(directory, pin):
+    manifest = _pinned_json(directory/"manifest.json", pin)
+    require(manifest["schema"] == _NESTED and all(manifest[k] is False for k in _LIMITS),
+            "foreign nested inventory")
+    def rows():
+        seen, counts = set(), Counter()
+        with (directory/"inventory.jsonl").open("rb") as f:
+            require(hashlib.file_digest(f,"sha256").hexdigest() == manifest["inventory_file_sha256"],
+                    "tree inventory changed")
+            f.seek(0)
+            for raw in f:
+                row = json.loads(raw)
+                require(row["id"] not in seen and wire(row) == raw and all(row[k] is False for k in _LIMITS),
+                        "duplicate or unsupported nested source")
+                seen.add(row["id"])
+                _count_nested(row, counts)
+                yield row
+        require(manifest["counts"] == counts, "different nested count")
+    return manifest, rows()
+
+
+_BRANCH = "legal-uslm-branch-templates/v1"
+
+
+def _nested_demand(nested, nested_sha256, local):
+    """Keep child hypotheses fresh even when two introductory phrases have the same spelling."""
+    from . import legal_relational_contrast as contrast
+
+    manifest, rows = _nested_records(nested, nested_sha256)
+    require(all(manifest[k] == local[k] for k in ("lists_sha256","bodies_sha256","navigation_sha256",
+            "crosswalk_sha256","inventory_sha256")), "different tree inventory")
+    demands, roots = Counter(), Counter()
+    for row in rows:
+        if row["status"] == "open":
+            continue
+        programs = contrast.nested_programs(row)
+        if programs:
+            roots[programs] += 1
+            demands.update(programs)
+        for q in row["pieces"]:
+            if q["arity"]:
+                # Local predicates are Boolean abbreviations. No new statutory definitions.
+                demands.update(contrast.local_connective(q["arity"], op) for op in ("and","or"))
+    counts = manifest["counts"]
+    require(sum(roots.values()) == counts["hypothesis"] and
+            sum(demands.values()) == counts["root_uses"] + 2*counts["groups"], "missing alternatives")
+    return demands, roots
+
+
+def _branch_inputs(*, nested, nested_sha256, local):
+    from . import legal_relational_contrast as contrast
+
+    parent, inputs, exe, previous, *_ = local_scoped_uses(**local)
+    demands, roots = _nested_demand(nested,nested_sha256,local)
+    unified = _pinned_json(local["unified"]/"receipt.json",local["unified_sha256"])
+    shared = _pinned_json(local["unified"]/"templates"/"receipt.json",
+                          unified["files"]["templates/receipt.json"])["sources"]
+    code, paths, records = contrast.branch_templates(demands, previous, toolchain=local["toolchain"],
+                                                     template_sources=shared)
+    counts = {"templates":len(records), "fresh":len(records.keys()-previous.keys()),
+              "existing":len(records.keys() & previous.keys()), "occurrences":sum(demands.values()),
+              "existing_uses":sum(n for k,n in demands.items() if k in previous),
+              "root_schemes":len({p for group in roots for p in group}), "root_groups":len(roots)}
+    pins = {k:v for k,v in local.items() if k.endswith("_sha256") or k == "toolchain"}
+    scope = dict(nested_sha256=nested_sha256, source_archive=parent["source_archive"], counts=counts, **pins)
+    return scope, inputs, exe, parent["binaries"], records, demands, roots, code, paths
+
+
+def _branch_terms(records,demands):
+    for program,rec in sorted(records.items(),key=lambda entry:entry[1]["index"]):
+        yield wire(dict(rec,uses=demands[program]))
+
+
+def prove_branches(*, nested, nested_sha256, out, **local):
+    """Check only the additional templates needed to compose the nested fragment."""
+    from . import legal_relational_contrast as contrast
+
+    scope,inputs,exe,binaries,records,demands,_,code,paths = _branch_inputs(
+        nested=nested, nested_sha256=nested_sha256, local=local)
+    out.mkdir(parents=True, exist_ok=False)
+    with (out/"formulas.jsonl").open("xb") as f:
+        f.writelines(_branch_terms(records,demands))
+    report = _import_local(inputs, code, paths, executable=exe, binaries=binaries, module="USCodeBranches", out=out)
+    result = {"schema":_BRANCH, **scope, **_LIMITS, **report, "formulas_sha256":file_sha(out/"formulas.jsonl"),
+              "producer":file_sha(Path(__file__)), "contrast":file_sha(Path(contrast.__file__)),
+              "scope":"Additional predicate schemes. A local equivalence only names a Boolean subexpression."}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_branches(*, branches, branches_sha256, nested, nested_sha256, **local):
+    """Reopen the compiled extends-only library under the complete source pins."""
+    report = _pinned_json(branches/"receipt.json",branches_sha256)
+    scope,inputs,exe,binaries,records,demands,roots,code,paths = _branch_inputs(
+        nested=nested, nested_sha256=nested_sha256, local=local)
+    require(report["schema"] == _BRANCH and report["module"] == "USCodeBranches" and
+            all(report[k] == v for k,v in scope.items()) and all(report[k] is False for k in _LIMITS) and
+            report["source_sha256"] == sha(code.encode()) and report["theorems_sha256"] == sha(wire(paths))
+            and report["imported_objects"] == len(inputs), "different branch derivation")
+    compiled = _checked_module(branches, report, binaries)
+    require(not compiled.keys() & inputs.keys(), "conflicting module")
+    with (branches/"formulas.jsonl").open("rb") as f:
+        require(hashlib.file_digest(f,"sha256").hexdigest() == report["formulas_sha256"], "branch file changed")
+        f.seek(0)
+        for line,actual in zip(_branch_terms(records,demands),f,strict=True):
+            require(line == actual, "different branch demand")
+    inputs.update(compiled)
+    return report,inputs,exe,records,demands,roots
+
+
+_NESTED_READBACK = _LIST_READBACK.split("def recoverRow")[0].replace(
+    "import USCodeCoordination", "import USCodeNested").replace("formulas.size", "USCodeBranches.terms.size").replace(
+    "← formulas[id]?", "← USCodeBranches.terms[id]?") + r'''
+open USCodeNested USCodeBranches
+
+structure Vertex where
+  key : Nat
+  endpoint : Nat
+  kids : Array Nat
+  conj : Bool
+  andId : Nat
+  orId : Nat
+  body : Tree
+
+abbrev Outline := Array Vertex
+
+def localIds (n : Nat) (a b : Nat) : Option Unit := do
+  let left ← labels[a]?
+  let right ← labels[b]?
+  guard (left == s!"definition:{n}:intersection:equivalence::" &&
+         right == s!"definition:{n}:union:equivalence::")
+
+def outline (word : String) : Option Outline := do
+  let parts := (word.splitOn ",").toArray
+  guard (5 ≤ parts.size && parts.size ≤ 4096)
+  let mut flat := Array.replicate parts.size (⟨0,0,#[],false,0,0,.atom 0⟩ : Vertex)
+  let mut stack := #[]
+  let mut connectors := 0
+  for k in [:parts.size] do
+    let i := parts.size - k - 1
+    let chunk ← parts[i]?
+    let mut vertex : Vertex := ⟨i,i,#[],false,0,0,.atom i⟩
+    if chunk != "0" then
+      let [n,flag,a,b] ← (chunk.splitOn ".").mapM String.toNat? | none
+      guard (2 ≤ n && n ≤ 64 && flag ≤ 1 && n ≤ stack.size)
+      localIds n a b
+      let mut kids := #[]
+      for _ in [:n] do
+        let index ← stack.back?
+        stack := stack.pop
+        kids := kids.push index
+      let first ← kids[0]?
+      let v ← flat[first]?
+      guard (first == i+1)
+      let mut expr := v.body
+      let mut lastPos := v.endpoint
+      for j in [1:n] do
+        let index ← kids[j]?
+        let next ← flat[index]?
+        guard (index == lastPos+1)
+        lastPos := next.endpoint
+        expr := .join i (flag == 1) expr next.body
+      vertex := ⟨i,lastPos,kids,flag == 1,a,b,expr⟩
+      connectors := connectors + 1
+    flat := flat.set! i vertex
+    stack := stack.push i
+  guard (stack == #[0] && connectors ≥ 2)
+  return flat
+
+def wordOf (b : Bool) := if b then "and" else "or"
+def slotOf (k : Nat) := "Item" ++ toString k
+
+def constantFacts (values : Array Bool) (head : Bool) : Facts :=
+  let facts := USCodeCoordination.witness false
+  {facts with head := head, items := fun key =>
+       let v := values[(key.drop 4).toString.toNat?.getD values.size]?.getD false
+       (v,v)}
+
+def evalNodes (tree : Outline) (site : Option Nat) (input : Array Bool) : Option (Array Bool) := do
+  let mut bits := Array.replicate tree.size false
+  let mut offset := input.size
+  for k in [:tree.size] do
+    let i := tree.size - k - 1
+    let node ← tree[i]?
+    if node.kids.isEmpty then
+      guard (offset > 0)
+      offset := offset - 1
+      let b ← input[offset]?
+      bits := bits.set! i b
+    else
+      let id := if op site i node.conj then node.andId else node.orId
+      let ast ← terms[id]?
+      let values ← node.kids.mapM fun j => bits[j]?
+      let yes := evaluate (constantFacts values true) ast 0
+      let no := evaluate (constantFacts values false) ast 0
+      guard (yes != no)
+      bits := bits.set! i yes
+  guard (offset == 0)
+  let first ← tree[0]?
+  let value ← bits[0]?
+  guard (first.body.read site (fun i => bits[i]?.getD false) == value)
+  guard (evaluate (constantFacts bits false) (first.body.form slotOf site) 0 == value)
+  return bits
+
+def compareControl (tree : Outline) (id pivot samples : String) : Option String := do
+  let k ← pivot.toNat?
+  let node ← tree[k]?
+  let first ← tree[0]?
+  guard (!node.kids.isEmpty)
+  let original := first.body.positive none
+  let other := first.body.positive (some k)
+  let total := first.body.total
+  let lo := min original other
+  let hi := max original other
+  let (a,b) := if node.conj then (none,some k) else (some k,none)
+  guard (first.body.widens a b && hi < total && lo > 0 && lo < hi)
+  let mut pairs := #[]
+  for word in samples.splitOn "," do
+    let input := (← word.toList.mapM binary).toArray
+    let base ← evalNodes tree none input
+    let alt ← evalNodes tree (some k) input
+    let x ← base[0]?
+    let y ← alt[0]?
+    pairs := pairs.push (encodeBit x ++ encodeBit y)
+  guard (pairs == #["00",if node.conj then "01" else "10","11"])
+  return String.intercalate "\t" ["W",id,pivot,toString (total-hi),toString (other-lo),
+        toString (original-lo),toString lo,String.intercalate "," pairs.toList]
+
+def compareEffect (tree : Outline) (key label ids pivot spelling family : String) : Option String := do
+  let k ← pivot.toNat?
+  let first ← tree[0]?
+  let node ← tree[k]?
+  guard (k != 0 && !node.kids.isEmpty && ["definition","modal","qualified"].contains family)
+  let input := (← spelling.toList.mapM binary).toArray
+  let base ← evalNodes tree none input
+  let alt ← evalNodes tree (some k) input
+  let x ← base[0]?
+  let y ← alt[0]?
+  guard (x != y)
+  let indices ← formulaIds ids
+  let mut bits := ""
+  for v in [false,true] do
+    for values in [base,alt] do
+      let items ← first.kids.mapM fun j => values[j]?
+      let localFacts := constantFacts items v
+      let frame : Frame := ⟨true,true,(false,false),(v,v),⟨false,false,false,true⟩,
+                            ⟨false,true,true,true⟩,⟨true,false,false,false⟩⟩
+      let facts := {localFacts with rule := frame, group := false}
+      for index in indices do
+        let ast ← terms[index]?
+        let ident ← labels[index]?
+        guard (ident.startsWith (family++":"))
+        bits := bits ++ encodeBit (active facts ast) ++ encodeBit (evaluate facts ast 0)
+  return String.intercalate "\t" ["E",key,label,ids,pivot,bits]
+
+def inspectBody (tree : Outline) (parts : Array Segment) (line : List String) : Option String := do
+  let kind :: member :: base :: shape :: label :: ids :: sizes :: coordinates := line | none
+  let start ← base.toNat?
+  let limits := (← (sizes.splitOn ",").mapM String.toNat?).toArray
+  guard (start > 0 && limits.size == tree.size)
+  let first ← parts[start-1]?
+  let top ← limits[0]?
+  let s := (first.words.take top).toString
+  let root ← tree[0]?
+  let join := wordOf root.conj
+  let mut out := String.intercalate "\t" ["T",member++":"++base,shape]
+  if kind == "L" then
+    let [a,b,c,d,e,f] ← coordinates.mapM String.toNat? | none
+    let lead ← recoverLead s a b c d e f
+    let keys ← (← formulaIds ids).mapM fun i => labels[i]?
+    guard (keys == lead.labels root.kids.size join)
+    out := out ++ "\n" ++ String.intercalate "\t"
+      (["L",member++":"++base,label,ids,join,lead.family,lead.mode,lead.qual] ++
+        role s a b ++ role s c d ++ role s e f ++ [lead.wording])
+  else
+    guard (kind == "X" && label == "-" && ids == "-" && coordinates.isEmpty)
+  let mut tails := #[]
+  for i in [:tree.size] do
+    let node ← tree[i]?
+    let block ← parts[start+i-1]?
+    let stop ← limits[i]?
+    let text := (block.words.take stop).toString
+    let tail := (block.words.drop stop).toString
+    guard (block.owner == first.owner && block.owner != 0 && stop > 0 && stop < block.words.length &&
+           !text.endsWith " " && !text.endsWith "," && !text.endsWith ";" && !text.endsWith "—")
+    if !node.kids.isEmpty then
+      guard (["—",":","-"].contains tail.trimAsciiStart.toString)
+    tails := tails.push tail
+    out := out ++ "\n" ++ String.intercalate "\t" ["B",s!"{member}:{start+i}",toString block.node,
+            toString block.owner,toString block.pos,toString block.bytePos,toString stop,
+            toString text.utf8ByteSize,text,tail]
+  let terminal ← tails.back?
+  guard (terminal.trimAsciiStart.toString == ".")
+  for node in tree do
+    let n := node.kids.size
+    if n == 0 then continue
+    let slot ← node.kids[n-2]?
+    let pen ← tree[slot]?
+    let lastSep ← tails[pen.endpoint]?
+    let (word,sep) ← connective lastSep n
+    guard (word == wordOf node.conj)
+    for j in [:n-2] do
+      let idx ← node.kids[j]?
+      let child ← tree[idx]?
+      let ending ← tails[child.endpoint]?
+      guard (ending.trimAsciiStart.toString == sep)
+  return out
+
+def main : IO Unit := do
+  unless labels.size == terms.size do throw (IO.userError "missing names")
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut groups : Std.HashMap String (Array (List String)) := {}
+    let mut shapes : Std.HashMap String Outline := {}
+    for source in USCodeNested.data.toSlice.split '\n' do
+      if source.isEmpty then continue
+      let line := source.toString.splitOn "\t"
+      match line with
+      | ["S",key,word] =>
+        let some tree := outline word | throw (IO.userError ("bad outline " ++ key))
+        if shapes.contains key then throw (IO.userError "duplicate shape")
+        shapes := shapes.insert key tree
+      | ["W",key,pivot,samples] =>
+        let some tree := shapes[key]? | throw (IO.userError "unknown witness")
+        let some result := compareControl tree key pivot samples |
+          throw (IO.userError ("bad control " ++ key ++ "/" ++ pivot))
+        h.putStrLn result
+      | ["E",key,label,ids,pivot,word,family] =>
+        let some tree := shapes[key]? | throw (IO.userError "unknown effect")
+        let some result := compareEffect tree key label ids pivot word family |
+          throw (IO.userError ("bad effect " ++ key ++ "/" ++ label ++ "/" ++ pivot))
+        h.putStrLn result
+      | "C" :: _ =>
+        let some result := observeList line | throw (IO.userError "invalid root frame")
+        h.putStrLn result
+      | _ :: member :: _ :: key :: _ =>
+        unless shapes.contains key do throw (IO.userError "unknown source shape")
+        groups := groups.alter member (fun v => some ((v.getD #[]).push line))
+      | _ => throw (IO.userError "unrecognized row")
+    for book in books do
+      let rows := groups.getD book.member #[]
+      if rows.isEmpty then
+        IO.println book.member
+        continue
+      let parts ← book.foldM #[] appendPart
+      for row in rows do
+        let some key := row[3]? | throw (IO.userError "missing row key")
+        let some tree := shapes[key]? | throw (IO.userError "unknown row key")
+        let some result := inspectBody tree parts row |
+          throw (IO.userError ("invalid branch " ++ String.intercalate ":" (row.take 4)))
+        h.putStrLn result
+      groups := groups.erase book.member
+      IO.println book.member
+    unless groups.isEmpty do throw (IO.userError "extra source member")
+'''
+
+
+_TREE_CORPUS = "legal-uslm-tree-corpus/v1"
+
+
+def _branch_line(row, material, key, label, indices):
+    start, items = row["block"], row["pieces"]
+    first = _tsv("T",row["id"],key)
+    if row["status"] == "hypothesis":
+        require(label and indices, "missing root formula")
+        line,read = _binding_rows(row,material,label,indices)
+        line = b"\t".join([*line.split(b"\t",3)[:3],key.encode(),line.split(b"\t",3)[3]])
+        return line,first+read
+    require(row["status"] == "nested" and label is None and not indices and row["gap"],
+            "unsupported lead has a formula")
+    stops = ",".join(str(p["stop"][0]) for p in items)
+    return _tsv("X",row["member"],start,key,"-","-",stops), first+_binding_segments(row,material)
+
+
+def _branch_layout(shape, records):
+    from . import legal_relational_contrast as contrast
+    def outline(n,word):
+        if not n:
+            return "0"
+        ids = [records[contrast.local_connective(n,op)]["index"] for op in ("and","or")]
+        return ".".join(map(str,[n,int(word=="and"),*ids]))
+    return ",".join(outline(n,op) for n,op in shape)
+
+
+def _branch_sweep(nested, nested_sha256, records, roots, *, local):
+    """Match each stored derivation to the source and the graph-indexed root choices."""
+    from . import legal_relational_contrast as contrast
+
+    manifest, rows = _nested_records(nested,nested_sha256)
+    options = {p:records[p] for group in roots for p in group}
+    comparisons, groups = contrast.list_contrasts(options, roots)
+    counts = Counter()
+    table, expected, requests, readbacks = bytearray(), bytearray(), bytearray(), bytearray()
+    uses, plans, effects, links, index, verified = Counter(), {}, {}, {}, {}, Counter()
+    totals = comparisons["counts"]
+    for line, observed in _observation_rows(comparisons):
+        table.extend(line)
+        expected.extend(observed)
+    require(table.count(b"\n") == totals["frames"], "frame count mismatch")
+    source = _nested_sources(**{k:local[k] for key in ("inventory","lists","crosswalk","navigation","bodies")
+                                for k in (key,key+"_sha256")})
+    for (row,material), stored in zip(source,rows,strict=True):
+        require(wire(row) == wire(stored), "nested source mismatch")
+        if row["status"] == "open":
+            counts["unresolved_structure"] += 1
+            continue
+        sig = contrast.nested_signatures(row["pieces"])
+        if sig not in index:
+            key = "n"+str(len(index))
+            index[sig] = key
+            plan = contrast.nested_contrasts(sig, records=records)
+            plan["layout"] = _branch_layout(sig,records)
+            plans[key] = plan
+            table.extend(_tsv("S",key,plan["layout"]))
+            for item in plan["comparisons"]:
+                states = [k for k,v in item["witnesses"].items() if v]
+                words = [item["witnesses"][k] for k in states]
+                table.extend(_tsv("W",key,item["pivot"],",".join(words)))
+                expected.extend(_tsv("W",key,item["pivot"],*item["counts"].values(),",".join(states)))
+                counts["groups_checked"] += 1
+                counts["witnesses"] += len(words)
+        key = index[sig]
+        plan = plans[key]
+        uses[key] += 1
+        size = len(plan["comparisons"])
+        counts["positions"] += len(sig)
+        counts["controls"] += size
+        counts["trees"] += 1
+        programs = contrast.nested_programs(row)
+        indices = [records[p]["index"] for p in programs]
+        label = groups.get(programs)
+        eid = None
+        if programs:
+            verified[programs] += 1
+            eid = key+"/"+label
+            if eid not in effects:
+                changes = list(contrast.nested_effects(row,plan,programs,records))
+                effects[eid] = {"indices":indices,"shape":key,"group":label,"changes":changes,
+                                "family":programs[0][0],"uses":0}
+                require(len(changes) == size-1, "missing internal probe")
+                for z in changes:
+                    ids = ",".join(map(str,indices))
+                    table.extend(_tsv("E",key,label,ids,z["pivot"],z["witness"],programs[0][0]))
+                    expected.extend(_tsv("E",key,label,ids,z["pivot"],z["bits"]))
+                    counts["effects_checked"] += 1
+                    counts["effect_evaluations"] += 4*len(programs)
+            test = effects[eid]
+            require(test["indices"] == indices and test["family"] == row["program"]["family"],
+                    "different set of root programs")
+            test["uses"] += 1
+            counts["with_root_program"] += 1
+            counts["inner_program_flag"] += "inner_program" in row["warnings"]
+            for z in test["changes"]:
+                counts["internal_controls"] += 1
+                counts["changes:"+test["family"]] += 1
+                counts["activation_changes"] += bool(z["activation_changes"])
+                counts["active_differences"] += bool(z["both_active_differences"])
+                counts["opposing_changes"] += bool(z.get("opposing"))
+                if test["family"] == "definition" and not z["opposing"]:
+                    counts["open_changes"] += 1
+            if test["family"] == "definition":
+                counts["opposing_sites" if all(z["opposing"] for z in test["changes"]) else "one_way_sites"] += 1
+        line,read = _branch_line(row,material,key,label,indices)
+        requests.extend(line)
+        readbacks.extend(read)
+        links[row["id"]] = {"shape":key, "group":label, "effect":eid, "indices":indices,
+                            "record_sha256":sha(wire(row)), "line_sha256":sha(line), "readback_sha256":sha(read)}
+    counts.update(shapes=len(index),effect_plans=len(effects),frames=totals["frames"])
+    counts["observed_rows"] = (counts["groups_checked"]+counts["effects_checked"]+counts["frames"]
+                               +counts["trees"]+counts["with_root_program"]+counts["positions"])
+    table.extend(requests)
+    expected.extend(readbacks)
+    m = manifest["counts"]
+    require(verified == roots and sum(uses.values()) == counts["trees"] == len(links) == m["trees"]
+            and counts["with_root_program"] == totals["bindings"] == m["hypothesis"]
+            and totals["uses"] == m["root_uses"] and counts["unresolved_structure"] == m["open"]
+            and counts["positions"] == m["positions"] and counts["controls"] == m["groups"]
+            and manifest["shape_count"] == counts["shapes"]
+            and counts["inner_program_flag"] == m["root_with_inner_program"]
+            and table.count(b"\n") == sum(counts[k] for k in
+                  ("frames","groups_checked","effects_checked","shapes","trees"))
+            and expected.count(b"\n") == counts["observed_rows"], "incomplete nested corpus")
+    report = {"shapes":plans,"uses":uses,
+              "assumptions":"Independent leaf occurrences for one object. Each local head abbreviates a Boolean "
+                 "group. Flip only the indexed connector. No claim that wording entails this mapping.",
+              "method":"Counts by disjoint convolution. Lean compares marginals under a checked direction, "
+                 "evaluates each local typed template and reads back the composite witnesses.",
+              "meaning_selected":False,"independent_review_required":False}
+    changes = {"effects":effects,"context":"One differing assignment per interior connector, both head or conduct "
+               "values. One object. Stationary atoms on both ideal points for modal and qualified cases.",
+               "format":"Head or conduct false then true. Within each pair surface then change. "
+                        "Activation then value per program, in index order.",
+               "independent_review_required":False,"unconditional_contradiction_proved":False}
+    comparisons["profile"] = ("Direct child predicates are free. Each child value can be realized by "
+           "making every leaf of that child agree at each point.")
+    files = {"links.json":wire(links),"comparisons.json":wire(comparisons),
+             "shapes.json":wire(report),"effects.json":wire(changes),"nested.tsv":bytes(table)}
+    return files,bytes(expected),dict(counts),totals
+
+
+def _tree_pins(local):
+    return {k:v for k,v in local.items() if k.endswith("_sha256") or k=="toolchain"}
+
+
+def build_tree_corpus(*, out, **local):
+    """Independently compare and bind the ordered source records in the local Lean library."""
+    from . import legal_relational_contrast as contrast
+
+    parent,inputs,exe,records,_,roots = local_branches(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    payloads,expected,counts,summary = _branch_sweep(local["nested"],local["nested_sha256"],records,roots,
+                                                    local=local)
+    hashes = {}
+    for name,raw in payloads.items():
+        (out/name).write_bytes(raw)
+        hashes[name] = sha(raw)
+    code, paths = contrast.nested_proofs()
+    imported = _import_local({**inputs,"nested.tsv":payloads["nested.tsv"]},code,paths,
+                    executable=exe,binaries=parent["binaries"],module="USCodeNested",out=out)
+    replay = (_compiled_replay(inputs,receipt=imported,script_source=_NESTED_READBACK,
+                              expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,hashes,keep=False)
+    result = {"schema":_TREE_CORPUS, **_tree_pins(local), **_LIMITS, **imported, "counts":counts,
+              "root_comparisons":summary, "files":hashes, "objects":len(inputs), "imports_include_data":True,
+              "source_archive":parent["source_archive"], "producer":file_sha(Path(__file__)),
+              "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast)},
+              "scope":"Conditional slot mappings. One flip is an artificial contrast, never an edit or legal choice. "
+                      "Internal introductions are opaque. No unconditional contradiction or legal effect follows. "
+                      "Marginal counts and witnesses are checked by execution. See the specific general theorems.",
+              "import_passed":imported["passed"],"dispatch":replay,
+              "passed":imported["passed"] and replay["passed"] and replay["rows"] == counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result

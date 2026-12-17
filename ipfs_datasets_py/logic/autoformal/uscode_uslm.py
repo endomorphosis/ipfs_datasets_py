@@ -1820,3 +1820,84 @@ def list_boundaries(texts):
             return gap("open_component")
         parts.append((stem,s[len(stem):]))
     return join, parts
+
+
+def nested_root(ctx, outline, material):
+    """Parse a numbered tree without flattening a single leaf or guessing an inherited operator."""
+    nodes, children, blocks = outline
+    source = ctx.row
+    root = source["node"]
+    require(source["container"] == "chapeau" and ctx.path and ctx.path[-1] == nodes.get(root)
+            and source["block"] in blocks.get(root, ()), "not a nested source")
+    prefix = list_structure(ctx, outline, material)
+    require(prefix.pop("gap", None) == "nested_children", "not a nested coordination")
+    preorder = []
+
+    class Gap(Exception):
+        pass
+
+    def visit(node, path, depth):
+        require(depth <= 64 and nodes[node] == path[-1], "broken outline depth")
+        if len(blocks.get(node,()))!=1:
+            raise Gap("non_singleton")
+        (j,) = blocks[node]
+        view = material[j][0]
+        row = view.row
+        require(view.path==path and view.member==ctx.member and row["node"]==node and row["block"]==j,
+                "wrong nested context")
+        if not source["owner"] or row["owner"]!=source["owner"] or row["status_in_path"]:
+            raise Gap("owner_or_status")
+        if j!=source["block"]+len(preorder):
+            raise Gap("noncontiguous")
+        if not row["text"]:
+            raise Gap("empty")
+        kids = children.get(node,())
+        kind = "chapeau" if kids else "content"
+        if row["container"]!=kind or row["part"]!=kind:
+            raise Gap("non_content")
+        item = dict(node=node, depth=depth, block=j, sha256=row["sha256"], begin=[row["char"],row["utf8"]],
+                    arity=len(kids))
+        preorder.append(item)
+        if not kids:
+            return j
+        if not 2<=len(kids)<=64:
+            raise Gap("arity")
+        if len({nodes[k]["type"] for k in kids})>1:
+            raise Gap("levels")
+        first = row["text"]
+        if first[-1] not in "—:-" or not first[:-1].strip() or first[:-1].rstrip().endswith((";", ",", "—")):
+            raise Gap("intro")
+        stem = first[:-1].rstrip()
+        item.update(stop=[len(stem),len(stem.encode())],suffix=first[len(stem):])
+        ends = []
+        for k in kids:
+            require(nodes[k]["parent"]==node, "different nested parent")
+            ends.append(visit(k,(*path,nodes[k]),depth+1))
+        p = material[ends[-2]][0].row["text"]
+        m = re.search(r"([;,]?) (and|or)$",p)
+        if not m:
+            raise Gap("connective")
+        sep, join = m.groups()
+        if not sep and len(kids)>2:
+            raise Gap("separator")
+        item.update(join=join)
+        for k,b in enumerate(ends[:-1]):
+            close(b, m[0] if k==len(kids)-2 else sep)
+        return ends[-1]
+
+    def close(j,ending):
+        item = preorder[j-source["block"]]
+        require("suffix" not in item and not item["arity"],"overlapping closure")
+        full = material[j][0].row["text"]
+        if not full.endswith(ending):
+            raise Gap("missing_end")
+        stem = full[:-len(ending)].rstrip()
+        if not stem or stem.endswith((";",",","—")):
+            raise Gap("stem")
+        item.update(stop=[len(stem),len(stem.encode())],suffix=full[len(stem):])
+
+    try:
+        close(visit(root,ctx.path,0),".")
+    except Gap as reason:
+        return dict(prefix,gap=str(reason))
+    return dict(prefix, status="nested", connective=preorder[0]["join"], pieces=preorder)

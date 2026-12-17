@@ -3084,3 +3084,431 @@ def definition_responses(left, right):
         local.append({**r,"markers":replacement})
     return {"occurrence":compare_scoped_memberships(*local),
             "same_literal":compare_scoped_memberships(left,right)}
+
+
+def nested_signatures(pieces):
+    """Validate a pre-order forest with one root and one distinct coordinate per leaf."""
+    require(isinstance(pieces, (list, tuple)) and 5 <= len(pieces) <= 4096, "invalid nested extent")
+    pending, shape = [0], []
+    for i, part in enumerate(pieces):
+        n, word = part["arity"], part.get("join", "")
+        require(type(n) is int and ((n == 0 and word == "") or (2 <= n <= 64 and word in ("and", "or"))),
+                "bad local connective")
+        depth = part["depth"]
+        require(type(depth) is int and pending and pending.pop() == depth and depth <= 64
+                and part["block"] == pieces[0]["block"]+i, "bad nested position")
+        pending.extend([depth+1]*n)
+        shape.append((n, word))
+    require(not pending and sum(n > 0 for n,_ in shape) >= 2, "incomplete nested outline")
+    return tuple(shape)
+
+
+def nested_programs(row):
+    """The root has one slot per direct child. Its constituent arguments are separate constraints."""
+    parts = row["pieces"]
+    n, word = nested_signatures(parts)[0]
+    require(row["connective"] == word, "unknown root connective")
+    direct = [q for q in parts if q["depth"] <= 1]
+    require(len(direct) == n+1, "missing direct slot")
+    return tuple(list_programs(dict(row, pieces=direct))) if row["status"] == "hypothesis" else ()
+
+
+def local_connective(n, join):
+    """A fresh output bit equals the conjunction or disjunction of its own child slots."""
+    require(type(n) is int and 2 <= n <= 64 and join in ("and", "or"), "invalid subexpression")
+    return ("definition", n, "union" if join == "or" else "intersection", "equivalence", "", "")
+
+
+def branch_templates(demands, parents, *, toolchain, template_sources):
+    """Reuse verified schemes by exact ordered program, checking only the additional signatures."""
+    import re
+    require(demands and all(type(n) is int and n > 0 for n in demands.values()), "empty branch demand")
+    catalog = sorted(parents.items(), key=lambda t:t[1]["index"])
+    require(all(j == r["index"] and r["program"] == list(key) for j,(key,r) in enumerate(catalog)),
+            "misindexed parent template")
+    added = sorted(set(demands) - set(parents))
+    require(0 < len(added) <= 4096, "invalid additional templates")
+    records = {p:r for p,r in catalog if p in demands}
+    reserved = {r["instance"] for r in parents.values()}
+    targets, lines = {}, ["import USCode\nimport USCodeScoped\n"]
+    for j,p in enumerate(added, len(parents)):
+        code, paths, record = _list_formula(j, _list_request(p), p, toolchain, template_sources)
+        require(record["instance"] not in reserved and len(paths) == 7 and not targets.keys() & set(paths),
+                "non-unique branch proof")
+        reserved.add(record["instance"])
+        records[p] = record
+        targets.update(dict.fromkeys(paths,"USCodeBranches.lean"))
+        lines.append(code)
+    lines.append("\nnamespace USCodeBranches\nopen LegalRelationalAstPreservation\n")
+    bodies, names = ["USCodeLists.formulas"], ["USCodeCoordination.identifiers"]
+    for start in range(0,len(added),24):
+        part = added[start:start+24]
+        labels = [":".join(map(str,p)) for p in part]
+        require(all(re.fullmatch(r"[a-zA-Z0-9:]+", k) for k in labels), "unknown template label")
+        bodies.append("terms"+str(start))
+        names.append("labels"+str(start))
+        lines.append("def "+bodies[-1]+" : Array RelationalFOL := #[\n    "+
+                     ",\n    ".join(records[p]["instance"]+".typedNativeAst" for p in part)+"]\n")
+        lines.append("def "+names[-1]+" : Array String := #["+ ", ".join(map(json.dumps,labels)) +"]\n")
+    lines.append("def terms : Array RelationalFOL := "+" ++ ".join(bodies)+"\n")
+    lines.append("def labels : Array String := "+" ++ ".join(names)+"\nend USCodeBranches\n")
+    require(records.keys() == demands.keys(), "missing branch alternative")
+    return "".join(lines), targets, records
+
+
+def _branch_children(shape):
+    """Map every pre-order node to its direct children, preserving left-to-right slots."""
+    require(5 <= len(shape) <= 4096, "unexpected tree extent")
+    children, pending = {}, []
+    for i in reversed(range(len(shape))):
+        n,word = shape[i]
+        require(type(n) is int and ((n == 0 and word == "") or
+                (2 <= n <= min(len(pending),64) and word in ("and","or"))), "invalid branch signature")
+        children[i] = tuple(pending.pop() for _ in range(n))
+        pending.append(i)
+    require(pending == [0] and sum(bool(kids) for kids in children.values()) >= 2, "expected one nested tree")
+    return children
+
+
+def _paired_distribution(shape, children, pivot):
+    """Convolve disjoint occurrence assignments and keep one witness for each pair of verdicts.
+
+    Each connective is changed once per *n-ary* group, even if its binary
+    formula needs several nodes. Child sets do not share occurrences.
+    """
+    pending = {}
+    for i,ids in children.items():
+        n,word = shape[i]
+        if n == 0:
+            pending[i] = {"00": (1, "0"), "11": (1, "1")}
+            continue
+        op = (word == "and", (word == "and") != (i == pivot))
+        def combine(left,right):
+            joined = {}
+            for a,(ac,aw) in left.items():
+                for b,(bc,bw) in right.items():
+                    state = "".join(min(x,y) if conjunction else max(x,y)
+                                    for x,y,conjunction in zip(a,b,op,strict=True))
+                    total,witness = joined.get(state,(0,aw+bw))
+                    joined[state] = total + ac*bc,witness
+            return joined
+        pending[i] = _binary_fold([pending.pop(j) for j in ids], combine)
+    return pending[0]
+
+
+def _nested_witness(shape, children, pivot, spelling, records=None):
+    """Check a marginal witness in each occurrence-local DL expression when available."""
+    require(all(b in "01" for b in spelling) and len(spelling) == sum(n == 0 for n,_ in shape),
+            "bad witness word")
+    atoms = {pos:int(v) for pos,v in zip((j for j,row in enumerate(shape) if not row[0]),spelling,strict=True)}
+    out = []
+    for flipped in (False,True):
+        values = dict(atoms)
+        for i,ids in children.items():
+            if not ids:
+                continue
+            n,word = shape[i]
+            use_and = (word == "and") != (flipped and i == pivot)
+            bit = int((all if use_and else any)(values[j] for j in ids))
+            values[i] = bit
+            if records is not None:
+                program = local_connective(n,"and" if use_and else "or")
+                record = records[program]
+                require(record["program"] == list(program), "renamed subexpression")
+                dl = record["description_logic"]["expression"]
+                truth = {"Item"+str(k):values[j] for k,j in enumerate(ids)}
+                require(_evaluate_bits(dl, dict(truth,HeadMarker=bit), 1) == 1 and
+                        _evaluate_bits(dl, dict(truth,HeadMarker=1-bit), 1) == 0,
+                        "local expression did not determine the intended bit")
+        out.append(str(values[0]))
+    return "".join(out)
+
+
+def nested_contrasts(shape, *, records=None):
+    """Exact coordinate sensitivity in a single-object free Boolean interpretation.
+
+    Repeated words are independent occurrences. This assumption is local to
+    this experiment. A swap is a diagnostic control, never a textual repair.
+    A mixed output is a difference in the premise, not necessarily a conflict
+    in a one-way rule or a legal conclusion.
+    """
+    children = _branch_children(shape)
+    leaves = sum(n == 0 for n,_ in shape)
+    assignments = 1 << leaves
+    states, diagnostics = ("00","01","10","11"), []
+    true_count = None
+    for pivot,(n,word) in enumerate(shape):
+        if not n:
+            continue
+        data = _paired_distribution(shape,children,pivot)
+        counts = {k:data.get(k,(0,None))[0] for k in states}
+        witnesses = {k:data.get(k,(0,None))[1] for k in states}
+        require(sum(counts.values()) == assignments and counts["00"] and counts["11"] and
+                counts["01" if word=="and" else "10"] and not counts["10" if word=="and" else "01"],
+                "invalid polarity or vacuous comparison")
+        for k,s in witnesses.items():
+            require((s is None and counts[k]==0) or
+                    (s is not None and counts[k]>0 and _nested_witness(shape,children,pivot,s,records) == k),
+                    "counterexample disagrees")
+        if true_count is None:
+            true_count = counts["10"]+counts["11"]
+        require(counts["10"]+counts["11"] == true_count, "surface interpretation changed between controls")
+        diagnostics.append({"pivot":pivot, "surface":word, "alternate":"and" if word=="or" else "or",
+              "counts":counts, "witnesses":witnesses, "disagreement":counts["01"]+counts["10"]})
+    return {"shape":shape,"leaves":leaves,"assignments":assignments,"surface_true":true_count,
+            "comparisons":diagnostics,"independent_review_required":False,
+            "unconditional_contradiction_proved":False,"meaning_selected":False}
+
+
+def _change_frames(family, words):
+    """Two same-holder probes per shape. Vary only the head or the conduct."""
+    def both(bit,n):
+        return [[w,0] for w in range(n)] if bit else []
+    for toggled in (0,1):
+        if family == "definition":
+            model = {"case":"head"+str(toggled), "worlds":1, "at":0, "domains":{"Object":1}, "modal":{},
+                     "atoms":{"HeadMarker":both(toggled,1), "GroupMarker":[]}}
+        else:
+            # Stationary atoms in the two-point common ideal frame. Both points are ideal.
+            model = {"case":"act"+str(toggled), "worlds":2, "at":0, "domains":{"Object":1},
+                     "modal":{"O":[8,8], "P":[14,14], "F":[1,1]},
+                     "atoms":{"CategoryMarker":[[0,0]],"AppliesMarker":[[0,0]]}}
+            if family == "qualified":
+                model["atoms"]["ConductMarker"] = both(toggled,2)
+        for label,values in zip(("s","a"),words,strict=True):
+            items = {"Item"+str(k):both(v,model["worlds"]) for k,v in enumerate(values)}
+            yield {**model, "case":model["case"]+label, "atoms":{**model["atoms"],**items}}
+
+
+def nested_effects(row, plan, programs, records):
+    """For one differing assignment per inner connector, replay *every* root option.
+
+    The top-level reading and all leaf values remain fixed. The alternative
+    changes one embedded grouping. Definitional support requires checking
+    the same alternative on both head values. Distributed modalities can
+    react differently from the modality over a compound action.
+    """
+    shape = plan["shape"]
+    family = programs[0][0]
+    require(family in ("definition","modal","qualified") and row["program"]["family"] == family
+            and tuple(nested_programs(row)) == programs and tuple(nested_signatures(row["pieces"])) == shape,
+            "unrelated branch condition")
+    children = _branch_children(shape)
+    for entry in plan["comparisons"]:
+        pivot = entry["pivot"]
+        if not pivot:
+            continue
+        witness = entry["witnesses"]["01"] or entry["witnesses"]["10"]
+        word = {pos:int(x) for pos,x in zip((i for i,v in enumerate(shape) if not v[0]),witness,strict=True)}
+        patterns = []
+        for k in (None,pivot):
+            values = dict(word)
+            for i,slots in children.items():
+                if slots:
+                    f = all if (shape[i][1] == "and") != (k == i) else any
+                    values[i] = int(f(values[j] for j in slots))
+            patterns.append([values[j] for j in children[0]])
+        require(sum(a != b for a,b in zip(*patterns,strict=True)) == 1, "non-local predicate change")
+        frames = list(_change_frames(family, patterns))
+        trials = _list_trials(records,programs,shape[0][0],frames,"One separating leaf pattern, direct child slots.")
+        obs = trials["observations"]
+        active = lambda ix,j: obs[ix]["active"][j]
+        value = lambda ix,j: obs[ix]["values"][j]
+        bits = "".join(str(int(x))+str(int(y)) for o in obs for x,y in zip(o["active"],o["values"],strict=True))
+        size = len(programs)
+        affects = [j for j in range(size) if any(active(i,j) != active(i+1,j) for i in (0,2))]
+        different = [j for j in range(size) if any(active(i,j) and active(i+1,j) and value(i,j) != value(i+1,j)
+                                                   for i in (0,2))]
+        out = {"pivot":pivot,"witness":witness,"bits":bits,"activation_changes":affects,
+               "both_active_differences":different, "patterns":patterns}
+        if family == "definition":
+            # Opposite classifications are stronger than a change in guard or satisfaction.
+            def response(i,j):
+                a,b = value(i,j),value(i+2,j)
+                require((a or b) and active(i,j) == active(i+2,j) == (a != b), "invalid membership change")
+                return "open" if a and b else "positive" if b else "negative"
+            outcomes = [[response(i,j) for i in (0,1)] for j in range(size)]
+            selected = next(j for j,p in enumerate(programs)
+                    if p[2] == ("intersection" if shape[0][1] == "and" else "union"))
+            conflicts = [j for j,pair in enumerate(outcomes) if set(pair) == {"positive","negative"}]
+            require((selected in conflicts if programs[0][3] == "equivalence" else
+                    selected in affects and not conflicts) and outcomes[0][0] == outcomes[0][1],
+                    "response does not match source operator")
+            out.update(responses=outcomes,surface_index=selected,opposing=conflicts)
+        elif family == "modal":
+            require(not affects and all(j in different for j,p in enumerate(programs) if p[2] == "whole"),
+                    "compound did not change under identity frame")
+        else:
+            require(all(j in affects for j,p in enumerate(programs) if p[2] == "gate"),
+                    "qualification did not change")
+        yield out
+
+
+_NESTED_LOGIC = r'''import USCode
+import USCodeBranches
+
+namespace USCodeNested
+open LegalRelationalAstPreservation USCodeLists USCodeAlternatives
+set_option autoImplicit false
+
+inductive Tree where
+  | atom (slot : Nat)
+  | join (location : Nat) (conjunction : Bool) (left right : Tree)
+
+variable (atomName : Nat → String)
+
+-- A location denotes a whole source group. All its binary nodes switch together.
+def op (site : Option Nat) (k : Nat) (b : Bool) := if site == some k then !b else b
+
+def combine (flag : Bool) (p q : RelationalFOL) : RelationalFOL :=
+  if flag then .conjunction p q else .disjunction p q
+
+def reading (flag : Bool) (p q : Prop) : Prop := if flag then p ∧ q else p ∨ q
+
+def Tree.form (name : Nat → String) (site : Option Nat) : Tree → RelationalFOL
+  | .atom i => .predicate (name i) ["x"]
+  | .join k b l r =>
+      combine (op site k b) (l.form name site) (r.form name site)
+
+def Tree.read (site : Option Nat) (v : Nat → Bool) : Tree → Bool
+  | .atom i => v i
+  | .join k b l r =>
+      if op site k b then l.read site v && r.read site v else l.read site v || r.read site v
+
+def Tree.meaning (site : Option Nat) (v : Nat → Prop) : Tree → Prop
+  | .atom i => v i
+  | .join k b l r =>
+      reading (op site k b) (l.meaning site v) (r.meaning site v)
+
+theorem plainCases (flag : Bool) (p q : RelationalFOL) (h : plain p) (k : plain q) :
+    plain (combine flag p q) := by
+  cases flag <;> exact And.intro h k
+
+theorem reduceCases {E A : Type} (flag : Bool) (p q : RelationalFOL) {a b : Prop}
+    (i : Interpretation E A) (e : String → Option E) (t : Nat)
+    (left : relDenote i p e t ↔ a) (right : relDenote i q e t ↔ b) :
+    relDenote i (combine flag p q) e t ↔ reading flag a b := by
+  cases flag
+  · exact ⟨fun h => Or.elim h (fun x => .inl (left.mp x)) (fun x => .inr (right.mp x)),
+           fun h => Or.elim h (fun x => .inl (left.mpr x)) (fun x => .inr (right.mpr x))⟩
+  · exact ⟨fun h => ⟨left.mp h.1,right.mp h.2⟩,fun h => ⟨left.mpr h.1,right.mpr h.2⟩⟩
+
+theorem formulaPlain (p : Tree) (s : Option Nat) : plain (p.form atomName s) := by
+  induction p with
+  | atom i => exact (rfl : ["x"] = ["x"])
+  | join k b l r hl hr =>
+    exact plainCases (op s k b) _ _ hl hr
+
+theorem translation {E A : Type} (p : Tree) (s : Option Nat) (i : Interpretation E A) (x : E) (t : Nat) :
+    relDenote i (p.form atomName s) (updateEnvironment emptyEnvironment "x" x) t ↔
+      p.meaning s (fun k => i.atom (atomName k) [x] t) := by
+  induction p with
+  | atom k => exact Iff.rfl
+  | join k b l r hl hr =>
+    exact reduceCases (op s k b) _ _ _ _ _ hl hr
+
+theorem reflects (p : Tree) (s : Option Nat) (v : Nat → Bool) :
+    p.meaning s (fun k => v k = true) ↔ p.read s v = true := by
+  induction p with
+  | atom k => exact Iff.rfl
+  | join k b l r hl hr =>
+    rw [Tree.meaning, reading, Tree.read]
+    split
+    · exact both hl hr
+    · exact either hl hr
+
+theorem stable (p : Tree) (s : Option Nat) (v : Bool) : p.read s (fun _ => v) = v := by
+  induction p with
+  | atom i => rfl
+  | join k b l r hl hr =>
+    rw [Tree.read, hl, hr]
+    split <;> cases v <;> rfl
+
+-- If every changed node goes from conjunction to disjunction,
+-- no interpretation can satisfy the first expression alone.
+def Tree.widens (s t : Option Nat) : Tree → Bool
+  | .atom _ => true
+  | .join k b l r => (op s k b || !op t k b) && l.widens s t && r.widens s t
+
+theorem splitAnd {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true :=
+  (both (a := a = true) (b := b = true) Iff.rfl Iff.rfl).mpr h
+
+theorem weaken (a b : Bool) {l r x y : Prop} (h : (a || !b) = true)
+    (hl : l → x) (hr : r → y) : reading a l r → reading b x y := by
+  cases a <;> cases b
+  · exact fun p => Or.elim p (fun z => .inl (hl z)) (fun z => .inr (hr z))
+  · exact Bool.noConfusion h
+  · exact fun p => .inl (hl p.1)
+  · exact fun p => ⟨hl p.1, hr p.2⟩
+
+theorem refines (p : Tree) (s t : Option Nat) (v : Nat → Prop) (h : p.widens s t = true) :
+    p.meaning s v → p.meaning t v := by
+  induction p with
+  | atom i => exact id
+  | join k b l r hl hr =>
+    have w : ((op s k b || !op t k b) && l.widens s t && r.widens s t) = true := h
+    obtain ⟨u,y⟩ := splitAnd w
+    obtain ⟨a,x⟩ := splitAnd u
+    exact weaken _ _ a (hl x) (hr y)
+
+theorem directed (p : Tree) (s t : Option Nat) (v : Nat → Bool)
+    (h : p.widens s t = true) (l : p.read s v = true) : p.read t v = true :=
+  (reflects p t v).mp (refines p s t _ h ((reflects p s v).mpr l))
+
+-- This factorization treats leaf occurrences independently.
+def Tree.total : Tree → Nat
+  | .atom _ => 2
+  | .join _ _ l r => l.total * r.total
+
+def Tree.positive (s : Option Nat) : Tree → Nat
+  | .atom _ => 1
+  | .join k b l r =>
+      if op s k b then l.positive s * r.positive s
+      else l.total * r.total - (l.total - l.positive s) * (r.total - r.positive s)
+
+def Means (p : Tree) (s : Option Nat) (v : Nat → Bool) (b : Bool) : Prop :=
+  b = true ↔ p.meaning s (fun k => v k = true)
+
+theorem responds (p : Tree) (s : Option Nat) (v : Nat → Bool) (b : Bool) :
+    Means p s v b ↔ b = p.read s v :=
+  ⟨fun h => bitIdentity (h.trans (reflects p s v)), fun h => h.symm ▸ (reflects p s v).symm⟩
+
+theorem contrary (p : Tree) (s t : Option Nat) (v : Nat → Bool)
+    (a : p.read s v = true) (b : p.read t v = false) :
+    Means p s v true ∧ Means p t v false ∧ ∀ x, ¬(Means p s v x ∧ Means p t v x) :=
+  USCodeScoped.opposed (p := Means p s v) (q := Means p t v)
+    ((responds p s v true).mpr a.symm)
+    (fun h => Bool.noConfusion (((responds p s v false).mp h).trans a))
+    ((responds p t v false).mpr b.symm)
+    (fun h => Bool.noConfusion (((responds p t v true).mp h).trans b))
+
+theorem compatible (p : Tree) (s t : Option Nat) (v : Nat → Bool)
+    (agree : p.read s v = p.read t v) : ∃ b, Means p s v b ∧ Means p t v b :=
+  ⟨_, (responds p s v _).mpr rfl, (responds p t v _).mpr agree⟩
+
+def OneWay (p : Tree) (s : Option Nat) (v : Nat → Bool) (polarity b : Bool) : Prop :=
+  p.meaning s (fun k => v k = true) → b = polarity
+
+theorem openWhenOff (p : Tree) (s : Option Nat) (v : Nat → Bool) (q : Bool)
+    (off : p.read s v = false) : ∀ x, OneWay p s v q x :=
+  fun _ h => Bool.noConfusion (off.symm.trans ((reflects p s v).mp h))
+
+theorem oneSided (p : Tree) (s t : Option Nat) (v : Nat → Bool) (q : Bool) :
+    ∃ x, OneWay p s v q x ∧ OneWay p t v q x :=
+  ⟨q, fun _ => rfl, fun _ => rfl⟩
+
+theorem whenOn (p : Tree) (s : Option Nat) (v : Nat → Bool) (q : Bool)
+    (onCase : p.read s v = true) (b : Bool) (h : OneWay p s v q b) : b = q :=
+  h ((reflects p s v).mpr onCase)
+
+def data : String := include_str "nested.tsv"
+
+end USCodeNested
+'''
+
+
+def nested_proofs():
+    """Generic constructive proofs. The two independent census implementations are execution checks."""
+    import re
+    paths = {"USCodeNested."+q:"USCodeNested.lean" for q in re.findall(r"^theorem (\w+)",_NESTED_LOGIC,re.M)}
+    return _NESTED_LOGIC+"".join("#print axioms "+n+"\n" for n in paths),paths

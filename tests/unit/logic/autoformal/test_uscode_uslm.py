@@ -263,3 +263,36 @@ def test_surface_coordination_keeps_every_byte_or_abstains():
     for seq in ([lead,"last."],[lead,"","last."],[lead]+["one;"]*64+["last."]):
         with pytest.raises(ValueError):
             u.list_boundaries(seq)
+
+
+def test_nested_ends_with_different_levels_and_order(tmp_path):
+    raw = (DOC[:DOC.index(b"<chapeau>")] + """
+    <chapeau>The term “item” means—</chapeau>
+    <paragraph><chapeau>an object which—</chapeau>
+       <subparagraph><content>has an é; or</content></subparagraph>
+       <subparagraph><content>has a b; and</content></subparagraph>
+    </paragraph>
+    <paragraph><chapeau>an object that—</chapeau>
+       <subparagraph><content>is new, and</content></subparagraph>
+       <subparagraph><content>is clean.</content></subparagraph>
+    </paragraph>
+    """.encode()+DOC[DOC.index(b"</section>"):])
+    def nested(document):
+        rows = parse(document)
+        data = b"".join(map(u.wire,rows))
+        (tmp_path/"usc01.xml.jsonl").write_bytes(data)
+        entry = {"member":"usc01.xml","rows_sha256":u.sha(data),"xml_sha256":u.sha(document),
+                 "counts":{"blocks":sum("block" in b for b in rows)}}
+        items = {ctx.row["block"]:(ctx,) for ctx in u.contexts(tmp_path,entry)}
+        return u.nested_root(items[1][0],u._list_contexts(tmp_path,entry),items)
+    assert _outline(tmp_path,raw)["gap"] == "nested_children"
+    parts = nested(raw)["pieces"]
+    assert [q.get("join") for q in parts] == ["and","or",None,None,"and",None,None]
+    assert [q["depth"] for q in parts] == [0,1,2,2,1,2,2]
+    assert [q["suffix"] for q in parts] == ["—","—","; or","; and","—",", and","."]
+    assert parts[2]["stop"] == [8,9]
+    for a,b,why in [(b"b; and",b"b;","connective"),(b"clean.",b"clean,","missing_end"),
+                    (b"<subparagraph>",b'<subparagraph status="repealed">',"owner_or_status"),
+                    (b"</paragraph>",b"<continuation>Unless.</continuation></paragraph>","non_singleton")]:
+        issue = nested(raw.replace(a,b,1))
+        assert issue["status"] == "open" and not issue["pieces"] and issue["gap"] == why

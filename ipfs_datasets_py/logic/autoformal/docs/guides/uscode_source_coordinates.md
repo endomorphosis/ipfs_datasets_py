@@ -868,6 +868,99 @@ the original guarded formula directly fixed that issue. The final probes
 checked 133 and 32 declarations. The build does not establish that these
 hypotheses actually govern the same case. No repair is applied to source.
 
+## Nested lists and changing one connector
+
+Start after the scoped uses above. Keep `lists`, `coord`, `graphs`,
+`listgraphs`, `join`, `nav` and `bodies` from that same build.
+
+```bash
+"${usc[@]}" nested-lists "${lists[@]}" "${join[@]}" "${nav[@]}" "${bodies[@]}" --out "$OUT/nested"
+trees=("${coord[@]}" "${graphs[@]}" "${listgraphs[@]}"
+       --scoped "$OUT/list-uses" --scoped-sha256 "$(file_pin "$OUT/list-uses/receipt.json")"
+       --nested "$OUT/nested" --nested-sha256 "$(file_pin "$OUT/nested/manifest.json")")
+"${usc[@]}" branch-templates "${trees[@]}" --out "$OUT/branches"
+trees+=(--branches "$OUT/branches" --branches-sha256 "$(file_pin "$OUT/branches/receipt.json")")
+"${usc[@]}" tree-corpus "${trees[@]}" --out "$OUT/tree-corpus"
+trees+=(--trees "$OUT/tree-corpus" --trees-sha256 "$(file_pin "$OUT/tree-corpus/receipt.json")")
+```
+
+Of the original 24,533 introductions with descendants, 12,377 still lack
+a closed structure. Keep them and the original flat inventory intact.
+The second pass found 12,156 trees with uniform sibling levels, explicit
+connectors and complete text in one owner. Of these, 4,652 have an
+unsupported introduction. Those trees have an expression for their
+grouping. They have no outer rule. The other 7,504 supply 24,747
+alternatives for 1,147 definitions, 5,865 modal rules and 492 qualified
+modal rules. The 526 with a recognizable inner program have explicit
+warnings. Their independent interpretations remain open.
+
+We identified 64,339 distinct blocks under these 7,504 introductions.
+After removing 704 shared with the flat rule hypotheses, the combined
+set has 204,422 distinct blocks. Counting all tree structures gives a
+different union of 238,839 blocks. A block can also be part of an
+earlier projection. Neither figure measures complete legal meaning.
+
+Each subtree has a local result slot. Its conditional definition equals
+the conjunction or disjunction of the direct child predicates. Treating
+an introduction plus its descendants this way is an assumption. A
+collective reading can instead use an opaque group. The outer grammar
+retains its alternatives for scope, distribution and modal force. A
+definition has the original direction of implication. The templates
+reuse 552 checked signatures. The 127 additional ones passed 889 Lean
+checks including the typed and native projections. In total 83,531 of
+83,715 template applications used an existing template. These counts
+include both connector choices at every internal group.
+
+### Reading the comparison files
+
+* `links.json` maps each source occurrence to a shape and, where
+  supported, a rule group and an effect record. The ordered pieces,
+  offsets, headings, surrounding nodes, predicates and gaps are in the
+  separate nested inventory. The root template takes only immediate
+  children as arguments.
+* `shapes.json` counts both false, alternate only, original only and
+  both true in that order. One object receives an independent bit per
+  leaf **occurrence**. Equal text does not identify predicates. Each
+  control exchanges one whole group's conjunction and disjunction,
+  holding everything else fixed. A control is a diagnostic perturbation
+  and has no authority to change the statute. Counts are exact integers
+  under the declared independence assumption. Frequencies over these
+  artificial assignments have no population interpretation.
+* `comparisons.json` checks the original reading alternatives at the
+  root using direct child valuations. A subtree can realize either
+  value at any point by assigning it uniformly. This profile found an
+  all-active common model for 7,504 introductions and a separating
+  jointly active pair for 7,402. There were 209 distinct sets of
+  alternatives and 414,030 formula observations in 85,114 frames.
+* `effects.json` propagates one distinguishing input per interior
+  exchange through the same root programs. For example, `A and (B or C)`
+  and `A and (B and C)` agree on six of eight assignments. With A and B
+  true and C false the first applies. For a definition using “means”
+  the two bodies force opposite memberships. For “includes” the first
+  forces presence and the other leaves membership open. “Does not
+  include” forces absence on the active side. This distinction held for
+  the 1,045 equivalences and 102 one-way definitions in the corpus.
+  At 1,540 interior positions under definitions there were 1,404
+  opposing and 136 one-sided changes. The modal probes keep the two
+  points ideal with stationary leaf predicates, and test both values of
+  conduct. A change in activation can coexist with a difference on a
+  different jointly active reading. Never sum those two counters.
+
+The Python census combines paired counts in disjoint subtrees. Lean
+independently computes the two marginal counts. The checked implication
+direction determines the overlap. It checks the local equivalences and
+the composite relational formula on 28,935 witnesses across 9,645
+distinct group controls. The 2,848 shapes include a case with 65 leaves.
+The census is an execution check. Lean's 16 constructive theorems cover
+Boolean reflection, translation under a naming function, implication,
+uniform facts and conditional support. The first two proof probes used
+a concrete string conversion and failed the empty-axiom policy on two
+declarations. The generalization over names passed it. The final native
+consumer matched 224,126 ordered rows including all 104,299 piece uses,
+5,408 distinct interior effect probes and the source cuts. Hypothesis
+generation, comparing interpretations and checking the proofs require
+no reviewer record. No result picks a governing interpretation.
+
 ## Training and checking numbered clauses
 
 Start after the scoped comparisons above. The inputs are all the original

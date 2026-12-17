@@ -2,6 +2,13 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_uslm.nested_root` preserves each block, subtree and local
+delimiter in the earlier nested residual. The [nested comparisons](guides/uscode_source_coordinates.md#nested-lists-and-changing-one-connector)
+use `legal_relational_contrast` for the two-way tables and typed
+formulas. `uscode_definitions` imports the original scoped proofs
+and reads back every connector and comparison in Lean. The general
+theorems are separate from counts computed by the two algorithms.
+
 `uscode_roundtrip.evaluate_list_models` reopens the local scoped proofs
 and binds [ordered terms](guides/uscode_source_coordinates.md#training-and-checking-numbered-clauses)
 to the original choices and argument slots. The shared paired decoder

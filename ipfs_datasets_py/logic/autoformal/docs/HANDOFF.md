@@ -2,6 +2,15 @@
 
 ## USLM 119-102
 
+[Nested list comparisons](guides/uscode_source_coordinates.md#nested-lists-and-changing-one-connector)
+recovered 12,156 structures and 7,504 outer rule hypotheses. Lean
+replayed 224,126 records including 28,935 distinguishing or compatible
+assignments. A change can force opposite membership in each of the
+1,045 equivalences. The 102 one-way definitions keep an open case
+instead. Keep the 12,377 unresolved structures, 4,652 unresolved
+introductions and all conditional mappings in this experiment.
+The earlier 82,979 gaps below describe the flat pass alone.
+
 The [numbered decoder](TRAINING_HISTORY.md#numbered-clause-decoder)
 replayed 23 validation candidates and froze a local width-128 model.
 Exact holdout pairs were 653/702 free, 700 constrained and 702 using the

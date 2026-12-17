@@ -6,6 +6,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Nested alternatives](docs/guides/uscode_source_coordinates.md#nested-lists-and-changing-one-connector)
+check what follows if one connective changes while the facts stay fixed.
+Opposing answers, changes of applicability and joint satisfaction have
+separate witnesses.
+
 [Numbered clause training](docs/TRAINING_HISTORY.md#numbered-clause-decoder)
 compares a small local decoder with constrained and rule controls.
 See the separate proof policy and exception results before using the scores.

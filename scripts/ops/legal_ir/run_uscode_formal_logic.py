@@ -628,6 +628,8 @@ def release_main(argv: list[str]) -> int:
     lst_update.add_argument("--reward-weight",type=float,default=0.1)
     def scoped_inputs(cmd):
         list_model_options(cmd)
+        scoped_sources(cmd)
+    def scoped_sources(cmd):
         for field in ("graphs","list-graphs","scoped"):
             cmd.add_argument("--"+field,type=Path,required=True)
             cmd.add_argument("--"+field+"-sha256",required=True)
@@ -647,6 +649,21 @@ def release_main(argv: list[str]) -> int:
             cmd.add_argument("--evidence",type=Path,required=True)
             cmd.add_argument("--evidence-sha256",required=True)
     leval.add_argument("--proof-policy",nargs=4,metavar=("CACHE","CACHE_SHA256","POLICY","POLICY_SHA256"))
+    nested = commands.add_parser("nested-lists", help="preserve nested USLM alternatives with exact operand cuts")
+    list_inputs(nested)
+    for name in ("lists","bodies"):
+        nested.add_argument("--"+name,type=Path,required=True)
+        nested.add_argument("--"+name+"-sha256",required=True)
+    def branch_inputs(cmd):
+        coordinated_inputs(cmd,compiled=True)
+        scoped_sources(cmd)
+        cmd.add_argument("--nested",type=Path,required=True)
+        cmd.add_argument("--nested-sha256",required=True)
+    branch_inputs(commands.add_parser("branch-templates",help="extend checked formulas for nested lists"))
+    tree = commands.add_parser("tree-corpus",help="compare nested readings and bind their Lean witnesses")
+    branch_inputs(tree)
+    tree.add_argument("--branches",type=Path,required=True)
+    tree.add_argument("--branches-sha256",required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1199,6 +1216,32 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"policy.json"),"updates":result["updates"],
                                   "preferred":result["preferred"],"after":result["after"]}))
                 return 0
+        if args.command == "nested-lists":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=5800,
+                                        child_process_slots=0, timeout=180):
+                result = defs.prepare_nested(args.lists, lists_sha256=args.lists_sha256, bodies=args.bodies,
+                               bodies_sha256=args.bodies_sha256, out=args.out, **list_options())
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"manifest.json"),"counts":result["counts"]}))
+                return 0
+        if args.command == "branch-templates":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=11700,
+                                        child_process_slots=2,timeout=180):
+                result = defs.prove_branches(nested=args.nested, nested_sha256=args.nested_sha256,
+                                             out=args.out, **scoped_options())
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"counts":result["counts"],
+                        "passed":result["passed"],"axiom_reports":result["axiom_reports"]}))
+                return int(not result["passed"])
+        if args.command == "tree-corpus":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13500,
+                                        child_process_slots=2,timeout=180):
+                result = defs.build_tree_corpus(nested=args.nested, nested_sha256=args.nested_sha256,
+                   branches=args.branches, branches_sha256=args.branches_sha256, out=args.out, **scoped_options())
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"counts":result["counts"],
+                        "passed":result["passed"],"axiom_reports":result["axiom_reports"]}))
+                return int(not result["passed"])
     raise ValueError("unknown release command")
 
 

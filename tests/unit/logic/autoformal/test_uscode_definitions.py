@@ -351,7 +351,7 @@ def test_clause_preserves_unselected_negative_and_spelling():
         d.qualifier_fields(row)
 
 
-def _mini_list(tmp_path, lead="The term “item” means—"):
+def _mini_list(tmp_path, lead="The term “item” means—", *, inner=False):
     raw = f"""<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0" identifier="/us/usc/t1">
     <meta><docNumber>1</docNumber><docPublicationName>Online@119-102</docPublicationName></meta>
     <main><title><section identifier="/us/usc/t1/s1"><num value="1">§1.</num>
@@ -359,10 +359,16 @@ def _mini_list(tmp_path, lead="The term “item” means—"):
     <paragraph><content>fruït; or</content></paragraph>
     <paragraph><content>a vegetable.</content></paragraph>
     </section></title></main></uscDoc>""".encode()
+    if inner:
+        raw = raw.replace(b"<content>a vegetable.</content>", """
+            <chapeau>A farmer shall—</chapeau>
+            <subparagraph><content>pick it; and</content></subparagraph>
+            <subparagraph><content>wash it.</content></subparagraph>
+        """.encode())
     data = b"".join(u.wire(row) for row in u.parse_member(
         raw, member="usc01.xml", release="119-102", inventory=Counter()))
     (tmp_path/"usc01.xml.jsonl").write_bytes(data)
-    entry = {"member": "usc01.xml", "rows_sha256": u.sha(data), "xml_sha256": u.sha(raw), "counts": {"blocks": 3}}
+    entry = {"member": "usc01.xml", "rows_sha256": u.sha(data), "xml_sha256": u.sha(raw), "counts": {"blocks": 5 if inner else 3}}
     material = {}
     for ctx in u.contexts(tmp_path, entry):
         s = ctx.row
@@ -528,3 +534,60 @@ def test_use_entry_preserves_negation_and_unsupported_references():
         list(d._use_entry("x","list","O",["required"],[],[ref],heads,[]))
     with pytest.raises(ValueError,match="unsafe class"):
         d._opposition_inputs(dict(markers={"HeadMarker":"A","untrusted":"B"},head="HeadMarker"),{"B":True})
+
+
+def test_nested_binding_preserves_unresolved_inner_intro_and_all_pieces(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    lead = "The term “item” means—"
+    ctx,outline,material,heads,labels = _mini_list(tmp_path,lead,inner=True)
+    original = d._list_occurrence(ctx,outline,material,heads,labels)
+    assert original["status"] == "open" and original["gap"] == "nested_children"
+    row = d._list_details(u.nested_root(ctx,outline,material),material,heads,labels)
+    assert row["status"] == "hypothesis" and row["split"] == "train"
+    assert "inner_program" in row["warnings"] and "embedded_modal" in row["warnings"]
+    assert row["pieces"][2]["intro"] == {"family":"modal","mode":"O"}
+    assert row["program"]["definition"] == "usc01.xml:1:10" and not row["meaning_selected"]
+    assert len(c.nested_programs(row)) == 3 and c.nested_programs(row)[1][1] == 2
+    line,read = d._branch_line(row,material,"n1","g1",[1,2,3])
+    assert line.startswith(b"L\tusc01.xml\t1\tn1\tg1\t1,2,3")
+    assert read.startswith(b"T\tusc01.xml:1\tn1\nL\t") and read.count(b"\n")==7
+    assert "fruït".encode() in read and b"shall" not in line
+    counts=Counter()
+    d._count_nested(row,counts)
+    assert counts["positions"] == 5 and counts["groups"] == 2 and counts["leaf_positions"] == 3
+    assert counts["mixed"] == 1 and counts["root_uses"] == 3
+    wrong = deepcopy(row)
+    wrong["pieces"][2]["suffix"] = ":"
+    with pytest.raises(ValueError):
+        d._branch_line(wrong,material,"n1","g1",[1,2,3])
+    material[5][1].update(split="canary")
+    row = d._list_details(u.nested_root(ctx,outline,material),material,heads,labels)
+    assert row["split"] is None
+    ctx,outline,material,heads,labels = _mini_list(tmp_path,"With the following—",inner=True)
+    row = d._list_details(u.nested_root(ctx,outline,material),material,heads,labels)
+    assert row["status"] == "nested" and row["gap"] == "missing_modal" and not c.nested_programs(row)
+    line,read = d._branch_line(row,material,"n1",None,[])
+    assert line.startswith(b"X\t") and b"\nL\t" not in read and read.count(b"\n")==6
+    with pytest.raises(ValueError):
+        d._branch_line(row,material,"n1","g1",[1,2,3])
+
+
+def test_nested_manifest_cannot_omit_abstentions_or_claim_review(tmp_path):
+    limits = d._LIMITS
+    row = dict(id="usc01.xml:1",status="open",pieces=[],gap="connective",**limits)
+    file = tmp_path/"inventory.jsonl"
+    file.write_bytes(u.wire(row))
+    info = dict(schema=d._NESTED,inventory_file_sha256=u.file_sha(file),
+                counts={"leads":1,"open":1,"gap:connective":1},**limits)
+    def read(dct):
+        p=tmp_path/"manifest.json"
+        p.write_bytes(u.wire(dct))
+        return list(d._nested_records(tmp_path,u.file_sha(p))[1])
+    assert read(info) == [row]
+    for other in (dict(info,counts={}),dict(info,human_review_required=True),
+                  dict(info,meaning_selected=True),dict(info,source_semantics_verified=True)):
+        with pytest.raises(ValueError):
+            read(other)
+    file.write_bytes(u.wire(row)*2)
+    with pytest.raises(ValueError):
+        read(dict(info,inventory_file_sha256=u.file_sha(file)))

@@ -414,3 +414,107 @@ def test_guarded_exclusion_has_open_worlds():
     wrong = dict(a,expression=("implies",("atom","HeadMarker"),("atom","GroupMarker")))
     with pytest.raises(ValueError,match="polarity"):
         c.definition_responses(wrong,b)
+
+
+@pytest.mark.parametrize("outer,inner", [("and","or"),("or","and"),("and","and"),("or","or")])
+def test_connector_counts_match_every_small_assignment(outer,inner):
+    from itertools import product
+    from collections import Counter
+    shape = ((2,outer),(0,""),(3,inner),(0,""),(0,""),(0,""))
+    response = c.nested_contrasts(shape)
+    assert response["assignments"] == 16 and len(response["comparisons"]) == 2
+    assert not response["independent_review_required"] and not response["meaning_selected"]
+    def value(bits,flip):
+        first,*rest = bits
+        inside = (all if (inner == "and") != (flip == 2) else any)(rest)
+        return int((all if (outer == "and") != (flip == 0) else any)((first,inside)))
+    for item in response["comparisons"]:
+        idx = item["pivot"]
+        counts = Counter(str(value(x,None))+str(value(x,idx)) for x in product((0,1),repeat=4))
+        assert idx in (0,2)
+        for key,word in item["witnesses"].items():
+            assert counts[key] == item["counts"][key]
+            if word is not None:
+                bits = list(map(int,word))
+                assert key == str(value(bits,None))+str(value(bits,idx))
+            else:
+                assert not counts[key]
+        assert 0 < item["disagreement"] < 16 and counts["00"] and counts["11"]
+
+
+def test_tree_branch_large_exact_mass_and_malformed_structures():
+    shape = ((2,"and"),(0,""),(64,"or"))+((0,""),)*64
+    outcome = c.nested_contrasts(shape)
+    assert outcome["assignments"] == 2**65 and outcome["surface_true"] == 2**64-1
+    assert outcome["comparisons"][1]["disagreement"] == 2**64-2
+    for s in [shape[1:], shape[:-1], shape+((0,""),), ((2,"or"),(0,""),(0,"")),
+              ((2,"nor"),)+shape[1:], ((2.0,"and"),)+shape[1:],
+              ((2,"and"),(0,"or"))+shape[2:], ((2,"and"),(0,""),(65,"or"))+((0,""),)*65]:
+        with pytest.raises(ValueError):
+            c.nested_contrasts(s)
+    code,paths = c.nested_proofs()
+    assert code.count("#print axioms ") == len(paths) == 16
+    assert {"USCodeNested.directed","USCodeNested.openWhenOff","USCodeNested.compatible",
+            "USCodeNested.contrary","USCodeNested.translation"} <= paths.keys()
+    assert not any(w in code for w in ("native_decide","sorry","admit","unsafe"))
+
+
+def _nested_example(family,mode):
+    args = dict(family=family,mode=mode)
+    if family == "definition":
+        args.update(variants=["collective","union","intersection"],readings=[mode])
+    else:
+        args.update(variants=["whole","each","some"] if family=="modal" else c._SCOPE_VARIANTS,
+                    readings=c._CUE_READINGS[mode],qualifier="exception")
+    pieces = [dict(arity=2 if op else 0, join=op, depth=d, block=k) for k,(op,d) in
+              enumerate([("and",0),("",1),("or",1),("",2),("",2)],1)]
+    return dict(status="hypothesis",pieces=pieces,connective="and",program=args)
+
+
+def test_composite_membership_and_modality_preserve_same_slots():
+    rows = [_nested_example("definition",m) for m in ("equivalence","inclusion","exclusion")]
+    rows += [_nested_example("modal","ON"),_nested_example("qualified","PN")]
+    programs = [c.nested_programs(r) for r in rows]
+    _,_,records = _list_code(programs)
+    shape = c.nested_signatures(rows[0]["pieces"])
+    plan = c.nested_contrasts(shape,records=records)
+    for k,(row,group) in enumerate(zip(rows,programs,strict=True)):
+        example, = c.nested_effects(row,plan,group,records)
+        assert len(example["bits"]) == 8*len(group)
+        assert example["patterns"][0] == [1,1] and example["patterns"][1] == [1,0]
+        if k == 0:
+            assert example["opposing"] == [2] and not example["activation_changes"]
+        if k in (1,2):
+            assert not example["opposing"] and example["activation_changes"] == [2]
+            assert example["responses"][2] == ["positive" if k==1 else "negative","open"]
+            assert not example["both_active_differences"]
+        if k == 3:
+            assert 0 in example["both_active_differences"] and not example["activation_changes"]
+        if k == 4:
+            assert example["activation_changes"] == [0,3,6] and 1 in example["both_active_differences"]
+    foreign = deepcopy(records)
+    foreign[programs[0][1]]["description_logic"] = records[programs[0][2]]["description_logic"]
+    with pytest.raises(ValueError):
+        c.nested_contrasts(shape,records=foreign)
+    for pos,name,value in [(0,"join","or"),(2,"block",7),(4,"depth",1),(1,"arity",2)]:
+        changed = deepcopy(rows[0])
+        changed["pieces"][pos][name] = value
+        with pytest.raises(ValueError):
+            c.nested_programs(changed)
+
+
+def test_branch_extension_reuses_layout_and_refuses_changed_parent():
+    original = _list_example("definition",2,"equivalence")
+    _,_,records = _list_code([original])
+    tc = "leanprover/lean4:v4.34.1"
+    files,*_ = c._modal_templates(tc,requests={"allowed":c._modal_request("allowed")})
+    sources = {k:c.sha(v.encode()) for k,v in files.items()}
+    more = _list_example("definition",3,"equivalence")
+    demand = dict.fromkeys((*original,*more),1)
+    code,paths,merged = c.branch_templates(demand,records,toolchain=tc,template_sources=sources)
+    assert len(merged) == 5 and len(paths) == 14 and all(merged[p] is records[p] for p in original)
+    assert "USCodeLists.formulas ++" in code and "USCodeCoordination.identifiers ++" in code
+    assert [merged[p]["index"] for p in merged] == list(range(5))
+    records[original[1]]["index"] = 0
+    with pytest.raises(ValueError):
+        c.branch_templates(demand,records,toolchain=tc,template_sources=sources)
