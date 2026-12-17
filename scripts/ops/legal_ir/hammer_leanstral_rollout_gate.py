@@ -3497,13 +3497,14 @@ def _poisoning_defense_failures(
     )
 
 
-def _external_benchmark_packet_totals(value: Any) -> tuple[int, int, list[str]] | None:
-    """Count only distinct packet results with coherent producer dispositions."""
+def _external_benchmark_packet_totals(value: Any) -> tuple[int, int, list[str], list[str]] | None:
+    """Reconcile producer dispositions and identify absent reference measurements."""
 
     if not isinstance(value, list):
         return None
     packet_ids: set[str] = set()
     failed: list[str] = []
+    accepted_without_measurement: list[str] = []
     for row in value:
         if not isinstance(row, Mapping):
             return None
@@ -3521,14 +3522,19 @@ def _external_benchmark_packet_totals(value: Any) -> tuple[int, int, list[str]] 
             return None
         detail = row.get("detail")
         semantic = detail.get("semantic_equivalence") if isinstance(detail, Mapping) else None
-        if accepted and isinstance(semantic, Mapping) and (
-            semantic.get("complete") is False or semantic.get("missing_metrics")
+        if accepted and (
+            not isinstance(semantic, Mapping)
+            or semantic.get("available") is False
+            or semantic.get("complete") is not True
+            or semantic.get("missing_metrics") != []
         ):
-            return None
+            # A benchmark can report acceptance even when its optional IR
+            # reference is absent. Keep that disposition separate from credit.
+            accepted_without_measurement.append(packet_id)
         packet_ids.add(packet_id)
         if not accepted:
             failed.append(packet_id)
-    return len(packet_ids), len(packet_ids) - len(failed), failed
+    return len(packet_ids), len(packet_ids) - len(failed), failed, accepted_without_measurement
 
 
 def _external_benchmark_population_failures(
@@ -3585,12 +3591,13 @@ def _external_benchmark_failures(
     packet_count = _first_finite(external, ("packet_count", "sample_count", "evaluated_count"))
     failed_packets = _string_sequence(external.get("failed_packet_ids"))
     packet_results_reconciled = False
+    accepted_without_measurement = []
     if "packet_results" in external or "benchmark_digest" in packet:
         totals = _external_benchmark_packet_totals(external.get("packet_results"))
         if totals is None:
             failures.append("external_benchmark_scores:packet_results_missing_or_invalid")
         else:
-            actual_count, accepted_count, actual_failed = totals
+            actual_count, accepted_count, actual_failed, accepted_without_measurement = totals
             actual_score = accepted_count / actual_count if actual_count else 0.0
             reported_score = external.get("external_validity_score")
             packet_results_reconciled = (
@@ -3606,6 +3613,8 @@ def _external_benchmark_failures(
             if not packet_results_reconciled:
                 failures.append("external_benchmark_scores:packet_summary_mismatch")
             packet_count, score, failed_packets = actual_count, actual_score, actual_failed
+            if accepted_without_measurement:
+                failures.append("external_benchmark_scores:accepted_without_measured_reference")
     hard_guardrail = str(packet.get("hard_guardrail") or "").strip()
     separate = packet.get("separate_from_internal_canary_metrics")
     if score is None:
@@ -3639,6 +3648,8 @@ def _external_benchmark_failures(
             "packet_results_reconciled": packet_results_reconciled,
             "failed_packet_ids": failed_packets,
             "separate_from_internal_canary_metrics": separate,
+            **({"accepted_without_measured_reference_ids": accepted_without_measurement}
+               if accepted_without_measurement else {}),
         },
     )
 
