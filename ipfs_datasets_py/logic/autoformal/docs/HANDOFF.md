@@ -7251,3 +7251,25 @@ different pairs. This includes every three-vertex directed graph with
 optional loops as a reference, with two comparisons per reference.
 NetworkX was used only for the independent check. These results do
 not establish legal source correspondence, admission or Lean proof.
+
+### Reuse the verified source span during V2 and V3 admission
+
+Both reviewed admission paths replay the raw artifact, extracted view
+and selected occurrence once per unit. Each typed node must still have
+an exact in-span Unicode and UTF-8 interval, and the intervals must cover
+the entire selected occurrence. The shared sparse UTF-8 offset routine
+is included in the producer pins. When a subspan's start coordinates
+can make its encoded record larger than the original, the existing
+occurrence builder enforces the same record-size limit.
+
+The signed three-unit fictional fixtures reduced source-version checks
+from 35 to three in V2 and from 47 to three in V3. Across six timed
+assessments per version and fixture, median CPU time fell by 30–36%
+while the ordered typed source populations and declared permitted uses
+matched. These fixtures did not qualify statutory meaning, model
+training or a native proof.
+
+All 493 selected tests and 26 additional subtests passed. The matched
+near-limit cases refused an oversized typed occurrence and accepted
+one byte of room. The ordinary tests also replayed the source-bound
+V2 and V3 paths and the V4 graph consumer.

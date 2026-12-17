@@ -623,6 +623,7 @@ def test_reviewed_v3_cross_reference_version_consistency(sibling, mixed_case, ve
     report = assess(sibling, case)
     assert report["semantic_use_eligible"] and report["blockers"] == []
     assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+
     assert [ref for unit in report["units"] for ref in unit["canonical_ir"]["cross_references"]] == references
     assert expected_error is None, "invalid cross-reference population became eligible in a freshly signed review"
 
@@ -1474,3 +1475,150 @@ def test_reviewed_subject_material_is_not_independent_process_evidence(
         "whole_body_and_independent_process_evidence_required_for_each_review_obligation"])
     assert bool(report["permitted_uses"]) is independent
     assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+
+
+def _bind_reviewed_fixture_to_offset_span(case, *, prefix="前🙂\n"):
+    """Place the definition inside a larger exact source and keep its signed span."""
+    units = case["declaration"]["units"]
+    bindings = {
+        unit["unit_id"]: {
+            **case["source_inputs"][unit["unit_id"]],
+            "source_version": unit["source_version"],
+            "occurrence": unit["occurrence"],
+        }
+        for unit in units
+    }
+    definition = units[0]
+    identity = definition["unit_id"]
+    original = definition["source_version"]
+    span = definition["occurrence"]["span_text"]
+    text = prefix + span + "\n後"
+    raw = text.encode("utf-8")
+    digest = fixture.sha(raw)
+    version = sources.build_source_version(
+        source_id=identity, release_id=original["release_id"], edition=original["edition"],
+        provision_id=original["provision_id"], raw_bytes=raw, expected_raw_sha256=digest,
+        extracted_text=text, expected_extracted_sha256=digest, media_type="text/plain",
+        extraction_profile="identity/v1", normalization_profile="identity/v1",
+    )
+    occurrence = sources.build_source_occurrence(
+        version, expected_raw_sha256=digest, extracted_text=text,
+        expected_extracted_sha256=digest, start_char=len(prefix), end_char=len(prefix) + len(span),
+        start_utf8=len(prefix.encode("utf-8")), end_utf8=len((prefix + span).encode("utf-8")),
+    )
+    bindings[identity] = {
+        "raw_bytes": raw, "extracted_text": text, "source_version": version, "occurrence": occurrence,
+    }
+    bind_reviewed_occurrences(case, bindings)
+    split = span.index("é") + 1
+    split_byte = len(span[:split].encode("utf-8"))
+    rows = definition["coverage"]
+    rows[0].update(end_char=occurrence["start_char"] + split,
+                   end_utf8=occurrence["start_utf8"] + split_byte)
+    rows[1].update(start_char=rows[0]["end_char"], start_utf8=rows[0]["end_utf8"])
+    return rows
+
+
+@pytest.mark.parametrize("domain", ["v2", "v3"])
+@pytest.mark.parametrize("mutation", ["none", "inside_multibyte", "same_length_shift", "gap"])
+def test_reviewed_coverage_checks_the_complete_utf8_view_once(
+    sibling, v2_saved, mixed_case, monkeypatch, domain, mutation
+):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    rows = _bind_reviewed_fixture_to_offset_span(case)
+    if mutation == "inside_multibyte":
+        rows[0]["end_utf8"] -= 1
+    elif mutation == "same_length_shift":
+        rows[1]["start_utf8"] -= 1
+        rows[1]["end_utf8"] -= 1
+    elif mutation == "gap":
+        # All rows still bind exact bytes, but omit the first code point of
+        # the reviewed occurrence.
+        span_start = case["declaration"]["units"][0]["occurrence"]["start_char"]
+        for row in rows:
+            if row["start_char"] == span_start:
+                row["start_char"] += 1
+                row["start_utf8"] += 1  # The first code point is ASCII.
+
+    checked = []
+    original = sources.validate_source_version
+
+    def observe(version, **kwargs):
+        checked.append((version["record_cid"], kwargs.get("raw_bytes") is not None))
+        return original(version, **kwargs)
+
+    monkeypatch.setattr(sources, "validate_source_version", observe)
+    prepare_admission = (legacy.prepare_reviewed_norm_admission_v2 if domain == "v2"
+                         else sibling.prepare_reviewed_norm_admission_v3)
+    fixture.reviewed_refresh_manifest_v2(case)
+    if mutation != "none":
+        reason = "reviewed source coverage has a gap" if mutation == "gap" else "occurrence"
+        with pytest.raises(ValueError, match=reason):
+            prepare_admission(case["declaration"], **prepare_args(case))
+        return
+
+    prepared = prepare_admission(case["declaration"], **prepare_args(case))
+    assert checked == [
+        (unit["source_version"]["record_cid"], True) for unit in case["declaration"]["units"]
+    ], f"{len(checked)} complete source-version checks for {len(prepared['units'])} units"
+    assert [unit["source_text"] for unit in prepared["units"]] == [
+        unit["occurrence"]["span_text"] for unit in case["declaration"]["units"]
+    ]
+    case["preparation"] = prepared
+    refresh_signed_reviews(case, legacy if domain == "v2" else sibling)
+    assert_signatures_valid(case)
+    report = (fixture.assess_reviewed_fixture_v2(legacy, case) if domain == "v2"
+              else assess(sibling, case))
+    assert report["semantic_use_eligible"] and report["fixture_only"]
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize("domain", ["v2", "v3"])
+@pytest.mark.parametrize("room", [0, 1], ids=["at-limit", "one-byte-room"])
+def test_reviewed_coverage_retains_exact_occurrence_record_cap(sibling, v2_saved, mixed_case, domain, room):
+    from ipfs_datasets_py.logic.autoformal.corpus_contracts import MAX_RECORD_BYTES
+
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    unit = case["declaration"]["units"][0]
+    identity = unit["unit_id"]
+    original = unit["source_version"]
+    start = 9
+
+    def source_at_length(length):
+        text = "x" * start + "A" * length
+        raw = text.encode("utf-8")
+        digest = fixture.sha(raw)
+        version = sources.build_source_version(
+            source_id=identity, release_id=original["release_id"], edition=original["edition"],
+            provision_id=original["provision_id"], raw_bytes=raw, expected_raw_sha256=digest,
+            extracted_text=text, expected_extracted_sha256=digest, media_type="text/plain",
+            extraction_profile="identity/v1", normalization_profile="identity/v1",
+        )
+        occurrence = sources.build_source_occurrence(
+            version, expected_raw_sha256=digest, extracted_text=text, expected_extracted_sha256=digest,
+            start_char=start, end_char=len(text), start_utf8=start, end_utf8=len(raw),
+        )
+        return version, occurrence, raw, text
+
+    approximate = MAX_RECORD_BYTES - 1024
+    _, probe, _, _ = source_at_length(approximate)
+    maximum_span = approximate + MAX_RECORD_BYTES - len(norm._wire(probe))
+    version, occurrence, raw, text = source_at_length(maximum_span - room)
+    assert len(norm._wire(occurrence)) == MAX_RECORD_BYTES - room
+    unit.update(source_version=version, occurrence=occurrence)
+    case["source_inputs"][identity] = {"raw_bytes": raw, "extracted_text": text}
+    for row in unit["coverage"]:
+        row.update({key: occurrence[key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")})
+    unit["coverage"][0].update(end_char=start + 1, end_utf8=start + 1)
+    unit["coverage"][1].update(start_char=start + 1, start_utf8=start + 1)
+    # The second row loses one ASCII byte but grows both start fields by one digit.
+    fixture.reviewed_refresh_manifest_v2(case)
+    prepare_admission = (legacy.prepare_reviewed_norm_admission_v2 if domain == "v2"
+                         else sibling.prepare_reviewed_norm_admission_v3)
+    if room == 0:
+        with pytest.raises(ValueError, match="record exceeds byte bound"):
+            prepare_admission(case["declaration"], **prepare_args(case))
+    else:
+        result = prepare_admission(case["declaration"], **prepare_args(case))
+        assert result["units"][0]["source_text"] == occurrence["span_text"]
+        assert result["semantic_use_eligible"] is False
