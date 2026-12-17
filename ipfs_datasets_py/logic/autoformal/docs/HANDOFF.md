@@ -7257,3 +7257,20 @@ different pairs. This includes every three-vertex directed graph with
 optional loops as a reference, with two comparisons per reference.
 NetworkX was used only for the independent check. These results do
 not establish legal source correspondence, admission or Lean proof.
+
+### Account for sealed source-history records once
+
+The [source-history owner](../corpus_source_history.py) uses the same
+bounded canonical bytes for each finalized record's full SHA-256
+reference and collection-size contribution. The complete output bound
+includes the actual manifest and pages, every generated record, and
+the exact list separators. Signed replay, independent predecessor
+checks, closing producer checks, and live source rechecks still run.
+
+All 264 selected checks passed, including the exact collection-size
+limit, refusal one byte below it, and refusal after a late Parquet
+mutation. The signed four-unit fictional replay produced the same
+ordered typed source population in both producer epochs. Median CPU
+time across three samples per epoch was 8.74 and 8.06 seconds,
+respectively, with overlapping samples. This run exercised the
+source-binding software without loading a decoder.

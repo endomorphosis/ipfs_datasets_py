@@ -1746,6 +1746,52 @@ def test_changed_history_producer_bytes_during_generation_refuse_a_complete_resu
         assess(owner, fixture_data, [baseline_step])
 
 
+def test_sealed_history_records_share_one_bounded_encoding_for_accounting_and_references(
+    owner, fixture_data, baseline_step, monkeypatch
+):
+    schemas = {owner.GROUP_SCHEMA, owner.EPOCH_SCHEMA, owner.EPOCH_PAGE_SCHEMA}
+    encoded = {}
+    original = owner.base._plain
+
+    def observe(value, maximum):
+        raw = original(value, maximum)
+        if type(value) is dict and value.get("schema") in schemas and "record_cid" in value:
+            key = value["record_cid"]
+            encoded[key] = encoded.get(key, 0) + 1
+        return raw
+
+    monkeypatch.setattr(owner.base, "_plain", observe)
+    report = assess(owner, fixture_data, [baseline_step], limits={"max_groups_per_page": 1})
+    assert encoded == {
+        row["record_cid"]: 1
+        for key in ("records", "epoch_manifests", "epoch_pages")
+        for row in report[key]
+    }
+    for page, row in zip(report["pages"], report["records"], strict=True):
+        assert page["entries"][0]["group_record_ref"] == ref(row)
+    for epoch_ref, epoch in zip(
+        report["manifest"]["epoch_refs"], report["epoch_manifests"], strict=True
+    ):
+        assert epoch_ref["epoch_record_ref"] == ref(epoch)
+        assert epoch_ref["epoch_page_refs"] == [
+            ref(page) for page in report["epoch_pages"] if page["epoch_id"] == epoch["epoch_id"]
+        ]
+
+
+def test_history_complete_collection_accepts_exact_canonical_size_and_refuses_one_less(
+    owner, fixture_data, baseline_step, baseline_report
+):
+    # The size bound itself appears once in the emitted manifest.
+    default_size = len(canonical(baseline_report))
+    default_bound = baseline_report["manifest"]["limits"]["max_collection_bytes"]
+    exact = default_size - len(str(default_bound)) + len(str(default_size))
+    assert len(str(exact - 1)) == len(str(default_size))
+    result = assess(owner, fixture_data, [baseline_step], limits={"max_collection_bytes": exact})
+    assert len(canonical(result)) == exact
+    with pytest.raises(ValueError, match="complete history output bound exceeded"):
+        assess(owner, fixture_data, [baseline_step], limits={"max_collection_bytes": exact - 1})
+
+
 def test_public_import_does_not_restore_models_crypto_source_decoders_or_implicit_clocks():
     program = r"""
 import sys

@@ -83,8 +83,21 @@ def _digest(value):
     return _sha(base._plain(value, contracts.MAX_RECORD_BYTES))
 
 
-def _ref(value):
-    return {'record_cid':value['record_cid'], 'sha256':_digest(value), 'schema':value['schema']}
+def _ref(value, *, raw=None):
+    return {'record_cid':value['record_cid'],
+        'sha256':_digest(value) if raw is None else _sha(raw), 'schema':value['schema']}
+
+
+def _charged_record_ref(record, remaining):
+    raw = base._plain(record, min(contracts.MAX_RECORD_BYTES, remaining))
+    return _ref(record, raw=raw), len(raw) + 1
+
+
+def _generated_collection_size(report, retained, *charged_components):
+    # A charged record includes one byte for its separator. Each nonempty
+    # list uses one fewer separator than it has records.
+    uncharged = {key: [] if key in charged_components else value for key, value in report.items()}
+    return source._aggregate_size(uncharged) + retained - sum(bool(report[key]) for key in charged_components)
 
 
 def _seal(schema, **values):
@@ -512,9 +525,10 @@ def _assess_revision(step, parent_report, projected, original_actors):
             source_answer_snapshot_activated_under_selected_profile=eligible,
             activated_answer_variant_refs=record['selected_answer_variant_refs'] if eligible else [],
             deferred_review_slot_ids=request['deferred_review_slot_ids'],original_contexts_remain_required_unavailable=True)
-        retained += len(base._plain(result,min(contracts.MAX_RECORD_BYTES,bounds['max_collection_bytes']-retained)))+1
+        group_ref, size = _charged_record_ref(result, bounds['max_collection_bytes']-retained)
+        retained += size
         records.append(result)
-        entries.append({'ordinal':ordinal,'request_cid':request['record_cid'],'group_record_ref':_ref(result)})
+        entries.append({'ordinal':ordinal,'request_cid':request['record_cid'],'group_record_ref':group_ref})
         active += int(eligible)
         bodies += int(identity is not None)
         authenticated += assessment['authenticated_evidence_count']
@@ -528,7 +542,7 @@ def _assess_revision(step, parent_report, projected, original_actors):
             'activated_candidate_answer_snapshots':active,'activated_answer_slots':active*9,'blocked_groups':len(records)-active,
             'blocked_active_slots':(len(records)-active)*9,'deferred_questions':len(records)*7,'source_decisions_applied':0,'physical_governing_bindings_applied':0},population_complete=True)
     report = {'manifest':manifest,'pages':pages,'records':records}
-    if source._aggregate_size(report) > bounds['max_collection_bytes'] or _pins() != producer_pins:
+    if _generated_collection_size(report, retained, 'records') > bounds['max_collection_bytes'] or _pins() != producer_pins:
         _fail('complete revision output bound exceeded or producer pins changed')
     return report
 
@@ -593,23 +607,25 @@ def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, gen
         row['key_id']:row for row in current_step['revision_registry']['keys']}
     all_principals,all_dids,all_public = all_actors
     records,entries,epoch_records,epoch_pages,epoch_refs,retained,current_active,historical_active = [],[],[],[],[],0,0,0
-    def charge(record):
+    def charge_ref(record):
         nonlocal retained
-        retained += len(base._plain(record,min(contracts.MAX_RECORD_BYTES,bounds['max_collection_bytes']-retained)))+1
-        return record
+        record_ref, size = _charged_record_ref(record, bounds['max_collection_bytes']-retained)
+        retained += size
+        return record_ref
     for epoch_id,kind,parent_id,report in epochs:
         manifest = report['manifest']
         parent_ref = None if parent_id is None else _ref(by_id[parent_id]['manifest'])
         generation = manifest['snapshot_descriptor']['generation']
-        epoch_record = charge(_seal(EPOCH_SCHEMA,epoch_id=epoch_id,kind=kind,generation=generation,previous_epoch_id=parent_id,snapshot_manifest_record=manifest))
+        epoch_record = _seal(EPOCH_SCHEMA,epoch_id=epoch_id,kind=kind,generation=generation,previous_epoch_id=parent_id,snapshot_manifest_record=manifest)
+        epoch_ref = charge_ref(epoch_record)
         epoch_records.append(epoch_record)
         page_refs = []
         for page in report['pages']:
-            wrapper = charge(_seal(EPOCH_PAGE_SCHEMA,epoch_id=epoch_id,page_ordinal=page['page_ordinal'],snapshot_page_record=page))
+            wrapper = _seal(EPOCH_PAGE_SCHEMA,epoch_id=epoch_id,page_ordinal=page['page_ordinal'],snapshot_page_record=page)
+            page_refs.append(charge_ref(wrapper))
             epoch_pages.append(wrapper)
-            page_refs.append(_ref(wrapper))
         epoch_refs.append({'epoch_id':epoch_id,'kind':kind,'generation':generation,'previous_epoch_id':parent_id,
-            'manifest_ref':_ref(manifest),'epoch_record_ref':_ref(epoch_record),'epoch_page_refs':page_refs})
+            'manifest_ref':_ref(manifest),'epoch_record_ref':epoch_ref,'epoch_page_refs':page_refs})
         for group in report['records']:
             blockers = []
             if epoch_id != current_epoch_id:
@@ -629,13 +645,14 @@ def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, gen
                 if any(current_keys.get(claim['key_id'],{}).get('public_key_hex') in all_public for claim in claims):
                     blockers.append('current_revision_actor_reuses_a_supplied_history_original_reviewer_public_key')
             eligible = not blockers
-            result = charge(_seal(GROUP_SCHEMA,epoch_id=epoch_id,generation=generation,queue_ordinal=group['queue_ordinal'],
+            result = _seal(GROUP_SCHEMA,epoch_id=epoch_id,generation=generation,queue_ordinal=group['queue_ordinal'],
                 request_cid=group['request_cid'],snapshot_manifest_ref=_ref(manifest),previous_snapshot_manifest_ref=parent_ref,
                 snapshot_group_record=group,regenerated_at_explicit_epoch_trust_and_time=True,
                 current_candidate_refs_eligible_under_selected_history_profile=eligible,current_eligibility_blockers=blockers,
-                current_active_answer_variant_refs=group['activated_answer_variant_refs'] if eligible else []))
+                current_active_answer_variant_refs=group['activated_answer_variant_refs'] if eligible else [])
+            group_ref = charge_ref(result)
             records.append(result)
-            entries.append({'ordinal':len(records)-1,'epoch_id':epoch_id,'request_cid':group['request_cid'],'group_record_ref':_ref(result)})
+            entries.append({'ordinal':len(records)-1,'epoch_id':epoch_id,'request_cid':group['request_cid'],'group_record_ref':group_ref})
             current_active += int(eligible)
             historical_active += int(group['source_answer_snapshot_activated_under_selected_profile'])
     pages,page_refs = _pages(entries,bounds,PAGE_SCHEMA,PAGE_FIELDS)
@@ -652,7 +669,8 @@ def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, gen
             'deferred_questions_per_epoch':len(checked_genesis['records'])*7,'source_decisions_applied':0,'physical_governing_bindings_applied':0},
         population_complete_for_supplied_history=True)
     result = {'manifest':manifest,'pages':pages,'records':records,'epoch_manifests':epoch_records,'epoch_pages':epoch_pages}
-    if source._aggregate_size(result) > bounds['max_collection_bytes'] or _pins() != producer_pins:
+    output_size = _generated_collection_size(result, retained, 'records', 'epoch_manifests', 'epoch_pages')
+    if output_size > bounds['max_collection_bytes'] or _pins() != producer_pins:
         _fail('complete history output bound exceeded or producers changed')
     return result
 
