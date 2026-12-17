@@ -14,6 +14,7 @@ from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1
 from ipfs_datasets_py.logic.autoformal import legal_relational_norm_v1 as relational
 from ipfs_datasets_py.logic.autoformal import corpus_source as sources
 from ipfs_datasets_py.logic.syntax_core import ast, signatures
+from tests.unit.logic.autoformal import test_corpus_source_review_responses as source_responses
 from tests.unit.logic.autoformal import test_legal_norm_content_adjudication_v1 as fixture
 from tests.unit.logic.autoformal import test_legal_relational_norm_v1 as relational_fixture
 from tests.unit.logic.autoformal import test_legal_norm_definition_applicability_v1 as applicability_fixture
@@ -1534,8 +1535,11 @@ def unsigned_review_documents(tmp_path_factory, source_base, prepared, mixed_ret
 def test_review_preparation_does_not_substitute_for_independent_process_evidence(
         sibling, v2_saved, mixed_case, unsigned_review_documents, body, placement, blocker, domain):
     case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    _assess_review_attachment(sibling, case, domain, body, unsigned_review_documents[body], placement, blocker)
+
+
+def _assess_review_attachment(sibling, case, domain, body, raw, placement, blocker):
     alias = "fixture:review-attachment:" + body
-    raw = unsigned_review_documents[body]
     case["evidence"][alias] = raw
     reference = {"artifact_id": alias, "sha256": fixture.sha(raw)}
     if placement == "definition-use":
@@ -1748,3 +1752,92 @@ def test_reviewed_subject_material_is_not_independent_process_evidence(
         "whole_body_and_independent_process_evidence_required_for_each_review_obligation"])
     assert bool(report["permitted_uses"]) is independent
     assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+
+
+official_v2_pending_typed_data = source_responses.official_v2_pending_typed_data
+
+
+@pytest.fixture(scope="module")
+def pending_source_documents(official_v2_pending_typed_data):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review_packets as packets
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review_responses as responses
+
+    data = official_v2_pending_typed_data
+    preparation, assessment = data["preparation"], data["raw"]
+    assert assessment["manifest"]["counts"]["authenticated_evidence"] == 0
+    packet = packets.prepare_source_review_packets(
+        expected_preparation_manifest_sha256=fixture.sha(norm._wire(preparation["manifest"])),
+        **data["data"]["arguments"],
+    )
+    answers = source_responses.assess(responses, data)
+    assert answers["manifest"]["counts"]["authenticated_typed_responses"] == 0
+    return {
+        "preparation": preparation, "request": preparation["requests"][0],
+        "subject": preparation["subjects"][0], "manifest": preparation["manifest"],
+        "assessment": assessment, "group": assessment["records"][0],
+        "packet": packet, "unit": packet["unit_packets"][0],
+        "answers": answers, "unanswered": answers["adjudication_requests"][0],
+        "independent_with_reference": {
+            "schema": "fixture:independent-review-process/v1",
+            "manifest": preparation["manifest"],
+            "statement": "Fictional reviewer examined the units independently of the cited packet.",
+        },
+    }
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize(("attachment", "placement"), [
+    *((name, "sole-review-attachment") for name in (
+        "preparation", "request", "subject", "manifest", "assessment", "group",
+        "packet", "unit", "answers", "unanswered", "independent_with_reference",
+    )),
+    ("preparation", "supplemental"),
+    ("packet", "definition-use"),
+])
+def test_pending_source_review_is_not_independent_norm_review(
+        sibling, v2_saved, mixed_case, pending_source_documents, domain, attachment, placement):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    document = pending_source_documents[attachment]
+    raw = norm._wire(document) if domain == "v2" else json.dumps(document, indent=1).encode("utf-8-sig")
+    blocker = None
+    if placement == "definition-use":
+        blocker = "definition_or_cross_reference_process_evidence_missing_or_changed"
+    elif placement == "sole-review-attachment" and attachment != "independent_with_reference":
+        blocker = "whole_body_and_independent_process_evidence_required_for_each_review_obligation"
+    _assess_review_attachment(sibling, case, domain, attachment, raw, placement, blocker)
+
+
+def test_source_review_document_roles_remain_distinct_from_process_records():
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review as source
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review_packets as packets
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review_responses as responses
+
+    for owner in (source, packets, responses):
+        for name, schema in vars(owner).items():
+            if name.endswith("_SCHEMA") and type(schema) is str:
+                assert legacy._is_review_input(norm._wire({"schema": schema}), set()), schema
+    for fields, schema in (
+        (source.PREPARATION_KEYS, source.MANIFEST_SCHEMA),
+        (source.CORPUS_KEYS, source.GROUP_MANIFEST_SCHEMA),
+        (packets.COMPONENTS, packets.MANIFEST_SCHEMA),
+        (responses.COMPONENTS, responses.MANIFEST_SCHEMA),
+    ):
+        bundle = {name: [] for name in fields}
+        bundle["manifest"] = {"schema": schema}
+        assert legacy._is_review_input(norm._wire(bundle), set())
+        assert not legacy._is_review_input(norm._wire({"record": bundle}), set())
+        bundle["manifest"] = {"schema": "fixture:unrelated-manifest/v1"}
+        assert not legacy._is_review_input(norm._wire(bundle), set())
+
+
+@pytest.mark.parametrize("ambiguous_key", ("manifest", "schema"))
+def test_duplicate_keys_cannot_hide_pending_source_collection(pending_source_documents, ambiguous_key):
+    packet = pending_source_documents["preparation"]
+    original = norm._wire(packet)
+    label = norm._wire(packet["manifest"]["schema"])
+    if ambiguous_key == "manifest":
+        raw = original[:-1] + b',"manifest":{}}'
+    else:
+        raw = original.replace(label, label + b',"schema":"fixture:other/v1"', 1)
+    assert raw != original
+    assert legacy._is_review_input(raw, set())

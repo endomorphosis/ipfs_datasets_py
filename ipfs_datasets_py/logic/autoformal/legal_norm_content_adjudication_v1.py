@@ -484,8 +484,52 @@ REVIEWED_USES = ("formalization", "training", "hparam_selection", "heldout_evalu
 
 
 # Recognize the wire formats without importing unrelated review domains.
-# Empty and unsigned material cannot be the independent account of a review.
-_REVIEW_DRAFT_SCHEMAS = frozenset({
+# The complete source review collections have no top-level schema. Match the
+# exact component set and its manifest so an independent report can cite one.
+_SOURCE_REVIEW_COLLECTIONS = {
+    frozenset({"manifest", "pages", "requests", "subjects", "dependency_manifests"}): (
+        "legal-corpus-source-review-manifest/v1", "legal-corpus-official-source-review-manifest/v2"),
+    frozenset({"manifest", "pages", "records"}): (
+        "legal-corpus-source-review-group-manifest/v1", "legal-corpus-official-source-review-group-manifest/v2"),
+    frozenset({"manifest", "pages", "source_views", "official_documents", "document_parts", "parent_packets",
+               "unit_packets", "response_guides", "question_catalog", "selector_projections", "comparison_evidence"}): (
+        "legal-corpus-source-review-packets-manifest/v1", "legal-corpus-official-source-review-packets-manifest/v2"),
+    frozenset({"manifest", "pages", "records", "response_results", "answer_variants", "adjudication_requests"}): (
+        "legal-corpus-typed-source-response-manifest/v1",),
+}
+
+# Source custody and source questions are inputs to the separate meaning review,
+# even if the source reviewer authenticated every answer.
+_REVIEW_INPUT_SCHEMAS = frozenset({
+    *(schema for schemas in _SOURCE_REVIEW_COLLECTIONS.values() for schema in schemas),
+    "legal-corpus-source-review-request/v1",
+    "legal-corpus-source-review-subject/v1",
+    "legal-corpus-source-review-page/v1",
+    "legal-corpus-source-context-review-signed-claim/v1",
+    "legal-corpus-source-context-review-assessment/v1",
+    "legal-corpus-source-review-group-assessment/v1",
+    "legal-corpus-source-review-group-page/v1",
+    "legal-corpus-official-source-review-request/v2",
+    "legal-corpus-official-source-review-subject/v2",
+    "legal-corpus-official-source-context-review-assessment/v2",
+    "legal-corpus-official-source-review-group-assessment/v2",
+    "legal-corpus-source-review-packets-page/v1",
+    "legal-corpus-source-review-packet-view/v1",
+    "legal-corpus-source-review-packet-document/v1",
+    "legal-corpus-source-review-document-structure-part/v1",
+    "legal-corpus-source-review-parent-packet/v1",
+    "legal-corpus-source-review-unit-packet/v1",
+    "legal-corpus-source-review-question-catalog/v1",
+    "legal-corpus-source-review-selector-projection-evidence/v1",
+    "legal-corpus-source-review-comparison-evidence/v1",
+    "legal-corpus-official-source-review-unit-packet/v2",
+    "legal-corpus-official-source-review-packet-document/v2",
+    "legal-corpus-typed-source-context-response/v1",
+    "legal-corpus-typed-source-response-result/v1",
+    "legal-corpus-source-answer-variant/v1",
+    "legal-corpus-pending-source-answer-adjudication/v1",
+    "legal-corpus-typed-source-response-group/v1",
+    "legal-corpus-typed-source-response-page/v1",
     norm.PREPARATION_SCHEMA,
     norm.COUNTED_PREPARATION_SCHEMA,
     norm.PARENT_PREPARATION_SCHEMA,
@@ -530,27 +574,32 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
 
 def _is_review_input(raw, excluded_hashes):
     """Identify whole review inputs without changing the bytes covered by signatures."""
-    root_draft = False
-
-    def identify(pairs):
-        # The final object hook for a top-level object sees its own members,
-        # including duplicate schema keys. A nested citation is not a draft.
-        nonlocal root_draft
-        root_draft = any(key == "schema" and type(value) is str and value in _REVIEW_DRAFT_SCHEMAS
-                         for key, value in pairs)
-        return dict(pairs)
+    def bounded_integer(text):
+        # Only bounded integers can occur in the signed subject.
+        return int(text) if len(text) <= 20 else object()
 
     try:
-        # Only bounded integers can occur in the signed inputs. Avoid converting
-        # arbitrary precision literals when inspecting opaque evidence.
-        document = json.loads(raw, object_pairs_hook=identify,
-                              parse_int=lambda text: int(text) if len(text) <= 20 else object())
-        if type(document) is dict and root_draft:
-            return True
-        # Also catch re-encoded copies of the precise subject projections,
-        # including schema-less lists. Do not inspect fragments of a report.
-        return (type(document) in (dict, list)
-                and norm_content_adjudication_sha256(document) in excluded_hashes)
+        # Objects arrive as tuples of pairs and arrays remain lists. Inspect
+        # every schema and manifest key before a dict can hide duplicate keys.
+        pairs = json.loads(raw, object_pairs_hook=tuple, parse_int=bounded_integer)
+        if type(pairs) is tuple:
+            if any(key == "schema" and type(value) is str and value in _REVIEW_INPUT_SCHEMAS
+                   for key, value in pairs):
+                return True
+            schemas = _SOURCE_REVIEW_COLLECTIONS.get(frozenset(key for key, _ in pairs))
+            if schemas and any(
+                name == "schema" and schema in schemas
+                for key, manifest in pairs if key == "manifest" and type(manifest) is tuple
+                for name, schema in manifest
+            ):
+                return True
+        # Only whole documents matching a signed projection are excluded.
+        # Decode their ordinary JSON shape for the existing canonical hash.
+        if type(pairs) not in (tuple, list) or not excluded_hashes:
+            return False
+        del pairs
+        document = json.loads(raw, parse_int=bounded_integer)
+        return norm_content_adjudication_sha256(document) in excluded_hashes
     except json.JSONDecodeError as error:
         return not error.doc.strip()
     except (ValueError, RecursionError):

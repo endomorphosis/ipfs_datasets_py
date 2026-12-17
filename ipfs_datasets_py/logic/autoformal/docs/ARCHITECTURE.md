@@ -185,6 +185,16 @@ documents by canonical hash, including differently formatted JSON copies. A sepa
 can still cite those inputs. Opaque attachments retain their existing
 identity checks. A passing check alone cannot establish legal accuracy.
 
+Source review establishes what was submitted about the source. The V2
+and V3 norm checks require separate evidence of the review of meaning.
+A source request, packet, source-only assessment or typed source response
+can accompany that evidence. None can satisfy this requirement on its
+own, including for definition uses and cross-references. For collections
+without a top-level schema, the check looks for both the exact set of
+component names and its source manifest. It examines duplicate keys
+before JSON decoding can hide an earlier value. The signed bytes stay
+unchanged.
+
 Reviewed callbacks must also return control with ordinary JSON rows.
 The shared checkpoint digest intentionally treats arrays and tuples alike.
 The reviewed consumer checks row types again before accepting the result.

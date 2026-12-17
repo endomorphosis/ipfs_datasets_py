@@ -475,6 +475,17 @@ now require a separate attachment for each obligation. The
 allows supplemental subject material and independent records that cite it.
 The consumer also checks ordinary JSON types at callback exit.
 
+The same LIR-05 and LIR-06 check now recognizes complete source review
+collections and individual documents. In both V2 and V3, fictional
+signatures over an unanswered source packet could satisfy the separate
+norm review requirement, including a definition-use obligation. The
+existing admission tests reproduced 22 false acceptances and retained
+four positives for independent records and supplemental material. Two
+additional cases caught hidden manifest or schema keys in the initial
+repair. All 29 focused software checks now pass. Keep older signed
+preparations under their original producer hashes and generate fresh
+ones for the changed owner. No statutory interpretation was selected.
+
 Six local software selections passed 2,825 distinct cases. One Z3 check
 skipped because the module was unavailable. The selections include 30
 fictional signed attachment cases and four callback shape controls.
