@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 FACETS = ("modality", "actor", "action", "object", "conditions", "exceptions", "temporal")
 ARMS = ("source_ce", "source_facets", "hybrid_ce", "hybrid_facets")
+BASELINES = {"existing_source": ("source", "source_checkpoint"), "existing_latent": ("latent", "latent_package")}
 CONTROLS = ("zero_latent", "rotated_latent", "disabled_latent", "unprojected_latent", "raw_embedding")
 
 
@@ -37,9 +38,14 @@ def digest(value):
         allow_nan=False, ensure_ascii=True).encode()).hexdigest()
 
 
-def read(path):
-    path = Path(path)
+def _read_artifact(path, *, expected_sha256=None):
+    path = Path(path).resolve()
     require(path.is_file() and path.stat().st_size <= 128 * 1024**2, "missing or oversized input: " + str(path))
+    with path.open("rb") as stream:
+        raw = stream.read(128 * 1024**2 + 1)
+    require(len(raw) <= 128 * 1024**2, "oversized input: " + str(path))
+    identity = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
+    require(expected_sha256 is None or identity["sha256"] == expected_sha256, "artifact bytes differ: " + str(path))
 
     def unique(items):
         result = {}
@@ -51,7 +57,11 @@ def read(path):
     def invalid(value):
         raise ValueError("nonfinite JSON value: " + value)
 
-    return json.loads(path.read_bytes(), object_pairs_hook=unique, parse_constant=invalid)
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=invalid), identity
+
+
+def read(path):
+    return _read_artifact(path)[0]
 
 
 def reference(path):
@@ -71,13 +81,19 @@ def frozen_run(directory):
     expected = {(arm, seed) for arm in ARMS for seed in plan["seeds"]}
     require(len(frozen) == len(expected) and {(r["arm"], r["seed"]) for r in frozen} == expected,
             "frozen branch coverage differs")
-    for row in frozen:
-        name = row["arm"] + "-" + str(row["seed"])
+    by_name = {f"{row['arm']}-{row['seed']}": row for row in frozen}
+    for name, row in by_name.items():
         require(sha(directory / name / "checkpoint.json") == row["checkpoint"]["sha256"],
                 "frozen checkpoint bytes differ: " + name)
-    actual = {(r["arm"], r["seed"]) for r in summary["runs"] if "arm" in r}
-    require(actual == expected and len(summary["runs"]) == len(expected) + 2,
+    expected_kinds = {**dict.fromkeys(by_name, "hybrid"), **{name: kind for name, (kind, _) in BASELINES.items()}}
+    require({row["name"]: row["kind"] for row in summary["runs"]} == expected_kinds
+            and len(summary["runs"]) == len(expected_kinds),
             "completed evaluation coverage differs")
+    for row in summary["runs"]:
+        name = row["name"]
+        if name in by_name:
+            require(all(row.get(field) == by_name[name][field] for field in ("arm", "seed", "checkpoint")),
+                    "completed evaluation entry differs from frozen checkpoint: " + name)
     return summary, plan, frozen
 
 
@@ -112,10 +128,33 @@ def summarize_rows(rows):
                 {field: dict(counts) for field, counts in qualifiers.items()}}
 
 
-def model_metrics(directory, name, filename, challenge, targets):
+def _generation_rows(report, checkpoint_sha256, control):
+    generation = report["generation"]
+    require(generation.get("control") == control
+            and generation.get("generation_inputs_contained_references") is False,
+            "saved generation control or input scope differs")
+    batches = generation["reports"]
+    rows = generation["rows"]
+    require(type(batches) is list and type(rows) is list, "saved generation batches and rows required")
+    emitted = []
+    for batch in batches:
+        require(type(batch) is dict and batch.get("checkpoint_sha256") == checkpoint_sha256,
+                "saved generation batch checkpoint differs")
+        require(batch.get("target_access") is False and batch.get("teacher_forcing") is False,
+                "free generation batch receipt missing")
+        require(type(batch.get("rows")) is list and 1 <= len(batch["rows"]) <= 128,
+                "saved generation batch rows required")
+        emitted.extend(batch["rows"])
+    require(len(rows) == len(emitted) and all(digest(row) == digest(item) for row, item in zip(rows, emitted)),
+            "saved generation rows differ from batch receipts")
+    return rows
+
+
+def model_metrics(directory, name, filename, challenge, targets, *, checkpoint_sha256, control="normal"):
     path = directory / name / filename
-    report = read(path)
-    predictions, recorded = report["generation"]["rows"], report["metrics"]["rows"]
+    report, artifact = _read_artifact(path)
+    predictions = _generation_rows(report, checkpoint_sha256, control)
+    recorded = report["metrics"]["rows"]
     require(len(predictions) == len(recorded) == len(challenge), "prediction coverage differs: " + name)
     rows = []
     for source, prediction, metric in zip(challenge, predictions, recorded):
@@ -153,7 +192,7 @@ def model_metrics(directory, name, filename, challenge, targets):
         for row in rows:
             grouped[row[field]].append(row)
         groups[field] = {group: summarize_rows(items) for group, items in sorted(grouped.items())}
-    return {"artifact": reference(path), **metrics, "groups": groups, "rows": rows}
+    return {"artifact": artifact, "checkpoint_sha256": checkpoint_sha256, **metrics, "groups": groups, "rows": rows}
 
 
 def paired(left, right):
@@ -176,10 +215,10 @@ def paired(left, right):
         "groups": groups, "independent_rows_assumed": False, "significance_test_performed": False}
 
 
-def dataset_transfer(directory, name, sources):
+def dataset_transfer(directory, name, sources, *, checkpoint_sha256):
     path = directory / name / "dataset-transfer.json"
-    report = read(path)
-    rows = report["generation"]["rows"]
+    report, artifact = _read_artifact(path)
+    rows = _generation_rows(report, checkpoint_sha256, "normal")
     require(len(rows) == len(sources), "dataset transfer source coverage differs")
     statuses, reasons = Counter(), Counter()
     for source, prediction in zip(sources, rows):
@@ -195,7 +234,7 @@ def dataset_transfer(directory, name, sources):
             validate_ir(prediction["canonical_ir"])
     require(statuses["decoded"] == report["metrics"]["decoded"]
             and statuses["abstained"] == report["metrics"]["abstained"], "dataset transfer metrics differ")
-    return {"artifact": reference(path), "count": len(rows), "decoded": statuses["decoded"],
+    return {"artifact": artifact, "count": len(rows), "decoded": statuses["decoded"],
             "abstained": statuses["abstained"], "abstention_reasons": dict(reasons),
             "semantic_accuracy": None, "reason": "no independently reviewed statutory references"}
 
@@ -205,11 +244,11 @@ def representability(plan, corpus, challenge_targets):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec as codec_module
 
     parents = {}
-    for name, key in (("existing_source", "source_checkpoint"), ("existing_latent", "latent_package")):
+    for name, (kind, key) in BASELINES.items():
         ref = plan[key]
-        require(sha(ref["path"]) == ref["sha256"], "baseline checkpoint bytes differ")
-        payload = read(ref["path"])
-        parents[name] = payload if name == "existing_source" else payload["formula_checkpoint"]
+        require(type(ref["sha256"]) is str, "baseline checkpoint digest required")
+        payload, _ = _read_artifact(ref["path"], expected_sha256=ref["sha256"])
+        parents[name] = payload if kind == "source" else payload["formula_checkpoint"]
     results = {}
     for name, parent in parents.items():
         codec = parent["codec"]
@@ -249,7 +288,7 @@ def representability(plan, corpus, challenge_targets):
                 "target_rejection_reasons": dict(errors),
                 "missing_typed_atoms": [{"field": field, "value": value, "occurrences": count}
                     for (field, value), count in sorted(atoms.items())], "rows": rows}
-        results[name] = {"schema": parent["schema"], "codec_sha256": digest(codec),
+        results[name] = {"schema": parent["schema"], "checkpoint_sha256": digest(parent), "codec_sha256": digest(codec),
             "source_vocabulary_size": len(codec["source_vocabulary"]),
             "target_vocabulary_size": len(codec["target_vocabulary"]),
             "source_token_codec_used_in_inference": name == "existing_source", "panels": panels}
@@ -282,11 +321,15 @@ def summarize(directory, *, corpus_path=None, target_path=None):
                 == digest(ref["canonical_ir"]), "reference canonical hash differs")
     targets = {key: row["canonical_ir"] for key, row in refs.items()}
     codec_audit = representability(plan, corpus, targets)
-    models = {entry["name"]: model_metrics(directory, entry["name"], "challenge.json", challenge, targets)
-              for entry in summary["runs"]}
+    checkpoint_pins = {f"{row['arm']}-{row['seed']}": row["checkpoint"]["sha256"] for row in frozen}
+    checkpoint_pins.update({name: result["checkpoint_sha256"] for name, result in codec_audit["models"].items()})
+    models = {name: model_metrics(directory, name, "challenge.json", challenge, targets,
+                                  checkpoint_sha256=checkpoint_pins[name])
+              for name in (entry["name"] for entry in summary["runs"])}
     other_panels = {entry["name"]: {panel: entry["scores"][panel]
                     for panel in ("heldout", "regression", "tuning")} for entry in summary["runs"]}
-    transfer = {name: dataset_transfer(directory, name, corpus["splits"]["oov"]) for name in models}
+    transfer = {name: dataset_transfer(directory, name, corpus["splits"]["oov"],
+                                       checkpoint_sha256=checkpoint_pins[name]) for name in models}
     by_arm, comparisons, sensitivity = {}, {}, {}
     for arm in ARMS:
         records = [{"seed": seed, **{key: value for key, value in models[f"{arm}-{seed}"].items()
@@ -308,12 +351,14 @@ def summarize(directory, *, corpus_path=None, target_path=None):
             name = f"{arm}-{seed}"
             sensitivity[name] = {}
             for control in CONTROLS:
-                controlled = model_metrics(directory, name, "challenge-" + control + ".json", challenge, targets)
+                controlled = model_metrics(directory, name, "challenge-" + control + ".json", challenge, targets,
+                                           checkpoint_sha256=checkpoint_pins[name], control=control)
                 sensitivity[name][control] = {"control_metrics": {k: v for k, v in controlled.items() if k != "rows"},
                     "normal_to_control": paired(models[name], controlled)}
     sensitivity["existing_latent"] = {}
     for control in ("zero_latent", "rotated_latent"):
-        controlled = model_metrics(directory, "existing_latent", "challenge-" + control + ".json", challenge, targets)
+        controlled = model_metrics(directory, "existing_latent", "challenge-" + control + ".json", challenge, targets,
+                                   checkpoint_sha256=checkpoint_pins["existing_latent"], control=control)
         sensitivity["existing_latent"][control] = {
             "control_metrics": {k: v for k, v in controlled.items() if k != "rows"},
             "normal_to_control": paired(models["existing_latent"], controlled)}

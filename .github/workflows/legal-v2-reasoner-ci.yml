@@ -553,6 +553,7 @@ jobs:
           tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py::test_first_binding_setup_never_recreates_missing_scheduler \
           tests/unit/optimizers/logic_theorem_optimizer/test_cycle_throughput_benchmark.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_summarize_legal_decoder_comparison.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_compiler_system_promotion_gate.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_external_validity_promotion_gate.py \
           tests/unit/logic/autoformal/test_corpus_graph.py \

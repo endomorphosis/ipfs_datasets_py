@@ -7434,3 +7434,11 @@ anchors when a label repeats. This compares reported citations to
 the selected packet. Eleven false acceptances reproduced before the fix.
 The local suites passed 691 evaluation, semantic scoring, split and
 promotion cases.
+
+## Check checkpoint and input identity before scoring saved decoder arms
+
+The authored four-arm decoder comparison now checks the frozen
+checkpoint, generation batches and declared ablation for every
+scored report. It preserves artifact digests for the bytes scored.
+The local suite passed 44 tests. A measured replay requires the
+original comparison plan, frozen checkpoint and saved report bundle.
