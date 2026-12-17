@@ -4088,8 +4088,8 @@ class HuggingFaceReleasePublisher:
     ) -> PostPublicationVerification:
         """Perform post-publication verification against inventoried remote objects.
 
-        Every planned remote path must exist under the returned commit with a
-        matching full SHA-256 and byte length.  No mutable ``main`` ref is used.
+        Every planned remote path must have an observed commit matching the
+        publication receipt, a matching full SHA-256 and the exact byte length.
         """
 
         if commit_receipt.plan_digest != plan.plan_digest:
@@ -4109,7 +4109,11 @@ class HuggingFaceReleasePublisher:
                 label=f"remote[{item.remote_path}].sha256",
             )
             remote_size = int(remote.get("size_bytes", remote.get("byte_length", -1)))
-            remote_commit = str(remote.get("commit_sha") or commit_receipt.commit_sha)
+            remote_commit = remote.get("commit_sha")
+            if not remote_commit:
+                raise HuggingFacePublicationError(
+                    f"post-publication verification requires an observed commit: {item.remote_path}"
+                )
             if remote_sha != item.sha256 or remote_size != item.size_bytes:
                 raise HuggingFacePublicationError(
                     f"post-publication verification digest mismatch: {item.remote_path}"

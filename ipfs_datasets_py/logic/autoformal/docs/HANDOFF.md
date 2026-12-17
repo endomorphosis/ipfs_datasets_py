@@ -5143,6 +5143,12 @@ The bounded metadata observation of public Hub revision `5700d4d428fe014148fcfd5
 The publication seal matches the exact ordered mutations and validates the approval against an independently held decision digest. The IR publisher requires a commit-bound inventory and pinned Hub-client payload reads to report live verification. The catalog verifier accommodates the current evidence size under its own bounded read. The combined offline suite passed 148 cases, including 63 seal and handoff, 28 IR publication and packaging, and 57 catalog cases. The tracked catalog checker also passed. The live release selection remains pending. [Combined qualification](/tmp/LIR21-publication-seal-scope-CFw4Eb1j/actual-LIR21-cutover-readback-and-catalog-148-offline-tests.json)
 
 
+The shared publisher requires an observed commit SHA for every path in
+the post-publication inventory. If a path lacks that observation, the
+blocked receipt retains the returned commit and the publisher stops before
+pinned redownload. Local publisher and IR fixtures exercise this check and
+the successful exact-commit path.
+
 ## Evidence589 — Guard local artifacts and coherent release selection
 
 The local coordinator verifies that each referenced file is regular and matches its recorded size and digest before sealing. It opens nested directories relative to the release root and rejects linked parents. Before reporting local publication success, it checks that the final entry has the identity of the file it staged and verified. The existing 1,000,000-byte artifact ceiling remains in effect. The exact candidate commit `56cf8eab1dcef6fc16b24ade61909a6015df9b7e` passed 40 offline cases. Three previously failing cases exercised oversized replacement and linked parents on artifact writing and receipt sealing. Two further baseline failures exercised final-entry replacement on the artifact and receipt paths. [Qualification and prior failures](/tmp/LIR21-local-release-artifact-fence-Gmi8WC8e/actual-current-local-artifact-fence-qualified-40.json)
