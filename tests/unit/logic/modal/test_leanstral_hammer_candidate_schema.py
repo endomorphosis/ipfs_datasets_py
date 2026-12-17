@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from ipfs_datasets_py.logic.hammers.process_lifecycle import ProcessExecutionResult
+from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import ProofFeedbackPartitionPolicy
 from ipfs_datasets_py.logic.modal import leanstral as owner
 from ipfs_datasets_py.logic.modal.leanstral import (
     LEANSTRAL_HAMMER_CANDIDATE_SCHEMA_VERSION,
@@ -257,7 +258,47 @@ def test_proof_body_limit_uses_unicode_bytes_before_dispatch(supplemental, extra
         assert result.proof_reward.proof_utf8_bytes == 12_000 + (len(b"by decide") if supplemental else 0)
 
 
-def test_proof_policy_learns_from_one_exact_checked_comparison(monkeypatch):
+def test_proof_policy_requires_independently_selected_partition_before_compiling():
+    task = _task()
+    policy = owner.LeanstralProofPolicy(("direct", "alternative"))
+    backend, inputs, _ = _bound_registry_backend()
+    direct = _proposal(task)
+    proposals = {"direct": direct, "alternative": replace(direct, proof="by\n  decide")}
+
+    with pytest.raises(ValueError, match="independent feedback partition policy"):
+        owner.train_leanstral_proof_policy(
+            policy, task, proposals, proof_sample=_sample(), required_theorem_ids=(),
+            lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS)
+    assert inputs == []
+    assert policy.source_sha256s == ()
+
+
+_TRAIN_PARTITION = ProofFeedbackPartitionPolicy(holdout_fraction=0.0, salt="fictional-proof-policy-unit")
+
+
+@pytest.mark.parametrize("split_state", ["holdout", "foreign", "legacy_unbound"])
+def test_proof_policy_refuses_uncoupled_or_heldout_split_before_compiling(split_state):
+    task = _task()
+    prior = owner.LeanstralProofPolicy(("direct", "alternative"))
+    backend, inputs, _ = _bound_registry_backend()
+    direct = _proposal(task)
+    proposals = {"direct": direct, "alternative": replace(direct, proof="by\n  decide")}
+    partition = _TRAIN_PARTITION
+    if split_state == "holdout":
+        partition = ProofFeedbackPartitionPolicy(holdout_fraction=1.0, salt="fictional-proof-policy-unit")
+        reason = "requires a TRAIN sample"
+    else:
+        prior = replace(prior, source_sha256s=("a" * 64,), toolchain_hash="b" * 64,
+                        partition_policy_sha256="c" * 64 if split_state == "foreign" else "")
+        reason = "does not bind the selected partition policy"
+    with pytest.raises(ValueError, match=reason):
+        owner.train_leanstral_proof_policy(
+            prior, task, proposals, proof_sample=_sample(), required_theorem_ids=(),
+            lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS, partition_policy=partition)
+    assert inputs == []
+
+
+def test_proof_policy_does_not_learn_from_mock_comparison(monkeypatch):
     task = _task()
     theorem_id = task.theorem_registry["theorems"][0]["theorem_id"]
     concise = _proposal(task, theorem_proofs={theorem_id: "by decide"})
@@ -276,19 +317,18 @@ def test_proof_policy_learns_from_one_exact_checked_comparison(monkeypatch):
     monkeypatch.setattr(backend, "run", record)
     proposals = {"verbose": verbose, "concise": concise}
     args = dict(proof_sample=_sample(), required_theorem_ids=(theorem_id,),
-                lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS)
+                lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+                partition_policy=_TRAIN_PARTITION)
     updated, validations = owner.train_leanstral_proof_policy(policy, task, proposals, **args)
 
     assert len(inputs) == 4
     assert [row.proof_reward.checked_proof_body_count for row in validations] == [2, 2]
     assert validations[0].proof_reward.comparison_sha256 == validations[1].proof_reward.comparison_sha256
     assert submitted[-1].bounds.max_output_bytes < submitted[0].bounds.max_output_bytes
+    assert all(row.accepted and not row.native_proofs_observed for row in validations)
+    assert validations[0].proof_reward.score > validations[1].proof_reward.score
     assert policy.probabilities() == {"concise": 0.5, "verbose": 0.5}
-    assert updated.probabilities()["concise"] > 0.5
-    assert sum(updated.probabilities().values()) == pytest.approx(1.0)
-    with pytest.raises(ValueError, match="already observed"):
-        owner.train_leanstral_proof_policy(updated, task, proposals, **args)
-    assert len(inputs) == 4
+    assert updated is policy and not updated.source_sha256s
 
 
 def test_proof_policy_refuses_dropped_obligation_before_checking():
@@ -301,7 +341,7 @@ def test_proof_policy_refuses_dropped_obligation_before_checking():
             policy, task, {"complete": _proposal(task, theorem_proofs={theorem_id: "by decide"}),
                            "dropped": _proposal(task)},
             proof_sample=_sample(), required_theorem_ids=(theorem_id,),
-            lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+            lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS, partition_policy=_TRAIN_PARTITION,
         )
     assert inputs == []
 
@@ -321,7 +361,7 @@ def test_proof_policy_keeps_weights_if_one_alternative_has_an_incomplete_check(m
     updated, validations = owner.train_leanstral_proof_policy(
         policy, task, {"good": _proposal(task), "unavailable": replace(_proposal(task), proof="by\n  decide")},
         proof_sample=_sample(), required_theorem_ids=(),
-        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS, partition_policy=_TRAIN_PARTITION,
     )
     assert updated is policy
     assert len(inputs) == 1
@@ -585,7 +625,7 @@ def test_proof_policy_rejects_duplicate_required_ids_before_kernel():
     with pytest.raises(ValueError, match="required theorem"):
         owner.train_leanstral_proof_policy(
             policy, task, proposals, proof_sample=_sample(), required_theorem_ids=[theorem_id, theorem_id],
-            lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+            lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS, partition_policy=_TRAIN_PARTITION,
         )
     assert not inputs
 
@@ -607,7 +647,7 @@ def test_proof_policy_rechecks_sample_after_last_kernel_callback(monkeypatch):
     monkeypatch.setattr(backend, "run", change_on_last)
     updated, validations = owner.train_leanstral_proof_policy(
         policy, task, proposals, proof_sample=sample, required_theorem_ids=(),
-        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS, partition_policy=_TRAIN_PARTITION,
     )
     assert len(inputs) == len(validations) == 2 and all(result.accepted for result in validations)
     assert not sample.modal_ir.formulas
@@ -626,7 +666,7 @@ def test_policy_compares_distinct_rendered_modules_before_consuming_source(mode)
     updated, results = owner.train_leanstral_proof_policy(
         policy, task, {"first": proposal, "second": replace(proposal, theorem_proofs={theorem_id: supplement})},
         proof_sample=_sample(), required_theorem_ids=[theorem_id],
-        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS, partition_policy=_TRAIN_PARTITION,
     )
     assert len(inputs) == 4 and all(item.accepted for item in results)
     a, b = (item.proof_reward for item in results)
@@ -634,8 +674,8 @@ def test_policy_compares_distinct_rendered_modules_before_consuming_source(mode)
     if mode == "other-supplement":
         assert a.submitted_source_sha256 != b.submitted_source_sha256
         assert b.proof_utf8_bytes == len("by decide".encode()) + len(supplement.encode())
-        assert updated.probabilities()["first"] > 0.5
-        assert len(updated.source_sha256s) == 1
+        assert a.score > b.score
+        assert updated is policy and updated.source_sha256s == ()
     else:
         assert a.submitted_source_sha256 == b.submitted_source_sha256
         assert updated is policy and updated.source_sha256s == ()

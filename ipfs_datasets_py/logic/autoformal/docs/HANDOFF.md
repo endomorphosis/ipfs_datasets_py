@@ -1,5 +1,25 @@
 # Current handoff
 
+## Keep proof updates and held-out scoring under the same split
+
+The Leanstral proof-policy update requires a selected TRAIN partition
+and genuine native checks. The policy keeps the partition digest with
+its weights. A caller cannot use a second partition to turn an original
+HOLDOUT example into an update. The read-only cache scorer verifies
+HOLDOUT receipts under the same split and refuses sources already used
+by the policy. Both routes bind the exact submitted proof before
+computing its UTF-8 length.
+
+Cold replay recovered all eight retained Lean proofs for four fictional
+sources. The two TRAIN updates reproduced the recorded weights and
+the two HOLDOUT comparisons ran without invoking Lean or updating the
+policy. Expected proof length moved from 60.00 to 59.52 bytes and from
+40.00 to 39.46 under the original split. These are comparisons of
+authored recipes. Automated proof generation and statutory admission
+remain open.
+
+[Policy split qualification and held-out replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/proof-policy-heldout-cache-l380l4Yn/CLOSED-split-bound-proof-policy-and-heldout-cache.json)
+
 ## Compare a wider search with a refitted local ranker
 
 On the 68 retained fictional clauses, fourteen exact assignments

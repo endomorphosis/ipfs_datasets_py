@@ -36,14 +36,17 @@ the feedback ID after reading the sample. The primary trainer and auxiliary
 heads both use this check.
 
 [Leanstral](../../modal/leanstral.py) compares two to eight fixed strategy
-IDs. For fresh submissions, `train_leanstral_proof_policy` checks the
-same task and exact set of required theorem IDs under a shared kernel
+IDs. For fresh submissions, `train_leanstral_proof_policy` takes an
+independently selected `partition_policy` and requires a TRAIN sample.
+It checks the same task and exact set of required theorem IDs under a shared kernel
 deadline and output budget. The proposer supplies the main proof and
 each required supplemental proof. The reward is `1024 / (1024 + B)`,
 where `B` counts their combined UTF-8 bytes after the renderer trims
 each body. A rejected or incomplete comparison retains its attempted
 validations and leaves the policy unchanged. The same applies if two
-submissions render the same module or the sample changes during checking.
+submissions render the same module, differ only by line endings, or
+the sample changes during checking. A policy update requires observed
+native Lean checks for the main and every supplemental proof.
 
 For one cached theorem, `train_leanstral_proof_policy_from_cache` takes
 the selected target theory and its independent digest, the theorem ID,
@@ -59,10 +62,17 @@ obligation, version set and toolchain. A failed comparison raises before
 the source is consumed.
 
 The returned policy applies one expected-reward gradient step on that
-fixed comparison. It retains at most 64 unique source hashes and a single
-toolchain identity. Weights order future attempts. Every future proof
-still requires verification. A policy update supplies no statutory
-interpretation, generator training permission or corpus admission.
+fixed comparison. It retains at most 64 unique source hashes, one
+toolchain identity and the independently selected partition digest.
+Previously trained policies without a partition binding can be inspected.
+Further updates require a policy fitted under the selected split.
+
+`score_leanstral_proof_policy_from_cache` uses the same exact receipt,
+source and byte checks on HOLDOUT feedback. It refuses sources already
+observed by the policy or feedback from a different split. It returns
+the verified rewards in strategy order without an update or a prover
+call. Weights order future attempts. Every future proof still requires
+verification and any legal authority comes from independent review.
 
 ## Temporal qualifiers and proof readiness
 
