@@ -1400,10 +1400,12 @@ def parse_lean_axiom_report(
         return None
 
 
-def _native_lifecycle_matches(process: ToolRunResult) -> bool:
-    """If the runner supplies custody evidence, require it to cover this call."""
+def _native_lifecycle_matches(process: ToolRunResult, *, required: bool = False) -> bool:
+    """Validate supplied custody and require it when the selected owner observes it."""
     lifecycle = process.native_lifecycle
-    return lifecycle is None or (
+    if lifecycle is None:
+        return not required
+    return (
         type(lifecycle) is NativeToolLifecycleObservation
         and type(lifecycle.leader) is NativeProcessIdentity
         and type(lifecycle.leader.pid) is int
@@ -1420,6 +1422,7 @@ def evaluate_lean_kernel_output(
     approved_axioms: Sequence[str] = (),
     expected_source_path: str | None = None,
     expected_source_line: int | None = None,
+    require_native_lifecycle: bool = False,
 ) -> tuple[bool, LeanAxiomReport | None, tuple[str, ...]]:
     """Decide whether Lean accepted a proof without incomplete/unsafe axioms."""
 
@@ -1442,7 +1445,7 @@ def evaluate_lean_kernel_output(
     if process.workspace_cleaned is not True:
         diagnostics.append("lean compiler workspace cleanup was not confirmed")
         return False, None, bound_diagnostics(diagnostics)
-    if not _native_lifecycle_matches(process):
+    if not _native_lifecycle_matches(process, required=require_native_lifecycle):
         diagnostics.append("lean compiler process cleanup was not confirmed for the returned invocation")
         return False, None, bound_diagnostics(diagnostics)
 
@@ -1622,6 +1625,9 @@ class LeanKernelBackend:
         self.executable = _text(executable, "executable")
         self._runner = runner if runner is not None else ResourceAdmittedToolRunner()
         self._managed_resource_runner = isinstance(self._runner, ResourceAdmittedToolRunner)
+        self._require_native_lifecycle = (
+            self._managed_resource_runner and self._runner.observes_owned_native_processes
+        )
         if not isinstance(self._runner, BoundedToolRunner):
             raise LeanKernelError("runner must be a BoundedToolRunner")
         self._wasm_probe = wasm_probe or WasmCapabilityProbe()
@@ -1689,7 +1695,7 @@ class LeanKernelBackend:
                     observation_usage["output_bytes"] = len(result.stdout.encode("utf-8")) + len(result.stderr.encode("utf-8"))
                 if (not result.ok or result.error or result.output_truncated or result.stderr
                         or result.workspace_limit_exceeded or result.workspace_cleaned is not True
-                        or not _native_lifecycle_matches(result)):
+                        or not _native_lifecycle_matches(result, required=self._require_native_lifecycle)):
                     raise LeanKernelError("bounded native Lean version probe failed")
                 if result.runtime is not version_request.runtime:
                     raise LeanKernelError("returned Lean runtime differs from the selected version runtime")
@@ -2175,6 +2181,7 @@ class LeanKernelBackend:
             accepted, axiom_report, eval_diagnostics = evaluate_lean_kernel_output(
                 process, declaration=guard or theorem_name, approved_axioms=approved_axioms,
                 expected_source_path=tool_request.argv[-1], expected_source_line=axiom_line,
+                require_native_lifecycle=self._require_native_lifecycle,
             )
         diagnostics.extend(eval_diagnostics)
         try:

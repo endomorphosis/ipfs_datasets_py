@@ -18,6 +18,7 @@ import json
 import copy
 import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -3301,6 +3302,57 @@ def test_lean_compiler_requires_clean_final_custody(monkeypatch, process_changes
     assert outcome.result.reason == reason
     assert outcome.receipt.accepted is outcome.receipt.expected_proposition_checked is (not reason)
     assert (outcome.receipt.axiom_report is None) is bool(reason)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"),
+                    reason="owned native lifecycle observations are Linux-specific")
+@pytest.mark.parametrize("missing", [None, "version", "compile"])
+def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, missing):
+    """Exercise the managed runner's result contract without executing Lean."""
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    executable = tmp_path / "modeled-lean"
+    executable.write_bytes(b"fictional executable identity fixture")
+    executable.chmod(0o700)
+    modeled, _ = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    runner = ResourceAdmittedToolRunner()
+    stages = []
+
+    def capture(tool_request, **kwargs):
+        stage = "version" if tool_request.argv[-1] == "--version" else "compile"
+        stages.append(stage)
+        result = (_lean_output("Lean (version test)\n") if stage == "version"
+                  else modeled.run(tool_request, **kwargs))
+        lifecycle = _modeled_native_lifecycle()
+        return replace(result, command=tool_request.argv, pid=lifecycle.leader.pid,
+                       native_lifecycle=None if stage == missing else lifecycle)
+
+    monkeypatch.setattr(runner, "run", capture)
+    backend = LeanKernelBackend(runner=runner, executable=str(executable),
+        native_probe=lambda: _available_native("lean", str(executable)))
+    outcome = backend.run(_request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True",
+    ))
+
+    if missing == "version":
+        assert stages == ["version"]
+        assert outcome.result.status is ResultStatus.UNAVAILABLE
+        assert outcome.receipt.native_identity is None
+        assert outcome.result.reason == "bounded native Lean version probe failed"
+    elif missing == "compile":
+        assert stages == ["version", "compile"]
+        assert outcome.result.status is ResultStatus.ERROR
+        assert outcome.receipt.axiom_report is None
+        assert "cleanup was not confirmed" in outcome.result.reason
+    else:
+        assert stages == ["version", "compile"]
+        assert outcome.result.status is ResultStatus.PROVED
+        assert outcome.receipt.native_identity.actual_version == "test"
+
+    assert outcome.receipt.accepted is (missing is None)
+    assert outcome.receipt.expected_proposition_checked is (missing is None)
 
 
 @pytest.mark.parametrize(
