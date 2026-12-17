@@ -1100,3 +1100,90 @@ def test_mutating_routed_goal_cannot_relabel_a_proved_statement(field):
         selected = replace(checked, formula_id="different-formula")
     with pytest.raises(ProofFeedbackTrustError, match=f"routed proof {field}"):
         build_legal_ir_proof_feedback_record(selected, route_result=route, versions=_versions())
+
+
+@pytest.mark.parametrize("typed", [False, True], ids=["mapping", "typed"])
+@pytest.mark.parametrize(
+    "receipt_changes, error, eligible",
+    [
+        pytest.param({}, None, True, id="matching-failure"),
+        pytest.param(
+            {"obligation_id": "other-obligation"}, "receipt obligation", False,
+            id="foreign-obligation",
+        ),
+        pytest.param(
+            {"obligation_id": None}, "receipt obligation", False, id="missing-obligation",
+        ),
+        pytest.param(
+            {"input_formula_id": "other-formula"}, "receipt formula", False, id="foreign-formula",
+        ),
+        pytest.param(
+            {"input_formula_id": None}, "receipt formula", False, id="missing-formula",
+        ),
+        pytest.param(
+            {
+                "obligation_id": "other-obligation",
+                "native_reconstruction": False,
+                "reconstruction_status": "not_attempted",
+                "outcome": "backend_proof",
+            },
+            None,
+            False,
+            id="no-attempt",
+        ),
+        pytest.param(
+            {"obligation_id": "other-obligation", "receipt_id": None},
+            None,
+            False,
+            id="no-receipt-id",
+        ),
+    ],
+)
+def test_reconstruction_failure_feedback_requires_matching_receipt_identity(
+    typed, receipt_changes, error, eligible
+):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer_translation import (
+        HammerReconstructionReceipt,
+    )
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import (
+        LegalIRProofObligation,
+    )
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackTrustError,
+    )
+
+    obligation = LegalIRProofObligation(
+        "authored-obligation", "authored predicate", "fixture", "deontic.ir", "fixture",
+        formula_id="authored-formula",
+    )
+    receipt = {
+        "receipt_id": "authored-failed-receipt",
+        "obligation_id": obligation.obligation_id,
+        "input_formula_id": obligation.formula_id,
+        "outcome": "native_reconstruction_failed",
+        "translation_succeeded": True,
+        "translation_failed": False,
+        "backend_proved": True,
+        "native_reconstruction": True,
+        "native_reconstruction_verified": False,
+        "reconstruction_status": "failed",
+        "checker": "authored-checker",
+        "trusted": False,
+        "trust_status": "untrusted",
+        "trust_reason": "native_reconstruction_failed",
+    }
+    receipt.update(receipt_changes)
+    receipt = {key: value for key, value in receipt.items() if value is not None}
+    supplied_receipt = HammerReconstructionReceipt.from_dict(receipt) if typed else receipt
+
+    if error is not None:
+        with pytest.raises(ProofFeedbackTrustError, match=error):
+            build_legal_ir_proof_feedback_record(obligation, reconstruction_receipt=supplied_receipt)
+        return
+    record = build_legal_ir_proof_feedback_record(obligation, reconstruction_receipt=supplied_receipt)
+    assert record.eligible_for_training is eligible
+    assert record.training_label is (
+        ProofFeedbackLabel.RECONSTRUCTION_FAILURE if eligible else ProofFeedbackLabel.NO_TRUSTED_SIGNAL
+    )
+    if eligible:
+        assert record.receipt_ids == ("authored-failed-receipt",)

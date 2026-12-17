@@ -9210,3 +9210,18 @@ Lean cases. The new fictional theorem checks the strict March 1
 deadline and its origin condition and waiver for arbitrary interpretations.
 Lean reported no axioms for that theorem. The result establishes fidelity
 to the authored controlled fixture within the declared interpretation.
+
+### Preserve proof policy and failed-reconstruction identity
+
+Typed proof interchange reports validation under the policy carried by
+the artifact. Refused proof evidence can still be serialized with its
+diagnostics. When a serialized policy supplies its SHA256, loading checks
+that fingerprint against the decoded policy. Older policies that omit
+the fingerprint still use the existing format.
+
+A failed reconstruction receipt can supply a negative feedback label
+only for its selected obligation and, when selected, its exact formula.
+Matching failures still supply negative evidence when the receipt
+records the attempt and its ID. These checks concern authored receipt
+data and the feedback boundary. Independent receipt authentication and
+statutory review remain separate.

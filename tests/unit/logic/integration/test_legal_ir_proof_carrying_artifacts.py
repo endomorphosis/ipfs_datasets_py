@@ -25,6 +25,7 @@ from ipfs_datasets_py.logic.integration.reasoning import (
     assert_legal_ir_proof_carrying_artifact_valid,
     build_legal_ir_build_manifest,
     build_legal_ir_proof_carrying_artifact,
+    export_legal_ir_interchange,
     legal_ir_proof_carrying_artifact,
     load_legal_ir_proof_carrying_artifact,
     save_legal_ir_proof_carrying_artifact,
@@ -281,6 +282,35 @@ def test_artifact_packages_all_evidence_and_validates_for_consumers(tmp_path) ->
     assert loaded.to_dict() == payload
 
 
+@pytest.mark.parametrize("consumer", ["validate", "load", "export"])
+@pytest.mark.parametrize("fingerprint", ["matching", "omitted", "mismatched"])
+def test_consumers_check_carried_policy_fingerprint(tmp_path, consumer: str, fingerprint: str) -> None:
+    artifact = _artifact()
+    payload = artifact.to_dict()
+    if fingerprint == "omitted":
+        del payload["verification_policy"]["policy_sha256"]
+    elif fingerprint == "mismatched":
+        # Change the persisted policy pin without resealing the package or its policy.
+        payload["verification_policy"]["policy_sha256"] = "0" * 64
+
+    def read_policy():
+        if consumer == "validate":
+            result = validate_legal_ir_proof_carrying_artifact(payload)
+            assert result.valid
+            return result.policy.to_dict()
+        if consumer == "load":
+            path = tmp_path / "proof-carrying.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            return load_legal_ir_proof_carrying_artifact(path, validate=True).verification_policy.to_dict()
+        return export_legal_ir_interchange(json.dumps(payload), "proof").payload["verification_policy"]
+
+    if fingerprint == "mismatched":
+        with pytest.raises(LegalIRProofArtifactError, match="Verification policy SHA256 differs from its payload"):
+            read_policy()
+    else:
+        assert read_policy() == artifact.verification_policy.to_dict()
+
+
 def test_consumer_rejects_stale_payload_and_manifest_expectations() -> None:
     payload = _artifact().to_dict()
     payload["legal_ir_outputs"]["deontic"]["rule_ids"].append("rule-added-after-proof")
@@ -492,8 +522,7 @@ def test_receipt_translation_id_identifies_one_record(duplicate: str) -> None:
         assert "ambiguous_receipt_translation" in {item.code for item in result.diagnostics}
 
 
-@pytest.mark.parametrize("order", ["backend-first", "native-first"])
-def test_strict_native_policy_requires_one_complete_receipt(order: str) -> None:
+def _split_native_receipts():
     trusted_backend = dict(
         _receipt(),
         receipt_id="receipt-trusted-backend",
@@ -511,7 +540,12 @@ def test_strict_native_policy_requires_one_complete_receipt(order: str) -> None:
         trust_status="untrusted",
         trusted=False,
     )
-    receipts = (trusted_backend, untrusted_native)
+    return trusted_backend, untrusted_native
+
+
+@pytest.mark.parametrize("order", ["backend-first", "native-first"])
+def test_strict_native_policy_requires_one_complete_receipt(order: str) -> None:
+    receipts = _split_native_receipts()
     if order == "native-first":
         receipts = receipts[::-1]
     artifact = _artifact_with_receipts(*receipts)
@@ -527,6 +561,26 @@ def test_strict_native_policy_requires_one_complete_receipt(order: str) -> None:
 
     corroborated = _artifact_with_receipts(*receipts, _receipt())
     assert validate_legal_ir_proof_carrying_artifact(corroborated.to_dict()).valid
+
+
+@pytest.mark.parametrize("input_kind", ["typed", "mapping", "serialized"])
+@pytest.mark.parametrize("complete", [False, True], ids=["split", "corroborated"])
+def test_proof_interchange_reports_the_carried_verification_policy(input_kind: str, complete: bool) -> None:
+    receipts = _split_native_receipts()
+    if complete:
+        receipts = (*receipts, _receipt())
+    artifact = _artifact_with_receipts(*receipts)
+    expected = validate_legal_ir_proof_carrying_artifact(artifact)
+    assert expected.valid is complete
+    if not complete:
+        assert "trusted_native_receipt_missing" in {item.code for item in expected.diagnostics}
+
+    inputs = {"typed": artifact, "mapping": artifact.to_dict(), "serialized": artifact.canonical_json()}
+    exported = export_legal_ir_interchange(inputs[input_kind], "proof")
+    assert exported.payload["verification_policy"] == artifact.verification_policy.to_dict()
+    validation = exported.payload["evidence"]["validation"]
+    assert validation["valid"] is complete
+    assert validation == expected.to_dict()
 
 
 def test_strict_native_policy_checks_the_matching_receipt_formula() -> None:

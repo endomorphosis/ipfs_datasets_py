@@ -205,7 +205,7 @@ class LegalIRProofVerificationPolicy:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "LegalIRProofVerificationPolicy":
-        return cls(
+        policy = cls(
             policy_id=str(data.get("policy_id") or ""),
             require_build_manifest=bool(data.get("require_build_manifest", True)),
             require_valid_build_manifest=bool(data.get("require_valid_build_manifest", True)),
@@ -243,6 +243,11 @@ class LegalIRProofVerificationPolicy:
                 data.get("schema_version") or LEGAL_IR_PROOF_VERIFICATION_POLICY_SCHEMA_VERSION
             ),
         )
+        if "policy_sha256" in data:
+            digest = data["policy_sha256"]
+            if type(digest) is not str or digest != policy.policy_sha256:
+                raise LegalIRProofArtifactError("Verification policy SHA256 differs from its payload")
+        return policy
 
 
 @dataclass(frozen=True)
