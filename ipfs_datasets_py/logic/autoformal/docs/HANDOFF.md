@@ -7262,3 +7262,22 @@ different pairs. This includes every three-vertex directed graph with
 optional loops as a reference, with two comparisons per reference.
 NetworkX was used only for the independent check. These results do
 not establish legal source correspondence, admission or Lean proof.
+
+## LIR-23 binds resumable census rows to their source generation
+
+A restored database previously borrowed a different manifest's source
+identity. A four-row census reported complete under a two-row source marker.
+A partially restored database mixed occurrence rows from two source
+generations. The [source census](../../../../docs/autoencoders/uscode_source_census.md)
+now initializes its own manifest digest atomically with its tables and
+cursor, then verifies that digest before resuming or exporting counts.
+Commit-time source and ledger changes roll back the batch. The optional
+tokenizer's identity is checked after loading.
+
+All 47 local census and intake tests passed. In a separate authored fixture,
+the process stopped during its second batch with a live WAL. The CLI recovered
+the committed cursor and completed all three occurrences without duplication.
+The original archived partial census at cursor 128 still has 18,342
+occurrences on its own source epoch. Start a new generation to use the current
+writer. Corpus completeness and statutory interpretation still require
+independent evidence.
