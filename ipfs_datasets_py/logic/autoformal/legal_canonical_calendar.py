@@ -34,7 +34,18 @@ _CALENDAR_CHOICES = {"temporal_kind": "before_calendar_date", "calendar": "prole
     "upper_inclusive": False, "expired_deadline_policy": "empty_witness_interval"}
 _EFFECTIVE_LITERAL = re.compile(r"effective (from|through) ([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _EFFECTIVE_PREFIX = re.compile(r"\s*effective(?:\s+|[-_])(from|through)\b", re.IGNORECASE)
-_EFFECTIVE_SOURCE_MARKER = re.compile(r"(?: Temporal: |; )effective (?:from|through)\b")
+_TYPED_DEADLINE_LEAD = (
+    r"(?:within|less than) [^.;\s]+ (?:calendar|business) days? (?:after|from|before) event\b"
+    r"|(?:on or before|before|after) (?:event or instant|event|instant)\b")
+_TYPED_DEADLINE_PREFIX = re.compile(_TYPED_DEADLINE_LEAD)
+_TYPED_CALENDAR_SOURCE_MARKER = re.compile(
+    rf"(?: Temporal: |; )(?:effective (?:from|through)\b|{_TYPED_DEADLINE_LEAD})")
+_CIVIL_DEADLINE_CHOICES = {
+    "temporal_kind": "inclusive_civil_event_deadline",
+    "origin": "caller_supplied_evaluation_date_ordinal",
+    "lower_inclusive": False,
+    "upper_inclusive": True,
+}
 _EFFECTIVE_PLACEMENT = "activation_at_evaluation_origin_before_modality"
 _EFFECTIVE_CHOICES = {
     "effective_from": {"placement": _EFFECTIVE_PLACEMENT, "lower_inclusive": True},
@@ -120,14 +131,15 @@ def _effective_literal(literal, direction):
     return _civil_calendar_date(match[2])
 
 
-def _has_effective_date(candidate):
+def _has_typed_calendar_source(candidate):
     if type(candidate) is not dict or type(candidate.get("canonical_ir")) is not dict:
         return False
     rules = candidate["canonical_ir"].get("rules")
     if type(rules) is list and any(
         type(rule) is dict and any(
             type(rule.get(facet)) is list and any(
-                type(literal) is str and _EFFECTIVE_PREFIX.match(literal) for literal in rule[facet])
+                type(literal) is str and (_EFFECTIVE_PREFIX.match(literal) or _TYPED_DEADLINE_PREFIX.match(literal))
+                for literal in rule[facet])
             for facet in ("conditions", "exceptions", "temporal"))
         for rule in rules
     ):
@@ -141,7 +153,7 @@ def _has_effective_date(candidate):
         return False
     decoder = json.JSONDecoder()
     position = 0
-    for marker in _EFFECTIVE_SOURCE_MARKER.finditer(text):
+    for marker in _TYPED_CALENDAR_SOURCE_MARKER.finditer(text):
         while (quote := text.find('"', position, marker.start())) != -1:
             try:
                 _, position = decoder.raw_decode(text, quote)
@@ -150,6 +162,18 @@ def _has_effective_date(candidate):
         if position <= marker.start():
             return True
     return False
+
+
+def _civil_deadline(literal):
+    if _TYPED_DEADLINE_PREFIX.match(literal) is None:
+        return None
+    from ..TDFOL.compiler_repairs import parse_temporal_deadline
+
+    deadline = parse_temporal_deadline(literal)
+    if (deadline is None or deadline.anchor_type != "event" or deadline.relation != "after"
+            or not deadline.inclusive or deadline.unit not in ("calendar_days", "business_days")):
+        raise ValueError("exact inclusive calendar or business deadline after a named event required")
+    return deadline
 
 
 def _rule_temporals(rule):
@@ -166,17 +190,19 @@ def _rule_temporals(rule):
         else:
             if deadline is not None:
                 raise ValueError("one deadline temporal atom per rule")
-            if literal.startswith("before "):
-                parse_calendar_literal(literal)
-            elif not previous._DURATION.fullmatch(literal):
-                raise ValueError("unsupported temporal atom")
+            if _civil_deadline(literal) is None:
+                if literal.startswith("before "):
+                    parse_calendar_literal(literal)
+                elif not previous._DURATION.fullmatch(literal):
+                    raise ValueError("unsupported temporal atom")
             deadline = (index, literal)
-    if bounds and deadline is not None and not deadline[1].startswith("before "):
-        raise ValueError("effective dates require an explicit absolute before-deadline when combined")
+    if (bounds and deadline is not None and not deadline[1].startswith("before ")
+            and not _TYPED_DEADLINE_PREFIX.match(deadline[1])):
+        raise ValueError("effective dates require an explicit civil or absolute deadline when combined")
     return bounds, deadline
 
 
-def _compile_effective_source(source_text):
+def _compile_typed_calendar_source(source_text):
     pins = _effective_producer_pins()
     from ..TDFOL import compiler_repairs
     from ..legal_ir import extended_compiler, extended_contracts, extended_decompiler
@@ -187,12 +213,15 @@ def _compile_effective_source(source_text):
         raise ValueError("effective-date source producer import path differs")
     typed = extended_compiler.compile_extended(
         source_text, profile=extended_decompiler.EFFECTIVE_DATE_PROSE_PROFILE)
+    if typed is None:
+        typed = extended_compiler.compile_extended(
+            source_text, profile=extended_decompiler.TYPED_DEADLINE_PROSE_PROFILE)
     if _effective_producer_pins() != pins:
         raise ValueError("effective-date source producer pins changed during replay")
     return typed
 
 
-def _effective_source_candidate(source_text, candidate_id):
+def _typed_calendar_source_candidate(source_text, candidate_id):
     if type(source_text) is not str or not source_text.strip():
         raise ValueError("bounded nonblank full source required")
     try:
@@ -201,10 +230,12 @@ def _effective_source_candidate(source_text, candidate_id):
         raise ValueError("valid effective-date UTF-8 source required") from error
     if len(source_raw) > previous.MAX_SOURCE_BYTES:
         raise ValueError("bounded nonblank full source required")
-    typed = _compile_effective_source(source_text)
+    typed = _compile_typed_calendar_source(source_text)
     from ..legal_ir import extended_contracts
+    from ..TDFOL.compiler_repairs import TemporalDeadline, render_temporal_deadline
 
-    if type(typed) is not extended_contracts.ExtendedEffectiveDateLegalIR:
+    if type(typed) not in (extended_contracts.ExtendedEffectiveDateLegalIR,
+                           extended_contracts.ExtendedDeadlineLegalIR):
         raise ValueError("exact controlled effective-date source required")
     rules, source_occurrences = [], {}
     for source_index, statement in enumerate(typed.statements):
@@ -216,7 +247,12 @@ def _effective_source_candidate(source_text, candidate_id):
                 temporal.append("effective from " + atom.effective_from)
             elif type(atom) is extended_contracts.EffectiveThrough:
                 temporal.append("effective through " + atom.effective_through)
-            elif type(atom) is str and not _EFFECTIVE_PREFIX.match(atom):
+            elif type(atom) is TemporalDeadline:
+                literal = render_temporal_deadline(atom)
+                if _civil_deadline(literal) != atom:
+                    raise ValueError("typed civil deadline differs from its exact prose")
+                temporal.append(literal)
+            elif type(atom) is str and not (_EFFECTIVE_PREFIX.match(atom) or _TYPED_DEADLINE_PREFIX.match(atom)):
                 temporal.append(atom)
             else:
                 raise ValueError("effective-date calendar cannot convert this source temporal atom")
@@ -239,9 +275,19 @@ def _effective_source_candidate(source_text, candidate_id):
                        "canonical_to_source_statement_index": source_order}
 
 
+def candidate_from_typed_calendar_prose(source_text, *, candidate_id):
+    """Build an exact canonical candidate for caller interpretation of typed calendar prose."""
+    candidate, _ = _typed_calendar_source_candidate(source_text, candidate_id)
+    return candidate
+
+
 def candidate_from_effective_date_prose(source_text, *, candidate_id):
     """Build a canonical candidate from exact controlled effective-date prose."""
-    candidate, _ = _effective_source_candidate(source_text, candidate_id)
+    from ..legal_ir.extended_contracts import EFFECTIVE_DATE_IR_SCHEMA
+
+    candidate, typed = _typed_calendar_source_candidate(source_text, candidate_id)
+    if typed["typed_source_ir"]["schema"] != EFFECTIVE_DATE_IR_SCHEMA:
+        raise ValueError("exact controlled effective-date source required")
     return candidate
 
 
@@ -249,7 +295,7 @@ def _checked_calendar_candidate(candidate, effective):
     checked = _candidate(candidate, effective=effective)
     if not effective:
         return checked, None
-    replay, typed = _effective_source_candidate(checked["source_text"], checked["candidate_id"])
+    replay, typed = _typed_calendar_source_candidate(checked["source_text"], checked["candidate_id"])
     if replay != checked:
         raise ValueError("effective-date source replay differs from the canonical candidate")
     return checked, typed
@@ -275,9 +321,9 @@ def _candidate(candidate, *, effective=False):
             for literal in rule[facet]:
                 base._text(literal, facet)
         if effective:
-            if any(_EFFECTIVE_PREFIX.match(literal)
+            if any(_EFFECTIVE_PREFIX.match(literal) or _TYPED_DEADLINE_PREFIX.match(literal)
                    for facet in ("conditions", "exceptions") for literal in rule[facet]):
-                raise ValueError("effective dates cannot be hidden as opaque qualifiers")
+                raise ValueError("typed calendar clauses cannot be hidden as opaque qualifiers")
             _rule_temporals(rule)
         elif len(rule["temporal"]) > 1:
             raise ValueError("one temporal atom per rule required")
@@ -307,9 +353,16 @@ def _declaration_skeleton(rule, formula, index, effective):
     temporal = None
     if deadline is not None:
         temporal_index, literal = deadline
-        fields = set(_CALENDAR_CHOICES) | {"date", "date_ordinal"} if literal.startswith("before ") else {
-            "temporal_kind", "quantity", "unit", "time_domain", "origin", "lower_inclusive", "upper_inclusive"}
-        temporal = dict.fromkeys(fields)
+        civil = _civil_deadline(literal) if effective else None
+        if civil is not None:
+            temporal = dict.fromkeys((*_CIVIL_DEADLINE_CHOICES, "anchor_date", "anchor_ordinal",
+                                      "date", "date_ordinal", "workday_calendar"))
+            temporal["deadline"] = civil.to_dict()
+        elif literal.startswith("before "):
+            temporal = dict.fromkeys((*_CALENDAR_CHOICES, "date", "date_ordinal"))
+        else:
+            temporal = dict.fromkeys(("temporal_kind", "quantity", "unit", "time_domain", "origin",
+                                      "lower_inclusive", "upper_inclusive"))
         temporal.update(source_index=len(rule["conditions"]) + temporal_index, source_text=literal)
     result = {"formula_index": index, "original_formula_sha256": native.digest(formula),
         "kind": "activation_guarded_legal_rule", "activation_scope": None, "exception_scope": None,
@@ -345,7 +398,7 @@ def _interpretation_skeleton(candidate, projection, mapping, typed):
 def interpretation_skeleton(candidate):
     """Return unfilled explicit calendar choices with exact source identity."""
     producer_pins()
-    effective = _has_effective_date(candidate)
+    effective = _has_typed_calendar_source(candidate)
     if not effective and not _has_calendar(candidate):
         return previous.interpretation_skeleton(candidate)
     try:
@@ -356,34 +409,91 @@ def interpretation_skeleton(candidate):
         raise ValueError("invalid canonical calendar candidate") from error
 
 
-def _calendar_body(formula, declaration, literal_bindings):
+def _explicit_civil_date(text):
+    if type(text) is not str or len(text) != 10:
+        raise ValueError("exact ISO civil date required")
+    parsed = date.fromisoformat(text)
+    if parsed.isoformat() != text:
+        raise ValueError("exact ISO civil date required")
+    return parsed
+
+
+def _civil_deadline_interpretation(temporal, deadline):
+    from ..TDFOL.compiler_repairs import CivilWorkdayCalendar, evaluate_civil_deadline
+
+    previous._closed(temporal, set(_CIVIL_DEADLINE_CHOICES) |
+        {"deadline", "anchor_date", "anchor_ordinal", "date", "date_ordinal",
+         "workday_calendar", "source_index", "source_text"}, "civil event deadline declaration")
+    if previous._wire(temporal["deadline"]) != previous._wire(deadline.to_dict()):
+        raise ValueError("explicit civil event deadline differs from its typed source")
+    anchor = _explicit_civil_date(temporal["anchor_date"])
+    supplied = temporal["workday_calendar"]
+    calendar, observed_calendar = None, None
+    if deadline.unit == "business_days":
+        previous._closed(supplied, {"first_date", "last_date", "workdays"}, "civil workday calendar")
+        if type(supplied["workdays"]) is not list:
+            raise ValueError("complete ordered workday dates required")
+        calendar = CivilWorkdayCalendar(_explicit_civil_date(supplied["first_date"]),
+            _explicit_civil_date(supplied["last_date"]),
+            tuple(_explicit_civil_date(day) for day in supplied["workdays"]))
+        observed_calendar = {"first_date": calendar.first_date.isoformat(), "last_date": calendar.last_date.isoformat(),
+                             "workdays": [day.isoformat() for day in calendar.workdays]}
+    elif supplied is not None:
+        raise ValueError("calendar-day deadline requires no workday calendar")
+    due = evaluate_civil_deadline(deadline, anchor, workday_calendar=calendar)
+    expected = {**_CIVIL_DEADLINE_CHOICES, "anchor_date": anchor.isoformat(), "anchor_ordinal": anchor.toordinal(),
+                "date": due.isoformat(), "date_ordinal": due.toordinal()}
+    for field, value in expected.items():
+        if type(temporal[field]) is not type(value) or temporal[field] != value:
+            raise ValueError("explicit civil event deadline declaration differs: " + field)
+    return {**expected, "deadline": deadline.to_dict(), "workday_calendar": observed_calendar,
+            "interval": "origin_inclusive_trigger_exclusive_due_inclusive",
+            "expired_interval": "empty_witness_set", "date_literal": temporal["source_text"],
+            "origin_domain": "Nat_day_ordinals_at_least1"}
+
+
+def _calendar_body(formula, declaration, literal_bindings, *, civil=None):
     temporal = declaration["temporal"]
-    previous._closed(temporal, set(_CALENDAR_CHOICES) | {"date", "date_ordinal", "source_index", "source_text"}, "calendar declaration")
-    expected_date = parse_calendar_literal(temporal["source_text"])
-    for field, expected in (_CALENDAR_CHOICES | expected_date).items():
-        if type(temporal[field]) is not type(expected) or temporal[field] != expected:
-            raise ValueError("explicit calendar declaration differs: " + field)
+    if civil is not None:
+        evidence = _civil_deadline_interpretation(temporal, civil)
+        witness_bound = f"{evidence['anchor_ordinal']} < u ∧ u ≤ {evidence['date_ordinal']}"
+    else:
+        previous._closed(temporal, set(_CALENDAR_CHOICES) | {"date", "date_ordinal", "source_index", "source_text"},
+                         "calendar declaration")
+        expected_date = parse_calendar_literal(temporal["source_text"])
+        for field, expected in (_CALENDAR_CHOICES | expected_date).items():
+            if type(temporal[field]) is not type(expected) or temporal[field] != expected:
+                raise ValueError("explicit calendar declaration differs: " + field)
+        witness_bound = f"u < {expected_date['date_ordinal']}"
+        evidence = {**expected_date, "origin_domain": "Nat_day_ordinals_at_least1",
+            "interval": "origin_inclusive_deadline_exclusive", "expired_interval": "empty_witness_set",
+            "date_literal": temporal["source_text"]}
     if declaration["activation_scope"] != "all_conditions_at_evaluation_origin":
         raise ValueError("explicit activation-at-evaluation-origin scope required")
     if declaration["exception_scope"] != "activation_time_waiver":
         raise ValueError("calendar profile requires explicit activation-time waiver; per-tick calendar exceptions are unsupported")
     if declaration["kind"] != "activation_guarded_legal_rule":
         raise ValueError("explicit activation-guarded rule kind required")
-    # The last native condition is the separately ledgered canonical date.
-    activations = native._bindings(formula["conditions"], declaration["conditions"], label="condition",
-        indices=list(range(len(formula["conditions"]) - 1)), literal_bindings=literal_bindings)
+    # Date bounds are already removed from the lowering copy. The
+    # remaining temporal slot is the separately declared deadline.
+    conditions = formula["conditions"]
+    deadline_index = temporal["source_index"]
+    if (type(deadline_index) is not int or not 0 <= deadline_index < len(conditions)
+            or conditions[deadline_index] != temporal["source_text"]):
+        raise ValueError("calendar deadline source index differs")
+    activation_indices = [index for index in range(len(conditions)) if index != deadline_index]
+    activations = native._bindings(conditions, declaration["conditions"], label="condition",
+        indices=activation_indices, literal_bindings=literal_bindings)
     exemptions = native._bindings(formula["exceptions"], declaration["exceptions"], label="exception",
         indices=list(range(len(formula["exceptions"]))), literal_bindings=literal_bindings)
     # Existing duration-looking qualifiers must not bypass native duration checks
     # by entering the calendar route as ordinary conditions.
-    if any(previous._DURATION.fullmatch(literal) or _CALENDAR.fullmatch(literal)
-           for literal in formula["conditions"][:-1]):
+    if any(previous._DURATION.fullmatch(conditions[index]) or _CALENDAR.fullmatch(conditions[index])
+           or _TYPED_DEADLINE_PREFIX.match(conditions[index]) for index in activation_indices):
         raise ValueError("temporal literal cannot be hidden as an activation condition")
     atom = base._predicate({key: formula["predicate"][key] for key in ("name", "arguments")})
-    ordinal = expected_date["date_ordinal"]
-    # Day0 is outside the declared date epoch. Guard the evaluation origin in
-    # the interval itself, not outside the modality where falsehood is vacuous.
-    interval = "(fun origin => 1 ≤ origin ∧ ∃ u, origin ≤ u ∧ u < " + str(ordinal) + " ∧ " + atom + " u)"
+    # The interval is evaluated at the origin selected by the modality.
+    interval = f"(fun origin => 1 ≤ origin ∧ ∃ u, origin ≤ u ∧ {witness_bound} ∧ {atom} u)"
     body = '(i.modal ' + native.string("deontic:" + formula["operator"]["symbol"]) + \
         ' [] (some "explicit-calendar:proleptic-gregorian-day1") ' + interval + ')'
     guards = [native._expression(expression, "t") for expression in activations]
@@ -391,9 +501,7 @@ def _calendar_body(formula, declaration, literal_bindings):
         guards.append("(¬ (" + " ∨ ".join(native._expression(expression, "t") for expression in exemptions) + "))")
     if guards:
         body = "(fun t => (" + " ∧ ".join(guards) + ") → " + body + " t)"
-    return body, {"date": expected_date["date"], "date_ordinal": ordinal,
-        "origin_domain": "Nat_day_ordinals_at_least1", "interval": "origin_inclusive_deadline_exclusive",
-        "expired_interval": "empty_witness_set", "date_literal": temporal["source_text"]}
+    return body, evidence
 
 
 def _effective_lowering_copy(formula, declaration, declared):
@@ -439,7 +547,7 @@ def prepare_canonical_qualified(candidate, interpretation):
     """Emit explicit calendar semantics; delegate noncalendar inputs unchanged."""
     producer_pins()
     explicit = type(interpretation) is dict and interpretation.get("schema") == EFFECTIVE_INTERPRETATION_SCHEMA
-    effective = explicit or _has_effective_date(candidate)
+    effective = explicit or _has_typed_calendar_source(candidate)
     if not effective and not _has_calendar(candidate):
         return previous.prepare_canonical_qualified(candidate, interpretation)
     try:
@@ -454,7 +562,8 @@ def prepare_canonical_qualified(candidate, interpretation):
                 raise ValueError("exact canonical-to-source statement indices required")
         if any(interpretation[key] != skeleton[key] for key in skeleton if key != "formulas"):
             raise ValueError("calendar interpretation candidate/source/canonical/mapping binding differs")
-        if len(previous._wire(interpretation)) > previous.MAX_IR_BYTES:
+        interpretation_wire = previous._wire(interpretation)
+        if len(interpretation_wire) > previous.MAX_IR_BYTES:
             raise ValueError("calendar interpretation exceeds byte bound")
         declarations, formulas = interpretation["formulas"], projection["payload"]["formulas"]
         if type(declarations) is not list or len(declarations) != len(formulas):
@@ -477,11 +586,15 @@ def prepare_canonical_qualified(candidate, interpretation):
             bounds = {}
             if effective:
                 formula, declaration, bounds = _effective_lowering_copy(formula, declaration, declared)
-            if temporal is not None and temporal["source_text"].startswith("before "):
-                body, typed = _calendar_body(formula, declaration, bindings)
-                typed_temporal.append(dict(typed, formula_index=index, canonical_temporal_index=0,
-                                           native_condition_index=temporal["source_index"]))
-                operators.extend(["activation_all", "activation_time_waiver", "before_calendar_date", formula["operator"]["symbol"]])
+            civil = _civil_deadline(temporal["source_text"]) if effective and temporal is not None else None
+            if temporal is not None and (civil is not None or temporal["source_text"].startswith("before ")):
+                body, typed = _calendar_body(formula, declaration, bindings, civil=civil)
+                native_index = temporal["source_index"]
+                typed_temporal.append(dict(typed, formula_index=index,
+                    canonical_temporal_index=native_index - len(declared["conditions"]),
+                    native_condition_index=native_index))
+                kind = "inclusive_civil_event_deadline" if civil is not None else "before_calendar_date"
+                operators.extend(["activation_all", "activation_time_waiver", kind, formula["operator"]["symbol"]])
             else:
                 body, ops = native._formula(formula, declaration, "deontic", bindings)
                 operators.extend(ops)
@@ -514,12 +627,17 @@ def prepare_canonical_qualified(candidate, interpretation):
             "origin_provenance_scope": "whole_source_identity_not_qualifier_span_alignment",
             "old_unqualified_lowering_equivalence_verified": False, "clock_unit_conversion_verified": False,
             "assumptions": ["The caller declares proleptic Gregorian dates with 0001-01-01 ordinal1 and supplies the evaluation date ordinal.",
-                "Calendar intervals require origin>=1 and a witness at origin<=u<the absolute deadline ordinal.",
-                "A deadline at/before origin gives an empty witness interval; the interpretation of deontic modalities remains a parameter.",
+                "An absolute before-deadline requires origin>=1 and a witness at origin<=u<the deadline ordinal.",
+                "An absolute before-deadline at/before origin gives an empty witness interval; deontic interpretation remains a parameter.",
                 "Conditions and activation-waiver exceptions are tested at the evaluation origin outside the modality.",
-                "Calendar days have no timezone, business-day convention, real clock attestation or inferred triggering event.",
+                "Civil days use no timezone, automatic holiday lookup, real clock attestation or inferred triggering event.",
                 "For mixed calendar/duration rules, tick/unit conversion and a shared real-world clock are not established.",
                 "Declared qualifier expressions, source semantics, predicate meanings, norm truth and actual compliance are unverified."]}
+        if any("deadline" in row for row in typed_temporal):
+            lowered["assumptions"].append(
+                "The caller supplies the named event's civil date and, for business deadlines, the complete "
+                "workday list in its declared coverage. A witness is strictly after the trigger, at or after "
+                "the modal origin, and on or before the computed due date.")
         schema, profile, profile_path = SCHEMA, PROFILE, "/explicit-calendar/v1"
         evidence = {}
         if effective:
@@ -537,15 +655,19 @@ def prepare_canonical_qualified(candidate, interpretation):
                     "Any separately declared deadline still governs its own witness interval.")
             if _effective_producer_pins() != pins:
                 raise ValueError("effective-date source or lowering producer pins changed")
-        payload = {"schema": schema, **evidence, "original": projection, "interpretation": interpretation,
-            "interpretation_sha256": digest(interpretation), "source_ref": source_ref.to_dict(),
+        if previous._wire(interpretation) != interpretation_wire:
+            raise ValueError("calendar interpretation changed during qualification")
+        selected_interpretation = json.loads(interpretation_wire)
+        interpretation_digest = hashlib.sha256(interpretation_wire).hexdigest()
+        payload = {"schema": schema, **evidence, "original": projection, "interpretation": selected_interpretation,
+            "interpretation_sha256": interpretation_digest, "source_ref": source_ref.to_dict(),
             "source_semantics_verified": False, "source_text_inference_executed": False, "admitted": False}
         return json.loads(previous._wire({"schema": schema, **evidence, "candidate_id": candidate["candidate_id"],
             "candidate_sha256": digest(candidate), "source_sha256": candidate["source_sha256"],
-            "canonical_ir_sha256": digest(candidate["canonical_ir"]), "interpretation_sha256": digest(interpretation),
+            "canonical_ir_sha256": digest(candidate["canonical_ir"]), "interpretation_sha256": interpretation_digest,
             "mapping_sha256": digest(mapping), "source_ref": source_ref.to_dict(),
             "original_canonical_ir": candidate["canonical_ir"], "reversible_mapping": mapping,
-            "native_projection": projection, "interpretation": interpretation, "declaration_scope": DECLARATION_SCOPE,
+            "native_projection": projection, "interpretation": selected_interpretation, "declaration_scope": DECLARATION_SCOPE,
             "qualified_projection": {"projection_id": projection["projection_id"] + profile_path,
                 "logic_family": "deontic", "profile": profile, "payload": payload, "producer_id": __name__},
             "lean_body": "\n".join(lines), "lowering_details": lowered, "producer_pins": pins if effective else producer_pins(),
