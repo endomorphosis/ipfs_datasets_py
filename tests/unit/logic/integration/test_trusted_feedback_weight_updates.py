@@ -33,11 +33,15 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.trusted_feedback_traine
 
 
 def _versions(compiler: str = "trusted-feedback-compiler-v1") -> ProofFeedbackVersions:
+    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
+    from tests.unit.logic.legal_ir.test_proof_cache import _fictional_cache_toolchain
+
     return ProofFeedbackVersions(
         compiler_version=compiler,
         solver_toolchain_version="z3-trusted-feedback-v1",
         lean_toolchain_version="lean-trusted-feedback-v1",
         theorem_registry_version="trusted-feedback-theorems-v1",
+        checked_lean_toolchain_sha256=stable_digest(_fictional_cache_toolchain().to_dict()),
     )
 
 
@@ -2837,3 +2841,93 @@ def test_heldout_membership_cannot_change_across_aliases_or_serialization(sample
         assert encoder.state.state_identity() == state
         if not case.endswith("-on-wire"):
             assert not evidence.production_writes_allowed
+
+
+@pytest.mark.parametrize("consumer", ["producer", "target", "primary", "auxiliary"])
+@pytest.mark.parametrize("binding", ["matching", "different-executable", "legacy-unbound"])
+def test_checked_feedback_toolchain_binding_survives_version_transition(samples, monkeypatch, consumer, binding):
+    """A compatible learner profile cannot relabel a proof checked by another toolchain."""
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackTrustError,
+        build_legal_ir_proof_feedback_record,
+    )
+    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
+    from tests.unit.logic.legal_ir.test_proof_cache import _fictional_native_identity
+
+    train, holdout = samples
+    record, target = _current_feedback_fixture(train, _versions())
+    proof = target.legal_proof_record
+    obligation, = proof.formalization_artifact().proof_obligations
+    context = target.expected_proof_context.to_dict()
+    receipt, = proof.theorem_receipt_results(expected_context=context, obligation_id=obligation.obligation_id)
+    assert receipt.digest == target.expected_proof_receipt_digest
+    toolchain = context["toolchain"]
+    selected_toolchain = toolchain
+    if binding == "different-executable":
+        alternate = _fictional_native_identity(executable="/fictional/next/lean", version=toolchain["version"])
+        selected_toolchain = {
+            **toolchain,
+            "executable": alternate.resolved_executable,
+            "metadata": {**toolchain["metadata"], "native_identity_digest": alternate.identity_digest},
+        }
+        assert selected_toolchain["version"] == toolchain["version"]
+        assert stable_digest(selected_toolchain) != stable_digest(toolchain)
+    profile = record.versions.to_dict()
+    profile.pop("checked_lean_toolchain_sha256", None)
+    if binding != "legacy-unbound":
+        profile["checked_lean_toolchain_sha256"] = stable_digest(selected_toolchain)
+    versions = ProofFeedbackVersions.from_dict(profile)
+    expected = binding == "matching"
+
+    if consumer == "producer":
+        if expected:
+            projected = build_legal_ir_proof_feedback_record(obligation, training_target=target, versions=versions)
+            assert projected.positive
+        else:
+            with pytest.raises(ProofFeedbackTrustError, match="checked Lean toolchain"):
+                build_legal_ir_proof_feedback_record(obligation, training_target=target, versions=versions)
+        return
+
+    offered = replace(record, record_id="", versions=versions)
+    offered = replace(offered, record_id=offered.expected_record_id)
+    wire = json.loads(json.dumps(offered.to_dict()))
+    detached = LegalIRProofFeedbackRecord.from_dict(wire)
+    assert detached.to_dict() == wire
+    if binding == "legacy-unbound":
+        assert "checked_lean_toolchain_sha256" not in wire["versions"]
+        assert detached.version_fingerprint == proof_feedback_content_digest(profile)
+    target = replace(target, expected_feedback_record_id=detached.record_id)
+    if consumer == "target":
+        assert target.matches(detached) is expected
+        return
+
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = encoder.state.to_dict()
+    targets = {target.obligation_id: target}
+    if consumer == "auxiliary":
+        outcome = encoder.train_proof_auxiliary_heads(
+            [detached], expected_versions=versions, current_proof_targets=targets, learning_rate=0,
+        )
+        assert outcome["eligible_count"] == int(expected)
+        assert outcome["applied_count"] == 0
+    else:
+        trainer = TrustedFeedbackTrainer(
+            encoder, expected_versions=versions,
+            config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+        )
+        update_calls = []
+
+        def stop_before_update(model, guidance, sample, *, feedback_id, learning_rate):
+            update_calls.append(feedback_id)
+            return False
+
+        monkeypatch.setitem(trainer.train.__globals__, "_apply_bounded_sample_update", stop_before_update)
+        outcome = trainer.train(
+            [detached], {train.sample_id: train},
+            ablation_evidence=_ablation(train.sample_id, holdout.sample_id), current_proof_targets=targets,
+        )
+        assert outcome.applied_count == 0
+        assert update_calls == ([detached.record_id] if expected else [])
+    assert encoder.state.to_dict() == before

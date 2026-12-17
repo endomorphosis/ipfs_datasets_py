@@ -550,6 +550,21 @@ def _fictional_kernel_receipt(request, *, toolchain=None):
         compiled_source_digest=lean.content_digest(compiled),approved_axioms=(),approved_imports=lean.LEAN_DEFAULT_APPROVED_IMPORTS,axiom_policy_digest=policy)
 
 
+def _fictional_cache_toolchain():
+    from ipfs_datasets_py.logic.backends.kernel import lean
+    from ipfs_datasets_py.logic.backends.kernel.wasm import CapabilityPlane, KernelToolchainBinding
+    from ipfs_datasets_py.logic.ir_core.claims import FrozenMap
+
+    policy = lean.lean_axiom_policy_digest(())
+    identity = _fictional_native_identity(version="fictional")
+    return KernelToolchainBinding(toolchain_id="fictional:lean-v3", kernel_id="lean", plane=CapabilityPlane.NATIVE,
+        executable=identity.resolved_executable, version=identity.actual_version,
+        metadata=FrozenMap({"approved_axioms": [], "approved_imports": list(lean.LEAN_DEFAULT_APPROVED_IMPORTS),
+            "axiom_policy_digest": policy, "native_identity_digest": identity.identity_digest,
+            "native_library_scope": identity.library_scope,
+            "verification_profile": lean.LEAN_KERNEL_VERIFICATION_PROFILE}))
+
+
 def _bound_fixture(*, extra_obligation: bool = False,
                    native_resource_profile: dict[str, Any] | None = None,
                    request_native_resource_profile: dict[str, Any] | None = None,
@@ -558,10 +573,6 @@ def _bound_fixture(*, extra_obligation: bool = False,
                    sample: LegalSample | None = None,
                    obligation_id: str = "obligation:fictional-cache",
                    artifact: FormalizationArtifact | None = None):
-    from ipfs_datasets_py.logic.backends.kernel import lean
-    from ipfs_datasets_py.logic.backends.kernel.wasm import CapabilityPlane, KernelToolchainBinding
-    from ipfs_datasets_py.logic.ir_core.claims import FrozenMap
-
     if sample is None:
         sample = _reviewed_fixture(sample_id="fictional-cache-provision", citation="FICTIONAL Test Act 1", section="1")
     if artifact is None:
@@ -574,14 +585,8 @@ def _bound_fixture(*, extra_obligation: bool = False,
     if extra_obligation:
         obligations += (replace(obligation, obligation_id="obligation:unproved-second"),)
     artifact = replace(artifact, assumptions=(assumption,), proof_obligations=obligations)
-    policy = lean.lean_axiom_policy_digest(())
-    identity = _fictional_native_identity(version="fictional")
-    toolchain = KernelToolchainBinding(toolchain_id="fictional:lean-v3", kernel_id="lean", plane=CapabilityPlane.NATIVE,
-        executable=identity.resolved_executable, version=identity.actual_version,
-        metadata=FrozenMap({"approved_axioms": [], "approved_imports": list(lean.LEAN_DEFAULT_APPROVED_IMPORTS),
-            "axiom_policy_digest": policy, "native_identity_digest": identity.identity_digest,
-            "native_library_scope": identity.library_scope,
-            "verification_profile": lean.LEAN_KERNEL_VERIFICATION_PROFILE}))
+    toolchain = _fictional_cache_toolchain()
+    policy = toolchain.metadata["axiom_policy_digest"]
     if native_resource_profile is not None:
         toolchain = replace(toolchain, metadata={**toolchain.metadata.to_dict(),
             "native_resource_profile": deepcopy(native_resource_profile)})

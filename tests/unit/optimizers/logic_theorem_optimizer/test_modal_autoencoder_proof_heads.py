@@ -33,11 +33,15 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder impor
 
 
 def _versions(compiler: str = "compiler-proof-heads-v1") -> ProofFeedbackVersions:
+    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
+    from tests.unit.logic.legal_ir.test_proof_cache import _fictional_cache_toolchain
+
     return ProofFeedbackVersions(
         compiler_version=compiler,
         solver_toolchain_version="z3-test-v1",
         lean_toolchain_version="lean-test-v1",
         theorem_registry_version="theorems-test-v1",
+        checked_lean_toolchain_sha256=stable_digest(_fictional_cache_toolchain().to_dict()),
     )
 
 

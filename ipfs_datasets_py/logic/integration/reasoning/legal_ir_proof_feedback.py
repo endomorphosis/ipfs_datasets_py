@@ -268,7 +268,12 @@ def _slot_features(
 
 @dataclass(frozen=True)
 class ProofFeedbackVersions:
-    """Identities which must match before a feedback record can train a model."""
+    """Identities which must match before a feedback record can train a model.
+
+    Positive checked feedback requires the lowercase SHA-256 of the exact
+    current kernel toolchain mapping, encoded as canonical JSON. The older
+    Lean version label remains a learner compatibility epoch.
+    """
 
     compiler_version: str = "unspecified"
     obligation_schema_version: str = LEGAL_IR_OBLIGATION_SCHEMA_VERSION
@@ -281,8 +286,14 @@ class ProofFeedbackVersions:
     lean_toolchain_version: str = "unspecified"
     theorem_registry_version: str = "unspecified"
     repair_taxonomy_version: str = "legal-ir-repair-labels-v1"
+    checked_lean_toolchain_sha256: str = ""
 
     def __post_init__(self) -> None:
+        toolchain_digest = self.checked_lean_toolchain_sha256
+        if type(toolchain_digest) is not str or (
+            toolchain_digest and not _SHA256_RE.fullmatch(toolchain_digest)
+        ):
+            raise ProofFeedbackError("checked Lean toolchain identity must be a SHA-256 digest")
         for name, value in self.to_dict().items():
             _require_safe_identifier(str(value), f"versions.{name}")
 
@@ -291,7 +302,7 @@ class ProofFeedbackVersions:
         return proof_feedback_content_digest(self.to_dict())
 
     def to_dict(self) -> dict[str, str]:
-        return {
+        result = {
             "compiler_version": self.compiler_version,
             "contract_registry_version": self.contract_registry_version,
             "lean_toolchain_version": self.lean_toolchain_version,
@@ -304,11 +315,17 @@ class ProofFeedbackVersions:
             "theorem_registry_version": self.theorem_registry_version,
             "translation_schema_version": self.translation_schema_version,
         }
+        # Keep historical record IDs and version fingerprints intact.
+        if self.checked_lean_toolchain_sha256:
+            result["checked_lean_toolchain_sha256"] = self.checked_lean_toolchain_sha256
+        return result
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> "ProofFeedbackVersions":
-        fields = cls.__dataclass_fields__
-        return cls(**{name: str(value[name]) for name in fields if name in value})
+        digest_field = "checked_lean_toolchain_sha256"
+        fields = {name: str(value[name]) for name in cls.__dataclass_fields__
+                  if name in value and name != digest_field}
+        return cls(**fields, checked_lean_toolchain_sha256=value.get(digest_field, ""))
 
 
 @dataclass(frozen=True)
@@ -1276,6 +1293,16 @@ class ProofFeedbackTrainingTarget:
         return (proof.content_digest == self.expected_legal_proof_digest
                 and proof.artifact_digest == self.expected_artifact_digest)
 
+    def _checked_toolchain_matches(self, versions: ProofFeedbackVersions | None) -> bool:
+        from ...ir_core.claims import stable_digest, thaw_json
+
+        context = self.expected_proof_context
+        if type(versions) is not ProofFeedbackVersions or context is None:
+            return False
+        toolchain = context.get("toolchain")
+        return (isinstance(toolchain, Mapping)
+                and versions.checked_lean_toolchain_sha256 == stable_digest(thaw_json(toolchain)))
+
     def matches(self, record: LegalIRProofFeedbackRecord) -> bool:
         if not (
             self.expected_feedback_record_id != ""
@@ -1294,6 +1321,8 @@ class ProofFeedbackTrainingTarget:
             return False
         if not record.positive:
             return self.legal_proof_record is None
+        if not self._checked_toolchain_matches(record.versions):
+            return False
         try:
             kernel = self._checked_kernel_feedback()
             # A frozen feedback record still owns mutable slot maps. Recheck
@@ -1433,6 +1462,8 @@ def build_legal_ir_proof_feedback_record(
             partition_policy=partition_policy,
             versions=versions,
         )
+        if not training_target._checked_toolchain_matches(projected.versions):
+            raise ProofFeedbackTrustError("feedback versions differ from the checked Lean toolchain")
         # Evidence, versions and slots may have been read after receipt replay.
         # Projection precedes independent selection of the feedback record ID.
         if not (training_target.selected_sample_is_current()
