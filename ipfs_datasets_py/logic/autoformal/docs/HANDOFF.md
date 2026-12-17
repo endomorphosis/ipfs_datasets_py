@@ -588,6 +588,15 @@ profiles and retains the content-hash check for earlier manifests.
 An explicit grouped profile still needs its similarity threshold when a
 projection drops the original builder metadata.
 
+The reviewed TRAIN pair route now reconciles each split jurisdiction with the
+replayed endpoint. On a fictional V4 ledger, changing or omitting jurisdiction
+moved the four protected rows to TRAIN under the same split config digest.
+Both changes reached ready masks after the ledger was signed again. Both now
+refuse, and a matched-jurisdiction control keeps its expected masks. The saved
+split schema still reads legacy records. A legacy row with unknown jurisdiction
+needs a new independently pinned split before it can supply current reviewed
+pair labels.
+
 The [split payload reader](../../../optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py)
 preserves saved refusals and operation restrictions in both the outer payload
 and the nested manifest after checking current split evidence. A pass in one

@@ -552,6 +552,12 @@ This is an engineering score-integrity correction. It grants no legal equivalenc
 
 V4 versions the existing pair declaration, preparation, signing subject, review action/audience, mask handoff and joint checkpoint. Its endpoints are still fully replayed V3 admissions. A closed, sorted unique context set must exactly equal the endpoint scope union, with the existing endpoint context digest establishing membership. The subject and reviewer registry bind the complete context-set digest, and an additional review slot covers set completeness/membership. This permits explicitly reviewed cross-context correspondence or incompatibility without changing single-context admission or deriving legal applicability. Unknowns and analogies never become automatic negatives. The trainer/ranker dispatches through the V4 handoff before numerical allocation/current use; historical checkpoint restoration supplies integrity only. Public ranking retains an opaque set commitment and false legal-authority flags. The existing masked objective and numerical kernels are reused unchanged.
 
+Reviewed TRAIN endpoints also bind the split row's normalized jurisdiction to
+the jurisdiction in the replayed admission. The split config digest cannot
+recover a jurisdiction omitted when assigning the partitions. A missing or
+conflicting split jurisdiction therefore blocks the reviewed pair route before
+the system derives objective labels.
+
 ## Durable operation recovery in the existing supervisor
 
 Authenticated checkpoint input connects the existing event adapters directly: the CLI verifies the prior raw digest and saved commitments before selecting its `next_frontier`. The new result records that input reference and a bounded continuation summary derived from the validated planner state. It preserves policy/custody/budget barriers and requires the original atomic claim and admission owners. This is metadata processing; it does not restart held work or mutate the host goal. The isolated extension passed 157 tests and 297 subtests. [Workflow and scope](HANDOFF.md#authenticated-checkpoint-continuation--local-software-implementation).

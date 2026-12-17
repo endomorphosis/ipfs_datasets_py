@@ -2500,7 +2500,8 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
             provenance_ref="fixture:independent-mixed-rich-"+partition) for r in rows]
         components[partition] = case
     manifest = ch.splits.LegalIRSplitManifest(examples=tuple(ch.splits.LegalIRSplitExample.from_sample(
-        dict(sample_id=r["id"],text=r["source_text"],statute_family="fictional-"+part,lineage_group_id="component-"+part))
+        dict(sample_id=r["id"],text=r["source_text"],statute_family="fictional-"+part,lineage_group_id="component-"+part,
+             jurisdiction=r["canonical_ir"]["governing_context"]["jurisdiction"]))
         for part,rows in populations.items() for r in rows),
         assignments={r["id"]:part for part,rows in populations.items() for r in rows},
         config_digest=ch.source_digest("fictional reviewed mixed rich heldout split")).to_dict()
