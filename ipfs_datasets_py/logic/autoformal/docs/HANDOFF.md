@@ -8067,3 +8067,18 @@ Lean 4.34.1 through the bounded resource owner. Those Lean cases cover
 the existing calendar semantics. The new upper bound is an authored
 controlled-prose representation and stays outside statutory applicability
 and Lean lowering until an interpretation explicitly supports it.
+
+### Retain the compiled members of the selected Native run
+
+This fictional fixture creates fresh signing keys, which change four
+generated instance module names. The existing direct-source test can
+retain the already verified packet's compiled members in one bounded ZIP.
+The outer runner collects a fixed filename. Every member's path, length
+and digest replays against the build receipt and the live report.
+
+The same 16 MiB local resource envelope passed the test, retained all ten
+compiled modules and closed the owner cleanly. The build checked thirty
+conditional obligations with empty axiom reports, including four
+definition expansions. The earlier partial retention remains a separate
+run. These results preserve the fictional proof artifacts and leave
+reviewed statutory and admitted-parent custody separate.

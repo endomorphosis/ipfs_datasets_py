@@ -8169,7 +8169,9 @@ def test_direct_official_source_bound_native_installed_preserves_signed_meaning(
     assert len(manifest["expected_modules"]) == 10
     assert len(manifest["preservation_obligations"]) == 30
     assert len(manifest["definition_application_obligations"]) == 4
-    _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path)
+    _assert_source_bound_component_replay(
+        bound_norm_installed_lake, case, tmp_path,
+        retain_compiled_archive=os.environ.get("IPFS_DATASETS_RETAIN_DIRECT_OFFICIAL_COMPILED_ARCHIVE") == "1")
 
 
 def test_source_bound_nested_installed_lean_checks_all40_with_current_review(bound_norm_installed_lake, tmp_path):
@@ -8271,7 +8273,8 @@ def test_source_bound_nested_installed_lean_rechecks_governing_dependency(bound_
     _assert_source_bound_component_replay(bound_norm_installed_lake, original, tmp_path, observe=observe)
 
 
-def _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path, *, observe=None):
+def _assert_source_bound_component_replay(
+        bound_norm_installed_lake, case, tmp_path, *, observe=None, retain_compiled_archive=False):
     from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
 
@@ -8352,6 +8355,33 @@ def _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_p
     assert eligibility["views"]["checked_lean"]["declared_eligible"] is False
     assert all(eligibility[key] is record[key] is False for key in qualification.AUTHORITY_FIELDS)
     (tmp_path / "checked-source-bound-component.json").write_bytes(canonical(report))
+    if retain_compiled_archive:
+        _write_checked_compiled_archive(
+            tmp_path / "checked-source-bound-compiled.zip", packet, whole["compiled_artifacts"])
+
+
+def _write_checked_compiled_archive(path, packet, checked_artifacts):
+    """Retain one fixed-name output from the same already verified live packet."""
+    from io import BytesIO
+    import re
+    from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+    pinned = {row["path"]: (row["bytes"], row["sha256"]) for row in checked_artifacts}
+    compiled = tuple((name, raw) for name, raw in packet if name.startswith("compiled/"))
+    assert len(checked_artifacts) == len(pinned) == len(compiled) == 10
+    assert set(pinned) == {name for name, _ in compiled}
+    assert all(re.fullmatch(r"compiled/[A-Za-z][A-Za-z0-9_]*(/[A-Za-z][A-Za-z0-9_]*)?\.olean",
+                            name) for name in pinned)
+    assert sum(len(raw) for _, raw in compiled) <= 16 * 1024**2, "compiled input exceeds local workspace bound"
+    archive = BytesIO()
+    with ZipFile(archive, "w", allowZip64=False) as bundle:
+        for name, raw in sorted(compiled):
+            assert raw and (len(raw), sha(raw)) == pinned[name], "compiled member differs from live artifact pins"
+            bundle.writestr(ZipInfo(name), raw, compress_type=ZIP_DEFLATED)
+    body = archive.getvalue()
+    assert len(body) <= 2 * 1024**2, "compiled archive exceeds local output capture bound"
+    with path.open("xb") as stream:
+        stream.write(body)
 
 
 def test_native_report_requires_physical_line(base, synthetic_compiler, tmp_path):
