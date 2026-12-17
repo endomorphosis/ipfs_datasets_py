@@ -90,9 +90,9 @@ def _prelude():
     return "namespace LegalSourceFamily\n" + emitters.PRELUDE + "\nend LegalSourceFamily\n"
 
 
-def _regenerate_adapter(entry):
-    report = bridge.prepare_source_family(**entry)
-    bridge.validate_source_family(report, **entry)
+def _regenerate_adapter(entry, *, dcec_literal_guard=False):
+    report = bridge.prepare_source_family(**entry, dcec_literal_guard=dcec_literal_guard)
+    bridge.validate_source_family(report, **entry, dcec_literal_guard=dcec_literal_guard)
     body = report["lean_body"]
     if type(body) is not str or not body.strip() or shared._REFUSED.search(body):
         raise ValueError("refused Lean keyword or placeholder in emitted source")
@@ -228,12 +228,17 @@ def build_source_family_legal(requests, *, toolchain, lake_executable,
 _GROUND_VIEWS = ("Deontic", "TemporalGround", "Dcec")
 
 
-def _ground_aliases(rule, reports):
+def _ground_aliases(rule, reports, *, guarded=False):
     """Map only constants attested in each of the three exact symbol tables."""
     mappings = [{row["value"]: row["symbol"] for row in report["symbol_table"] if row["kind"] == "constant"}
                 for report in reports]
     result = []
-    for value in dict.fromkeys((rule["actor"], rule["object"])):
+    literals = [rule["actor"], rule["object"]]
+    if guarded:
+        literals.extend(rule["conditions"] + rule["exceptions"])
+        if len(literals) != 3 or any(set(row) != set(literals) for row in mappings):
+            raise ValueError("DCEC conversion needs exactly the referenced ground literals")
+    for value in dict.fromkeys(literals):
         if not value:
             continue
         constant, temporal, function = [mapping.get(value) for mapping in mappings]
@@ -241,7 +246,7 @@ def _ground_aliases(rule, reports):
                 or constant != temporal or constant != "entity:" + function[1:]):
             raise ValueError("ground entity symbols disagree")
         result.append({"function": function, "constant": constant})
-    if not 1 <= len(result) <= 2:
+    if not 1 <= len(result) <= len(literals):
         raise ValueError("a ground actor and optional object are required")
     return result
 
@@ -269,17 +274,20 @@ def prepare_ground_family_comparison(requests, *, toolchain):
     return _family_comparison(requests, toolchain, guarded=False)
 
 
-def prepare_literal_guard_comparison(requests, *, toolchain):
+def prepare_literal_guard_comparison(requests, *, toolchain, include_dcec=False):
     """Generate two ground views with one explicit literal activation or exception.
 
-    No DCEC projection is made. Under an arbitrary interpretation, the active
-    branch is equivalent to the consequent. When inactive the implication
-    holds without asserting the consequent or its negation.
+    Under an arbitrary interpretation the active branch is equivalent to
+    the consequent. When inactive the implication holds without asserting
+    the consequent or its negation. With include_dcec=True, also require
+    the third view under the declared conversion of zero-argument functions.
     """
-    return _family_comparison(requests, toolchain, guarded=True)
+    if type(include_dcec) is not bool:
+        raise ValueError("explicit Boolean DCEC choice required")
+    return _family_comparison(requests, toolchain, guarded=True, include_dcec=include_dcec)
 
 
-def _guard_theorem(rule, report):
+def _guard_theorem(rule, report, *, include_dcec=False):
     """Give the modal body and literal separate names and check both branches."""
     field, _, guard, consequent = bridge._literal_guard_parts(report["lean_body"])
     # read_literal_guard_lean_rule already matched the entire grammar and the
@@ -290,37 +298,41 @@ def _guard_theorem(rule, report):
         raise ValueError("one condition or exception is required")
     active, inactive = ("¬ payload i t", "payload i t") if waiver else ("payload i t", "¬ payload i t")
     clash = "activation blocked" if waiver else "blocked activation"
+    dcec = ("    TemporalGround.Occurrence0000.formula_0 i = "
+            "Dcec.Occurrence0000.formula_0 (adaptGround i) ∧\n") if include_dcec else ""
+    equalities = "rfl, rfl" if include_dcec else "rfl"
     return (field, (
         f"def payload {{E A : Type}} (i : Interpretation E A) : Nat → Prop := {positive}",
         f"def consequent {{E A : Type}} (i : Interpretation E A) : Nat → Prop := {consequent}",
         "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
         "    Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i ∧\n"
-        "    ∀ t : Nat,\n"
+        f"{dcec}    ∀ t : Nat,\n"
         f"      ({active} → (Deontic.Occurrence0000.formula_0 i t ↔ consequent i t)) ∧\n"
         f"      ({inactive} → Deontic.Occurrence0000.formula_0 i t) :=\n"
-        "  ⟨rfl, fun _ => ⟨fun h => ⟨fun f => f h, fun p _ => p⟩,\n"
+        f"  ⟨{equalities}, fun _ => ⟨fun h => ⟨fun f => f h, fun p _ => p⟩,\n"
         f"    fun blocked activation => False.elim ({clash})⟩⟩",
     ))
 
 
-def _family_comparison(requests, toolchain, *, guarded):
+def _family_comparison(requests, toolchain, *, guarded, include_dcec=False):
     if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
         raise ValueError("explicit version-pinned Lean toolchain required")
     if _pins() != _IMPORTED_PINS:
         raise ValueError("source family gate producer changed since import")
     inputs = _inputs(requests)
-    families = ("deontic_fol", "tdfol") if guarded else bridge.SUPPORTED_FAMILIES
+    pair = guarded and not include_dcec
+    families = ("deontic_fol", "tdfol") if pair else bridge.SUPPORTED_FAMILIES
     size = len(families)
     inverse_reader = bridge.read_literal_guard_lean_rule if guarded else bridge.read_ground_lean_rule
     if len(inputs) % size:
-        raise ValueError("complete literal guard pairs required" if guarded else "complete ground family triples required")
+        raise ValueError("complete literal guard pairs required" if pair else "complete ground family triples required")
 
     parts = [_prelude(), "namespace LegalSourceFamily"]
     comparisons = []
     for offset in range(0, len(inputs), size):
         group = inputs[offset:offset + size]
         if tuple(entry["family"] for entry in group) != families:
-            raise ValueError("expected an ordered pair of deontic_fol and tdfol" if guarded
+            raise ValueError("expected an ordered pair of deontic_fol and tdfol" if pair
                              else "expected an ordered triple of deontic_fol, tdfol and dcec")
         first = group[0]
         if any(_json({**entry, "family": first["family"]}) != _json(first) for entry in group[1:]):
@@ -333,7 +345,7 @@ def _family_comparison(requests, toolchain, *, guarded):
         reports = []
         rows = []
         for view, entry in zip(_GROUND_VIEWS[:size], group, strict=True):
-            report = _regenerate_adapter(entry)
+            report = _regenerate_adapter(entry, dcec_literal_guard=include_dcec and entry["family"] == "dcec")
             body = report["lean_body"]
             inverse = inverse_reader(body, family=entry["family"], symbol_table=report["symbol_table"])
             if _json(inverse.to_dict()) != _json(candidate["canonical_ir"]):
@@ -343,12 +355,16 @@ def _family_comparison(requests, toolchain, *, guarded):
                          "bridge_sha256": _sha(_json(report)), "request_sha256": _sha(_json(entry))})
             parts.append(f"namespace {view}\n{body}end {view}")
 
+        rule = candidate["canonical_ir"]["rules"][0]
         if guarded:
-            field, branches = _guard_theorem(candidate["canonical_ir"]["rules"][0], reports[0])
-            parts.extend(branches)
+            field, branches = _guard_theorem(rule, reports[0], include_dcec=include_dcec)
             extra = {"guard_field": field}
+            if include_dcec:
+                extra["aliases"] = _ground_aliases(rule, reports, guarded=True)
+                parts.append(_ground_conversion(extra["aliases"]))
+            parts.extend(branches)
         else:
-            aliases = _ground_aliases(candidate["canonical_ir"]["rules"][0], reports)
+            aliases = _ground_aliases(rule, reports)
             parts.extend((_ground_conversion(aliases),
                           "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
                           "    Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i ∧\n"
@@ -366,7 +382,12 @@ def _family_comparison(requests, toolchain, *, guarded):
         raise ValueError("unsafe or oversized ground comparison")
     if _pins() != _IMPORTED_PINS:
         raise ValueError("source family gate producer changed during preparation")
-    if guarded:
+    if include_dcec:
+        schema = "legal-source-literal-guard-triple/v1"
+        scope = ("One declared literal guards the complete modal expression. Active and inactive cases in "
+                 "deontic FOL, non-temporal TDFOL and ground DCEC under the attested nullary conversion. "
+                 "Legal meaning is unreviewed.")
+    elif guarded:
         schema = "legal-source-literal-guard-comparison/v1"
         scope = ("A single declared literal guards the complete modal expression. Active and inactive "
                  "cases in deontic FOL and non-temporal TDFOL only. Legal meaning is unreviewed.")
@@ -387,9 +408,9 @@ def validate_ground_family_comparison(report, requests, *, toolchain):
     return True
 
 
-def validate_literal_guard_comparison(report, requests, *, toolchain):
-    """Recreate both guarded terms and the exact active/inactive theorem."""
-    expected = prepare_literal_guard_comparison(requests, toolchain=toolchain)
+def validate_literal_guard_comparison(report, requests, *, toolchain, include_dcec=False):
+    """Recreate the selected guarded terms and the exact active/inactive theorem."""
+    expected = prepare_literal_guard_comparison(requests, toolchain=toolchain, include_dcec=include_dcec)
     if type(report) is not dict or _json(report) != _json(expected):
         raise ValueError("literal guard comparison differs from authoritative regeneration")
     return True

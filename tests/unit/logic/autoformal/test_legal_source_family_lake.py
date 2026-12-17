@@ -400,3 +400,89 @@ def test_literal_guard_comparison_rechecks_theorem_when_hash_repaired():
     report["lean_sha256"] = gate._sha(report["lean_source"])
     with pytest.raises(ValueError):
         gate.validate_literal_guard_comparison(report, requests, toolchain=TOOLCHAIN)
+
+
+def _literal_triple(word="if", literal="the judge agrees"):
+    pair = _literal_pair(word, literal)
+    return pair + [dict(deepcopy(pair[0]), family="dcec")]
+
+
+@pytest.mark.parametrize("word", ["if", "unless"])
+@pytest.mark.parametrize("literal", ["the judge agrees", "agency", "record", "café 東京", 'end "sorry" axiom'])
+def test_three_guarded_families_map_only_attested_nullary_functions(word, literal):
+    batch = _literal_triple(word, literal)
+    original = deepcopy(batch)
+    doc = gate.prepare_literal_guard_comparison(batch, toolchain=TOOLCHAIN, include_dcec=True)
+    assert batch == original
+    assert gate.validate_literal_guard_comparison(doc, batch, toolchain=TOOLCHAIN, include_dcec=True)
+    assert doc["schema"] == "legal-source-literal-guard-triple/v1"
+    assert all(doc[k] is False for k in ("admitted", "backend_executed", "formalized", "proof_authority",
+                                         "cross_family_equivalence_verified", "source_semantics_verified"))
+    comparison, = doc["comparisons"]
+    assert [r["family"] for r in comparison["families"]] == ["deontic_fol", "tdfol", "dcec"]
+    assert comparison["guard_field"] == ("conditions" if word == "if" else "exceptions")
+    aliases = comparison["aliases"]
+    assert len(aliases) == len(set(("agency", "record", literal)))
+    assert all(a["constant"] == "entity:" + a["function"][1:] for a in aliases)
+    source = doc["lean_source"]
+    assert source.count("if k = ") == len(aliases)
+    assert "TemporalGround.Occurrence0000.formula_0 i = Dcec.Occurrence0000.formula_0 (adaptGround i)" in source
+    assert ("¬ payload i t" if word == "unless" else "payload i t") + " → (" in source
+    assert ("payload i t" if word == "unless" else "¬ payload i t") + " → Deontic." in source
+    assert source.count("#print axioms ") == 1 and literal not in source
+    for alias in aliases:
+        assert f'if k = "{alias["function"]}" then i.constant "{alias["constant"]}"' in source
+    with pytest.raises(ValueError):
+        gate.prepare_literal_guard_comparison(batch, toolchain=TOOLCHAIN)
+    with pytest.raises(ValueError):
+        gate.prepare_ground_family_comparison(batch, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("mismatch", [
+    "missing", "mixed", "order", "duplicates", "pair", "boolean", "different_guard", "different_qualifier",
+    "aliases", "remove_polarity", "remove_conversion", "changed_function", "drop_direction", "unsound_validation",
+])
+def test_dcec_triple_compares_only_bound_ordered_inputs_and_unedited_proof(mismatch):
+    batch = _literal_triple("unless")
+    kwargs = {"toolchain": TOOLCHAIN, "include_dcec": True}
+    if mismatch == "missing":
+        batch.pop(0)
+    elif mismatch == "mixed":
+        batch[2]["occurrence_bindings"][0]["occurrence_id"] = "shift"
+    elif mismatch == "order":
+        batch.reverse()
+    elif mismatch == "duplicates":
+        batch += deepcopy(batch)
+    elif mismatch == "pair":
+        batch.pop()
+    elif mismatch == "boolean":
+        kwargs["include_dcec"] = 1
+    elif mismatch == "different_guard":
+        batch[2] = _literal_triple("if")[2]
+    elif mismatch == "different_qualifier":
+        for req in batch:
+            req["interpretation"]["rules"][0]["exceptions"][0]["expression"]["predicate"]["name"] = "Other"
+    else:
+        doc = gate.prepare_literal_guard_comparison(batch, **kwargs)
+        prev = deepcopy(doc)
+        src = doc["lean_source"]
+        if mismatch == "aliases":
+            doc["comparisons"][0]["aliases"].pop()
+        elif mismatch == "unsound_validation":
+            kwargs["include_dcec"] = False
+        elif mismatch == "remove_polarity":
+            src = src.replace("¬ payload i t", "payload i t")
+        elif mismatch == "remove_conversion":
+            src = src.replace("(adaptGround i)", "i")
+        elif mismatch == "changed_function":
+            src = src.replace('if k = "S', 'if k = "T', 1)
+        elif mismatch == "drop_direction":
+            src = src.replace("↔ consequent i t", "→ consequent i t")
+        doc["lean_source"] = src
+        doc["lean_sha256"] = gate._sha(src)
+        assert mismatch == "unsound_validation" or doc != prev
+        with pytest.raises(ValueError):
+            gate.validate_literal_guard_comparison(doc, batch, **kwargs)
+        return
+    with pytest.raises(ValueError):
+        gate.prepare_literal_guard_comparison(batch, **kwargs)

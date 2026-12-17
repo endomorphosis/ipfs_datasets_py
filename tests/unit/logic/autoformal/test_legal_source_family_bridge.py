@@ -403,3 +403,100 @@ def test_single_guard_lean_inverse_requires_exact_typed_atoms_and_implication(ch
 def test_literal_guard_refuses_clock_and_nonliteral_values(value):
     with pytest.raises(ValueError):
         bridge.literal_guard_expression(value)
+
+
+@pytest.mark.parametrize("force", ["O", "P", "F"])
+@pytest.mark.parametrize("positive", [True, False])
+@pytest.mark.parametrize("literal", ["the court agrees", "café 東京", "records", "Agency"])
+def test_dcec_explicit_guard_reads_actual_nullary_term_and_exact_source(positive, force, literal):
+    c, i, spans = _one_guard(condition=positive, literal=literal, modality=force)
+    kwargs = dict(candidate=c, interpretation=i, occurrence_bindings=spans, family="dcec", dcec_literal_guard=True)
+    doc = bridge.prepare_source_family(**kwargs)
+    assert bridge.validate_source_family(doc, **kwargs)
+    assert doc["native_profile_scope"] == "one literal guards a binary ground DCEC norm"
+    assert doc["formalized"] is doc["admitted"] is doc["source_semantics_verified"] is False
+    occurrence, = doc["formulas"]
+    node = occurrence["native_ast"]
+    assert node["connective"]["value"] == "→"
+    guard, norm = node["formulas"]
+    assert norm["operator"]["value"] == force
+    assert occurrence["native_receipt"]["guard_shape_verified"]
+    if not positive:
+        assert guard["connective"]["value"] == "¬"
+        guard, = guard["formulas"]
+    assert guard["node_type"] == "AtomicFormula" and len(guard["arguments"]) == 1
+    assert doc["canonical_roundtrip"] == c["canonical_ir"]
+    table = doc["symbol_table"]
+    body = doc["lean_body"]
+    assert len(table) == (4 if literal in ("records", "Agency") else 5)
+    assert body.count("i.function") == 3 and "i.constant" not in body and literal not in body
+    assert bridge.read_literal_guard_lean_rule(body, family="dcec", symbol_table=table).to_dict() == c["canonical_ir"]
+    with pytest.raises(ValueError):
+        bridge.read_literal_guard_lean_rule(body, family="tdfol", symbol_table=table)
+    with pytest.raises(ValueError):
+        bridge.read_ground_lean_rule(body, family="dcec", symbol_table=table)
+    with pytest.raises(ValueError):
+        bridge.prepare_source_family(c, i, spans, family="dcec")
+    with pytest.raises(ValueError):
+        bridge.validate_source_family(doc, **dict(kwargs, dcec_literal_guard=False))
+
+
+@pytest.mark.parametrize("change", ["multi", "ground", "alias", "operator", "argument", "arity", "family", "repeated"])
+def test_dcec_single_literal_profile_refuses_incompatible_declarations(change):
+    c, i, spans = _one_guard()
+    family, enabled = "dcec", True
+    expr = i["rules"][0]["conditions"][0]["expression"]
+    if change == "multi":
+        c, i, spans = case()
+    if change == "ground":
+        c, i, spans = case(qualified=False)
+    if change == "alias":
+        enabled = 1
+    if change == "operator":
+        expr["predicate"]["name"] = "Invented"
+    if change == "argument":
+        expr["predicate"]["arguments"][0] = "Different"
+    if change == "arity":
+        expr["predicate"]["arguments"].append("Agency")
+    if change == "family":
+        family = "tdfol"
+    if change == "repeated":
+        spans.append(dict(deepcopy(spans[0]), occurrence_id="second"))
+    with pytest.raises(ValueError):
+        bridge.prepare_source_family(c, i, spans, family=family, dcec_literal_guard=enabled)
+
+
+@pytest.mark.parametrize("change", ["reverse", "erase", "arity", "text", "signature", "actor_swap", "mix"])
+def test_dcec_inverse_and_revalidation_detect_tampering_in_guarded_term(change):
+    c, i, spans = _one_guard(condition=False)
+    supplied = dict(candidate=c, interpretation=i, occurrence_bindings=spans, family="dcec", dcec_literal_guard=True)
+    doc = bridge.prepare_source_family(**supplied)
+    table = doc["symbol_table"]
+    rows = {r["value"]: r for r in table}
+    body = doc["lean_body"]
+    if change == "reverse":
+        body = bridge.prepare_source_family(*_one_guard(), family="dcec", dcec_literal_guard=True)["lean_body"]
+    elif change == "erase":
+        body = body.replace("→ (", "∧ (")
+    elif change == "arity":
+        body = body.replace('" [])', '" [t])', 1)
+    elif change == "text":
+        rows["the court agrees"]["value"] += " today"
+    elif change == "signature":
+        rows["IndexedLiteralHolds"]["arity"] = True
+    elif change == "actor_swap":
+        a, b = rows["Agency"]["symbol"], rows["records"]["symbol"]
+        body = body.replace(a, "#").replace(b, a).replace("#", b)
+    else:
+        body = body.replace("i.function", "i.constant", 1)
+    if change in ("actor_swap", "reverse"):
+        recovered = bridge.read_literal_guard_lean_rule(body, family="dcec", symbol_table=table)
+        assert recovered.to_dict() != c["canonical_ir"]
+    else:
+        with pytest.raises(ValueError):
+            bridge.read_literal_guard_lean_rule(body, family="dcec", symbol_table=table)
+    doc["lean_body"] = body
+    doc.pop("report_sha256")
+    doc["report_sha256"] = bridge.digest(doc)
+    with pytest.raises(ValueError, match="regeneration"):
+        bridge.validate_source_family(doc, **supplied)

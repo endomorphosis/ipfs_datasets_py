@@ -7,7 +7,7 @@ parameters with no agent or context annotation.  This *new* null-context profile
 is not asserted equivalent to the existing explicit-clock/calendar gate.
 
 TDFOL here covers its ground, non-temporal deontic subset.  DCEC is restricted to
-ground, qualifier-free O/P/F.  Unsupported temporal facets and families fail
+ground O/P/F with an opt-in for one literal guard. Unsupported temporal facets and families fail
 closed rather than becoming opaque predicates or losing normative force.
 """
 from __future__ import annotations
@@ -252,13 +252,25 @@ def _expression(value, symbols):
                     [_expression(child, symbols) for child in value["operands"]])
 
 
-def _formula(rule, interpretation, symbols):
+def _formula(rule, interpretation, symbols, *, dcec_literal_guard=False):
     arguments = [rule["actor"]] + ([rule["object"]] if rule["object"] else [])
     atom = symbols.predicate(rule["action"], arguments)
     if symbols.family == "dcec":
-        _require(not rule["conditions"] and not rule["exceptions"],
-                 "DCEC profile supports only qualifier-free ground O/P/F")
-        return d.DeonticFormula(d.DeonticOperator(rule["modality"]), atom)
+        norm = d.DeonticFormula(d.DeonticOperator(rule["modality"]), atom)
+        if not dcec_literal_guard:
+            _require(not rule["conditions"] and not rule["exceptions"],
+                     "DCEC profile supports only qualifier-free ground O/P/F")
+            return norm
+        bindings = interpretation["conditions"] + interpretation["exceptions"]
+        _require(len(bindings) == 1 and bool(rule["object"]),
+                 "a binary norm with exactly one declared DCEC guard is required")
+        declaration, = bindings
+        expected = literal_guard_expression(declaration["literal"])
+        _require(_wire(declaration["expression"]) == _wire(expected), "different DCEC guard semantics")
+        guard = _expression(expected, symbols)
+        if rule["exceptions"]:
+            guard = d.ConnectiveFormula(d.LogicalConnective.NOT, [guard])
+        return d.ConnectiveFormula(d.LogicalConnective.IMPLIES, [guard, norm])
     norm = t.DeonticFormula(t.DeonticOperator(rule["modality"]), atom, agent=None, context=None)
     guards = [_expression(row["expression"], symbols) for row in interpretation["conditions"]]
     exceptions = [_expression(row["expression"], symbols) for row in interpretation["exceptions"]]
@@ -301,11 +313,13 @@ def _decode_core(ast, family, symbols):
             "object": arguments[1] if len(arguments) == 2 else ""}
 
 
-def prepare_source_family(candidate, interpretation, occurrence_bindings, *, family):
+def prepare_source_family(candidate, interpretation, occurrence_bindings, *, family, dcec_literal_guard=False):
     """Compile explicitly interpreted source-bound rules to an actual native AST.
 
     The source cue for a modality and the supplied qualifier expression are
-    declarations.  Their legal meaning is not established by matching bytes.
+    declarations. Their legal meaning is not established by matching bytes.
+    The explicit DCEC guard option accepts one occurrence and one literal
+    condition or exception, with its meaning left uninterpreted.
     """
     pins = producer_pins()
     _require(type(family) is str and family in SUPPORTED_FAMILIES,
@@ -313,17 +327,28 @@ def prepare_source_family(candidate, interpretation, occurrence_bindings, *, fam
     candidate = _candidate(candidate)
     interpretation = _interpretation(interpretation, candidate)
     occurrences = _occurrences(occurrence_bindings, candidate)
+    _require(type(dcec_literal_guard) is bool and (not dcec_literal_guard or
+             (family == "dcec" and len(occurrences) == 1)), "single DCEC guard occurrence required")
     symbols, formulas, bodies, reconstructed = _Symbols(family), [], [], {}
     rules = candidate["canonical_ir"]["rules"]
     for position, occurrence in enumerate(occurrences):
         index = occurrence["rule_index"]
         rule, declaration = rules[index], interpretation["rules"][index]
-        typed = _formula(rule, declaration, symbols)
-        concrete = routes._print_ground_dcec(typed) if family == "dcec" else typed.to_string()
-        native = routes.prepare_native_fragment(family=family, formula=concrete, expected_ast=_ast(typed))
+        typed = _formula(rule, declaration, symbols, dcec_literal_guard=dcec_literal_guard)
+        if dcec_literal_guard:
+            concrete = routes._print_dcec_literal_guard(typed)
+        else:
+            concrete = routes._print_ground_dcec(typed) if family == "dcec" else typed.to_string()
+        native = routes.prepare_native_fragment(family=family, formula=concrete, expected_ast=_ast(typed),
+                                                dcec_literal_guard=dcec_literal_guard)
         # The native printer/reparser must retain exactly the constructed scope,
         # not merely accept another syntactically valid formula.
-        core = _decode_core(native["native_ast"], family, symbols.rows)
+        node = native["native_ast"]
+        if dcec_literal_guard:
+            # The full implication was checked above. Read its polarity and
+            # guard argument independently from the emitted term below.
+            node = node["formulas"][1]
+        core = _decode_core(node, family, symbols.rows)
         inverse = core | {facet: [row["literal"] for row in declaration[facet]]
                           for facet in ("conditions", "exceptions")} | {"temporal": []}
         _require(inverse == rule, "native AST and qualifier ledger fail canonical inversion")
@@ -339,19 +364,24 @@ def prepare_source_family(candidate, interpretation, occurrence_bindings, *, fam
                       f"\nend Occurrence{position:04d}\n")
     canonical = {"rules": [reconstructed[index] for index in range(len(rules))]}
     _require(canonical == candidate["canonical_ir"], "complete canonical reconstruction differs")
+    table = [symbols.rows[name] for name in sorted(symbols.rows)]
+    if dcec_literal_guard:
+        recovered = read_literal_guard_lean_rule(bodies[0], family=family, symbol_table=table)
+        _require(_wire(recovered.to_dict()) == _wire(canonical), "DCEC literal term differs from source")
     report = {"schema": SCHEMA, "profile": PROFILE, "family": family,
         "logic_family": CANONICAL_FAMILIES[family], "native_parser_profile": family,
         "candidate_id": candidate["candidate_id"], "candidate_sha256": digest(candidate),
         "source_sha256": candidate["source_sha256"], "canonical_ir_sha256": digest(candidate["canonical_ir"]),
         "interpretation_sha256": digest(interpretation), "interpretation": interpretation,
         "occurrence_bindings_sha256": digest(occurrences), "occurrence_bindings": occurrences,
-        "symbol_table": [symbols.rows[name] for name in sorted(symbols.rows)], "formulas": formulas,
+        "symbol_table": table, "formulas": formulas,
         "canonical_roundtrip": canonical, "canonical_roundtrip_exact": True,
         "canonical_inversion_scope": "native modal/action/argument spine plus complete ordered qualifier literal ledger; exact full native AST checked",
         "source_bound": True, "direct_facet_spans_validated": True,
         "qualifier_structure_scope": "explicit caller expressions; all conditions outside modal, any exception waives",
         "declaration_scope": DECLARATION_SCOPE, "modal_context": None,
-        "native_profile_scope": ("ground qualifier-free deontic Object fragment" if family == "dcec"
+        "native_profile_scope": ("one literal guards a binary ground DCEC norm" if dcec_literal_guard
+                                 else "ground qualifier-free deontic Object fragment" if family == "dcec"
                                  else "ground Boolean/deontic fragment; no temporal operators or quantifiers"),
         "lean_body": "\n".join(bodies), "producer_pins": pins,
         "limitations": ["Source identity and facet spans do not establish correct legal interpretation.",
@@ -368,10 +398,11 @@ def prepare_source_family(candidate, interpretation, occurrence_bindings, *, fam
     return json.loads(_wire(report))
 
 
-def validate_source_family(report, *, candidate, interpretation, occurrence_bindings, family):
+def validate_source_family(report, *, candidate, interpretation, occurrence_bindings, family, dcec_literal_guard=False):
     """Regenerate from authoritative inputs; repaired report hashes confer nothing."""
     _wire(report)
-    expected = prepare_source_family(candidate, interpretation, occurrence_bindings, family=family)
+    expected = prepare_source_family(candidate, interpretation, occurrence_bindings, family=family,
+                                     dcec_literal_guard=dcec_literal_guard)
     _require(_wire(report) == _wire(expected), "source family report differs from authoritative regeneration")
     return True
 
@@ -461,7 +492,12 @@ def literal_guard_expression(literal: str) -> dict:
     return {"op": "atom", "predicate": {"name": _LITERAL_HOLDS, "arguments": [literal]}}
 
 
-def _literal_guard_parts(lean_body):
+_DCEC_GUARD_ATOM = re.compile(
+    r'\(fun t => i\.atom "(S[0-9a-f]{64})" \[\(i\.function "(S[0-9a-f]{64})" \[\]\)\] t\)'
+)
+
+
+def _literal_guard_parts(lean_body, *, family="deontic_fol"):
     """Read only the closed, single-implication grammar of the native emitter."""
     prefix = _GROUND_PREFIX + "(fun t => ("
     suffix = " t))\nend Occurrence0000\n"
@@ -473,7 +509,8 @@ def _literal_guard_parts(lean_body):
     negative = "(fun t => ¬ ("
     waiver = guard.startswith(negative) and guard.endswith(" t))")
     atom = guard[len(negative):-4] if waiver else guard
-    match = _LITERAL_GUARD_ATOM.fullmatch(atom)
+    grammar = _DCEC_GUARD_ATOM if family == "dcec" else _LITERAL_GUARD_ATOM
+    match = grammar.fullmatch(atom)
     _require(match is not None, "expected a single declared literal guard")
     return ("exceptions" if waiver else "conditions"), match.groups(), guard, norm
 
@@ -485,8 +522,8 @@ def read_literal_guard_lean_rule(lean_body: str, *, family: str, symbol_table: l
     an exception. The payload is one opaque proposition. No original text,
     annotation, candidate, polarity hint or rule identifier is needed.
     """
-    _require(type(family) is str and family in ("deontic_fol", "tdfol"), "unsupported literal guard family")
-    field, (predicate, argument), _, norm = _literal_guard_parts(lean_body)
+    _require(type(family) is str and family in SUPPORTED_FAMILIES, "unsupported literal guard family")
+    field, (predicate, argument), _, norm = _literal_guard_parts(lean_body, family=family)
     _require(type(symbol_table) is list and 3 <= len(symbol_table) <= 5, "literal guard dictionary required")
     table = {}
     for row in symbol_table:
