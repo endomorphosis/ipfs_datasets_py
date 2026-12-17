@@ -1084,19 +1084,34 @@ def _decompiler_term_present(text: str, term: str) -> bool:
     if not _DECOMPILER_MODAL_OR_NEGATION.search(term):
         return term in text
 
-    def continues_word(index: int, step: int) -> bool:
-        if not 0 <= index < len(text):
-            return False
-        if text[index] in _DECOMPILER_WORD_JOINERS:
-            index += step
-            if not 0 <= index < len(text):
-                return False
-        category = unicodedata.category(text[index])
+    def word_character(category: str) -> bool:
         return category[0] in "LMN" or category == "Pc"
 
+    def requires_boundary(character: str) -> bool:
+        category = unicodedata.category(character)
+        return word_character(category) or category == "Cf" or character in _DECOMPILER_WORD_JOINERS
+
+    def continues_word(index: int, step: int) -> bool:
+        joined = False
+        while 0 <= index < len(text):
+            character = text[index]
+            category = unicodedata.category(character)
+            index += step
+            # Format characters such as a soft hyphen can sit inside a word.
+            if category == "Cf":
+                continue
+            if joined or character not in _DECOMPILER_WORD_JOINERS:
+                return word_character(category)
+            joined = True
+        return False
+
+    check_left = requires_boundary(term[0])
+    check_right = requires_boundary(term[-1])
     start = text.find(term)
     while start != -1:
-        if not continues_word(start - 1, -1) and not continues_word(start + len(term), 1):
+        if not (check_left and continues_word(start - 1, -1)) and not (
+            check_right and continues_word(start + len(term), 1)
+        ):
             return True
         start = text.find(term, start + 1)
     return False
