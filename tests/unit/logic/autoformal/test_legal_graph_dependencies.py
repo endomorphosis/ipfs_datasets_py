@@ -300,3 +300,49 @@ def test_invalidation_decision_and_report_share_same_observations(monkeypatch, c
     assert result["reusable_under_declared_dependencies"] == ["source", "rule"]
     assert subject.validate_invalidation(result, value, **original) == result
     assert subject.invalidate_dependencies(value, **current)["stale_artifact_ids"] == ["source", "rule"]
+
+
+@pytest.mark.parametrize("operation", ["validate", "invalidate"])
+@pytest.mark.parametrize("changed", [False, True], ids=["unchanged", "live-edit"])
+def test_dependency_manifest_replay_keeps_its_independent_pin(monkeypatch, operation, changed):
+    artifacts = [artifact("source"), artifact("rule")]
+    original = manifest(artifacts, [edge("rule", "source")])
+    replacement = manifest(artifacts)
+    offered = deepcopy(original)
+    pin = original["manifest_sha256"]
+    assert replacement["manifest_sha256"] != pin
+
+    if operation == "validate":
+        replay = subject.validate_dependency_manifest
+        options = {"expected_manifest_sha256": pin}
+        expected = original
+    else:
+        replay = subject.invalidate_dependencies
+        options = observations(original)
+        options["observed_artifact_sha256s"]["source"] = "c" * 64
+        expected = replay(original, **options)
+        assert expected["stale_artifact_ids"] == ["source", "rule"]
+
+    real_build = subject.build_dependency_manifest
+    regenerated_pins = []
+
+    def regenerate_with_caller_edit(artifacts, edges, *, expected_artifact_ids):
+        if changed:
+            live_edges = offered["edges"]
+            live_edges[:] = deepcopy(replacement["edges"])
+            offered.update(deepcopy(replacement), edges=live_edges)
+        result = real_build(artifacts, edges, expected_artifact_ids=expected_artifact_ids)
+        assert result == (replacement if changed else original)
+        regenerated_pins.append(result["manifest_sha256"])
+        return result
+
+    monkeypatch.setattr(subject, "build_dependency_manifest", regenerate_with_caller_edit)
+    if changed:
+        with pytest.raises(subject.GraphDependencyError, match="independently expected identity"):
+            replay(offered, **options)
+        assert offered == replacement
+        assert regenerated_pins == [replacement["manifest_sha256"]]
+    else:
+        assert replay(offered, **options) == expected
+        assert offered == original
+        assert regenerated_pins == [pin]

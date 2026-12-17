@@ -175,6 +175,8 @@ def validate_dependency_manifest(manifest, *, expected_manifest_sha256):
           "dependency manifest differs from independently expected identity")
     expected = build_dependency_manifest(manifest.get("artifacts"), manifest.get("edges"),
                                          expected_artifact_ids=manifest.get("expected_artifact_ids"))
+    _need(expected["manifest_sha256"] == expected_manifest_sha256,
+          "regenerated dependency manifest differs from independently expected identity")
     _need(_wire(manifest) == _wire(expected), "dependency manifest differs from exact regeneration")
     return expected
 
