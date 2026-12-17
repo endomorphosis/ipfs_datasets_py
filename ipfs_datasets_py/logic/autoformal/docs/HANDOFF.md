@@ -497,6 +497,38 @@ The [qualification record](https://github.com/endomorphosis/lift_coding/blob/mai
 identifies the tested sources, failures, local dependencies and worksheet
 hashes. No native Lean or model execution was part of this qualification.
 
+### Resolve the two Title 10 definition-use links
+
+The unsigned related-definition addendum ties §101(b)(1)–(3) to the
+same retained 2024 view and preserves the original worksheets and separate
+operative occurrences for §7213 and §7214. Both governing-definition
+decisions are pending. [2024 §101](https://www.govinfo.gov/content/pkg/USCODE-2024-title10/html/USCODE-2024-title10-subtitleA-partI-chap1-sec101.htm),
+[§7213](https://www.govinfo.gov/content/pkg/USCODE-2024-title10/pdf/USCODE-2024-title10-subtitleB-partII-chap723-sec7213.pdf#page=1),
+[§7214](https://www.govinfo.gov/content/pkg/USCODE-2024-title10/html/USCODE-2024-title10-subtitleB-partII-chap723-sec7214.htm).
+
+Lean 4.34.1 checked ten axiom-free diagnostics against six retained
+compiled draft and definition modules. A forward bridge from the
+commissioned-officer predicate in (b)(2) to the commissioned arm of
+(b)(1) suffices to derive officer status for a commissioned warrant
+officer in those encodings. The reverse bridge alone has a countermodel.
+Even equivalence of the two commissioned predicates leaves (b)(2)'s
+inclusion one-way.
+
+For §7213, determine which relation arguments encode Officer eligibility.
+The two drafts are invariant under changes to the standalone predicate
+when the assignment, transfer and approval relations stay fixed. For
+§7214, resolve the link from the governing definition to each draft's
+local `Officer` predicate and review the separate counted membership
+guard. The initial experiment claimed too much invariance. The corrected
+Lean witnesses flip the two count formulas by changing their local
+predicate while holding the other interpretations fixed.
+
+The local recovery artifact `HANDOFF-title10-related-definition-links.json`
+in `title10-definition-link-diagnostics-jkYo4QOe` pins the unsigned
+addendum, the failed experiment and the successful Lean run. Its SHA-256
+is `1eb8f76fe865e09bf0b382617af851cb14287952ce839dfc067253a978b2324f`.
+Training and gold masks remain zero pending independent review.
+
 ## Local checks on proof dispatch and review evidence
 
 For LIR-07, LIR-14 and LIR-23, a fourth condition or exception could
