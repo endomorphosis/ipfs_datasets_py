@@ -216,6 +216,16 @@ canonical reviewed source-version bytes. A nonblank packaged scope
 label must identify the reviewed instrument. This prevents value
 coercion and unrelated scope labels from passing a resealed release.
 
+The local coordinator snapshots the selected records, hashes their
+referenced files and records file identities under the release
+directory lock. It checks each named
+generation before linking the receipt and after synchronizing the
+directory. If a reference changes or the release directory moves, the
+coordinator refuses the seal and synchronizes removal of its own
+receipt if it can still confirm ownership. Cleanup failures accompany
+the original publication error. Verify the referenced bytes again when
+consuming the receipt from storage.
+
 The [roundtrip owner](../../legal_ir/canonical_roundtrip.py) sends the
 fixed stage name `t1_decompile` to the source-withheld decompiler.
 Caller labels can contain the original text. They stay on the outer

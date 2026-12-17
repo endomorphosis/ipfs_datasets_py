@@ -110,14 +110,16 @@ def _entry_exists(directory: int, name: str) -> bool:
     return True
 
 
-def _entry_matches(directory: int, name: str, identity: os.stat_result) -> bool:
+def _entry_matches(directory: int | None, name: str | Path, identity: os.stat_result) -> bool:
     try:
         return os.path.samestat(os.stat(name, dir_fd=directory, follow_symlinks=False), identity)
     except FileNotFoundError:
         return False
 
 
-def _publish_immutable_bytes(directory: int, name: str, payload: bytes, *, exists_message: str) -> None:
+def _publish_immutable_bytes(
+    directory: int, name: str, payload: bytes, *, exists_message: str, check_references=None,
+) -> None:
     """Verify staged bytes and publish them under a new name without replacement."""
     staged = f".release-{uuid4().hex}.tmp"
 
@@ -126,6 +128,7 @@ def _publish_immutable_bytes(directory: int, name: str, payload: bytes, *, exist
 
     with open(staged, "x+b", opener=open_stage) as stream:
         identity = os.fstat(stream.fileno())
+        linked = False
         try:
             if stream.write(payload) != len(payload):
                 raise OSError("incomplete release file write")
@@ -135,27 +138,45 @@ def _publish_immutable_bytes(directory: int, name: str, payload: bytes, *, exist
             if stream.read(len(payload) + 1) != payload:
                 raise OSError("staged release file bytes differ")
 
+            if check_references is not None:
+                check_references()
             _need(_entry_matches(directory, staged, identity), "staged release entry changed")
             try:
                 os.link(staged, name, src_dir_fd=directory, dst_dir_fd=directory,
                         follow_symlinks=False)
             except FileExistsError as error:
                 raise ReleaseCoordinatorError(exists_message) from error
+            linked = True
+            if _entry_matches(directory, staged, identity):
+                os.unlink(staged, dir_fd=directory)
+            os.fsync(directory)
+            if check_references is not None:
+                check_references()
+            _need(_entry_matches(directory, name, identity), "publication entry changed")
+        except BaseException as error:
+            if linked:
+                try:
+                    if _entry_matches(directory, name, identity):
+                        os.unlink(name, dir_fd=directory)
+                        os.fsync(directory)
+                except OSError as rollback_error:
+                    error.add_note(f"publication rollback could not complete: {rollback_error}")
             try:
                 if _entry_matches(directory, staged, identity):
                     os.unlink(staged, dir_fd=directory)
-                os.fsync(directory)
-                _need(_entry_matches(directory, name, identity), "publication entry changed")
-            except BaseException:
-                if _entry_matches(directory, name, identity):
-                    os.unlink(name, dir_fd=directory)
-                raise
-        finally:
-            if _entry_matches(directory, staged, identity):
-                os.unlink(staged, dir_fd=directory)
+            except OSError as rollback_error:
+                error.add_note(f"staged publication cleanup could not complete: {rollback_error}")
+            raise
 
 
-def _verify_published_artifact(directory: int, name: str, length: int, digest: str) -> None:
+def _artifact_generation(info: os.stat_result) -> tuple[int, ...]:
+    return (
+        info.st_dev, info.st_ino, info.st_mode, info.st_nlink, info.st_uid,
+        info.st_gid, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
+def _verify_published_artifact(directory: int, name: str, length: int, digest: str) -> tuple[int, ...]:
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
         with os.fdopen(fd, "rb") as stream:
@@ -165,11 +186,11 @@ def _verify_published_artifact(directory: int, name: str, length: int, digest: s
             payload = stream.read(length + 1)
             _need(len(payload) == length and hashlib.sha256(payload).hexdigest() == digest,
                   "published artifact bytes differ")
-            fields = ("st_dev", "st_ino", "st_mode", "st_size", "st_mtime_ns", "st_ctime_ns")
-            after = os.fstat(fd)
-            linked = os.stat(name, dir_fd=directory, follow_symlinks=False)
-            _need(all(getattr(before, field) == getattr(after, field) == getattr(linked, field)
-                      for field in fields), "published artifact changed during verification")
+            generation = _artifact_generation(before)
+            after = _artifact_generation(os.fstat(fd))
+            linked = _artifact_generation(os.stat(name, dir_fd=directory, follow_symlinks=False))
+            _need(generation == after == linked, "published artifact changed during verification")
+            return generation
     except OSError as error:
         raise ReleaseCoordinatorError("referenced artifact is not published") from error
 
@@ -203,12 +224,19 @@ def seal_coordinator_receipt(root: Path, artifacts: list[dict[str, object]]) -> 
 
     directory = _root(root)
     with _publication_root(directory, sealing=True) as root_fd:
+        root_identity = os.fstat(root_fd)
         _need(not _entry_exists(root_fd, RECEIPT_NAME), "coordinator receipt already sealed")
-        _need(type(artifacts) is list and 1 <= len(artifacts) <= 64, "bounded referenced artifact list required")
+        _need(type(artifacts) is list, "bounded referenced artifact list required")
+        selection = artifacts[:65]
+        _need(1 <= len(selection) <= 64, "bounded referenced artifact list required")
+        selected_records = []
+        for artifact in selection:
+            _need(type(artifact) is dict and len(artifact) == 5, "closed artifact record required")
+            selected_records.append(artifact.copy())
         seen: set[str] = set()
         sealed: list[dict[str, object]] = []
-        for artifact in artifacts:
-            _need(type(artifact) is dict, "closed artifact record required")
+        generations = []
+        for artifact in selected_records:
             _need(set(artifact) == {"relative_path", "sha256", "byte_length", "status", "published"},
                   "closed artifact record required")
             _need(artifact["published"] is True, "referenced artifact is not published")
@@ -216,7 +244,8 @@ def seal_coordinator_receipt(root: Path, artifacts: list[dict[str, object]]) -> 
             _need(type(relative) is str and relative not in seen, "duplicate referenced artifact")
             seen.add(relative)
             _need(relative != RECEIPT_NAME, "coordinator receipt cannot list itself")
-            _need(artifact["status"] in STATUSES, "artifact status is not a separate release selector")
+            status = artifact["status"]
+            _need(type(status) is str and status in STATUSES, "artifact status is not a separate release selector")
             digest = artifact["sha256"]
             _need(type(digest) is str and len(digest) == 64 and all(character in "0123456789abcdef" for character in digest),
                   "artifact sha256 required")
@@ -224,13 +253,26 @@ def seal_coordinator_receipt(root: Path, artifacts: list[dict[str, object]]) -> 
             _need(type(length) is int and 0 < length <= _MAX_ARTIFACT_BYTES, "artifact byte length required")
             *parents, name = _artifact_parts(relative)
             with _artifact_directory(root_fd, parents) as parent_fd:
-                _verify_published_artifact(parent_fd, name, length, digest)
+                generation = _verify_published_artifact(parent_fd, name, length, digest)
+            generations.append((parents, name, generation))
             sealed.append({
                 "relative_path": relative,
                 "sha256": digest,
                 "byte_length": length,
-                "status": artifact["status"],
+                "status": status,
             })
+
+        def check_references():
+            for parents, name, generation in generations:
+                try:
+                    with _artifact_directory(root_fd, parents) as parent_fd:
+                        linked = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                except (OSError, ReleaseCoordinatorError) as error:
+                    raise ReleaseCoordinatorError("artifact changed before receipt sealed") from error
+                _need(_artifact_generation(linked) == generation, "artifact changed before receipt sealed")
+            _need(_entry_matches(None, directory, root_identity),
+                  "release directory changed before receipt sealed")
+
         receipt = {
             "schema": SCHEMA,
             "artifacts": sorted(sealed, key=lambda item: str(item["relative_path"])),
@@ -242,7 +284,8 @@ def seal_coordinator_receipt(root: Path, artifacts: list[dict[str, object]]) -> 
         }
         _need(_COMMIT_KEYS.isdisjoint(receipt), "coordinator receipt includes its own commit hash")
         _publish_immutable_bytes(root_fd, RECEIPT_NAME, _canonical(receipt) + b"\n",
-                                 exists_message="coordinator receipt already sealed")
+                                 exists_message="coordinator receipt already sealed",
+                                 check_references=check_references)
     return receipt
 
 def coordinator_commit_sha256(receipt: dict[str, object]) -> str:

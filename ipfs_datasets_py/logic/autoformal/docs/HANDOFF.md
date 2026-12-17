@@ -5110,6 +5110,19 @@ Both runs closed their Source leases and released their resources. The evidence 
 
 ## Evidence588 — Verify US Code publication and viewer evidence
 
+The local receipt seal now checks the previously hashed file
+generations before linking the receipt and after syncing its directory.
+Five local cases reproduced earlier false confirmations caused by an
+in-place rewrite, a containing-directory replacement, or movement of
+the release root. The coordinator now refuses those seals, preserves
+the referenced files, and removes and syncs its own receipt on late
+failure. A later consumer still needs to independently verify the
+referenced bytes. The seal also fixes the caller's bounded selection
+before verification begins. A later edit to a selector or removal of
+a list entry cannot change the sealed population. If an ownership
+check fails during rollback, the original failure stays visible and
+the cleanup error is recorded alongside it.
+
 The staging writer checks protected legacy files before writing candidate artifacts. The local coordinator verifies staged bytes and publishes each artifact and receipt atomically without replacement. The explicit viewer canary checks five pinned metadata files and every declared default Parquet member at the selected immutable revision. Datasets commit `be6cab89068d12ae80c744fb42dbe4d69d79a7ba` passed 269 offline software cases and was published through normal fast-forwards with its parent pins. [Qualification](/tmp/LIR21-Guide587-code-only-parent-pins/actual-current-exact-candidate-269-offline-tests.json) · [Code publication](/tmp/LIR21-Guide587-code-only-parent-pins/actual-LIR21-code-only-normal-FF-publication.json)
 
 The opt-in V4 coordinator check binds the independently verified original-owner receipt to the exact reproduced law package and selected revision. A separate suite on Datasets commit `f345754ddc0927cfb07306c744099a74de73deaa` passed 26 offline cases using a modeled readback verifier. This change was also published through normal fast-forwards with its parent pins. [Qualification](/tmp/LIR21-law-viewer-join-code-only-parent-pins/actual-current-exact-law-viewer-join-26-offline-tests.json) · [Code publication](/tmp/LIR21-law-viewer-join-code-only-parent-pins/actual-LIR21-law-viewer-join-code-only-normal-FF-publication.json)

@@ -1626,11 +1626,13 @@ def test_local_coordinator_concurrent_publication_does_not_replace_winner(tmp_pa
 def test_local_coordinator_directory_sync_failure_removes_only_owned_publication(tmp_path, monkeypatch, operation):
     _, path, publish = _local_coordinator_publication(tmp_path, operation)
     original_fsync = os.fsync
+    rollback_syncs = []
 
     def interrupted_directory_sync(descriptor):
         if os.path.samestat(os.fstat(descriptor), path.parent.stat()):
-            assert path.is_file()
-            raise OSError("directory sync failed")
+            if path.is_file():
+                raise OSError("directory sync failed")
+            rollback_syncs.append(True)
         return original_fsync(descriptor)
 
     with monkeypatch.context() as patch:
@@ -1639,6 +1641,7 @@ def test_local_coordinator_directory_sync_failure_removes_only_owned_publication
             publish()
     assert not path.exists()
     assert not list(path.parent.glob(".release-*"))
+    assert rollback_syncs == [True]
     publish()
     assert path.is_file()
 
@@ -1728,6 +1731,147 @@ def test_local_coordinator_rejects_oversized_replacement_without_unbounded_read(
     with pytest.raises(release.ReleaseCoordinatorError, match="artifact bytes differ"):
         publish()
     assert not path.exists()
+
+
+@pytest.mark.parametrize("boundary", ("later-member", "receipt-sync"))
+@pytest.mark.parametrize("change", ("rewrite", "replace-parent"))
+def test_local_coordinator_keeps_verified_artifacts_current_through_seal(
+        tmp_path, monkeypatch, boundary, change):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    path = tmp_path / "packet" / "payload"
+    receipt = tmp_path / release.RECEIPT_NAME
+    first = release.publish_referenced_artifact(tmp_path, "packet/payload", b"selected", "candidate")
+    second = release.publish_referenced_artifact(tmp_path, "other", b"retained", "candidate")
+    original = path.stat()
+    changed = False
+    open_at = os.open
+    sync = os.fsync
+
+    def change_member():
+        nonlocal changed
+        if changed:
+            return
+        changed = True
+        if change == "rewrite":
+            path.write_bytes(b"modified")
+            os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+        else:
+            path.parent.rename(tmp_path / "old-packet")
+            path.parent.mkdir()
+            path.write_bytes(b"selected")
+
+    def open_later_member(name, *args, **kwargs):
+        if name == "other":
+            change_member()
+        return open_at(name, *args, **kwargs)
+
+    def sync_publication(fd):
+        result = sync(fd)
+        if receipt.exists():
+            change_member()
+        return result
+
+    with monkeypatch.context() as patch:
+        if boundary == "later-member":
+            patch.setattr(os, "open", open_later_member)
+        else:
+            patch.setattr(os, "fsync", sync_publication)
+        with pytest.raises(release.ReleaseCoordinatorError, match="artifact changed before receipt sealed"):
+            release.seal_coordinator_receipt(tmp_path, [first, second])
+
+    assert changed
+    assert not receipt.exists()
+    assert not list(tmp_path.glob(".release-*"))
+    assert path.read_bytes() == (b"modified" if change == "rewrite" else b"selected")
+    assert (tmp_path / "other").read_bytes() == b"retained"
+    if change == "rewrite":
+        path.write_bytes(b"selected")
+    sealed = release.seal_coordinator_receipt(tmp_path, [first, second])
+    assert json.loads(receipt.read_bytes()) == sealed
+
+
+def test_local_coordinator_refuses_receipt_in_a_displaced_release_root(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    root = tmp_path / "release"
+    root.mkdir()
+    original = root.stat()
+    member = release.publish_referenced_artifact(root, "payload", b"selected", "candidate")
+    displaced = tmp_path / "displaced"
+    receipt_name = release.RECEIPT_NAME
+    sync = os.fsync
+
+    def move_root_at_sync(fd):
+        result = sync(fd)
+        if os.path.samestat(os.fstat(fd), original) and (root / receipt_name).exists():
+            root.rename(displaced)
+            root.mkdir()
+        return result
+
+    monkeypatch.setattr(os, "fsync", move_root_at_sync)
+    with pytest.raises(release.ReleaseCoordinatorError, match="release directory changed before receipt sealed"):
+        release.seal_coordinator_receipt(root, [member])
+    assert displaced.is_dir()
+    assert not (root / receipt_name).exists()
+    assert not (displaced / receipt_name).exists()
+    assert (displaced / "payload").read_bytes() == b"selected"
+
+
+@pytest.mark.parametrize("failure_site", ("temporary-file", "linked-receipt"))
+def test_local_coordinator_keeps_primary_error_when_rollback_cannot_confirm_ownership(
+        tmp_path, monkeypatch, failure_site):
+    release, path, publish = _local_coordinator_publication(tmp_path, "receipt")
+    root = tmp_path.stat()
+    sync, stat_at = os.fsync, os.stat
+    denied = False
+
+    def stop_publication(fd):
+        nonlocal denied
+        descriptor_is_directory = os.path.samestat(os.fstat(fd), root)
+        if descriptor_is_directory == (failure_site == "linked-receipt"):
+            denied = True
+            raise OSError("original sync failure")
+        return sync(fd)
+
+    def refuse_ownership_stat(name, *args, **kwargs):
+        if denied and type(name) is str and (
+            name == path.name if failure_site == "linked-receipt" else name.startswith(".release-")
+        ):
+            raise PermissionError("cannot confirm ownership for cleanup")
+        return stat_at(name, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", stop_publication)
+        patch.setattr(os, "stat", refuse_ownership_stat)
+        with pytest.raises(OSError, match="original sync failure") as failed:
+            publish()
+    assert any("cannot confirm ownership for cleanup" in note for note in failed.value.__notes__)
+    assert path.exists() == (failure_site == "linked-receipt")
+    assert bool(list(tmp_path.glob(".release-*"))) == (failure_site == "temporary-file")
+
+
+@pytest.mark.parametrize("change", ("selector", "population"))
+def test_local_coordinator_seals_the_selected_reference_records(tmp_path, monkeypatch, change):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    first = release.publish_referenced_artifact(tmp_path, "first", b"selected", "candidate")
+    second = release.publish_referenced_artifact(tmp_path, "second", b"retained", "reviewed")
+    sources = [first, second]
+    expected = [{key: value for key, value in row.items() if key != "published"} for row in sources]
+    verify = release._verify_published_artifact
+
+    def mutate_after_first(directory, name, length, digest):
+        verified = verify(directory, name, length, digest)
+        if name == "first":
+            if change == "selector":
+                first["status"] = "promoted"
+            else:
+                sources.pop()
+        return verified
+
+    monkeypatch.setattr(release, "_verify_published_artifact", mutate_after_first)
+    assert release.seal_coordinator_receipt(tmp_path, sources)["artifacts"] == expected
 
 
 @pytest.mark.parametrize("operation", ("artifact", "receipt"))
@@ -5784,13 +5928,13 @@ def test_local_coordinator_orders_artifact_writes_against_receipt_sealing(tmp_pa
             second_boundary.set()
         return original_flock(fd, operation)
 
-    def observe_publication(directory, name, payload, *, exists_message):
+    def observe_publication(directory, name, payload, **kwargs):
         if name == stage_name:
             first_paused.set()
             assert second_boundary.wait(5)
         if name == writer_path.name:
             receipt_seen_before_write.append((writer_root / release.RECEIPT_NAME).exists())
-        return original_publish(directory, name, payload, exists_message=exists_message)
+        return original_publish(directory, name, payload, **kwargs)
 
     monkeypatch.setattr(fcntl, "flock", record_lock_attempt)
     monkeypatch.setattr(release, "_publish_immutable_bytes", observe_publication)
