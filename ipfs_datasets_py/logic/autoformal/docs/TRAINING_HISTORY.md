@@ -22,6 +22,34 @@ Evaluation opened references after source-only prediction and preparation.
 This experiment establishes neither a learned advantage on controlled
 source nor statutory applicability.
 
+## Training role copying with lexical replacement
+
+Replaced only the actor, action, and object words in 132 of 264 fictional
+training clauses. All 88 replacement names appeared in each role position.
+Each pair used the same 19,879-parameter initialization, 768 updates, and
+24 tuning clauses. Inference used the original unmasked source and the
+existing span decoder.
+
+| Exact typed rule | Seed 1729, original → replaced | Seed 1733, original → replaced |
+| --- | ---: | ---: |
+| Fresh clauses, familiar vocabulary | 15 → 17 / 24 | 13 → 12 / 24 |
+| Fresh clauses, novel vocabulary | 6 → 7 / 24 | 2 → 5 / 24 |
+| Earlier exposed clauses, novel vocabulary | 0 → 6 / 18 | 0 → 4 / 18 |
+
+The seed-1729 control reproduced the original checkpoint byte for byte.
+On the fresh novel subset, the replacement arms gained five cases each
+and lost four and two cases respectively. Exact copying of all six spans
+stayed at 11/24 for seed 1729 and rose from 3/24 to 12/24 for seed 1733.
+The controlled parser recovered all 48 reference rules.
+
+Lean checked 29 distinct complete learned outputs against independently
+authored propositions and refused the swapped-role and changed-action
+controls. The compiled-only reverse path recovered all 29 typed rules and
+15 original wordings. Abstentions remained in each 48-case denominator.
+The software source was pinned at `36a264731`. These are fictional
+clauses and private experimental weights.
+[Local paired training, Lean checks, and restart handoff](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/role-vocabulary-augmentation-CrxfXCDo/HANDOFF-role-vocabulary-augmentation.json)
+
 ## Kernel-reward training of a modality head
 
 The same 19,879-parameter span decoder supplied frozen source features.
