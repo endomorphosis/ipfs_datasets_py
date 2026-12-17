@@ -2983,6 +2983,13 @@ REVIEWED_GENERATION_CONTEXT_SOURCE_PROFILE = "reviewed-source-with-training-cont
 REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE = "reviewed-source-with-shared-training-context/v1"
 REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V2 = "reviewed-source-with-shared-training-context/v2"
 REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V3 = "reviewed-source-with-shared-training-context/v3"
+REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V4 = "reviewed-source-with-shared-training-context/v4"
+_REVIEWED_GENERATION_SHARED_SOURCE_PROFILES = frozenset({
+    REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE,
+    REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V2,
+    REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V3,
+    REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V4,
+})
 REVIEWED_GENERATION_CONTEXT_PROFILE = "reviewed-decoder-training-context/v1"
 REVIEWED_GENERATION_CONTEXT_MAX_RECORDS = 32
 REVIEWED_GENERATION_CONTEXT_MAX_BYTES = 16 * 1024
@@ -2996,7 +3003,7 @@ REVIEWED_QWEN2_EXPANDED_CONTEXT_MAX_TOKENS = 16384
 
 
 def _reviewed_generation_context_wire(source, query_identifiers):
-    from ...logic.autoformal.training_cycle_inputs import _reviewed_wire
+    from ...logic.autoformal import training_cycle_inputs as inputs
     # This validates transport, never review/exposure/context policy.
     # Complete TRAIN canonical_ir values are permitted DATA here;
     # only an admitted caller may decide that a model can use them.
@@ -3004,18 +3011,20 @@ def _reviewed_generation_context_wire(source, query_identifiers):
                        "source_binding", "selection_context", "context"}:
         raise TrainingJobValidationError("closed six-key context generation source required")
     context = source["context"]
-    shorttag = source.get("profile") == REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V2
-    keylayout = source.get("profile") == REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V3
-    shared = keylayout or shorttag or source.get("profile") == REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE
+    source_profile = source.get("profile")
+    shared = type(source_profile) is str and source_profile in _REVIEWED_GENERATION_SHARED_SOURCE_PROFILES
     if shared:
         # Explicit opt-in DATA transport. The codec bounds canonical expansion
         # before allocation; all record/leakage checks below use expanded data.
         # This profile grants no admission, context-use or execution authority.
-        from ...logic.autoformal.training_cycle_inputs import unpack_reviewed_context_json_v1, unpack_reviewed_context_json_v2, unpack_reviewed_context_json_v3
+        unpack_context = {
+            REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE: inputs.unpack_reviewed_context_json_v1,
+            REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V2: inputs.unpack_reviewed_context_json_v2,
+            REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V3: inputs.unpack_reviewed_context_json_v3,
+            REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V4: inputs.unpack_reviewed_context_json_v4,
+        }[source_profile]
         try:
-            expanded = (unpack_reviewed_context_json_v3(context) if keylayout else
-                        unpack_reviewed_context_json_v2(context) if shorttag
-                        else unpack_reviewed_context_json_v1(context))
+            expanded = unpack_context(context)
         except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError) as error:
             raise TrainingJobValidationError("bounded canonical shared context DATA required") from error
         if type(expanded) is not dict or set(expanded) != {"permitted", "retrieved"}:
@@ -3033,8 +3042,8 @@ def _reviewed_generation_context_wire(source, query_identifiers):
     try:
         # Existing ordinary-JSON owner checks finite values, UTF8,
         # string keys, depth/node bounds, and refuses custom objects.
-        _reviewed_wire(source)
-        raw = _reviewed_wire(source["context"] if shared else context)
+        inputs._reviewed_wire(source)
+        raw = inputs._reviewed_wire(source["context"] if shared else context)
     except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError) as error:
         raise TrainingJobValidationError("ordinary finite UTF8 context JSON required") from error
     if len(raw) > REVIEWED_GENERATION_CONTEXT_MAX_BYTES:
@@ -4309,7 +4318,8 @@ class TorchReviewedDecoderBackend:
                 except (ValueError, UnicodeError) as error:
                     raise TrainingJobValidationError("canonical source-only generation JSON required") from error
                 context_text, transport_source = None, source
-                if type(source) is dict and source.get("profile") in {REVIEWED_GENERATION_CONTEXT_SOURCE_PROFILE, REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE, REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V2, REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V3}:
+                if type(source) is dict and source.get("profile") in (
+                        _REVIEWED_GENERATION_SHARED_SOURCE_PROFILES | {REVIEWED_GENERATION_CONTEXT_SOURCE_PROFILE}):
                     context_text = _reviewed_generation_context_wire(source, query_identifiers)
                     transport_source = {key: value for key, value in source.items() if key != "context"}
                     transport_source["profile"] = "reviewed-source-selection-context/v2"
@@ -4752,14 +4762,13 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         "complete source-conditioned decoder identity required")
     operation = "heldout_evaluation" if allow_heldout_evaluation else "hparam_selection"
     context_enabled = context_profile is not None
-    need(type(context_transport) is str and context_transport in {"plain_json_v1", "shared_json_v1", "shared_json_v2", "shared_json_v3"},
+    need(type(context_transport) is str and
+         (context_transport == "plain_json_v1" or context_transport in inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS),
          "explicit supported admitted context transport required")
-    shared_context = context_transport in {"shared_json_v1", "shared_json_v2", "shared_json_v3"}
-    need(not qwen2_generation or context_profile is None or context_transport in {"shared_json_v2", "shared_json_v3"},
-         "Qwen2 reviewed rich context requires explicit lossless shared_json_v2 or shared_json_v3 transport")
-    shared_schema = (inputs.REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V3 if context_transport == "shared_json_v3" else
-                     inputs.REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V2 if context_transport == "shared_json_v2"
-                     else inputs.REVIEWED_SHARED_CONTEXT_JSON_SCHEMA)
+    shared_schema = inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS.get(context_transport)
+    shared_context = shared_schema is not None
+    need(not qwen2_generation or context_profile is None or (shared_context and context_transport != "shared_json_v1"),
+         "Qwen2 reviewed rich context requires explicit lossless shared context v2 or later")
     need(not shared_context or (_admission_version == "v3" and context_enabled and allow_heldout_evaluation),
          "shared context requires explicit admission V3 heldout rich TRAIN route")
     logical_context_bytes = (inputs.REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES if shared_context

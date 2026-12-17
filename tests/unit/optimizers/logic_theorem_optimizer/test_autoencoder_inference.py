@@ -3337,7 +3337,7 @@ def test_reviewed_parent_candidate_audit_final_input_check_after_late_context_wr
 
 # Explicit source-conditioned Qwen budgets are request DATA.  These controls use
 # the existing closed request fixtures; they do not load a model or authorize it.
-@pytest.mark.parametrize("transport", ["shared_json_v2", "shared_json_v3"])
+@pytest.mark.parametrize("transport", ["shared_json_v2", "shared_json_v3", "shared_json_v4"])
 @pytest.mark.parametrize("budget", [8192, 16384])
 def test_reviewed_inference_Qwen2_explicit_context_profile_request(tmp_path, monkeypatch, transport, budget):
     import builtins
@@ -3381,7 +3381,7 @@ def _reviewed_frontend_selected_shared_policy(budget, transport):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     context = {"transport": transport}
     policy = {"schema": "reviewed-decoder-rich-context-use-policy/v2", "context_transport": transport,
-        "shared_context_schema": inputs.REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V3 if transport == "shared_json_v3" else inputs.REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V2,
+        "shared_context_schema": inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS[transport],
         "max_expanded_context_bytes": inputs.REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES,
         "max_context_bytes": 16384, "max_context_tokens": budget}
     if budget != 4096:
@@ -3391,7 +3391,8 @@ def _reviewed_frontend_selected_shared_policy(budget, transport):
 
 
 @pytest.mark.parametrize("budget,transport", [(4096, "shared_json_v3"), (8192, "shared_json_v2"),
-    (8192, "shared_json_v3"), (16384, "shared_json_v2"), (16384, "shared_json_v3")])
+    (8192, "shared_json_v3"), (16384, "shared_json_v2"), (16384, "shared_json_v3"),
+    (4096, "shared_json_v4"), (8192, "shared_json_v4"), (16384, "shared_json_v4")])
 def test_reviewed_inference_selected_shared_context_policy_keeps_numeric_and_codec_identity(budget, transport):
     context, policy = _reviewed_frontend_selected_shared_policy(budget, transport)
     assert inference._check_reviewed_context_transport_policy(context, policy) is None

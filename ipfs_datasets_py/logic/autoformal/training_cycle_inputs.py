@@ -2572,16 +2572,23 @@ def prepare_reviewed_decoder_context_generation_inputs(source_arguments, *, sour
         if context_budget_profile == worker.REVIEWED_QWEN2_EXPANDED_CONTEXT_BUDGET_PROFILE else
         worker.REVIEWED_QWEN2_CONTEXT_MAX_TOKENS if context_budget_profile is not None
         else worker.REVIEWED_GENERATION_CONTEXT_MAX_TOKENS)
-    _reviewed_decoder_need(type(context_transport) is str and context_transport in {"plain_json_v1", "shared_json_v1", "shared_json_v2", "shared_json_v3"},
+    shared_transports = {
+        "shared_json_v1": (worker.REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE,
+                           pack_reviewed_context_json_v1),
+        "shared_json_v2": (worker.REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V2,
+                           pack_reviewed_context_json_v2),
+        "shared_json_v3": (worker.REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V3,
+                           pack_reviewed_context_json_v3),
+        "shared_json_v4": (worker.REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V4,
+                           pack_reviewed_context_json_v4),
+    }
+    _reviewed_decoder_need(type(context_transport) is str and
+        (context_transport == "plain_json_v1" or context_transport in shared_transports),
         "explicit supported rich context DATA transport required")
-    # Both lossless wires use the exact named budget checked above; None
+    # The lossless wires use the exact named budget checked above; None
     # retains the unchanged generic context limit and every codec bound.
-    shared = context_transport in {"shared_json_v1", "shared_json_v2", "shared_json_v3"}
-    shorttag = context_transport == "shared_json_v2"
-    keylayout = context_transport == "shared_json_v3"
-    shared_profile = (worker.REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V3 if keylayout else
-                      worker.REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V2 if shorttag
-                      else worker.REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE)
+    source_profile, pack_context = shared_transports.get(context_transport,
+        (worker.REVIEWED_GENERATION_CONTEXT_SOURCE_PROFILE, None))
     _reviewed_decoder_need(type(expected_context_records_sha256) is str
         and re.fullmatch(r"[0-9a-f]{64}", expected_context_records_sha256) is not None,
         "exact rich generation context-record SHA256 required")
@@ -2629,11 +2636,8 @@ def prepare_reviewed_decoder_context_generation_inputs(source_arguments, *, sour
 
     for argument, original in zip(arguments, base["records"], strict=True):
         source = _reviewed_json(original["source_wire"].encode("utf-8"))
-        source["profile"] = (shared_profile if shared
-                             else worker.REVIEWED_GENERATION_CONTEXT_SOURCE_PROFILE)
-        source["context"] = ((pack_reviewed_context_json_v3(argument["context"]) if keylayout else
-                              pack_reviewed_context_json_v2(argument["context"]) if shorttag
-                              else pack_reviewed_context_json_v1(argument["context"])) if shared else
+        source["profile"] = source_profile
+        source["context"] = (pack_context(argument["context"]) if pack_context is not None else
             {"profile": worker.REVIEWED_GENERATION_CONTEXT_PROFILE,
              "mode": "rich_full_ast", **argument["context"]})
         try:
@@ -2660,10 +2664,9 @@ def prepare_reviewed_decoder_context_generation_inputs(source_arguments, *, sour
         "schema": "reviewed-decoder-context-generation-input-receipt/v2" if context_budget_profile is not None else "reviewed-decoder-context-generation-input-receipt/v1",
         "profile": "rich-TRAIN-reviewed-decoder-generation-inputs/v2" if context_budget_profile is not None else "rich-TRAIN-reviewed-decoder-generation-inputs/v1",
         **({"context_budget_profile": context_budget_profile} if context_budget_profile is not None else {}),
-        "source_profile": (shared_profile if shared
-                           else worker.REVIEWED_GENERATION_CONTEXT_SOURCE_PROFILE),
+        "source_profile": source_profile,
         **({"context_transport": context_transport,
-            "max_expanded_context_bytes": REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES} if shared else {}),
+            "max_expanded_context_bytes": REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES} if pack_context is not None else {}),
         "context_profile": worker.REVIEWED_GENERATION_CONTEXT_PROFILE,
         "context_mode": "rich_full_ast", "record_count": len(records),
         "source_arguments_sha256": hashlib.sha256(arguments_raw).hexdigest(),
@@ -2917,6 +2920,83 @@ def unpack_reviewed_context_json_v3(value):
     _reviewed_decoder_need(_reviewed_wire(pack_reviewed_context_json_v3(restored)) == raw,
                            "key-layout table is not the canonical reachable representation")
     _reviewed_decoder_need(_reviewed_wire(value) == raw, "key-layout input changed during unpacking")
+    return restored
+
+
+REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V4 = "reviewed-lossless-shared-context/v4"
+REVIEWED_SHARED_CONTEXT_SCHEMAS = {
+    "shared_json_v1": REVIEWED_SHARED_CONTEXT_JSON_SCHEMA,
+    "shared_json_v2": REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V2,
+    "shared_json_v3": REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V3,
+    "shared_json_v4": REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V4,
+}
+_CONTEXT_REFERENCE_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+_CONTEXT_REFERENCE_DIGITS = {char: index for index, char in enumerate(_CONTEXT_REFERENCE_ALPHABET)}
+_CONTEXT_REFERENCE_DESCRIPTION = (
+    "Zero-based indices: two digits, alphabet " + _CONTEXT_REFERENCE_ALPHABET
+    + ". o: key layout then object values. a: array values."
+)
+
+
+def pack_reviewed_context_json_v4(value):
+    """Use two ASCII digits per index in the validated v3 context graph."""
+    raw = _reviewed_wire(value)
+    graph = pack_reviewed_context_json_v3(value)
+
+    def references(indices):
+        return "".join(_CONTEXT_REFERENCE_ALPHABET[index // 64] + _CONTEXT_REFERENCE_ALPHABET[index % 64]
+                       for index in indices)
+
+    packed = {"schema": REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V4,
+              "references": _CONTEXT_REFERENCE_DESCRIPTION,
+              "layouts": [references(keys) for keys in graph["layouts"]],
+              "nodes": [[("o" if node[0] == 0 else "a") + references(node[1:])]
+                        if type(node) is list else node for node in graph["nodes"]],
+              "root": graph["root"]}
+    _reviewed_decoder_need(len(_reviewed_wire(packed)) <= REVIEWED_SHARED_CONTEXT_MAX_WIRE_BYTES,
+                           "packed-reference context encoded byte bound exceeded")
+    _reviewed_decoder_need(_reviewed_wire(value) == raw, "packed-reference input changed during packing")
+    return packed
+
+
+def unpack_reviewed_context_json_v4(value):
+    """Validate compact references, then replay v3 with its existing bounds."""
+    raw = _reviewed_wire(value)
+    _reviewed_decoder_need(len(raw) <= REVIEWED_SHARED_CONTEXT_MAX_WIRE_BYTES,
+                           "packed-reference context encoded byte bound exceeded")
+    packed = _reviewed_json(raw)
+    _reviewed_decoder_need(type(packed) is dict and set(packed) == {"schema", "references", "layouts", "nodes", "root"}
+        and packed["schema"] == REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V4
+        and packed["references"] == _CONTEXT_REFERENCE_DESCRIPTION,
+        "closed packed-reference context DATA schema required")
+    layouts, offered_nodes = packed["layouts"], packed["nodes"]
+    _reviewed_decoder_need(type(layouts) is list and len(layouts) <= REVIEWED_SHARED_CONTEXT_MAX_NODES
+        and type(offered_nodes) is list and 1 <= len(offered_nodes) <= REVIEWED_SHARED_CONTEXT_MAX_NODES,
+        "bounded packed-reference layout and node populations required")
+
+    def references(text):
+        _reviewed_decoder_need(type(text) is str and len(text) <= 2 * REVIEWED_SHARED_CONTEXT_MAX_NODES
+            and len(text) % 2 == 0, "bounded pairs of packed-reference digits required")
+        try:
+            digits = [_CONTEXT_REFERENCE_DIGITS[char] for char in text]
+        except KeyError as error:
+            raise ReviewedDecoderInputValidationError("invalid packed-reference digit") from error
+        return [64 * first + second for first, second in zip(digits[::2], digits[1::2], strict=True)]
+
+    nodes = []
+    for node in offered_nodes:
+        if type(node) is list:
+            _reviewed_decoder_need(len(node) == 1 and type(node[0]) is str and node[0][:1] in {"o", "a"},
+                                   "closed packed-reference container required")
+            nodes.append([0 if node[0][0] == "o" else 1, *references(node[0][1:])])
+        else:
+            nodes.append(node)
+    graph = {"schema": REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V3,
+             "layouts": [references(keys) for keys in layouts], "nodes": nodes, "root": packed["root"]}
+    restored = unpack_reviewed_context_json_v3(graph)
+    _reviewed_decoder_need(_reviewed_wire(pack_reviewed_context_json_v4(restored)) == raw,
+                           "packed-reference table is not the canonical reachable representation")
+    _reviewed_decoder_need(_reviewed_wire(value) == raw, "packed-reference input changed during unpacking")
     return restored
 
 

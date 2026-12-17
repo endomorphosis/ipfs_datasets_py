@@ -8326,6 +8326,38 @@ The other two require 9,244 and 9,255 positions with the reserved
 output budget, beyond the model's 8,192 positions. This was a
 local tokenization and preparation assay. Learned generation and
 substantive statutory review remain pending.
+
+### Fit the complete rich input with packed references
+
+The existing reviewed decoder now accepts the explicit
+`shared_json_v4` transport. It encodes the validated sharing graph's
+references with two ASCII digits each and retains the complete ordered
+arrays, typed scalars, and object layouts. The worker expands and checks
+each context for forbidden targets and held-out identifiers before
+use. The existing encoded and expanded byte bounds still apply.
+
+A fresh replay of the three fictional signed inputs and the pinned
+SmolLM2 tokenizer measured 4,048, 4,059, and 2,968 source tokens.
+The same preparer accepted all three under the original 4,096-token
+source and context caps. The full ChatML frames plus the reserved
+3,500 output tokens need 7,678, 7,689, and 6,598 of 8,192 positions.
+V3 accepted one of the three. The restored V3 and V4 contexts matched
+exactly. Learned decoder quality remains unmeasured.
+
+### Qualify comparison and review handoffs
+
+Saved four-arm decoder comparisons now require equal observed optimizer
+steps within the requested ceiling. A matched run that ends below the
+ceiling remains a diagnostic. Compiler promotion requires a complete
+semantic reference measurement for each accepted detailed external
+benchmark packet and retains the producer's reported score.
+
+The official Title 10 handoff can bind drafts to their exact occurrence
+CID. The retained replay assigns two drafts each to §7213 and §7214 and
+preserves two distinct occurrences and all four sets of unanswered
+questions. The source-first guides contain zero reviews. Governing
+edition and applicability remain undecided.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at
