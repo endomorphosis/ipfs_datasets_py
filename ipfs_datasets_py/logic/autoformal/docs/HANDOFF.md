@@ -7822,3 +7822,16 @@ Both signed-source regressions passed locally. The isolated suite
 additionally passed the retained positive and modal fixture cases.
 The installed-Lean admission check returned configuration_missing
 before executing Lean.
+
+### Reject contradictory labels for an exact reviewed endpoint pair
+
+The contrastive handoff checks objective labels across aliases of
+each exact scoped endpoint pair. Incompatible and positive labels for
+the same pair prevent objective masks from becoming ready. Previously
+distinct lane IDs could hide that conflict while keeping full matrix
+coverage. Multiple positive lanes, unknown relations and analogies
+retain their existing handling.
+
+The signed fictional V2 and V4 conflicts both reproduced on the
+baseline and passed after the change. All 257 selected declaration
+and handoff tests passed locally. Model fitting remains unmeasured.

@@ -932,6 +932,33 @@ def test_reviewed_v4_whole_context_pair_review_preserves_five_labels_and_no_lega
         expected_receipt_sha256=subject._digest(report), **options) == report
 
 
+@pytest.mark.parametrize("version", ["v2", "v4"])
+def test_reviewed_pair_masks_refuse_conflicting_labels_for_exact_endpoint_aliases(request, version):
+    case = reviewed_pair_clone_v2(request.getfixturevalue("reviewed_pair_case_" + version))
+    body = case["preparation_inputs"]["body"]
+    first, alias = body["formal_endpoints"][:2]
+    assert first["id"] != alias["id"]
+    for key in ("source_sha256", "formal_view_sha256", "context_sha256", "vector_sha256"):
+        assert first[key] == alias[key]
+    first_pair, conflicting_pair = body["pairs"][:2]
+    assert first_pair["left_id"] == conflicting_pair["left_id"]
+    assert (first_pair["relation"], conflicting_pair["relation"]) == ("corresponding", "equivalent")
+    conflicting_pair["relation"] = "incompatible"
+    # Keep positive coverage for the second formal lane row even after the change.
+    replacement = body["pairs"][len(body["formal_endpoints"]) + 1]
+    replacement.update(relation="corresponding", evidence_refs=deepcopy(first_pair["evidence_refs"]))
+    _refresh_reviewed_pair_ledger(case, version)
+
+    compile_masks = getattr(subject, "compile_reviewed_train_relation_masks_" + version)
+    args, inputs = reviewed_mask_arguments_v2(case)
+    report = compile_masks(*args, **inputs)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert report["reviewed_objective_mask_ready"] is False
+    assert "conflicting_objective_labels_for_exact_scoped_endpoint_pair" in report["objective_blockers"]
+    assert not any(map(any, report["objective_positive_mask"]))
+    assert not any(map(any, report["objective_permitted_negative_mask"]))
+
+
 @pytest.mark.parametrize("jurisdiction", ["matching", "contradictory", "omitted"])
 def test_reviewed_v4_train_requires_consistent_declared_split_jurisdiction(
         reviewed_pair_case_v4, jurisdiction):
