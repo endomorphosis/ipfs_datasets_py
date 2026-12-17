@@ -187,7 +187,7 @@ def _parent_typed_structure_source_pins():
     return pins
 
 
-def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpoint_declarations):
+def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpoint_declarations, *, source_only=False):
     """Join the original inputs and outputs and verify the stored structural measurement."""
     from . import autoencoder_training_worker as worker
     from . import legal_ir_semantic_metrics as metrics
@@ -232,6 +232,8 @@ def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpo
                 or worker._json_bytes(argument["source_text"]) != worker._json_bytes(row["source_text"])
                 or worker._json_bytes({key: emitted[key] for key in ("id", "candidate", "outcome")}) != worker._json_bytes(output)):
             raise ValueError("parent typed-structure source/output join differs")
+        if source_only and argument["context"] != {"permitted": [], "retrieved": []}:
+            raise ValueError("parent typed-structure saved source-only producer arguments require empty supplied context")
         cases.append(dict(case_id=row["id"], reference=row["canonical_ir"], candidate=output["candidate"], outcome=output["outcome"]))
     exact = metrics.evaluate_complete_norm_payloads(cases)
     if (worker._json_bytes(exact) != worker._json_bytes(stored_metrics.get("complete_norm_payload"))
@@ -804,7 +806,8 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs):
     rows = worker._parse_json(read(request["rows_artifact"]))
     _check_source_bound_checkpoint_history(request, spec, rows,
         worker._parse_json(read(request["split_manifest_artifact"])))
-    _reviewed_evaluation_measurement_cases(rows, evaluation, generation, request["checkpoint_declarations"])
+    _reviewed_evaluation_measurement_cases(
+        rows, evaluation, generation, request["checkpoint_declarations"], source_only=True)
     _check_source_bound_generation_rows(generation, request, rows, commitment["source_contexts_sha256"])
     payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
     configuration = payload["configuration"]
@@ -972,7 +975,8 @@ def _check_reviewed_evaluation_outputs(cycle, request):
                 raise ValueError("v11 evaluation generation observation differs from the verified output")
             rows = worker._parse_json(worker._reviewed_decoder_artifact(
                 worker.CheckpointArtifact.from_dict(request["rows_artifact"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))
-            _reviewed_evaluation_measurement_cases(rows, evaluation, generation, request["checkpoint_declarations"])
+            _reviewed_evaluation_measurement_cases(
+                rows, evaluation, generation, request["checkpoint_declarations"], source_only=True)
             payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
             if (payload.get("declared_compiler_identity") != request["compiler_commit"]
                     or worker._digest(inputs._reviewed_wire(payload["producer_arguments"])) != generation["last_call"]["source_arguments_sha256"]):

@@ -3912,9 +3912,9 @@ def test_reviewed_inference_child_environment_preserves_only_existing_original_u
 
 
 @pytest.mark.parametrize("damage", [None, "empty", "checkpoint", "references", "context", "output",
-    "observation", "commitment", "scores", "compiler"])
+    "observation", "commitment", "scores", "compiler", "claimed-permitted", "claimed-retrieved"])
 def test_reviewed_inference_v11_evaluation_scores_the_verified_generation(tmp_path, damage):
-    worker, _, request, _, _, save = _reviewed_v11_saved_control(tmp_path, "complete")
+    worker, inputs, request, _, _, save = _reviewed_v11_saved_control(tmp_path, "complete")
     cycle = save()
     evaluation_path = Path(cycle["output_artifacts"]["evaluation"]["path"])
     evaluation = json.loads(evaluation_path.read_bytes())
@@ -3927,6 +3927,21 @@ def test_reviewed_inference_v11_evaluation_scores_the_verified_generation(tmp_pa
         payload["reference_population"][0]["source_text"] += " changed"
     elif damage == "context":
         payload["producer_arguments"][0]["context"]["retrieved"].append("different example")
+    elif damage in ("claimed-permitted", "claimed-retrieved"):
+        channel = damage.removeprefix("claimed-")
+        payload["producer_arguments"][0]["context"][channel].append({
+            "id": "fixture:undeclared-example", "content": "Fictional example outside the source-only request.",
+        })
+        # Both saved views now agree on the digest of the wrong arguments.
+        # The raw tokens and model/checkpoint references stay unchanged.
+        digest = worker._digest(inputs._reviewed_wire(payload["producer_arguments"]))
+        generation = evaluation["metadata"]["source_generation_observation"]
+        generation["last_call"]["source_arguments_sha256"] = digest
+        generation["last_call"]["input_receipt"]["source_arguments_sha256"] = digest
+        generation_ref = cycle["output_artifacts"]["generation"]
+        generation_raw = worker._json_bytes(generation)
+        Path(generation_ref["path"]).write_bytes(generation_raw)
+        generation_ref.update(bytes=len(generation_raw), sha256=worker._digest(generation_raw))
     elif damage == "output":
         payload["producer_outputs"][0].update(candidate=None, outcome="abstained")
     elif damage == "observation":
@@ -3945,6 +3960,9 @@ def test_reviewed_inference_v11_evaluation_scores_the_verified_generation(tmp_pa
         for name in ("generation", "loader")}
     if damage is None:
         inference._check_reviewed_evaluation_outputs(cycle, request)
+    elif damage in ("claimed-permitted", "claimed-retrieved"):
+        with pytest.raises(ValueError, match="saved source-only producer arguments require empty supplied context"):
+            inference._check_reviewed_evaluation_outputs(cycle, request)
     else:
         with pytest.raises(ValueError, match="v11 evaluation|parent typed-structure"):
             inference._check_reviewed_evaluation_outputs(cycle, request)

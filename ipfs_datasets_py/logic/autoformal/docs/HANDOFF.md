@@ -723,6 +723,8 @@ replays the request-pinned tokenizer on nonempty EOS bodies before scoring.
 V11 and V12 share the text replay check. The retained metadata-only
 comparison keeps its historical scope.
 
+Saved V11 and V12 source-only evaluations also require empty retrieved and permitted example lists in the producer arguments. The reader rejects supplied examples even when the retained generation receipt and evaluation agree on their argument digest. The check applies to saved evidence replay. The local regression uses fictional inputs.
+
 The [review attachment check](../legal_norm_content_adjudication_v1.py)
 recognizes both source-bound preparation versions. The signed fictional
 controls distinguish the preparation alone from the same preparation
