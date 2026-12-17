@@ -399,3 +399,57 @@ def test_common_offset_keeps_balanced_pair_logit_gradients_when_loss_already_agr
                           rtol=0.0, atol=tolerance)
     assert bool(torch.isfinite(source_gradient).all())
     assert bool(torch.isfinite(formal_gradient).all())
+
+
+@pytest.mark.parametrize(("dtype_name", "temperature"), [("float32", 0.07), ("float64", 0.04)])
+@pytest.mark.parametrize("negative_weight", [None, 2.0])
+@pytest.mark.parametrize("quantity", ["loss", "gradient"])
+def test_small_permitted_negative_mass_remains_measurable(
+        torch, dtype_name, temperature, negative_weight, quantity):
+    """Even normalized training representations can separate strongly."""
+    import math
+
+    dtype = getattr(torch, dtype_name)
+    source = torch.tensor([[1.0, 0.0], [-0.8, 0.6]], dtype=dtype, requires_grad=True)
+    formal = source.detach().clone().requires_grad_()
+    positive = torch.eye(2, dtype=torch.bool)
+    negative = ~positive
+    weights = (None if negative_weight is None else
+               torch.full((2, 2), negative_weight, dtype=dtype))
+    loss = run((source, formal, positive, negative),
+               temperature=temperature, negative_weights=weights)
+
+    # One positive and one negative per anchor. Compute each directional
+    # penalty directly from the score gap, then average the four penalties.
+    logits = source @ formal.T / temperature
+    gaps = torch.stack((logits[0, 1] - logits[0, 0], logits[1, 0] - logits[1, 1],
+                        logits[1, 0] - logits[0, 0], logits[0, 1] - logits[1, 1]))
+    expected = torch.nn.functional.softplus(gaps + math.log(negative_weight or 1.0)).mean()
+    assert expected.item() > 0.0
+    tolerance = 1e-5 if dtype_name == "float32" else 1e-12
+    if quantity == "loss":
+        assert loss.item() == pytest.approx(expected.item(), rel=tolerance, abs=0.0)
+    else:
+        gradients = torch.autograd.grad(loss, (source, formal))
+        expected_gradients = torch.autograd.grad(expected, (source, formal))
+        for observed, target in zip(gradients, expected_gradients, strict=True):
+            torch.testing.assert_close(observed, target, rtol=tolerance, atol=0.0)
+
+
+def test_small_negative_mass_does_not_change_unknowns_or_empty_anchor_means(torch):
+    source = torch.eye(2, dtype=torch.float32)
+    formal = torch.tensor([[0.0, -30.0], [0.0, 0.0], [18.0, 0.0]],
+                          dtype=torch.float32, requires_grad=True)
+    positive = torch.tensor([[True, True, False], [False, False, True]])
+    negative = torch.tensor([[False, False, False], [True, False, False]])
+    loss = run((source, formal, positive, negative), temperature=1.0)
+    logits = source @ formal.T
+    row_penalty = torch.nn.functional.softplus(logits[1, 0] - logits[1, 2])
+    column_penalty = torch.nn.functional.softplus(logits[1, 0] - logits[0, 0])
+    expected = (row_penalty / 2.0 + column_penalty / 3.0) / 2.0
+    assert loss.item() == pytest.approx(expected.item(), rel=1e-6, abs=0.0)
+    gradient, = torch.autograd.grad(loss, (formal,))
+    target, = torch.autograd.grad(expected, (formal,))
+    unknown = ~(positive | negative)
+    assert torch.equal(gradient.T[unknown], torch.zeros_like(gradient.T[unknown]))
+    torch.testing.assert_close(gradient, target, rtol=1e-6, atol=0.0)

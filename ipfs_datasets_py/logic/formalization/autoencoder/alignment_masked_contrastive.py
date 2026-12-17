@@ -111,8 +111,10 @@ def masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings,
     are excluded from both numerators and denominators. With no negatives, the
     result and all representation gradients are differentiable exact zero.
     Centered log-mass terms repair cancellation and normalization errors.
-    Retain the existing path only when values and normalized pair masses agree
-    within dtype roundoff; value agreement alone cannot certify gradients.
+    For small negative mass, compute the log of one plus the mass ratio
+    directly to preserve both the loss and its balancing positive gradients.
+    Retain the existing path when values and normalized pair masses agree
+    within dtype roundoff and the subtraction is well conditioned.
     """
     torch = _torch()
     _require(type(temperature) in (int, float), "finite positive temperature required")
@@ -172,8 +174,30 @@ def masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings,
             centered_numerator = numerator - positive_shift
             den_mass = torch.logsumexp(centered_denominator, dim=axis, keepdim=True)
             pos_mass = torch.logsumexp(centered_numerator, dim=axis, keepdim=True)
-            value = ((logit_shift - positive_shift + weight_shift)
-                     + (den_mass - pos_mass)).squeeze(axis)
+            value = (logit_shift - positive_shift + weight_shift) + (den_mass - pos_mass)
+            has_negatives = permitted_negative_mask.any(dim=axis, keepdim=True)
+            # An anchor with positives alone contributes exactly zero. Avoid
+            # adding two opposing gradients that could erase another anchor's
+            # small contribution to the same positive pair.
+            value = value.masked_fill(~has_negatives, 0)
+            # Subtracting two nearly equal log-masses can erase the entire
+            # negative contribution, including its balancing positive gradient.
+            # At small losses compute log(1 + negative_mass / positive_mass)
+            # directly, centering the negative and positive masses separately.
+            small = (value <= math.sqrt(roundoff)) & has_negatives
+            if bool(small.any()):
+                negative_logits = logits.masked_fill(~permitted_negative_mask, -torch.inf)
+                # Inactive anchors use finite placeholders so logsumexp never
+                # differentiates an all-masked negative slice.
+                negative_logits = negative_logits.masked_fill(~small, 0)
+                negative_shift = negative_logits.amax(dim=axis, keepdim=True).detach()
+                centered_negatives = negative_logits - negative_shift
+                if safe_weights is not None:
+                    centered_negatives = centered_negatives + safe_weights.log()
+                neg_mass = torch.logsumexp(centered_negatives, dim=axis, keepdim=True)
+                log_ratio = (negative_shift - positive_shift) + (neg_mass - pos_mass)
+                stable = torch.nn.functional.softplus(log_ratio)
+                return torch.where(small, stable, value).squeeze(axis), False
             old_den_mass = torch.logsumexp(denominator, dim=axis, keepdim=True)
             old_pos_mass = torch.logsumexp(numerator, dim=axis, keepdim=True)
             compatible = (torch.allclose((denominator - old_den_mass).exp(),
@@ -182,7 +206,7 @@ def masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings,
                           and torch.allclose((numerator - old_pos_mass).exp(),
                                              (centered_numerator - pos_mass).exp(),
                                              rtol=roundoff, atol=roundoff))
-            return value, compatible
+            return value.squeeze(axis), compatible
 
         centered_rows, row_compatible = centered_mass(1)
         centered_columns, column_compatible = centered_mass(0)
