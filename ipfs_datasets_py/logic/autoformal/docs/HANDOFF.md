@@ -1,5 +1,24 @@
 # Current handoff
 
+## Compare a wider search with a refitted local ranker
+
+On the 68 retained fictional clauses, fourteen exact assignments
+survived the per-facet search but fell below the four-candidate roster
+cutoff. Four exact candidates reached the roster and lost to another
+checked choice. One clause abstained because a learned qualifier lacked
+source binding.
+
+Widening the pool to sixteen with the old ranker recovered one exact
+clause. The existing local expected-reward and supervised ranker fits
+used 132 existing fictional TRAIN sources. Both refits picked 53 exact
+rules across the 68 retained cases and 20 of 30 on a separate role/action
+panel. The frozen sixteen-candidate ranker picked 50 and 17 respectively.
+Only selected evaluation candidates went to Lean; exact retained
+candidate-and-interpretation entries reused their previous readbacks.
+The ranker remains experimental and its source-span decoder was frozen.
+
+[Cutoff attribution, fitted rankers and checked comparison](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/retained-role-roster-attribution-tAJ7aWNb/CLOSED-joint-roster-width-and-checked-ranker-fit.json)
+
 ## Apply source role bounds before search cutoffs
 
 The checked flat proposer derives actor, action and object bounds from its

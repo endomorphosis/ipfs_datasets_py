@@ -1,5 +1,40 @@
 # Training and experiment history
 
+## Fit a local ranker on wider checked rosters
+
+The previous four-candidate search lost fourteen exact assignments
+after retaining their role spans. A matched width-sixteen run kept the
+same search-node cap and checked one selected rule per source and arm.
+It recovered one additional exact rule across the two retained panels
+with the frozen ranker.
+
+The existing 25-weight local ranker was then refit on the same 132
+fictional TRAIN sources. Each source contributed its retained checked
+candidates in the widened pool and at most one new contrasting entry.
+The exact-match reward uses compiled-only readback joined to the
+independent TRAIN target. There were 113 new Lean-checked TRAIN entries
+and 95 informative contrast rows. Each objective ran 96 Adam updates on
+one CPU. The supervised and expected checked-reward objectives picked
+94 and 93 exact rules on those 95 rows, respectively, from the same
+71-exact initialization.
+
+| Fictional evaluation panel | Frozen 4 | Frozen 16 | Supervised 16 | Expected checked reward 16 |
+| --- | ---: | ---: | ---: | ---: |
+| Retained 36 | 25 | 26 | 26 | 26 |
+| Retained 32 | 24 | 24 | 27 | 27 |
+| Independent role/action 30 | 15 | 17 | 20 | 20 |
+
+The independent panel was disjoint from TRAIN and the two retention
+panels. It had previously been scored with the older selector. On that
+panel the refits reduced normalized word-edit loss against the original
+source from 0.3465 to 0.3439 at width sixteen. Both refits retained
+every exact frozen width-sixteen selection across the three panels.
+The expected-reward fit and supervised control tied on exact counts.
+Both fits kept the decoder checkpoint fixed. This comparison left proof
+length and statutory meaning unmeasured.
+
+[Training custody, frozen decisions, compiled readback and scores](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/retained-role-roster-attribution-tAJ7aWNb/CLOSED-joint-roster-width-and-checked-ranker-fit.json)
+
 ## Check role-constrained rosters with a frozen local ranker
 
 Replayed the same two retained fictional panels from their saved decoder
