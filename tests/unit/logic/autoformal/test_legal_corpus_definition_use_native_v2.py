@@ -7576,16 +7576,24 @@ def _source_bound_realization_case(directory, *, nested=False):
 
 
 def _prepare_source_bound_realization(fixture, *, nested, definition_application_profile=None):
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments
+
+    args, replay = fixture["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, fixture["case"])
+    return _prepare_source_bound_realization_from_inputs(
+        _lir02_arguments(fixture), args, replay, nested=nested,
+        definition_application_profile=definition_application_profile)
+
+
+def _prepare_source_bound_realization_from_inputs(
+        source_inputs, args, replay, *, nested, definition_application_profile=None):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
-    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments
 
-    source_inputs = _lir02_arguments(fixture)
     source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
-    args, replay = fixture["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, fixture["case"])
     admission = admission_owner.assess_reviewed_norm_admission_v3(*args, **replay)
     assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
     bound_inputs = {
@@ -8142,6 +8150,26 @@ def test_reviewed_source_bound_native_installed_preserves_history_through_retain
         bound_norm_installed_lake, reviewed_source_bound_realization_native_control_v2, tmp_path):
     _assert_source_bound_component_replay(bound_norm_installed_lake,
         reviewed_source_bound_realization_native_control_v2, tmp_path)
+
+
+def test_direct_official_source_bound_native_installed_preserves_signed_meaning(
+        bound_norm_installed_lake, tmp_path_factory, tmp_path):
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as official
+
+    saved = official.v2_saved.__wrapped__(tmp_path_factory)
+    owner = official.sibling.__wrapped__(saved)
+    mixed = official.mixed_base.__wrapped__(owner, saved)
+    source_inputs = official.official_bound_mixed_case.__wrapped__(mixed)
+    args, replay = official.fixture.reviewed_assessment_arguments_v2(owner, mixed)
+    case = _prepare_source_bound_realization_from_inputs(source_inputs, args, replay, nested=False)
+    realization, _, graph, admission, *_ = case[0]
+    manifest = realization.to_dict()
+    assert admission["permitted_uses"] == ["formalization", "training", "heldout_evaluation", "proof_obligation"]
+    assert graph["counts"]["definitions"] == 1 and graph["counts"]["definition_uses"] == 2
+    assert len(manifest["expected_modules"]) == 10
+    assert len(manifest["preservation_obligations"]) == 30
+    assert len(manifest["definition_application_obligations"]) == 4
+    _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path)
 
 
 def test_source_bound_nested_installed_lean_checks_all40_with_current_review(bound_norm_installed_lake, tmp_path):
