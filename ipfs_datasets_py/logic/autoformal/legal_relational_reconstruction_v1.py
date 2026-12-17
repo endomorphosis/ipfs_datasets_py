@@ -652,7 +652,7 @@ _GOVERNING_CONTEXT_FIELDS = {
 }
 _DEFINITION_USE_FIELDS = {
     "definition_unit_id", "defined_predicate", "use_unit_id", "use_occurrence_cid",
-    "target_typed_paths", "applicability", "interpretation_id", "evidence_refs",
+    "target_typed_paths", "applicability", "interpretation_id", "evidence_refs", "definition_relation",
 }
 
 
@@ -672,7 +672,9 @@ def _governing_fields(value):
         _need(type(uses) is list, "definition uses must be an ordered list or null")
         for use in uses:
             _need(type(use) is dict and use.keys() <= _DEFINITION_USE_FIELDS,
-                  "definition uses must use reviewed v2 field names")
+                  "definition uses must use reviewed field names")
+            _need("definition_relation" not in use or use["definition_relation"] == "body_implies_head",
+                  "unsupported reviewed definition relation")
             _need(all(item is None or type(item) is str for key, item in use.items()
                       if key not in {"target_typed_paths", "evidence_refs"}),
                   "definition use scalar fields must be strings or null")
@@ -688,7 +690,7 @@ def _governing_fields(value):
 
 
 def compare_relational_governing_fields_v1(reference, candidate):
-    """Compare independently supplied projections of reviewed v2 governing fields.
+    """Compare independently supplied projections of reviewed governing fields.
 
     An omitted field differs from a supplied null or empty value. If both sides
     omit a field, its measurement is null. Preserve the complete authored lists

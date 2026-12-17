@@ -218,8 +218,7 @@ def _reviewed_body(body, source_inputs, relational_inputs):
     applications, applied, distinct, governed = body["definition_uses"], set(), set(), set()
     _need(type(applications) is list and 2 <= len(applications) <= 64, "complete every-use definition applicability required")
     for use in applications:
-        _keys(use, {"definition_unit_id", "defined_predicate", "use_unit_id", "use_occurrence_cid", "target_typed_paths",
-            "applicability", "interpretation_id", "evidence_refs"}, "reviewed definition use")
+        relation = legacy._definition_use_relation(use, "reviewed definition use", allow_directional=True)
         definition, target = use["definition_unit_id"], use["use_unit_id"]
         _need(definition in definitions and target in norms and use["applicability"] == "governing"
               and use["interpretation_id"] == body["interpretation_id"], "selected governing definition and interpretation required")
@@ -232,14 +231,21 @@ def _reviewed_body(body, source_inputs, relational_inputs):
         while node["kind"] == "forall":
             binders.extend(binder["name"] for binder in node["binders"])
             node = node["arguments"][0]
-        _need(node["kind"] == "iff" and node["arguments"][0]["kind"] == "predicate",
-              "supported definition must universally bind a predicate equivalence")
-        left = node["arguments"][0]
-        _need(left["symbol"] == symbol and [argument["symbol"] for argument in left["arguments"]] == binders,
+        if relation is None:
+            _need(node["kind"] == "iff" and node["arguments"][0]["kind"] == "predicate",
+                  "supported definition must universally bind a predicate equivalence")
+            head, definition_body = node["arguments"]
+        else:
+            _need(node["kind"] == "implies" and bool(binders),
+                  "directional definition must universally bind a body-to-head implication")
+            definition_body, head = node["arguments"]
+            _need(head["kind"] == "predicate" and head["symbol"] == symbol,
+                  "directional definition consequent must be the selected predicate")
+        _need(head["symbol"] == symbol and [argument["symbol"] for argument in head["arguments"]] == binders,
               "defined predicate must apply to the complete ordered definition binders")
-        right = ast.LogicNode.from_dict(node["arguments"][1])
+        expression = ast.LogicNode.from_dict(definition_body)
         _need(not any(term.kind is ast.NodeKind.PREDICATE and term.symbol == symbol
-                      for term in right.walk()),
+                      for term in expression.walk()),
               "cyclic or unresolved reviewed governing dependency: predicate occurs in its own definition")
         definition_roles = next(row["roles"] for row in definition_ir["argument_roles"] if row["symbol"] == symbol)
         norm_ir = by_id[target]["canonical_ir"]

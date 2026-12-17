@@ -1474,3 +1474,296 @@ def test_reviewed_subject_material_is_not_independent_process_evidence(
         "whole_body_and_independent_process_evidence_required_for_each_review_obligation"])
     assert bool(report["permitted_uses"]) is independent
     assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+
+
+def _directional_review_fixture(case, *, operator="implies", reverse=False, recursive=False, index=0):
+    declaration = case["declaration"]
+    unit = declaration["units"][index]
+    identity = unit["unit_id"]
+    if index == 0:
+        head_symbol, body_symbol = "CoveredOfficer", "AppointedByBoard"
+        text = "For this fictional Act, the category covered officer includes an officer appointed by the Board."
+    else:
+        head_symbol, body_symbol = "AppointedByBoard", "QualifiedForAppointment"
+        text = "For this fictional Act, the category Board appointee includes an officer qualified for appointment."
+    raw = text.encode("utf-8")
+    old = unit["source_version"]
+    version = sources.build_source_version(
+        source_id=old["source_id"], release_id=old["release_id"], edition=old["edition"],
+        provision_id=old["provision_id"], raw_bytes=raw, expected_raw_sha256=fixture.sha(raw),
+        extracted_text=text, expected_extracted_sha256=fixture.sha(raw),
+        extraction_profile="identity/v1", normalization_profile="identity/v1", media_type="text/plain",
+    )
+    occurrence = sources.build_source_occurrence(
+        version, expected_raw_sha256=fixture.sha(raw), extracted_text=text,
+        expected_extracted_sha256=fixture.sha(raw),
+        start_char=0, end_char=len(text), start_utf8=0, end_utf8=len(raw),
+    )
+    case["source_inputs"][identity] = {"raw_bytes": raw, "extracted_text": text}
+    unit.update(source_version=version, occurrence=occurrence)
+
+    builder = relational_fixture.Builder()
+    head = builder.atom(head_symbol, "officer")
+    antecedent = builder.atom(body_symbol, "officer")
+    if recursive:
+        antecedent = builder.binary("and", antecedent, builder.atom(head_symbol, "officer"))
+    left, right = (head, antecedent) if reverse else (antecedent, head)
+    request = relational_fixture.request_for(
+        builder, builder.binary(operator, left, right),
+        [(head_symbol, ("officer",)), (body_symbol, ("officer",))],
+        [("officer", "forall")],
+    )
+    request_raw = fixture.wire(request)
+    request_pin = fixture.sha(request_raw)
+    report = relational.prepare_relational_norm_v1(request_raw, expected_request_sha256=request_pin)
+    unit["relational_request_sha256"] = request_pin
+    unit["coverage"] = [
+        {"typed_path": row["typed_path"], **{key: occurrence[key] for key in
+            ("start_char", "end_char", "start_utf8", "end_utf8")}}
+        for row in report["structural_mapping"]
+    ]
+    case["relational_inputs"][identity] = {
+        "request_raw": request_raw,
+        "report": report,
+        "expected_report_sha256": relational.relational_norm_report_sha256(report),
+    }
+    for use in declaration["definition_uses"]:
+        if use["definition_unit_id"] == identity:
+            use["definition_relation"] = "body_implies_head"
+    return report
+
+
+def test_directional_review_authenticates_two_distinct_uses_and_keeps_implication(sibling, mixed_case):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation_owner
+    from ipfs_datasets_py.logic.autoformal import legal_relational_reconstruction_v1 as reconstruction
+
+    case = mixed_case
+    authored = _directional_review_fixture(case)
+    definition, duty, permission = case["declaration"]["units"]
+    assert len({unit["occurrence"]["record_cid"] for unit in (definition, duty, permission)}) == 3
+    assert len({unit["source_version"]["provision_id"] for unit in (definition, duty, permission)}) == 3
+    assert definition["occurrence"]["span_text"].endswith("includes an officer appointed by the Board.")
+    expression = authored["typed_expression"]
+    implication = expression["root"]["arguments"][0]
+    assert implication["kind"] == "implies"
+    assert [part["symbol"] for part in implication["arguments"]] == ["AppointedByBoard", "CoveredOfficer"]
+
+    case["preparation"] = prepare(sibling, case)
+    refresh_signed_reviews(case, sibling)
+    assert_signatures_valid(case)
+    report = assess(sibling, case)
+    assert report["semantic_use_eligible"] and report["fixture_only"] and report["blockers"] == []
+    assert report["review_authority"]["authenticated_evidence_count"] == 2
+    reviews = report["review_authority"]["reviews"]
+    assert len({row["principal_id"] for row in reviews}) == 2
+    assert len({row["signer_did"] for row in case["reviews"]}) == 2
+    assert all(row["status"] == "authenticated" and row["signature_status"] == "valid" for row in reviews)
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+    assert not any(report[key] for key in ("Lean_admitted", "proof_authority", "semantic_graph_admitted",
+                                          "corpus_admitted", "training_executed"))
+    assert [unit["relational_profile"] for unit in report["units"]] == [
+        relational.PROFILE, relational.PROFILE, relational.MIXED_PROFILE,
+    ]
+    for unit in report["units"]:
+        ir = unit["canonical_ir"]
+        if unit["kind"] == "definition":
+            assert ir["typed_expression"] == expression
+        assert all(use["definition_relation"] == "body_implies_head" for use in ir["definition_uses"])
+
+    candidate = deepcopy(report["units"][2]["canonical_ir"])
+    declaration = case["declaration"]
+    syntax = legacy.validate_complete_norm_candidate_v3(
+        candidate,
+        known_source_binding={
+            "source_version_cid": permission["source_version"]["record_cid"],
+            "occurrence_cid": permission["occurrence"]["record_cid"],
+            "document_revision": permission["document_revision"],
+        },
+        known_governing_context=deepcopy(declaration["governing_context"]),
+        known_selection_context={
+            "schema": legacy.CANDIDATE_SELECTION_SCHEMA,
+            "interpretation_id": declaration["interpretation_id"],
+            "selection_mode": "identifier_only",
+        },
+    )
+    assert norm._wire(syntax["candidate"]) == norm._wire(candidate)
+    assert syntax["known_interpretation_identifier_matches"] is True
+    assert syntax["semantic_selection_supported"] is syntax["semantic_use_eligible"] is False
+    assert not any(syntax["authority"].values())
+    assert syntax["training_mask"] == syntax["evaluation_gold_mask"] == 0
+
+    governing = {key: candidate[key] for key in ("governing_context", "definition_uses")}
+    equal = reconstruction.compare_relational_governing_fields_v1(governing, deepcopy(governing))
+    assert equal["reference"] == equal["candidate"] == governing
+    assert equal["measurements"] == {"governing_context_exact": True, "definition_uses_exact": True}
+    omitted = deepcopy(governing)
+    omitted["definition_uses"][0].pop("definition_relation")
+    unequal = reconstruction.compare_relational_governing_fields_v1(governing, omitted)
+    assert unequal["reference"] == governing and unequal["candidate"] == omitted
+    assert unequal["measurements"] == {"governing_context_exact": True, "definition_uses_exact": False}
+    assert not any(unequal["authority"].values())
+
+    args, kwargs = fixture.reviewed_assessment_arguments_v2(sibling, case)
+    report_pin = norm.norm_review_sha256(report)
+    assert sibling.validate_reviewed_norm_admission_v3(
+        report, *args, expected_report_sha256=report_pin, **kwargs,
+    ) == report
+    graph = graph_owner.build_reviewed_norm_graph_v3(report, *args, expected_admission_sha256=report_pin, **kwargs)
+    use_records = graph["definition_use_records"]
+    assert len(use_records) == 2
+    assert [row["use_occurrence_cid"] for row in use_records] == [
+        duty["occurrence"]["record_cid"], permission["occurrence"]["record_cid"],
+    ]
+    assert all(row["definition_relation"] == "body_implies_head" for row in use_records)
+    assert all(row["definition_unit_id"] == definition["unit_id"] for row in use_records)
+    ast_record = next(row for row in graph["ast_records"] if row["unit_id"] == definition["unit_id"])
+    assert json.loads(ast_record["ast_json"])["typed_expression"] == expression
+    assert sum(row["relation"] == "USES_DEFINITION" for row in graph["graph"]["edges"]) == 2
+    assert graph["graph"]["admitted"] is graph["graph"]["formalized"] is False
+    assert not any(graph["authority"].values())
+    graph_pin = graph_owner.norm_definition_graph_sha256(graph)
+    project = preservation_owner.prepare_reviewed_norm_preservation_corpus_v3(
+        graph, report, *args, expected_graph_sha256=graph_pin, expected_admission_sha256=report_pin,
+        toolchain="leanprover/lean4:v4.34.1", **kwargs,
+    )
+    manifest = project.to_dict()
+    def_module = next(row["instance_module"] for row in manifest["units"]
+                      if row["unit_id"] == definition["unit_id"])
+    lean = dict(project.files)[def_module.replace(".", "/") + ".lean"]
+    assert ".implication " in lean and ".equivalence " not in lean
+    assert manifest["preparation_only"] is True
+    assert manifest["proof_status"] == manifest["lean_compilation_status"] == "not_executed"
+    assert not any(manifest["authority"].values())
+    with pytest.raises(ValueError, match="complete forward head/body definition equivalence required"):
+        preservation_owner.prepare_reviewed_definition_realization_corpus_v1(
+            project, graph, report, *args,
+            expected_preservation_sha256=preservation_owner.reviewed_preservation_corpus_sha256(project),
+            expected_graph_sha256=graph_pin, expected_admission_sha256=report_pin,
+            toolchain="leanprover/lean4:v4.34.1", **kwargs,
+        )
+
+
+@pytest.mark.parametrize("damage", ["bare", "reversed", "iff", "null", "unknown", "one-unmarked", "recursive"])
+def test_directional_review_rejects_unbound_or_invalid_inclusion(sibling, mixed_case, damage):
+    case = mixed_case
+    _directional_review_fixture(
+        case, operator="iff" if damage == "iff" else "implies",
+        reverse=damage == "reversed", recursive=damage == "recursive",
+    )
+    first, second = case["declaration"]["definition_uses"]
+    if damage == "bare":
+        first.pop("definition_relation")
+        second.pop("definition_relation")
+    elif damage == "null":
+        first["definition_relation"] = None
+    elif damage == "unknown":
+        first["definition_relation"] = "head_implies_body"
+    elif damage == "one-unmarked":
+        second.pop("definition_relation")
+    with pytest.raises(ValueError, match="definition|antecedent|consequent|relation|implication|inclusion"):
+        prepare(sibling, case)
+
+
+@pytest.mark.parametrize("selected_parent", [True, False])
+def test_directional_review_requires_a_parent_for_local_antecedent_use(sibling, mixed_case, selected_parent):
+    first, parent = _reviewed_two_definition_fixture(mixed_case, recursive=False)
+    _directional_review_fixture(mixed_case)
+    _directional_review_fixture(mixed_case, index=1)
+    if not selected_parent:
+        first["parent_unit_ids"] = []
+        with pytest.raises(ValueError, match="exactly one matching local definition parent"):
+            prepare(sibling, mixed_case)
+        return
+
+    mixed_case["preparation"] = prepare(sibling, mixed_case)
+    refresh_signed_reviews(mixed_case, sibling)
+    assert_signatures_valid(mixed_case)
+    report = assess(sibling, mixed_case)
+    assert report["semantic_use_eligible"] and report["fixture_only"]
+    first_ir, parent_ir = (row["canonical_ir"] for row in report["units"][:2])
+    dependency, = [use for use in first_ir["definition_uses"] if use["use_unit_id"] == first["unit_id"]]
+    assert dependency == {
+        "definition_unit_id": parent["unit_id"], "defined_predicate": "AppointedByBoard",
+        "use_unit_id": first["unit_id"], "use_occurrence_cid": first["occurrence"]["record_cid"],
+        "target_typed_paths": ["/root/arguments/0/arguments/0"], "applicability": "governing",
+        "interpretation_id": mixed_case["declaration"]["interpretation_id"], "evidence_refs": [],
+        "definition_relation": "body_implies_head",
+    }
+    assert dependency in parent_ir["definition_uses"]
+
+
+@pytest.fixture(scope="module")
+def unsigned_directional_review_documents():
+    from ipfs_datasets_py.logic.autoformal import corpus_definition_review_v2 as review_owner
+    from tests.unit.logic.autoformal import test_corpus_definition_review_v2 as review_fixture
+
+    data = review_fixture.materialize_inclusion_review(review_owner, review_fixture.inclusion_review_case("fol"))
+    preparation, subject = data["preparation"], data["subject"]
+    assert preparation["schema"] == review_owner.INCLUSION_PREPARATION_SCHEMA
+    assert subject["schema"] == review_owner.INCLUSION_SUBJECT_SCHEMA
+    assert subject["native_binding"] == preparation
+    assert "signature" not in subject and "signature" not in preparation
+    trust_interval = {"valid_from_utc": review_fixture.START, "valid_until_utc": review_fixture.END}
+    registry = {
+        "schema": auth.REGISTRY_SCHEMA, "mode": "unavailable", "process_id": "fixture:inclusion-review",
+        "generation": 0, "revocation_generation": 0, "keys": [], "revoked_principals": [],
+        **trust_interval,
+    }
+    policy = {
+        "schema": auth.POLICY_SCHEMA, "mode": "unavailable", "policy_id": "fixture:inclusion-review-policy",
+        "process_id": registry["process_id"], "registry_sha256": auth.digest(registry),
+        "action": review_owner.INCLUSION_ACTION, "audience": review_owner.INCLUSION_AUDIENCE,
+        "required_roles": list(auth.ROLES), "max_review_age_seconds": 86400, **trust_interval,
+    }
+    observations = review_fixture.observations(data["manifest"])
+    data.update(
+        registry=registry, policy=policy, reviews=[], evidence={},
+        observed_artifact_sha256s=dict.fromkeys(observations["observed_artifact_sha256s"]),
+        observed_pins={kind: dict.fromkeys(pins) for kind, pins in observations["observed_pins"].items()},
+    )
+    assessment = review_fixture.assess_inclusion_review(review_owner, data)
+    assert assessment["schema"] == review_owner.INCLUSION_SCHEMA
+    assert assessment["evidence_assessment_status"] == "pending"
+    assert assessment["review_count"] == assessment["authenticated_evidence_count"] == 0
+    assert assessment["trust_mode"] == "unavailable" and assessment["accepted_view_eligible"] is False
+    return {"preparation": norm._wire(preparation), "subject": norm._wire(subject),
+            "pending-assessment": norm._wire(assessment)}
+
+
+@pytest.mark.parametrize("domain", ["v2", "v3"])
+@pytest.mark.parametrize("document", ["preparation", "subject", "pending-assessment"])
+@pytest.mark.parametrize("placement", ["sole-review-attachment", "definition-use", "supplemental"])
+def test_directional_review_draft_is_not_independent_process_evidence(
+    sibling, v2_saved, mixed_case, unsigned_directional_review_documents, domain, document, placement,
+):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    raw = unsigned_directional_review_documents[document]
+    alias = "fixture:directional-review-draft:" + document
+    case["evidence"][alias] = raw
+    reference = {"artifact_id": alias, "sha256": fixture.sha(raw)}
+    if placement == "definition-use":
+        case["declaration"]["definition_uses"][0]["evidence_refs"] = [reference]
+        if domain == "v2":
+            fixture.reviewed_refresh_signed_preparation_v2(legacy, case)
+        else:
+            case["preparation"] = prepare(sibling, case)
+            refresh_signed_reviews(case, sibling)
+        expected_blockers = ["definition_or_cross_reference_process_evidence_missing_or_changed"]
+    else:
+        for claim in case["reviews"]:
+            for obligation in claim["context_closure"]["obligations"]:
+                refs = obligation["evidence_refs"]
+                if placement == "sole-review-attachment":
+                    refs[1:] = [deepcopy(reference)]
+                else:
+                    refs.append(deepcopy(reference))
+        fixture.reviewed_resign_v2(case)
+        expected_blockers = ([] if placement == "supplemental" else
+            ["whole_body_and_independent_process_evidence_required_for_each_review_obligation"])
+    assert_signatures_valid(case)
+    report = fixture.assess_reviewed_fixture_v2(legacy, case) if domain == "v2" else assess(sibling, case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"]
+    assert report["semantic_use_eligible"] is (not expected_blockers), report["blockers"]
+    assert report["blockers"] == expected_blockers
+    assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0

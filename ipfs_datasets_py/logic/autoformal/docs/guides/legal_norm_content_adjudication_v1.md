@@ -13,7 +13,9 @@ signature can cover a blank worksheet. Reviewers must still provide a
 separate account of their process. Empty or whitespace-only documents and
 recognized review preparations or blank templates cannot satisfy that
 requirement. Both source-bound norm component preparation versions count as
-preparations even after replaying the source binding. The check recognizes
+preparations even after replaying the source binding. One-way inclusion
+preparations, signing subjects and machine assessments also require separate
+process evidence. The check recognizes
 top-level schema declarations even if a later duplicate key tries to hide
 one. An independent record may reference a draft, and a draft may accompany
 qualifying process evidence.
@@ -21,6 +23,24 @@ qualifying process evidence.
 The original attachment bytes still determine each signed digest. Other
 opaque evidence keeps its existing validation rules. Its contents and the
 reviewer's actual independence still require substantive review.
+
+## Directional governing uses in reviewed V3 admission
+
+A complete mixed-sort V3 declaration can select a one-way governing inclusion
+by signing `definition_relation: "body_implies_head"` on each use of that
+definition. The quantified definition places the included class in the
+antecedent and the selected defined predicate in the consequent. Every use
+still binds its exact occurrence, complete typed paths, ordered argument
+roles, sorts and separate applicability evidence. A local governing predicate
+in the antecedent still requires an explicitly selected parent. Omitting
+the relation field retains the existing biconditional requirement.
+
+The reviewed graph carries the signed relation and the original implication.
+The V3 syntax validator and governing-field comparison preserve the relation
+when replaying a candidate. Generic Lean preparation keeps the implication,
+and equivalence-based substitution still requires a biconditional. The
+fictional two-reviewer qualification leaves production statutory admission
+and proof execution pending.
 
 ## Inputs and signing boundary
 
