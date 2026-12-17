@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Build comparison predictions using generated structure and source bindings.
 
-Selection reads no canonical references or semantic scores. Every challenge
-row is accounted for; only the currently supported, unqualified deontic
-fragment is sent to the exact ``lake build legal`` gate. Build success means
-representation compilation and is never evidence of legal interpretation.
+Preflight joins the saved generation to the frozen checkpoint and ordered
+challenge inputs before selection. Selection uses no canonical references
+or semantic scores. Every challenge row is accounted for, and the exact
+``lake build legal`` gate receives only the supported, unqualified deontic
+fragment. Build success measures representation compilation.
 """
 from __future__ import annotations
 
@@ -28,22 +29,142 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def sha(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def read(path):
+def _bounded_bytes(path, max_bytes):
     path = Path(path)
-    require(path.is_file() and path.stat().st_size <= MAX_JSON_BYTES, "bounded JSON file required")
+    require(path.is_file() and 0 < path.stat().st_size <= max_bytes, "bounded regular file required")
+    with path.open("rb") as stream:
+        raw = stream.read(max_bytes + 1)
+    require(0 < len(raw) <= max_bytes, "input exceeds byte bound")
+    return raw
+
+
+def sha(path, *, max_bytes=None):
+    raw = Path(path).read_bytes() if max_bytes is None else _bounded_bytes(path, max_bytes)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _read_snapshot(path, *, max_bytes=MAX_JSON_BYTES, expected_sha256=None, label="JSON"):
+    raw = _bounded_bytes(path, max_bytes)
+    file_sha256 = hashlib.sha256(raw).hexdigest()
+    if expected_sha256 is not None:
+        require(file_sha256 == expected_sha256, label + " SHA-256 differs")
+
     def unique(pairs):
         result = {}
         for key, value in pairs:
             require(key not in result, "duplicate JSON key")
             result[key] = value
         return result
+
     def reject(value):
         raise ValueError("nonfinite JSON constant: " + value)
-    return json.loads(path.read_bytes(), object_pairs_hook=unique, parse_constant=reject)
+
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=reject), file_sha256
+
+
+def read(path):
+    return _read_snapshot(path)[0]
+
+
+def _digest_pin(value, label):
+    require(type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value), label + " digest required")
+    return value
+
+
+def _comparison_checkpoints(directory, summary, latent_package_path, pins):
+    """Join the completed comparison to its plan and frozen model identities."""
+    from ipfs_datasets_py.logic.formalization.autoencoder import legal_384_package
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import modal_latent_formula
+    from scripts.ops.legal_ir.compare_legal_decoder_architectures import ARMS, SCHEMA as comparison_schema
+
+    require(summary.get("schema") == comparison_schema
+            and summary.get("new_challenge_target_access_after_all_training") is True,
+            "completed comparison freeze is required")
+    plan_path, frozen_path = directory / "plan.json", directory / "frozen-heads.json"
+    plan, pins[plan_path] = _read_snapshot(
+        plan_path, expected_sha256=_digest_pin(summary.get("plan_sha256"), "comparison plan"),
+        label="comparison plan")
+    frozen_ref = summary.get("frozen_heads")
+    require(isinstance(frozen_ref, dict), "frozen checkpoint manifest reference required")
+    frozen, pins[frozen_path] = _read_snapshot(
+        frozen_path, expected_sha256=_digest_pin(frozen_ref.get("sha256"), "frozen checkpoint manifest"),
+        label="frozen checkpoint manifest")
+    require(plan.get("schema") == comparison_schema, "comparison plan schema differs")
+    seeds = plan.get("seeds")
+    require(type(seeds) is list and 1 <= len(seeds) <= 3
+            and all(type(seed) is int for seed in seeds) and len(set(seeds)) == len(seeds),
+            "frozen seed roster differs")
+    expected = {(arm, seed) for arm in ARMS for seed in seeds}
+    require(type(frozen) is list and len(frozen) == len(expected), "frozen checkpoint coverage differs")
+    require(all(type(row) is dict and type(row.get("arm")) is str and type(row.get("seed")) is int
+                and isinstance(row.get("checkpoint"), dict) for row in frozen)
+            and {(row["arm"], row["seed"]) for row in frozen} == expected,
+            "frozen checkpoint coverage differs")
+
+    source_ref, latent_ref = plan.get("source_checkpoint"), plan.get("latent_package")
+    require(isinstance(source_ref, dict) and isinstance(latent_ref, dict),
+            "baseline checkpoint references required")
+    source_sha256 = _digest_pin(source_ref.get("sha256"), "source checkpoint")
+    latent_sha256 = _digest_pin(latent_ref.get("sha256"), "latent package")
+    package_path = Path(latent_package_path or latent_ref["path"]).resolve()
+    package, pins[package_path] = _read_snapshot(
+        package_path, max_bytes=legal_384_package.MAX_BYTES,
+        expected_sha256=latent_sha256, label="latent package")
+    require(package.get("schema") == legal_384_package.SCHEMA, "latent package schema differs")
+    formula = package.get("formula_checkpoint")
+    require(type(formula) is dict and formula.get("schema") == modal_latent_formula.SCHEMA,
+            "latent package formula checkpoint required")
+    formula_sha256 = modal_latent_formula.checkpoint_digest(formula)
+    checkpoints = {
+        "existing_source": ("source", source_sha256),
+        "existing_latent": ("latent", formula_sha256),
+    }
+    for row in frozen:
+        name = f"{row['arm']}-{row['seed']}"
+        checkpoints[name] = ("hybrid", _digest_pin(row["checkpoint"].get("sha256"), "hybrid checkpoint"))
+    return checkpoints, plan, package_path
+
+
+def _generation_rows(generation, source_rows, *, kind, checkpoint_sha256, dimension):
+    """Verify saved decoder receipts and the exact ordered rows submitted for builds."""
+    from scripts.ops.legal_ir.compare_legal_decoder_architectures import digest
+
+    require(type(generation) is dict and generation.get("control") == "normal"
+            and generation.get("generation_inputs_contained_references") is False,
+            "ordinary generation control without reference access required")
+    schema = {
+        "source": "learned-legal-formula-inference/v1",
+        "latent": "modal-latent-formula-inference/v1",
+        "hybrid": "hybrid-legal-formula-inference/v1",
+    }[kind]
+    reports = generation.get("reports")
+    require(type(reports) is list and bool(reports), "generation reports required")
+    produced = []
+    for report in reports:
+        require(type(report) is dict and report.get("checkpoint_sha256") == checkpoint_sha256,
+                "generation checkpoint differs from frozen comparison")
+        require(report.get("schema") == schema and report.get("target_access") is False
+                and report.get("teacher_forcing") is False,
+                "matching decoder report without target access required")
+        if kind == "hybrid":
+            require(report.get("latent_ablation") == "none", "ordinary generation control required")
+        rows = report.get("rows")
+        require(type(rows) is list and 0 < len(rows) <= 128, "bounded producer generation rows required")
+        produced.extend(rows)
+        require(len(produced) <= len(source_rows), "generation rows exceed challenge")
+    rows = generation.get("rows")
+    require(type(rows) is list and len(rows) == len(produced) == len(source_rows),
+            "generation rows do not cover the challenge")
+    for source, row, emitted in zip(source_rows, rows, produced, strict=True):
+        require(type(row) is dict and digest(row) == digest(emitted),
+                "generation rows differ from saved producer reports")
+        if kind != "source":
+            vector = source.get("raw_latent" if kind == "latent" else "latent")
+            require(type(vector) is list and len(vector) == dimension
+                    and all(type(value) in (int, float) for value in vector)
+                    and digest(vector) == row.get("latent_sha256"),
+                    "generation vector differs from prepared challenge input")
+    return rows
 
 
 def write(path, value):
@@ -97,33 +218,47 @@ def select_candidates(source_rows, generated_rows, *, toolchain):
 
 def run(args):
     from ipfs_datasets_py.logic.autoformal.legal_pilot_lake import MAX_ROWS, build_legal_pilot
+    from ipfs_datasets_py.logic.formalization.autoencoder import legal_384_package
     run_directory = Path(args.run_directory).resolve()
     output = Path(args.output_directory).resolve()
     require(not output.exists(), "fresh output directory required")
     summary_path = run_directory / "summary.json"
     prepared_path = run_directory / "prepared-inputs.json"
-    summary, prepared = read(summary_path), read(prepared_path)
+    summary, summary_sha256 = _read_snapshot(summary_path)
+    prepared, prepared_sha256 = _read_snapshot(prepared_path)
     require(type(summary.get("runs")) is list and bool(summary["runs"]), "completed comparison runs required")
+    pins = {summary_path: summary_sha256, prepared_path: prepared_sha256, Path(__file__).resolve(): sha(__file__)}
+    checkpoints, plan, package_path = _comparison_checkpoints(
+        run_directory, summary, getattr(args, "latent_package", None), pins)
     source_rows = prepared["challenge"]
-    pins = {str(path): sha(path) for path in (summary_path, prepared_path, Path(__file__))}
-    names = []
-    # Validate completeness and every source binding before executing a build.
-    selections = []
+    dimension = plan["latent_contract"]["dimension"]
+    require(type(dimension) is int and dimension == 384, "comparison latent dimension differs")
+    require(type(source_rows) is list and len(source_rows) == plan["counts"]["challenge"] > 0
+            and all(type(source) is dict for source in source_rows), "prepared challenge coverage differs")
+    # Bind all outputs before preparing any model rows or invoking Lake.
+    names = set()
+    generations = []
     for item in summary["runs"]:
         name = item["name"]
-        require(type(name) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,120}", name) and name not in names,
-                "unique bounded filesystem-safe model name required")
-        names.append(name)
+        require(type(name) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,120}", name)
+                and name in checkpoints and name not in names,
+                "unique frozen comparison model name required")
+        names.add(name)
+        kind, checkpoint_sha256 = checkpoints[name]
+        require(item.get("kind") == kind, "comparison model kind differs from frozen role")
         predictions_path = run_directory / name / "challenge.json"
-        predictions = read(predictions_path)
-        pins[str(predictions_path)] = sha(predictions_path)
-        generation = predictions["generation"]
-        require(generation.get("control") in (None, "normal"), "ordinary predictions required for build coverage")
-        selected = select_candidates(source_rows, generation["rows"], toolchain=args.toolchain)
-        selections.append((name, selected))
+        predictions, pins[predictions_path] = _read_snapshot(predictions_path)
+        rows = _generation_rows(predictions.get("generation"), source_rows, kind=kind,
+                                checkpoint_sha256=checkpoint_sha256, dimension=dimension)
+        generations.append((name, checkpoint_sha256, rows))
+    require(names == checkpoints.keys(), "completed comparison model coverage differs")
+    selections = [
+        (name, checkpoint_sha256, select_candidates(source_rows, rows, toolchain=args.toolchain))
+        for name, checkpoint_sha256, rows in generations
+    ]
     output.mkdir(parents=True, exist_ok=False)
     results = []
-    for name, selected in selections:
+    for name, checkpoint_sha256, selected in selections:
         model_output = output / name
         model_output.mkdir()
         candidate_reference = write(model_output / "selected-candidates.json", selected["candidates"])
@@ -142,7 +277,7 @@ def run(args):
                 "command": receipt["command"], "returncode": receipt["returncode"],
                 "receipt": {"path": str(directory / "pilot-receipt.json"),
                             "sha256": sha(directory / "pilot-receipt.json")}})
-        result = {"name": name, "challenge_count": selected["source_count"],
+        result = {"name": name, "checkpoint_sha256": checkpoint_sha256, "challenge_count": selected["source_count"],
             "decoded_count": selected["decoded_count"], "supported_count": selected["supported_count"],
             "excluded_count": len(selected["excluded"]), "exclusion_counts": selected["exclusion_counts"],
             "built_candidate_count": passed_count,
@@ -152,8 +287,10 @@ def run(args):
         results.append(result)
         print(json.dumps({"model": name, "supported": selected["supported_count"],
                           "built": passed_count, "challenge": selected["source_count"]}), flush=True)
-    require(all(sha(path) == digest for path, digest in pins.items()), "comparison inputs changed during build checks")
-    report = {"schema": SCHEMA, "toolchain": args.toolchain, "target": "legal", "input_sha256": pins,
+    require(all(sha(path, max_bytes=legal_384_package.MAX_BYTES if path == package_path else MAX_JSON_BYTES)
+                == digest for path, digest in pins.items()), "comparison inputs changed during build checks")
+    report = {"schema": SCHEMA, "toolchain": args.toolchain, "target": "legal",
+        "input_sha256": {str(path): digest for path, digest in pins.items()},
         "selection_policy": "all generated candidates within canonical-unqualified/v1; unsupported rows accounted for",
         "canonical_references_used_for_selection": False, "semantic_scores_used_for_selection": False,
         "sealed_target_files_opened": False, "model_count": len(results), "models": results,
@@ -167,6 +304,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-directory", required=True)
     parser.add_argument("--output-directory", required=True)
+    parser.add_argument("--latent-package", help="Local copy matching the latent package SHA-256 in the frozen plan")
     parser.add_argument("--toolchain", required=True)
     parser.add_argument("--lake-executable", required=True)
     parser.add_argument("--timeout-seconds", type=float, default=60)
