@@ -1,0 +1,419 @@
+"""Saved four-arm comparison checks over authored data and local JSON only."""
+
+from copy import deepcopy
+import hashlib
+import json
+
+import pytest
+
+from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec, legal_hybrid_formula
+from scripts.ops.legal_ir import compare_legal_decoder_architectures as producer
+from scripts.ops.legal_ir import summarize_legal_decoder_comparison as comparison
+
+
+def _write(path, data, *, canonical=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if canonical:
+        raw = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+    else:
+        raw = (json.dumps(data, indent=2, sort_keys=True, ensure_ascii=True) + "\n").encode()
+    path.write_bytes(raw)
+    return {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+
+
+def _read(path):
+    return json.loads(path.read_bytes())
+
+
+@pytest.fixture
+def saved_comparison(tmp_path):
+    target = {"rules": [{"modality": "O", "actor": "clerk", "action": "file", "object": "permit",
+                        "conditions": [], "exceptions": [], "temporal": []}]}
+    text = "The clerk must file the permit."
+    training = {"id": "authored-training", "source_text": text, "canonical_ir": target}
+    codec = legal_formula_codec.fit_codec([training])
+    source = {"id": "authored-challenge", "source_text": text,
+              "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
+              "canonical_target_sha256": comparison.digest(target),
+              "family_group": "fixture", "actor_action_group": "clerk/file",
+              "embedding": [1, -0.0] + [0.0] * 382}
+    alternate = "The clerk is required to file the permit."
+    challenge = [source, {**source, "id": "authored-challenge-alternate", "source_text": alternate,
+                          "source_sha256": hashlib.sha256(alternate.encode()).hexdigest(),
+                          "embedding": [2, -0.0] + [0.0] * 382}]
+    references = [{**row, "canonical_ir": target} for row in challenge]
+    projected = [[0.25] * 384, [0.5] * 384]
+    unprojected = [[0.75] * 384, [1.25] * 384]
+    oov = {"id": "authored-oov", "source_text": "Another source.",
+           "source_sha256": hashlib.sha256(b"Another source.").hexdigest()}
+    prepared = tmp_path / "prepared"
+    panels = {}
+    for panel in ("heldout", "regression", "tuning"):
+        rows = []
+        for index in range(2):
+            wording = f"Authored {panel} source {index}."
+            rows.append({**source, "id": f"authored-{panel}-{index}", "source_text": wording,
+                         "source_sha256": hashlib.sha256(wording.encode()).hexdigest(), "canonical_ir": target})
+        panels[panel] = rows
+    corpus = _write(prepared / "corpus.json", {"splits": {
+        **panels, "development": [], "train": [training], "challenge": challenge, "oov": [oov],
+    }})
+    target_file = _write(prepared / "sealed-evaluation-targets.json", {"targets": references})
+    source_checkpoint = {"schema": "authored-source-checkpoint", "codec": codec}
+    latent_checkpoint = {"schema": "authored-latent-checkpoint", "codec": codec}
+    source_ref = _write(tmp_path / "source-checkpoint.json", source_checkpoint)
+    latent_ref = _write(tmp_path / "latent-package.json", {"formula_checkpoint": latent_checkpoint})
+    model_pins = {"existing_source": comparison.digest(source_checkpoint),
+                  "existing_latent": comparison.digest(latent_checkpoint)}
+    assert model_pins["existing_latent"] != latent_ref["sha256"]
+
+    run = tmp_path / "run"
+    plan = _write(run / "plan.json", {
+        "seeds": [13], "new_steps_per_arm": 4, "corpus_sha256": corpus["sha256"],
+        "challenge_targets_sha256": target_file["sha256"],
+        "source_checkpoint": source_ref, "latent_package": latent_ref,
+        "latent_contract": {"dimension": 384},
+    })
+    heads, entries = [], []
+    for arm in comparison.ARMS:
+        name = f"{arm}-13"
+        enabled, loss = producer.ARMS[arm]
+        pin = _write(run / name / "checkpoint.json", {
+            "schema": legal_hybrid_formula.SCHEMA,
+            "config": {"seed": 13, "latent_enabled": enabled, "loss_mode": loss},
+            "progress": {"epochs_completed": 4, "row_cursor": 0, "optimizer_steps": 4},
+        }, canonical=True)
+        model_pins[name] = pin["sha256"]
+        head = {"arm": arm, "seed": 13, "optimizer_steps": 4, "checkpoint": pin}
+        heads.append(head)
+        entries.append({"name": name, "kind": "hybrid", **head})
+    frozen = _write(run / "frozen-heads.json", heads)
+    entries.extend([{"name": "existing_source", "kind": "source"},
+                    {"name": "existing_latent", "kind": "latent"}])
+    def generation(rows, checkpoint_pin, control, *, arm=None, vectors=None):
+        batch = {"checkpoint_sha256": checkpoint_pin, "teacher_forcing": False, "target_access": False}
+        if arm is not None:
+            disabled = control == "disabled_latent"
+            batch["latent_ablation"] = "disabled" if disabled else "none"
+            rows = [{**row, "latent_input_enabled": producer.ARMS[arm][0] and not disabled} for row in rows]
+        if vectors is not None:
+            rows = [{**row, "latent_sha256": comparison.digest(vector)}
+                    for row, vector in zip(rows, vectors, strict=True)]
+        batch["rows"] = deepcopy(rows)
+        return {"rows": rows, "control": control, "generation_inputs_contained_references": False,
+                "reports": [batch]}
+
+    scores = {}
+    arms = {entry["name"]: entry.get("arm") for entry in entries}
+    for name, checkpoint_pin in model_pins.items():
+        arm = arms[name]
+        exact = name != "source_ce-13"
+        prediction = {"source_sha256": source["source_sha256"],
+                      "status": "decoded" if exact else "abstained",
+                      "canonical_ir": target if exact else None,
+                      "teacher_forcing": False, "target_access": False}
+        predictions = [prediction, {**prediction, "source_sha256": challenge[1]["source_sha256"],
+                                    "status": "abstained", "canonical_ir": None}]
+        standard = projected if arm is not None else unprojected if name == "existing_latent" else None
+        report = {"generation": generation(predictions, checkpoint_pin, "normal", arm=arm, vectors=standard),
+                  "metrics": producer.score(predictions, challenge, references)}
+        _write(run / name / "challenge.json", report)
+        controls = (comparison.CONTROLS if name.startswith("hybrid_") else
+                    ("zero_latent", "rotated_latent") if name == "existing_latent" else ())
+        for control in controls:
+            vectors = {
+                "zero_latent": [[0.0] * 384 for _ in challenge],
+                "rotated_latent": standard[1:] + standard[:1],
+                "disabled_latent": standard,
+                "unprojected_latent": unprojected,
+                "raw_embedding": [row["embedding"] for row in challenge],
+            }[control]
+            report["generation"] = generation(predictions, checkpoint_pin, control, arm=arm, vectors=vectors)
+            _write(run / name / f"challenge-{control}.json", report)
+        _write(run / name / "dataset-transfer.json", {
+            "generation": generation([{**prediction, "source_sha256": oov["source_sha256"]}],
+                                    checkpoint_pin, "normal", arm=arm),
+            "metrics": {"decoded": int(exact), "abstained": int(not exact)},
+        })
+        scores[name] = {}
+        for panel, rows in panels.items():
+            predictions = [{**prediction, "source_sha256": row["source_sha256"]} for row in rows]
+            predictions[1].update(status="abstained", canonical_ir=None, reason="generation_length_limit")
+            metrics = producer.score(predictions, rows, rows)
+            _write(run / name / f"{panel}.json", {
+                "generation": generation(predictions, checkpoint_pin, "normal", arm=arm), "metrics": metrics,
+            })
+            scores[name][panel] = {key: value for key, value in metrics.items() if key != "rows"}
+    _write(run / "summary.json", {
+        "plan_sha256": plan["sha256"], "frozen_heads": frozen,
+        "new_challenge_target_access_after_all_training": True,
+        "runs": [{**entry, "scores": scores[entry["name"]]} for entry in entries],
+    })
+    return run
+
+
+def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_comparison):
+    report = comparison.summarize(saved_comparison)
+    assert report["models"]["source_ce-13"]["exact"] == 0
+    assert report["models"]["source_facets-13"]["exact"] == 1
+    assert report["paired_comparisons"]["loss_source"][0]["exact_gain"] == 1
+    observed = report["other_panel_recorded_metrics"]["source_facets-13"]["heldout"]
+    assert (observed["count"], observed["decoded"], observed["abstained"], observed["exact"]) == (2, 1, 1, 1)
+    assert report["dataset_transfer"]["existing_latent"]["semantic_accuracy"] is None
+    assert report["latent_sensitivity"]["hybrid_ce-13"]["disabled_latent"]["control_metrics"]["count"] == 2
+    assert report["statutory_semantic_accuracy_verified"] is False
+
+
+def test_comparison_rejects_reported_steps_that_disagree_with_saved_checkpoints(saved_comparison):
+    run = saved_comparison
+    plan_path = run / "plan.json"
+    plan = _read(plan_path)
+    plan["new_steps_per_arm"] = 5
+    summary_path = run / "summary.json"
+    summary = _read(summary_path)
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    frozen_path = run / "frozen-heads.json"
+    frozen = _read(frozen_path)
+    for entry in frozen + summary["runs"]:
+        if "arm" in entry:
+            entry["optimizer_steps"] = 5
+    summary["frozen_heads"] = _write(frozen_path, frozen)
+    _write(summary_path, summary)
+
+    with pytest.raises(ValueError, match="frozen checkpoint optimizer steps differ: source_ce-13"):
+        comparison.summarize(run)
+
+
+def test_comparison_reports_verified_steps_below_requested_budget(saved_comparison):
+    run = saved_comparison
+    plan_path = run / "plan.json"
+    plan = _read(plan_path)
+    plan["new_steps_per_arm"] = 5
+    summary_path = run / "summary.json"
+    summary = _read(summary_path)
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    _write(summary_path, summary)
+
+    report = comparison.summarize(run)
+    assert report["training_steps"] == {f"{arm}-13": 4 for arm in comparison.ARMS}
+    assert report["requested_steps_per_branch"] == 5
+    assert report["all_branches_completed_equal_requested_steps"] is False
+
+
+@pytest.mark.parametrize(("field", "value"), [("seed", 14), ("latent_enabled", False), ("loss_mode", "facet_balanced")])
+def test_comparison_binds_checkpoint_configuration_to_frozen_arm(saved_comparison, field, value):
+    run = saved_comparison
+    name = "hybrid_ce-13"
+    checkpoint_path = run / name / "checkpoint.json"
+    checkpoint = _read(checkpoint_path)
+    checkpoint["config"][field] = value
+    ref = _write(checkpoint_path, checkpoint, canonical=True)
+    summary_path = run / "summary.json"
+    summary = _read(summary_path)
+    frozen_path = run / "frozen-heads.json"
+    frozen = _read(frozen_path)
+    for entry in frozen + summary["runs"]:
+        if entry.get("arm") == "hybrid_ce":
+            entry["checkpoint"] = ref
+    summary["frozen_heads"] = _write(frozen_path, frozen)
+    _write(summary_path, summary)
+
+    with pytest.raises(ValueError, match="frozen checkpoint branch configuration differs: hybrid_ce-13"):
+        comparison.frozen_run(run)
+
+
+@pytest.mark.parametrize(("name", "control"), [
+    ("hybrid_ce-13", "zero_latent"),
+    ("existing_latent", "zero_latent"),
+    ("hybrid_ce-13", "rotated_latent"),
+    ("existing_latent", "rotated_latent"),
+    ("hybrid_ce-13", "unprojected_latent"),
+    ("hybrid_ce-13", "raw_embedding"),
+])
+def test_comparison_binds_interventions_to_observed_vector_digests(saved_comparison, name, control):
+    path = saved_comparison / name / f"challenge-{control}.json"
+    report = _read(path.with_name("challenge.json"))
+    report["generation"]["control"] = control
+    _write(path, report)
+    with pytest.raises(ValueError, match="saved challenge latent inputs differ"):
+        comparison.summarize(saved_comparison)
+
+
+@pytest.mark.parametrize("control", ["disabled_latent", "raw_embedding"])
+def test_comparison_preserves_exact_vector_digest_under_saved_control(saved_comparison, control):
+    path = saved_comparison / "hybrid_ce-13" / f"challenge-{control}.json"
+    report = _read(path)
+    # Re-encoding the first corpus integer as a float must not match its
+    # saved input digest. A disabled decoder must still receive its original vector.
+    changed = comparison.digest([1.0, -0.0] + [0.0] * 382)
+    report["generation"]["rows"][0]["latent_sha256"] = changed
+    report["generation"]["reports"][0]["rows"][0]["latent_sha256"] = changed
+    _write(path, report)
+    with pytest.raises(ValueError, match="saved challenge latent inputs differ"):
+        comparison.summarize(saved_comparison)
+
+
+def test_comparison_requires_the_comparison_latent_width(saved_comparison):
+    plan_path = saved_comparison / "plan.json"
+    plan = _read(plan_path)
+    plan["latent_contract"]["dimension"] = 8
+    plan_ref = _write(plan_path, plan)
+    summary_path = saved_comparison / "summary.json"
+    summary = _read(summary_path)
+    summary["plan_sha256"] = plan_ref["sha256"]
+    _write(summary_path, summary)
+    with pytest.raises(ValueError, match="comparison latent width must be 384"):
+        comparison.summarize(saved_comparison)
+
+
+@pytest.mark.parametrize(("role", "filename"), [
+    ("summary", "run/summary.json"),
+    ("plan", "run/plan.json"),
+    ("frozen_heads", "run/frozen-heads.json"),
+    ("sealed_targets", "prepared/sealed-evaluation-targets.json"),
+])
+def test_comparison_references_the_input_bytes_it_used(saved_comparison, monkeypatch, role, filename):
+    path = saved_comparison.parent / filename
+    observed = hashlib.sha256(path.read_bytes()).hexdigest()
+    original = comparison.representability
+
+    def move_while_scoring(*args):
+        result = original(*args)
+        replacement = path.with_suffix(".replacement")
+        replacement.write_bytes(path.read_bytes() + b"\n")
+        replacement.replace(path)
+        return result
+
+    monkeypatch.setattr(comparison, "representability", move_while_scoring)
+    output = comparison.summarize(saved_comparison)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() != observed
+    assert output["inputs"][role] == {"path": str(path.resolve()), "sha256": observed}
+
+
+@pytest.mark.parametrize("role", ["plan", "frozen_heads", "sealed_targets"])
+def test_comparison_refuses_missing_required_input_digest(saved_comparison, role):
+    summary_path = saved_comparison / "summary.json"
+    summary = _read(summary_path)
+    if role == "plan":
+        summary["plan_sha256"] = None
+    elif role == "frozen_heads":
+        summary["frozen_heads"]["sha256"] = None
+    else:
+        plan_path = saved_comparison / "plan.json"
+        plan = _read(plan_path)
+        plan["challenge_targets_sha256"] = None
+        summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    _write(summary_path, summary)
+    with pytest.raises(ValueError, match="exact input SHA-256 required"):
+        comparison.summarize(saved_comparison)
+
+
+@pytest.mark.parametrize(("panel", "damage", "message"), [
+    ("challenge-disabled_latent", "renamed-normal", "saved hybrid batch latent ablation differs"),
+    ("challenge-disabled_latent", "absent-ablation", "saved hybrid batch latent ablation differs"),
+    ("challenge-disabled_latent", "numeric-row", "saved hybrid row latent input state differs"),
+    ("heldout", "disabled-row", "saved hybrid row latent input state differs"),
+    ("dataset-transfer", "disabled-row", "saved hybrid row latent input state differs"),
+])
+def test_comparison_requires_observed_latent_ablation(saved_comparison, panel, damage, message):
+    path = saved_comparison / "hybrid_ce-13" / f"{panel}.json"
+    report = _read(path)
+    if damage == "renamed-normal":
+        report = _read(path.with_name("challenge.json"))
+        report["generation"]["control"] = "disabled_latent"
+    elif damage == "absent-ablation":
+        del report["generation"]["reports"][0]["latent_ablation"]
+    else:
+        observed = 0 if damage == "numeric-row" else False
+        report["generation"]["rows"][0]["latent_input_enabled"] = observed
+        report["generation"]["reports"][0]["rows"][0]["latent_input_enabled"] = observed
+    _write(path, report)
+    with pytest.raises(ValueError, match=message):
+        comparison.summarize(saved_comparison)
+
+
+@pytest.mark.parametrize(("damage", "message"), [
+    ("swapped-arm", "saved generation batch checkpoint differs"),
+    ("baseline-pair", "saved generation batch checkpoint differs"),
+    ("transfer-pair", "saved generation batch checkpoint differs"),
+    ("wrong-control", "saved generation control or input scope differs"),
+    ("different-batch-output", "saved generation rows differ from batch receipts"),
+    ("swapped-summary-name", "completed evaluation entry differs from frozen checkpoint"),
+])
+def test_frozen_comparison_rejects_misattributed_reports(saved_comparison, damage, message):
+    run = saved_comparison
+    if damage == "swapped-arm":
+        path = run / "source_ce-13/challenge.json"
+        value = _read(run / "source_facets-13/challenge.json")
+    elif damage in {"baseline-pair", "transfer-pair"}:
+        panel = "challenge.json" if damage == "baseline-pair" else "dataset-transfer.json"
+        path = run / "existing_latent" / panel
+        value = _read(run / "existing_source" / panel)
+    elif damage == "wrong-control":
+        path = run / "hybrid_ce-13/challenge-rotated_latent.json"
+        value = _read(run / "hybrid_ce-13/challenge-zero_latent.json")
+    elif damage == "different-batch-output":
+        path = run / "source_ce-13/challenge.json"
+        value = _read(run / "source_facets-13/challenge.json")
+        value["generation"]["reports"] = _read(path)["generation"]["reports"]
+    else:
+        path = run / "summary.json"
+        value = _read(path)
+        value["runs"][0]["name"], value["runs"][1]["name"] = value["runs"][1]["name"], value["runs"][0]["name"]
+    _write(path, value)
+    with pytest.raises(ValueError, match=message):
+        comparison.summarize(run)
+
+
+@pytest.mark.parametrize(("panel", "damage", "message"), [
+    ("heldout", "missing-file", "missing or oversized input"),
+    ("regression", "dropped-row", "evaluation row coverage differs"),
+    ("tuning", "wrong-summary", "panel summary differs from replay"),
+    ("heldout", "wrong-checkpoint", "saved generation batch checkpoint differs"),
+    ("regression", "wrong-outcome", "saved panel measurements differ from replay"),
+])
+def test_frozen_comparison_replays_complete_visible_panels(saved_comparison, panel, damage, message):
+    run = saved_comparison
+    selected = run / "source_facets-13" / f"{panel}.json"
+    if damage == "missing-file":
+        selected.unlink()
+    elif damage == "wrong-summary":
+        summary_path = run / "summary.json"
+        summary = _read(summary_path)
+        arm = next(entry for entry in summary["runs"] if entry["name"] == "source_facets-13")
+        arm["scores"][panel]["abstained"] = 0
+        _write(summary_path, summary)
+    elif damage == "wrong-checkpoint":
+        _write(selected, _read(run / "source_ce-13" / selected.name))
+    else:
+        report = _read(selected)
+        if damage == "dropped-row":
+            report["generation"]["rows"].pop()
+            report["generation"]["reports"][0]["rows"].pop()
+            report["metrics"]["rows"].pop()
+        else:
+            report["metrics"]["rows"][1]["status"] = "decoded"
+        _write(selected, report)
+    with pytest.raises(ValueError, match=message):
+        comparison.summarize(run)
+
+
+def test_replay_does_not_decode_one_plan_and_verify_another(saved_comparison, monkeypatch):
+    plan_path = saved_comparison / "plan.json"
+    pinned = plan_path.read_bytes()
+    altered = _read(plan_path)
+    altered["new_steps_per_arm"] = 99
+    _write(plan_path, altered)
+    read_artifact = comparison._read_artifact
+
+    def replace_plan_after_observation(path, **kwargs):
+        result = read_artifact(path, **kwargs)
+        if path == plan_path:
+            replacement = plan_path.with_suffix(".replacement")
+            replacement.write_bytes(pinned)
+            replacement.replace(plan_path)
+        return result
+
+    monkeypatch.setattr(comparison, "_read_artifact", replace_plan_after_observation)
+    with pytest.raises(ValueError, match="plan digest differs|artifact bytes differ"):
+        comparison.summarize(saved_comparison)
