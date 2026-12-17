@@ -1908,6 +1908,47 @@ def test_official_adjudication_explicit_fictional_trust_keeps_meaning_unselected
     assert validate(owner, report, data) == report
 
 
+@pytest.mark.parametrize("observation", ["current", "missing", "changed"])
+def test_official_adjudication_preserves_original_dependency_veto(
+    owner, official_typed_adjudication_data, observation
+):
+    responses = helper()
+    original = responses.signed_typed_case(
+        response_owner, official_typed_adjudication_data, trust_mode="external_pinned_trust"
+    )
+    observations = deepcopy(original["groups"][0]["observed_artifact_sha256s"])
+    required = original["preparation"]["subjects"][0]["required_dependency_ids"][0]
+    assert observations[required] not in (None, "0" * 64)
+    if observation != "current":
+        original["groups"][0]["observed_artifact_sha256s"][required] = (
+            None if observation == "missing" else "0" * 64
+        )
+    typed = responses.assess(response_owner, original)
+    raw = typed["records"][0]["raw_source_assessment_record"]["assessment"]
+    assert raw["authenticated_evidence_count"] == 2
+    assert typed["manifest"]["counts"]["authenticated_typed_responses"] == 2
+    assert ("required_dependency_closure_not_current" in raw["blockers"]) == (
+        observation != "current"
+    )
+
+    data = signed_case(owner, original, typed, mode="external_pinned_trust")
+    data["adjudication_groups"][0]["observed_artifact_sha256s"] = observations
+    report = assess(owner, data)
+    first = report["records"][0]
+    assert first["typed_response_group_record"] == typed["records"][0]
+    assert first["declaration_content_status"] == "valid_declared_content"
+    assert first["authority_assessment"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert first["authority_prerequisites_satisfied_under_selected_trust"] is (
+        observation == "current"
+    )
+    assert ("original_source_review_dependency_closure_not_current"
+            in first["separation_and_chronology_blockers"]) == (observation != "current")
+    assert report["manifest"]["counts"][
+        "complete_declaration_authority_prerequisites_under_selected_trust"
+    ] == int(observation == "current")
+    assert_no_application(owner, report)
+
+
 @pytest.mark.parametrize(
     ("changed", "diagnostic"),
     [
