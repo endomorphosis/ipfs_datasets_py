@@ -2,16 +2,27 @@
 """Census immutable local US Code sources without models, network, or admission."""
 from __future__ import annotations
 import argparse
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0,str(ROOT))
-from ipfs_datasets_py.optimizers.logic_theorem_optimizer.uscode_source_census import _durable_json, run_source_census
+from ipfs_datasets_py.optimizers.logic_theorem_optimizer.uscode_source_census import (
+    _durable_json, _writer, run_source_census,
+)
+
+_OLRC_BATCH_PLAN_SCHEMA = "legal-olrc-uslm-source-review-batch-plan/v1"
+_OLRC_BATCH_STATE_SCHEMA = "legal-olrc-uslm-source-review-batch-state/v1"
+_OLRC_BATCH_COMPLETION_SCHEMA = "legal-olrc-uslm-source-review-batch-completion/v1"
+_OLRC_BATCH_PLAN_MAX_BYTES = 64 * 1024**2
+_OLRC_SHA256 = re.compile(r"[0-9a-f]{64}")
+_OLRC_ATTEMPT = re.compile(r"attempt-([0-9]{6})")
 
 
 def _official_xml(argv):
@@ -50,20 +61,39 @@ def _official_xml_review(argv):
     )
 
     parser = argparse.ArgumentParser(description="Prepare pending source reviews from pinned OLRC XML selections.")
-    for name in ("release-point", "xml-archive", "expected-archive-sha256", "expected-selection-sha256"):
+    for name in ("release-point", "xml-archive", "expected-archive-sha256"):
         parser.add_argument("--" + name, required=True)
-    parser.add_argument("--selectors-json", type=Path, required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--selectors-json", type=Path)
+    inputs.add_argument("--batch-plan-json", type=Path,
+                        help="Pinned ordered selector batches, with one durable completion record per batch")
+    parser.add_argument("--expected-selection-sha256")
+    parser.add_argument("--expected-batch-plan-sha256")
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--prepare-physical-source", action="store_true",
                         help="Write candidate law rows and a source-only paired bundle for exact operative selections")
     args = vars(parser.parse_args(argv))
     output = args.pop("output_directory")
-    with args.pop("selectors_json").open("rb") as stream:
+    selector_path = args.pop("selectors_json")
+    batch_path = args.pop("batch_plan_json")
+    batch_pin = args.pop("expected_batch_plan_sha256")
+    if batch_path is not None:
+        if batch_pin is None or args.pop("expected_selection_sha256") is not None:
+            parser.error("batch mode requires only --expected-batch-plan-sha256")
+        print(json.dumps(_run_olrc_review_batches(output, batch_path, batch_pin, **args), sort_keys=True))
+        return
+    if batch_pin is not None or args["expected_selection_sha256"] is None:
+        parser.error("single selection mode requires only --expected-selection-sha256")
+    with selector_path.open("rb") as stream:
         selector_bytes = stream.read(4 * 1024**2 + 1)
     if len(selector_bytes) > 4 * 1024**2:
         parser.error("selector JSON exceeds 4 MiB")
     selectors = json.loads(selector_bytes)
     result = prepare_olrc_xml_source_review_requests(**args, selectors=selectors)
+    print(json.dumps(_write_olrc_review_output(output, selectors, result, args["xml_archive"]), sort_keys=True))
+
+
+def _write_olrc_review_output(output, selectors, result, archive):
     output.mkdir(exist_ok=False)
     inputs = dict(result["inputs"])
     document_refs = []
@@ -88,10 +118,274 @@ def _official_xml_review(argv):
     summary = {"source_review_requests": manifest["counts"]["requests"],
                "release_point": result["custody"]["release_point"],
                "preparation_manifest_cid": manifest["record_cid"]}
-    if args["prepare_physical_source"]:
-        physical_manifest = _write_olrc_physical_source(output, result, args["xml_archive"])
+    if "physical_source" in result:
+        physical_manifest = _write_olrc_physical_source(output, result, archive)
         summary["physical_source_manifest"] = str(physical_manifest)
-    print(json.dumps(summary, sort_keys=True))
+    return summary
+
+
+def _olrc_batch_plan(plan_path, plan_sha256, release_point, archive_sha256, physical):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    def unique_fields(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate field in OLRC batch plan")
+        return result
+
+    if _OLRC_SHA256.fullmatch(plan_sha256) is None or _OLRC_SHA256.fullmatch(archive_sha256) is None:
+        raise ValueError("independent OLRC batch plan and archive SHA-256 pins required")
+    raw = _read_review_file(None, plan_path, _OLRC_BATCH_PLAN_MAX_BYTES, plan_sha256)
+    plan = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+    if (type(plan) is not dict
+            or plan.keys() != {"schema", "release_point", "archive_sha256", "prepare_physical_source", "batches"}
+            or plan["schema"] != _OLRC_BATCH_PLAN_SCHEMA or plan["release_point"] != release_point
+            or plan["archive_sha256"] != archive_sha256 or plan["prepare_physical_source"] is not physical
+            or type(plan["batches"]) is not list or not 1 <= len(plan["batches"]) <= 999999):
+        raise ValueError("exact ordered OLRC batch plan must match the selected release, archive and source mode")
+    anchors = set()
+    for batch in plan["batches"]:
+        if type(batch) is not dict or batch.keys() != {"selectors", "expected_selection_sha256"}:
+            raise ValueError("closed OLRC batch selector population and pin required")
+        by_member, _, _ = catalog._xml_review_batch(batch["selectors"], physical)
+        if corpus_source_review.olrc_xml_selection_sha256(batch["selectors"]) != batch["expected_selection_sha256"]:
+            raise ValueError("independent OLRC batch selection population differs")
+        selected = {(member, occurrence) for member, provisions in by_member.items() for occurrence in provisions}
+        if anchors & selected:
+            raise ValueError("one OLRC occurrence cannot be split or repeated across review batches")
+        anchors.update(selected)
+    return raw, plan["batches"]
+
+
+def _olrc_batch_producer_pins(physical):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import uscode_source_census
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog
+
+    paths = [Path(__file__), Path(uscode_release_catalog.__file__), Path(uscode_source_census.__file__)]
+    dependencies = {}
+    if physical:
+        import pyarrow
+        from ipfs_datasets_py.logic.autoformal import (
+            legal_release_coordinator_v1, paired_span_census, span_cache, uscode_ingest,
+        )
+
+        dependencies["pyarrow"] = pyarrow.__version__
+        paths.extend(Path(module.__file__) for module in (
+            legal_release_coordinator_v1, paired_span_census, span_cache, uscode_ingest,
+        ))
+    return {"review": corpus_source_review._official_pins(corpus_source_review._owners()),
+            "outputs": {str(path.resolve()): sha256(path.read_bytes()).hexdigest() for path in paths},
+            "dependencies": dependencies}
+
+
+def _olrc_batch_json(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False).encode("utf-8") + b"\n"
+
+
+def _sync_olrc_directory(path):
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _publish_olrc_batch_record(path, raw):
+    # A receipt can only become visible after its complete bytes are durable.
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.pending-", delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.link(pending, path)
+        finally:
+            pending.unlink()
+    _sync_olrc_directory(path.parent)
+
+
+def _bind_olrc_batch_output(output, state_raw, plan_raw, plan_sha256):
+    state_path = output / "batch-run.json"
+    plan_path = output / "batch-plan.json"
+    if os.path.lexists(state_path):
+        if _read_review_file(None, state_path, 1024**2) != state_raw:
+            raise ValueError("existing OLRC batch run differs from the selected plan, paths or producers")
+    else:
+        if any(path.name != "writer.lock" and not path.name.startswith(".batch-run.json.pending-")
+               for path in output.iterdir()):
+            raise ValueError("OLRC batch output directory already contains unrelated or unbound work")
+        _publish_olrc_batch_record(state_path, state_raw)
+    if os.path.lexists(plan_path):
+        _read_review_file(None, plan_path, _OLRC_BATCH_PLAN_MAX_BYTES, plan_sha256)
+    else:
+        if any(path.name.startswith("batch-") and path != state_path for path in output.iterdir()):
+            raise ValueError("retained OLRC batch plan missing from a started run")
+        _publish_olrc_batch_record(plan_path, plan_raw)
+
+
+def _olrc_batch_artifacts(attempt, document_count, physical):
+    if attempt.is_symlink() or not attempt.is_dir():
+        raise ValueError("completed OLRC attempt must be an ordinary directory")
+    names = {"selectors.json", "review-inputs.json", "source-custody.json", "review-preparation.json"}
+    names.update(f"document-{index:03}.xml" for index in range(document_count))
+    paths = set(names)
+    if physical:
+        names.update({"source-documents.parquet", "physical-source-inputs.json", "paired"})
+        paths.update({"source-documents.parquet", "physical-source-inputs.json"})
+    if {path.name for path in attempt.iterdir()} != names:
+        raise ValueError(f"{attempt}: completed OLRC artifact population differs")
+    if physical:
+        paired = attempt / "paired"
+        if paired.is_symlink() or not paired.is_dir():
+            raise ValueError("completed OLRC paired bundle must be an ordinary directory")
+        paired_files = {path.name for path in paired.iterdir()}
+        roles = set()
+        for name in paired_files:
+            match = re.fullmatch(r"(paired_spans|goals|artifacts)-[0-9a-f]{64}-[0-9a-f]{64}\.parquet", name)
+            if match:
+                roles.add(match[1])
+            elif re.fullmatch(r"manifest-[0-9a-f]{64}\.json", name):
+                roles.add("manifest")
+        if len(paired_files) != 4 or roles != {"paired_spans", "goals", "artifacts", "manifest"}:
+            raise ValueError("completed OLRC paired artifact population differs")
+        paths.update(f"paired/{name}" for name in paired_files)
+
+    artifacts = {}
+    for name in sorted(paths):
+        path = attempt / name
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 128 * 1024**2:
+                raise ValueError(f"{path}: bounded ordinary OLRC artifact required")
+            digest = file_digest(stream, "sha256").hexdigest()
+            after = os.fstat(stream.fileno())
+        signature = (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+        current = path.lstat()
+        if (signature != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                or signature != (current.st_size, current.st_mtime_ns, current.st_ctime_ns)
+                or not os.path.samestat(before, current)):
+            raise ValueError(f"{path}: OLRC artifact changed during verification")
+        artifacts[name] = {"bytes": before.st_size, "sha256": digest}
+    return artifacts
+
+
+def _olrc_completion_fields(run_sha256, batch, ordinal):
+    return {"schema": _OLRC_BATCH_COMPLETION_SCHEMA, "run_sha256": run_sha256, "ordinal": ordinal,
+            "selection_sha256": batch["expected_selection_sha256"],
+            "source_review_requests": len(batch["selectors"])}
+
+
+def _completed_olrc_batch(directory, expected, selectors, release_point, archive_sha256, physical):
+    from ipfs_datasets_py.logic.autoformal.corpus_source_review import olrc_xml_selection_sha256
+
+    record = json.loads(_read_review_file(None, directory / "completed.json", 64 * 1024))
+    if (type(record) is not dict or record.keys() != expected.keys() | {"attempt", "artifacts"}
+            or any(record[key] != value for key, value in expected.items())
+            or type(record["attempt"]) is not str or _OLRC_ATTEMPT.fullmatch(record["attempt"]) is None
+            or record["attempt"] == "attempt-000000"):
+        raise ValueError(f"{directory}: OLRC completion record binding differs")
+    attempt = directory / record["attempt"]
+    anchors = list(dict.fromkeys((row["member"], row["occurrence_id"]) for row in selectors))
+    current = _olrc_batch_artifacts(attempt, len(anchors), physical)
+    if current != record["artifacts"]:
+        raise ValueError(f"{directory}: completed OLRC artifact digest differs")
+    retained_selectors = json.loads(_read_review_file(
+        None, attempt / "selectors.json", 16 * 1024**2, current["selectors.json"]["sha256"],
+    ))
+    if olrc_xml_selection_sha256(retained_selectors) != expected["selection_sha256"]:
+        raise ValueError(f"{directory}: retained OLRC selectors differ from the independently pinned batch")
+    custody = json.loads(_read_review_file(
+        None, attempt / "source-custody.json", 16 * 1024**2, current["source-custody.json"]["sha256"],
+    ))
+    if (custody["release_point"] != release_point or custody["archive"]["sha256"] != archive_sha256
+            or custody["selection_sha256"] != expected["selection_sha256"]
+            or [(doc["member"], doc["provision"]["occurrence_id"]) for doc in custody["documents"]] != anchors
+            or len(custody["selections"]) != len(selectors)):
+        raise ValueError(f"{directory}: retained OLRC custody differs from the independently pinned batch")
+    indices = {anchor: index for index, anchor in enumerate(anchors)}
+    for selector, selection in zip(selectors, custody["selections"], strict=True):
+        if (selection["document_index"] != indices[selector["member"], selector["occurrence_id"]]
+                or selection["child_path"] != selector["child_path"]
+                or selection.get("footnote_segment") != selector.get("footnote_segment")):
+            raise ValueError(f"{directory}: retained OLRC custody selector order differs")
+
+
+def _next_olrc_attempt(directory):
+    directory.mkdir(exist_ok=True)
+    _sync_olrc_directory(directory.parent)
+    previous = 0
+    for path in directory.iterdir():
+        if path.name.startswith(".completed.json.pending-"):
+            continue
+        match = _OLRC_ATTEMPT.fullmatch(path.name)
+        if match is None or path.is_symlink() or not path.is_dir():
+            raise ValueError(f"{directory}: unexpected OLRC batch output")
+        previous = max(previous, int(match[1]))
+    if previous >= 999999:
+        raise ValueError(f"{directory}: OLRC batch attempt ordinal exhausted")
+    return directory / f"attempt-{previous + 1:06d}"
+
+
+def _run_olrc_review_batches(output, plan_path, plan_sha256, *, release_point, xml_archive,
+                             expected_archive_sha256, prepare_physical_source):
+    from ipfs_datasets_py.logic.autoformal.corpus_source_review import open_olrc_xml_source_review_batches
+
+    physical = prepare_physical_source
+    plan_raw, batches = _olrc_batch_plan(plan_path, plan_sha256, release_point, expected_archive_sha256, physical)
+    output = output.absolute()
+    if output.resolve() != output or not output.parent.is_dir():
+        raise ValueError("OLRC batch output requires a canonical path and existing parent")
+    producers = _olrc_batch_producer_pins(physical)
+    state_raw = _olrc_batch_json({
+        "schema": _OLRC_BATCH_STATE_SCHEMA, "plan_sha256": plan_sha256, "release_point": release_point,
+        "archive_sha256": expected_archive_sha256, "archive_path": str(Path(xml_archive).resolve(strict=True)),
+        "prepare_physical_source": physical, "output_directory": str(output), "producer_pins": producers,
+    })
+    run_sha256 = sha256(state_raw).hexdigest()
+    with _writer(output), open_olrc_xml_source_review_batches(
+        release_point=release_point, xml_archive=xml_archive, expected_archive_sha256=expected_archive_sha256,
+        prepare_physical_source=physical,
+    ) as prepare:
+        _sync_olrc_directory(output.parent)
+        _bind_olrc_batch_output(output, state_raw, plan_raw, plan_sha256)
+        completed = 0
+        for ordinal, batch in enumerate(batches, 1):
+            directory = output / f"batch-{ordinal:06d}"
+            if os.path.lexists(directory) and (directory.is_symlink() or not directory.is_dir()):
+                raise ValueError(f"{directory}: OLRC batch must be an ordinary directory")
+            if os.path.lexists(directory / "completed.json"):
+                if completed != ordinal - 1:
+                    raise ValueError("completed OLRC batches must form an intact ordered prefix")
+                _completed_olrc_batch(
+                    directory, _olrc_completion_fields(run_sha256, batch, ordinal), batch["selectors"],
+                    release_point, expected_archive_sha256, physical,
+                )
+                completed += 1
+        for ordinal in range(completed + 1, len(batches) + 1):
+            batch = batches[ordinal - 1]
+            directory = output / f"batch-{ordinal:06d}"
+            attempt = _next_olrc_attempt(directory)
+            result = prepare(**batch)
+            expected = _olrc_completion_fields(run_sha256, batch, ordinal)
+            manifest = result["preparation"]["manifest"]
+            if (manifest["producer_pins"] != producers["review"]
+                    or result["custody"]["selection_sha256"] != expected["selection_sha256"]
+                    or result["custody"]["archive"]["sha256"] != expected_archive_sha256
+                    or result["custody"]["release_point"] != release_point
+                    or manifest["counts"]["requests"] != expected["source_review_requests"]):
+                raise ValueError("prepared OLRC batch differs from its immutable run binding")
+            _write_olrc_review_output(attempt, batch["selectors"], result, xml_archive)
+            artifacts = _olrc_batch_artifacts(attempt, len(result["inputs"]["document_inputs"]), physical)
+            _sync_olrc_directory(attempt)
+            _publish_olrc_batch_record(directory / "completed.json", _olrc_batch_json(
+                {**expected, "attempt": attempt.name, "artifacts": artifacts},
+            ))
+    return {"schema": _OLRC_BATCH_STATE_SCHEMA, "release_point": release_point, "plan_sha256": plan_sha256,
+            "completed_batches": len(batches), "reused_batches": completed, "written_batches": len(batches) - completed,
+            "source_review_requests": sum(len(batch["selectors"]) for batch in batches), "legal_admission": False}
 
 
 def _write_olrc_physical_source(output, result, archive):

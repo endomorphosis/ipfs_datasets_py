@@ -13,6 +13,8 @@ import hashlib
 import json
 import re
 from collections import Counter
+from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 
 from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_bytes
@@ -1018,6 +1020,42 @@ def prepare_olrc_xml_source_review_requests(*, release_point, xml_archive,
     records and returns the exact replay inputs for the existing review owner.
     Raw XML and extracted-view coordinates have separate origins.
     """
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    materialize = partial(materialize_official_xml_review_sources, release_point=release_point,
+                          xml_archive=xml_archive, expected_archive_sha256=expected_archive_sha256)
+    return _prepare_olrc_xml_source_review(
+        materialize, selectors=selectors, expected_selection_sha256=expected_selection_sha256,
+        limits=limits, prepare_physical_source=prepare_physical_source,
+    )
+
+
+@contextmanager
+def open_olrc_xml_source_review_batches(*, release_point, xml_archive, expected_archive_sha256,
+                                        limits=None, prepare_physical_source=False):
+    """Prepare sequential review batches against one pinned OLRC archive."""
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        open_official_xml_review_archive,
+    )
+
+    if type(prepare_physical_source) is not bool:
+        _fail("explicit physical source preparation selection required")
+    limits = _limits(limits) if limits is not None else None
+    with open_official_xml_review_archive(release_point=release_point, xml_archive=xml_archive,
+                                          expected_archive_sha256=expected_archive_sha256) as materialize:
+        def prepare(*, selectors, expected_selection_sha256):
+            return _prepare_olrc_xml_source_review(
+                materialize, selectors=selectors, expected_selection_sha256=expected_selection_sha256,
+                limits=limits, prepare_physical_source=prepare_physical_source,
+            )
+
+        yield prepare
+
+
+def _prepare_olrc_xml_source_review(materialize, *, selectors, expected_selection_sha256,
+                                    limits, prepare_physical_source):
     if type(prepare_physical_source) is not bool:
         _fail("explicit physical source preparation selection required")
     bounds = _limits(limits)
@@ -1026,16 +1064,9 @@ def prepare_olrc_xml_source_review_requests(*, release_point, xml_archive,
     if _sha(selection_bytes) != expected_selection_sha256:
         _fail("independent OLRC XML selection population differs")
 
-    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
-        materialize_official_xml_review_sources,
-    )
     from . import corpus_source
 
-    current = materialize_official_xml_review_sources(
-        release_point=release_point, xml_archive=xml_archive,
-        expected_archive_sha256=expected_archive_sha256, selectors=json.loads(selection_bytes),
-        require_operative=prepare_physical_source,
-    )
+    current = materialize(selectors=json.loads(selection_bytes), require_operative=prepare_physical_source)
     release = current["release_point"]
     if not 1 <= len(current["documents"]) <= 10:
         _fail("complete bounded official document population required")
@@ -1201,4 +1232,5 @@ __all__ = ["prepare_source_review_requests", "validate_source_review_requests",
            "assess_source_review_groups", "validate_source_review_assessment",
            "prepare_official_source_review_requests_v2", "validate_official_source_review_requests_v2",
            "assess_official_source_review_groups_v2", "validate_official_source_review_assessment_v2",
-           "olrc_xml_selection_sha256", "prepare_olrc_xml_source_review_requests"]
+           "olrc_xml_selection_sha256", "prepare_olrc_xml_source_review_requests",
+           "open_olrc_xml_source_review_batches"]

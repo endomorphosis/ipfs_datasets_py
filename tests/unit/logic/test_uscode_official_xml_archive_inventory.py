@@ -155,6 +155,133 @@ def test_review_refuses_unpinned_selection_and_empty_documentary_text(tmp_path):
             expected_selection_sha256=corpus_source_review.olrc_xml_selection_sha256(selection))
 
 
+def _two_archive_batches(tmp_path):
+    source = "".join(
+        f'<section identifier="/us/usc/t1/s{index}"><content>{text}</content></section>'
+        for index, text in enumerate(("Régler &amp; vérifier.", "Conserver le dossier."), 1)
+    )
+    inputs = _write_inputs(tmp_path, [("usc01.xml", _document(source))])
+    member, = inventory_official_xml_archive(**inputs)["member_inventory"]
+    batches = []
+    for provision in member["sections"]:
+        selectors = [_review_selector(member, provision, ("content", None))]
+        batches.append({"selectors": selectors,
+                        "expected_selection_sha256": corpus_source_review.olrc_xml_selection_sha256(selectors)})
+    archive = {key: inputs[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")}
+    return archive, batches
+
+
+def test_open_olrc_review_batches_match_one_shot_and_authenticate_the_archive_once(tmp_path, monkeypatch):
+    import hashlib
+
+    archive, batches = _two_archive_batches(tmp_path)
+    prepare = corpus_source_review.prepare_olrc_xml_source_review_requests
+    one_shot = [prepare(**archive, **batch, prepare_physical_source=True) for batch in batches]
+    observed = []
+    file_digest = hashlib.file_digest
+
+    def count_hash(stream, *args, **kwargs):
+        if stream.name == str(archive["xml_archive"]):
+            observed.append(stream)
+        return file_digest(stream, *args, **kwargs)
+
+    monkeypatch.setattr(hashlib, "file_digest", count_hash)
+    with corpus_source_review.open_olrc_xml_source_review_batches(
+            **archive, prepare_physical_source=True) as prepare_batch:
+        with pytest.raises(ValueError, match="independent OLRC XML selection population differs"):
+            prepare_batch(**dict(batches[0], expected_selection_sha256="0" * 64))
+        batch_results = [prepare_batch(**batch) for batch in batches]
+        assert batch_results == one_shot
+        assert len(observed) == 1 and not observed[0].closed
+        batch_results[0]["custody"]["archive"]["sha256"] = "0" * 64
+        assert prepare_batch(**batches[1]) == one_shot[1]
+    assert observed[0].closed
+    with pytest.raises(UscodeReleaseCatalogError, match="archive session is closed"):
+        prepare_batch(**batches[0])
+
+
+def test_open_olrc_review_batches_reject_same_bytes_at_a_replaced_path(tmp_path):
+    archive, batches = _two_archive_batches(tmp_path)
+    with pytest.raises(UscodeReleaseCatalogError, match="catalog input changed"):
+        with corpus_source_review.open_olrc_xml_source_review_batches(**archive) as prepare_batch:
+            assert prepare_batch(**batches[0])["preparation"]["requests"]
+            path = archive["xml_archive"]
+            replacement = tmp_path / "replacement.zip"
+            replacement.write_bytes(path.read_bytes())
+            replacement.replace(path)
+            prepare_batch(**batches[1])
+
+
+def test_open_olrc_review_batches_withhold_results_if_the_archive_changes_during_read(
+        tmp_path, monkeypatch):
+    import os
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    archive, batches = _two_archive_batches(tmp_path)
+    parse = catalog._xml_provisions
+
+    def change_metadata_after_parse(*args, **kwargs):
+        actual = parse(*args, **kwargs)
+        path = archive["xml_archive"]
+        before = path.stat()
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+        return actual
+
+    with pytest.raises(UscodeReleaseCatalogError, match="catalog input changed"):
+        with corpus_source_review.open_olrc_xml_source_review_batches(**archive) as prepare_batch:
+            monkeypatch.setattr(catalog, "_xml_provisions", change_metadata_after_parse)
+            prepare_batch(**batches[0])
+
+
+def test_open_olrc_review_batches_keep_primary_exception_when_archive_custody_also_fails(
+        tmp_path, monkeypatch):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    archive, batches = _two_archive_batches(tmp_path)
+
+    def invalidate_and_raise(*_args, **_kwargs):
+        path = archive["xml_archive"]
+        path.rename(tmp_path / "renamed.zip")
+        raise RuntimeError("primary archive parse failure")
+
+    with pytest.raises(RuntimeError, match="primary archive parse failure") as raised:
+        with corpus_source_review.open_olrc_xml_source_review_batches(**archive) as prepare_batch:
+            monkeypatch.setattr(catalog, "_xml_provisions", invalidate_and_raise)
+            prepare_batch(**batches[0])
+    assert any("Closing catalog identity check also failed" in note for note in raised.value.__notes__)
+    with pytest.raises(UscodeReleaseCatalogError, match="archive session is closed"):
+        prepare_batch(**batches[0])
+
+
+def test_open_olrc_review_batches_require_original_archive_at_exit(tmp_path):
+    archive, batches = _two_archive_batches(tmp_path)
+    with pytest.raises(UscodeReleaseCatalogError, match="catalog input changed"):
+        with corpus_source_review.open_olrc_xml_source_review_batches(**archive) as prepare_batch:
+            assert prepare_batch(**batches[0])["preparation"]["requests"]
+            path = archive["xml_archive"]
+            replacement = tmp_path / "archive-replacement.zip"
+            replacement.write_bytes(path.read_bytes())
+            replacement.replace(path)
+
+
+def test_open_olrc_review_batches_refuse_reentrant_read(tmp_path, monkeypatch):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    archive, batches = _two_archive_batches(tmp_path)
+    parse = catalog._xml_provisions
+    refused = []
+    with corpus_source_review.open_olrc_xml_source_review_batches(**archive) as prepare_batch:
+        def try_nested_read(*args, **kwargs):
+            with pytest.raises(UscodeReleaseCatalogError, match="session already reading a batch"):
+                prepare_batch(**batches[1])
+            refused.append(True)
+            return parse(*args, **kwargs)
+
+        monkeypatch.setattr(catalog, "_xml_provisions", try_nested_read)
+        assert prepare_batch(**batches[0])["preparation"]["requests"]
+    assert refused == [True]
+
+
 def _section(identifier=SECTION_ID):
     return (
         f'<section identifier="{identifier}"><num value="1">§ 1.</num>'
@@ -821,3 +948,156 @@ def test_operative_footnote_segments_refuse_unpaired_documentary_or_status_marku
             **inputs, selectors=[{**selector, "footnote_segment": index} for index in range(2)],
             require_operative=True,
         )
+
+
+def _batch_review_cli(tmp_path, *, physical=False):
+    archive, batches = _two_archive_batches(tmp_path)
+    plan = {"schema": "legal-olrc-uslm-source-review-batch-plan/v1",
+            "release_point": archive["release_point"], "archive_sha256": archive["expected_archive_sha256"],
+            "prepare_physical_source": physical, "batches": batches}
+    plan_path = tmp_path / "plan.json"
+    raw = json.dumps(plan, indent=2).encode("utf-8")
+    plan_path.write_bytes(raw)
+    output = tmp_path / "batch-review"
+    cli = Path(__file__).resolve().parents[3] / "scripts" / "ops" / "legal_ir" / "census_uscode_sources.py"
+    main = runpy.run_path(str(cli))["main"]
+    args = ["official-xml-review", "--release-point", archive["release_point"],
+            "--xml-archive", str(archive["xml_archive"]), "--expected-archive-sha256", archive["expected_archive_sha256"],
+            "--output-directory", str(output), "--batch-plan-json", str(plan_path),
+            "--expected-batch-plan-sha256", sha256(raw).hexdigest()]
+    if physical:
+        args.append("--prepare-physical-source")
+    return main, args, output, plan_path, plan
+
+
+def test_review_batch_cli_resumes_after_outputs_without_a_completion_record(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pyarrow")
+    main, args, output, plan_path, plan = _batch_review_cli(tmp_path, physical=True)
+    writer = main.__globals__["_write_olrc_review_output"]
+
+    def interrupt_second_attempt(attempt, *inputs):
+        result = writer(attempt, *inputs)
+        if attempt.parent.name == "batch-000002":
+            raise OSError("fictional interruption before completion receipt")
+        return result
+
+    monkeypatch.setitem(main.__globals__, "_write_olrc_review_output", interrupt_second_attempt)
+    with pytest.raises(OSError, match="fictional interruption"):
+        main(args)
+    assert capsys.readouterr().out == ""
+    first, second = output / "batch-000001", output / "batch-000002"
+    first_receipt, second_receipt = first / "completed.json", second / "completed.json"
+    first_bytes = first_receipt.read_bytes()
+    first_artifact = first / "attempt-000001" / "physical-source-inputs.json"
+    first_manifest_bytes = first_artifact.read_bytes()
+    abandoned = second / "attempt-000001" / "physical-source-inputs.json"
+    abandoned_bytes = abandoned.read_bytes()
+    assert not second_receipt.exists()
+
+    real_session = corpus_source_review.open_olrc_xml_source_review_batches
+    from contextlib import contextmanager
+
+    calls = []
+
+    @contextmanager
+    def counted_session(**kwargs):
+        with real_session(**kwargs) as prepare:
+            def counted_prepare(**batch):
+                calls.append(batch["expected_selection_sha256"])
+                return prepare(**batch)
+            yield counted_prepare
+
+    monkeypatch.setattr(corpus_source_review, "open_olrc_xml_source_review_batches", counted_session)
+    monkeypatch.setitem(main.__globals__, "_write_olrc_review_output", writer)
+    main(args)
+    resumed = json.loads(capsys.readouterr().out)
+    assert (resumed["completed_batches"], resumed["reused_batches"], resumed["written_batches"]) == (2, 1, 1)
+    assert resumed["source_review_requests"] == 2 and resumed["legal_admission"] is False
+    assert calls == [plan["batches"][1]["expected_selection_sha256"]]
+    assert (output / "batch-plan.json").read_bytes() == plan_path.read_bytes()
+    assert first_receipt.read_bytes() == first_bytes
+    assert first_artifact.read_bytes() == first_manifest_bytes
+    assert abandoned.read_bytes() == abandoned_bytes
+    assert json.loads(second_receipt.read_bytes())["attempt"] == "attempt-000002"
+    physical = json.loads((second / "attempt-000002" / "physical-source-inputs.json").read_bytes())
+    assert Path(physical["paired"]["manifest"]["path"]).parent == second / "attempt-000002" / "paired"
+    assert physical["admitted"] is physical["formalized"] is physical["enqueued"] is False
+
+    main(args)
+    unchanged = json.loads(capsys.readouterr().out)
+    assert (unchanged["reused_batches"], unchanged["written_batches"]) == (2, 0)
+    assert len(calls) == 1
+
+
+def test_review_batch_cli_refuses_changed_completed_artifact_or_missing_prefix(tmp_path):
+    main, args, output, _, _ = _batch_review_cli(tmp_path)
+    main(args)
+    first, second = output / "batch-000001", output / "batch-000002"
+    raw = first / "attempt-000001" / "document-000.xml"
+    original = raw.read_bytes()
+    raw.write_bytes(b"X" + original[1:])
+    with pytest.raises(ValueError, match="completed OLRC artifact digest differs"):
+        main(args)
+    assert raw.read_bytes() == b"X" + original[1:]
+    raw.write_bytes(original)
+    (first / "completed.json").unlink()
+    with pytest.raises(ValueError, match="intact ordered prefix"):
+        main(args)
+    assert not (first / "attempt-000002").exists()
+    assert not (second / "attempt-000002").exists()
+
+
+def test_review_batch_cli_refuses_resealed_foreign_selectors(tmp_path):
+    main, args, output, _, plan = _batch_review_cli(tmp_path)
+    main(args)
+    first = output / "batch-000001"
+    retained = first / "attempt-000001" / "selectors.json"
+    receipt = first / "completed.json"
+    foreign = json.dumps(plan["batches"][1]["selectors"]).encode("utf-8")
+    retained.write_bytes(foreign)
+    replacement = json.loads(receipt.read_bytes())
+    replacement["artifacts"]["selectors.json"] = {"bytes": len(foreign), "sha256": sha256(foreign).hexdigest()}
+    receipt.write_text(json.dumps(replacement), encoding="utf-8")
+    with pytest.raises(ValueError, match="retained OLRC selectors differ from the independently pinned batch"):
+        main(args)
+    assert not (first / "attempt-000002").exists()
+
+
+def test_review_batch_cli_requires_exact_plan_bytes_and_independent_batch_pins(tmp_path):
+    main, args, output, plan_path, plan = _batch_review_cli(tmp_path)
+    original = plan_path.read_bytes()
+    position = args.index("--expected-batch-plan-sha256") + 1
+    plan_path.write_bytes(original + b"\n")
+    with pytest.raises(ValueError, match="independently pinned review digest differs"):
+        main(args)
+    assert not output.exists()
+    plan["batches"][1]["expected_selection_sha256"] = "0" * 64
+    invalid = json.dumps(plan).encode("utf-8")
+    plan_path.write_bytes(invalid)
+    original_pin = args[position]
+    args[position] = sha256(invalid).hexdigest()
+    with pytest.raises(ValueError, match="independent OLRC batch selection population differs"):
+        main(args)
+    assert not output.exists()
+    plan_path.write_bytes(original)
+    args[position] = original_pin
+    main(args)
+    plan = json.loads(original)
+    plan["batches"].reverse()
+    reordered = json.dumps(plan).encode("utf-8")
+    plan_path.write_bytes(reordered)
+    args[position] = sha256(reordered).hexdigest()
+    with pytest.raises(ValueError, match="existing OLRC batch run differs"):
+        main(args)
+    assert (output / "batch-plan.json").read_bytes() == original
+
+
+def test_review_batch_cli_cannot_combine_single_selection_flags(tmp_path):
+    main, args, output, plan_path, _ = _batch_review_cli(tmp_path)
+    with pytest.raises(SystemExit) as error:
+        main([*args, "--selectors-json", str(plan_path)])
+    assert error.value.code == 2
+    with pytest.raises(SystemExit) as error:
+        main([*args, "--expected-selection-sha256", "0" * 64])
+    assert error.value.code == 2
+    assert not output.exists()

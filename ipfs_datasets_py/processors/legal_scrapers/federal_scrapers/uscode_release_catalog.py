@@ -32,6 +32,7 @@ import tempfile
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterable, Mapping, Optional, Sequence, Union
 from urllib.parse import unquote, urljoin, urlsplit
 from xml.parsers import expat
@@ -2002,10 +2003,27 @@ _XML_CLOSE = re.compile(rb"</[^<>]+>")
 
 
 @contextmanager
-def _pinned_catalog_input(path, expected_sha256, byte_limit):
+def _catalog_closing_check(check_identity):
+    primary = None
+    try:
+        yield
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        try:
+            check_identity()
+        except (OSError, UscodeReleaseCatalogError) as error:
+            if primary is None:
+                raise
+            primary.add_note(f"Closing catalog identity check also failed: {error}")
+
+
+@contextmanager
+def _pinned_catalog_input(path, expected_sha256, byte_limit, *, with_identity_check=False):
     if type(expected_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
         raise UscodeReleaseCatalogError("an independently selected SHA-256 is required")
-    path = Path(path)
+    path = Path(path).absolute()
     initial = path.lstat()
     if not stat.S_ISREG(initial.st_mode) or not 0 < initial.st_size <= byte_limit:
         raise UscodeReleaseCatalogError("catalog input must be a bounded ordinary file")
@@ -2027,8 +2045,12 @@ def _pinned_catalog_input(path, expected_sha256, byte_limit):
             raise UscodeReleaseCatalogError("catalog input SHA-256 differs")
         check_identity()
         stream.seek(0)
-        yield stream, {"sha256": expected_sha256, "bytes": initial.st_size}
-        check_identity()
+        reference = {"sha256": expected_sha256, "bytes": initial.st_size}
+        with _catalog_closing_check(check_identity):
+            if with_identity_check:
+                yield stream, reference, check_identity
+            else:
+                yield stream, reference
 
 
 class _ReleaseIndexLinks(HTMLParser):
@@ -2710,9 +2732,12 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
     Operative selection requires a section body child, with documentary and
     status-marked scopes excluded.
     """
-    canonical, congress, release = parse_release_point_id(release_point)
-    if release_point != canonical:
-        raise UscodeReleaseCatalogError("exact canonical release point required")
+    batch = _xml_review_batch(selectors, require_operative)
+    with _open_official_xml_review_archive(release_point, xml_archive, expected_archive_sha256) as replay:
+        return replay(batch)
+
+
+def _xml_review_batch(selectors, require_operative):
     by_member, order = _xml_review_selectors(selectors)
     if type(require_operative) is not bool:
         raise UscodeReleaseCatalogError("explicit XML operative selector flag required")
@@ -2723,29 +2748,77 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
         for _, _, path, _ in order
     ):
         raise UscodeReleaseCatalogError("operative USLM selection requires a body child outside documentary elements")
-    documents, coordinates = {}, {}
-    raw_bound, text_bound = _MAX_REVIEW_RAW_BYTES, _MAX_REVIEW_TEXT_BYTES
+    return by_member, order, require_operative
+
+
+@contextmanager
+def _open_official_xml_review_archive(release_point, xml_archive, expected_archive_sha256):
+    canonical, congress, release = parse_release_point_id(release_point)
+    if release_point != canonical:
+        raise UscodeReleaseCatalogError("exact canonical release point required")
     try:
-        with _pinned_catalog_input(xml_archive, expected_archive_sha256, _MAX_ARCHIVE_BYTES) as (stream, archive_ref):
+        with _pinned_catalog_input(
+            xml_archive, expected_archive_sha256, _MAX_ARCHIVE_BYTES, with_identity_check=True,
+        ) as (stream, archive_ref, check_identity):
             with ZipFile(stream) as archive:
                 entries = {entry.filename: (entry, code) for entry, code in _official_xml_entries(archive)}
-                for member, anchors in by_member.items():
-                    if member not in entries:
-                        raise UscodeReleaseCatalogError("selected XML review member absent from archive")
-                    entry, code = entries[member]
-                    selection = _XmlReviewSelection(anchors, text_bound, require_operative=require_operative)
-                    with archive.open(entry) as xml:
-                        report = _xml_provisions(xml, entry, archive_sha256=expected_archive_sha256, title_code=code,
-                            version=f"{congress}-{release}", remaining_provisions=_MAX_PROVISIONS, selection=selection)
-                    text_bound = selection.text_remaining
-                    materialized, raw_bound = _read_xml_review_member(
-                        archive, entry, selection=selection, member_sha256=report["xml_sha256"], raw_bound=raw_bound)
-                    for occurrence, doc in selection.documents.items():
-                        documents[member, occurrence] = materialized[occurrence]
-                        for (path, segment), span in doc.parts.items():
-                            coordinates[member, occurrence, path, segment] = span
+                active = True
+                read_lock = Lock()
+
+                def replay(batch):
+                    if not read_lock.acquire(blocking=False):
+                        raise UscodeReleaseCatalogError("OLRC XML archive session already reading a batch")
+                    try:
+                        if not active:
+                            raise UscodeReleaseCatalogError("OLRC XML archive session is closed")
+                        check_identity()
+                        with _catalog_closing_check(check_identity):
+                            return _materialize_xml_review_batch(
+                                archive, entries, archive_ref, canonical, f"{congress}-{release}", batch,
+                            )
+                    except (BadZipFile, expat.ExpatError, UnicodeDecodeError) as error:
+                        raise UscodeReleaseCatalogError("invalid USLM archive or XML review selection") from error
+                    finally:
+                        read_lock.release()
+
+                try:
+                    yield replay
+                finally:
+                    with read_lock:
+                        active = False
     except (BadZipFile, expat.ExpatError, UnicodeDecodeError) as error:
         raise UscodeReleaseCatalogError("invalid USLM archive or XML review selection") from error
+
+
+@contextmanager
+def open_official_xml_review_archive(*, release_point, xml_archive, expected_archive_sha256):
+    """Hold one verified archive for sequential, independently bounded replay calls."""
+    with _open_official_xml_review_archive(release_point, xml_archive, expected_archive_sha256) as replay:
+        def materialize(*, selectors, require_operative=False):
+            return replay(_xml_review_batch(selectors, require_operative))
+
+        yield materialize
+
+
+def _materialize_xml_review_batch(archive, entries, archive_ref, canonical, version, batch):
+    by_member, order, require_operative = batch
+    documents, coordinates = {}, {}
+    raw_bound, text_bound = _MAX_REVIEW_RAW_BYTES, _MAX_REVIEW_TEXT_BYTES
+    for member, anchors in by_member.items():
+        if member not in entries:
+            raise UscodeReleaseCatalogError("selected XML review member absent from archive")
+        entry, code = entries[member]
+        selection = _XmlReviewSelection(anchors, text_bound, require_operative=require_operative)
+        with archive.open(entry) as xml:
+            report = _xml_provisions(xml, entry, archive_sha256=archive_ref["sha256"], title_code=code,
+                version=version, remaining_provisions=_MAX_PROVISIONS, selection=selection)
+        text_bound = selection.text_remaining
+        materialized, raw_bound = _read_xml_review_member(
+            archive, entry, selection=selection, member_sha256=report["xml_sha256"], raw_bound=raw_bound)
+        for occurrence, doc in selection.documents.items():
+            documents[member, occurrence] = materialized[occurrence]
+            for (path, segment), span in doc.parts.items():
+                coordinates[member, occurrence, path, segment] = span
 
     if require_operative:
         past_end = {}
@@ -2762,7 +2835,7 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
         "child_path": [_xml_review_child_step(step) for step in path],
         **coordinates[member, occurrence, path, segment],
     } for member, occurrence, path, segment in order]
-    return {"release_point": canonical, "archive": archive_ref,
+    return {"release_point": canonical, "archive": dict(archive_ref),
             "documents": [documents[key] for key in document_order], "selections": selected}
 
 
@@ -2909,6 +2982,7 @@ __all__ = [
     "expected_title_package_sha256",
     "inventory_official_xml_archive",
     "materialize_official_xml_review_sources",
+    "open_official_xml_review_archive",
     "load_catalog_fixture",
     "load_catalog_fixture_payload",
     "normalize_title",

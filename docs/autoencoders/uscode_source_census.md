@@ -143,6 +143,32 @@ double-quotation-mark folding. Their exact byte identities differ.
 
 [Title 10 XML custody and review replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-xml-title10-source-review-XC3lCPic/CLOSED-title10-xml-source-review-bridge.json)
 
+## Resume an ordered plan of source-review batches
+
+The existing `official-xml-review` command also accepts
+`--batch-plan-json` and `--expected-batch-plan-sha256`. Supply the
+same explicit archive path, archive hash, release point and physical
+source option as in a single-batch run.
+
+The plan uses schema `legal-olrc-uslm-source-review-batch-plan/v1`.
+Its release and archive fields are `release_point` and
+`archive_sha256`. Its `prepare_physical_source` value is a boolean.
+Each entry in the ordered `batches` list supplies `selectors` and
+`expected_selection_sha256`. Keep every range for a selected physical
+occurrence in the same batch. The plan's hash covers the original JSON
+bytes, and each selection hash covers its ordered selectors.
+
+Use the same plan and output directory after an interruption. The
+command verifies the archive once per invocation, replays the selected
+member XML for each new batch, and checks retained completed outputs
+against their receipts. A new attempt gets a fresh directory when an
+earlier attempt has no completion record. Batches keep their original
+order and document ordinals, which are part of source-cache identity.
+The run binding retains the archive path, plan hash and producer
+identities. Output from this command carries documentary source evidence.
+
+[Actual batches, equivalence and resume checks](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uslm-batched-review-Y8pWrSbL/CLOSED-official-batched-source-review.json)
+
 ## Resume selected inputs from a pinned shard inventory
 
 Supply `--reuse-inventory`, `--inventory-sha256`, and `--inventory-bytes` to

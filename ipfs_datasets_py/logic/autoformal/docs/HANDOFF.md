@@ -1,5 +1,27 @@
 # Current handoff
 
+## Resume a pinned plan of OLRC review batches
+
+The existing source-review command accepts an exact ordered batch plan.
+One held archive descriptor authenticates the original ZIP for the
+session. Each batch checks descriptor and path identity before and after
+reading, retains the original source and selection pins, and stays within
+the existing per-batch bounds. Resume verifies the completed prefix and
+keeps interrupted outputs in their original attempt directories.
+
+For 16 sections and 19 selections, four separate preparations and the
+shared session returned identical results. Full archive authentications
+dropped from four to one. Legal review and Lean verification still
+require their own evidence.
+
+In the official archive restart test, two batches had completion records
+and the third had written its outputs when the process was interrupted.
+The next invocation reused the first two and rebuilt the third in a new
+attempt directory. The final batch completed, and a further invocation
+verified all four without writing another batch.
+
+[Batch qualification and retained artifacts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uslm-batched-review-Y8pWrSbL/CLOSED-official-batched-source-review.json)
+
 ## Recover operative source around linked inline footnotes
 
 The OLRC inventory's `--include-footnote-segments` option records the
