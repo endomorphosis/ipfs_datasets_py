@@ -8158,3 +8158,52 @@ thirty empty axiom reports against their build receipt. It rederived
 declared reviewed-graph eligibility and the pending proof dimension.
 The archived report identifies a graph whose original body is outside
 that bundle. The result carries zero training and gold masks.
+### Lower civil deadlines from a declared triggering event
+
+The calendar compiler now accepts exact authored clauses of the form
+`within N calendar days after event "notice"` or
+`within N business days after event "notice"`. The caller binds the
+named event date and recomputed due date to the original formula.
+Business-day counting also needs an explicit workday schedule with
+coverage through the due date. The deadline can stand alone or
+combine with either activation boundary. A witness must occur after
+the event, on or after the interpretation day, and by the due date.
+The compiler checks the interpretation again before recording it.
+
+Three baseline failures exposed missing deadline lowering and an
+omitted-deadline acceptance. A separate regression reproduced a
+schedule change during lowering. The final local run passed 649 cases
+and 26 subtests. All eleven installed Lean cases passed, including
+independent calendar-day and business-day denotations with empty
+axiom reports and rejection of a mutated business cutoff. These
+proofs use authored fictional dates and schedules.
+
+### Retain the original reviewed graph with the compiled modules
+
+The existing direct-source Native fixture now captures the original
+canonical V4 graph alongside the reviewed component, live build
+receipt and all ten compiled modules. The saved check independently
+recomputes its digest and CID and checks each archive member against
+the live pins. The single managed case closed successfully with
+thirty empty axiom observations. The fictional reviewed-graph
+dimension is eligible, with proof qualification pending and both
+training and evaluation gold masks zero.
+
+### Report held-out output coverage with exactness
+
+Saved rescoring now reports supported complete output coverage,
+explicit abstention, and full nine-field exactness among supported
+completions. The original held-out denominator still determines the
+absolute score. In the synthetic comparison the absolute score stays
+at one of three while completion rises from one to two and conditional
+exactness falls from 100 to 50 percent. The evaluation owner passed
+284 local cases and four focused cases passed in the integrated tree.
+
+For the three fixed fictional signed inputs, the retained SmolLM2
+vendor tokenizer and existing decoder preparer accepted all three
+source-only inputs. Lossless shared JSON v3 saved 1,325, 1,325 and
+645 tokens and made one complete rich input fit the same limits.
+The other two require 9,244 and 9,255 positions with the reserved
+output budget, beyond the model's 8,192 positions. This was a
+local tokenization and preparation assay. Learned generation and
+substantive statutory review remain pending.

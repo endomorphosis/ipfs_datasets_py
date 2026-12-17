@@ -1729,6 +1729,50 @@ def test_reviewed_retention_has_no_rate_when_baseline_has_no_exact_cases(reviewe
     assert report["retention_rate"] is None
     assert report["counts"] == {"retained": 0, "lost": 0, "gained": 2, "still_incorrect": 1}
     assert report["before_outcome_counts"]["abstained"] == 3
+    assert report["complete_payload_coverage"]["before"] == {
+        "denominator": 3,
+        "supported_complete_payload_count": 0,
+        "supported_complete_payload_rate": 0.0,
+        "abstention_rate": 1.0,
+        "full_nine_payload_exact_rate_among_supported_complete_payloads": None,
+    }
+
+
+def test_reviewed_retention_separates_complete_payload_coverage_from_conditional_exactness():
+    _, _, _, _, rows, _, options = _producer_public_heldout_case()
+    exact = _producer_exact_outputs(rows)
+    abstained = {"id": rows[2]["id"], "outcome": "abstained", "candidate": None}
+    malformed = dict(exact[1], candidate={})
+    inexact = dict(exact[1], candidate={
+        **exact[1]["candidate"], "interpretation_id": "fixture:other-interpretation",
+    })
+    before = _producer_evaluate(options, lambda _: [exact[0], malformed, abstained])
+    after = _producer_evaluate(options, lambda _: [exact[0], inexact, abstained])
+
+    report = _compare_reviewed_retention(before, after)
+
+    assert report["denominator"] == 3
+    assert report["baseline_exact"] == report["after_exact"] == 1
+    assert report["before_outcome_counts"] == report["after_outcome_counts"]
+    assert report["before_outcome_counts"]["complete"] == 2
+    for side in ("before", "after"):
+        assert report[side + "_complete_norm_scores"]["rates"]["full_nine_payload_exact"] == 1 / 3
+    assert report["complete_payload_coverage"] == {
+        "before": {
+            "denominator": 3,
+            "supported_complete_payload_count": 1,
+            "supported_complete_payload_rate": 1 / 3,
+            "abstention_rate": 1 / 3,
+            "full_nine_payload_exact_rate_among_supported_complete_payloads": 1.0,
+        },
+        "after": {
+            "denominator": 3,
+            "supported_complete_payload_count": 2,
+            "supported_complete_payload_rate": 2 / 3,
+            "abstention_rate": 1 / 3,
+            "full_nine_payload_exact_rate_among_supported_complete_payloads": 0.5,
+        },
+    }
 
 
 @pytest.mark.parametrize("damage", ("source", "split", "retrieval", "budget"))

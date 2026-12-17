@@ -1891,7 +1891,11 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     The expected digests use stable_digest(artifact.to_dict()). Scores are
     recomputed from each saved producer output against the identical reviewed
     reference. This is a structural retention measurement under declared
-    checkpoint identities. The normal source-producer route also replays its
+    checkpoint identities. Each panel reports shape-supported complete payload
+    coverage and abstention over the full cohort. Exactness among supported
+    complete payloads is null when none were returned. The full-cohort
+    exact-match denominator still includes every outcome.
+    The normal source-producer route also replays its
     observed input commitments: only checkpoint artifacts and their derived
     profile ID may vary. Generic callbacks require the same literal profile.
     Saved generation traces must fit the budget, including the initial BOS.
@@ -2581,6 +2585,22 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
 
     prior_scores = rescore(previous, prior_payload)
     next_scores = rescore(current, next_payload)
+
+    def complete_payload_coverage(report):
+        denominator = report["denominator"]
+        outcomes = report["outcome_counts"]
+        supported = outcomes["complete"] - report["malformed_complete_candidate_count"]
+        exact = report["metric_numerators"]["full_nine_payload_exact"]
+        return {
+            "denominator": denominator,
+            "supported_complete_payload_count": supported,
+            "supported_complete_payload_rate": supported / denominator,
+            "abstention_rate": outcomes["abstained"] / denominator,
+            "full_nine_payload_exact_rate_among_supported_complete_payloads": (
+                exact / supported if supported else None
+            ),
+        }
+
     labels = {(1, 1): "retained", (1, 0): "lost", (0, 1): "gained", (0, 0): "still_incorrect"}
     counts = dict.fromkeys(labels.values(), 0)
     cases = []
@@ -2600,6 +2620,8 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
         "after_exact": counts["retained"] + counts["gained"], "counts": counts, "cases": cases,
         "retention_rate": counts["retained"] / baseline_exact if baseline_exact else None,
         "before_outcome_counts": prior_scores["outcome_counts"], "after_outcome_counts": next_scores["outcome_counts"],
+        "complete_payload_coverage": {"before": complete_payload_coverage(prior_scores),
+                                      "after": complete_payload_coverage(next_scores)},
         "before_complete_norm_scores": prior_scores, "after_complete_norm_scores": next_scores,
         "producer_route": "normal_source_producer" if prior_generation is not None else "generic_callback",
         "before_source_generation": prior_generation, "after_source_generation": next_generation,
