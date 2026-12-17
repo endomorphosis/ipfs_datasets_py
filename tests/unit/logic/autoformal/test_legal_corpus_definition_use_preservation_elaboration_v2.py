@@ -1370,3 +1370,254 @@ def test_elaboration_report_requires_physical_line(preparations, no_execution, k
     assert parse("note\r\n" + log.replace("\n", "\r\n"), "", document)[2]
     assert not parse("note\u2028" + log, "", document)[2]
     assert not parse(log.rstrip("\n") + "\r", "", document)[2]
+
+
+@pytest.fixture
+def physical_modal_managed_fixture(tmp_path, monkeypatch):
+    """Run real isolated child admission with an authored Lake result."""
+    import os
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as leases
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.proof_resource_safety import ProofHostResources
+
+    if not sys.platform.startswith("linux"):
+        pytest.skip("managed physical modal capture requires Linux process observation")
+    from tests.unit.logic.autoformal import test_legal_corpus_definition_use_preservation_kernel_claims_v2 as claims
+
+    case, _, _ = claims._modal_projection_input(mixed=True)
+    binaries = {}
+    for filename in ("lake", "lean"):
+        path = tmp_path / filename
+        raw = b"\x7fELF authored binary " + filename.encode()
+        path.write_bytes(raw)
+        path.chmod(0o700)
+        binaries[str(path)] = sha(raw)
+    report = case["modal_report"]
+    compiled = report["checked_whole_project_observation"]
+    previous_cid = compiled["record_cid"]
+    compiled = seal({**compiled, "compiler_binary_sha256": binaries})
+    report["checked_whole_project_observation"] = compiled
+    modal = report["modal_whole_norm_request_observation"]
+    report["modal_whole_norm_request_observation"] = seal({**modal, "checked_whole_project_cid": compiled["record_cid"]})
+    declared = report["declared_qualification"]
+    for dimension in declared["dimensions"].values():
+        if dimension["evidence_cids"] == [previous_cid]:
+            dimension["evidence_cids"] = [compiled["record_cid"]]
+    from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
+    declared = seal(declared)
+    report["declared_qualification"] = declared
+    report["declared_eligibility"] = qualification.derive_eligibility(
+        declared, artifact_cid=declared["artifact_cid"], profile=declared["profile"])
+
+    scheduler = leases.GlobalResourceScheduler(leases.ResourceSchedulerConfig.for_proof_host(
+        state_path=tmp_path / "fixture-resource.json",
+        proof_resource_sampler=lambda: ProofHostResources(
+            8, 8192, 8192, pid_task_limit=8192, available_pid_tasks=8192),
+        total_cpu_slots=2, total_memory_mb=1024, total_child_process_slots=2, proof_memory_headroom_mb=64,
+        lane_reservations={}, auto_renew_leases=False, poll_interval_seconds=0.002))
+    parent = scheduler.acquire("orchestration", cpu_slots=1, memory_mb=768, child_process_slots=2, timeout=0)
+    handle = object()
+    packet = (("build-receipt.json", b"authored observer fixture"),)
+    realization = SimpleNamespace(files=case["files"])
+    calls = {"observer": 0, "runner": 0, "damage": None}
+    output = tmp_path / "capture"
+
+    def observe(selected_handle, selected_packet, selected_realization, *_args, **kwargs):
+        assert (selected_handle, selected_packet, selected_realization) == (handle, packet, realization)
+        assert kwargs["modal_planned_request"] == case["request"]
+        assert kwargs["expected_modal_request_sha256"] == case["request"].digest
+        calls["observer"] += 1
+        if calls["observer"] == 2 and calls["damage"] == "replay-drift":
+            return {**report, "fixture_only": False}
+        return deepcopy(report)
+
+    def run(self, request, *, cancellation=None):
+        calls["runner"] += 1
+        assert request.argv == (str(tmp_path / "lake"), "--offline", "--no-cache", "build", "legal")
+        assert request.environment == {"ELAN_TOOLCHAIN": "leanprover/lean4:v4.34.1", "LEAN_NUM_THREADS": "1"}
+        assert request.owned_process_observation
+        expected_inputs = {name: body.encode() for name, body in case["prepared"].files}
+        assert {name: raw if isinstance(raw, bytes) else raw.encode()
+                for name, raw in request.input_files.items()} == expected_inputs
+        assert not any(path.endswith(".olean") for path in request.input_files)
+        assert request.limits.resident_memory_bytes == case["request"].bounds.max_memory_bytes
+        assert request.limits.max_output_bytes <= min(case["request"].bounds.max_output_bytes,
+                                                       elaboration_native.MAX_PROJECT_BYTES)
+        children = [row for row in scheduler.active_leases() if row["parent_lease_id"] == parent.lease_id]
+        child, = children
+        assert child["owner_pid"] == os.getpid() and child["child_process_slots"] == 2
+        assert not cancellation.is_set()
+        outputs = {path: expected_inputs.get(path, b"authored compiled artifact") for path in request.output_paths}
+        pid = 12345
+        parent_identity, _ = process._linux_owned_identity(os.getpid())
+        assert type(parent_identity) is process.NativeProcessIdentity
+        lifetime = process.NativeToolLifecycleObservation(
+            parent_pid=parent_identity.pid, parent_birth_ticks=parent_identity.birth_ticks,
+            leader=process.NativeProcessIdentity(pid, 200, os.getpid(), pid, pid),
+            observed_descendants=(process.NativeProcessIdentity(pid + 1, 201, pid, pid, pid),),
+            leader_reaped=True, descendant_tracking_complete=True, group_scan_complete=True,
+            remaining_group_members=(), remaining_tracked_descendants=(), readers_started=2, readers_joined=2,
+            stdin_writer_started=0, stdin_writer_joined=0,
+            workspace_device=10, workspace_inode=20, workspace_removed=True)
+        stdout = "ℹ [2/2] Built PhysicalWholeNormElaboration (1ms)\n" + case["stdout"].decode()
+        stdout += "Build completed successfully (2 jobs).\n"
+        stderr = "info: fixture: no previous manifest, creating one from scratch\n"
+        fields = {}
+        match calls["damage"]:
+            case "missing-compiled":
+                del outputs[".lake/build/lib/lean/PhysicalWholeNormElaboration.olean"]
+            case "changed-source":
+                outputs["PhysicalWholeNormElaboration.lean"] += b"\n-- mutated\n"
+            case "wrong-stream":
+                stdout = ""
+            case "foreign-diagnostic":
+                stderr += "error: AnotherModule.lean:1:0: elaboration failed\n"
+            case "cleanup":
+                lifetime = replace(lifetime, readers_joined=1)
+            case "nonzero":
+                fields["returncode"] = 1
+            case "truncated":
+                fields["output_truncated"] = True
+            case "binary-drift":
+                (tmp_path / "lean").write_bytes(b"\x7fELF changed")
+            case "large-ordinary":
+                outputs[".lake/build/lib/lean/PhysicalWholeNormElaboration.olean"] = (
+                    b"x" * (elaboration_native.MAX_CAPTURE_BYTES + 1))
+            case "over-budget":
+                outputs[".lake/build/lib/lean/PhysicalWholeNormElaboration.olean"] = (
+                    b"x" * request.limits.max_output_bytes)
+            case "unretainable-artifacts":
+                compiled = [path for path in outputs if path.endswith(".olean")]
+                for path in compiled[:2]:
+                    outputs[path] = b"x" * (elaboration_native.MAX_PROJECT_BYTES // 2 + 1)
+            case "over-stream-cap":
+                stdout += "\n" + "x" * elaboration_native.MAX_CAPTURE_BYTES
+        result = process.ToolRunResult(process.BOUNDED_TOOL_RUNNER_VERSION, process.ToolRuntime.NATIVE,
+            request.argv, 0, stdout, stderr, 0.01, outputs, pid=pid,
+            native_lifecycle=lifetime,
+            resource_observation=process._tool_resource_observation(request.limits, dispatched=True, returncode=0))
+        return replace(result, **fields)
+
+    monkeypatch.setattr(release, "observe_reviewed_source_bound_native_component_v1", observe)
+    monkeypatch.setattr(process.BoundedToolRunner, "run", run)
+
+    def build(**changes):
+        return elaboration_native.build_source_bound_physical_modal_type_capture_native_v2(
+            handle, packet, realization, None, None, None, **{
+                "modal_planned_request": case["request"],
+                "expected_modal_request_sha256": case["request"].digest,
+                "expected_preparation_sha256": owner.preparation_sha256(case["prepared"]),
+                "parent_lease": parent, "output_directory": output, **changes,
+            })
+
+    try:
+        yield SimpleNamespace(build=build, case=case, parent=parent, output=output,
+                              calls=calls, scheduler=scheduler)
+    finally:
+        parent.release()
+
+
+def test_managed_physical_modal_capture_uses_original_observer_and_exact_retained_streams(physical_modal_managed_fixture):
+    f = physical_modal_managed_fixture
+    observation = f.build()
+    assert observation["capture_passed"] is True, observation["refusal"]
+    assert f.calls == {"observer": 2, "runner": 1, "damage": None}
+    assert not f.parent.released and len(f.scheduler.active_leases()) == 1
+    assert observation["proof_receipt_issued"] is False
+    assert not any(observation["authority"].values())
+    assert observation["training_mask"] == observation["evaluation_gold_mask"] == 0
+    authored = f.case
+    assert (f.output / "type-checks.json").read_bytes() == canonical({
+        authored["request"].declaration_id: authored["row"]})
+    evidence = observation["evidence_files"]
+    for path in ("observer-report.json", "probe-input.json", "stdout.txt", "stderr.txt", "runner-error.txt"):
+        raw = (f.output / path).read_bytes()
+        assert evidence[path] == {"sha256": sha(raw), "bytes": len(raw)}
+    assert b"no previous manifest" in (f.output / "stderr.txt").read_bytes()
+    assert (f.output / "executed-inputs/PhysicalWholeNormElaboration.lean").read_bytes() == (
+        f.output / "project/PhysicalWholeNormElaboration.lean").read_bytes()
+    assert observation["probe_input_fits_release_cli"] is True
+    from tests.unit.logic.autoformal.test_corpus_release_cli import run_cli
+
+    context = authored["request"].to_dict()["payload"]["context"]
+    argv = ["retained-type-eligibility", "--profile", "source-bound-physical-modal-v7",
+            "--preparation-sha256", observation["probe_preparation_sha256"],
+            "--graph-sha256", context["graph_sha256"], "--unit-id", context["unit"]["unit_id"]]
+    for flag, path in (("checked-report", "observer-report.json"), ("probe-input", "probe-input.json"),
+                       ("stdout", "stdout.txt"), ("stderr", "stderr.txt")):
+        argv.extend(("--" + flag, str(f.output / path), "--" + flag + "-sha256", evidence[path]["sha256"]))
+    handoff_path = f.output.parent / "selected-modal-claim.json"
+    command, cli_receipt = run_cli([*argv, "--output", str(handoff_path)], cwd=f.output.parent)
+    assert command.returncode == 0, cli_receipt
+    handoff = json.loads(handoff_path.read_bytes())
+    assert cli_receipt["kernel_claim_projection_sha256"] == handoff["kernel_claim_projection_sha256"]
+    assert handoff["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert handoff["kernel_claim_projection"]["proof_usable"] is False
+    assert f.calls["runner"] == 1
+    with pytest.raises(ValueError, match="fresh physical modal"):
+        f.build()
+    assert f.calls["runner"] == 1
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("missing-compiled", "compiled artifact or executed source closure"),
+    ("changed-source", "compiled artifact or executed source closure"),
+    ("wrong-stream", "missing exact physical theorem type"),
+    ("foreign-diagnostic", "Lean error"),
+    ("cleanup", "process custody"),
+    ("nonzero", "successful bounded Lake exit"),
+    ("truncated", "successful bounded Lake exit"),
+    ("binary-drift", "compiler"),
+    ("over-budget", "output byte ceiling"),
+    ("unretainable-artifacts", "output byte ceiling"),
+    ("over-stream-cap", "log byte ceiling"),
+    ("replay-drift", "signed component changed"),
+])
+def test_managed_physical_modal_capture_retains_refusal_without_promoting_it(physical_modal_managed_fixture, damage, reason):
+    f = physical_modal_managed_fixture
+    f.calls["damage"] = damage
+    receipt = f.build()
+    assert receipt["capture_passed"] is False
+    assert reason in receipt["refusal"]
+    assert f.calls["runner"] == 1
+    assert not f.parent.released and len(f.scheduler.active_leases()) == 1
+    assert json.loads((f.output / "build-receipt.json").read_bytes()) == receipt
+    assert (f.output / "stdout.txt").exists()
+    assert not (f.output / "type-checks.json").exists()
+    if damage == "unretainable-artifacts":
+        assert not list((f.output / "compiled").rglob("*.olean"))
+        assert receipt["omitted_output_groups"]["compiled_artifacts"]
+
+
+def test_managed_physical_modal_capture_keeps_aggregate_budget_separate_from_log_ceiling(physical_modal_managed_fixture):
+    f = physical_modal_managed_fixture
+    f.calls["damage"] = "large-ordinary"
+    receipt = f.build()
+    assert receipt["capture_passed"] is True, receipt["refusal"]
+    artifact = f.output / "compiled/PhysicalWholeNormElaboration.olean"
+    assert artifact.stat().st_size == elaboration_native.MAX_CAPTURE_BYTES + 1
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("preparation", "independent physical modal preparation"),
+    ("parent", "live parent resource lease"),
+    ("binary", "independently pinned Lake and Lean"),
+    ("producer", "capture owner changed before dispatch"),
+])
+def test_managed_physical_modal_capture_refuses_before_dispatch(physical_modal_managed_fixture, monkeypatch, damage, reason):
+    f = physical_modal_managed_fixture
+    options = {}
+    if damage == "preparation":
+        options["expected_preparation_sha256"] = "0" * 64
+    elif damage == "parent":
+        f.parent.cancel()
+    elif damage == "producer":
+        monkeypatch.setattr(elaboration_native, "_SELF_PIN", "0" * 64)
+    else:
+        (f.output.parent / "lean").write_bytes(b"\x7fELF different")
+    with pytest.raises(ValueError, match=reason):
+        f.build(**options)
+    assert f.calls["runner"] == 0
+    assert not f.output.exists()
