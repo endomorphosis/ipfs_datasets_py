@@ -75,16 +75,23 @@ def test_review_cli_persists_original_bytes_and_replays_existing_requests(tmp_pa
         corpus_source_review.validate_official_source_review_requests_v2(preparation, **arguments)
 
 
-def test_review_cli_prepares_only_selected_operative_physical_source(tmp_path):
+@pytest.mark.parametrize("inline_footnote", [False, True], ids=["whole-child", "footnote-segments"])
+def test_review_cli_prepares_only_selected_operative_physical_source(tmp_path, inline_footnote):
     import pyarrow.parquet as pq
     from ipfs_datasets_py.logic.autoformal import paired_span_census as paired
 
-    _, inputs, member, provision = _review_fixture(tmp_path, (
+    footnote = _footnote_xml() if inline_footnote else ""
+    title, inputs, member, provision = _review_fixture(tmp_path, (
         f'<section identifier="{SECTION_ID}"><heading>Fictional heading:</heading>'
-        "<content>Keep the café log. Allow access</content>"
+        f"<content>Keep the café log.{footnote} Allow access</content>"
         "<notes><note>Fictional annotation.</note></notes></section>"
     ))
-    selectors = [_review_selector(member, provision, ("content", None))]
+    selector = _review_selector(member, provision, ("content", None))
+    if inline_footnote:
+        selector["child_path"][0]["xml_start_byte"] = title.index(b"<content>")
+        selectors = [{**selector, "footnote_segment": index} for index in (1, 0)]
+    else:
+        selectors = [selector]
     selected_file = tmp_path / "selection.json"
     selected_file.write_text(json.dumps(selectors), encoding="utf-8")
     output = tmp_path / "physical-source"
@@ -98,7 +105,31 @@ def test_review_cli_prepares_only_selected_operative_physical_source(tmp_path):
     manifest = json.loads(path.read_bytes())
     law, = pq.read_table(output / manifest["law"]["path"]).to_pylist()
     assert law["legal_id"] == "usc:us:1:1"
-    assert law["text"] == "Fictional heading:Keep the café log. Allow accessFictional annotation."
+    documentary_note = "11Annotation." if inline_footnote else ""
+    assert law["text"] == f"Fictional heading:Keep the café log.{documentary_note} Allow accessFictional annotation."
+    if inline_footnote:
+        from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+
+        custody = json.loads((output / "source-custody.json").read_bytes())
+        assert [row["footnote_segment"] for row in custody["selections"]] == [1, 0]
+        assert len({row["source_occurrence_cid"] for row in custody["selections"]}) == 2
+        prepared = json.loads((output / "review-preparation.json").read_bytes())["preparation"]
+        flags = ["official-xml-review-packets", "--review-directory", str(output),
+                 "--expected-review-inputs-sha256", sha256((output / "review-inputs.json").read_bytes()).hexdigest(),
+                 "--expected-preparation-manifest-sha256", sha256(canonical_dag_json_bytes(prepared["manifest"])).hexdigest()]
+        delivery = tmp_path / "packets"
+        custody_file = output / "source-custody.json"
+        main([*flags, "--expected-source-custody-sha256", sha256(custody_file.read_bytes()).hexdigest(),
+              "--output-directory", str(delivery)])
+        packet = json.loads((delivery / "review-packets.json").read_bytes())["packet"]
+        assert packet["manifest"]["counts"]["response_guides"] == 2
+        assert packet["manifest"]["counts"]["recorded_reviews"] == 0
+        custody["selections"][0]["footnote_segment"] = 0
+        forged = json.dumps(custody).encode()
+        custody_file.write_bytes(forged)
+        with pytest.raises(ValueError, match="footnote segment custody differs"):
+            main([*flags, "--expected-source-custody-sha256", sha256(forged).hexdigest(),
+                  "--output-directory", str(tmp_path / "forged-packets")])
     bundle = paired.load_paired_census_bundle(manifest["paired"]["manifest"]["path"])
     assert [row["source"]["text"] for row in bundle["paired_spans"]] == ["Keep the café log.", "Allow access"]
     assert bundle["goals"] == []
@@ -715,3 +746,78 @@ def test_official_roster_counts_original_occurrences_and_replays_body_geometry(t
         assert part == {key: value for key, value in region.items() if key != "document_index"} | {
             "blockers": [], "text_sha256": sha256("Régler & vérifier.".encode()).hexdigest(),
         }
+
+
+def _footnote_xml(marker="f1", note="f1", *, note_type="footnote"):
+    return (f'<ref class="footnoteRef" idref="{marker}">1</ref>'
+            f'<note type="{note_type}" id="{note}"><num>1</num>Annotation.</note>')
+
+
+def test_operative_footnote_segments_bind_original_geometry_and_complete_population(tmp_path):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    before = "<content>Régler &amp; vérifier."
+    middle = " Conserver le dossier."
+    after = " Agir sans délai.</content>"
+    first_note = _footnote_xml()
+    last_note = _footnote_xml("f2", "f2")
+    source = (f'<section identifier="{SECTION_ID}"><num>1</num>'
+              f"{before}{first_note}{middle}{last_note}{after}</section>")
+    title, inputs, member, provision = _review_fixture(tmp_path, source)
+    selector = _review_selector(member, provision, ("content", None))
+    selector["child_path"][0]["xml_start_byte"] = title.index(before.encode())
+    selectors = [{**selector, "footnote_segment": index} for index in range(3)]
+    result = materialize_official_xml_review_sources(**inputs, selectors=selectors, require_operative=True)
+    document, = result["documents"]
+    assert document["raw_bytes"] == source.encode()
+    assert document["text"] == (
+        "1Régler & vérifier.11Annotation. Conserver le dossier.11Annotation. Agir sans délai."
+    )
+    for index, (part, raw_region, text_region) in enumerate(zip(
+        result["selections"], (before, middle, after),
+        ("Régler & vérifier.", middle, " Agir sans délai."), strict=True,
+    )):
+        assert part["child_path"] == selector["child_path"]
+        assert part["footnote_segment"] == index
+        assert part["footnote_segment_count"] == len(selectors)
+        assert title[part["xml_start_byte"]:part["xml_end_byte"]] == raw_region.encode()
+        assert document["text"][part["start_char"]:part["end_char"]] == text_region
+        assert document["text"].encode()[part["start_utf8"]:part["end_utf8"]] == text_region.encode()
+    with pytest.raises(UscodeReleaseCatalogError, match="complete.*segments"):
+        materialize_official_xml_review_sources(
+            **inputs, selectors=[selectors[0], selectors[2]], require_operative=True,
+        )
+    with pytest.raises(UscodeReleaseCatalogError, match="footnote"):
+        materialize_official_xml_review_sources(**inputs, selectors=[selector], require_operative=True)
+    with pytest.raises(UscodeReleaseCatalogError, match="same physical child"):
+        materialize_official_xml_review_sources(
+            **inputs, selectors=[selector, *selectors], require_operative=True,
+        )
+
+
+@pytest.mark.parametrize("inner", [
+    _footnote_xml(note="wrong"),
+    _footnote_xml(note_type="editorial"),
+    _footnote_xml().replace("</ref><note", "</ref> substantive text <note"),
+    _footnote_xml() + "<quotedContent>Quoted law.</quotedContent>",
+    _footnote_xml() + '<paragraph status="transferred">Historical paragraph.</paragraph>',
+    '<ref class="footnoteRef" idref="f1">1</ref>',
+    "<note id=\"f1\" type=\"footnote\">Unmatched annotation.</note>",
+])
+def test_operative_footnote_segments_refuse_unpaired_documentary_or_status_markup(tmp_path, inner):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    title, inputs, member, provision = _review_fixture(tmp_path, (
+        f'<section identifier="{SECTION_ID}"><content>Before.{inner} After.</content></section>'
+    ))
+    selector = _review_selector(member, provision, ("content", None))
+    selector["child_path"][0]["xml_start_byte"] = title.index(b"<content>")
+    with pytest.raises(UscodeReleaseCatalogError, match="footnote"):
+        materialize_official_xml_review_sources(
+            **inputs, selectors=[{**selector, "footnote_segment": index} for index in range(2)],
+            require_operative=True,
+        )

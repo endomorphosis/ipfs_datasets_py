@@ -1,5 +1,21 @@
 # Current handoff
 
+## Recover operative source around linked inline footnotes
+
+The OLRC inventory's `--include-footnote-segments` option records the
+separate surrounding ranges when an inline reference points to its
+adjacent footnote. The review and signed physical replay paths require
+the complete range group. The full source version retains the original
+reference and note. Each operative range has its own exact occurrence.
+
+The pinned 119-102 release yields 16,360 ranges across 7,853 body
+regions. This expands the complete structural selection from 43,956 to
+50,316 main-section occurrences. The other 10,128 remain scoped for
+resolution. Source preparation and review packets confer no legal
+review, training, proof or admission authority.
+
+[Archive coverage and source preparation evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uslm-footnote-regions-GM2Us76y/CLOSED-official-footnote-selections.json)
+
 ## Check ranked proofs under one kernel budget
 
 The ranked verifier now applies a fitted proof policy before the attempt

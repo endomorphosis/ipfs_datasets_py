@@ -574,24 +574,29 @@ def _fictional_dual_view_document(quote, *, unit_id, section, release_id, nonope
         selector=selector, shifted=shifted)
 
 
-def _fictional_uslm_documents(directory, quotes, instrument, *, boundary_crossing=False):
+def _fictional_uslm_documents(directory, quotes, instrument, *, boundary_crossing=False, inline_footnote=None):
     from xml.sax.saxutils import escape
 
     from ipfs_datasets_py.logic.autoformal import corpus_source_review
     from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
         inventory_official_xml_archive,
     )
-    from tests.unit.logic.test_uscode_official_xml_archive_inventory import _document, _write_inputs
+    from tests.unit.logic.test_uscode_official_xml_archive_inventory import _document, _footnote_xml, _write_inputs
 
     def member(title, rows):
         sections = []
         for section, quote in rows:
             note = f"\n<notes><note>{escape(quote)}</note></notes>" if section == 3 else ""
             heading = "Fictional material: " if boundary_crossing and section == 3 else "Fictional material. "
+            body = escape(quote)
+            if section == 3 and inline_footnote is not None:
+                body += _footnote_xml()
+                if inline_footnote == "omitted-fragment":
+                    body += " Another operative sentence in the fictional provision."
             sections.append(
                 f'<section identifier="/us/usc/t{title}/s{section}">'
                 f'<heading>§ {section}. {heading}</heading>'
-                f'<content>{escape(quote)}</content>{note}</section>'
+                f'<content>{body}</content>{note}</section>'
             )
         return _document("".join(sections), identifier=f"/us/usc/t{title}")
 
@@ -599,7 +604,9 @@ def _fictional_uslm_documents(directory, quotes, instrument, *, boundary_crossin
         ("usc01.xml", member(1, enumerate(quotes, 1))),
         ("usc02.xml", member(2, [(1, quotes[2])])),
     ], title_codes=("01", "02"))
-    first, second = inventory_official_xml_archive(**packet)["member_inventory"]
+    first, second = inventory_official_xml_archive(
+        **packet, include_footnote_segments=inline_footnote is not None,
+    )["member_inventory"]
     assert first["member"] == "usc01.xml" and second["member"] == "usc02.xml"
 
     def selector(document, section, element):
@@ -613,16 +620,25 @@ def _fictional_uslm_documents(directory, quotes, instrument, *, boundary_crossin
     note = selector(first, 3, "notes")
     foreign = selector(second, 1, "content")
     selectors = [*operative, note, foreign]
+    if inline_footnote is not None:
+        region, = first["operative_sections"][2]["regions"]
+        operative[2] = {**operative[2], "child_path": region["child_path"], "footnote_segment": 0}
+        selectors = [*operative]
+        if inline_footnote == "omitted-fragment":
+            assert len(region["footnote_segments"]) == 2
+            selectors.append({**operative[2], "footnote_segment": 1})
     archive = {key: packet[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")}
     prepared = corpus_source_review.prepare_olrc_xml_source_review_requests(
         **archive, selectors=selectors,
         expected_selection_sha256=corpus_source_review.olrc_xml_selection_sha256(selectors),
     )
     occurrences = [row["source_occurrence"] for row in prepared["inputs"]["occurrence_inputs"]]
-    assert occurrences[2]["span_text"] == occurrences[3]["span_text"] == occurrences[4]["span_text"] == quotes[2]
-    assert len({row["record_cid"] for row in occurrences[2:]}) == 3
-    assert occurrences[2]["source_version_cid"] == occurrences[3]["source_version_cid"]
-    assert occurrences[2]["source_version_cid"] != occurrences[4]["source_version_cid"]
+    assert occurrences[2]["span_text"] == quotes[2]
+    if inline_footnote is None:
+        assert occurrences[3]["span_text"] == occurrences[4]["span_text"] == quotes[2]
+        assert len({row["record_cid"] for row in occurrences[2:]}) == 3
+        assert occurrences[2]["source_version_cid"] == occurrences[3]["source_version_cid"]
+        assert occurrences[2]["source_version_cid"] != occurrences[4]["source_version_cid"]
     custody = prepared["custody"]
     ranges = [{
         "member": document["member"], "member_sha256": document["member_sha256"],
@@ -668,7 +684,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         with_foreign_dependency=False, provision_ids=None, source_release_ids=None,
         official_dual_view=False, nonoperative_text="", nested_case=None, entity_damage=None,
         official_uslm=False, uslm_row_title=None, uslm_boundary_crossing=False,
-        uslm_coordinate_regions="signed"):
+        uslm_coordinate_regions="signed", uslm_inline_footnote=None):
     import shutil
     from copy import deepcopy
     import pyarrow as pa
@@ -721,6 +737,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     if official_uslm:
         xml_documents, xml_inputs = _fictional_uslm_documents(
             directory, law_texts, instrument, boundary_crossing=uslm_boundary_crossing,
+            inline_footnote=uslm_inline_footnote,
         )
         physical_release = xml_documents[0]["unit"]["source_version"]["release_id"]
         if uslm_row_title is not None:
@@ -1511,7 +1528,7 @@ def test_physical_closure_late_equal_byte_entity_replacement_cannot_change_held_
 # Authored compiler observations exercise contracts, never actual Lean/parent proof.
 def _mixed_physical_material(directory, *, provision_ids=None, source_release_ids=None,
         official_dual_view=False, nonoperative_text="", official_uslm=False, uslm_row_title=None,
-        uslm_boundary_crossing=False, uslm_coordinate_regions="signed"):
+        uslm_boundary_crossing=False, uslm_coordinate_regions="signed", uslm_inline_footnote=None):
     texts = [
         "For this fictional Act, a covered officer means an officer appointed by the Board. Café.",
         "Every covered officer must file a report unless the Board expressly excuses that officer.",
@@ -1520,7 +1537,8 @@ def _mixed_physical_material(directory, *, provision_ids=None, source_release_id
     return _physical_source_material(directory, source_texts=texts, provision_ids=provision_ids,
         source_release_ids=source_release_ids, official_dual_view=official_dual_view,
         nonoperative_text=nonoperative_text, official_uslm=official_uslm, uslm_row_title=uslm_row_title,
-        uslm_boundary_crossing=uslm_boundary_crossing, uslm_coordinate_regions=uslm_coordinate_regions)
+        uslm_boundary_crossing=uslm_boundary_crossing, uslm_coordinate_regions=uslm_coordinate_regions,
+        uslm_inline_footnote=uslm_inline_footnote)
 
 
 @pytest.fixture(scope="module")
@@ -6322,6 +6340,32 @@ def test_physical_v4_replays_independently_signed_olrc_uslm_source(tmp_path, dam
     assert replay["physical_crosswalk"] == crosswalk
     assert replay["original_physical_custody_reestablished"] is False
     assert replay["physical_input_replay"] == "embedded-reviewed-parquet-and-pinned-olrc-archive"
+
+
+@pytest.mark.parametrize("inline_footnote", ["trailing", "omitted-fragment"])
+def test_physical_v4_requires_complete_signed_olrc_footnote_segments(tmp_path, inline_footnote):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material = _mixed_physical_material(
+        tmp_path / "material", official_dual_view=True, official_uslm=True,
+        uslm_inline_footnote=inline_footnote,
+    )
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    arguments = (control["physical_request_raw"],)
+    options = {"expected_request_sha256": control["physical_request_sha256"]}
+    if inline_footnote == "omitted-fragment":
+        # The synthetic reviews and report agree about the selected range.
+        # The signed list still cannot omit an operative fragment in the archive.
+        assert len(material["coordinate_report"]["source_regions"]) == 3
+        with pytest.raises(release.ReleaseCoordinatorError, match="complete operative footnote segments"):
+            release.validate_uscode_release_closure_v4(*arguments, **options)
+        return
+    report = release.validate_uscode_release_closure_v4(*arguments, **options)
+    assert_release_v3_byte_authority_only(report)
+    unit = report["physical_crosswalk"]["unit_bindings"][2]
+    assert unit["physical_selector"]["footnote_segment"] == 0
+    assert unit["source_occurrence_cid"] == material["units"][2]["occurrence"]["record_cid"]
+    assert unit["source_coordinate_span_indices"]
 
 
 def test_physical_v4_refuses_signed_olrc_span_that_crosses_the_operative_boundary(tmp_path):

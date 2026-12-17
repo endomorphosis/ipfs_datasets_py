@@ -928,6 +928,13 @@ def olrc_xml_selection_sha256(selectors):
     return _sha(_olrc_xml_selection_bytes(selectors, DEFAULT_LIMITS))
 
 
+def _olrc_selection_label(source_version_cid, selection):
+    return "olrc-uslm-selection:sha256:" + _digest({
+        "source_version_cid": source_version_cid,
+        **{key: value for key, value in selection.items() if key not in ("document_index", "retained_unit_label")},
+    })
+
+
 def _olrc_main_section(document):
     """Return the literal title and section of a main USLM section anchor."""
     provision = document["provision"]
@@ -993,6 +1000,8 @@ def _olrc_physical_source_inputs(current, documents, occurrences):
         })
     regions = [{key: binding[key] for key in ("input_document_ordinal", "start_char", "end_char")}
                for binding in bindings]
+    if any("footnote_segment" in selection for selection in current["selections"]):
+        regions.sort(key=lambda row: (row["input_document_ordinal"], row["start_char"], row["end_char"]))
     report = coordinates.inventory_uscode_source_coordinates(rows, release_id=release_id, source_regions=regions)
     return {
         "law_rows": rows, "bindings": bindings, "coordinate_report": report,
@@ -1077,10 +1086,7 @@ def prepare_olrc_xml_source_review_requests(*, release_point, xml_archive,
             **selection, "raw_sha256": _sha(raw), "raw_bytes": len(raw),
             "text_sha256": occurrence["span_sha256"], "source_occurrence_cid": occurrence["record_cid"],
         }
-        label = "olrc-uslm-selection:sha256:" + _digest({
-            "source_version_cid": version["record_cid"],
-            **{key: value for key, value in custody.items() if key != "document_index"},
-        })
+        label = _olrc_selection_label(version["record_cid"], custody)
         selection_custody.append({**custody, "retained_unit_label": label})
         occurrences.append({
             "source_occurrence": occurrence, "context": context, "retained_unit_label": label,

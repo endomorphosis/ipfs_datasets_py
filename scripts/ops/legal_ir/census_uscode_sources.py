@@ -26,6 +26,8 @@ def _official_xml(argv):
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--include-operative-roster", action="store_true",
                         help="Record exact main-section body selectors and scope blockers")
+    parser.add_argument("--include-footnote-segments", action="store_true",
+                        help="Include the operative roster and exact runs around linked inline footnotes")
     args = vars(parser.parse_args(argv))
     output = args.pop("output_directory")
     report = inventory_official_xml_archive(**args)
@@ -182,9 +184,12 @@ def _restore_review_documents(directory, documents, custody_documents):
 
 
 def _verify_review_selection_custody(inputs, custody):
+    from ipfs_datasets_py.logic.autoformal.corpus_source_review import _olrc_selection_label
+
     occurrences, selections = inputs["occurrence_inputs"], custody["selections"]
     if type(selections) is not list or type(occurrences) is not list or len(selections) != len(occurrences):
         raise ValueError("complete XML selection custody required")
+    footnote_groups = {}
     for unit, selection in zip(occurrences, selections, strict=True):
         index = selection["document_index"]
         if type(index) is not int or not 0 <= index < len(custody["documents"]):
@@ -203,6 +208,19 @@ def _verify_review_selection_custody(inputs, custody):
         original = inputs["document_inputs"][index]["raw_bytes"]
         if sha256(original[start - doc_start:end - doc_start]).hexdigest() != selection["raw_sha256"]:
             raise ValueError("XML selection digest differs from original source bytes")
+        if "footnote_segment" in selection or "footnote_segment_count" in selection:
+            number, count = selection.get("footnote_segment"), selection.get("footnote_segment_count")
+            if (type(number) is not int or type(count) is not int or not 0 <= number < count <= len(selections)
+                    or _olrc_selection_label(document["source_version_cid"], selection)
+                    != selection["retained_unit_label"]):
+                raise ValueError("footnote segment custody differs from its original review occurrence")
+            key = index, json.dumps(selection["child_path"], sort_keys=True)
+            footnote_groups.setdefault(key, []).append((number, count, start, end))
+    for members in footnote_groups.values():
+        members.sort()
+        if (any(number != index or count != len(members) for index, (number, count, _, _) in enumerate(members))
+                or any(left[3] > right[2] for left, right in zip(members, members[1:]))):
+            raise ValueError("complete ordered footnote segment custody required")
 
 
 def _official_xml_review_packets(argv):

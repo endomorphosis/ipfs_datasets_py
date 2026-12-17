@@ -2111,7 +2111,7 @@ def _xml_provisions(stream, info, *, archive_sha256, title_code, version, remain
                          "ancestors": [node.removeprefix(_USLM) for node in stack]}
             rows.append(provision)
         if selection is not None:
-            selection.start(parser, name, attributes.get("identifier"), attributes.get("status"), provision)
+            selection.start(parser, name, attributes, provision)
         if operative_roster is not None:
             operative_roster.start(parser, stack, name, attributes, provision)
         stack.append(name)
@@ -2190,7 +2190,8 @@ def _xml_review_selectors(selectors):
         raise UscodeReleaseCatalogError("bounded ordered XML review selectors required")
     by_member, order, seen = {}, [], set()
     for selector in selectors:
-        if type(selector) is not dict or set(selector) != {"member", "occurrence_id", "child_path"}:
+        fields = {"member", "occurrence_id", "child_path"}
+        if type(selector) is not dict or selector.keys() not in (fields, fields | {"footnote_segment"}):
             raise UscodeReleaseCatalogError("closed XML review selector required")
         member, occurrence, path = (selector[k] for k in ("member", "occurrence_id", "child_path"))
         if (type(member) is not str or _XML_MEMBER.fullmatch(member) is None
@@ -2214,12 +2215,18 @@ def _xml_review_selectors(selectors):
                 steps.append((_USLM + name, identifier, start))
             else:
                 steps.append((_USLM + name, identifier))
-        key = member, occurrence, tuple(steps)
+        segment = selector.get("footnote_segment")
+        if "footnote_segment" in selector and (
+            type(segment) is not int or not 0 <= segment < _MAX_REVIEW_SELECTORS
+            or not steps or len(steps[-1]) != 3
+        ):
+            raise UscodeReleaseCatalogError("bounded footnote segment index and exact child byte anchor required")
+        key = member, occurrence, tuple(steps), segment
         if key in seen:
             raise UscodeReleaseCatalogError("duplicate XML review selector")
         seen.add(key)
         order.append(key)
-        by_member.setdefault(member, {}).setdefault(occurrence, set()).add(key[2])
+        by_member.setdefault(member, {}).setdefault(occurrence, {}).setdefault(key[2], set()).add(segment)
     if sum(map(len, by_member.values())) > _MAX_REVIEW_DOCUMENTS:
         raise UscodeReleaseCatalogError("too many selected XML review provisions")
     return by_member, order
@@ -2267,7 +2274,8 @@ class _XmlReviewRange:
 class _XmlReviewDocument:
     provision: dict
     span: _XmlReviewRange
-    paths: set
+    paths: dict
+    seen_paths: set = field(default_factory=set)
     parts: dict = field(default_factory=dict)
     open_parts: dict = field(default_factory=dict)
     text: list[str] = field(default_factory=list)
@@ -2292,6 +2300,102 @@ def _xml_review_child_step(step):
     return result
 
 
+def _is_footnote_reference(name, attributes):
+    return name == _USLM + "ref" and "footnoteRef" in attributes.get("class", "").split()
+
+
+@dataclass
+class _XmlFootnoteSegments:
+    """Keep contiguous text on either side of linked, adjacent USLM footnotes."""
+
+    start: tuple
+    segments: list = field(default_factory=list)
+    digest: Any = field(default_factory=hashlib.sha256)
+    substantive: bool = False
+    valid: bool = True
+    count: int = 0
+    reference_id: str | None = None
+    reference_end: int | None = None
+    island: _XmlReviewRange | None = None
+    island_depth: int = -1
+
+    def _close_segment(self, end, chars, utf8_bytes):
+        if self.substantive:
+            if len(self.segments) == _MAX_REVIEW_SELECTORS:
+                self.valid = False
+                return
+            start_byte, start_char, start_utf8 = self.start
+            span = _XmlReviewRange(start_byte, None, start_char, start_utf8, end, chars, utf8_bytes)
+            self.segments.append({**span.coordinates(), "text_sha256": self.digest.hexdigest()})
+        self.digest = hashlib.sha256()
+        self.substantive = False
+
+    def open(self, parser, depth, name, attributes, chars, utf8_bytes):
+        if not self.valid:
+            return
+        if self.island is not None:
+            # A reference marker is simple text. The body of its note may contain markup.
+            if self.reference_end is None:
+                self.valid = False
+            return
+        if self.reference_id is not None:
+            if not (name == _USLM + "note" and attributes.get("type") == "footnote"
+                    and attributes.get("id") == self.reference_id and depth == self.island_depth
+                    and parser.CurrentByteIndex == self.reference_end):
+                self.valid = False
+                return
+        elif _is_footnote_reference(name, attributes):
+            reference = attributes.get("idref")
+            if not reference or attributes.get("status") is not None:
+                self.valid = False
+                return
+            self._close_segment(parser.CurrentByteIndex, chars, utf8_bytes)
+            self.reference_id = reference
+        elif (name in _USLM_NONOPERATIVE or name == _USLM + "section"
+              or attributes.get("status") is not None):
+            self.valid = False
+            return
+        else:
+            return
+        self.island = _XmlReviewRange.start(parser, chars, utf8_bytes)
+        self.island_depth = depth
+
+    def data(self, raw, substantive):
+        if not self.valid or self.island is not None:
+            return
+        if self.reference_id is not None:
+            self.valid = False
+            return
+        self.digest.update(raw)
+        self.substantive |= substantive
+
+    def close(self, parser, depth, chars, utf8_bytes):
+        if not self.valid or self.island is None or self.island_depth != depth:
+            return
+        self.island.finish(parser, chars, utf8_bytes)
+        end = self.island.xml_end_byte
+        self.island = None
+        if self.reference_end is None:
+            self.reference_end = end
+        else:
+            self.start = (end, chars, utf8_bytes)
+            self.count += 1
+            self.reference_id = self.reference_end = None
+
+    def finish(self, span):
+        if not self.valid or self.reference_id is not None or not self.count:
+            return None
+        self._close_segment(span.xml_end_byte, span.end_char, span.end_utf8)
+        return self.segments if self.valid and self.segments else None
+
+
+@dataclass
+class _XmlOpenReviewPart:
+    path: tuple
+    span: _XmlReviewRange
+    footnotes: _XmlFootnoteSegments | None = None
+
+
 @dataclass
 class _XmlBodyRegion:
     step: tuple
@@ -2299,12 +2403,23 @@ class _XmlBodyRegion:
     blockers: set = field(default_factory=set)
     digest: Any = field(default_factory=hashlib.sha256)
     substantive: bool = False
+    has_footnote_reference: bool = False
+    footnotes: _XmlFootnoteSegments | None = None
 
     def row(self):
         if not self.substantive:
             self.blockers.add("empty_body_region")
-        return {"child_path": [_xml_review_child_step(self.step)], **self.span.coordinates(),
-                "text_sha256": self.digest.hexdigest(), "blockers": sorted(self.blockers)}
+        if self.has_footnote_reference and "documentary_descendant" not in self.blockers:
+            self.blockers.add("footnote_reference_without_note")
+        row = {"child_path": [_xml_review_child_step(self.step)], **self.span.coordinates(),
+               "text_sha256": self.digest.hexdigest(), "blockers": sorted(self.blockers)}
+        if self.footnotes is not None and self.blockers == {"documentary_descendant"}:
+            segments = self.footnotes.finish(self.span)
+            if segments is not None:
+                row["footnote_segments"] = [
+                    {**segment, "footnote_segment": index} for index, segment in enumerate(segments)
+                ]
+        return row
 
 
 @dataclass
@@ -2323,11 +2438,13 @@ class _XmlSectionRosterEntry:
 class _XmlOperativeRoster:
     """Collect source-addressable section body regions during the inventory pass."""
 
-    def __init__(self, remaining_regions):
+    def __init__(self, remaining_regions, *, include_footnote_segments, remaining_footnote_segments):
         self.active = {}
         self.rows = []
         self.statuses = []
         self.remaining_regions = remaining_regions
+        self.include_footnote_segments = include_footnote_segments
+        self.remaining_footnote_segments = remaining_footnote_segments
 
     def start(self, parser, stack, name, attributes, provision):
         depth = len(stack)
@@ -2336,6 +2453,9 @@ class _XmlOperativeRoster:
         for base, doc in self.active.items():
             part = doc.active_region
             if part is not None:
+                part.has_footnote_reference |= _is_footnote_reference(name, attributes)
+                if part.footnotes is not None:
+                    part.footnotes.open(parser, depth, name, attributes, doc.chars, doc.utf8_bytes)
                 if status is not None:
                     part.blockers.add("status_marked_descendant")
                 if name in _USLM_NONOPERATIVE:
@@ -2351,6 +2471,8 @@ class _XmlOperativeRoster:
                 span = _XmlReviewRange.start(parser, doc.chars, doc.utf8_bytes)
                 step = (name, attributes.get("identifier"), span.xml_start_byte)
                 part = _XmlBodyRegion(step, span)
+                if self.include_footnote_segments:
+                    part.footnotes = _XmlFootnoteSegments((span.xml_start_byte, doc.chars, doc.utf8_bytes))
                 if status is not None:
                     part.blockers.add("status_marked_body_region")
                 doc.active_region = part
@@ -2378,8 +2500,11 @@ class _XmlOperativeRoster:
             if depth == base + 1 and substantive:
                 doc.blockers.add("unassigned_section_character_data")
             if doc.active_region is not None:
-                doc.active_region.digest.update(raw)
-                doc.active_region.substantive |= substantive
+                region = doc.active_region
+                region.digest.update(raw)
+                region.substantive |= substantive
+                if region.footnotes is not None:
+                    region.footnotes.data(raw, substantive)
 
     def end(self, parser, depth):
         doc = self.active.pop(depth, None)
@@ -2400,10 +2525,17 @@ class _XmlOperativeRoster:
                 "regions": doc.regions,
             })
         parent = self.active.get(depth - 1)
+        for active in self.active.values():
+            if active.active_region is not None and active.active_region.footnotes is not None:
+                active.active_region.footnotes.close(parser, depth, active.chars, active.utf8_bytes)
         if parent is not None and parent.active_region is not None:
             part = parent.active_region
             part.span.finish(parser, parent.chars, parent.utf8_bytes)
-            parent.regions.append(part.row())
+            row = part.row()
+            self.remaining_footnote_segments -= len(row.get("footnote_segments", ()))
+            if self.remaining_footnote_segments < 0:
+                raise UscodeReleaseCatalogError("USLM footnote segment population exceeds the inventory bound")
+            parent.regions.append(row)
             parent.active_region = None
         self.statuses.pop()
 
@@ -2419,6 +2551,11 @@ class _XmlOperativeRoster:
             row["complete_body_selection"] = (
                 not row["blockers"] and all(not part["blockers"] for part in row["regions"])
             )
+            if self.include_footnote_segments:
+                row["complete_body_selection_with_footnote_segments"] = (
+                    not row["blockers"]
+                    and all(not part["blockers"] or part.get("footnote_segments") for part in row["regions"])
+                )
         return sorted(self.rows, key=lambda row: row["xml_start_byte"])
 
 
@@ -2431,16 +2568,22 @@ class _XmlReviewSelection:
         self.active = {}
         self.documents = {}
 
-    def start(self, parser, name, identifier, status, provision):
+    def start(self, parser, name, attributes, provision):
         depth = len(self.nodes)
+        identifier, status = attributes.get("identifier"), attributes.get("status")
         self.nodes.append((name, identifier, parser.CurrentByteIndex, status))
         for base, doc in self.active.items():
             nodes = self.nodes[base + 1:]
             paths = [path for path in doc.paths if len(path) == len(nodes)
                      and all(step == node[:len(step)] for step, node in zip(path, nodes, strict=True))]
-            if self.require_operative and (doc.open_parts or paths):
+            for part in doc.open_parts.values():
+                if part.footnotes is not None:
+                    part.footnotes.open(parser, depth, name, attributes, doc.chars, doc.utf8_bytes)
+            if self.require_operative and (paths or any(part.footnotes is None for part in doc.open_parts.values())):
                 if name in _USLM_NONOPERATIVE:
                     raise UscodeReleaseCatalogError("operative USLM selection contains notes or quotation")
+                if _is_footnote_reference(name, attributes):
+                    raise UscodeReleaseCatalogError("operative USLM selection contains a footnote reference")
                 if name == _USLM + "section" or (paths and any(node[0] == _USLM + "section" for node in nodes)):
                     raise UscodeReleaseCatalogError("operative USLM selection contains a nested provision")
                 if status is not None or (paths and any(node[3] is not None for node in nodes)):
@@ -2449,11 +2592,16 @@ class _XmlReviewSelection:
                 raise UscodeReleaseCatalogError("XML review selectors address the same physical child")
             if paths:
                 path, = paths
-                if path in doc.parts:
+                if path in doc.seen_paths:
                     raise UscodeReleaseCatalogError("ambiguous USLM child path within selected provision")
-                selected = _XmlReviewRange.start(parser, doc.chars, doc.utf8_bytes)
-                doc.parts[path] = selected
-                doc.open_parts[depth] = selected
+                doc.seen_paths.add(path)
+                indices = doc.paths[path]
+                if None in indices and len(indices) != 1:
+                    raise UscodeReleaseCatalogError("XML review selectors address the same physical child")
+                span = _XmlReviewRange.start(parser, doc.chars, doc.utf8_bytes)
+                footnotes = (_XmlFootnoteSegments((span.xml_start_byte, doc.chars, doc.utf8_bytes))
+                             if None not in indices else None)
+                doc.open_parts[depth] = _XmlOpenReviewPart(path, span, footnotes)
         if provision is not None and provision["occurrence_id"] in self.selectors:
             occurrence = provision["occurrence_id"]
             if self.require_operative and provision["context"] in ("notes", "quoted"):
@@ -2464,14 +2612,13 @@ class _XmlReviewSelection:
                 raise UscodeReleaseCatalogError("ambiguous physical XML provision")
             span = _XmlReviewRange.start(parser, 0, 0)
             doc = _XmlReviewDocument(provision, span, self.selectors[occurrence])
-            if () in doc.paths:
-                doc.parts[()] = span
             self.active[depth] = doc
             self.documents[occurrence] = doc
 
     def data(self, content):
         if self.active:
-            chars, utf8_bytes = len(content), len(content.encode("utf-8"))
+            raw = content.encode("utf-8")
+            chars, utf8_bytes = len(content), len(raw)
             self.text_remaining -= utf8_bytes * len(self.active)
             if self.text_remaining < 0:
                 raise UscodeReleaseCatalogError("selected XML documentary text exceeds byte bound")
@@ -2479,22 +2626,44 @@ class _XmlReviewSelection:
                 doc.text.append(content)
                 doc.chars += chars
                 doc.utf8_bytes += utf8_bytes
+                for part in doc.open_parts.values():
+                    if part.footnotes is not None:
+                        part.footnotes.data(raw, bool(content.strip()))
 
     def end(self, parser):
         depth = len(self.nodes) - 1
         doc = self.active.pop(depth, None)
         if doc is not None:
             doc.span.finish(parser, doc.chars, doc.utf8_bytes)
+            if () in doc.paths:
+                doc.parts[(), None] = doc.span.coordinates()
         for parent in self.active.values():
+            for part in parent.open_parts.values():
+                if part.footnotes is not None:
+                    part.footnotes.close(parser, depth, parent.chars, parent.utf8_bytes)
             part = parent.open_parts.pop(depth, None)
-            if part is not None:
-                part.finish(parser, parent.chars, parent.utf8_bytes)
+            if part is None:
+                continue
+            part.span.finish(parser, parent.chars, parent.utf8_bytes)
+            if part.footnotes is None:
+                parent.parts[part.path, None] = part.span.coordinates()
+                continue
+            segments = part.footnotes.finish(part.span)
+            if segments is None:
+                raise UscodeReleaseCatalogError("unsupported operative footnote markup in selected body child")
+            if parent.paths[part.path] != set(range(len(segments))):
+                raise UscodeReleaseCatalogError("complete operative footnote segments required")
+            for index, coordinates in enumerate(segments):
+                parent.parts[part.path, index] = {
+                    **coordinates, "footnote_segment": index, "footnote_segment_count": len(segments),
+                }
         self.nodes.pop()
 
 
 def _read_xml_review_member(archive, entry, *, selection, member_sha256, raw_bound):
     if (set(selection.documents) != set(selection.selectors)
-            or any(set(doc.parts) != doc.paths for doc in selection.documents.values())):
+            or any(set(doc.parts) != {(path, index) for path, indices in doc.paths.items() for index in indices}
+                   for doc in selection.documents.values())):
         raise UscodeReleaseCatalogError("exact XML review selector absent from selected member")
     documents = {}
     ordered = sorted(selection.documents.items(), key=lambda item: item[1].span.xml_start_byte)
@@ -2533,6 +2702,8 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
     A selector addresses a physical inventory occurrence and walks direct USLM
     children by exact name and identifier (None means the attribute is absent).
     A step can also bind the child's original opening byte to distinguish siblings.
+    An anchored path can select the complete population of footnote-separated
+    ranges by giving one selector per zero-based `footnote_segment`.
     Raw offsets address the decompressed member. Text offsets address the
     concatenation of XML character data for that provision, including whitespace
     and any notes. Select a specific child to isolate a smaller text region.
@@ -2545,10 +2716,11 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
     by_member, order = _xml_review_selectors(selectors)
     if type(require_operative) is not bool:
         raise UscodeReleaseCatalogError("explicit XML operative selector flag required")
+    require_operative = require_operative or any(segment is not None for _, _, _, segment in order)
     if require_operative and any(
         not path or path[0][0] not in _USLM_SECTION_BODY
         or any(step[0] in _USLM_DOCUMENTARY_CHILDREN for step in path)
-        for _, _, path in order
+        for _, _, path, _ in order
     ):
         raise UscodeReleaseCatalogError("operative USLM selection requires a body child outside documentary elements")
     documents, coordinates = {}, {}
@@ -2570,24 +2742,33 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
                         archive, entry, selection=selection, member_sha256=report["xml_sha256"], raw_bound=raw_bound)
                     for occurrence, doc in selection.documents.items():
                         documents[member, occurrence] = materialized[occurrence]
-                        for path, span in doc.parts.items():
-                            coordinates[member, occurrence, path] = span.coordinates()
+                        for (path, segment), span in doc.parts.items():
+                            coordinates[member, occurrence, path, segment] = span
     except (BadZipFile, expat.ExpatError, UnicodeDecodeError) as error:
         raise UscodeReleaseCatalogError("invalid USLM archive or XML review selection") from error
 
-    document_order = list(dict.fromkeys((member, occurrence) for member, occurrence, _ in order))
+    if require_operative:
+        past_end = {}
+        for member, start, end in sorted(
+            (key[0], span["xml_start_byte"], span["xml_end_byte"]) for key, span in coordinates.items()
+        ):
+            if start < past_end.get(member, 0):
+                raise UscodeReleaseCatalogError("overlapping operative XML review selections")
+            past_end[member] = end
+    document_order = list(dict.fromkeys((member, occurrence) for member, occurrence, _, _ in order))
     index = {key: i for i, key in enumerate(document_order)}
     selected = [{
         "document_index": index[member, occurrence],
         "child_path": [_xml_review_child_step(step) for step in path],
-        **coordinates[member, occurrence, path],
-    } for member, occurrence, path in order]
+        **coordinates[member, occurrence, path, segment],
+    } for member, occurrence, path, segment in order]
     return {"release_point": canonical, "archive": archive_ref,
             "documents": [documents[key] for key in document_order], "selections": selected}
 
 
 def inventory_official_xml_archive(*, release_point, release_index, expected_index_sha256,
-                                   xml_archive, expected_archive_sha256, include_operative_roster=False):
+                                   xml_archive, expected_archive_sha256, include_operative_roster=False,
+                                   include_footnote_segments=False):
     """Inventory a pinned OLRC bulk XML ZIP and compare physical and listed membership.
 
     Locations are byte starts in the original decompressed XML member. Context
@@ -2596,8 +2777,9 @@ def inventory_official_xml_archive(*, release_point, release_index, expected_ind
     The optional roster adds exact main-section body selectors and scope blockers.
     The output conveys documentary coverage only.
     """
-    if type(include_operative_roster) is not bool:
+    if type(include_operative_roster) is not bool or type(include_footnote_segments) is not bool:
         raise UscodeReleaseCatalogError("explicit USLM operative roster flag required")
+    include_operative_roster |= include_footnote_segments
     canonical, congress, release = parse_release_point_id(release_point)
     if release_point != canonical:
         raise UscodeReleaseCatalogError("exact canonical release point required")
@@ -2612,12 +2794,16 @@ def inventory_official_xml_archive(*, release_point, release_index, expected_ind
     members, codes, section_counts, rule_counts = [], set(), Counter(), Counter()
     section_blockers, region_blockers, section_statuses = Counter(), Counter(), Counter()
     remaining_regions, complete_selections = _MAX_OPERATIVE_BODY_REGIONS, 0
+    complete_with_footnotes, split_regions, footnote_segment_count = 0, 0, 0
     try:
         with _pinned_catalog_input(xml_archive, expected_archive_sha256, _MAX_ARCHIVE_BYTES) as (stream, archive_ref):
             with ZipFile(stream) as archive:
                 for entry, title_code in _official_xml_entries(archive):
                     codes.add(title_code)
-                    roster = _XmlOperativeRoster(remaining_regions) if include_operative_roster else None
+                    roster = (_XmlOperativeRoster(
+                        remaining_regions, include_footnote_segments=include_footnote_segments,
+                        remaining_footnote_segments=_MAX_OPERATIVE_BODY_REGIONS - footnote_segment_count,
+                    ) if include_operative_roster else None)
                     with archive.open(entry) as xml:
                         report = _xml_provisions(xml, entry, archive_sha256=expected_archive_sha256,
                             title_code=title_code, version=version, remaining_provisions=(
@@ -2633,11 +2819,15 @@ def inventory_official_xml_archive(*, release_point, release_index, expected_ind
                         remaining_regions = roster.remaining_regions
                         for row in rows:
                             complete_selections += row["complete_body_selection"]
+                            complete_with_footnotes += row.get("complete_body_selection_with_footnote_segments", False)
                             if row["status"] is not None:
                                 section_statuses[row["status"]] += 1
                             section_blockers.update(row["blockers"])
                             for region in row["regions"]:
                                 region_blockers.update(region["blockers"])
+                                if "footnote_segments" in region:
+                                    split_regions += 1
+                                    footnote_segment_count += len(region["footnote_segments"])
                     section_counts.update(row["context"] for row in report["sections"])
                     rule_counts.update(row["context"] for row in report["court_rules"])
                     members.append(report)
@@ -2671,6 +2861,14 @@ def inventory_official_xml_archive(*, release_point, release_index, expected_ind
             "region_blockers": dict(region_blockers),
             "legal_admission": False,
         }
+        if include_footnote_segments:
+            result["operative_roster"].update(
+                schema="uscode-official-xml-operative-roster/v2",
+                complete_body_selections_with_footnote_segments=complete_with_footnotes,
+                additional_complete_body_selections=complete_with_footnotes - complete_selections,
+                body_regions_with_footnote_segments=split_regions,
+                footnote_segments=footnote_segment_count,
+            )
     return result
 
 

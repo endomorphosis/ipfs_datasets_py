@@ -55,6 +55,24 @@ require their own evidence.
 
 [Roster, replay, and qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-section-review-roster-5JQOf5AT/CLOSED-official-operative-roster-and-replay.json)
 
+### Enumerate regions separated by inline footnotes
+
+`--include-footnote-segments` also emits the operative roster. It locates
+an adjacent USLM footnote reference and note by matching the reference's
+`idref` to the note's `id`. The roster gives each substantive range
+around the pair its own XML byte, character and UTF-8 intervals and
+digest. The full provision XML and text view retain the footnote and
+its marker. Unmatched notes and references, other documentary material,
+status markers and unsupported scopes remain visible.
+
+Release 119-102 contains 7,853 body regions with 16,360 such ranges.
+Under the expanded extraction rules, 50,316 of 60,444 main-section
+occurrences have a complete structural selection, an increase of 6,360.
+The remaining 10,128 require scope resolution. These are source
+extraction counts. Each selected interpretation still requires review.
+
+[Footnote coverage and replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uslm-footnote-regions-GM2Us76y/CLOSED-official-footnote-selections.json)
+
 ## Prepare source reviews from selected XML occurrences
 
 Use `census_uscode_sources.py official-xml-review` with the release point,
@@ -67,6 +85,12 @@ inventory and a `child_path`. A path walks direct USLM children by
 identifier is absent. An empty path selects the entire physical provision.
 For repeated siblings, add the exact opening `xml_start_byte` from the
 roster to the corresponding path step.
+For a body child with `footnote_segments`, retain its anchored
+`child_path` and make one selector per listed zero-based
+`footnote_segment`. The archive replay requires the complete group.
+It refuses overlaps and missing ranges. Each range becomes its own
+occurrence in the same original source view. The physical preparation,
+packet replay and signed V4 archive check use those same coordinates.
 The existing `corpus_source_review.olrc_xml_selection_sha256` computes the
 ordered selection digest. Missing and ambiguous paths are refused.
 
