@@ -1482,3 +1482,123 @@ def test_guard_archive_second_route_never_mixes_other_hits_or_inflates_scope(mon
         with pytest.raises(pilot.Refusal):
             pilot._guard_reference_observation(local, info, evidence, b"test")
     assert (info, evidence, page, result) == before
+
+
+def _guarded_three(word="if", cue="shall", *, comma=False):
+    src, pred = _guard_prediction(word, cue, comma=comma)
+    req = pilot.indexed_guard_request_for_prediction(src, pred, "c"*64)
+    return [_as_term(pilot.bridge.prepare_source_family(**req, family=f, dcec_literal_guard=f == "dcec"))
+            for f in pilot.FAMILIES]
+
+
+@pytest.mark.parametrize("word", ["if", "unless"])
+@pytest.mark.parametrize("cue", ["shall", "may", "must", "may not", "shall not", "must not"])
+def test_guarded_dcec_inverse_requires_three_exact_views_before_lookup(word, cue):
+    terms = _guarded_three(word, cue)
+    assert terms == _guarded_three(word, cue, comma=True)
+    assert pilot.guard_wording_options(terms, include_dcec=True) == pilot.guard_wording_options(terms[:2])
+    assert terms[:2] == _guard_terms(word, cue)
+    with pytest.raises(ValueError):
+        pilot.guard_wording_options(terms)
+    with pytest.raises(ValueError):
+        pilot.guard_wording_options(terms[:2], include_dcec=True)
+    with pytest.raises(ValueError):
+        pilot.ground_wording_options(terms)
+
+
+@pytest.mark.parametrize("fault", ["section_hint", "changed", "wrong_family", "sign", "modality", "order", "extra"])
+def test_changed_guarded_dcec_input_fails_before_reading_any_index(monkeypatch, fault):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **k: pytest.fail("lookup before full agreement"))
+    terms = _guarded_three("if", "shall")
+    if fault == "section_hint":
+        terms[-1]["source_id"] = "clue"
+    elif fault == "changed":
+        terms[-1]["symbol_table"][0]["value"] += "!"
+    elif fault == "wrong_family":
+        terms[-1] = terms[1]
+    elif fault == "sign":
+        terms[-1] = _guarded_three("unless")[-1]
+    elif fault == "modality":
+        terms[-1] = _guarded_three("if", "may")[-1]
+    elif fault == "order":
+        terms.reverse()
+    elif fault == "extra":
+        terms.extend(deepcopy(terms))
+    with pytest.raises(ValueError):
+        pilot.recover_guarded_wording([_guarded_three(), terms], release_root=object(), partitions=object(),
+                                      revision="f"*40, include_dcec=True)
+
+
+def test_guarded_dcec_comparison_only_extends_survivors_after_whole_pair_veto(tmp_path, monkeypatch):
+    d, q, w = _candidate_screen()
+    decision, retained = pilot._withhold_guard_pairs(d, q, w)
+    prior = deepcopy(retained)
+    triples = pilot._add_guarded_dcec(retained)
+    assert retained == prior and triples[:2] == prior and triples[2] == dict(prior[0], family="dcec")
+    assert [a["status"] for a in decision] == ["refused", "surface_only", "refused"]
+    groups = pilot._indexed_comparisons(tmp_path, triples, TOOLCHAIN, trailing_guard=True, include_dcec=True)
+    g, = groups
+    assert g["request_count"] == 3
+    doc = pilot.evaluation.read(g["report"])
+    assert pilot.gate.validate_literal_guard_comparison(doc, triples, toolchain=TOOLCHAIN, include_dcec=True)
+    seen = []
+    def recovery(views, **kw):
+        assert kw["include_dcec"] is True
+        seen.extend(views)
+        return {"rows": [{"status": "no_match"}]}
+    monkeypatch.setattr(pilot, "recover_guarded_wording", recovery)
+    out = pilot._review_wording(tmp_path, triples, groups, {"release_root": tmp_path, "revision": "b"*40},
+                                 object(), trailing_guard=True, include_dcec=True)
+    assert out["counts"] == {"no_match": 1} and seen == [_guarded_three("unless", "may")]
+    assert all(set(v) == {"family", "symbol_table", "lean_body"} for v in seen[0])
+
+
+@pytest.mark.parametrize("error", ["partial", "order", "family", "changed", "before"])
+def test_guarded_dcec_expansion_rejects_drift_even_if_no_model_runs(error):
+    _, q, _ = _candidate_screen()
+    q = deepcopy(q)
+    if error == "partial":
+        q.pop()
+    elif error == "order":
+        q.reverse()
+    elif error == "family":
+        q[1]["family"] = "dcec"
+    elif error == "changed":
+        q[1]["occurrence_bindings"] = []
+    else:
+        q[1] = q[3]
+    with pytest.raises(pilot.Refusal):
+        pilot._add_guarded_dcec(q)
+
+
+@pytest.mark.parametrize("which", ["--quote", "--legal-id"])
+def test_dcec_selection_requires_explicit_local_guard_mode(tmp_path, monkeypatch, which):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+    monkeypatch.setattr(cli, "_load_train_split", lambda *_: object())
+    calls = []
+    mode = "prepare_indexed_review" if which == "--quote" else "prepare_indexed_section_review"
+    monkeypatch.setattr(pilot, mode, lambda *a, **kw: calls.append(kw) or {})
+    common = ["--output", str(tmp_path), "--toolchain", TOOLCHAIN]
+    params = common + [which, "x", "--graphrag-root", str(tmp_path), "--train-split", "a", "1"*64, "b",
+                       "2"*64, "--graphrag-revision", "3"*40, "--grounded-checkpoint", "a", "4"*64]
+    with pytest.raises(SystemExit):
+        pilot.main(params + ["--guard-dcec"])
+    with pytest.raises(SystemExit):
+        pilot.main(common + ["--evaluation-summary", "x", "--lake-executable", "lake", "--guard-dcec"])
+    assert calls == []
+    assert pilot.main(params + ["--trailing-guard", "--guard-dcec", "--recover-wording"]) == 0
+    assert calls[-1]["trailing_guard"] and calls[-1]["include_dcec"] and calls[-1]["recover_wording"]
+    assert pilot.main(params + ["--trailing-guard"]) == 0
+    assert calls[-1].get("include_dcec", False) is False
+
+
+@pytest.mark.parametrize("guard,dcec", [(False, True), (True, 1), (True, "true"), (True, None)])
+@pytest.mark.parametrize("section", [True, False])
+def test_guarded_dcec_uses_boolean_selection_before_output(tmp_path, section, guard, dcec):
+    mode = pilot.prepare_indexed_section_review if section else pilot.prepare_indexed_review
+    with pytest.raises(pilot.Refusal, match="dcec"):
+        mode("x", tmp_path / "new", revision="b"*40, release_root=tmp_path, partitions=None,
+             checkpoint=None, checkpoint_sha256="c"*64, toolchain=TOOLCHAIN, trailing_guard=guard,
+             include_dcec=dcec)
+    assert not (tmp_path / "new").exists()

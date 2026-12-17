@@ -448,16 +448,40 @@ def _indexed_decisions(sources, generation, checkpoint_sha256, *, trailing_guard
     return decisions, requests
 
 
-def _indexed_comparisons(output, requests, toolchain, *, trailing_guard=False):
+def _review_families(trailing_guard, include_dcec):
+    _require(type(trailing_guard) is bool, "guard_flag_required")
+    _require(type(include_dcec) is bool and (not include_dcec or trailing_guard),
+             "dcec_extension_requires_guard_mode")
+    return GUARD_FAMILIES if trailing_guard and not include_dcec else FAMILIES
+
+
+def _add_guarded_dcec(requests):
+    """Extend only complete matching pairs that survived the source checks.
+
+    No prediction is made or altered here. Each third request must still
+    pass the DCEC parser, term inverse and comparison checks independently.
+    """
+    _require(len(requests) % 2 == 0, "guard_pair_required")
+    triples = []
+    for i in range(0, len(requests), 2):
+        a, b = requests[i:i+2]
+        _require(a["family"] == GUARD_FAMILIES[0] and
+                 _wire(dict(a, family=GUARD_FAMILIES[1])) == _wire(b), "guard_pair_disagrees")
+        triples.extend((a, b, dict(a, family="dcec")))
+    return triples
+
+
+def _indexed_comparisons(output, requests, toolchain, *, trailing_guard=False, include_dcec=False):
     """Regenerate complete pairs or triples. Leave Lean execution to its owner."""
     groups = []
     prepare = gate.prepare_literal_guard_comparison if trailing_guard else gate.prepare_ground_family_comparison
     validate = gate.validate_literal_guard_comparison if trailing_guard else gate.validate_ground_family_comparison
-    width = 18 * len(GUARD_FAMILIES if trailing_guard else FAMILIES)
+    width = 18 * len(_review_families(trailing_guard, include_dcec))
+    options = {"include_dcec": True} if include_dcec else {}
     for offset in range(0, len(requests), width):
         batch = requests[offset:offset+width]
-        report = prepare(batch, toolchain=toolchain)
-        validate(report, batch, toolchain=toolchain)
+        report = prepare(batch, toolchain=toolchain, **options)
+        validate(report, batch, toolchain=toolchain, **options)
         name = f"comparison-{len(groups):03d}"
         path = output / (name + ".lean")
         with path.open("xb") as stream:
@@ -539,19 +563,21 @@ def ground_wording_options(terms):
     return _wording_options(terms, trailing_guard=False)
 
 
-def guard_wording_options(terms):
+def guard_wording_options(terms, *, include_dcec=False):
     """Enumerate lower-case cues with and without a comma before the guard.
 
-    The payload, its logical sign and the action are read from both native
-    views. Neither cue synonym nor delimiter is present in the terms.
+    Read the payload, sign and action from all the requested views. The
+    optional DCEC term must invert independently to the same rule. Neither
+    cue synonym nor delimiter is present in the terms.
     """
-    return _wording_options(terms, trailing_guard=True)
+    return _wording_options(terms, trailing_guard=True, include_dcec=include_dcec)
 
 
-def _wording_options(terms, *, trailing_guard):
-    families = GUARD_FAMILIES if trailing_guard else FAMILIES
+def _wording_options(terms, *, trailing_guard, include_dcec=False):
+    families = _review_families(trailing_guard, include_dcec)
     read = bridge.read_literal_guard_lean_rule if trailing_guard else bridge.read_ground_lean_rule
     _require(type(terms) in (list, tuple) and len(terms) == len(families),
+             "guard_triple_required" if include_dcec else
              "guard_pair_required" if trailing_guard else "ground_triple_required")
     rules = []
     for family, term in zip(families, terms, strict=True):
@@ -634,20 +660,23 @@ def recover_indexed_wording(triples, *, release_root, partitions, revision):
     return _recover_wording(triples, release_root, partitions, revision, trailing_guard=False)
 
 
-def recover_guarded_wording(pairs, *, release_root, partitions, revision):
+def recover_guarded_wording(pairs, *, release_root, partitions, revision, include_dcec=False):
     """Recover a unique full span across every guarded wording in this training split."""
-    return _recover_wording(pairs, release_root, partitions, revision, trailing_guard=True)
+    return _recover_wording(pairs, release_root, partitions, revision, trailing_guard=True,
+                            include_dcec=include_dcec)
 
 
-def _recover_wording(views, release_root, partitions, revision, *, trailing_guard):
+def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     _require(release_root is not None and partitions is not None, "local_root_and_train_split_required")
+    families = _review_families(trailing_guard, include_dcec)
     _require(type(views) in (tuple, list) and 1 <= len(views) <= 64,
-             "expected_1_to_64_pairs" if trailing_guard else "expected_1_to_64_triples")
+             "expected_1_to_64_pairs" if families == GUARD_FAMILIES else "expected_1_to_64_triples")
     local = dict(repo_id="justicedao/ipfs_uscode", revision=revision, release_root=release_root)
     enumerate_options = guard_wording_options if trailing_guard else ground_wording_options
-    choices = [enumerate_options(terms) for terms in views]
+    options = {"include_dcec": True} if include_dcec else {}
+    choices = [enumerate_options(terms, **options) for terms in views]
     queries = dict.fromkeys(text for options in choices for text in options)
     batches = list(_wording_batches(queries))  # reject any unsearchable option before the first lookup
     locations, traces, spans = {}, [], {}
@@ -682,7 +711,8 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
         rows.append({"terms_sha256": _digest(terms), "options": counts, "alignments": total,
                      "status": status, "text": text, "selector": selector})
     if trailing_guard:
-        schema = "legal-uscode-indexed-guard-wording/v1"
+        schema = ("legal-uscode-indexed-guard-triple-wording/v1" if include_dcec
+                  else "legal-uscode-indexed-guard-wording/v1")
         scope = "One alignment across all lower-case cue and comma options in the selected training split."
     else:
         schema = "legal-uscode-indexed-ground-wording/v1"
@@ -695,10 +725,10 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
             "formalized": False, "semantic_acceptance": False}
 
 
-def _review_wording(output, requests, groups, local, partitions, *, trailing_guard=False):
+def _review_wording(output, requests, groups, local, partitions, *, trailing_guard=False, include_dcec=False):
     """Freeze only term data, check it against the comparison, then perform lookup."""
     views = []
-    families = GUARD_FAMILIES if trailing_guard else FAMILIES
+    families = _review_families(trailing_guard, include_dcec)
     recover = recover_guarded_wording if trailing_guard else recover_indexed_wording
     for group in groups:
         report = evaluation.read(group["report"])
@@ -710,7 +740,8 @@ def _review_wording(output, requests, groups, local, partitions, *, trailing_gua
             terms = []
             for row in comparison["families"]:
                 entry = requests[len(views) * len(families) + len(terms)]
-                bound = bridge.prepare_source_family(**entry)
+                bound = bridge.prepare_source_family(
+                    **entry, dcec_literal_guard=include_dcec and entry["family"] == "dcec")
                 _require(entry["family"] == row["family"]
                          and hashlib.sha256(bound["lean_body"].encode()).hexdigest() == row["body_sha256"]
                          and _digest(bound) == row["bridge_sha256"], "wording_term_differs")
@@ -719,14 +750,16 @@ def _review_wording(output, requests, groups, local, partitions, *, trailing_gua
             views.append(terms)
     _require(len(views) * len(families) == len(requests), "wording_term_count_differs")
     terms_ref = evaluation.write(output / "terms.json", views)
+    options = {"include_dcec": True} if include_dcec else {}
     answer = recover(evaluation.read(terms_ref), release_root=local["release_root"],
-                     partitions=partitions, revision=local["revision"])
+                     partitions=partitions, revision=local["revision"], **options)
     return {"terms": terms_ref, "answer": evaluation.write(output / "wording.json", answer),
             "counts": dict(Counter(r["status"] for r in answer["rows"]))}
 
 
 def prepare_indexed_review(quotes, output, *, revision, release_root, partitions, checkpoint,
-                           checkpoint_sha256, toolchain, insert_phrases=None, recover_wording=False, trailing_guard=False):
+                           checkpoint_sha256, toolchain, insert_phrases=None, recover_wording=False,
+                           trailing_guard=False, include_dcec=False):
     """Search local train parents and prepare review material without executing Lean.
 
     No submitted quote or supplied completion is used as inference text.
@@ -736,7 +769,7 @@ def prepare_indexed_review(quotes, output, *, revision, release_root, partitions
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     _require(type(recover_wording) is bool, "wording_flag_required")
-    _require(type(trailing_guard) is bool, "guard_flag_required")
+    _review_families(trailing_guard, include_dcec)
     output, pins, local = _open_indexed_review(
         output, revision, release_root, partitions, toolchain, checkpoint_sha256)
     page = ingest.retrieve_uscode_quotes(quotes, train_partitions=partitions, insert_phrases=insert_phrases,
@@ -746,7 +779,7 @@ def prepare_indexed_review(quotes, output, *, revision, release_root, partitions
     _require(len(locations) == len(quotes), "quote_scope_differs")
     return _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
                                   checkpoint_sha256, toolchain, recover_wording=recover_wording,
-                                  trailing_guard=trailing_guard)
+                                  trailing_guard=trailing_guard, include_dcec=include_dcec)
 
 
 def _section_page(page, legal_id, entry_cid, offset, limit):
@@ -924,7 +957,7 @@ def _withhold_guard_pairs(decisions, requests, positions):
 
 def prepare_indexed_section_review(legal_id, output, *, revision, release_root, partitions, checkpoint,
                                    checkpoint_sha256, toolchain, entry_cid=None, span_offset=0, span_limit=64,
-                                   recover_wording=False, trailing_guard=False, guard_archive=None):
+                                   recover_wording=False, trailing_guard=False, guard_archive=None, include_dcec=False):
     """Review a bounded page in one train-split section by its published ID.
 
     With a guard archive the separate unfiltered occurrence comparison is
@@ -948,7 +981,7 @@ def prepare_indexed_section_review(legal_id, output, *, revision, release_root, 
     _require(entry_cid is None or type(entry_cid) is str and re.fullmatch("sha256:[0-9a-f]{64}", entry_cid),
              "section_entry_cid_required")
     _require(type(recover_wording) is bool, "wording_flag_required")
-    _require(type(trailing_guard) is bool, "guard_flag_required")
+    _review_families(trailing_guard, include_dcec)
     output, pins, local = _open_indexed_review(
         output, revision, release_root, partitions, toolchain, checkpoint_sha256)
     page = ingest.retrieve_uscode_sections([legal_id], train_partitions=partitions, with_graph=True, **local)
@@ -957,14 +990,15 @@ def prepare_indexed_section_review(legal_id, output, *, revision, release_root, 
     page["section_locations"] = locations
     return _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
                                   checkpoint_sha256, toolchain, section=info, recover_wording=recover_wording,
-                                  trailing_guard=trailing_guard, guard_archive=guard_archive)
+                                  trailing_guard=trailing_guard, guard_archive=guard_archive, include_dcec=include_dcec)
 
 
 def _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
                            checkpoint_sha256, toolchain, *, section=None, recover_wording=False, trailing_guard=False,
-                           guard_archive=None):
+                           guard_archive=None, include_dcec=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
+    families = _review_families(trailing_guard, include_dcec)
     lookup = evaluation.write(output / "lookup.json", page)
     indices, selectors = _indexed_selection(locations)
     verified = frozen = generation_ref = review_ref = None
@@ -1000,21 +1034,27 @@ def _finish_indexed_review(output, pins, local, page, locations, partitions, che
             review = _guard_reference_observation(local, section, evidence, guard_archive)
             review_ref = evaluation.write(output / "guard-review.json", review)
             decisions, requests = _withhold_guard_pairs(decisions, requests, review["positions"])
+    if include_dcec:
+        requests = _add_guarded_dcec(requests)
     decisions_ref = evaluation.write(output / "decisions.json", decisions)
     requests_ref = evaluation.write(output / "requests.json", requests)
-    groups = _indexed_comparisons(output, requests, toolchain, trailing_guard=trailing_guard)
+    groups = _indexed_comparisons(output, requests, toolchain, trailing_guard=trailing_guard, include_dcec=include_dcec)
     wording = None
     if recover_wording and requests:
-        wording = _review_wording(output, requests, groups, local, partitions, trailing_guard=trailing_guard)
+        wording = _review_wording(output, requests, groups, local, partitions,
+                                  trailing_guard=trailing_guard, include_dcec=include_dcec)
     _require((_pins() | _indexed_pins()) == pins, "pilot_or_gate_producer_changed")
-    if trailing_guard:
-        families = GUARD_FAMILIES
+    if include_dcec:
+        schema = ("legal-uscode-local-guarded-triple-review/v1" if section is None
+                  else "legal-uscode-local-guarded-triple-section-review/v1")
+        scope = ("One declared opaque trailing literal guards each surface norm. Three ground views include "
+                 "DCEC under explicit nullary conversion. No legal or grammatical conclusions.")
+    elif trailing_guard:
         schema = ("legal-uscode-local-guarded-review/v1" if section is None
                   else "legal-uscode-local-guarded-section-review/v1")
         scope = ("Unreviewed literal copies under an explicit single trailing guard assumption. An if clause "
                  "activates the norm and an unless clause waives it. Opaque payloads, no DCEC or legal conclusions.")
     else:
-        families = FAMILIES
         schema = "legal-uscode-local-indexed-review/v1" if section is None else "legal-uscode-local-section-review/v1"
         scope = ("Unreviewed literal copies. The object may hide conditions, exceptions, timing and other rules. "
                  "The files compare ground encodings under an explicit conversion. No legal conclusions.")
@@ -1059,10 +1099,14 @@ def main(argv=None):
     parser.add_argument("--recover-wording", action="store_true",
                         help="Search the local train split for one exact wording per comparison.")
     parser.add_argument("--trailing-guard", action="store_true",
-                        help="Require one predicted trailing if or unless. Compare deontic FOL and TDFOL only.")
+                        help="Require one predicted trailing if or unless. Compare deontic FOL and TDFOL.")
+    parser.add_argument("--guard-dcec", action="store_true",
+                        help="With --trailing-guard, also compare the same norm in ground DCEC.")
     parser.add_argument("--guard-uslm", type=Path, metavar="HOUSE_ZIP",
                         help="For a guarded section, withhold comparisons with independent source alignment warnings.")
     args = parser.parse_args(argv)
+    if args.guard_dcec and not args.trailing_guard:
+        parser.error("--guard-dcec requires --trailing-guard")
     if args.guard_uslm is not None and (args.legal_id is None or not args.trailing_guard):
         parser.error("--guard-uslm requires --legal-id and --trailing-guard")
     local = (args.graphrag_root, args.graphrag_revision, args.train_split, args.grounded_checkpoint)
@@ -1085,7 +1129,8 @@ def main(argv=None):
         options = dict(revision=args.graphrag_revision, release_root=args.graphrag_root,
                        partitions=_load_train_split(args.train_split), checkpoint=args.grounded_checkpoint[0],
                        checkpoint_sha256=args.grounded_checkpoint[1], toolchain=args.toolchain,
-                       recover_wording=args.recover_wording, trailing_guard=args.trailing_guard)
+                       recover_wording=args.recover_wording, trailing_guard=args.trailing_guard,
+                       include_dcec=args.guard_dcec)
         if args.guard_uslm is not None:
             from ipfs_datasets_py.logic.autoformal.uscode_ingest import _HOUSE_COMPARISON_ARCHIVE
             if not args.guard_uslm.is_file():
