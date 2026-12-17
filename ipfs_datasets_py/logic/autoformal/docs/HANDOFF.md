@@ -13,6 +13,15 @@ of the Parquet rows and XML children confirmed 625 links to 430 distinct
 text intervals. Preserve all unresolved links. Never infer statutory scope
 or optimization eligibility from these mechanical matches.
 
+## Reuse search during decoder development
+
+[Replay a training-only batch](guides/uscode_source_coordinates.md#replay-a-frozen-search-for-decoder-development)
+from the local `ipfs_uscode` release. Evidence `ipfs-uscode-ranks-20261217`
+retains the 620 queries, checked native receipts, word-level comparisons
+and the separate trial of proof-length credit. Keep the two inference
+populations distinct. The comparison of two proof strategies checks
+structural obligations for proposed rules. No legal meaning was approved.
+
 ## Recover quoted evidence
 
 [Locate exact wording](guides/uscode_source_coordinates.md#find-an-exact-quote-and-keep-its-source)

@@ -498,6 +498,7 @@
     },
     {
       "apis": [
+        "retrieve_uscode_training_ranks",
         "retrieve_uscode_quotes",
         "uscode_occurrence_span_selectors",
         "materialize_uscode_train_spans",
@@ -521,7 +522,8 @@
         "ipfs-uscode-reference-review-20261217",
         "ipfs-uscode-lookup-20261217",
         "ipfs-uscode-stored-20261217",
-        "ipfs-uscode-passages-20261217"
+        "ipfs-uscode-passages-20261217",
+        "ipfs-uscode-ranks-20261217"
       ],
       "id": "source-coordinates",
       "notes": "Supplied-text coordinate and explicit cache/worker transport owners are implemented; see uscode-source-coordinates for distinct qualification scopes and portable report bytes. Raw physical-row capture/default corpus integration and automatic publication remain open. Newer opt-in raw/paired/context/join transport is separately qualified and committed on431c9c7; see selected_git_delivery. Legacy historical transport flags retain their original observation scope; default adoption/publication and semantic/crosswalk gates remain separate.",
@@ -11227,7 +11229,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-17T05:23:22+00:00",
+  "last_updated_at_utc": "2026-12-17T06:31:24+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41080,6 +41082,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Checked 145 exact passage selectors and 169 literal matches for 132 strings. Replayed parent retrieval with 108 isolated training-split excerpts. No teacher qualification, legal review or proof claim.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 696,
+      "id": "ipfs-uscode-ranks-20261217",
+      "observed_bytes": 1049214,
+      "observed_sha256": "24dcfec400d12334c1e4450709734f8e27b4c1c23897de6d38e020aadca26943",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/rank-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Replayed 136,237 ranking positions in 620 training-only queries and compared internal surface reconstructions. Separate checked proof-length experiment on 12 structural tasks. No legal approval or model qualification.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

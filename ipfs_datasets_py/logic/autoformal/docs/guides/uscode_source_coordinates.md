@@ -84,6 +84,66 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Replay a frozen search for decoder development
+
+Use `retrieve_uscode_training_ranks` when the decoder needs candidate IDs
+and scores. This mode reads the original document statistics, term postings
+and, in hybrid mode, stored vectors. It skips the text and graph fetches.
+Use the four inventory and partition arguments from the verified training
+split. Supply a new destination every time.
+
+```bash
+printf '%s\n' '{"queries":["officer appointment","publication requirements"]}' \
+  > "$OUT/batch.json"
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --rank-batch "$OUT/batch.json" --top-k 20 \
+  --train-split "$INVENTORY" "$INV_SHA" "$PARTITIONS" "$SPLIT_SHA" \
+  --retrieve-only "$OUT/ranks.json"
+```
+
+* The local JSON file can contain `queries` and an optional
+  `fit_entry_cids` list. Without the list the full training split is
+  eligible. A subset must preserve entire source groups and exclude all
+  development and evaluation groups. Enforce the last condition when
+  choosing the subset. The client knows the source split, not the
+  caller's later experimental subdivisions.
+* The input ceiling is 8 MiB and 1,024 queries of up to 512 characters
+  each. Rank batches allow at most 16,384 terms and 131,072 candidate
+  positions per channel. Use smaller batches for deep candidate lists.
+  Ordinary text-bearing searches retain the 64-query limit.
+* Keyword retrieval needs no embedding model. For hybrid search, add
+  `--rank-sources "$SOURCE_DIR"` and repeat
+  `--rank-receipt "$RECEIPT" "$SHA256"` in query order, up to 16 times.
+  Supply source files named `<sha256>.txt`. Each receipt must cover a
+  whole ordered batch of the exact diagnostic queries and match the
+  published embedding space. The saved receipts are data. Source and
+  hash checks alone cannot certify who ran the model.
+* Inspect `batch_sha256`, `release_id`, `population`, `fetch_trace` and
+  each query's `candidates` and `results`. Retrieve the exact source by
+  occurrence before using a passage for decoding. There is no inferred
+  reference, exception or legal conclusion in a ranking.
+
+Evidence `ipfs-uscode-ranks-20261217` checks 620 queries against 512
+training occurrences. Independent scoring and fusion agreed on all
+136,237 positions. The 512 new queries and 108 previously used examples
+are internal diagnostics. In the new group, choosing the most frequent
+training cue by lexical class recovered 503 sentences exactly. Retrieval
+votes recovered 502 with keywords, 501 with cosine and 498 with fusion.
+The constrained model recovered 503. These are wording results with a
+supplied frame and coarse lexical marker. They do not measure translation
+to Lean or statutory equivalence.
+
+Treat the published `source_checksum` as a release identifier. For all
+62,931 occurrences it equals the SHA-256 of the UTF-8 string
+`source|<legal_id>|<release_point>`. None equaled the digest of its
+indexed text. Of 1,256 repeated legal IDs, 1,254 had differing text.
+Keep the entry CID, source row, independently checked text digest and
+UTF-8 offsets. A whole-text local GTE-small replay on 512 training
+parents produced 163 comparable vectors and refused 349 inputs above the
+512-token ceiling. Every comparable cosine exceeded 0.999999 but none
+matched exactly in float32. Use the existing vectors for search. Do not
+treat the publisher's vectors as verified training targets.
+
 ## Find an exact quote and keep its source
 
 When you already have the wording, use `--quote` before ranked search.
