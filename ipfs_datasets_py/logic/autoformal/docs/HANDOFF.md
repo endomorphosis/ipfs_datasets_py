@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+[Training on attributed status](TRAINING_HISTORY.md#status-and-participant-decoder)
+selected a width-64 grouped model from 16 candidates. Free holdout
+generation got 188/206 pairs. Two forward errors retained the text
+but changed roles. Lean checked the union of exact forward terms
+over all arms, including grammar and rule controls. Use the per-arm
+ledger. Every candidate missed both validation designation examples.
+
 [Alternative proofs](guides/uscode_source_coordinates.md#when-do-two-arguments-disagree)
 now cover every repeated status label in the construction pass.
 Use the separate and shared assignments in the same comparison.

@@ -379,7 +379,8 @@
         "local_enumeration_corpus",
         "build_constructions",
         "local_constructions",
-        "build_status_arguments"
+        "build_status_arguments",
+        "local_status_arguments"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -530,7 +531,15 @@
         "read_action_pairs",
         "train_action_model",
         "evaluate_action_models",
-        "check_action_runs"
+        "check_action_runs",
+        "attribution_term",
+        "parse_attribution_term",
+        "attribution_prose",
+        "prepare_attribution_pairs",
+        "read_attribution_pairs",
+        "train_attribution_model",
+        "check_attribution_runs",
+        "evaluate_attribution_models"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"
@@ -575,7 +584,11 @@
         "train_action_updates",
         "reopen_action_updates",
         "prove_action_strategies",
-        "learn_action_strategies"
+        "learn_action_strategies",
+        "train_attribution_updates",
+        "reopen_attribution_updates",
+        "prove_attribution_strategies",
+        "learn_attribution_strategies"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"

@@ -340,3 +340,55 @@ def test_action_policy_sample_selects_sources_before_the_model():
     assert sum(len(r["slots"])==2 for r in sample)==32
     with pytest.raises(ValueError):
         pr._action_training_sample([dict(candidates[1],split="holdout")])
+
+
+def _attr_example():
+    return ["","The agency","shall not","ON","include","membership","exclusion","available","a tomato","."]
+
+
+def _active(positive):
+    return dict(case="test",category=True,live=True,at_zero=positive,
+        modals=dict(forbidden=not positive,allowed=positive,required=positive,
+                    requiredOmission=not positive,allowedOmission=not positive,
+                    noPermission=not positive,noDuty=not positive),
+        status={"inclusion":[False,True],"exclusion":[True,False]})
+
+
+def test_attribution_reward_needs_disjoint_answers_for_all_options():
+    f=_attr_example()
+    turns={x[2]:x for x in pr.pairs._attr_changes(f)}
+    active=_active(True)
+    worlds=dict(shared=dict(cases=[active]),independent=dict(cases=[]))
+    w=pr._attr_witness(worlds,f,turns["shall"])
+    assert w["active"] and w["identified_status_and_conduct"] and not w["meaning_selected"]
+    assert len(w["source"])==5 and set(w["source"].values())=={False}
+    assert set(w["control"].values())=={True}
+    assert pr._attr_witness(worlds,f,turns["may not"]) is None
+    for k in ("category","live"):
+        off=dict(worlds,shared=dict(cases=[dict(active,**{k:False})]))
+        assert pr._attr_witness(off,f,turns["shall"]) is None
+    active["modals"]["requiredOmission"]=True
+    assert pr._attr_witness(worlds,f,turns["shall"]) is None
+    with pytest.raises(ValueError,match="different attribution predicate"):
+        pr._attr_witness(worlds,f,turns["shall"][:-2]+["a banana","."])
+
+
+def test_attribution_choice_keeps_all_real_readings_and_has_two_separate_negatives():
+    p=pr.pairs
+    f=_attr_example()
+    r=dict(id="one",source="one",wording=p._attr_prose(f),term=p.attribution_term(f),
+           split="train",readings=["forbidden","requiredOmission"])
+    vocab=set()
+    for v in (f,*p._attr_changes(f)):
+        for s,d in ((p._attr_prose(v),"encode"),(p.attribution_term(v),"decode")):
+            vocab.update(p._attr_stream(s,d)[0].split())
+    worlds=dict(shared=dict(cases=[_active(False),_active(True)]),independent=dict(cases=[]))
+    choices,certs,counts=pr._attr_controls([r],worlds,vocab)
+    assert len(choices)==2 and counts["used"]==1 and counts["several"]==1
+    assert all(len(set([k["target"],*k["rejected"]]))==3 for k in choices)
+    assert {k["mode"] for k in certs["one"]["comparisons"]}=={"O","P"}
+    for forged in [dict(r,split="holdout"),dict(r,readings=["forbidden"])]:
+        with pytest.raises(ValueError):
+            pr._attr_controls([forged],worlds,vocab)
+    with pytest.raises(ValueError,match="no checked"):
+        pr._attr_controls([r],worlds,set())

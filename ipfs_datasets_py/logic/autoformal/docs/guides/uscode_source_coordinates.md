@@ -1367,6 +1367,126 @@ Neither the premises identifying the meanings nor their legal
 applicability have been established. No human review is needed
 to regenerate the measurements. The pass adds no touched blocks.
 
+## Training on status and participant readings
+
+Use the arrays above through `attrib` and the pinned partition inputs.
+Leave each earlier receipt intact. Run the following in a fresh output
+tree or resume from the completed source arrays with new training paths.
+
+```bash
+status=(--status-arguments "$OUT/status-arguments"
+        --status-arguments-sha256 "$(file_pin "$OUT/status-arguments/receipt.json")")
+"${usc[@]}" attribution-pairs "${hf[@]}" "${bodies[@]}" "${status[@]}" \
+  --constructions "$OUT/constructions" --constructions-sha256 "$(file_pin "$OUT/constructions/receipt.json")" \
+  --crosswalk "$OUT/crosswalk" --crosswalk-sha256 "$(file_pin "$OUT/crosswalk/manifest.json")" \
+  --out "$OUT/attribution-pairs"
+sp=("${hf[@]}" --pairs "$OUT/attribution-pairs" --pairs-sha256 "$(file_pin "$OUT/attribution-pairs/manifest.json")")
+"${usc[@]}" attribution-runs "${sp[@]}" --bodies "$OUT/bodies" --crosswalk "$OUT/crosswalk" \
+  --constructions "$OUT/constructions" --status-arguments "$OUT/status-arguments" --out "$OUT/attribution-runs"
+alphabet=(--alphabet-check "$OUT/attribution-runs/report.json"
+          --alphabet-sha256 "$(file_pin "$OUT/attribution-runs/report.json")")
+models=()
+attribution_parent() {
+  parent=()
+  if [[ "$1" != - ]]; then
+    local name="$OUT/attribution-fit-h$1/report.json"
+    parent=(--parent-report "$name" --parent-sha256 "$(file_pin "$name")")
+  fi
+}
+while read -r id epochs language schedule start; do
+  attribution_parent "$start"
+  flags=()
+  case "$language" in
+    plain) ;;
+    runs) flags=(--runs "${alphabet[@]}") ;;
+    *) exit 1 ;;
+  esac
+  folder="$OUT/attribution-fit-h$id"
+  "${usc[@]}" fit-attributions "${sp[@]}" --epochs "$epochs" --hidden "${id%-*}" \
+    --seed 1729 --schedule "$schedule" "${flags[@]}" "${parent[@]}" --out "$folder" || exit 1
+  models+=(--entry "$folder/report.json" "$(file_pin "$folder/report.json")")
+done <<'ATTRIBUTION_MODELS'
+8-01 5 plain once -
+8-02 8 plain once 8-01
+32-01 6 plain once -
+32-02 7 plain once 32-01
+64-01 7 plain once -
+64-02 8 plain once 64-01
+32-03 6 runs once -
+64-03 7 runs once -
+64-04 8 runs once 64-03
+128-01 7 runs once -
+128-02 8 runs once 128-01
+64-06 4 runs relations 64-04
+64-05 4 runs uniform 64-04
+ATTRIBUTION_MODELS
+sx=("${attrib[@]}" "${sp[@]}" "${status[@]}")
+attribution_parent 64-02
+"${usc[@]}" update-attributions "${sx[@]}" "${parent[@]}" --epochs 1 --seed 1729 \
+  --reward-weight 0.1 --out "$OUT/attribution-update"
+cache="$OUT/attribution-strategies"
+"${usc[@]}" prove-attribution-strategies "${sx[@]}" "${parent[@]}" --out "$cache"
+checked="$(file_pin "$cache/receipt.json")"
+"${usc[@]}" learn-attribution-strategies "${sx[@]}" "${parent[@]}" --evidence "$cache" \
+  --evidence-sha256 "$checked" --out "$OUT/attribution-policy"
+policy="$OUT/attribution-policy/policy.json"
+"${usc[@]}" evaluate-attributions "${sx[@]}" "${alphabet[@]}" "${models[@]}" \
+  --updates "$OUT/attribution-update/report.json" "$(file_pin "$OUT/attribution-update/report.json")" \
+  --proof-policy "$cache" "$checked" "$policy" "$(file_pin "$policy")" --out "$OUT/attribution-evaluation"
+```
+
+The cohort screened 11,097 parts. It retained 3,756 training,
+239 validation, 225 canary and 206 holdout parts. The exclusion
+ledger keeps 5,984 unbound, three over budget, 174 exposed-title,
+301 near or exact overlap, six input alias and 203 redundant cluster
+exclusions. The grouped alphabet packs tails, preserves every cue
+and keeps a short check of the literal order. It reduced the longest
+forward stream from 126 to 57 tokens and the longest inverse stream
+from 135 to 66. Recheck collisions on every new population. The
+short check is a model feature. Binding still requires the exact
+literals and source digest.
+
+Free predictions are generated in each direction from the corresponding
+original input. Report cycles separately. Rank first by the count exact
+in both directions, then by the minimum exact fraction across observed
+status, prefix, ambiguous role, long and multiple-reading groups, then
+by forward bindings, cycle counts and finally smaller parameter count.
+Check every validation replay before writing the lock. Keep the rule
+control from the target grammar separate from the model ranking
+restricted to candidates from that grammar.
+
+All 16 free validation replays matched their enrollment. The lock
+selected the width-64 grouped model continued on the six relations.
+Its training had no semantic reward update. Its proof body uses the
+separate checked proof policy.
+
+| Partition | Parts | Free forward | Free inverse | Free both | Constrained both | Rule both | Free same text with role error |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Validation | 239 | 218 | 225 | 216 | 238 | 239 | 3 |
+| Canary | 225 | 201 | 217 | 200 | 224 | 225 | 2 |
+| Holdout | 206 | 189 | 200 | 188 | 204 | 206 | 2 |
+
+Free holdout loss under teacher forcing was 0.0262 forward and
+0.0434 inverse nats per target token. The cycle through Lean returned
+190 original strings, which includes two wrong-role cases. Only
+43/57 prefixed parts and 60/73 longer parts matched both directions.
+Keep the 17 unresolved status cases and 23 ambiguous participant
+cases in the denominator. The latter had 22 exact pairs. An exact
+answer here retains all alternatives.
+
+Lean 4.34.1 replayed the 670 distinct exact forward terms in the
+union of all arms and splits and returned 3,354 empty axiom lists.
+The free model contributed 608 exact forward terms. They share
+proofs with the controls. A missing or malformed prediction has
+no certificate, even when a control succeeds on that same input.
+Read `attempts.json` per arm and the original `*-grammar.json`
+for evidence of constrained choices. The proof checks the stated
+conditional projection, assigned roles and source reconstruction.
+There is no proof of the intended meaning of the source.
+
+See [training history](../TRAINING_HISTORY.md#status-and-participant-decoder)
+for the objective, failed attempts and per-candidate comparisons.
+
 ## Training on coordinated actions
 
 Use the release arrays through `more` above in the same shell. Use a

@@ -2,6 +2,15 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_roundtrip.prepare_attribution_pairs` binds the construction
+and status argument records to exact source joins. The same paired
+copy and grammar search owners handle the inverse direction.
+`uscode_proof_feedback.train_attribution_updates` admits a changed
+cue for training only with a witness separating the two option sets.
+`evaluate_attribution_models` consumes the proof policy for a
+fixed goal and requires separate results for each decoder arm.
+See [training details](TRAINING_HISTORY.md#status-and-participant-decoder).
+
 `uscode_definitions.build_status_arguments` reopens the construction
 corpus and joins the repeated labels to source roles and XML addresses.
 `legal_relational_contrast.attribution_arguments` keeps identification

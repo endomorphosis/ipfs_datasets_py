@@ -1336,7 +1336,8 @@ def _strategy_policy(attempts, *, proof_pin, binary_pin, design, bodies=None):
 
     if bodies is None:
         bodies = pairs._CLAUSE_BODIES
-    require(bodies is pairs._CLAUSE_BODIES or bodies is pairs._LIST_BODIES,"unknown proof catalog")
+    require(any(bodies is v for v in (pairs._CLAUSE_BODIES,pairs._LIST_BODIES,pairs._ATTR_BODIES)),
+            "unknown proof catalog")
     policy = LeanstralProofPolicy(strategies=tuple(bodies))
     before, updates = policy.probabilities(), []
     for item in attempts:
@@ -1666,10 +1667,12 @@ def prove_list_strategies(directory, *, manifest_sha256, partitions, parent_repo
     return receipt
 
 
-def _checked_numbered_readback(directory, proof, expected, executable, *, actions=False):
+def _checked_numbered_readback(directory, proof, expected, executable, *, actions=False, attribution=False):
     """Require exact predictions, roles and argument order from the local native consumer."""
     script = pairs._action_replay_source() if actions else pairs._list_replay_source()
     message = "checked action roles\n" if actions else "checked numbered roles\n"
+    if attribution:
+        script,message=pairs._attr_readback(),"checked attribution roles\n"
     result = proof["dispatch"]
     obs = _pinned(directory/"replay.json",result["process_sha256"])
     require(result["passed"] is True and result["match"] is True
@@ -1683,12 +1686,14 @@ def _checked_numbered_readback(directory, proof, expected, executable, *, action
             and obs["stdout"]==message, "different argument replay")
 
 
-def _cached_list_policy(data, evidence, pin, *, actions=False):
+def _cached_list_policy(data, evidence, pin, *, actions=False, attribution=False):
     from . import uscode_definitions as defs
 
     inputs,exe,binaries,forecasts,code,paths,attempts,expected,design = data
     receipt = _pinned(evidence/"receipt.json",pin)
-    require(receipt["module"]==("USCodeActions" if actions else "USCodeNumbered") and receipt["import_passed"] is True
+    require(not (actions and attribution),"ambiguous decoder family")
+    module="USCodeAttributionDecoder" if attribution else "USCodeActions" if actions else "USCodeNumbered"
+    require(receipt["module"]==module and receipt["import_passed"] is True
             and receipt["source_sha256"]==sha(code.encode()) and receipt["imported_objects"]==len(inputs)
             and receipt["theorems_sha256"]==sha(wire(paths)) and receipt["design_sha256"]==sha(wire(design))
             and all(receipt[k]==v for k,v in design.items())
@@ -1697,9 +1702,9 @@ def _cached_list_policy(data, evidence, pin, *, actions=False):
             and _pinned(evidence/"predictions.json",design["predictions_sha256"])==forecasts,
             "incomplete numbered proof cache")
     defs._checked_module(evidence,receipt,binaries)
-    _checked_numbered_readback(evidence,receipt,expected,exe,actions=actions)
+    _checked_numbered_readback(evidence,receipt,expected,exe,actions=actions,attribution=attribution)
     result = _strategy_policy(attempts,proof_pin=pin,binary_pin=sha(wire(binaries)),
-                              design=design,bodies=pairs._LIST_BODIES)
+                              design=design,bodies=pairs._ATTR_BODIES if attribution else pairs._LIST_BODIES)
     result["preferred"] = max(result["after"],key=result["after"].get)
     return result
 
@@ -1886,7 +1891,8 @@ def _action_training_sample(rows):
         if r["sha256"] in seen:
             continue
         seen.add(r["sha256"])
-        groups[("prefix_applies" in r["warnings"],len(r["slots"])>1)].append(r)
+        alternatives=r["slots"] if "slots" in r else r["readings"]
+        groups[("prefix_applies" in r["warnings"],len(alternatives)>1)].append(r)
     selected=[r for i in range(16) for key in sorted(groups) for r in groups[key][i:i+1]]
     require(0<len(selected)<=64 and len({r["wording"] for r in selected})==len(selected)
             and len({r["id"] for r in selected})==len(selected),"invalid action sample")
@@ -1899,6 +1905,12 @@ def _action_strategy_program(batch,forecasts,verified,*,context=False):
             and all((obs[d]["status"]=="generated")==obs[d]["generated"]
                     for obs in forecasts for d in ("encode","decode")),"free training emissions required")
     code,paths,raw,expected=pairs._action_module(batch,{"train":forecasts},verified,strategies=True,context=context)
+    return _strategy_bindings(batch,forecasts,code,paths,raw,expected,
+        declare=lambda r,t:pairs._action_declaration(r,t,verified,strategies=True),
+        module="USCodeActions",goal=pairs._LIST_GOAL,bodies=pairs._LIST_BODIES)
+
+
+def _strategy_bindings(batch,forecasts,code,paths,raw,expected,*,declare,module,goal,bodies):
     attempts=[]
     for row,obs,result in zip(batch,forecasts,raw,strict=True):
         arm=result["arms"]["train"]
@@ -1906,21 +1918,21 @@ def _action_strategy_program(batch,forecasts,verified,*,context=False):
         names=arm["expected_proofs"]
         item={"id":row["id"],"row_sha256":result["row_sha256"],"source":sha(row["wording"].encode()),
               "observation":sha(wire(obs)),"both_exact":exact,"duplicate":False,"bindings":{}}
-        require(bool(names)==exact and result["id"]==item["id"],"ineligible action proof")
+        require(bool(names)==exact and result["id"]==item["id"],"ineligible paired proof")
         attempts.append(item)
         if not exact:
             continue
-        program,targets,ns,_=pairs._action_declaration(row,obs["encode"]["value"],verified,strategies=True)
-        require(names==targets and code.count(program)==1,"different proven action")
-        item["comparison"]=sha(wire([item["row_sha256"],ns,pairs._LIST_GOAL,row["link"]]))
-        for key,body in pairs._LIST_BODIES.items():
-            name="USCodeActions."+ns+"."+key
-            statement="theorem "+key+" "+pairs._LIST_GOAL+" :=\n  "+body
+        program,targets,ns,_=declare(row,obs["encode"]["value"])
+        require(names==targets and code.count(program)==1,"different proven packet")
+        item["comparison"]=sha(wire([item["row_sha256"],ns,goal,row["link"]]))
+        for key,body in bodies.items():
+            name=module+"."+ns+"."+key
+            statement="theorem "+key+" "+goal+" :=\n  "+body
             require(name in names and name in paths and program.count(statement)==1,
                     "incomplete checked action claim")
             item["bindings"][key]={"theorem":name,"submitted":sha(wire([name,statement])),
                                   "proof_utf8_bytes":len(body.encode())}
-    require(sum(t["both_exact"] for t in attempts)==expected.count(b"\n"),"incomplete two-action replay")
+    require(sum(t["both_exact"] for t in attempts)==expected.count(b"\n"),"incomplete paired replay")
     return code,paths,attempts,expected
 
 
@@ -1973,6 +1985,258 @@ def learn_action_strategies(directory,*,manifest_sha256,partitions,parent_report
                             evidence,evidence_sha256,**local):
     data=_action_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
     result=_cached_list_policy(data,evidence,evidence_sha256,actions=True)
+    out.mkdir(parents=True,exist_ok=False)
+    (out/"policy.json").write_bytes(wire(result))
+    return result
+
+
+_ATTR_MATCHED="legal-uslm-attribution-checked-updates/v1"
+
+
+def _attr_witness(frames,fields,other):
+    """Separate *sets* of readings on the same active frame, preserving each plausible alternative.
+
+    For the diagnostic only, identify each proposed conduct and the status at
+    zero. The witness certifies a change of extension under this assumption.
+    It gives no preference between two readings of the unchanged clause.
+    """
+    for v in (fields,other):
+        pairs.attribution_term(v)
+    require(all(x==y for i,(x,y) in enumerate(zip(fields,other,strict=True)) if i not in (2,3,6)),
+            "different attribution predicate")
+    def answers(x,f):
+        status,actor,readings=pairs._attr_options(f[5],f[3])
+        results={"directive/"+r:x["modals"][r] for r in readings}
+        if status!="unresolved":
+            results["status/"+status]=x["status"][status][int(x["at_zero"])]
+        if actor=="available":
+            results.update({"participant/"+r:x["modals"][r] for r in readings})
+        return results
+    for profile in ("shared","independent"):
+        for case in frames[profile]["cases"]:
+            if not case["category"] or not case["live"]:
+                continue
+            left,right=answers(case,fields),answers(case,other)
+            if set(left.values()).isdisjoint(right.values()):
+                return dict(profile=profile,case=case["case"],observed=sha(wire(case)),
+                    source=left,control=right,at_zero=case["at_zero"],active=True,
+                    identified_status_and_conduct=True,meaning_selected=False)
+    return None
+
+
+def _attribution_evidence(directory,manifest_sha256,local):
+    from . import uscode_definitions as defs
+
+    m=_pinned(directory/"manifest.json",manifest_sha256)
+    require(m["schema"]==pairs._ATTRIBUTIONS and all(local[k]==m[k] for k in (
+            "status_arguments_sha256","constructions_sha256","bodies_sha256","crosswalk_sha256")),
+            "different attribution proof chain")
+    return defs.local_status_arguments(**local)
+
+
+def _attr_training_links(local,train):
+    """Consume source records for authorized training IDs only. No cross-split pair verdict is a label."""
+    from . import uscode_definitions as defs
+
+    folder=local["constructions"]
+    proof=local["status_arguments"]
+    parent=_pinned(folder/"receipt.json",local["constructions_sha256"])
+    roles=_pinned(proof/"receipt.json",local["status_arguments_sha256"])
+    def tagged(path,pin,tag):
+        with path.open("rb") as f:
+            import hashlib
+            require(hashlib.file_digest(f,"sha256").hexdigest()==pin,"changed attribution records")
+            f.seek(0)
+            for line in f:
+                if line.startswith(tag):
+                    yield line
+    require(all(r["split"]=="train" and r["id"]==r["source"] for r in train),"non-training attribution")
+    indices={r["link"]["sequence"]:r for r in train}
+    require(len(indices)==len(train)>0,"repeated training sequence")
+    records=tagged(folder/"inventory.jsonl",parent["files"]["inventory.jsonl"],b"{")
+    hypotheses=(v for v in records if b'"status":"hypothesis"' in v)
+    sources=tagged(proof/"origins.jsonl",roles["files"]["origins.jsonl"],b"{")
+    observed=tagged(folder/"observed.tsv",parent["dispatch"]["observed_sha256"],b"T\t")
+    status=tagged(proof/"observed.tsv",roles["dispatch"]["observed_sha256"],b"S\t")
+    for j,(raw,origin,x,y) in enumerate(zip(hypotheses,sources,observed,status,strict=True)):
+        row=indices.pop(j,None)
+        if row is None:
+            continue
+        r,o=json.loads(raw),json.loads(origin)
+        link=row["link"]
+        require(r["id"]==row["id"]==o["id"] and r["sequence"]==j==o["sequence"] and r["split"]=="train"
+                and r["part_sha256"]==sha(row["wording"].encode()) and r["status"]=="hypothesis"
+                and row["term"]==pairs.attribution_term(pairs._attr_fields(r))
+                and r["instructions"]==row["readings"] and o["role"]==defs._attribution_role(r,row["wording"])
+                and o["role"]["role_ambiguous"]==row["role_ambiguous"]
+                and sha(raw)==link["input_sha256"]==o["source_sha256"] and sha(origin)==link["origin_sha256"]
+                and sha(x)==link["term_sha256"] and sha(y)==link["role_sha256"],"different training attribution")
+    require(not indices,"lost training readback")
+
+
+def _attr_controls(rows,frames,vocab):
+    from collections import Counter
+
+    choices,certs,cache,counts=[],{}, {},Counter()
+    for r in rows:
+        key=r["id"]
+        fields=pairs.parse_attribution_term(r["term"])
+        require(r["split"]=="train" and key==r["source"] and key not in certs
+                and pairs._attr_prose(fields)==r["wording"]
+                and pairs._attr_options(fields[5],fields[3])[2]==r["readings"],
+                "invalid attribution training alternative")
+        entry=certs[key]={"row_sha256":sha(wire(r)),"comparisons":[]}
+        counts["screened"]+=1
+        samples=[pairs._attr_pair(r,k) for k in ("encode","decode")]
+        tables=[pairs._attr_stream(r[v],k)[1] for v,k in (("wording","encode"),("term","decode"))]
+        options=[]
+        for alternative in pairs._attr_changes(fields):
+            k=fields[5],fields[3],alternative[3]
+            if k not in cache:
+                cache[k]=_attr_witness(frames,fields,alternative)
+            w=cache[k]
+            if not w:
+                counts["overlap_or_unseparated"]+=1
+                continue
+            words=[pairs._attr_candidate(alternative,sample["direction"],t)
+                   for sample,t in zip(samples,tables,strict=True)]
+            if any(set(s.split())-vocab for s in words):
+                counts["unavailable_token"]+=1
+                continue
+            options.append((dict(w,mode=alternative[3],term=pairs.attribution_term(alternative)),words))
+        picked=[]
+        for candidate in sorted(options,key=lambda t:(t[0]["profile"]!="shared",sha(wire([key,t[0]["term"]])))):
+            if candidate[0]["mode"] not in {c[0]["mode"] for c in picked}:
+                picked.append(candidate)
+            if len(picked)==2:
+                break
+        if len(picked)!=2:
+            counts["insufficient_witnesses"]+=1
+            entry.update(status="insufficient_witnesses",available=len(picked))
+            continue
+        entry.update(status="used",comparisons=[v for v,_ in picked])
+        counts["used"]+=1
+        counts["several"]+=int(len(r["readings"])>1)
+        counts["participant"]+=int(fields[7]=="available")
+        for v,_ in picked:
+            counts[v["profile"]]+=1
+        for i,sample in enumerate(samples):
+            rejected=[words[i] for _,words in picked]
+            require(len({sample["target"],*rejected})==3,"repeated attribution reward")
+            choices.append(dict(id=sample["id"],target=sample["target"],rejected=rejected,reward=1.0))
+    require(choices and len(choices)==2*counts["used"],"no checked attribution comparisons")
+    return choices,certs,counts
+
+
+def _attr_update_data(train,validation,parent,frames,local):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+
+    def digest(v):
+        return feedback.sha(feedback.raw(v))
+    require(parent["schema"]==pairs._ATTR_FIT and parent["alphabet_check"]==parent["manifest_sha256"]
+            and not parent["validation_used_for_gradients"],"unknown attribution parent")
+    _attr_training_links(local,train)
+    groups=pairs._definition_batches(train)
+    stages=[pairs._attr_schedule(g,parent["schedule"]) for g in groups]
+    require([digest(s) for s in stages]==parent["inputs"] and digest(pairs._attr_examples(validation[:8]))==parent["tune"]
+            and parent["train_readings"]==len(train) and parent["validation_readings"]==len(validation),
+            "changed attribution population")
+    vocabulary={v for s in stages for r in s for k in ("source","target") for v in r[k].split()}
+    choices,certs,counts=_attr_controls(groups[-1],frames,vocabulary)
+    return stages[-1],choices,certs,dict(eligible_stage=len(groups)-1,examples_in_stage=len(groups[-1]),
+        contrast_counts=dict(counts),scheduled_pairs=len(stages[-1]),comparisons=2*len(choices),
+        choices_sha256=digest(choices),certificates_sha256=sha(wire(certs)),frames_sha256=sha(wire(frames)),
+        assumptions="Joint activation. Identify the two conducts and the status at zero for this witness only.")
+
+
+def train_attribution_updates(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,
+                              epochs=1,seed=1729,reward_weight=0.1,**local):
+    """Use matched aligned continuations and an interpolated checkpoint."""
+    import time
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+
+    started=time.monotonic()
+    def read(split):
+        return pairs.read_attribution_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                             split=split,operation=pairs._OPERATIONS[split])
+    train,valid=read("train"),read("validation")
+    parent,_=pairs._reopen_copy(parent_report,parent_sha256,manifest_sha256=manifest_sha256,schema=pairs._ATTR_FIT)
+    require(parent["checkpoint"]["schema"]==aligned.SCHEMA,"choose an aligned continuation")
+    _,objects,_,frames=_attribution_evidence(directory,manifest_sha256,local)
+    del objects
+    batch,choices,certs,summary=_attr_update_data(train,valid,parent,frames,local)
+    return _train_paired_updates(batch,choices,summary,valid,parent,started=started,library=local["status_arguments"],
+        evidence_sha256=local["status_arguments_sha256"],parent_sha256=parent_sha256,manifest_sha256=manifest_sha256,
+        epochs=epochs,seed=seed,reward_weight=reward_weight,schema=_ATTR_MATCHED,
+        evaluate=pairs._attr_metrics,out=out,certificates=certs)
+
+
+def reopen_attribution_updates(path,digest,*,frames,local,manifest_sha256,train,validation,parents):
+    report=_pinned(path,digest)
+    pin=local["status_arguments_sha256"]
+    require(report["evidence_sha256"]==pin,"changed attribution feedback")
+    parent=_check_update_design(path,report,manifest_sha256,pin,validation,parents,_ATTR_MATCHED)
+    batch,_,certs,summary=_attr_update_data(train,validation,parent,frames,local)
+    require(_pinned(path.parent/"certificates.json",summary["certificates_sha256"])==certs,
+            "changed attribution witnesses")
+    result=_load_update_models(path,report,summary,parent,batch)
+    for _,_,model in result:
+        model["schema"]=parent["schema"]
+    return result
+
+
+_ATTR_POLICY="legal-uslm-attributed-proof-policy/v1"
+
+
+def _attr_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local,*,verified=None):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+    import torch
+
+    require(torch.get_num_threads()==1,"deterministic proof sample")
+    rows=pairs.read_attribution_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                      split="train",operation=pairs._OPERATIONS["train"])
+    parent,loaded=pairs._reopen_copy(parent_report,parent_sha256,manifest_sha256=manifest_sha256,schema=pairs._ATTR_FIT)
+    require(parent["alphabet_check"]==manifest_sha256 and parent["validation_used_for_gradients"] is False
+            and parent["train_readings"]==len(rows) and parent["inputs"]==[
+                aligned._sha(aligned._raw(pairs._attr_schedule(group,parent["schedule"])))
+                for group in pairs._definition_batches(rows)],"different attribution training data")
+    checked,inputs,exe,frames=_attribution_evidence(directory,manifest_sha256,local) if verified is None else verified
+    sample=_action_training_sample(rows)
+    _attr_training_links(local,sample)
+    forecasts=pairs._attr_metrics(loaded,sample,cycles=False)["predictions"]
+    require(all((obs[d]["status"]=="generated")==obs[d]["generated"]
+                for obs in forecasts for d in ("encode","decode")),"free training emissions required")
+    raw=pairs._attr_module(sample,{"train":forecasts},strategies=True)
+    code,paths,attempts,expected=_strategy_bindings(sample,forecasts,*raw,
+        declare=lambda r,t:pairs._attr_declaration(r,t,strategies=True),
+        module="USCodeAttributionDecoder",goal=pairs._ATTR_GOAL,bodies=pairs._ATTR_BODIES)
+    design={"schema":_ATTR_POLICY,"manifest_sha256":manifest_sha256,"parent_sha256":parent_sha256,
+            "weights":parent["weights"],"status_arguments_sha256":local["status_arguments_sha256"],
+            "enrolled":len(sample),"eligible":sum(t["both_exact"] for t in attempts),
+            "sample":"up to 16 per prefix by directive multiplicity cell in training ID digest order",
+            "predictions_sha256":sha(wire(forecasts)),"attempts_sha256":sha(wire(attempts)),
+            "readback_sha256":sha(expected),"strategies":list(pairs._ATTR_BODIES),"holdout_read":False,
+            "canary_read":False,"meaning_selected":False,"semantic_updates":0,"provider_calls":0,**pairs._LIMITS}
+    return inputs,exe,checked["binaries"],forecasts,code,paths,attempts,expected,design
+
+
+def prove_attribution_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,**local):
+    """Check alternative proof bodies for one fixed statement per exact training pair."""
+    inputs,exe,binaries,forecasts,code,paths,attempts,expected,design=_attr_strategy_data(
+            directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
+    out.mkdir(parents=True,exist_ok=False)
+    for name,record in (("design",design),("predictions",forecasts),("attempts",attempts)):
+        (out/(name+".json")).write_bytes(wire(record))
+    result=pairs._attr_check(inputs,exe,binaries,code,paths,expected,out=out)
+    receipt={**design,**result,"design_sha256":sha(wire(design))}
+    (out/"receipt.json").write_bytes(wire(receipt))
+    return receipt
+
+
+def learn_attribution_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,
+                                 evidence,evidence_sha256,**local):
+    data=_attr_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
+    result=_cached_list_policy(data,evidence,evidence_sha256,attribution=True)
     out.mkdir(parents=True,exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result

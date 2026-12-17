@@ -615,3 +615,175 @@ def test_action_groups_keep_all_words_and_avoid_smuggling_a_boundary():
     assert p._action_encoder_pin()==p._action_encoder_pin()
     with pytest.raises(ValueError,match="alphabet audit"):
         p._checked_action_alphabet(None,"x",None,None)
+
+
+@pytest.mark.parametrize("fields",[
+    ["","The Administrator","shall","O","include","membership","inclusion","available","a tomato","."],
+    ["In this section, ","the class","shall not","ON","include","membership","exclusion","available",
+     'a “w20” or "x", as defined here',"; or"],
+    ["","The rule","may","P","apply","application","unresolved","available","in this area","."],
+    ["","The rule","may not","PN","apply","application","unresolved","available","in this area ","."],
+    ["","Fruit","shall","O","mean","extent","equivalence","absent","berries and tomatoes",";"],
+    ["Nothing in ","this paragraph","shall","NShall","be construed","construction","exclusion","absent",
+     "to require an action","."],
+    ["nothing in ","this title","may","NMay","be interpreted","interpretation","exclusion","absent",
+     "to authorize payment",", and"],
+    ["Under clause (a), ","tomatoes","must","O","be treated","treatment","inclusion","absent",
+     "as vegetables under clause (b)","."],
+])
+def test_attribution_options_and_copy_both_directions(fields):
+    row=dict(id="usc01.xml:1:0",wording=p._attr_prose(fields),term=p.attribution_term(fields))
+    assert p.parse_attribution_term(row["term"])==fields
+    assert row["wording"]==p.attribution_prose(row["term"])
+    for d,k,v in [("encode","wording","term"),("decode","term","wording")]:
+        ex=p._attr_pair(row,d)
+        stream,table=p._attr_stream(row[k],d)
+        assert ex["source"]==stream
+        assert p._attr_output(ex["target"].split(),d,table)==row[v]
+        if d=="encode":
+            assert not any(t.startswith(("role","relation","status","opO","opP","opN"))
+                           or t in p._ATTR_MARKERS for t in stream.split())
+        with pytest.raises(ValueError):
+            p._attr_output(ex["target"].split(),d,{})
+
+
+def _sample_attribution():
+    return ["","The agency","may","P","include","membership","unresolved","available","a tomato","."]
+
+
+@pytest.mark.parametrize("index,change",[(0,"Nothing in "),(1,""),(2,"shall"),(3,"O"),(4,"apply"),
+                         (5,"treatment"),(6,"inclusion"),(7,"absent"),(8," "),(9,"???")])
+def test_attribution_rejects_forged_slots(index,change):
+    f=_sample_attribution()
+    f[index]=change
+    with pytest.raises(ValueError):
+        p.attribution_term(f)
+
+
+def test_attribution_does_not_turn_actor_alternative_or_permission_into_fact(tmp_path):
+    f=_sample_attribution()
+    term=p.attribution_term(f)
+    s=p.attribution_prose(term)
+    row=dict(id="test",source="test",link={"source":"test","meaning_selected":False},split="train",
+             parents=[dict(result="unique_literal",parent="r",split="train",char_span=[0,4],utf8_span=[0,4])],
+             normalized=s,wording=s,term=term,relation="membership",participant=True,status="unresolved",
+             readings=p._attr_options("membership","P")[2],mode="P",role_ambiguous=True,sha256=p.sha(s.encode()),
+             cluster="test")
+    class Parts:
+        def verification_summary(self):
+            return {}
+        def authorize(self,operation,keys):
+            assert (operation,keys)==("training",["r"])
+    def read(r,op="training"):
+        wire=p.wire(r)
+        (tmp_path/"train.jsonl").write_bytes(wire)
+        manifest=p.wire(dict(schema=p._ATTRIBUTIONS,partitions={},meaning_selected=False,**p._LIMITS,
+            files={"train":dict(rows=1,sha256=p.sha(wire),operation="training")}))
+        (tmp_path/"manifest.json").write_bytes(manifest)
+        return p.read_attribution_pairs(tmp_path,manifest_sha256=p.sha(manifest),partitions=Parts(),
+                                        split="train",operation=op)
+    assert read(row)==[row]
+    for k,v in (("status","inclusion"),("readings",[]),("participant",False),("mode","O"),
+                ("wording",s+" "),("term",term+"\n#eval 1"),("split","holdout")):
+        with pytest.raises(ValueError):
+            read(dict(row,**{k:v}))
+    with pytest.raises(ValueError,match="protected"):
+        read(row,"heldout_evaluation")
+
+
+def test_attribution_search_exposes_boundary_and_modal_alternatives_without_a_target():
+    fields=_sample_attribution()
+    sentence=p._attr_prose(fields)
+    term=p.attribution_term(fields)
+    for d,v,target in (("encode",sentence,term),("decode",term,sentence)):
+        stream,table,options,direct=p._attr_language(v,d)
+        assert direct==target and len(options)==5
+        assert stream==p._attr_stream(v,d)[0]
+        outputs={p._attr_output(s.split(),d,table) for s in options}
+        assert target in outputs
+        if d=="encode":
+            assert {p.parse_attribution_term(t)[6] for t in outputs}=={"inclusion","exclusion","unresolved"}
+        else:
+            assert all("The agency" in text and "a tomato." in text for text in outputs)
+    with pytest.raises(ValueError):
+        p._attr_language("The agency shall include no tomatoes.","encode")
+
+
+def test_opaque_phrases_preserve_scope_markers_and_quoted_verbs():
+    f=_sample_attribution()
+    f[0]="In this section, "
+    f[1]="the agency, acting alone,"
+    f[8]='a tomato, a grape, and a sign that says “shall mean fruit, any kind”'
+    r=dict(id="u",term=p.attribution_term(f),wording=p._attr_prose(f))
+    for d,k,v in (("encode","wording","term"),("decode","term","wording")):
+        seq,table=p._attr_stream(r[k],d,runs=True)
+        ex=p._attr_pair(r,d,runs=True)
+        assert ex["source"]==seq and len(seq.split())<len(p._attr_pair(r,d)["source"].split())
+        assert "a tomato, a grape, and a sign that says “" in table.values()
+        assert "the agency" in table.values() and "acting alone" in table.values()
+        assert p._attr_output(ex["target"].split(),d,table,runs=True)==r[v]
+    with pytest.raises(ValueError,match="alphabet audit"):
+        p._checked_attr_alphabet(None,"x",None,None)
+    assert len(p._attr_encoder_pin())==64
+
+
+def _attr_reading_observation(r,*,runs=False):
+    obs=dict(id=r["id"],row_sha256=p.sha(p.wire(r)),source_bound=True,encode_exact=True,decode_exact=True)
+    for d,v,k in (("encode","wording","term"),("decode","term","wording")):
+        ex=p._attr_pair(r,d,runs=runs)
+        obs[d]=dict(ended=True,generated=True,tokens=ex["target"].split(),target_access=False,
+                    input_sha256=p.sha(r[v].encode()),value=r[k],status="generated")
+    return obs
+
+
+@pytest.mark.parametrize("runs",[True,False])
+def test_lean_attribution_keeps_missing_head_and_separate_actor_and_checks_the_exact_observation(runs):
+    f=_sample_attribution()
+    row=dict(id="usc02.xml:1:0",term=p.attribution_term(f),wording=p._attr_prose(f),
+             readings=["allowed"],participant=True,mode="P",status="unresolved",relation="membership")
+    obs=_attr_reading_observation(row,runs=runs)
+    code,names,attempts,expected=p._attr_module([row],{"greedy":[obs],"rules_only":[obs]},runs=runs)
+    assert len(names)==9 and expected.count(b"\n")==1 and ".unresolved .available" in code
+    assert "a tomato\tThe agency\tinclude a tomato\tallowed\n" in expected.decode()
+    assert attempts[0]["arms"]["greedy"]["expected_proofs"]==attempts[0]["arms"]["rules_only"]["expected_proofs"]
+    with pytest.raises(ValueError):
+        p._attr_declaration(dict(row,status="inclusion"),row["term"])
+    altered=deepcopy(obs)
+    altered["encode"].update(generated=False)
+    with pytest.raises(ValueError,match="substituted"):
+        p._attr_module([row],{"train":[altered]},strategies=True,runs=runs)
+    obs["decode"].pop("value")
+    obs["decode"].update(generated=False,ended=False,status="not_generated")
+    obs.update(decode_exact=False)
+    _,_,attempts,expected=p._attr_module([row],{"train":[obs]},strategies=True,runs=runs)
+    assert not expected and not attempts[0]["arms"]["train"]["expected_proofs"]
+
+
+@pytest.mark.parametrize("direction",["encode","decode"])
+def test_grouped_attribution_rejects_foreign_or_missing_literal_commitments(direction):
+    f=_sample_attribution()
+    f[8]="a tomato with the label “may include ketchup”"
+    r=dict(id="c",term=p.attribution_term(f),wording=p._attr_prose(f))
+    src=r["wording" if direction=="encode" else "term"]
+    _,table=p._attr_stream(src,direction,runs=True)
+    ex=p._attr_pair(r,direction,runs=True)
+    tokens=ex["target"].split()
+    assert tokens[-2].startswith("sequence")
+    with pytest.raises(ValueError,match="missing literal"):
+        p._attr_output(tokens[:-2]+tokens[-1:],direction,table,runs=True)
+    tokens[-2]="sequence"+str((int(tokens[-2][8:])+1)%1024)
+    with pytest.raises(ValueError,match="noncanonical attribution"):
+        p._attr_output(tokens,direction,table,runs=True)
+
+
+def test_attribution_selection_prefers_same_free_score_at_smaller_size_before_loss():
+    def case(size,nll):
+        c={"readings":2,"both_exact":1,"bound":1,"several:n":2,"several:both":1,
+           "through_prose_exact":2,"through_lean_exact":1}
+        scores={key:{"nats_per_token":nll} for key in ("encode","decode")}
+        return dict(arms={"validation":dict(counts=c,weight_ablation=None,cycles_enabled=True,teacher_forced=scores)},
+                    weights=str(size),manifest_sha256="m",parameters=size,validation_readings=2)
+    small,big=case(1,0.9),case(10,0.1)
+    assert p._rank_attribution_models([big,small]) is small
+    big["arms"]["validation"]["counts"]["both_exact"]=2
+    assert p._rank_attribution_models([small,big]) is big

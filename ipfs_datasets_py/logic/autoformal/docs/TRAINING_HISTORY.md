@@ -1,5 +1,84 @@
 # Training and experiment history
 
+## Status and participant decoder
+
+One source part can describe a status, direct someone to assign it,
+or describe what a participant may do. Keep these alternatives even
+when they use the same noun phrase. A single fixed Lean term retains
+the options. The inverse prediction has to recover the original
+normalized wording, punctuation and cue. The targets come from
+the construction grammar. These are syntax and binding measurements.
+
+| ID | Alphabet | Epochs added | Schedule | Forward | Inverse | Both | Same text with wrong roles | Nats per token forward / inverse |
+|---|---|---:|---|---:|---:|---:|---:|---:|
+| 8-01 | plain | 5 | once | 67 | 0 | 0 | 0 | 0.6954 / 1.4298 |
+| 8-02 | plain | 8 | once | 75 | 0 | 0 | 0 | 0.5610 / 1.2326 |
+| 32-01 | plain | 6 | once | 170 | 168 | 163 | 0 | 0.1765 / 0.3872 |
+| 32-02 | plain | 7 | once | 187 | 190 | 180 | 0 | 0.1441 / 0.3075 |
+| 64-01 | plain | 7 | once | 215 | 220 | 211 | 4 | 0.0705 / 0.1417 |
+| 64-02 | plain | 8 | once | 218 | 221 | 211 | 3 | 0.0517 / 0.1055 |
+| 32-03 | runs | 6 | once | 189 | 201 | 188 | 10 | 0.1161 / 0.3333 |
+| 64-03 | runs | 7 | once | 212 | 219 | 211 | 1 | 0.0469 / 0.0929 |
+| 64-04 | runs | 8 | once | 217 | 223 | 215 | 2 | 0.0355 / 0.0661 |
+| 128-01 | runs | 7 | once | 214 | 225 | 213 | 1 | 0.0393 / 0.0483 |
+| 128-02 | runs | 8 | once | 217 | 229 | 216 | 1 | 0.0264 / 0.0273 |
+| 64-06 | runs | 4 | relations | 218 | 225 | 216 | 3 | 0.0336 / 0.0607 |
+| 64-05 | runs | 4 | uniform | 216 | 224 | 214 | 1 | 0.0344 / 0.0599 |
+
+The first number in the ID gives the hidden width. The denominator
+is 239 validation pairs throughout. Free generation uses the input
+alone. Loss uses teacher forcing and its denominator changes with
+the alphabet. All 13 no-copy and zero-head controls scored zero
+pairs. The grouped model at width 64 has 455,212 parameters against
+1,006,636 at width 128. Both 64-06 and 128-02 reached 216 pairs.
+The weakest of the declared validation strata was 51/63 for 64-06
+and 42/53 for 128-02. One additional matched exposure comparison
+used 512 steps in each arm from 64-04. Uniform repetition reached
+214 pairs and repetition across six less common relations reached
+216. All 13 fits missed both designation examples. Only eight such
+parts survived training exclusions.
+
+The checked reward experiment continued plain 64-02 for 118 steps
+per arm on identical data. For 3,561 of 3,756 training parts, two
+changes of modal cue each separate **every** admitted option under
+a shared active assignment that identifies conduct and status at
+point zero. The other 195 received reconstruction only. The shared
+assumptions apply only to the witness. The 14,244 comparisons include
+both directions. The initial model already ranked all of them
+correctly. Mean training preference rose from 0.9600 to 0.9608 with
+ordinary continuation and 0.9827 with expected reward weight 0.1.
+Both, and the halfway weight interpolation, reached 212 validation
+pairs. The reward arm had one text-preserving role error against
+three in each control. No exact-pair gain over matched continuation
+was observed.
+
+The proof policy used 64 stratified training cases from that same
+parent. Sixty gave two exact directions. On those, Lean checked
+both a 29-byte reuse proof and a 101-byte proof with two directions
+for the identical conditional statement. All 364 axiom lists were
+empty. The 60 readbacks matched and the cache raised the probability
+of reuse from 0.5 to 0.8229. Proof length has no effect on the
+statement, source, number of alternatives or decoder gradients.
+The four remaining cases received no strategy reward.
+
+After replaying all 16 candidates, the
+[locked evaluation](guides/uscode_source_coordinates.md#training-on-status-and-participant-readings)
+used 64-06 with the shorter proof strategy. It scored 200/225
+canary and 188/206 holdout pairs. Constrained decoding raised
+these counts to 224 and 204. The rule control scored 225 and 206.
+This experiment adds no new block coverage.
+
+Earlier attempts failed on an unbound trailing space, collisions
+in the first grouped alphabet, a status import count and an
+actor proof with extra dependencies and a recursion limit. Preserve
+the failed probes. The second grouped alphabet checks ordered
+literals as well as individual handles. It retained all six
+prior alias exclusions. The status proof consumes 224 imported
+objects and no extra table. Its original receipt mislabels the
+extra-table flag. The reopener now enforces the observed count
+for that module. The actor proof checks component slots by
+definitional equality and joins them during native replay.
+
 ## Coordinated action decoder
 
 [Reproduce the enrollment and locked comparison](guides/uscode_source_coordinates.md#training-on-coordinated-actions)

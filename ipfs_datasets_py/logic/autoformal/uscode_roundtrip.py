@@ -1142,6 +1142,11 @@ def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, ep
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
     if alphabet_check is not None:
         settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
+    if schema in _ATTR_CODECS:
+        settings["slot_policy"]+=" plus initial phrase, modal and attribution spellings"
+        if schema==_ATTR_RUNS:
+            settings["slot_policy"]+=" grouping text after a modal plus attribution verb and checking literal order"
+            settings["grouping_policy"]=_attr_encoder_pin()
     if schema in (_ACTION_CONTEXT,_ACTION_RUNS):
         settings["slot_policy"]+=" plus an initial phrase flag and visible adjacent cue spelling"
         if schema==_ACTION_RUNS:
@@ -3856,25 +3861,10 @@ def _action_inputs(additional,extensions,bodies,crosswalk,*,additional_sha256,ex
                 require(r["id"] not in selected,"duplicate action term")
                 selected[r["id"]]=(r,link)
         require(len(selected)==ad["counts"]["profile:coordination"]>0 and not links.read(1),"lost action links")
-    aligned=source._crosswalk_stream(crosswalk,parents)
-    for (member,block,text,parts),(m,parent) in zip(source.body_blocks(bodies,books),aligned,strict=True):
-        require(m==member and block==parent["block"],"misaligned block")
-        for part in parts:
-            key=f"{m}:{block}:{part[5]}"
-            if key not in selected:
-                continue
-            row,link=selected.pop(key)
-            wording=part[8]
-            require(len(part)==9 and parent["sha256"]==row["block_sha256"]==sha(text.encode())
-                    and row["part_sha256"]==sha(wording.encode()) and row["member"]==member
-                    and row["block"]==block and row["split"]==parent.get("split")
-                    and row["part"]==[part[5],part[5]+len(wording)]
-                    and (row["node"],row["owner"],*row["position"],part[5],row["flags"],row["kind"])==part[1:8]
-                    and (row["split"] is not None)==defs._joint_section([parent]),"unbound action wording")
-            x,y=defs._extended_binding(row,wording,profiles)
-            require(link["scan_sha256"]==sha(x) and link["expected_sha256"]==sha(y),"action replay differs")
-            yield row,wording,parent,link,profiles[row["template_key"]]["indices"]
-    require(not selected,"lost original action")
+    for row,wording,parent,link in _matched_modal_parts(bodies,books,crosswalk,parents,selected):
+        x,y=defs._extended_binding(row,wording,profiles)
+        require(link["scan_sha256"]==sha(x) and link["expected_sha256"]==sha(y),"action replay differs")
+        yield row,wording,parent,link,profiles[row["template_key"]]["indices"]
 
 
 def _action_labels(fields):
@@ -3904,40 +3894,9 @@ def prepare_action_pairs(additional,extensions,bodies,crosswalk,*,additional_sha
     counts,groups,pool=Counter(),defaultdict(list),[]
     for r,s,parent,link,indices in _action_inputs(additional,extensions,bodies,crosswalk,partitions=partitions,**pins):
         item=_action_row(r,s,parent,link,indices)
-        counts["original:"+str(item["split"])]+=1
-        try:
-            for direction in ("encode","decode"):
-                record=_action_pair(item,direction)
-                size=len(record["source"].split())
-                counts["max:"+direction]=max(counts["max:"+direction],size)
-        except ValueError as exc:
-            if str(exc) not in ("action token budget","literal dictionary bound","multiple spaces"):
-                raise
-            item["unsupported"]=str(exc)
+        _screen_modal_pair(item,counts,_action_pair,"action token budget")
         pool.append(item)
-    out.mkdir(parents=True,exist_ok=False)
-    with (out/"decisions.jsonl").open("xb") as f:
-        for row,reason in _definition_roster(pool,pair=_action_pair):
-            counts["screened"]+=1
-            f.write(wire(dict(id=row["id"],split=row["split"],cluster=row["cluster"],decision=reason or "selected")))
-            if reason:
-                counts["excluded:"+reason]+=1
-                continue
-            split=row["split"]
-            require(partitions.binding_for(row["parents"][0]["parent"])["split"]==split,"different split")
-            counts[split]+=1
-            counts[split+":ambiguous"]+=int(len(row["readings"])>1)
-            counts[split+":mixed"]+=int(len(set(row["modes"]))>1)
-            groups[split].append(row)
-    files={}
-    for split,op in _OPERATIONS.items():
-        items=groups[split]
-        require(items and len(items)==len({r["cluster"] for r in items}),"repeated action group")
-        path=out/(split+".jsonl")
-        with path.open("xb") as f:
-            for row in items:
-                f.write(wire(row))
-        files[split]=dict(operation=op,sha256=file_sha(path),rows=len(items))
+    files=_save_modal_pairs(out,partitions,pool,counts,groups,_action_pair)
     result=dict(schema=_ACTIONS,partitions=partitions.verification_summary(),**pins,counts=counts,files=files,
         producer=file_sha(Path(__file__)),dependencies={k.__name__:file_sha(Path(k.__file__)) for k in (defs,source)},
         decisions=file_sha(out/"decisions.jsonl"),exposure_titles=sorted(_EXPOSURE),
@@ -3950,17 +3909,7 @@ def prepare_action_pairs(additional,extensions,bodies,crosswalk,*,additional_sha
 def read_action_pairs(directory,*,manifest_sha256,partitions,split,operation):
     from . import uscode_definitions as defs
 
-    require(split in _OPERATIONS and _OPERATIONS[split]==operation,"protected operation")
-    m=defs._pinned_json(directory/"manifest.json",manifest_sha256)
-    require(m["schema"]==_ACTIONS and m["partitions"]==partitions.verification_summary()
-            and all(m[k] is False for k in _LIMITS) and m["meaning_selected"] is False,"action cohort scope")
-    meta=m["files"][split]
-    raw=(directory/(split+".jsonl")).read_bytes()
-    require(sha(raw)==meta["sha256"] and meta["operation"]==operation,"action partition drift")
-    rows=list(map(json.loads,raw.splitlines()))
-    require(len(rows)==meta["rows"]==len({r["id"] for r in rows})==len({r["cluster"] for r in rows})>0,
-            "empty or duplicate action cohort")
-    partitions.authorize(operation,sorted({v["parent"] for r in rows for v in r["parents"]}))
+    rows=_read_modal_pairs(directory,manifest_sha256,partitions,split,operation,_ACTIONS)
     for r in rows:
         fields=parse_action_term(r["term"])
         require(len(r["parents"])==1 and defs._joint_section(r["parents"])
@@ -4182,21 +4131,26 @@ def main : IO Unit := do
 
 
 def _action_replay(r,obs,*,context=False):
-    require(r["id"]==obs["id"] and obs["row_sha256"]==sha(wire(r)), "different action prediction")
+    from functools import partial
+    return _replay_pair(r,obs,partial(_action_variant,context=context),partial(_action_render,context=context))
+
+
+def _replay_pair(r,obs,stream,render):
+    require(r["id"]==obs["id"] and obs["row_sha256"]==sha(wire(r)), "different paired prediction")
     good=[]
     for direction,value,target in (("encode",r["wording"],r["term"]),("decode",r["term"],r["wording"])):
         attempt=obs[direction]
         require(attempt["target_access"] is False and attempt["input_sha256"]==sha(value.encode()),
-                "assisted action emission")
+                "assisted paired emission")
         if attempt["generated"]:
-            _,table=_action_variant(value,direction,context=context)
-            require(attempt["ended"] and _action_render(attempt["tokens"],direction,table,context=context)==attempt["value"],
-                    "changed action tokens")
+            _,table=stream(value,direction)
+            require(attempt["ended"] and render(attempt["tokens"],direction,table)==attempt["value"],
+                    "changed paired tokens")
         else:
-            require("value" not in attempt,"substituted action output")
+            require("value" not in attempt,"substituted paired output")
         good.append(attempt.get("value")==target)
-        require(good[-1]==obs[direction+"_exact"],"different action score")
-    require(good[0]==obs["source_bound"],"unbound action program")
+        require(good[-1]==obs[direction+"_exact"],"different paired score")
+    require(good[0]==obs["source_bound"],"unbound paired program")
     return tuple(good)
 
 
@@ -4424,3 +4378,831 @@ def _checked_action_alphabet(directory,manifest_sha256,path,pin):
             and all(check[k] is False for k in (*_LIMITS,"cross_split_overlap","training","evaluation","selection_changed")),
             "different action alphabet")
     return pin
+
+
+# Attributions have three independent questions. A relation can have a status,
+# an instruction can concern that relation, and an actor can perform a verb.
+_ATTRIBUTIONS = "legal-uslm-attribution-cohort/v1"
+_ATTR_FIT = "legal-uslm-attribution-copy/v1"
+_ATTR_FIELDS = ("prefix","argument","cue","mode","verb","relation","status","actor_option","target","ending")
+_ATTR_MODES = {k:_LEAN_MODES[k] for k in ("O","P","ON","PN","NShall","NMust","NMay")}
+_ATTR_TERM = re.compile(r"attributeOf "+" ".join(
+    r"\.([A-Za-z]+)" if i in (3,5,6,7) else "("+_LIST_STR+")" for i in range(len(_ATTR_FIELDS))))
+_ATTR_MARKERS = ("leadField","argumentField","cueField","verbField","targetField")
+_ATTR_LITERALS = {**_ACTION_TAGS,**{name:"litRel"+str(i) for i,name in enumerate(source._CONSTRUCTION)},
+                 "Nothing in":"litRestriction","nothing in":"litLowerRestriction",",":"commaLead"}
+_ATTR_WORDS = re.compile(r",|(?<!\w)(?:"+"|".join(re.escape(x) for x in sorted(
+    set(_ATTR_LITERALS)-{","},key=lambda x:(-len(x),x)))+r")(?!\w)")
+
+
+def _attr_prose(fields):
+    lead,arg,cue,_,verb,_,_,_,obj,ending=fields
+    return lead+" ".join((arg,cue,verb,obj))+ending
+
+
+def _attr_options(relation,mode):
+    from . import legal_relational_contrast as contrast
+
+    status,readings=contrast.construction_readings(relation,mode)
+    return status or "unresolved",("available" if relation in ("application","membership") else "absent"),list(readings)
+
+
+def attribution_term(fields):
+    """Emit a single bounded Lean data term. Never evaluate arbitrary generated code."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+
+    require(type(fields) in (tuple,list) and len(fields)==len(_ATTR_FIELDS) and
+            all(type(s) is str and len(s)<=16384 and not re.search(r"[\x00-\x1f]",s) for s in fields),
+            "bounded attribution fields required")
+    lead,arg,cue,mode,verb,relation,status,actor,obj,end=fields
+    restricted=lead in ("Nothing in ","nothing in ")
+    require((not lead or restricted or (lead.endswith(", ") and lead[:-2].strip()))
+            and arg.strip() and arg==arg.strip() and obj.strip() and obj==obj.lstrip()
+            and end in _ACTION_TAILS
+            and cue in source._MODES and source._CONSTRUCTION.get(verb)==relation
+            and len(_attr_prose(fields).encode())<=16384,"wrong attribution boundary")
+    if restricted:
+        require(cue in ("may","shall","must") and mode==source._NEG_MODES[cue],"invalid instrument")
+    else:
+        require(mode in ("O","P","ON","PN") and mode==source.cue_mode(arg,cue),"different modal force")
+    require((status,actor)==_attr_options(relation,mode)[:2],"lost interpretation option")
+    return " ".join(["attributeOf",string(lead),string(arg),string(cue),"."+_ATTR_MODES[mode],
+        string(verb),"."+relation,"."+status,"."+actor,string(obj),string(end)])
+
+
+def parse_attribution_term(value):
+    require(type(value) is str and len(value.encode())<=65536,"unbounded attribution term")
+    match=_ATTR_TERM.fullmatch(value)
+    require(match,"malformed attribution expression")
+    fields=[_decoded_tags(_ATTR_MODES).get(v) if i==3 else v if i in (5,6,7) else json.loads(v)
+            for i,v in enumerate(match.groups())]
+    require(attribution_term(fields)==value,"noncanonical attribution expression")
+    return fields
+
+
+def attribution_prose(value):
+    return _attr_prose(parse_attribution_term(value))
+
+
+_ATTR_RUNS="legal-uslm-attribution-runs/v1"
+_ATTR_CODECS={_ATTR_FIT:False,_ATTR_RUNS:True}
+_ATTR_VERB_RUN=re.compile(r"(?<!\w)(shall not|shall|may not|may|must not|must) ("+
+                          "|".join(re.escape(k) for k in source._CONSTRUCTION)+r")(?!\w)")
+
+
+def _attr_runs(value,*,tail=False):
+    """Retain the lead, every comma there, all visible cue pairs and verbatim tails.
+
+    An unquoted training clause commonly has one cue. Tokenization does not
+    assume that. No answer, source offsets or template key enter this scan.
+    """
+    i=0
+    for m in _ATTR_VERB_RUN.finditer(value):
+        yield from _list_lex(value[i:m.start()],pattern=_ATTR_WORDS if not i and not tail else _RUN_NONE,symbols=_ATTR_LITERALS)
+        yield _ATTR_LITERALS[m[1]],None
+        yield "sp",None
+        yield _ATTR_LITERALS[m[2]],None
+        i=m.end()
+    yield from _list_lex(value[i:],pattern=_RUN_NONE if i or tail else _ATTR_WORDS,symbols=_ATTR_LITERALS)
+
+
+def _attr_stream(value,direction,*,inputs=None,runs=False):
+    """A local dictionary of literal runs. No roles, links or labels on the prose side."""
+    require(type(value) is str and value and direction in ("encode","decode"),"invalid attribution input")
+    words=[]
+    def tag(k):
+        words.append((k,None))
+    def literal(s,tail=False):
+        words.extend(_attr_runs(s,tail=tail) if runs else _list_lex(s,pattern=_ATTR_WORDS,symbols=_ATTR_LITERALS))
+    if direction=="encode":
+        last=source._RESIDUAL_END.search(value)
+        require(last and last.start() and last[0] in _ACTION_TAILS,"invalid attribution ending")
+        text=value
+        literal(value[:last.start()])
+        end=last[0]
+    else:
+        fields=parse_attribution_term(value)
+        text=_attr_prose(fields)
+        lead,arg,cue,mode,verb,relation,status,actor,obj,end=fields
+        for i,v in enumerate((lead,arg,cue,verb,obj)):
+            tag(_ATTR_MARKERS[i])
+            if i==2:
+                tag(_ATTR_LITERALS[cue])
+                tag("op"+mode)
+            elif i==3:
+                tag(_ATTR_LITERALS[verb])
+                tag("relation"+relation)
+                tag("status"+status)
+                tag("role"+actor)
+            else:
+                literal(v,tail=i==4)
+    tag("end"+_ACTION_TAILS[end])
+    if inputs is None:
+        inputs,table=_literal_map([v for k,v in words if k is None],reserved=(),run_handle=True)
+    else:
+        table={v:k for k,v in inputs.items()}
+    require(all(k or v in inputs for k,v in words),"unavailable attribution literal")
+    compact=_action_fold(_pack_list_tokens([k or inputs[v] for k,v in words]))
+    compact=_action_local_words(text,compact)
+    if runs:
+        # Bind the ordered literals with a second copyable check, independent
+        # of the first ten bits used by a local handle. No cue or answer tag.
+        digest=sha(wire([v for k,v in words if k is None]))
+        compact.insert(-1,"sequence"+str(int(digest[8:16],16)%1024))
+    require(1<len(compact)<192,"attribution token budget")
+    return " ".join(compact),table
+
+
+def _attr_output(tokens,direction,table,*,runs=False):
+    require(direction in ("encode","decode") and 1<len(tokens)<192,"invalid attribution output")
+    if runs:
+        require(len(tokens)>2 and tokens[-2].startswith("sequence"),"missing literal sequence check")
+    raw=_unpack_list_tokens(_action_expand(tokens[1:-2]+tokens[-1:] if runs else tokens[1:]))
+    require(len(raw)>1,"short attribution")
+    tail=raw.pop()
+    end=_decoded_tags(_ACTION_TAILS).get(tail[3:]) if tail.startswith("end") else None
+    require(end,"lost attribution ending")
+    words={**_decoded_tags(_ATTR_LITERALS),**table,"sp":" "}
+    def phrase(ts):
+        require(all(t in words for t in ts),"unknown attribution token")
+        return "".join(words[t] for t in ts)
+    if direction=="decode":
+        value=phrase(raw)+end
+    else:
+        marks=[(i,t) for i,t in enumerate(raw) if t in _ATTR_MARKERS]
+        require([t for i,t in marks]==list(_ATTR_MARKERS),"lost attribution slot")
+        i,j,k,l,m=(at for at,_ in marks)
+        require(i==0 and k>j+1 and l==k+3 and m==l+5 and m+1<len(raw)
+                and raw[k+2].startswith("op") and raw[l+2].startswith("relation")
+                and raw[l+3].startswith("status") and raw[l+4].startswith("role"),"wrong attribution tags")
+        value=attribution_term([phrase(raw[1:j]),phrase(raw[j+1:k]),phrase([raw[k+1]]),raw[k+2][2:],
+            phrase([raw[l+1]]),raw[l+2][8:],raw[l+3][6:],raw[l+4][4:],phrase(raw[m+1:]),end])
+    back,_=_attr_stream(value,"decode" if direction=="encode" else "encode",
+                        inputs={v:k for k,v in table.items()},runs=runs)
+    require(back.split()==list(tokens),"noncanonical attribution tokens")
+    return value
+
+
+def _attr_pair(r,direction,*,runs=False):
+    start,end,inv=("wording","term","decode") if direction=="encode" else ("term","wording","encode")
+    stream,table=_attr_stream(r[start],direction,runs=runs)
+    target,_=_attr_stream(r[end],inv,runs=runs,inputs={v:k for k,v in table.items()})
+    require(_attr_output(target.split(),direction,table,runs=runs)==r[end],"unfaithful attribution pair")
+    return {"id":r["id"]+"/"+direction,"direction":direction,"source":stream,"target":target}
+
+
+def _attr_fields(row):
+    text={k:v["text"] for k,v in row["slots"].items()}
+    status,actor,options=_attr_options(row["relation"],row["mode"])
+    require(row["direction"]==(None if status=="unresolved" else status) and row["instructions"]==options
+            and row["instrument"]==row["mode"].startswith("N") and not row["fact_of_action_inferred"],
+            "wrong attribution labels")
+    return [row["prefix"],text["argument"],text["modal"],row["mode"],text["verb"],row["relation"],
+            status,actor,text["target"],text["end"]]
+
+
+def _matched_modal_parts(bodies,books,crosswalk,parents,selected):
+    from . import uscode_definitions as defs
+
+    aligned=source._crosswalk_stream(crosswalk,parents)
+    for (member,block,text,parts),(m,parent) in zip(source.body_blocks(bodies,books),aligned,strict=True):
+        require(m==member and block==parent["block"],"misaligned block")
+        for part in parts:
+            key=f"{m}:{block}:{part[5]}"
+            if key not in selected:
+                continue
+            row,link=selected.pop(key)
+            wording=part[8]
+            require(len(part)==9 and parent["sha256"]==row["block_sha256"]==sha(text.encode())
+                    and row["part_sha256"]==sha(wording.encode()) and row["member"]==member
+                    and row["block"]==block and row["split"]==parent.get("split")
+                    and row["part"]==[part[5],part[5]+len(wording)]
+                    and (row["node"],row["owner"],*row["position"],part[5],row["flags"],row["kind"])==part[1:8]
+                    and (row["split"] is not None)==defs._joint_section([parent]),"unbound source wording")
+            yield row,wording,parent,link
+    require(not selected,"source observations missing")
+
+
+def _screen_modal_pair(item,counts,pair,budget_error):
+    counts["original:"+str(item["split"])]+=1
+    try:
+        for direction in ("encode","decode"):
+            record=pair(item,direction)
+            size=len(record["source"].split())
+            counts["max:"+direction]=max(counts["max:"+direction],size)
+    except ValueError as exc:
+        if str(exc) not in (budget_error,"literal dictionary bound","multiple spaces"):
+            raise
+        item["unsupported"]=str(exc)
+
+
+def _save_modal_pairs(out,partitions,pool,counts,groups,pair):
+    out.mkdir(parents=True,exist_ok=False)
+    with (out/"decisions.jsonl").open("xb") as f:
+        for row,reason in _definition_roster(pool,pair=pair):
+            counts["screened"]+=1
+            f.write(wire(dict(id=row["id"],split=row["split"],cluster=row["cluster"],decision=reason or "selected")))
+            if reason:
+                counts["excluded:"+reason]+=1
+                continue
+            split=row["split"]
+            require(partitions.binding_for(row["parents"][0]["parent"])["split"]==split,"different split")
+            counts[split]+=1
+            counts[split+":ambiguous"]+=int(len(row["readings"])>1)
+            if "modes" in row:
+                counts[split+":mixed"]+=int(len(set(row["modes"]))>1)
+            else:
+                counts[split+":participant"]+=int(row["participant"])
+                counts[split+":role_ambiguous"]+=int(row["role_ambiguous"])
+                counts[split+":no_status"]+=int(row["status"]=="unresolved")
+                counts[split+":instrument"]+=int(row["mode"].startswith("N"))
+            groups[split].append(row)
+    files={}
+    for split,op in _OPERATIONS.items():
+        items=groups[split]
+        require(items and len(items)==len({r["cluster"] for r in items}),"repeated source group")
+        path=out/(split+".jsonl")
+        with path.open("xb") as f:
+            for row in items:
+                f.write(wire(row))
+        files[split]=dict(operation=op,sha256=file_sha(path),rows=len(items))
+    return files
+
+
+def _read_modal_pairs(directory,manifest_sha256,partitions,split,operation,schema):
+    from . import uscode_definitions as defs
+
+    require(split in _OPERATIONS and _OPERATIONS[split]==operation,"protected operation")
+    m=defs._pinned_json(directory/"manifest.json",manifest_sha256)
+    require(m["schema"]==schema and m["partitions"]==partitions.verification_summary()
+            and all(m[k] is False for k in _LIMITS) and m["meaning_selected"] is False,"modal cohort scope")
+    meta=m["files"][split]
+    raw=(directory/(split+".jsonl")).read_bytes()
+    require(sha(raw)==meta["sha256"] and meta["operation"]==operation,"modal partition drift")
+    rows=list(map(json.loads,raw.splitlines()))
+    require(len(rows)==meta["rows"]==len({r["id"] for r in rows})==len({r["cluster"] for r in rows})>0,
+            "empty or duplicate modal cohort")
+    partitions.authorize(operation,sorted({v["parent"] for r in rows for v in r["parents"]}))
+    return rows
+
+
+def _attr_sources(constructions,status_arguments,bodies,crosswalk,partitions,*,constructions_sha256,
+                  status_arguments_sha256,bodies_sha256,crosswalk_sha256):
+    """Recompute both source readbacks before any training. Use no pairwise labels across splits."""
+    from . import uscode_definitions as defs
+
+    book=defs._pinned_json(bodies/"receipt.json",bodies_sha256)
+    parents=source.open_crosswalk(crosswalk,inventory_sha256=book["inventory_sha256"],
+                                  crosswalk_sha256=crosswalk_sha256)
+    a=defs._pinned_json(constructions/"receipt.json",constructions_sha256)
+    b=defs._pinned_json(status_arguments/"receipt.json",status_arguments_sha256)
+    require(parents["splits"]==partitions.verification_summary() and book["passed"]
+            and b["constructions_sha256"]==constructions_sha256 and b["source_archive"]==a["source_archive"]
+            and b["counts"]["occurrences"]==a["counts"]["hypothesis"]>0,"different source populations")
+    def observed(folder,m,schema,reader,tag):
+        replay=m["dispatch"]
+        require(m["schema"]==schema and m["passed"] and m["import_passed"] and replay["passed"]
+                and m["inventory_sha256"]==book["inventory_sha256"] and m["bodies_sha256"]==bodies_sha256
+                and m["crosswalk_sha256"]==crosswalk_sha256 and m["axiom_reports"]==m["expected"]>0
+                and replay["source_sha256"]==sha(reader.encode())
+                and replay["rows"]==m["counts"]["observed_rows"] and all(m[k] is False for k in defs._LIMITS),
+                "different attribution proof scope")
+        source._stage_checked_files(folder,m["files"],keep=False)
+        raw=(folder/"observed.tsv").read_bytes()
+        require(sha(raw)==replay["observed_sha256"]==replay["expected_sha256"],"different attribution readback")
+        return [line for line in raw.splitlines(keepends=True) if line.startswith(tag)]
+    terms=observed(constructions,a,defs._CONSTRUCTIONS,defs._CONSTRUCTION_READBACK,b"T\t")
+    roles=observed(status_arguments,b,defs._STATUS_ARGUMENTS,defs._STATUS_READBACK,b"S\t")
+    def items(path):
+        with path.open("rb") as f:
+            yield from map(json.loads,f)
+    readings=(r for r in items(constructions/"inventory.jsonl") if r["status"]=="hypothesis")
+    selected={}
+    for i,(r,t,o,x,y) in enumerate(zip(readings,items(constructions/"terms.jsonl"),
+            items(status_arguments/"origins.jsonl"),terms,roles,strict=True)):
+        require(r["id"]==o["id"]==t["id"] and r["id"] not in selected and
+                r["sequence"]==o["sequence"]==t["sequence"]==i and o["source_sha256"]==sha(wire(r))
+                and o["correspondence_admitted"] is False and all(r[k] is False for k in defs._LIMITS),
+                "unbound source interpretation")
+        selected[r["id"]]=(r,(t,o,x,y))
+    require(len(selected)==a["counts"]["hypothesis"],"missing attribution")
+    for r,s,parent,(t,o,x,y) in _matched_modal_parts(bodies,book,crosswalk,parents,selected):
+        fields=_attr_fields(r)
+        term=attribution_term(fields)
+        role=defs._attribution_role(r,s)
+        alt=role["participant_reading"]
+        status=["S",r["id"],r["sequence"],t["label_key"],t["interpretation"]]
+        if alt:
+            status.extend([alt[k]["text"] for k in ("category","modal","conduct")]+[",".join(alt["readings"])])
+        require(parse_attribution_term(term)==fields and _attr_prose(fields)==s and o["role"]==role
+                and bool(alt)==(fields[7]=="available") and not role["role_selected"]
+                and defs._construction_line(r,s,t)[1]==x and defs._tsv(*status)==y,"different attribution replay")
+        link=dict(source=r["id"],input_sha256=sha(wire(r)),origin_sha256=sha(wire(o)),
+                  term_sha256=sha(x),role_sha256=sha(y),sequence=r["sequence"],meaning_selected=False)
+        yield dict(id=r["id"],source=r["id"],member=r["member"],normalized=s,wording=s,term=term,
+                   split=r["split"],parents=[parent],link=link,readings=r["instructions"],mode=fields[3],
+                   relation=fields[5],status=fields[6],participant=bool(alt),role_ambiguous=role["role_ambiguous"],
+                   part=r["part"],sha256=r["part_sha256"],warnings=r["assumptions"])
+
+
+def prepare_attribution_pairs(constructions,status_arguments,bodies,crosswalk,*,constructions_sha256,
+                              status_arguments_sha256,bodies_sha256,crosswalk_sha256,partitions,out):
+    """Keep every compatible status, directive and participant question in one training example."""
+    from . import uscode_definitions as defs, legal_relational_contrast as contrast
+
+    pins=dict(constructions_sha256=constructions_sha256,status_arguments_sha256=status_arguments_sha256,
+              bodies_sha256=bodies_sha256,crosswalk_sha256=crosswalk_sha256)
+    counts,groups,pool=Counter(),defaultdict(list),[]
+    for item in _attr_sources(constructions,status_arguments,bodies,crosswalk,partitions,**pins):
+        _screen_modal_pair(item,counts,_attr_pair,"attribution token budget")
+        pool.append(item)
+    files=_save_modal_pairs(out,partitions,pool,counts,groups,_attr_pair)
+    result=dict(schema=_ATTRIBUTIONS,partitions=partitions.verification_summary(),**pins,counts=counts,files=files,
+        producer=file_sha(Path(__file__)),dependencies={k.__name__:file_sha(Path(k.__file__)) for k in (defs,source,contrast)},
+        decisions=file_sha(out/"decisions.jsonl"),exposure_titles=sorted(_EXPOSURE),
+        near_duplicate_threshold=_NEAR,unit="one attributed relation per retained source component",
+        target="weak syntax, all status, directive and participant options. No chosen interpretation.",
+        role_selected=False,meaning_selected=False,**_LIMITS)
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+def read_attribution_pairs(directory,*,manifest_sha256,partitions,split,operation):
+    from . import uscode_definitions as defs
+
+    rows=_read_modal_pairs(directory,manifest_sha256,partitions,split,operation,_ATTRIBUTIONS)
+    for r in rows:
+        fields=parse_attribution_term(r["term"])
+        require(len(r["parents"])==1 and defs._joint_section(r["parents"])
+                and r["split"]==r["parents"][0]["split"]==split
+                and r["id"]==r["source"]==r["link"]["source"] and r["link"]["meaning_selected"] is False
+                and r["wording"]==r["normalized"]==_attr_prose(fields) and r["sha256"]==sha(r["wording"].encode())
+                and r["mode"]==fields[3] and r["relation"]==fields[5] and r["status"]==fields[6]
+                and r["participant"] is (fields[7]=="available") and type(r["role_ambiguous"]) is bool
+                and (not r["role_ambiguous"] or r["participant"])
+                and r["readings"]==_attr_options(fields[5],fields[3])[2],"different attribution target")
+    return rows
+
+
+def _attr_examples(rows,*,runs=False):
+    return [_attr_pair(r,d,runs=runs) for r in rows for d in ("encode","decode")]
+
+
+def _attr_schedule(rows,schedule,*,runs=False):
+    from functools import partial
+    return _repeated_pairs(rows,schedule,partial(_attr_examples,runs=runs),"relations","relation",
+        ("extent","construction","interpretation","designation","regard","commencement"),balance_extra=True)
+
+
+def _attr_strata(row):
+    return (row["relation"],row["status"],row["mode"],"direct" if not row["participant"] else
+            "role_ambiguous" if row["role_ambiguous"] else "actor_available",
+            "several" if len(row["readings"])>1 else "single",
+            "prefixed" if "prefix_applies" in row["warnings"] else "unprefixed")
+
+
+def _attr_metrics(loaded,rows,*,ablation=None,cycles=True,runs=False):
+    from functools import partial
+    def generate(v,d):
+        return _copy_generate(loaded,v,d,ablation=ablation,stream_for=partial(_attr_stream,runs=runs),
+                              emit=partial(_attr_output,runs=runs),maximum=192)
+    return _copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,examples=_attr_examples(rows,runs=runs),
+        generate=generate,parse=parse_attribution_term,prose=attribution_prose,roles=_ATTR_FIELDS,keys=_attr_strata)
+
+
+def train_attribution_model(directory,*,manifest_sha256,partitions,out,hidden=8,epochs=3,seed=1729,
+                            parent_report=None,parent_sha256=None,schedule="once",runs=False,
+                            alphabet_check=None,alphabet_sha256=None):
+    from functools import partial
+    if runs:
+        alphabet=_checked_attr_alphabet(directory,manifest_sha256,alphabet_check,alphabet_sha256)
+    else:
+        require(alphabet_check is None and alphabet_sha256 is None,"unexpected attribution alphabet")
+        alphabet=manifest_sha256
+    def read(split):
+        return read_attribution_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                      split=split,operation=_OPERATIONS[split])
+    train,valid=read("train"),read("validation")
+    batches=[_attr_schedule(items,schedule,runs=runs) for items in _definition_batches(train)]
+    return _fit_copy(train,valid,batches,_attr_examples(valid,runs=runs),manifest_sha256=manifest_sha256,out=out,
+        hidden=hidden,epochs=epochs,seed=seed,parent_report=parent_report,parent_sha256=parent_sha256,
+        schedule=schedule,schema=_ATTR_RUNS if runs else _ATTR_FIT,
+        evaluate=partial(_attr_metrics,runs=runs),alphabet_check=alphabet)
+
+
+_ATTR_SEARCH="attribution-spellings/v1"
+
+
+def _attr_changes(fields):
+    """Change one modal cue, adjusting only the tags that it determines."""
+    restricted=fields[3].startswith("N")
+    for cue in (("shall","may","must") if restricted else ("shall","may","shall not","may not","must")):
+        mode=(source._NEG_MODES if restricted else source._MODES)[cue]
+        if fields[2]==cue or (fields[5]=="extent" and mode!="O"):
+            continue
+        v=list(fields)
+        v[2:4]=[cue,mode]
+        v[6]=_attr_options(v[5],mode)[0]
+        yield v
+
+
+def _attr_candidate(fields,direction,table,*,runs=False):
+    encode=direction=="encode"
+    value=attribution_term(fields) if encode else _attr_prose(fields)
+    words,_=_attr_stream(value,"decode" if encode else "encode",inputs={v:k for k,v in table.items()},runs=runs)
+    require(_attr_output(words.split(),direction,table,runs=runs)==value,"wrong attribution spelling")
+    return words
+
+
+def _attr_language(value,direction,*,runs=False):
+    stream,table=_attr_stream(value,direction,runs=runs)
+    if direction=="encode":
+        previous=source.modal_segment(value,key="source",flags=0,kind="s",container="p")
+        r=source.construction_segment(value,previous)
+        require(r["status"]=="hypothesis","no attributed relation")
+        pieces={k:value[slice(*v)] for k,v in r["positions"].items()}
+        status,actor,_=_attr_options(r["relation"],r["mode"])
+        fields=[value[:r["positions"]["argument"][0]],pieces["argument"],pieces["modal"],r["mode"],
+                pieces["verb"],r["relation"],status,actor,pieces["target"],pieces["end"]]
+        require(_attr_prose(fields)==value,"changed attribution wording")
+        direct=attribution_term(fields)
+    else:
+        fields=parse_attribution_term(value)
+        direct=_attr_prose(fields)
+    options={_attr_candidate(x,direction,table,runs=runs) for x in (fields,*_attr_changes(fields))}
+    return stream,table,sorted(options),direct
+
+
+def _compare_attributions(loaded,rows,*,runs=False):
+    from functools import partial
+    policy=_ATTR_SEARCH if not runs else _ATTR_RUNS
+    def decode(value,direction):
+        return _constrained_local(loaded,value,direction,language=partial(_attr_language,runs=runs),
+            stream_for=partial(_attr_stream,runs=runs),emit=partial(_attr_output,runs=runs),
+            policy=policy,observable_only=True,maximum=192)
+    return _compare_local(loaded,rows,policy=policy,generate=decode,keys=_attr_strata)
+
+
+# Preserve the independent status and two kinds of directive questions.
+# The frame for the subject acting need not be the one directing attribution.
+_ATTR_LEAN=r'''import USCode
+import USCodeStatusArguments
+namespace USCodeAttributionDecoder
+open USCodeBody USCodeLists USCodeAttribution USCodeModal USCodeMeanings USCodeAlternatives USCodeConjunctions
+set_option autoImplicit false
+
+inductive Relation where
+  | application | membership | extent | treatment | deeming | consideration | regard
+  | construction | interpretation | designation | commencement
+  deriving DecidableEq, Repr
+
+inductive Status where
+  | inclusion | exclusion | equivalence | unresolved
+  deriving DecidableEq, Repr
+
+inductive Role where
+  | available | absent
+  deriving DecidableEq, Repr
+
+structure Packet where
+  lead : String
+  argument : String
+  cue : String
+  mode : Mode
+  verb : String
+  relation : Relation
+  status : Status
+  role : Role
+  target : String
+  ending : String
+
+abbrev attributeOf := Packet.mk
+def Packet.prose (p : Packet) : String :=
+  p.lead ++ p.argument ++ " " ++ p.cue ++ " " ++ p.verb ++ " " ++ p.target ++ p.ending
+
+def Packet.headFirst (p : Packet) : Bool :=
+  [Relation.application,.membership,.extent].contains p.relation
+
+def Packet.headWord (p : Packet) := if p.headFirst then p.argument else p.target
+def Packet.condition (p : Packet) := if p.headFirst then p.target else p.argument
+
+def Packet.actor (p : Packet) : Option (String × String × String) :=
+  match p.role with
+  | .available => some (p.argument, p.verb, p.target)
+  | .absent => none
+
+def Packet.options (p : Packet) := alternatives p.mode
+
+-- A missing classification is an empty option. Its two completions
+-- leave the separate directive questions intact.
+def answer (s : Status) (body live head : Bool) : Option Bool :=
+  match s with
+  | .inclusion => some (testStatus formula_inclusion body live head)
+  | .exclusion => some (testStatus formula_exclusion body live head)
+  | .equivalence => some (testStatus formula_equivalence body live head)
+  | .unresolved => none
+
+def ValidAnswer (s : Status) (b v h : Bool) : Prop :=
+  match s with
+  | .inclusion => Conditional (v=true) .inclusion (h=true) (b=true) ↔
+      testStatus formula_inclusion b v h = true
+  | .exclusion => Conditional (v=true) .exclusion (h=true) (b=true) ↔
+      testStatus formula_exclusion b v h = true
+  | .equivalence => Conditional (v=true) .equivalence (h=true) (b=true) ↔
+      testStatus formula_equivalence b v h = true
+  | .unresolved => answer .unresolved b v h = none
+
+theorem reflectsStatus (s : Status) (b v h : Bool) : ValidAnswer s b v h := by
+  cases s with
+  | inclusion => exact model_inclusion b v h
+  | exclusion => exact model_exclusion b v h
+  | equivalence => exact model_equivalence b v h
+  | unresolved => exact rfl
+
+theorem reflectsActor (p : Packet) (f : Frame) (r : Reading) :
+    p.actor ≠ none → (projected r f.context () 0 ↔ unqualified f r = true) :=
+  fun _ => checkInstruction f r
+
+theorem noClassification (b v h : Bool) : answer .unresolved b v h = none := rfl
+
+theorem independentRoles (p : Packet) (f g : Frame) (r : Reading) :
+    (projected r f.context () 0 ↔ unqualified f r = true) ∧
+    (p.actor ≠ none → (projected r g.context () 0 ↔ unqualified g r = true)) :=
+  ⟨checkInstruction f r, reflectsActor p g r⟩
+
+#print axioms reflectsStatus
+#print axioms reflectsActor
+#print axioms noClassification
+#print axioms independentRoles
+'''
+
+_ATTR_GOAL="""(f : Frame) (r : Reading) :
+    r ∈ emitted.options → (projected r f.context () 0 ↔ unqualified f r = true)"""
+_ATTR_BODIES={
+    "reuse":"fun _ => checkInstruction f r",
+    "directions":("fun _ => ⟨fun h => (reflectedSingle f r).mp h,\n"
+                  "             fun h => (reflectedSingle f r).mpr h⟩"),
+}
+
+
+def _attr_readback():
+    """Reuse the original lexical mappings for the native consumer."""
+    from . import uscode_definitions as defs
+
+    s=defs._CONSTRUCTION_READBACK
+    return ("import USCodeAttributionDecoder\nopen USCodeBody USCodeAttributionDecoder\n" +
+        s[s.index("def readingName"):s.index("open USCodeAlternatives")]+
+        s[s.index("def attributed"):s.index("def inspectAttribution")]+
+        r'''
+def checkPacket (p : Packet) : Option (List String) := do
+  let intro := p.lead
+  let actor := p.argument
+  let cue := p.cue
+  let relation ← attributed p.verb
+  guard ((reprStr p.relation).endsWith ("." ++ relation))
+''' + s[s.index("  let instrument := intro.toLower"):s.index("  let body ← if bk==",s.index("def inspectAttribution"))]+
+        r'''
+  let kind := (["equivalence","exclusion","inclusion","unresolved"][dir]?).getD "invalid"
+  let actorLabel := if relation=="application" || relation=="membership" then "available" else "absent"
+  guard (mode == p.mode && (reprStr p.status).endsWith ("." ++ kind) &&
+         (reprStr p.role).endsWith ("." ++ actorLabel))
+  let (who,what) := match p.actor with
+    | some (a,b,c) => (a,b ++ " " ++ c)
+    | none => ("","")
+  return [intro,actor,cue,tag,p.verb,relation,kind,actorLabel,p.target,p.ending,p.prose,
+          p.headWord,p.condition,who,what,String.intercalate "," names]
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for chunk in decoded do
+      for (key,p) in chunk do
+        let some fields := checkPacket p | throw (IO.userError ("invalid attribution " ++ key))
+        h.putStrLn (String.intercalate "\t" (key :: fields))
+  IO.println "checked attribution roles"
+''')
+
+
+def _attr_declaration(row,term,*,strategies=False,recipe="reuse"):
+    from . import uscode_definitions as defs
+
+    values=parse_attribution_term(term)
+    _,arg,_,mode,verb,relation,status,actor,target,_=values
+    who,what=(arg,verb+" "+target) if actor=="available" else ("","")
+    head,condition=(arg,target) if relation in source._TARGET_FIRST else (target,arg)
+    require(recipe in _ATTR_BODIES and term==row["term"] and row["wording"]==_attr_prose(values)
+            and row["status"]==status and row["mode"]==mode and row["relation"]==relation
+            and row["participant"] is bool(who) and row["readings"]==_attr_options(relation,mode)[2],
+            "unbound attribution term")
+    expected=defs._tsv(row["id"],*values,row["wording"],head,condition,who,what,",".join(row["readings"]))
+    namespace="Attr"+sha(wire([row["id"],term]))
+    expr=re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+    labels="["+", ".join("."+s for s in row["readings"])+"]"
+    code=["namespace "+namespace,"def emitted : Packet := "+expr,
+          "theorem arguments : [emitted.headWord,emitted.condition] = ["+
+            _list_literal(head)+","+_list_literal(condition)+"] := rfl",
+          "theorem complete : emitted.options = "+labels+" := rfl",
+          "theorem statusOk (b v h : Bool) : ValidAnswer emitted.status b v h := reflectsStatus _ b v h",
+          "theorem actorOk : emitted.actor = "+(
+              "some ("+_list_literal(who)+","+_list_literal(verb)+","+_list_literal(target)+")" if who else "none")+" := rfl"]
+    names=["arguments","complete","statusOk","actorOk"]
+    for k,proof in _ATTR_BODIES.items():
+        if strategies or k==recipe:
+            names.append(k if strategies else "semantics")
+            code.append("theorem "+names[-1]+" "+_ATTR_GOAL+" :=\n  "+proof)
+    code.extend("#print axioms "+k for k in names)
+    code.append("end "+namespace+"\n")
+    return "\n".join(code),["USCodeAttributionDecoder."+namespace+"."+k for k in names],namespace,expected
+
+
+def _attr_module(rows,forecasts,*,strategies=False,recipe="reuse",runs=False):
+    from functools import partial
+    stream,output=partial(_attr_stream,runs=runs),partial(_attr_output,runs=runs)
+    module="USCodeAttributionDecoder.lean"
+    paths={"USCodeAttributionDecoder."+k:module for k in
+           ("reflectsStatus","reflectsActor","noClassification","independentRoles")}
+    code,items,attempts=[_ATTR_LEAN],[],[]
+    expected=bytearray()
+    require(rows and forecasts and all(len(v)==len(rows) for v in forecasts.values())
+            and len({r["id"] for r in rows})==len(rows),"invalid attribution predictions")
+    for j,row in enumerate(rows):
+        key=row["id"]
+        require(source._clause_key(key),"unexpected attribution identifier")
+        results={name:_replay_pair(row,v[j],stream,output) for name,v in forecasts.items()}
+        support=[name for name,(fwd,rev) in results.items() if fwd and (rev or not strategies)]
+        names=[]
+        if support:
+            term=forecasts[support[0]][j]["encode"]["value"]
+            require(all(forecasts[k][j]["encode"]["value"]==term for k in support),"different attribution predictions")
+            program,names,ns,observed=_attr_declaration(row,term,strategies=strategies,recipe=recipe)
+            require(not paths.keys() & set(names),"duplicate attribution theorem")
+            code.append(program)
+            paths.update(dict.fromkeys(names,module))
+            expected.extend(observed)
+            items.append("("+_list_literal(key)+", "+ns+".emitted)")
+        attempts.append(dict(id=key,row_sha256=sha(wire(row)),arms={k:{
+            "encode_exact":a,"decode_exact":b,"expected_proofs":names if k in support else []}
+            for k,(a,b) in results.items()}))
+    require(len(paths)==(6 if strategies else 5)*len(items)+4,"lost attribution theorem")
+    blocks=[]
+    for i in range(0,len(items),32):
+        block="block"+str(i)
+        blocks.append(block)
+        code.append("def "+block+" : List (String × Packet) := [\n  "+",\n  ".join(items[i:i+32])+"]\n")
+    code.append("def decoded : List (List (String × Packet)) := ["+",".join(blocks)+"]\n")
+    code.append("end USCodeAttributionDecoder\n")
+    return "".join(code),paths,attempts,bytes(expected)
+
+
+def _attr_check(inputs,exe,binaries,code,paths,expected,*,out):
+    from . import uscode_definitions as defs
+
+    build=defs._import_local(inputs,code,paths,executable=exe,binaries=binaries,
+                             module="USCodeAttributionDecoder",out=out)
+    dispatch=(defs._compiled_replay(inputs,receipt=build,script_source=_attr_readback(),expected=expected,
+                    out=out,executable=exe,expected_stdout="checked attribution roles\n")
+              if build["passed"] and expected else {"passed":False})
+    return {**build,"import_passed":build["passed"],"dispatch":dispatch,
+            "passed":bool(build["passed"] and dispatch["passed"] and dispatch["rows"]==expected.count(b"\n"))}
+
+
+def _attr_encoder_pin():
+    import inspect
+
+    return sha(wire([source._PREFIX_CONDITION.pattern,source._PREFIX_CONDITION.flags,
+        source._RESIDUAL_END.pattern,_ATTR_WORDS.pattern,_ATTR_VERB_RUN.pattern,_RUN_NONE.pattern,
+        _ATTR_LITERALS,_ATTR_MARKERS,_ACTION_TAILS,_ATTR_MODES,
+        *[inspect.getsource(fn) for fn in (_list_lex,_literal_map,_action_fold,_action_expand,_pack_list_tokens,
+        _unpack_list_tokens,_adjacent_word,_attr_runs,_attr_stream,_attr_output,_action_local_words,
+        _attr_pair,_definition_roster)]]))
+
+
+def check_attribution_runs(directory,*,manifest_sha256,partitions,constructions,status_arguments,bodies,crosswalk):
+    """Check grouping across the full roster before fitting, retaining every original exclusion."""
+    from . import uscode_definitions as defs
+    from functools import partial
+
+    m=defs._pinned_json(directory/"manifest.json",manifest_sha256)
+    raw=(directory/"decisions.jsonl").read_bytes()
+    require(m["schema"]==_ATTRIBUTIONS and sha(raw)==m["decisions"] and m["partitions"]==partitions.verification_summary()
+            and m["meaning_selected"] is False and all(m[k] is False for k in _LIMITS),"wrong attribution census")
+    decisions=list(map(json.loads,raw.splitlines()))
+    counts,pool,groups=Counter(),[],defaultdict(list)
+    pins={k:m[k] for k in ("constructions_sha256","status_arguments_sha256","bodies_sha256","crosswalk_sha256")}
+    sources=_attr_sources(constructions,status_arguments,bodies,crosswalk,partitions,**pins)
+    grouped=partial(_attr_pair,runs=True)
+    for r,old in zip(sources,decisions,strict=True):
+        require((r["id"],r["split"])==(old["id"],old["split"]),"different attribution source order")
+        _screen_modal_pair(r,counts,_attr_pair,"attribution token budget")
+        pool.append(r)
+        if "unsupported" in r:
+            counts["original_unsupported"]+=1
+            continue
+        for stream,name in ((_attr_pair,"plain"),(grouped,"runs")):
+            for direction in ("encode","decode"):
+                length=len(stream(r,direction)["source"].split())
+                key=name+":"+direction
+                counts[key]+=length
+                counts[key+":max"]=max(counts[key+":max"],length)
+                if old["decision"]=="selected" and old["split"]=="train":
+                    counts[key+":train"]+=length
+    for (r,reason),old in zip(_definition_roster(pool,pair=grouped),decisions,strict=True):
+        require(old["cluster"]==r["cluster"] and (old["decision"]!="selected" or reason is None),
+                "grouped attributions change a partition decision")
+        # A previous exclusion stays excluded, even if the second check
+        # distinguishes its spelling. Original membership is frozen.
+        if old["decision"]=="selected":
+            groups[r["split"]].append(r)
+        elif reason is None:
+            counts["retained_exclusions"]+=1
+    require(set(groups)==set(_OPERATIONS) and all(sha(b"".join(map(wire,rows)))==m["files"][k]["sha256"]
+            for k,rows in groups.items()),"different attribution source groups")
+    return dict(schema="legal-uslm-attribution-run-audit/v1",policy=_attr_encoder_pin(),
+                decisions=m["decisions"],manifest_sha256=manifest_sha256,counts=counts,screened=len(decisions),
+                selection_changed=False,cross_split_overlap=False,training=False,evaluation=False,**_LIMITS)
+
+
+def _checked_attr_alphabet(directory,manifest_sha256,path,pin):
+    from . import uscode_definitions as defs
+
+    require(path and pin,"grouping requires an attribution alphabet audit")
+    check=defs._pinned_json(path,pin)
+    meta=defs._pinned_json(directory/"manifest.json",manifest_sha256)
+    require(check["schema"]=="legal-uslm-attribution-run-audit/v1" and check["policy"]==_attr_encoder_pin()
+            and check["manifest_sha256"]==manifest_sha256 and check["screened"]==meta["counts"]["screened"]
+            and check["decisions"]==meta["decisions"]==file_sha(directory/"decisions.jsonl")
+            and all(check[k] is False for k in (*_LIMITS,"cross_split_overlap","training","evaluation","selection_changed")),
+            "different attribution alphabet")
+    return pin
+
+
+def _rank_attribution_models(models):
+    """Lexical grouping changes the loss denominator. Rank by free generations and model size."""
+    return _rank_definition_models(models,use_loss=False,
+        groups=("inclusion","exclusion","unresolved","equivalence","prefixed","role_ambiguous","41+","several"))
+
+
+def evaluate_attribution_models(directory,*,manifest_sha256,partitions,models,out,updates=(),proof_policy=None,
+                                alphabet_check=None,alphabet_sha256=None,**local):
+    """Lock on free validation before accessing held-out data. Check both grammatical control arms."""
+    from . import uscode_proof_feedback as feedback
+    import time
+    import torch
+
+    started=time.monotonic()
+    require(torch.get_num_threads()==1,"CPU evaluation configuration")
+    require(0<len(models) and len(models)+3*len(updates)<=24,"bounded attribution roster")
+    def read(split):
+        return read_attribution_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                      split=split,operation=_OPERATIONS[split])
+    train,valid=read("train"),read("validation")
+    verified=feedback._attribution_evidence(directory,manifest_sha256,local)
+    proof,inputs,exe,frames=verified
+    parents,replays=_fit_roster(models,manifest_sha256,train,valid,scheme=set(_ATTR_CODECS),
+        stages_for=lambda group,schedule,schema:_attr_schedule(group,schedule,runs=_ATTR_CODECS[schema]),
+        tune_for=lambda group,schema:_attr_examples(group,runs=_ATTR_CODECS[schema]))
+    if any(r["schema"]==_ATTR_RUNS for r in parents.values()):
+        _checked_attr_alphabet(directory,manifest_sha256,alphabet_check,alphabet_sha256)
+    else:
+        require(alphabet_check is None and alphabet_sha256 is None,"unexpected attribution alphabet")
+    for model in parents.values():
+        if model["schema"]==_ATTR_RUNS:
+            require(model["alphabet_check"]==alphabet_sha256 and model["grouping_policy"]==_attr_encoder_pin(),
+                    "wrong grouped attribution alphabet")
+        else:
+            require(model["alphabet_check"]==manifest_sha256,"different attribution encoding")
+    require(len({digest for _,digest in updates})==len(updates),"duplicate update")
+    for path,digest in updates:
+        matched=feedback.reopen_attribution_updates(path,digest,frames=frames,local=local,
+                         manifest_sha256=manifest_sha256,train=train,validation=valid,parents=parents)
+        replays.extend((*entry,digest) for entry in matched)
+    recipe,policy="reuse",None
+    if proof_policy is not None:
+        evidence,cache_pin,document,digest=proof_policy
+        wanted=feedback._pinned(Path(document),digest)
+        target=wanted["parent_sha256"]
+        require(target in parents,"unknown attribution proof parent")
+        location,=[p for p,v in models if v==target]
+        data=feedback._attr_strategy_data(directory,manifest_sha256,partitions,location,target,local,verified=verified)
+        policy=feedback._cached_list_policy(data,Path(evidence),cache_pin,attribution=True)
+        require(wire(policy)==wire(wanted) and digest==sha(wire(policy)),"changed attribution proof policy")
+        recipe=policy["preferred"]
+        policy=dict(cache=cache_pin,policy=digest,parent=target,updates=policy["updates"])
+    selected=_rank_attribution_models([r for _,_,r,_ in replays])
+    runs=_ATTR_CODECS[selected["schema"]]
+    lock=_freeze(replays,selected,schema="legal-uslm-attribution-evaluation/v1",
+        search_policy=_ATTR_RUNS if runs else _ATTR_SEARCH,models=models,updates=updates,
+        manifest_sha256=manifest_sha256,library_sha256=local["status_arguments_sha256"],
+        policy="validation both, worst status or challenge group, bound, cycles, smaller model",
+        extra={"runs":runs,"run_alphabet":alphabet_sha256,"proof_strategy":recipe,"proof_policy":policy,
+               "proof_body_bytes":len(_ATTR_BODIES[recipe].encode()),"role_selected":False,
+               "inputs":"one text part with original punctuation","source_archive":proof["source_archive"]})
+    rows,forecasts,results=_evaluate_locked(read,valid,replays,selected,out=out,lock=lock,
+        evaluate=lambda model,rs,report:_attr_metrics(model,rs,runs=_ATTR_CODECS[report["schema"]]),
+        compare=lambda model,rs:_compare_attributions(model,rs,runs=runs))
+    code,paths,attempts,expected=_attr_module(rows,forecasts,recipe=recipe,runs=runs)
+    (out/"attempts.json").write_bytes(wire(attempts))
+    require(len(paths)==5*expected.count(b"\n")+4,"different attribution proof count")
+    checked=_attr_check(inputs,exe,proof["binaries"],code,paths,expected,out=out)
+    return _finish_evaluation(out,lock,checked,results,attempts,started,
+        "One exact forward term per source, including controls. The grammar supplies both weak targets and the "
+        "deterministic control. Check separate status and directive readings. No meaning or authority selected.")

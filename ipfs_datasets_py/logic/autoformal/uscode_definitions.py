@@ -1896,11 +1896,14 @@ def _checked_capture(directory, pin, *, parent, schema, module, binaries, inputs
     raw = (directory/"receipt.json").read_bytes()
     require(sha(raw) == pin, "wrong upstream proof receipt")
     receipt = json.loads(raw)
+    # Most captures stage one include_str table alongside the compiled modules.
+    # Status arguments consume the table already embedded in USCodeAttribution.
+    extra = 0 if (schema,module)==(_STATUS_ARGUMENTS,"USCodeStatusArguments") else 1
     require(receipt["schema"] == schema and receipt["module"] == module
             and receipt["import_passed"] is True and receipt["passed"] is True
             and all(receipt[k] is False for k in _LIMITS)
             and all(receipt[k] == v for k, v in parent.items()) and receipt["objects"] == len(inputs)
-            and receipt["imported_objects"] == len(inputs)+1, "unrelated proof chain")
+            and receipt["imported_objects"] == len(inputs)+extra, "unrelated proof chain")
     u._stage_checked_files(directory, receipt["files"], keep=False)
     compiled = _checked_module(directory, receipt, binaries)
     meta = receipt["dispatch"]
@@ -6738,7 +6741,7 @@ def build_status_arguments(*,out,**local):
                        expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
     u._stage_checked_files(out,files,keep=False)
     result={"schema":_STATUS_ARGUMENTS,**_tree_pins(local),**_LIMITS,**imported,
-        "counts":counts,"same_owner":nearby,"objects":len(objects),"files":files,"imports_include_data":True,
+        "counts":counts,"same_owner":nearby,"objects":len(objects),"files":files,"imports_include_data":False,
         "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
         "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast,index,entity_cache,meta_ontology,dl)},
         "scope":"All repeated labels, including unknown or inconsistent assignments. "
@@ -6750,3 +6753,31 @@ def build_status_arguments(*,out,**local):
         "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
     (out/"receipt.json").write_bytes(wire(result))
     return result
+
+
+def local_status_arguments(*,status_arguments,status_arguments_sha256,**local):
+    """Reopen the pinned proof catalog, exact hypothesis programs and finite assignments."""
+    from . import legal_relational_contrast as contrast
+
+    parent,objects,exe,tables,records=local_constructions(**local)
+    checked=_checked_capture(status_arguments,status_arguments_sha256,
+        parent={**_tree_pins(local),"source_archive":parent["source_archive"]},
+        schema=_STATUS_ARGUMENTS,module="USCodeStatusArguments",binaries=parent["binaries"],inputs=objects)
+    folder=local["constructions"]
+    rows,terms,groups=_attribution_cache(folder,parent,records,tables)
+    code,paths,proofs=contrast.attribution_argument_proofs(_argument_schedules(groups,terms),tables)
+    counts=checked["counts"]
+    require(checked["source_sha256"]==sha(code.encode()) and checked["theorems_sha256"]==sha(wire(paths))
+            and checked["dispatch"]["source_sha256"]==sha(_STATUS_READBACK.encode())
+            and checked["files"]["arguments.json"]==sha(wire(proofs))
+            and checked["dispatch"]["rows"]==counts["observed_rows"]==len(rows)+counts["pairs"]
+            and len(rows)==counts["occurrences"] and counts["templates"]==len(proofs),
+            "changed attribution proof catalog")
+    frames=_pinned_json(folder/"frames.json",parent["files"]["frames.json"])
+    with (folder/"observed.tsv").open("rb") as f:
+        observed=[line for line in f if line.startswith(b"F\t")]
+    # The observation order in the original is by profile construction,
+    # whereas the archive's JSON keys are sorted by wire().
+    require(sorted(observed)==sorted(row for _,row in _construction_fields(frames))
+            and len(observed)==parent["counts"]["frames"],"unobserved status assignment")
+    return checked,objects,exe,frames
