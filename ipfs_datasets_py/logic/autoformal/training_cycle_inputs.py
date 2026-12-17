@@ -619,6 +619,20 @@ def _reviewed_check_trust_successor(previous, selected, require):
             and (any(new_registry[name] > old_registry[name] for name in counters)
                  or selected["expected_registry_sha256"] == previous["expected_registry_sha256"]),
             "current trust registry is not a comparable generation of the previous stage")
+    if new_registry["revocation_generation"] == old_registry["revocation_generation"]:
+        from .legal_graph_review import _time
+
+        def preserves_revocation(previous_time, current_time):
+            return current_time is not None and _time(current_time) <= _time(previous_time)
+
+        current_keys = {key["key_id"]: key["revoked_at_utc"] for key in new_registry["keys"]}
+        current_principals = {row["principal_id"]: row["revoked_at_utc"]
+                              for row in new_registry["revoked_principals"]}
+        require(all(preserves_revocation(key["revoked_at_utc"], current_keys.get(key["key_id"]))
+                    for key in old_registry["keys"] if key["revoked_at_utc"] is not None)
+                and all(preserves_revocation(row["revoked_at_utc"], current_principals.get(row["principal_id"]))
+                        for row in old_registry["revoked_principals"]),
+                "archived revocation cannot be removed or postponed at an unchanged revocation generation")
 
 
 def _reviewed_replacement_pairs(transition):

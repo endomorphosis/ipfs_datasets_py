@@ -3427,6 +3427,98 @@ def test_source_bound_v5_successor_keeps_source_trust_through_staging_and_decode
                    expected_bound_component_inputs_sha256=older["expected_bound_component_inputs_sha256"]))
 
 
+@pytest.mark.parametrize("claim_revocation", ("key_removed", "principal_postponed"))
+@pytest.mark.parametrize("phase", ("staging", "decoder"))
+def test_source_bound_v5_cannot_lose_an_archived_revocation_in_the_same_generation(
+        tmp_path, monkeypatch, claim_revocation, phase):
+    from datetime import timedelta
+
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as auth
+
+    data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path, stage=False)
+    consumer = data.fixtures.owner
+    original = data.bound_component_inputs[data.key]
+    replay = original["preparation_inputs"]["binding_replay_inputs"]
+    request = original["report"]["context_bindings"][0]["request_cid"]
+    ordinal = next(row["queue_ordinal"] for row in original["preparation_inputs"]["binding_report"]["records"]
+                   if row["request_cid"] == request)
+    claim = replay["binding_groups"][ordinal]["reviews"][0]
+    admitted = data.options["admission_inputs"][data.key]
+    now = auth._time(admitted["at_time_utc"])
+    scheduled = (now + timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    delayed = (now + timedelta(seconds=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def selected(registry):
+        policy = data.deepcopy(replay["binding_policy"])
+        return dict(original, current_source_binding_trust=_mixed_cycle_trust_pins(registry, policy))
+
+    def cycle_options(handoff, options):
+        admission_sha = consumer.reviewed_admission_inputs_sha256(admitted)
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(data.rows, **dict(
+            data.consumer_options, expected_admission_inputs_sha256=admission_sha,
+            bound_component_inputs=handoff))
+        assert binding.receipt()["status"] == "ready"
+        components = [dict(options["successor_components"][0], admission_inputs_sha256=admission_sha)]
+        bound = {data.key: handoff}
+        return dict(options, successor_binding={data.key: binding}, bound_component_inputs=bound,
+                    expected_bound_component_inputs_sha256=consumer.reviewed_admission_inputs_sha256(bound),
+                    successor_components=components, expected_successor_components_sha256=data.fixtures.digest(components))
+
+    registry = data.deepcopy(replay["binding_registry"])
+    registry["generation"] += 1
+    registry["revocation_generation"] += 1
+    if claim_revocation == "key_removed":
+        key = next(key for key in registry["keys"] if key["key_id"] == claim["key_id"])
+        key["revoked_at_utc"] = scheduled
+    else:
+        registry["revoked_principals"].append(
+            {"principal_id": claim["principal_id"], "revoked_at_utc": scheduled})
+    original_selection = selected(registry)
+    parent = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(
+        data.registry, **cycle_options(original_selection, data.options))
+    admitted["at_time_utc"] = scheduled
+    with pytest.raises(consumer.SourceSpanConsumerBindingError, match="current_trust_.*_revoked"):
+        cycle_options(original_selection, data.options)
+
+    successor_registry = data.deepcopy(registry)
+    successor_registry["generation"] += 1
+    if claim_revocation == "key_removed":
+        key = next(key for key in successor_registry["keys"] if key["key_id"] == claim["key_id"])
+        key["revoked_at_utc"] = None
+    else:
+        successor_registry["revoked_principals"][0]["revoked_at_utc"] = delayed
+    output = tmp_path / "successor"
+    successor = _reviewed_successor_options(
+        data, dict(data.options, transition=data.deepcopy(data.options["transition"])),
+        data.registry, parent, output)
+    successor = cycle_options(selected(successor_registry), successor)
+    message = "archived revocation.*unchanged revocation generation"
+    if phase == "staging":
+        calls = data.registry.stage_calls
+        with pytest.raises(ValueError, match=message):
+            inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **successor)
+        assert data.registry.stage_calls == calls
+        assert not output.exists()
+    else:
+        # Construct the exact legacy stage to exercise independent decoder replay.
+        with monkeypatch.context() as historical:
+            historical.setattr(inputs, "_reviewed_check_trust_successor", lambda *args: None)
+            archived = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **successor)
+
+        class NoTokenizer:
+            def __getattribute__(self, name):
+                pytest.fail("invalid source revocation reached tokenizer: " + name)
+
+        with pytest.raises(ValueError, match=message):
+            inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+                data.registry, **dict(data.kwargs, stage_artifact=archived,
+                    expected_stage_sha256=archived["sha256"], tokenizer=NoTokenizer(),
+                    expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(
+                        successor["admission_inputs"]),
+                    current_bound_component_inputs=successor["bound_component_inputs"],
+                    expected_bound_component_inputs_sha256=successor["expected_bound_component_inputs_sha256"]))
+
+
 @pytest.mark.parametrize("profile", [None, "complete-reviewed-norm-admission/v2", "v3", True])
 def test_reviewed_mixed_cycle_v4_requires_exact_explicit_admission_profile_before_callbacks(profile):
     for function in (inputs.stage_reviewed_mixed_cycle_inputs_v4,
