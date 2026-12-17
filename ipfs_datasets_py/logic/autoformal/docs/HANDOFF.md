@@ -7978,3 +7978,31 @@ The existing mixed-sort admission still requires separate signed
 meaning and permitted uses. The official Title 10 cohort remains
 pending independent decisions about governing edition, applicability,
 and meaning.
+
+### Require healthy custody for the Lean version observation
+
+The generic Lean backend now checks both the version observation and
+the compiler result for clean workspace closure. When the runner
+supplies native lifecycle evidence, it must cover the returned PID
+and confirm cleanup. An invalid first observation cannot populate
+the native identity cache or start compilation. A clean retry can
+populate the cache, and subsequent calls reuse that identity.
+
+Three authored custody faults issued proofs before the change.
+The combined kernel and proof-cache suite passed 908 local cases,
+including nine runs on installed AArch64 Lean 4.34.1.
+
+### Replay the recovered Title 10 pending source packet
+
+The recovered November 11 source packet preserves all four occurrence
+records, contexts, and blank guides. The current replay uses the
+verified documents and retains both published §7214 alternatives.
+The original question IDs remain attached to their occurrences.
+This is a fresh pending packet. The exact November 20 packet identity
+remains unverified.
+
+Typed response, adjudication, application, history, and source binding
+all replay the same four groups. There are 36 unanswered source and
+context slots and 28 deferred questions. With unavailable review trust,
+the replay yields zero authenticated answers, selections, or eligible
+bindings. Each stage and its replay inputs have a durable digest.

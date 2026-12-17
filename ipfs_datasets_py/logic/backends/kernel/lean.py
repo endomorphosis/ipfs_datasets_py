@@ -1363,6 +1363,19 @@ def parse_lean_axiom_report(
         return None
 
 
+def _native_lifecycle_matches(process: ToolRunResult) -> bool:
+    """If the runner supplies custody evidence, require it to cover this call."""
+    lifecycle = process.native_lifecycle
+    return lifecycle is None or (
+        type(lifecycle) is NativeToolLifecycleObservation
+        and type(lifecycle.leader) is NativeProcessIdentity
+        and type(lifecycle.leader.pid) is int
+        and type(process.pid) is int and process.pid > 0
+        and lifecycle.leader.pid == process.pid
+        and lifecycle.cleanup_confirmed is True
+    )
+
+
 def evaluate_lean_kernel_output(
     process: ToolRunResult,
     *,
@@ -1392,14 +1405,7 @@ def evaluate_lean_kernel_output(
     if process.workspace_cleaned is not True:
         diagnostics.append("lean compiler workspace cleanup was not confirmed")
         return False, None, bound_diagnostics(diagnostics)
-    lifecycle = process.native_lifecycle
-    if lifecycle is not None and (
-        type(lifecycle) is not NativeToolLifecycleObservation
-        or type(lifecycle.leader) is not NativeProcessIdentity
-        or type(lifecycle.leader.pid) is not int
-        or type(process.pid) is not int or process.pid <= 0
-        or lifecycle.leader.pid != process.pid or lifecycle.cleanup_confirmed is not True
-    ):
+    if not _native_lifecycle_matches(process):
         diagnostics.append("lean compiler process cleanup was not confirmed for the returned invocation")
         return False, None, bound_diagnostics(diagnostics)
 
@@ -1645,7 +1651,8 @@ class LeanKernelBackend:
                 if observation_usage is not None:
                     observation_usage["output_bytes"] = len(result.stdout.encode("utf-8")) + len(result.stderr.encode("utf-8"))
                 if (not result.ok or result.error or result.output_truncated or result.stderr
-                        or result.workspace_limit_exceeded or not result.workspace_cleaned):
+                        or result.workspace_limit_exceeded or result.workspace_cleaned is not True
+                        or not _native_lifecycle_matches(result)):
                     raise LeanKernelError("bounded native Lean version probe failed")
                 if result.runtime is not version_request.runtime:
                     raise LeanKernelError("returned Lean runtime differs from the selected version runtime")

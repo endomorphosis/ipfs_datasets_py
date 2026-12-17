@@ -3087,6 +3087,18 @@ def test_lean_compiler_result_requires_selected_runtime(monkeypatch, runtime, fa
         assert outcome.receipt.axiom_report is None
 
 
+def _modeled_native_lifecycle(*, leader_reaped=True):
+    from ipfs_datasets_py.logic.backends.process import NativeProcessIdentity, NativeToolLifecycleObservation
+
+    return NativeToolLifecycleObservation(
+        parent_pid=2, parent_birth_ticks=1, leader=NativeProcessIdentity(123, 4, 2, 123, 123),
+        observed_descendants=(), leader_reaped=leader_reaped, descendant_tracking_complete=True,
+        group_scan_complete=True, remaining_group_members=(), remaining_tracked_descendants=(),
+        readers_started=2, readers_joined=2, stdin_writer_started=0, stdin_writer_joined=0,
+        workspace_device=7, workspace_inode=8, workspace_removed=True,
+    )
+
+
 @pytest.mark.parametrize(
     ("process_changes", "lifecycle_changes", "reason"),
     [
@@ -3103,23 +3115,15 @@ def test_lean_compiler_result_requires_selected_runtime(monkeypatch, runtime, fa
 )
 def test_lean_compiler_requires_clean_final_custody(monkeypatch, process_changes, lifecycle_changes, reason):
     from dataclasses import replace
-    from ipfs_datasets_py.logic.backends.process import NativeProcessIdentity, NativeToolLifecycleObservation
 
     runner, invocations = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
     original_run = runner.run
-    leader = NativeProcessIdentity(123, 4, 2, 123, 123)
-    lifecycle = NativeToolLifecycleObservation(
-        parent_pid=2, parent_birth_ticks=1, leader=leader, observed_descendants=(),
-        leader_reaped=True, descendant_tracking_complete=True, group_scan_complete=True,
-        remaining_group_members=(), remaining_tracked_descendants=(),
-        readers_started=2, readers_joined=2, stdin_writer_started=0, stdin_writer_joined=0,
-        workspace_device=7, workspace_inode=8, workspace_removed=True,
-    )
+    lifecycle = _modeled_native_lifecycle()
 
     def modeled_result(tool_request, **kwargs):
         result = original_run(tool_request, **kwargs)
         assert result.returncode == 0 and result.command == tool_request.argv
-        return replace(result, **({"pid": leader.pid,
+        return replace(result, **({"pid": lifecycle.leader.pid,
             "native_lifecycle": replace(lifecycle, **lifecycle_changes)} | process_changes))
 
     monkeypatch.setattr(runner, "run", modeled_result)
@@ -3197,6 +3201,10 @@ def test_lean_version_result_requires_selected_runtime(monkeypatch, tmp_path, ru
     pytest.param({"error": "modeled version capture failed"}, id="runner-error"),
     pytest.param({"workspace_limit_exceeded": True}, id="workspace-limit"),
     pytest.param({"workspace_cleaned": False}, id="workspace-cleanup"),
+    pytest.param({"workspace_cleaned": 1}, id="nonboolean-cleanup"),
+    pytest.param({"pid": 123, "native_lifecycle": _modeled_native_lifecycle(leader_reaped=False)},
+                 id="live-leader"),
+    pytest.param({"pid": 124, "native_lifecycle": _modeled_native_lifecycle()}, id="different-leader"),
 ])
 def test_lean_version_receipt_caches_only_healthy_native_observations(monkeypatch, tmp_path, failure):
     from dataclasses import replace
@@ -3212,8 +3220,10 @@ def test_lean_version_receipt_caches_only_healthy_native_observations(monkeypatc
         if tool_request.argv[-1] != "--version":
             return original_run(tool_request, **kwargs)
         version_requests.append(tool_request)
+        lifecycle = _modeled_native_lifecycle()
+        observation = {"pid": lifecycle.leader.pid, "native_lifecycle": lifecycle}
         return replace(_lean_output("Lean (version test)\n"), command=tool_request.argv,
-            **(failure if len(version_requests) == 1 else {}))
+            **(observation | (failure if len(version_requests) == 1 else {})))
 
     monkeypatch.setattr(runner, "run", modeled_result)
     backend = LeanKernelBackend(executable=str(executable), runner=runner,
