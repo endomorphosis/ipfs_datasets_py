@@ -1,6 +1,39 @@
 # Training and experiment history
 
 
+## Verify shorter proof repair with a bounded Lean fallback
+
+The fixed constructive baseline and the frozen checked-feedback
+router each solved 12 of 12 fictional diagnostic goals using one
+attempt per goal and 113 proof-body bytes per acceptance. A frozen
+repair policy tried an existing short reflexivity recipe first on
+goals with an equality cue. It submitted the full constructive recipe
+if Lean rejected the short proof. Both proposals required the same
+exact declaration, expected proposition, and empty axiom report.
+The cue establishes no proof authority.
+
+This route kept all 12 accepted goals at 70.5 mean proof bytes.
+The seven dependency groups give a group-balanced mean of 81.43
+bytes. The route made 17 logical attempts, compared with 12 for
+fixed constructive and 19 for unconditional short-first repair.
+Attempted bodies totaled 901 bytes compared with 1,356 for fixed
+constructive. One cue-selected attempt alone solved seven goals.
+Lean refused the short candidate in all five premise-dependent
+cases and accepted their constructive repairs. All twelve independent
+witnesses and all five closed counterexamples checked.
+
+On the earlier twelve-goal retention panel, repair kept the same
+three accepted goals. Mean accepted proof length fell from 113 to
+45 bytes. It used 14 logical attempts instead of 22 for unconditional
+short-first repair. The verifier replayed 12 exact candidate receipts
+and 12 checker receipts and compiled 12 new candidate pairs. The
+experiment used fixed proof bodies and frozen weights. It measures
+length and checked proof routing on supplied goals. Statutory
+source-to-Lean accuracy remains unmeasured by this comparison.
+
+[Diagnostic, dependency groups, and retention readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/bounded-kernel-proof-repair-5PhsysyM/CLOSED-diagnostic-and-retention-audited.json)
+
+
 ## Compare bounded proof routing with native feedback and length cost
 
 Lean 4.34.1 completed the fixed matrix of 19 recipes on ten declared

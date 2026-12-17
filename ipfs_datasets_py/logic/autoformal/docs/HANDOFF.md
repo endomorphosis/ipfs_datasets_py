@@ -8388,3 +8388,36 @@ withheld from reconstruction. The interpretation and legal admission
 decisions remain pending.
 
 [Corpus readback, reviewer handoff, and Lean evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-remaining-resume1024-pilot-and-checked-router.json)
+
+## Carry the selected governing definition through paired V4 retrieval
+
+On the same signed fictional query and index, the actual lexical and
+raw fixed-vector rankers both completed. The original fixture omitted
+governing definitions and both context consumers refused it. The
+existing fixture option for complete definitions supplied six admitted
+fictional TRAIN units and eight formal views to a separate matched
+run. Both rankers selected five views. After alias deduplication, the
+V4 preparation and consumption APIs returned four complete lexical
+examples and three complete raw-vector examples. Both retained the
+governing definition for the selected norm. GTE inference, learned
+projection and decoder output quality remain outside this result.
+
+[Exact paired V4 receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/current-v4-fixed-rank-complete-context-YTnbvyVU/actual-fixed-pair-definition-complete-report.json)
+
+## Verify the official review census through batch 1,536
+
+The pinned `us/pl/119/102` continuation reached 1,536 of 4,993
+batches. The independent readback rehashed all 1,024 predecessor
+completion records and reopened every new paired bundle. It verified
+the source geometry, measured span totals for each document, and
+disjoint physical anchors. The new batches add 4,723 documents,
+34,977 paired source spans, and 16,197 pending review requests.
+
+Across the earlier stages and this continuation, 20,306 of the
+50,181 distinct document anchors in the measured literal plan now
+have documentary packets. Those packets contain 159,154 paired spans
+and 71,628 pending review requests. Source review decisions, Lean
+formalization, and training eligibility remain pending for this
+documentary population.
+
+[Exact readback and continuation pins](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-remaining-prefix1536-readback-aZcbUC8x/verified-grouped-remaining-prefix-1536.json)
