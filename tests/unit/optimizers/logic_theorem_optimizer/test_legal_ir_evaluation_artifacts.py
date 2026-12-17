@@ -4498,6 +4498,45 @@ def test_reviewed_digest_omitted_retention_refuses_route_downgrades(
         _compare_reviewed_retention(*panels)
 
 
+@pytest.mark.parametrize("fixture_name", ["reviewed_digest_omitted_retention_artifacts",
+                                         "reviewed_terminal_retention_artifacts"])
+@pytest.mark.parametrize("damage", ["target_access", "training_access", "admission_claim",
+    "supplied_examples", "unknown_field", "prepared_records", "row_token_hash", "pipeline"])
+def test_reviewed_digest_omitted_retention_refuses_identically_resealed_source_input_receipts(
+        request, fixture_name, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    panels = []
+    for artifact in request.getfixturevalue(fixture_name)["normal"]:
+        offered = artifact.to_dict()
+        call = offered["metadata"]["source_generation_observation"]["last_call"]
+        receipt = call["input_receipt"]
+        if damage == "target_access":
+            receipt["target_access_performed"] = True
+        elif damage == "training_access":
+            receipt["training_stage_access_performed"] = True
+        elif damage == "admission_claim":
+            receipt["corpus_admitted"] = True
+        elif damage == "supplied_examples":
+            receipt["supplied_examples"] = "retrieved"
+        elif damage == "unknown_field":
+            receipt["extra_context"] = {"retrieved": ["fictional reference"]}
+        elif damage == "prepared_records":
+            receipt["prepared_records_sha256"] = call["source_records_sha256"] = "not-a-digest"
+        elif damage == "row_token_hash":
+            del receipt["row_commitments"][0]["source_token_ids_sha256"]
+        elif damage == "pipeline":
+            receipt["tokenizer_contract"]["pipeline_bytes"] = True
+        panels.append(_reseal_reviewed_retention(artifact, offered))
+
+    def unexpected_score(*_args):
+        pytest.fail("invalid source input receipt reached retention scoring")
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", unexpected_score)
+    with pytest.raises(ValueError, match="normal retention.*source input receipt"):
+        _compare_reviewed_retention(*panels)
+
+
 @pytest.mark.parametrize("damage", ("seconds", "source-budget", "output-budget", "source-code", "tokenizer", "source-wire"))
 def test_reviewed_digest_omitted_retention_freezes_noncheckpoint_inputs(
         reviewed_digest_omitted_retention_artifacts, damage, monkeypatch):

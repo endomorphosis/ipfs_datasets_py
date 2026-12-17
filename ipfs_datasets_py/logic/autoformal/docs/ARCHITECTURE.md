@@ -773,6 +773,23 @@ The closed actual-tokenizer capacity operation covers 18 complete rows: six sour
 
 
 
+## Replay source-only inputs before accepting saved outputs
+
+The V11 and V12 parent reconstructs each input from the original row ID,
+source text, empty example lists and the separately pinned selection
+context. The tokenizer runs on those inputs without access to the reference
+target. The complete input receipt, arguments and prepared-record digests
+must agree. The same tokenizer decodes nonempty EOS bodies for comparison
+with the saved text. In V12, each raw row must also identify the unit in
+both the request and the reconstructed receipt. A batch exception after
+preparation still requires the receipt and cannot supply generated rows.
+
+V11 retention can compare saved observations without opening the original
+request. It checks source and tokenizer contracts, digest formats, bounded
+counts and absence of target access or asserted authority even if the two
+observations agree. Only the original parent has the inputs for a full
+replay. Neither path authenticates the producer or confers a legal review.
+
 ## Explicit V11 termination and retention
 
 The V11 source-only parent accepts the existing greedy generation policy

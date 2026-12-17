@@ -491,6 +491,23 @@ recompile to the original fields. Eight baseline controls changed the
 condition on round trip. All 484 selected local reconstruction and
 compiler cases passed with the three tracked benchmark fixtures present.
 
+## Verify what the decoder received before scoring saved generations
+
+LIR-19 and LIR-20 now rebuild V11 and V12 source-only input receipts
+using the original request and tokenizer. Replacing the claimed arguments,
+token commitments, input records or access flags in every saved copy no
+longer suffices. The V12 check covers exceptions after input preparation.
+Identical malformed V11 receipts also fail before retention scoring.
+
+Local checks passed 322 inference cases, 76 retention cases on saved
+fictional observations, and one separate signed fictional V12 replay using
+a real tokenizer and an in-process test backend. Two existing assertions
+initially expected a later diagnostic. They now distinguish tampering with
+the call itself from changing only the evaluation. No model, training,
+statutory review or native proof ran. Historical observations retain their
+original producer identities. A fresh matched comparison still requires
+the original requests, both checkpoints and eligible reviewed examples.
+
 ## Compare V11 outputs within one termination policy
 
 LIR-19 and LIR-20 now carry the worker's explicit canonical-body EOS

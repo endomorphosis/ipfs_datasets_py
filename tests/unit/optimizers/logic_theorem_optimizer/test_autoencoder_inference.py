@@ -3871,18 +3871,35 @@ def test_reviewed_inference_old_callback_cannot_admit_digest_omitted_policy(tmp_
         inference._check_reviewed_generation_policy(request, policy)
 
 
+def _reviewed_saved_fixture_tokenizer(worker, assets, native, special):
+    from transformers import PreTrainedTokenizerFast
+
+    options = json.loads(Path(assets["recipe_artifact"]["path"]).read_bytes())["tokenizer"]
+    frontend = PreTrainedTokenizerFast(tokenizer_object=native,
+        bos_token=options["bos_token"], eos_token=options["eos_token"],
+        unk_token=options["unk_token"], pad_token=options["pad_token"],
+        model_max_length=options["model_max_length"],
+        clean_up_tokenization_spaces=options["clean_up_tokenization_spaces"])
+    return worker.ReviewedPretrainedTokenizer(frontend, **special)
+
+
 def _reviewed_v11_bind_saved_source_control(worker, inputs, request, generation, offered, *, reference_target):
     """Build the fictional source commitments independently of the saved outputs."""
     call = generation["last_call"]
-    receipt = call["input_receipt"]
-    tokenizer = receipt["tokenizer_contract"]
+    from tokenizers import Tokenizer
+
+    assets = request["assets"]
+    native = Tokenizer.from_file(assets["tokenizer_artifact"]["path"])
+    special = {key: call["input_receipt"]["tokenizer_contract"][key] for key in
+               ("vocab_size", "bos_token_id", "eos_token_id")}
+    tokenizer = _reviewed_saved_fixture_tokenizer(worker, assets, native, special)
     profile = "reviewed-source-selection-context/v2"
     selection = {"schema": "caller-known-interpretation-selection/v1",
         "interpretation_id": "fixture:interpretation", "selection_mode": "identifier_only"}
     governing = {"jurisdiction": "fixture:jurisdiction", "instrument_id": "fixture:instrument",
         "governing_edition": "fixture:edition", "legal_as_of_utc": "2025-01-01T00:00:00Z",
         "valid_from_utc": "2025-01-01T00:00:00Z", "valid_until_utc": None}
-    rows, arguments, records, row_commitments = [], [], [], []
+    rows, arguments = [], []
     for identity, unit in offered:
         binding = {"source_version_cid": "fixture:version", "occurrence_cid": unit,
             "document_revision": "fixture:revision"}
@@ -3891,15 +3908,6 @@ def _reviewed_v11_bind_saved_source_control(worker, inputs, request, generation,
         source_text = f"Fictional saved-output control for {unit}."
         arguments.append({"id": identity, "source_text": source_text,
             "context": {"permitted": [], "retrieved": []}})
-        wire = inputs._reviewed_wire({"profile": profile, "source_text": source_text,
-            "governing_context": governing, "source_binding": binding, "selection_context": selection})
-        tokens = [tokenizer["bos_token_id"], *wire, tokenizer["eos_token_id"]]
-        records.append({"id": identity, "unit_id": unit, "source_wire": wire.decode("utf-8"),
-            "source_token_ids": tokens})
-        row_commitments.append({"id": identity, "unit_id": unit,
-            "source_text_sha256": worker._digest(source_text.encode("utf-8")),
-            "source_wire_sha256": worker._digest(wire),
-            "source_token_ids_sha256": worker._digest(inputs._reviewed_wire(tokens))})
 
     references = [{"id": argument["id"], "source_text": argument["source_text"],
         "canonical_ir": reference_target} for argument in arguments]
@@ -3919,18 +3927,12 @@ def _reviewed_v11_bind_saved_source_control(worker, inputs, request, generation,
     generation["calls"] = 1
     generation["input_commitment_sha256"] = worker._digest(inputs._reviewed_wire(commitment))
     generation["input_profile_id"] = "reviewed-decoder-digest-omitted-producer/v1:" + generation["input_commitment_sha256"]
-    call["source_arguments_sha256"] = worker._digest(inputs._reviewed_wire(arguments))
-    call["source_records_sha256"] = worker._digest(inputs._reviewed_wire(records))
-    receipt.update(schema="reviewed-decoder-generation-input-receipt/v1",
-        profile="source-only-reviewed-decoder-generation-inputs/v1",
-        source_profile=profile, record_count=len(offered), source_contexts_sha256=contexts_sha,
-        source_arguments_sha256=call["source_arguments_sha256"],
-        selection_context_sha256=worker._digest(inputs._reviewed_wire(selection)),
-        prepared_records_sha256=call["source_records_sha256"], row_commitments=row_commitments,
-        max_source_tokens=request["max_source_tokens"], supplied_examples="empty_only",
-        **dict.fromkeys(("semantic_selection_supported", "source_facts_authenticated",
-            "current_admission_replayed", "backend_execution_authorized", "target_access_performed",
-            "training_stage_access_performed", "proof_authority", "corpus_admitted"), False))
+    prepared = inputs.prepare_reviewed_decoder_generation_inputs(
+        arguments, source_contexts=contexts, expected_source_contexts_sha256=contexts_sha,
+        tokenizer=tokenizer, max_source_tokens=request["max_source_tokens"])
+    receipt = call["input_receipt"] = prepared["receipt"]
+    call["source_arguments_sha256"] = receipt["source_arguments_sha256"]
+    call["source_records_sha256"] = receipt["prepared_records_sha256"]
 
 
 def _reviewed_v11_saved_evaluation(worker, inputs, request, generation):
@@ -3971,7 +3973,7 @@ def _reviewed_v11_saved_control(tmp_path, disposition, *, model_vocab_padding=0,
         return {"path": str(path), "bytes": len(raw), "sha256": _sha(path)}
 
     assets, native, special = _reviewed_saved_text_assets(
-        put, digest_omitted=True, strip_x=disposition == "invalid_empty_text")
+        put, digest_omitted=True, strip_tilde=disposition == "invalid_empty_text")
     request["assets"].update(assets)
     body = native.encode(full_text, add_special_tokens=False).ids
     request["max_output_tokens"] = policy["max_output_tokens"] = len(body) + 3
@@ -3999,7 +4001,7 @@ def _reviewed_v11_saved_control(tmp_path, disposition, *, model_vocab_padding=0,
         "invalid_no_text": ("invalid", [bos, 0xC3, eos], None, "invalid_output_transport"),
         "invalid_text": ("invalid", [bos, *native.encode("{", add_special_tokens=False).ids, eos],
                          "{", "invalid_complete_norm_json"),
-        "invalid_empty_text": ("invalid", [bos, *native.encode("x", add_special_tokens=False).ids, eos],
+        "invalid_empty_text": ("invalid", [bos, *native.encode("~", add_special_tokens=False).ids, eos],
                                "", "invalid_complete_norm_json"),
     }
     outcome, tokens, text, reason = outcomes[disposition]
@@ -4015,11 +4017,7 @@ def _reviewed_v11_saved_control(tmp_path, disposition, *, model_vocab_padding=0,
     commitment = {**policy, "source_sha256": request["source_sha256"],
         "exposure_sha256": worker._digest(inputs._reviewed_wire(exposure)),
         "supplied_context_supported": "empty_permitted_and_retrieved_only"}
-    pipeline = native.to_str().encode("utf-8")
-    tokenizer = {"schema": "reviewed-decoder-tokenizer-contract/v2",
-        "bos_token_id": bos, "eos_token_id": eos, "vocab_size": vocab,
-        "pipeline_kind": "fixture_byte_level", "pipeline_sha256": worker._digest(pipeline),
-        "pipeline_bytes": len(pipeline)}
+    tokenizer = special
     generation = {"schema": "reviewed-decoder-digest-omitted-source-producer-observation/v1",
         "input_commitment": commitment,
         "last_call": {"completed": True, "entry_pair_match": True, "exit_pair_match": True,
@@ -4080,23 +4078,22 @@ def test_reviewed_inference_v11_terminal_saved_result_keeps_its_distinct_scope(t
 @pytest.mark.parametrize("disposition", ["abstained", "incomplete", "invalid_no_text", "invalid_text", "complete"])
 def test_reviewed_inference_v11_saved_raw_assembled_dispositions_preserved(tmp_path, disposition, monkeypatch):
     worker, _, request, generation, _, write = _reviewed_v11_saved_control(tmp_path, disposition)
-    if disposition in {"abstained", "incomplete"}:
-        def unexpected_replay(*args, **kwargs):
-            pytest.fail("non-EOS or empty EOS body reopened the tokenizer")
-        monkeypatch.setattr(inference, "_reviewed_generation_tokenizer", unexpected_replay)
-    elif disposition == "invalid_no_text":
-        load = inference._reviewed_generation_tokenizer
+    if disposition in {"abstained", "incomplete", "invalid_no_text"}:
+        replay = inference._replay_saved_source_inputs
 
-        class FailedTransport:
-            def decode(self, _tokens, *, skip_special_tokens):
-                assert skip_special_tokens is False
+        class OutputTransport:
+            def __init__(self, decoder):
+                self.eos_token_id = decoder.eos_token_id
+
+            def decode(self, tokens):
+                if disposition != "invalid_no_text":
+                    pytest.fail("non-EOS or empty EOS body attempted output decoding")
                 raise UnicodeError("fictional pinned backend transport error")
 
-        def load_failed_transport(*args, **kwargs):
-            load(*args, **kwargs)
-            return FailedTransport()
+        def observe_inputs(*args, **kwargs):
+            return OutputTransport(replay(*args, **kwargs))
 
-        monkeypatch.setattr(inference, "_reviewed_generation_tokenizer", load_failed_transport)
+        monkeypatch.setattr(inference, "_replay_saved_source_inputs", observe_inputs)
     original = worker._json_bytes(generation)
     cycle = write(); before = {name: Path(ref["path"]).read_bytes() for name, ref in cycle["output_artifacts"].items()}
     inference._check_reviewed_evaluation_outputs(cycle, request)
@@ -4302,15 +4299,16 @@ def test_reviewed_inference_v11_outputs_cover_ordered_source_population(tmp_path
         return original_reader(reference, *args, **kwargs)
     monkeypatch.setattr(worker, "_reviewed_decoder_artifact", observe)
     original_generation = worker._json_bytes(generation)
+    source_rows = json.loads(Path(request["rows_artifact"]["path"]).read_bytes())
     original_context = Path(request["source_contexts_artifact"]["path"]).read_bytes()
     if damage is None:
-        inference._check_digest_omitted_generation_outputs(generation, request)
+        inference._check_digest_omitted_generation_outputs(generation, request, source_rows)
         assert [(row["id"], row["unit_id"]) for row in call["raw_generation_outputs"]] == expected
         # Also check the existing saved-byte/commitment path, without repair.
         inference._check_reviewed_evaluation_outputs(write(), request)
     else:
         with pytest.raises(ValueError, match="ordered source context"):
-            inference._check_digest_omitted_generation_outputs(generation, request)
+            inference._check_digest_omitted_generation_outputs(generation, request, source_rows)
     assert observed and worker._json_bytes(generation) == original_generation
     assert Path(request["source_contexts_artifact"]["path"]).read_bytes() == original_context
 
@@ -4461,6 +4459,11 @@ def test_reviewed_inference_v11_evaluation_scores_the_verified_generation(tmp_pa
     if damage is None:
         inference._check_reviewed_evaluation_outputs(cycle, request)
     elif damage in ("claimed-permitted", "claimed-retrieved"):
+        # The call itself now fails input replay before the measurement join.
+        with pytest.raises(ValueError, match="v11 saved source input replay differs"):
+            inference._check_reviewed_evaluation_outputs(cycle, request)
+    elif damage == "context":
+        # When only the scored payload changes, the join must still refuse it.
         with pytest.raises(ValueError, match="saved source-only producer arguments require empty supplied context"):
             inference._check_reviewed_evaluation_outputs(cycle, request)
     else:
@@ -4469,6 +4472,50 @@ def test_reviewed_inference_v11_evaluation_scores_the_verified_generation(tmp_pa
     assert evaluation_path.read_bytes() == raw
     for name, before in fixed.items():
         assert Path(cycle["output_artifacts"][name]["path"]).read_bytes() == before
+
+
+@pytest.mark.parametrize(("disposition", "damage"), [
+    ("abstained", None),
+    ("complete", "examples"),
+    ("incomplete", "prepared_records"),
+    ("abstained", "row_tokens"),
+    ("complete", "target_access"),
+])
+def test_reviewed_inference_v11_replays_original_source_inputs(tmp_path, disposition, damage):
+    worker, inputs, request, generation, _, save = _reviewed_v11_saved_control(tmp_path, disposition)
+    call = generation["last_call"]
+    receipt = call["input_receipt"]
+    altered_arguments = None
+    if damage == "examples":
+        row = json.loads(Path(request["rows_artifact"]["path"]).read_bytes())[0]
+        altered_arguments = [{"id": row["id"], "source_text": row["source_text"],
+            "context": {"permitted": [], "retrieved": [row["canonical_ir"]]}}]
+        digest = worker._digest(inputs._reviewed_wire(altered_arguments))
+        call["source_arguments_sha256"] = receipt["source_arguments_sha256"] = digest
+    elif damage == "prepared_records":
+        call["source_records_sha256"] = receipt["prepared_records_sha256"] = "a" * 64
+    elif damage == "row_tokens":
+        receipt["row_commitments"][0]["source_token_ids_sha256"] = "b" * 64
+    elif damage == "target_access":
+        receipt["target_access_performed"] = True
+
+    cycle = save()
+    if altered_arguments is not None:
+        reference = cycle["output_artifacts"]["evaluation"]
+        path = Path(reference["path"])
+        evaluation = json.loads(path.read_bytes())
+        payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        payload["producer_arguments"] = altered_arguments
+        raw = worker._json_bytes(evaluation)
+        path.write_bytes(raw)
+        reference.update(bytes=len(raw), sha256=worker._digest(raw))
+
+    if damage is None:
+        inference._check_reviewed_evaluation_outputs(cycle, request)
+    else:
+        with pytest.raises(ValueError, match="v11 saved source input replay differs"):
+            inference._check_reviewed_evaluation_outputs(cycle, request)
+    assert all(_sha(Path(ref["path"])) == ref["sha256"] for ref in cycle["output_artifacts"].values())
 
 
 def _source_bound_v12_request_data(tmp_path, live=None, *, backend=None):
@@ -4529,12 +4576,8 @@ def _source_bound_v12_request_data(tmp_path, live=None, *, backend=None):
     assets = {role: put(role, role.encode()) for role in (
         "recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact")}
     if backend is not None:
-        from transformers import PreTrainedTokenizerFast
-
         tokenizer_assets, native, special = _reviewed_saved_text_assets(put)
-        options = json.loads(Path(tokenizer_assets["recipe_artifact"]["path"]).read_bytes())["tokenizer"]
-        frontend = PreTrainedTokenizerFast(tokenizer_object=native, **options)
-        backend.tokenizer = worker.ReviewedPretrainedTokenizer(frontend, **special)
+        backend.tokenizer = _reviewed_saved_fixture_tokenizer(worker, tokenizer_assets, native, special)
         assets.update(tokenizer_assets)
     assets.update(model_checkpoint=put("model_checkpoint", pair["model_state"]),
                   optimizer_checkpoint=put("optimizer_checkpoint", pair["optimizer_state"]))
@@ -4710,7 +4753,7 @@ def test_reviewed_inference_v12_original_owner_ack_commits_four_current_roles(tm
             inference._source_bound_evaluation_commitment(request, live)
 
 
-def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_x=False, qwen_recipe_version=None):
+def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_tilde=False, qwen_recipe_version=None):
     """Build a lossless local tokenizer fixture without a model or checkpoint."""
     from tokenizers import Tokenizer, decoders, models, pre_tokenizers
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
@@ -4719,8 +4762,8 @@ def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_x=False, qwe
     vocabulary.update({symbol: index for index, symbol in enumerate(sorted(pre_tokenizers.ByteLevel.alphabet()), 3)})
     native = Tokenizer(models.BPE(vocab=vocabulary, merges=[], unk_token="[UNK]"))
     native.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False)
-    native.decoder = (decoders.Sequence([decoders.ByteLevel(), decoders.Replace("x", "")])
-                      if strip_x else decoders.ByteLevel())
+    native.decoder = (decoders.Sequence([decoders.ByteLevel(), decoders.Replace("~", "")])
+                      if strip_tilde else decoders.ByteLevel())
     native.add_special_tokens(["[BOS]", "[EOS]", "[UNK]"])
     options = {"bos_token": "[BOS]", "eos_token": "[EOS]", "unk_token": "[UNK]", "pad_token": None,
                "model_max_length": 4096, "clean_up_tokenization_spaces": False}
@@ -4744,8 +4787,11 @@ def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_x=False, qwe
 @pytest.mark.parametrize("case", ["complete", "different_body", "invalid_json", "different_invalid_text",
     "false_transport_error", "changed_pinned_asset", "t5_missing_bos", "t5_null_bos_empty",
     "model_defaults_fabricated_bos", "wrong_model_vocab", "supplementary_unicode",
-    "invalid_lone_surrogate", "complete_lone_surrogate"])
+    "invalid_lone_surrogate", "complete_lone_surrogate", "context_arguments",
+    "prepared_records", "row_tokens", "pipeline", "proof_claim", "context_unit", "changing_source", "failed_call",
+    "failed_proof", "failed_records", "failed_missing", "failed_outputs"])
 def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path, case):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
     from tests.unit.optimizers.logic_theorem_optimizer.test_legal_ir_evaluation_artifacts import _producer_complete_norm
 
@@ -4755,7 +4801,9 @@ def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path,
         return {"path": str(path), "bytes": len(raw), "sha256": _sha(path)}
 
     assets, native, special = _reviewed_saved_text_assets(put)
-    candidate = _producer_complete_norm()
+    pinned = dict(special)
+    reference = _producer_complete_norm()
+    candidate = reference
     emitted = worker._json_bytes(candidate).decode()
     actual = emitted
     outcome, reason = "complete", None
@@ -4795,31 +4843,80 @@ def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path,
 
     body = native.encode(actual, add_special_tokens=False).ids
     assert native.decode(body, skip_special_tokens=False) == actual
-    if case == "changed_pinned_asset":
-        path = Path(assets["tokenizer_artifact"]["path"])
-        path.write_bytes(path.read_bytes().replace(b"ByteLevel", b"ByteLeveL", 1))
     row = dict(id="sample", unit_id="provision", outcome=outcome, candidate=candidate,
                generated_token_ids=[special["bos_token_id"], *body, special["eos_token_id"]],
                generated_text=emitted, reason=reason)
-    scope = "a" * 64
-    input_receipt = dict(schema="reviewed-decoder-generation-input-receipt/v1",
-        profile="source-only-reviewed-decoder-generation-inputs/v1", record_count=1,
-        source_contexts_sha256=scope, max_source_tokens=4096, source_arguments_sha256="b" * 64,
-        prepared_records_sha256="c" * 64, target_access_performed=False, training_stage_access_performed=False,
-        tokenizer_contract={"schema": "reviewed-decoder-tokenizer-contract/v2", **special})
+    if case == "row_tokens":
+        row.update(outcome="abstained", candidate=None, generated_text=None, reason="empty_output",
+            generated_token_ids=[special["bos_token_id"], special["eos_token_id"]])
+    source_row = {"id": row["id"], "unit_id": row["unit_id"], "source_text": "Fictional service § 1."}
+    contexts = {"profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE,
+        "selection_context": {"schema": "caller-known-interpretation-selection/v1",
+            "interpretation_id": "fixture:v12", "selection_mode": "identifier_only"},
+        "rows": [{"id": row["id"], "unit_id": row["unit_id"],
+            "governing_context": reference["governing_context"], "source_binding": reference["source_binding"]}]}
+    if case == "context_unit":
+        contexts["rows"][0]["unit_id"] = "fixture:other-provision"
+    context_asset = put("source-contexts.json", inputs._reviewed_wire(contexts))
+    scope = context_asset["sha256"]
+    arguments = [{"id": row["id"], "source_text": source_row["source_text"],
+        "context": {"permitted": [], "retrieved": []}}]
+    tokenizer = _reviewed_saved_fixture_tokenizer(worker, assets, native, pinned)
+    input_receipt = inputs.prepare_reviewed_decoder_generation_inputs(arguments, source_contexts=contexts,
+        expected_source_contexts_sha256=scope, tokenizer=tokenizer, max_source_tokens=4096)["receipt"]
+    if case == "changed_pinned_asset":
+        path = Path(assets["tokenizer_artifact"]["path"])
+        path.write_bytes(path.read_bytes().replace(b"ByteLevel", b"ByteLeveL", 1))
+    elif case == "context_arguments":
+        arguments[0]["context"]["retrieved"] = [candidate]
+        input_receipt["source_arguments_sha256"] = worker._digest(inputs._reviewed_wire(arguments))
+    elif case == "prepared_records":
+        input_receipt["prepared_records_sha256"] = "c" * 64
+    elif case == "row_tokens":
+        input_receipt["row_commitments"][0]["source_token_ids_sha256"] = "d" * 64
+    elif case == "pipeline":
+        input_receipt["tokenizer_contract"]["pipeline_sha256"] = "e" * 64
+    elif case == "proof_claim":
+        input_receipt["proof_authority"] = True
+    elif case == "changing_source":
+        source_row["source_text"] += " Amendment."
+    elif case == "model_defaults_fabricated_bos":
+        input_receipt["tokenizer_contract"]["bos_token_id"] = special["bos_token_id"]
     call = dict(raw_generation_outputs=[row], producer_outputs=[{key: row[key] for key in ("id", "outcome", "candidate")}],
-        source_arguments_sha256="b" * 64, source_records_sha256="c" * 64, exception_type=None,
+        source_arguments_sha256=input_receipt["source_arguments_sha256"],
+        source_records_sha256=input_receipt["prepared_records_sha256"], exception_type=None,
         input_receipt=input_receipt)
-    request = dict(assets=assets, max_source_tokens=4096, max_output_tokens=4096)
-    if case in ("complete", "invalid_json", "t5_missing_bos", "t5_null_bos_empty",
+    request = dict(assets=assets, source_contexts_artifact=context_asset, max_source_tokens=4096, max_output_tokens=4096)
+    if case.startswith("failed_"):
+        call.update(raw_generation_outputs=None, producer_outputs=None, completed=False, exception_type="RuntimeError")
+        if case == "failed_call":
+            inference._check_source_bound_generation_rows({"last_call": call}, request, [source_row], scope)
+            return
+        if case == "failed_proof":
+            input_receipt["proof_authority"] = True
+        elif case == "failed_records":
+            call["source_records_sha256"] = input_receipt["prepared_records_sha256"] = "b" * 64
+        elif case == "failed_missing":
+            call["input_receipt"] = None
+        elif case == "failed_outputs":
+            call["producer_outputs"] = [{"id": row["id"], "outcome": "complete", "candidate": candidate}]
+        with pytest.raises(ValueError, match="v12 saved (source input replay|generation input)"):
+            inference._check_source_bound_generation_rows({"last_call": call}, request, [source_row], scope)
+    elif case in ("complete", "invalid_json", "t5_missing_bos", "t5_null_bos_empty",
                 "supplementary_unicode", "invalid_lone_surrogate"):
-        inference._check_source_bound_generation_rows({"last_call": call}, request, [row], scope)
+        inference._check_source_bound_generation_rows({"last_call": call}, request, [source_row], scope)
+    elif case == "context_unit":
+        with pytest.raises(ValueError, match="v12 exact raw unit"):
+            inference._check_source_bound_generation_rows({"last_call": call}, request, [source_row], scope)
+    elif case in ("context_arguments", "prepared_records", "row_tokens", "proof_claim", "changing_source", "pipeline"):
+        with pytest.raises(ValueError, match="v12 saved source input replay"):
+            inference._check_source_bound_generation_rows({"last_call": call}, request, [source_row], scope)
     elif case == "complete_lone_surrogate":
         with pytest.raises(ValueError, match="v12 saved complete output differs"):
-            inference._check_source_bound_generation_rows({"last_call": call}, request, [row], scope)
+            inference._check_source_bound_generation_rows({"last_call": call}, request, [source_row], scope)
     else:
         with pytest.raises(ValueError, match="v12 .*token|reviewed decoder artifact changed"):
-            inference._check_source_bound_generation_rows({"last_call": call}, request, [row], scope)
+            inference._check_source_bound_generation_rows({"last_call": call}, request, [source_row], scope)
 
 
 @pytest.mark.parametrize(("checkpoint_steps", "receipt_change"), [
@@ -5062,18 +5159,12 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
     call = generation["last_call"]
     raw = call["raw_generation_outputs"][0]
     text = worker._json_bytes(body).decode()
-    # This emitted-body control must pin assets that can actually decode it.
-    # The original analytic child above still exercises fixture abstention.
-    replay_assets, native, special = _reviewed_saved_text_assets(fixture.put)
-    call["input_receipt"]["tokenizer_contract"].update(special)
-    for item in call["raw_generation_outputs"]:
-        assert item["outcome"] == "abstained"
-        item["generated_token_ids"] = [special["bos_token_id"], special["eos_token_id"]]
-    tokens = [special["bos_token_id"], *native.encode(text, add_special_tokens=False).ids, special["eos_token_id"]]
+    # Encode the emitted-body control with the analytic child's original source tokenizer.
+    tokens = [backend.tokenizer.bos_token_id, *backend.tokenizer.encode(text), backend.tokenizer.eos_token_id]
     raw.update(outcome="complete", candidate=body, generated_text=text, reason=None, generated_token_ids=tokens)
     call["producer_outputs"][0].update(outcome="complete", candidate=body)
     scope = generation["input_commitment"]["source_contexts_sha256"]
-    complete_request = dict(request, assets={**request["assets"], **replay_assets}, max_output_tokens=len(tokens))
+    complete_request = dict(request, max_output_tokens=len(tokens))
     inference._check_source_bound_generation_rows(generation, complete_request, rows, scope)
     raw["candidate"] = None
     call["producer_outputs"][0]["candidate"] = None
@@ -5088,6 +5179,26 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
     change_saved_output("loader", lambda receipt: receipt.update(stage_artifact_sha256="0" * 64), mutated)
     with pytest.raises(ValueError, match="exact stage and checkpoint lineage"):
         inference._check_reviewed_evaluation_outputs(mutated, request)
+
+    # Recommit all affected saved files so the new source-only join must
+    # discover the substitution even though the artifact descriptors agree.
+    tampered = deepcopy(cycle)
+    generation = deepcopy(saved["generation"])
+    evaluation = deepcopy(saved["evaluation"])
+    payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    payload["producer_arguments"][0]["context"]["retrieved"] = [body]
+    digest = worker._digest(inputs._reviewed_wire(payload["producer_arguments"]))
+    generation["last_call"]["source_arguments_sha256"] = digest
+    generation["last_call"]["input_receipt"]["source_arguments_sha256"] = digest
+    payload["configuration"]["producer_arguments_sha256"] = digest
+    evaluation["metadata"]["source_generation_observation"] = generation
+    for name, value in (("loader", saved["loader"]), ("generation", generation), ("evaluation", evaluation)):
+        path = Path(tampered["output_artifacts"][name]["path"])
+        wire = worker._json_bytes(value)
+        path.write_bytes(wire)
+        tampered["output_artifacts"][name].update(bytes=len(wire), sha256=worker._digest(wire))
+    with pytest.raises(ValueError, match="v12 saved source input replay differs"):
+        inference._check_reviewed_evaluation_outputs(tampered, request)
 
 
 def test_reviewed_inference_v12_parent_refuses_missing_live_roles_before_child(tmp_path, monkeypatch):

@@ -1990,6 +1990,54 @@ def _check_reviewed_generation_terminal(item, *, vocab, bos, eos, max_output_tok
              "invalid output contradicts its terminal or transport evidence")
 
 
+def _check_digest_omitted_retention_source_receipt(receipt):
+    """Validate the saved source-only contract before comparing two receipts."""
+    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import (
+        MAX_REVIEWED_ARTIFACT_BYTES, REVIEWED_DECODER_SOURCE_PROFILE,
+    )
+
+    def is_sha256(value):
+        return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+    flags = {"semantic_selection_supported", "source_facts_authenticated",
+        "current_admission_replayed", "backend_execution_authorized",
+        "target_access_performed", "training_stage_access_performed",
+        "proof_authority", "corpus_admitted"}
+    hashes = {"source_arguments_sha256", "source_contexts_sha256", "selection_context_sha256",
+        "prepared_records_sha256"}
+    fields = {"schema", "profile", "source_profile", "record_count", "row_commitments",
+        "tokenizer_contract", "max_source_tokens", "supplied_examples"}
+    if (set(receipt) != fields | hashes | flags
+            or receipt["source_profile"] != REVIEWED_DECODER_SOURCE_PROFILE
+            or receipt["supplied_examples"] != "empty_only"
+            or any(receipt[field] is not False for field in flags)
+            or not all(is_sha256(receipt[field]) for field in hashes)
+            or type(receipt["record_count"]) is not int or not 1 <= receipt["record_count"] <= 32
+            or type(receipt["max_source_tokens"]) is not int or not 2 <= receipt["max_source_tokens"] <= 65536):
+        raise InvalidEvaluationArtifactError("normal retention source input receipt must use the closed source-only contract")
+
+    row_hashes = {"source_text_sha256", "source_wire_sha256", "source_token_ids_sha256"}
+    if any(set(row) != {"id", "unit_id"} | row_hashes
+            or not all(is_sha256(row[field]) for field in row_hashes)
+            for row in receipt["row_commitments"]):
+        raise InvalidEvaluationArtifactError("normal retention source input receipt lacks exact row commitments")
+
+    tokenizer = receipt["tokenizer_contract"]
+    if (set(tokenizer) != {"schema", "vocab_size", "bos_token_id", "eos_token_id",
+                          "pipeline_kind", "pipeline_sha256", "pipeline_bytes"}
+            or tokenizer["schema"] != "reviewed-decoder-tokenizer-contract/v2"
+            or tokenizer["pipeline_kind"] not in ("huggingface_fast", "fictional_fixed_byte")
+            or not is_sha256(tokenizer["pipeline_sha256"])
+            or type(tokenizer["pipeline_bytes"]) is not int
+            or not 0 < tokenizer["pipeline_bytes"] <= MAX_REVIEWED_ARTIFACT_BYTES):
+        raise InvalidEvaluationArtifactError("normal retention source input receipt lacks an exact tokenizer contract")
+    vocab, bos, eos = (tokenizer[field] for field in ("vocab_size", "bos_token_id", "eos_token_id"))
+    if (type(vocab) is not int or not 3 <= vocab <= 2**31
+            or type(bos) is not int or type(eos) is not int
+            or not 0 <= bos < vocab or not 0 <= eos < vocab or bos == eos):
+        raise InvalidEvaluationArtifactError("normal retention source input receipt has invalid tokenizer IDs")
+
+
 def compare_reviewed_source_span_retention(before, after, *, expected_before_sha256, expected_after_sha256, cache_source_epoch_profile=None):
     """Compare two pinned heldout observations with one frozen inference context.
 
@@ -2661,6 +2709,8 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                                  == sha256(row["source_text"].encode("utf-8")).hexdigest())
                             for observed, row in zip(receipt["row_commitments"], rows, strict=True)),
                     "normal retention input receipt differs from source generation commitments")
+            if digest_omitted_generation:
+                _check_digest_omitted_retention_source_receipt(receipt)
             if rich:
                 try:
                     _check_observed_rich_retention_receipt(
