@@ -235,3 +235,147 @@ def test_character_and_utf8_overflow_cohorts_do_not_guess_tokens(tmp_path):
         "above_historical_32768_characters":1,"above_new_1048576_utf8_bytes":1}
     assert result["statistics"]["token_cohorts"] is None
     assert "text" not in result["statistics"]["largest_occurrences"][0]
+
+
+@pytest.mark.parametrize("donor_complete", [True, False])
+def test_census_restore_refuses_database_from_a_different_generation(tmp_path, donor_complete):
+    donor, _ = inputs(tmp_path / "donor", n=4)
+    selected, _ = inputs(tmp_path / "selected", n=2)
+    options = {} if donor_complete else {"max_batches": 1, "section_batch_size": 1}
+    census.run_source_census(**donor, **options)
+    census.run_source_census(**selected, max_batches=1, section_batch_size=1)
+
+    destination = Path(selected["output_directory"])
+    foreign_db = Path(donor["output_directory"]) / "census.duckdb"
+    installed_db = destination / "census.duckdb"
+    installed_db.rename(tmp_path / "selected-original.duckdb")
+    installed_db.write_bytes(foreign_db.read_bytes())
+    before = {p.name: sha(p) for p in destination.iterdir() if p.is_file()}
+
+    with pytest.raises(intake.SpanIntakeError, match="database generation does not match"):
+        census.run_source_census(**selected)
+
+    assert {p.name: sha(p) for p in destination.iterdir() if p.is_file()} == before
+
+
+def test_matching_marker_does_not_authorize_an_unbound_existing_database(tmp_path):
+    args, _ = inputs(tmp_path)
+    census.run_source_census(**args)
+    destination = Path(args["output_directory"])
+    dbpath = destination / "census.duckdb"
+    with duckdb.connect(str(dbpath)) as database:
+        database.execute("DELETE FROM census_state WHERE key='manifest_sha256'")
+    report_before = sha(destination / "report.json")
+    bound_before = sha(dbpath)
+
+    with pytest.raises(intake.SpanIntakeError, match="database generation does not match"):
+        census.run_source_census(**args)
+
+    assert sha(destination / "report.json") == report_before
+    assert sha(dbpath) == bound_before
+
+
+def test_matching_marker_does_not_adopt_a_foreign_table(tmp_path):
+    args, _ = inputs(tmp_path)
+    census.run_source_census(**args)
+    destination = Path(args["output_directory"])
+    dbpath = destination / "census.duckdb"
+    dbpath.rename(tmp_path / "original.duckdb")
+    with duckdb.connect(str(dbpath)) as database:
+        database.execute("CREATE TABLE unrelated (entry VARCHAR)")
+        database.execute("INSERT INTO unrelated VALUES ('retained foreign record')")
+    report_before = sha(destination / "report.json")
+    db_before = sha(dbpath)
+
+    with pytest.raises(intake.SpanIntakeError, match="database generation does not match"):
+        census.run_source_census(**args)
+
+    assert sha(destination / "report.json") == report_before
+    assert sha(dbpath) == db_before
+
+
+@pytest.mark.parametrize("input_name", ["progress_parquet", "source_parquet"])
+def test_input_drift_at_commit_rolls_back_the_batch(tmp_path, input_name):
+    args, _ = inputs(tmp_path)
+    path = Path(args[input_name])
+    original = path.read_bytes()
+
+    def drift(_batch):
+        path.write_bytes(original + b"changed after the batch was read")
+
+    with pytest.raises(intake.SpanIntakeError, match="verified source changed"):
+        census.run_source_census(
+            **args, section_batch_size=1, max_batches=1, _before_commit=drift,
+        )
+    destination = Path(args["output_directory"])
+    assert not (destination / "report.json").exists()
+    assert source_rows(destination) == []
+    with duckdb.connect(str(destination / "census.duckdb"), read_only=True) as database:
+        state = dict(database.execute("SELECT key,value FROM census_state").fetchall())
+    assert state["next_section"] == "0"
+    assert state["done"] == "false"
+    assert state["intake_counts"] == "{}"
+
+    path.write_bytes(original)
+    completed = census.run_source_census(**args, section_batch_size=2)
+    assert completed["complete_source_scan"] is True
+    assert completed["statistics"]["source_occurrence_count"] == 3
+
+
+@pytest.mark.parametrize("pristine_db", [True, False])
+def test_matching_marker_recovers_interrupted_database_creation(tmp_path, monkeypatch, pristine_db):
+    args, _ = inputs(tmp_path)
+    open_database = duckdb.connect
+
+    def interrupt(*_args, **_kwargs):
+        raise RuntimeError("stopped after writing the census marker")
+
+    with monkeypatch.context() as isolated:
+        isolated.setattr(duckdb, "connect", interrupt)
+        with pytest.raises(RuntimeError, match="after writing the census marker"):
+            census.run_source_census(**args)
+    destination = Path(args["output_directory"])
+    assert (destination / "manifest.json").is_file()
+    assert not (destination / "census.duckdb").exists()
+    if pristine_db:
+        with open_database(str(destination / "census.duckdb")) as database:
+            assert database.execute("SHOW TABLES").fetchall() == []
+
+    result = census.run_source_census(**args)
+    assert result["complete_source_scan"] is True
+    assert result["statistics"]["source_occurrence_count"] == 3
+    with open_database(str(destination / "census.duckdb"), read_only=True) as database:
+        binding = database.execute(
+            "SELECT value FROM census_state WHERE key='manifest_sha256'"
+        ).fetchone()[0]
+    assert binding == result["manifest_sha256"]
+
+
+def test_tokenizer_drift_between_verification_and_loading_cannot_measure_tokens(tmp_path, monkeypatch):
+    import tokenizers
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import Whitespace, WhitespaceSplit
+
+    args, _ = inputs(tmp_path, 1)
+    original_type = tokenizers.Tokenizer
+    initial = original_type(WordLevel({"[UNK]": 0}, unk_token="[UNK]"))
+    initial.pre_tokenizer = Whitespace()
+    altered = original_type(WordLevel({"[UNK]": 0}, unk_token="[UNK]"))
+    altered.pre_tokenizer = WhitespaceSplit()
+    path = tmp_path / "tokenizer.json"
+    initial.save(str(path))
+    expected = sha(path)
+
+    class ReplaceBeforeLoad:
+        @staticmethod
+        def from_file(name):
+            altered.save(name)
+            return original_type.from_file(name)
+
+    monkeypatch.setattr(tokenizers, "Tokenizer", ReplaceBeforeLoad)
+    with pytest.raises(intake.SpanIntakeError, match="verified source changed"):
+        census.run_source_census(
+            **args, tokenizer_json=str(path), tokenizer_sha256=expected,
+            tokenizer_id="fictional-local-tokenizer", tokenizer_revision="b" * 40,
+        )
+    assert not (Path(args["output_directory"]) / "census.duckdb").exists()
