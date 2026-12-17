@@ -171,6 +171,22 @@ both physical modes and the legacy viewer controls. The nested positive
 passed on retry after the private checkout restored the exact tracked CLI
 file. See [physical graph and law identity](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity).
 
+## Check modal result types before accepting a projection
+
+LIR-13 and LIR-14 now reject malformed result sorts on legacy O, P and F
+nodes. Seven fictional cases exposed the gap across V1–V3 candidate
+validation, V2/V3 reviewed preparation and Object preservation. All 19
+focused software cases pass. The mixed tests evaluate the original and
+rendered expressions separately. Changing a guard connective, negating
+the exception differently, changing the excepted participant or moving
+the guard under the modality changes truth in the selected interpretation.
+Each substituted renderer fails replay even with a fresh digest.
+
+The historical relational producer can still erase an unsupported sort
+when invoked directly. Keep its checkpoint bindings intact. Any change
+to that producer needs a separate compatibility check against the saved
+implementation maps. The controls here ran without Lean or legal review.
+
 ## Follow the selected definition through the graph
 
 LIR-09, LIR-11, LIR-14 and LIR-21. The graph used to carry structural
@@ -399,6 +415,21 @@ before scoring. Plain parent runs keep their existing context contract.
 All four baseline mismatches passed incorrectly. The corrected saved
 evaluation and comparison suites passed 65 local cases.
 
+## Authenticate evidence for contrastive labels
+
+LIR-19 and LIR-20 use the existing V2–V4 mask builder. Signed fictional
+ledgers previously enabled training labels with whitespace, a reformatted
+endpoint report or the ledger itself as the sole process evidence. A V3
+incompatible pair backed only by a reformatted source vector profile
+reached the Torch import. The joint training preflight now refuses it
+before allocation. All 13 focused controls pass, including a supplemental
+ledger accompanied by independent evidence on each profile.
+
+Replay authorization with the original source and checkpoint identities.
+These cases establish the software checks only. A licensed, independently
+reviewed population and a matched lexical, embedding and trained comparison
+are still required to measure retrieval benefit.
+
 ## Exclude same-family candidates before reviewed retrieval ranks them
 
 The reviewed ranker applies the held-out query's pinned statute-family
@@ -474,6 +505,17 @@ now require a separate attachment for each obligation. The
 [review contract](ARCHITECTURE.md#proof-and-review-input-integrity) still
 allows supplemental subject material and independent records that cite it.
 The consumer also checks ordinary JSON types at callback exit.
+
+The same LIR-05 and LIR-06 check now recognizes complete source review
+collections and individual documents. In both V2 and V3, fictional
+signatures over an unanswered source packet could satisfy the separate
+norm review requirement, including a definition-use obligation. The
+existing admission tests reproduced 22 false acceptances and retained
+four positives for independent records and supplemental material. Two
+additional cases caught hidden manifest or schema keys in the initial
+repair. All 29 focused software checks now pass. Keep older signed
+preparations under their original producer hashes and generate fresh
+ones for the changed owner. No statutory interpretation was selected.
 
 Six local software selections passed 2,825 distinct cases. One Z3 check
 skipped because the module was unavailable. The selections include 30
@@ -7239,6 +7281,22 @@ The authority regressions reproduced with authored tool responses.
 The combined local kernel, proof-cache and round-trip suites passed
 1,128 software tests. Nine installed-Lean tests remain outside this
 qualification and require an approved resource binding.
+
+## Lean translation metadata on submission and replay
+
+For LIR-14 and LIR-22, the Lean backend and proof cache now reject a
+non-text ID, digest, source family, target family or fidelity. Previously,
+converting an integer to text could turn it into a valid-looking 64-digit
+digest. That conversion also let an independently reissued receipt match a
+malformed request. Valid text, default values and nested metadata still
+round-trip. Keep the historical records unchanged.
+
+Ten regressions reproduced across submission and cache replay. All 34
+focused tests passed after the change. A separate cold read refused each of
+five previously accepted fixture records and preserved the stored bytes.
+The broader local run passed 990 software tests, including the focused
+cases. Nine installed Lean cases and one managed SQL case were excluded.
+These results cover authored responses and disk replay only.
 
 ## Proof cache rollback and retention scoring
 

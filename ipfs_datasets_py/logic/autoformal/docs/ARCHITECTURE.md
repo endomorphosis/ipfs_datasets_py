@@ -185,6 +185,16 @@ documents by canonical hash, including differently formatted JSON copies. A sepa
 can still cite those inputs. Opaque attachments retain their existing
 identity checks. A passing check alone cannot establish legal accuracy.
 
+Source review establishes what was submitted about the source. The V2
+and V3 norm checks require separate evidence of the review of meaning.
+A source request, packet, source-only assessment or typed source response
+can accompany that evidence. None can satisfy this requirement on its
+own, including for definition uses and cross-references. For collections
+without a top-level schema, the check looks for both the exact set of
+component names and its source manifest. It examines duplicate keys
+before JSON decoding can hide an earlier value. The signed bytes stay
+unchanged.
+
 Reviewed callbacks must also return control with ordinary JSON rows.
 The shared checkpoint digest intentionally treats arrays and tuples alike.
 The reviewed consumer checks row types again before accepting the result.
@@ -293,6 +303,20 @@ For the original and both reviewed span consumers, a declared similarity
 threshold also requires the split owner's fingerprint replay. A changed
 fingerprint fails before the consumer callback even when the submitted
 content hash matches. See [recovery and split checks](HANDOFF.md#proof-selection-after-a-restart-and-split-fingerprint-checks).
+
+## Result types of deontic operators
+
+In the legacy typed syntax, obligation, permission and prohibition return
+the atomic sort `Bool`. Check every such node in the original typed
+expression, including nested extensions. A Boolean-looking rendered
+formula loses the distinction between an atomic sort, a parameterized
+sort named Bool and a different declared result type.
+
+Complete candidate validation and reviewed V2/V3 preparation enforce
+this requirement before admitting a projection. Independent preservation
+checks the original sort for both Object and mixed profiles. Existing
+low-level relational producers remain tied to their historical source
+digests. Use the checked entry points for new evidence.
 
 ## Nested governing definitions
 
@@ -448,6 +472,14 @@ The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
 history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v6`. See [current acceptance rules](HANDOFF.md#one-lean-version-observation-per-proof) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
 
+The Lean request reader passes translation fields to
+`KernelTranslationBinding` with their original JSON types. When supplied,
+the translation ID, digest, source and target family, and fidelity must be
+text. Missing optional fields keep their defaults. Extension metadata keeps
+its nested JSON types. The backend checks this before probing a toolchain.
+The proof cache applies the same check to the recorded request before
+returning evidence, even when the receipt contains a plausible text value.
+
 ## Exact split IDs for supervised span consumers
 
 The original, V2 and V3 entry points in `legal_span_consumer_binding.py`
@@ -559,6 +591,16 @@ the jurisdiction in the replayed admission. The split config digest cannot
 recover a jurisdiction omitted when assigning the partitions. A missing or
 conflicting split jurisdiction therefore blocks the reviewed pair route before
 the system derives objective labels.
+
+For V2–V4 pair reviews the mask builder uses the norm reviewer's
+whole-document check alongside the original signed byte hashes. A renamed
+or reformatted copy of the ledger, endpoint report or vector profile
+cannot document an independent review. Whitespace and known preparation
+documents are excluded too. Each fixed review obligation needs the exact
+ledger and at least one independent record. Each positive or incompatible
+relationship must use independent evidence for every nominated reference.
+Any failed check leaves both training masks empty. Unknown pairs remain
+excluded and analogies retain their separate retrieval role.
 
 ## Durable operation recovery in the existing supervisor
 

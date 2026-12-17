@@ -771,6 +771,7 @@ def _relational_source_syntax(root, roles):
             return "(." + ("universal" if kind == "forall" else "existential") + " " + _string(
                 node["binders"][0]["name"]) + " " + visit(node["arguments"][0]) + ")"
         if kind == "extension":
+            _mixed_sort(node["sort"], formula=True)
             ext = node["extension"]
             return "(.modal " + _string(ext["payload"]["letter"]) + " " + visit(ext["children"][0]) + ")"
         raise ValueError("unsupported relational typed-source preservation constructor: " + str(kind))

@@ -411,7 +411,7 @@ def _validate_proof_binding(
         source, _, translation = _payload_source(request)
     except (TypeError, ValueError, AttributeError) as exc:
         raise LegalProofIntegrityError(
-            "one unambiguous checked Lean source is required by the current backend"
+            "the current backend requires one unambiguous checked Lean source and valid translation metadata"
         ) from exc
     if (not isinstance(source, str) or kernel.submitted_source != source
             or kernel.theorem_digest != content_digest(source)):

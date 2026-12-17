@@ -1529,7 +1529,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the verifier-v6 archival fixture: dd3b5d19cf8537f3c61ae904e51e556c94aaa44b7505897c91d6ac53f355200a
 # Before index generation and publication durability tests: 6e1b2be33bf690273e5885b02cee326abaf033038df1f620167f1b095e75f9cb
 # Before the verifier-v7 archival fixture: 95b536a8f2b9c3768a030ca7661acd7228024b2ccdb1bf2233fc8527a031ef57
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "ba52b55f652bcbeee731dd5546e8f6e77ca286ef5bca46d6310392a6a6b067f4"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "9bdc1aade73b00e5e77d827ec237e67d9e7b4a1a71fef8f672ead25122e10e7a"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -3119,6 +3119,54 @@ def test_lean_translation_shape_refuses_non_mapping_before_capability(translatio
     with pytest.raises(LeanKernelError, match="Lean translation must be a mapping"):
         backend.run(request)
     assert not invocations
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("translation_id", None),
+    ("translation_digest", int("1" * 64)),
+    ("source_family", False),
+    ("target_family", ["lean4"]),
+    ("fidelity", {"level": "exact"}),
+])
+def test_lean_translation_fields_require_text_before_capability(field, value):
+    request = _request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := True.intro\n",
+        expected_declaration="wanted", expected_proposition="True",
+        translation={**_translation("lean4"), field: value},
+    )
+    runner, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    probes = []
+
+    def observe():
+        probes.append("capability")
+        return _available_native("lean", "fixture")
+
+    backend = LeanKernelBackend(
+        runner=runner, native_probe=observe, native_identity_probe=_fictional_native_identity,
+    )
+    with pytest.raises(ValueError, match=field):
+        backend.run(request)
+    assert not probes and not calls
+
+
+def test_lean_translation_fields_preserve_text_defaults_and_typed_metadata():
+    request = _request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := True.intro\n",
+        expected_declaration="wanted", expected_proposition="True",
+        translation={"translation_id": "None", "translation_digest": "1" * 64,
+                     "details": {"count": 1, "enabled": False, "labels": [None]}},
+    )
+    runner, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    outcome = LeanKernelBackend(
+        runner=runner, native_probe=lambda: _available_native("lean", "fixture"),
+        native_identity_probe=_fictional_native_identity,
+    ).run(request)
+    assert outcome.receipt.accepted and len(calls) == 1
+    assert stable_digest(outcome.receipt.translation.to_dict()) == stable_digest({
+        "translation_id": "None", "translation_digest": "1" * 64,
+        "source_family": "software_verification", "target_family": "lean4", "fidelity": "exact",
+        "metadata": {"details": {"count": 1, "enabled": False, "labels": [None]}},
+    })
 
 
 @pytest.mark.parametrize("translation_fields", (
