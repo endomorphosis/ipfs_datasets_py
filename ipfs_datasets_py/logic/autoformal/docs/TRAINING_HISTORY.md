@@ -1,5 +1,48 @@
 # Training and experiment history
 
+## Scaling the recurrent span encoder
+
+Increased the existing span encoder's recurrent width from 32 to 48,
+or 19,879 to 31,559 parameters. For both seeds the arms used the
+same 264 training clauses, 24 tuning clauses, optimizer and 768
+updates. The evaluator kept the 36 fresh references separate until
+source-only predictions and Lean projects were frozen. The fictional
+panel pairs atomic and multiword actors on the same rules and includes
+two unseen actor heads with diacritics.
+
+| Measurement | Seed 1729, width 32 → 48 | Seed 1733, width 32 → 48 |
+| --- | ---: | ---: |
+| Fresh exact rules checked in Lean | 8 → 15 / 36 | 14 → 17 / 36 |
+| Fresh exact rules with multiword actors | 2 → 7 / 18 | 6 → 8 / 18 |
+| All-attempt normalized prose edit loss | 0.821 → 0.633 | 0.652 → 0.576 |
+| Previously exposed exact predictions | 33 → 42 / 108 | 50 → 68 / 108 |
+
+The second seed lost two previously exact fresh predictions and
+gained five. The first seed lost three and gained twelve on the
+exposed panels. On the fresh set the wider first seed copied the actor
+exactly in 33/36 cases, up from 28/36. The wider second seed copied
+actors exactly in all 36 cases, while correct modality assignment rose
+from 17/36 to 21/36. The local fit took about 53 seconds per wider
+seed and about 14 seconds per retained smaller seed under their
+recorded runs.
+
+Installed Lean verified 20 distinct fresh rules across the four arms.
+The truncated-action control rejected the same short proof for a
+different action. Compiled-only readback recovered all 20 exact typed
+rules. Unverified outputs contribute one to all-attempt edit loss.
+The larger checkpoints remain experimental. The result supports a
+controlled capacity increase and leaves modality and span errors
+visible for the next comparison.
+
+The initial inference import selected the fit settings instead of
+the archived scoring settings. The first scoring attempt also read
+the offset wrapper at the wrong level. Both stopped before producing
+scores. A Lean setup attempt stopped before compilation when the
+outer one-core affinity limited process reservations below the
+existing four-process Lake request. Its receipt remains with the
+passing resource-admitted run.
+[Matched fits, frozen predictions, and compiled readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/matched-span-width-iYLea6Ay/HANDOFF-matched-span-width.json)
+
 ## Repairing modality after action phrase training
 
 Kept the two action-phrase encoders and every source-span weight frozen.

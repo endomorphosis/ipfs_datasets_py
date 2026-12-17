@@ -119,6 +119,13 @@ their numerical owner are unchanged.
 The first [local comparison](TRAINING_HISTORY.md#copying-unseen-effective-dates-and-event-deadlines)
 measures exact output on independently authored controlled prose.
 
+The [matched width comparison](TRAINING_HISTORY.md#scaling-the-recurrent-span-encoder)
+increased the recurrent width from 32 to 48 on the same training
+examples and update budget. Exact Lean-checked output improved on both
+seeds, including the multiword-actor examples. Two fresh regressions
+and three previously exposed regressions remain in the paired results.
+The larger weights remain experimental and the checked clauses fictional.
+
 The [combined role and Lean-reward comparison](TRAINING_HISTORY.md#combining-role-augmentation-with-lean-feedback)
 checked both augmented seeds on a new 48-clause fictional panel. Detached
 kernel-reward heads improved overall verified coverage while leaving
