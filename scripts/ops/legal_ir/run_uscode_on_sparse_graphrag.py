@@ -370,7 +370,7 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                         help="Read one local corpus path with --train-split. Save selectors without statutory text.")
     parser.add_argument("--train-split", nargs=4,
                         metavar=("INVENTORY", "INVENTORY_SHA256", "PARTITIONS", "PARTITIONS_SHA256"),
-                        help="Score only the train split in the verified source partitions.")
+                        help="Retrieve only from verified training groups. Exact --legal-id lookup needs a local root.")
     parser.add_argument("--release-id", default="")
     parser.add_argument(
         "--board",
@@ -502,7 +502,16 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
         if (args.retrieve_only is None or args.train_split or searcher is not None
                 or not published_uscode_manifest(args.graphrag_repo_id, args.graphrag_revision)):
             parser.error("--compare-uslm needs unfiltered --retrieve-only from a recognized ipfs_uscode release")
-    if (args.train_split or args.query_receipt) and (
+    if args.legal_id and args.train_split:
+        from ipfs_datasets_py.logic.autoformal.uscode_ingest import published_uscode_manifest
+
+        allowed = {"legal_id", "graphrag_root", "graphrag_repo_id", "graphrag_revision",
+                   "train_split", "retrieve_only", "with_graph"}
+        if (not args.graphrag_root or not args.retrieve_only or searcher is not None
+                or not published_uscode_manifest(args.graphrag_repo_id, args.graphrag_revision)
+                or any(v != parser.get_default(k) for k, v in vars(args).items() if k not in allowed)):
+            parser.error("--legal-id with --train-split requires pinned local --retrieve-only without ranking")
+    elif (args.train_split or args.query_receipt) and (
         args.retrieve_only is None or not (args.query or args.similar_to_entry or args.quote) or args.legal_id or searcher is not None
     ):
         parser.error("saved queries or train filters require --retrieve-only with a pinned text or occurrence query")
@@ -534,7 +543,19 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
         source = dict(repo_id=args.graphrag_repo_id, revision=args.graphrag_revision,
                       release_root=args.graphrag_root, cache_dir=args.graphrag_cache)
         if args.legal_id:
-            result = retrieve_uscode_sections(args.legal_id, with_graph=args.with_graph, **source)
+            from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryEngineError
+
+            try:
+                if args.train_split:
+                    parts = _load_train_split(args.train_split)
+                    if parts is None:
+                        parser.error("missing verified training split")
+                    source["train_partitions"] = parts
+                result = retrieve_uscode_sections(args.legal_id, with_graph=args.with_graph, **source)
+            except (OSError, ValueError, QueryEngineError) as exc:
+                if not args.train_split:
+                    raise
+                parser.error(str(exc))
         elif args.quote:
             if args.locate_quote_spans:
                 source["locate_spans"] = True

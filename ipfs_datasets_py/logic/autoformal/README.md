@@ -6,6 +6,9 @@ Use the [pinned ipfs_uscode release](docs/guides/uscode_source_coordinates.md#qu
 for exact sections, lexical or hybrid ranking and one-hop citation evidence.
 Keep each returned occurrence until its source and scope have been reviewed.
 
+[Retrieve exact sections in the training split](docs/guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split)
+and keep all physical records for each selected identifier.
+
 [Check a definition in the same section](docs/guides/uscode_source_coordinates.md#check-a-definition-in-the-same-section)
 using exact selectors, even when the definition follows the rule.
 

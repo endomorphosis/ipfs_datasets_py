@@ -1364,3 +1364,179 @@ def test_cli_candidate_pool_restricts_only_ranked_hits_and_keeps_the_training_sp
     assert script.main(base + pool + query + ["--train-split", "inv", "0"*64, "split", "1"*64,
                                               "--context-query", "record"]) == 0
     assert seen == [(c, [a, b], token, "record")]
+
+
+
+def test_exact_train_section_cli_keeps_alias_groups_and_separates_scope(tmp_path, monkeypatch, capsys):
+    """Use real index readers. Substitute only the tiny release and split fixture bindings."""
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, REPO_ID, PINNED_REVISION
+
+    script = _module()
+    root = tmp_path / "release"
+    pin = _published_export(root, graph=True)
+    split = ["inventory", "a"*64, "frozen", "b"*64]
+    checked = object()
+    a, b, c = [f"sha256:{n:064x}" for n in (1, 2, 3)]
+    first, second = "usc:us:5:552", "usc:us:5:553"
+    bound = []
+    entries = [b, a]
+
+    def authorized(parts, release_id):
+        assert parts is checked
+        assert release_id == f"hf:{REPO_ID}@{PINNED_REVISION}#manifest-sha256:{pin.sha256}"
+        return entries, {"split": "train", "partitions_sha256": split[3],
+                         "inventory_sha256": split[1], "training_qualified": False}
+
+    def load(paths):
+        bound.append(list(paths))
+        return checked
+
+    def denied(*a, **kw):
+        pytest.fail("exact filtered retrieval may not rank or dispatch")
+
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda repo, rev: pin if (
+        repo, rev) == (REPO_ID, PINNED_REVISION) else None)
+    monkeypatch.setattr(ingest, "_training_population", authorized)
+    monkeypatch.setattr(ingest, "pinned_sparse_graphrag_searcher", denied)
+    monkeypatch.setattr(script, "run_uscode_autoformal", denied)
+    monkeypatch.setattr(script, "_load_train_split", load)
+    args = ["--graphrag-revision", PINNED_REVISION, "--graphrag-root", str(root),
+            "--train-split", *split, "--with-graph", "--legal-id", first]
+    target = tmp_path / "alias.json"
+    request = args + ["--legal-id", second, "--retrieve-only", str(target)]
+    assert script.main(request) == 0
+    page = json.loads(target.read_bytes())
+    assert bound == [split]
+    assert page["population"]["partitions_sha256"] == split[3]
+    assert page["population"]["inventory_sha256"] == split[1]
+    assert page["population"]["split"] == "train" and page["document_count"] == 2
+    assert page["population"]["published_document_count"] == 3
+    assert page["missing"] == [second] and page["occurrences"] == {first: 2, second: 0}
+    assert [(x["entry_cid"], x["legal_id_occurrences"]) for x in page["results"]] == [(a, 2), (b, 2)]
+    assert all(x["ambiguous_legal_id"] for x in page["results"])
+    assert not page["graph"]["edges"] and not page["cited_documents"]
+    assert set(page["graph"]["section_nodes"]) == {first}
+    assert not any(page[k] for k in ("training_qualified", "legal_authority", "proof_authority"))
+    original = target.read_bytes()
+    with pytest.raises(SystemExit):
+        script.main(request)
+    assert target.read_bytes() == original and bound == [split]
+    absent = tmp_path / "absent.json"
+    entries[:] = [c]
+    assert script.main(args + ["--retrieve-only", str(absent)]) == 0
+    empty = json.loads(absent.read_bytes())
+    assert empty["missing"] == [first] and empty["results"] == []
+    assert not empty["graph"]["nodes"] and not empty["graph"]["edges"]
+    assert not empty["cited_documents"] and empty["population"]["split"] == "train"
+    both = tmp_path / "both.json"
+    entries[:] = [a, b, c]
+    assert script.main(args + ["--retrieve-only", str(both)]) == 0
+    full = json.loads(both.read_bytes())
+    assert [x["entry_cid"] for x in full["cited_documents"][second]] == [c]
+    assert [e["edge_type"] for e in full["graph"]["edges"]] == ["CITES"]
+    broken = tmp_path / "incomplete.json"
+    for invalid in ([a], [a, a], [], ["sha256:" + "0"*64]):
+        entries[:] = invalid
+        with pytest.raises(SystemExit) as exc:
+            script.main(args + ["--retrieve-only", str(broken)])
+        assert exc.value.code == 2 and not broken.exists()
+    assert len(bound) == 7 and all(p == split for p in bound)
+    capsys.readouterr()
+
+
+def test_exact_train_section_cli_rejects_conflicting_options_before_lookup(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    script = _module()
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+    target = tmp_path / "output.json"
+    release = ["--graphrag-revision", rev, "--graphrag-root", str(tmp_path)]
+    split = ["--train-split", "inv", "a"*64, "parts", "b"*64]
+    section = ["--legal-id", "usc:us:5:552"]
+    out = ["--retrieve-only", str(target)]
+    base = release + split + section + out
+
+    def deny(*args, **kw):
+        pytest.fail("rejected mode opened the split, queried or dispatched")
+
+    monkeypatch.setattr(script, "_load_train_split", deny)
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", deny)
+    monkeypatch.setattr(script, "run_uscode_autoformal", deny)
+    for extra in (["--query", "record"], ["--query-receipt", "a", "d"*64, "q"],
+                  ["--quote", "record"], ["--top-k", "1"], ["--compare-uslm", "other"],
+                  ["--similar-to-entry", "sha256:" + "f"*64], ["--context-query", "term"],
+                  ["--hits", "hits"], ["--database", "unused"], ["--schedule-queue", "events"],
+                  ["--graphrag-cache", "cache"], ["--definition-term", "officer"], ["--rank-batch", "q"],
+                  ["--graphrag-repo-id", "someone/other"], ["--graphrag-revision", "0"*40]):
+        with pytest.raises(SystemExit) as exc:
+            script.main(base + extra)
+        assert exc.value.code == 2 and not target.exists()
+    for request in (release + section + split, section + split + out, release + split + out):
+        with pytest.raises(SystemExit) as exc:
+            script.main(request)
+        assert exc.value.code == 2
+    with pytest.raises(SystemExit):
+        script.main(base, searcher=deny)
+    assert not target.exists()
+
+
+def test_exact_train_section_cli_never_falls_back_on_missing_or_drifted_partitions(tmp_path, monkeypatch, capsys):
+    import hashlib
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        autoencoder_uscode_inventory as inventory, autoencoder_source_partitions as partitions,
+    )
+
+    script = _module()
+    output = tmp_path / "result.json"
+    file = tmp_path / "inventory.json"
+    file.write_bytes(b"{}")
+    empty_digest = hashlib.sha256(b"{}").hexdigest()
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+    args = ["--graphrag-revision", rev, "--graphrag-root", str(tmp_path), "--legal-id", "usc:us:5:552",
+            "--retrieve-only", str(output), "--train-split"]
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lambda *a, **kw: pytest.fail("unbound retrieval"))
+    for spec in ([str(file), "1"*64], [str(tmp_path / "missing"), empty_digest]):
+        with pytest.raises(SystemExit) as exc:
+            script.main(args + spec + ["parts", "b"*64])
+        assert exc.value.code == 2 and not output.exists()
+    sentinel = object()
+    seen = []
+
+    def load_inventory(path, *, expected_sha256):
+        assert path == file and expected_sha256 == empty_digest
+        return sentinel
+
+    def load_partitions(path, *, expected_sha256, inventory):
+        seen.append((path, expected_sha256, inventory))
+        raise ValueError("partition drift")
+
+    monkeypatch.setattr(inventory, "load_uscode_source_inventory", load_inventory)
+    monkeypatch.setattr(partitions, "load_source_partitions", load_partitions)
+    with pytest.raises(SystemExit) as exc:
+        script.main(args + [str(file), empty_digest, "parts", "b"*64])
+    assert exc.value.code == 2 and seen == [(Path("parts"), "b"*64, sentinel)]
+    assert "partition drift" in capsys.readouterr().err and not output.exists()
+
+
+
+def test_exact_train_section_cli_requires_the_loaded_split(tmp_path, monkeypatch, capsys):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    script = _module()
+    dest = tmp_path / "result.json"
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+    base = ["--graphrag-revision", rev, "--graphrag-root", str(tmp_path),
+            "--legal-id", "usc:us:1:1", "--train-split", "inventory", "0"*64, "parts", "1"*64,
+            "--retrieve-only", str(dest)]
+    monkeypatch.setattr(script, "_load_train_split", lambda _: None)
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lambda *a, **kw: pytest.fail("unfiltered lookup"))
+    with pytest.raises(SystemExit) as exc:
+        script.main(base)
+    assert exc.value.code == 2 and not dest.exists()
+    assert "missing verified training split" in capsys.readouterr().err

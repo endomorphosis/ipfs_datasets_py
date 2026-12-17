@@ -84,6 +84,36 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Retrieve exact sections in the training split
+
+To reuse an indexed passage in model development, combine `--legal-id`
+with `--train-split` on the pinned local release. Use the verified
+inventory and source partitions for that revision. Supply each file's
+previously recorded SHA-256 digest. Use a new output filename.
+
+```bash
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --train-split "$INVENTORY" "$INVENTORY_SHA256" "$PARTITIONS" "$PARTITIONS_SHA256" \
+  --legal-id usc:us:42:1320b-19 --legal-id usc:us:15:9009c \
+  --legal-id usc:us:1:1 --legal-id usc:us:44:104 --legal-id usc:us:5:552 \
+  --with-graph --retrieve-only "$OUT/sections-train.json"
+```
+
+Check `population.split`, both digests, `occurrences` and `missing`.
+A missing section is absent from the selected population only.
+Every occurrence of a selected section must belong to that population.
+An incomplete group or invalid partition is an error. An entirely
+excluded request returns an empty result and no graph endpoints. This
+mode does not use text ranking, an encoder, an alternate cache, a House
+comparison or any task queue.
+
+The recorded split had 50,406 of the 62,931 physical entries.
+In request order the example returned 1, 1, 6, 0 and 0 occurrences.
+The two singletons matched the earlier definition experiment directly.
+An independent quote lookup recovered the same selector for the first
+Commissioner example. Retain the actual query result and section node.
+Group membership alone gives no legal, training or proof authority.
+
 ## Check a definition in the same section
 
 The defined term can appear before its definition. Use two exact

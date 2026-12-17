@@ -1,5 +1,13 @@
 # Current handoff
 
+## Reproduce training section lookups
+
+Use [the filtered example](guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split)
+to replay source membership and inspect duplicates before selecting
+a passage. Record empty results within the requested split and retain
+every occurrence. The independent literal query verified case 91817.
+The newest 3,461 distinct checks include the earlier 3,457.
+
 ## Check local terms before borrowing definitions
 
 Use [the two-selector example](guides/uscode_source_coordinates.md#check-a-definition-in-the-same-section).
