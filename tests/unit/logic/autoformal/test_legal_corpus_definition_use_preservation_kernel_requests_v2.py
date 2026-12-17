@@ -293,3 +293,62 @@ def test_mutated_route_constants_refuse_before_projection_replay(name, inputs, m
         owner.prepare_definition_use_preservation_kernel_requests_v2(
             projection, *positional, expected_projection_sha256=sha(projection.projection_json.encode()),
             bounds=bounds, **options)
+
+
+def test_retained_modal_request_cannot_dispatch_or_issue_a_theorem_receipt():
+    from ipfs_datasets_py.logic.backends.registry import UnknownBackendError, default_backend_registry
+
+    fixture = importlib.import_module(
+        'tests.unit.logic.autoformal.test_legal_corpus_definition_use_preservation_kernel_claims_v2',
+    )
+    _, args, options = fixture._modal_projection_input(mixed=True)
+    projection = projection_owner.prepare_retained_source_bound_modal_kernel_claim_v2(*args, **options)
+    document = projection.to_dict()
+    claim, = projection.claims
+    request = owner.prepare_retained_source_bound_modal_kernel_request_v2(
+        projection, *args, expected_projection_sha256=projection_owner.projection_sha256(projection),
+        expected_unit_id=document['norm']['unit_id'],
+        expected_definition_unit_id=document['source_definition']['unit_id'],
+        bounds=protocols.ExecutionBounds(), **options,
+    )
+
+    registry = default_backend_registry()
+    assert registry['lean'].backend_id == 'lean'
+    assert registry.supporting(request) == ()
+    with pytest.raises(UnknownBackendError):
+        registry[request.requested_backend_id]
+
+    attempt = protocols.BackendAttempt(
+        attempt_id='fixture:modal-attempt', request_digest=request.digest,
+        backend_id=request.requested_backend_id, backend_version='synthetic-v1',
+        bounds=request.bounds, status=protocols.AttemptStatus.SUCCEEDED,
+        output_digest=sha(b'synthetic theorem protocol output'),
+    )
+    authority = protocols.ResultAuthority(
+        kind=request.query_kind.authority_kind, scope_digest=request.digest,
+        issuer='fixture', method='synthetic-theorem-protocol',
+    )
+    diagnostic = protocols.ProofResult.for_attempt(
+        request, attempt, result_id='fixture:modal-result', authority=authority,
+        status=protocols.ResultStatus.UNKNOWN,
+    )
+    observed = protocols.ResultReceipt.issue(
+        claim, request, attempt, diagnostic, receipt_id='fixture:diagnostic', issuer='fixture',
+    )
+    assert observed.status is protocols.ResultStatus.UNKNOWN
+
+    with pytest.raises(protocols.AuthorityMismatchError, match='dispatch_qualified'):
+        protocols.ProofResult.for_attempt(
+            request, attempt, result_id='fixture:modal-result', authority=authority,
+            status=protocols.ResultStatus.PROVED,
+        )
+
+    # A detached result can decode independently. Issuance rejoins the
+    # original request and must honor its negative qualification flag.
+    proposed = protocols.BoundedResult.from_dict(
+        dict(diagnostic.to_dict(), status=protocols.ResultStatus.PROVED.value),
+    )
+    with pytest.raises(protocols.AuthorityMismatchError, match='dispatch_qualified'):
+        protocols.ProofReceipt.issue(
+            claim, request, attempt, proposed, receipt_id='fixture:receipt', verifier='fixture',
+        )

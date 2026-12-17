@@ -3818,6 +3818,49 @@ def test_source_bound_physical_v4_modal_attachment_requires_current_review(tmp_p
     assert "closure" not in receipt and "retained_type_eligibility" not in receipt
 
 
+@pytest.mark.parametrize(("selection", "reason"), [
+    ("missing-path", "must be supplied together"),
+    ("missing-sha", "must be supplied together"),
+    ("v4-handoff", "requires a pinned V7 modal handoff"),
+    ("missing-saved", "requires a pinned V7 modal handoff"),
+    ("mismatched-sha", "record bytes differ from expected SHA256"),
+    ("missing-field", "closed kernel request bounds fields required"),
+    ("boolean-field", "max_steps must be a positive integer"),
+    ("missing-current", "requires independently selected current review"),
+])
+def test_modal_kernel_request_cli_requires_exact_bounds_and_v7_closure(tmp_path, capsys, selection, reason):
+    from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    missing = str(tmp_path / "must-not-open")
+    args = ["validate-closure", "--profile", cli._WHOLE_NORM_V4_PROFILE, "--request", missing,
+            "--request-sha256", "0" * 64]
+    if selection != "v4-handoff":
+        args += ["--retained-type-profile", cli._RETAINED_MODAL_V7_PROFILE]
+    if selection != "missing-saved":
+        args += ["--saved", missing, "--saved-sha256", "0" * 64]
+    for flag in cli._RETAINED_REPLAY_FLAGS:
+        args += ["--" + flag, "0" * 64 if flag.endswith("-sha256") else missing]
+    bounds = ExecutionBounds().to_dict()
+    if selection == "missing-field":
+        del bounds["max_steps"]
+    elif selection == "boolean-field":
+        bounds["max_steps"] = True
+    raw = canonical_dag_json_bytes(bounds)
+    path = tmp_path / "bounds.json"
+    path.write_bytes(raw)
+    if selection != "missing-path":
+        args += ["--kernel-request-bounds", str(path)]
+    if selection != "missing-sha":
+        pin = "0" * 64 if selection == "mismatched-sha" else hashlib.sha256(raw).hexdigest()
+        args += ["--kernel-request-bounds-sha256", pin]
+    assert cli.main(args) == 1
+    receipt = json.loads(capsys.readouterr().out)
+    assert reason in receipt["error"], receipt
+    assert "closure" not in receipt and "planned_kernel_request" not in receipt
+    assert not Path(missing).exists() and path.read_bytes() == raw
+
+
 def _source_bound_modal_closure_args(packet, directory, *, revoke=None):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
     from ipfs_datasets_py.logic.autoformal import legal_graph_review, legal_release_coordinator_v1 as release
@@ -3944,6 +3987,59 @@ def test_source_bound_physical_closure_refuses_valid_foreign_modal_handoff(
     tool, refused = run_cli([*args, *_modal_handoff_args(handoff)], cwd=tmp_path)
     assert tool.returncode == 1 and "belongs to a different physical release request" in refused["error"], refused
     assert "closure" not in refused and "retained_type_eligibility" not in refused
+
+
+@pytest.mark.parametrize("revoke", [None, "source"])
+def test_source_bound_physical_closure_plans_exact_retained_kernel_request(
+        source_bound_physical_modal_retained_handoff, tmp_path, capsys, revoke):
+    from ipfs_datasets_py.logic.ir_core.claims import IRClaim
+    from ipfs_datasets_py.logic.ir_core.protocols import BackendRequest, ExecutionBounds, QueryKind
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    selection = source_bound_physical_modal_retained_handoff
+    args = _source_bound_modal_closure_args(selection["packet"], tmp_path, revoke=revoke)
+    bounds = ExecutionBounds(timeout_ms=20_000, max_steps=90_000, max_output_bytes=2 * 1024**2)
+    raw = canonical_dag_json_bytes(bounds.to_dict())
+    bounds_path = tmp_path / "planned-bounds.json"
+    bounds_path.write_bytes(raw)
+    status = cli.main([*args, *_modal_handoff_args(selection), "--kernel-request-bounds", str(bounds_path),
+                       "--kernel-request-bounds-sha256", hashlib.sha256(raw).hexdigest()])
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    result = json.loads(captured.out)
+    if revoke:
+        assert status == 1 and "current source binding trust veto: current_trust_principal_revoked" in result["error"]
+        assert not {"closure", "retained_type_eligibility", "planned_kernel_request",
+                    "planned_kernel_request_sha256"} & result.keys()
+        return
+
+    assert status == 0, result
+    request = BackendRequest.from_dict(result["planned_kernel_request"])
+    origin = selection["planned_request"]
+    attached = result["retained_type_eligibility"]
+    projection = selection["handoff"]["kernel_claim_projection"]
+    claim, = map(IRClaim.from_dict, projection["claims"])
+    obligation, = claim.obligations
+    payload = request.to_dict()["payload"]
+    assert request.digest == result["planned_kernel_request_sha256"] and request.bounds == bounds
+    assert request.query_kind is QueryKind.THEOREM_PROOF and request.assumption_ids == ()
+    assert request.declaration_id == claim.declaration_id == origin.declaration_id
+    assert request.claim_digest == claim.digest != origin.claim_digest
+    assert request.obligation_digest == obligation.digest != origin.obligation_digest
+    assert payload["kernel_proposition_json"] == claim.statement
+    assert payload["kernel_context"] == projection["kernel_context"]
+    assert payload["kernel_projection_sha256"] == selection["handoff"]["kernel_claim_projection_sha256"]
+    assert payload["retained_capture_provenance"]["planned_request_sha256"] == origin.digest
+    assert payload["closure_attachment_sha256"] == hashlib.sha256(canonical_dag_json_bytes(attached)).hexdigest()
+    assert attached["handoff"] == selection["handoff"] and attached["saved_handoff_sha256"] == selection["saved_sha256"]
+    closure = result["closure"]
+    assert attached["current_review_observation_cid"] == closure["current_review_observation"]["record_cid"]
+    assert closure["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert closure["training_mask"] == closure["evaluation_gold_mask"] == 0
+    assert payload["quantified_hypothesis_count"] == 2 and payload["premises_remain_quantified"] is True
+    assert payload["dispatch_qualified"] is payload["execution_profile_qualified"] is False
+    assert all(value is False for value in payload["authority"].values())
+    assert hashlib.sha256(selection["saved_path"].read_bytes()).hexdigest() == selection["saved_sha256"]
 
 
 def _assert_source_bound_physical_v4_cli_replay(packet, tmp_path, capsys, selection, expected_error):

@@ -70,6 +70,8 @@ def _parser():
     for flag in _RETAINED_REPLAY_FLAGS + ("saved", "saved-sha256") + _MANAGED_CAPTURE_FLAGS:
         closure.add_argument("--" + flag)
     closure.add_argument("--retained-type-profile", choices=(_RETAINED_MODAL_V7_PROFILE,))
+    closure.add_argument("--kernel-request-bounds", metavar="PATH")
+    closure.add_argument("--kernel-request-bounds-sha256", metavar="SHA")
     physical_request = closure.add_mutually_exclusive_group()
     physical_request.add_argument("--retain-physical-request", metavar="DEST")
     physical_request.add_argument("--replay-retained-artifacts", action="store_true")
@@ -265,16 +267,17 @@ def _replay_retained_type_eligibility(args, *, profile):
         report_pin = {"expected_checked_release_report_sha256": args.checked_report_sha256}
     original_files = tuple(sorted(probe["original_files"].items()))
     report_raw = _read_regular_file(args.checked_report, maximum_bytes=limit)
-    handoff = prepare(
-        report_raw, request, original_files,
+    capture_inputs = (request, original_files,
         _read_regular_file(args.stdout, maximum_bytes=elaboration.MAX_CAPTURE_BYTES),
-        _read_regular_file(args.stderr, maximum_bytes=elaboration.MAX_CAPTURE_BYTES),
-        expected_graph_sha256=args.graph_sha256, expected_unit_id=args.unit_id,
+        _read_regular_file(args.stderr, maximum_bytes=elaboration.MAX_CAPTURE_BYTES))
+    capture_pins = dict(
         expected_retained_receipt_sha256=probe["retained_receipt_sha256"],
         expected_retained_packet_sha256=probe["retained_packet_sha256"],
         expected_preparation_sha256=args.preparation_sha256,
         expected_stdout_sha256=args.stdout_sha256, expected_stderr_sha256=args.stderr_sha256,
         **report_pin)
+    handoff = prepare(report_raw, *capture_inputs, expected_graph_sha256=args.graph_sha256,
+                      expected_unit_id=args.unit_id, **capture_pins)
     if managed_capture is not None:
         matched = elaboration.validate_retained_managed_modal_type_capture_v2(
             managed_capture, request, original_files, expected_managed_receipt_sha256=managed_pin,
@@ -287,7 +290,7 @@ def _replay_retained_type_eligibility(args, *, profile):
     content = canonical_dag_json_bytes(handoff)
     if args.saved is not None and saved != content:
         raise CLIError("saved handoff differs from the exact retained eligibility replay")
-    return handoff, content, report_raw
+    return handoff, content, (report_raw, capture_inputs, capture_pins)
 
 
 def _retained_type_eligibility(args):
@@ -359,7 +362,7 @@ def _retained_type_for_closure(args, *, current_review, bound_component_inputs):
     supplied = [getattr(args, flag.replace("-", "_")) is not None for flag in flags]
     if not (any(supplied) or args.retained_type_profile is not None
             or any(getattr(args, flag.replace("-", "_")) is not None for flag in _MANAGED_CAPTURE_FLAGS)):
-        return None, None
+        return None, None, None
     if args.profile != _WHOLE_NORM_V4_PROFILE:
         raise CLIError("saved retained type eligibility requires the physical V4 profile")
     if not all(supplied):
@@ -367,18 +370,60 @@ def _retained_type_for_closure(args, *, current_review, bound_component_inputs):
     if args.retained_type_profile == _RETAINED_MODAL_V7_PROFILE:
         if current_review is None or bound_component_inputs is None:
             raise CLIError("saved V7 modal claim requires independently selected current review and bound component inputs")
-        handoff, _, report_raw = _replay_retained_type_eligibility(args, profile=_RETAINED_MODAL_V7_PROFILE)
+        handoff, _, replay = _replay_retained_type_eligibility(args, profile=_RETAINED_MODAL_V7_PROFILE)
         # The replay has already verified the selected observer bytes, seals
         # and joins. Carry these same bytes into closure matching.
-        observer = json.loads(report_raw)
+        observer = json.loads(replay[0])
         if observer["checked_whole_project_observation"]["physical_request_sha256"] != args.request_sha256:
             raise CLIError("saved V7 modal claim belongs to a different physical release request")
-        return handoff, observer
+        return handoff, observer, replay
     handoff, _, _ = _replay_retained_type_eligibility(args, profile=_WHOLE_NORM_V4_PROFILE)
     evidence = handoff["declared_eligibility_evidence"]
     if evidence["request_sha256"] != args.request_sha256:
         raise CLIError("saved retained type eligibility belongs to a different physical release request")
-    return handoff, None
+    return handoff, None, None
+
+
+def _kernel_request_bounds_for_closure(args):
+    path, pin = args.kernel_request_bounds, args.kernel_request_bounds_sha256
+    if path is pin is None:
+        return None
+    if path is None or pin is None:
+        raise CLIError("--kernel-request-bounds and --kernel-request-bounds-sha256 must be supplied together")
+    if (args.profile != _WHOLE_NORM_V4_PROFILE or args.retained_type_profile != _RETAINED_MODAL_V7_PROFILE
+            or args.saved is None or args.saved_sha256 is None):
+        raise CLIError("kernel request planning requires a pinned V7 modal handoff on a physical V4 closure")
+
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+    from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+
+    contracts.require_sha256(pin, "kernel request bounds SHA256")
+    raw = _read_regular_file(path, maximum_bytes=contracts.MAX_RECORD_BYTES)
+    bounds = contracts.load_record_bytes(raw, expected_sha256=pin)
+    contracts.require_keys(bounds, ("timeout_ms", "max_steps", "max_memory_bytes", "max_output_bytes"),
+                           "kernel request bounds")
+    return ExecutionBounds.from_dict(bounds)
+
+
+def _plan_retained_modal_kernel_request(attachment, replay, bounds):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_native_v2 as native
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_claims_v2 as claims
+    from ipfs_datasets_py.logic.autoformal.legal_corpus_definition_use_preservation_kernel_requests_v2 import (
+        prepare_retained_source_bound_modal_kernel_request_v2,
+    )
+    from ipfs_datasets_py.logic.ir_core.claims import IRClaim
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+
+    report_raw, capture_inputs, capture_pins = replay
+    handoff = attachment["handoff"]
+    document = handoff["kernel_claim_projection"]
+    projection = claims.KernelClaimProjection(native._wire(document, claims.MAX_RECORD_BYTES).decode("utf-8"),
+                                              tuple(IRClaim.from_dict(row) for row in document["claims"]))
+    return prepare_retained_source_bound_modal_kernel_request_v2(
+        projection, *capture_inputs, expected_projection_sha256=handoff["kernel_claim_projection_sha256"],
+        expected_unit_id=handoff["unit_id"], expected_definition_unit_id=document["source_definition"]["unit_id"],
+        bounds=bounds, expected_closure_attachment_sha256=hashlib.sha256(canonical_dag_json_bytes(attachment)).hexdigest(),
+        observer_report_raw=report_raw, **capture_pins)
 
 
 def _bind_retained_modal_to_closure(closure, handoff, observer, saved_sha256):
@@ -500,7 +545,8 @@ def main(argv=None):
                     f"{_RETAINED_REPLAY_USAGE} --current-review PATH --current-review-sha256 SHA "
                     "--bound-component-inputs PATH --bound-component-inputs-sha256 SHA "
                     "--bound-component-inputs-commitment-sha256 SHA "
-                    "[--managed-capture DIRECTORY --managed-receipt-sha256 SHA]")
+                    "[--managed-capture DIRECTORY --managed-receipt-sha256 SHA] "
+                    "[--kernel-request-bounds PATH --kernel-request-bounds-sha256 SHA]")
                 result["retained_physical_request_usage"] = (
                     f"validate-closure --profile {_WHOLE_NORM_V4_PROFILE} --request PATH --request-sha256 SHA "
                     "(--retain-physical-request DEST | --replay-retained-artifacts "
@@ -526,6 +572,7 @@ def main(argv=None):
                 sys.stdout.write(json.dumps(result, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")
                 return 0
             if command == "validate-closure":
+                kernel_request_bounds = _kernel_request_bounds_for_closure(args)
                 if ((args.retain_physical_request is not None or args.replay_retained_artifacts)
                         and args.profile != _WHOLE_NORM_V4_PROFILE):
                     raise CLIError("retained physical request options require the physical V4 profile")
@@ -538,7 +585,7 @@ def main(argv=None):
                 from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
                     MAX_CLOSURE_REQUEST_BYTES, validate_uscode_release_closure_v1,
                 )
-                retained_handoff, retained_observer = _retained_type_for_closure(
+                retained_handoff, retained_observer, retained_replay = _retained_type_for_closure(
                     args, current_review=current_review,
                     bound_component_inputs=validation_options.get("bound_component_inputs"))
                 if current_review is not None:
@@ -593,8 +640,13 @@ def main(argv=None):
                     validation_scope="selected-component-local-replay-not-release-admission",
                     closure=closure)
                 if retained_observer is not None:
-                    result["retained_type_eligibility"] = _bind_retained_modal_to_closure(
+                    attachment = _bind_retained_modal_to_closure(
                         closure, retained_handoff, retained_observer, args.saved_sha256)
+                    result["retained_type_eligibility"] = attachment
+                    if kernel_request_bounds is not None:
+                        planned = _plan_retained_modal_kernel_request(attachment, retained_replay, kernel_request_bounds)
+                        result["planned_kernel_request"] = planned.to_dict()
+                        result["planned_kernel_request_sha256"] = planned.digest
                 elif retained_handoff is not None:
                     result["retained_type_eligibility"] = _bind_retained_type_to_closure(
                         closure, retained_handoff, args.saved_sha256)
