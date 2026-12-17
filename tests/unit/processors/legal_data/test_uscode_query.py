@@ -2434,3 +2434,115 @@ def test_train_filtered_section_wrapper_requires_a_real_split_before_io(tmp_path
     assert page["missing"] == ids[1:] and not page["cited_documents"]
     assert len(page["results"]) == 2 and all(h["ambiguous_legal_id"] for h in page["results"])
     assert not page["legal_authority"] and not page["proof_authority"] and not page["training_qualified"]
+
+
+@pytest.mark.parametrize("defect", ["overlaps", "insertion_cases", None])
+def test_shared_quote_scan_exact_unicode_and_graph_parity(tmp_path, defect):
+    root = tmp_path / "release"
+    manifest = _published_export(root, defect=defect, graph=True)
+    client = _published_client(root, tmp_path / "cache")
+    queries = ["§", "Café", "  Café  ", "  record 0.", "é𝄞", "aa", "aaa", "may", "A may test.",
+               "A MAY test.", "A shall not test.", "A shall  not test.", "z record 2.",
+               "  record 1.", "X X", "e\u0301", "ﬁle café", "A  may test.", "bc def gh"]
+    ids = [f"sha256:{i:064x}" for i in [1, 2]]
+    for cohort in (None, ids):
+        args = dict(manifest=manifest, eligible_entry_cids=cohort, with_graph=True)
+        old = client.published_quotes(queries, **args)
+        new = client.published_quotes(queries, shared_scan=True, **args)
+        assert new.pop("fetch_trace")["verification_state"] == old.pop("fetch_trace")["verification_state"] == "verified"
+        work = new.pop("shared_scan")
+        assert work["schema"] == "uscode-shared-literal-scan/v1"
+        assert work["exact_checks"] + work["filtered_pairs"] == work["possible_pairs"] == len(queries)*new["document_count"]
+        assert work["filtered_pairs"] > 0 and work["population_rows"] == new["document_count"]
+        assert new == old
+
+
+def test_shared_quote_scan_skips_only_impossible_matches():
+    import random
+    from ipfs_datasets_py.processors.legal_data.uscode_query import _LiteralQuoteFilter, _literal_matches
+
+    rng = random.Random(71)
+    atoms = ["𝄞", "Café", "é", "§", "§§", "au", "agent", "shall", "records", " βle", "X", "MAy",
+             "under_score", "Case", "  ", " \t ", "\r\n", "\N{COMBINING ACUTE ACCENT}", "\x00"]
+    for _ in range(120):
+        text = "".join(rng.choice(atoms) for _ in range(45))
+        spans = set()
+        for _ in range(32):
+            begin = rng.randrange(len(text))
+            end = rng.randint(begin+1, len(text))
+            spans.update((text[begin:end], text[begin:end].lower(), text[begin:end]+" not present."))
+        quotes = tuple(sorted(spans))
+        selected = _LiteralQuoteFilter(quotes).candidates(text)
+        assert selected == sorted(set(selected))
+        assert list(_literal_matches(text, quotes, selected)) == list(_literal_matches(text, quotes))
+
+
+def test_shared_quote_scan_boundaries_filter_costs_and_fallback(tmp_path):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import _LiteralQuoteFilter, UscodeQueryInputError
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryBudgetExhausted
+
+    qs = ["prefix", "suffix", "éé", " agent ", " agent agency ", "agency only", " agent agent ", "éagentβ"]
+    filt = _LiteralQuoteFilter(qs)
+    assert filt.candidates("nosuffixprefix") == [0, 1, 2, 5]
+    assert filt.candidates(" agent x ") == [0, 1, 2, 3, 5, 6, 7]
+    assert filt.candidates("agent agency") == list(range(len(qs)))
+    root = tmp_path / "release"
+    manifest = _published_export(root)
+    cli = _published_client(root, tmp_path / "cache", max_rows=5000)
+    # More than 64 alternatives, multiple machine words in the bit set and a hit in the last slot.
+    queries = [f" a missing reference {i}" for i in range(4095)] + ["  record 2."]
+    page = cli.published_quotes(queries, manifest=manifest, shared_scan=True)
+    assert page["match_count"] == 1 and page["results"][0]["quote_matches"][0]["query_index"] == 4095
+    assert page["shared_scan"]["exact_checks"] == 3
+    assert page["shared_scan"]["filtered_pairs"] == 4095*3
+    assert page["shared_scan"]["possible_pairs"] == len(queries)*3
+    with pytest.raises(UscodeQueryInputError):
+        cli.published_quotes(queries, manifest=manifest)
+    with pytest.raises(QueryBudgetExhausted):
+        cli.published_quotes([f"z{i}" for i in range(2000)], manifest=manifest, shared_scan=True)
+    with pytest.raises(QueryBudgetExhausted):
+        _published_client(root, tmp_path / "small", max_rows=200).published_quotes(
+            queries, manifest=manifest, shared_scan=True)
+
+
+@pytest.mark.parametrize("bad", [
+    [], "", ("a","a"), [""], ["  "], ["\ud800"], [None], [True], ["é"*2049],
+    [str(i) for i in range(4097)], [str(i)+"a"*4090 for i in range(514)],
+], ids=("empty","string","duplicate","blank","spaces","surrogate","none","bool","one","count","combined"))
+def test_shared_quote_scan_bad_request_rejected_before_io(tmp_path, bad):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    (root / "manifest.json").unlink()
+    with pytest.raises(UscodeQueryInputError):
+        _published_client(root, tmp_path / "cache").published_quotes(bad, manifest=pin, shared_scan=True)
+
+
+@pytest.mark.parametrize("shared,phrases", [(1, None), ("true", None), (None, None), (True, ["on"])])
+def test_shared_quote_scan_flags_are_explicit_literals_only(tmp_path, shared, phrases):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    (root / "manifest.json").unlink()
+    with pytest.raises(UscodeQueryInputError):
+        _published_client(root, tmp_path / "cache").published_quotes(
+            ["a b"], manifest=pin, shared_scan=shared, insert_phrases=phrases)
+
+
+@pytest.mark.parametrize("defect", ["wrong_hydration", "unknown_cid", "many_matches"])
+def test_shared_quote_scan_checks_hidden_rows_and_does_not_truncate(tmp_path, defect):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect=defect)
+    client = _published_client(root, tmp_path / "cache")
+    if defect == "many_matches":
+        with pytest.raises(UscodeQueryInputError, match="too many"):
+            client.published_quotes(["x"], manifest=pin, shared_scan=True)
+    else:
+        with pytest.raises(QueryIntegrityError):
+            client.published_quotes([" no such thing "], manifest=pin, shared_scan=True,
+                                    eligible_entry_cids=[f"sha256:{n:064x}" for n in (1, 2)])

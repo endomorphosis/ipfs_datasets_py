@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 import heapq
 import json
 import math
+import re
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Optional
@@ -1193,8 +1194,57 @@ def _insertion_matches(text, program, charge):
             pos = text.find(fixed, pos + 1)
 
 
-def _literal_matches(text, queries):
-    for i, query in enumerate(queries):
+class _LiteralQuoteFilter:
+    """Reject a pair only if a necessary, complete ASCII letter run is absent.
+
+    A run strictly inside a query has both boundaries fixed by the query
+    itself. It must be a complete run in every literal occurrence, even
+    where the surrounding document supplies additional letters. A run
+    touching a query boundary has no such guarantee. Never require it.
+    The masks are a per-request dispatch table, not a corpus index.
+    """
+
+    _words = re.compile("[A-Za-z]{3,}")
+
+    def __init__(self, queries: Sequence[str]):
+        self._masks: dict[str, list[int]] = {}
+        self._default = [0, 0]
+        for i, query in enumerate(queries):
+            interior = dict.fromkeys(
+                m[0] for m in self._words.finditer(query)
+                if m.start() > 0 and m.end() < len(query)
+            )
+            # Prefer longer runs. Both must occur, in any order. The exact
+            # matcher is the only operation that can emit a hit.
+            words = sorted(interior, key=len, reverse=True)[:2]
+            for rank in (0, 1):
+                masks = self._masks.setdefault(words[rank], [0, 0]) if rank < len(words) else self._default
+                masks[rank] |= 1 << i
+
+    def candidates(self, text: str) -> list[int]:
+        first, second = self._default
+        if self._masks:
+            for match in self._words.finditer(text):
+                if match.end() - match.start() > 4096:
+                    continue
+                masks = self._masks.get(match[0])
+                if masks is not None:
+                    first |= masks[0]
+                    second |= masks[1]
+        mask = first & second
+        indices = []
+        while mask:
+            bit = mask & -mask
+            indices.append(bit.bit_length() - 1)
+            mask ^= bit
+        return indices
+
+
+def _literal_matches(text, queries, indices=None):
+    if indices is None:
+        indices = range(len(queries))
+    for i in indices:
+        query = queries[i]
         start = text.find(query)
         while start >= 0:
             yield start, i, None, None
@@ -1965,6 +2015,7 @@ class UscodeQueryClient:
     def published_quotes(
         self, quotes: Sequence[str], *, manifest: ArtifactDescriptor, with_graph: bool = False,
         eligible_entry_cids: Sequence[str] | None = None, insert_phrases: Sequence[str] | None = None,
+        shared_scan: bool = False,
     ) -> dict[str, Any]:
         """Exhaustively locate exact substrings in the eligible decoded text fields.
 
@@ -1979,17 +2030,27 @@ class UscodeQueryClient:
         one supplied literal phrase, and a space. Search every eligible
         position. Count all alignments, even if two insertions yield the
         same interval. Nothing selects a winner or supplies a missing law.
+
+        With shared_scan, share one verified pass across up to 4,096
+        literals (2 MiB total). Charge a filter row per query and per
+        eligible document, plus every surviving literal comparison. All
+        physical rows remain charged and verified, including hidden rows.
+        The usual aggregate hit, retained text and engine limits apply.
+        Leave this off for the original 64-query exhaustive search.
         """
-        if (type(quotes) not in (tuple, list) or not 1 <= len(quotes) <= 64 or type(with_graph) is not bool
+        if type(shared_scan) is not bool or (shared_scan and insert_phrases is not None):
+            raise UscodeQueryInputError("shared_scan requires a boolean and supports literal quotes only")
+        limit, byte_limit = (4096, 2 * 1024**2) if shared_scan else (64, 65536)
+        if (type(quotes) not in (tuple, list) or not 1 <= len(quotes) <= limit or type(with_graph) is not bool
                 or any(type(q) is not str or len(q) > 4096 or not q.strip() for q in quotes)):
-            raise UscodeQueryInputError("supply 1 to 64 nonblank literal quotes and a boolean graph flag")
+            raise UscodeQueryInputError(f"supply 1 to {limit} nonblank literal quotes and a boolean graph flag")
         queries = tuple(quotes)
         try:
             widths = [len(q.encode("utf-8")) for q in queries]
         except UnicodeError as error:
             raise UscodeQueryInputError("quotes must be valid UTF-8") from error
-        if max(widths) > 4096 or sum(widths) > 65536 or len(set(queries)) != len(queries):
-            raise UscodeQueryInputError("quotes must be distinct, at most 4096 bytes each and 65536 total")
+        if max(widths) > 4096 or sum(widths) > byte_limit or len(set(queries)) != len(queries):
+            raise UscodeQueryInputError(f"quotes must be distinct, at most 4096 bytes each and {byte_limit} total")
         program = None
         extra = {}
         if insert_phrases is not None:
@@ -2015,7 +2076,16 @@ class UscodeQueryClient:
             self.engine.usage.check(self.engine.limits, extra_rows=rows)
             self.engine.usage.charge(rows=rows)
 
-        charge((len(program) if program is not None else len(queries)) * len(wire.population))
+        screen = None
+        exact_checks = 0
+        if shared_scan:
+            charge(len(queries) + len(wire.population))
+            screen = _LiteralQuoteFilter(queries)
+            # Bind all ordered query digests without repeating thousands of
+            # route keys for every corpus file.
+            keys = (content_sha256(canonical_json_dumps(list(keys))),)
+        else:
+            charge((len(program) if program is not None else len(queries)) * len(wire.population))
         found = []
         total = retained = 0
         for hit in wire.iter_hydrated_rows(None, quote_keys=keys):
@@ -2023,8 +2093,13 @@ class UscodeQueryClient:
                 continue
             text = hit["text"]
             matches = []
+            candidates = None
+            if screen is not None:
+                candidates = screen.candidates(text)
+                charge(len(candidates))
+                exact_checks += len(candidates)
             stream = (_insertion_matches(text, program, charge) if program is not None
-                      else _literal_matches(text, queries))
+                      else _literal_matches(text, queries, candidates))
             for start, i, cut, phrase_index in stream:
                 total += 1
                 if total > MAX_TOP_K:
@@ -2058,6 +2133,16 @@ class UscodeQueryClient:
                 last = start
             field = "insertion_matches" if program is not None else "quote_matches"
             found.append({**hit, "retrieval_method": mode, field: intervals})
+        if screen is not None:
+            possible = len(queries) * len(wire.population)
+            extra["shared_scan"] = {
+                "schema": "uscode-shared-literal-scan/v1",
+                "query_digests_sha256": keys[0],
+                "population_rows": len(wire.population),
+                "possible_pairs": possible,
+                "filtered_pairs": possible - exact_checks,
+                "exact_checks": exact_checks,
+            }
         graph, cited = None, {}
         if with_graph:
             graph = wire.reference_context(sorted({r["legal_id"] for r in found}))
