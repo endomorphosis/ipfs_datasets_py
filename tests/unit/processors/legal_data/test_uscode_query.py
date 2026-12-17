@@ -1182,7 +1182,7 @@ def test_fixture_cases_drive_acceptance(tmp_path: Path) -> None:
     assert classified["proof_authority"] is case["expected_proof_authority"]
 
 
-def _published_export(root, *, defect=None, vectors=False, graph=False):
+def _published_export(root, *, defect=None, vectors=False, graph=False, split_vectors=False):
     """Use the production five-column encoder, including split single-term shards."""
     from ipfs_datasets_py.processors.legal_data import uscode_hf_release as publisher
     from ipfs_datasets_py.processors.legal_data.uscode_bm25 import FIELD_ORDER
@@ -1275,8 +1275,15 @@ def _published_export(root, *, defect=None, vectors=False, graph=False):
             rows.pop()
         if defect == "wrong_norm":
             rows[0]["embedding"] = [1, 1]
-        route = emit("vectors", rows, "data/vectors/part-000000.parquet")
-        emit("routing_index", [route], "indexes/vectors_chunks-000000.parquet")
+        if defect == "vector_legal_id":
+            rows[1]["legal_id"] = "usc:us:5:553"
+        if split_vectors:
+            # Same cosine for both aliases of 552 when 553 is the origin.
+            rows[0]["embedding"] = rows[1]["embedding"]
+        batches = [[row] for row in rows] if split_vectors else [rows]
+        routes = [emit("vectors", shard, f"data/vectors/part-{i:06d}.parquet")
+                  for i, shard in enumerate(batches)]
+        emit("routing_index", routes, "indexes/vectors_chunks-000000.parquet")
     base = dict(schema_version=schema, dataset_repo_id=REPO_ID, release_profile="publicus-ir-graphrag/v2",
                 default_excludes_recovery=True, tokenizer_id="uscode-legal-tokenizer/v1", bm25_k1=1.2,
                 bm25_b=0.75, release_point=seed["release_point"], artifacts=artifacts)
@@ -1818,3 +1825,34 @@ def test_published_similarity_validates_keywords_and_candidate_depth(tmp_path, o
         _published_client(root, tmp_path / "cache").published_similarity_many(
             [f"sha256:{1:064x}"], manifest=pin, top_k=2, **options,
         )
+
+
+def test_stored_vectors_keep_all_origins_and_global_tie_order_across_shards(tmp_path):
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, split_vectors=True)
+    client = _published_client(root, tmp_path / "cache")
+    a, b, c = [f"sha256:{n:064x}" for n in (1, 2, 3)]
+    page = client.published_similarity_many([c, b, a], manifest=pin, top_k=2)
+    assert page["fetch_trace"]["file_count"] == 9
+    panels = page["queries"]
+    assert [(p["origin"]["entry_cid"], p["vector_source"]["row_index"]) for p in panels] == [
+        (c, 0), (b, 0), (a, 0)]
+    for i, panel in enumerate(reversed(panels)):
+        assert panel["vector_source"]["shard"] == f"data/vectors/part-{i:06d}.parquet"
+    assert [[(h["entry_cid"], h["score"]) for h in p["results"]] for p in panels] == [
+        [(a, 0.0), (b, 0.0)], [(c, 0.0)], [(c, 0.0)]]
+    one = client.published_similarity_many([c], manifest=pin, top_k=1)
+    assert [h["entry_cid"] for h in one["queries"][0]["results"]] == [a]
+
+
+@pytest.mark.parametrize("defect", ["missing_vector", "vector_legal_id", "wrong_model"])
+def test_stored_vectors_check_excluded_shards_even_when_all_candidates_would_be_hidden(tmp_path, defect):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, split_vectors=True, defect=defect)
+    a, b, c = [f"sha256:{n:064x}" for n in (1, 2, 3)]
+    population = [a, b] if defect == "missing_vector" else [c]
+    with pytest.raises(QueryIntegrityError):
+        _published_client(root, tmp_path / "cache").published_similarity_many(
+            population[:1], manifest=pin, eligible_entry_cids=population, top_k=1)
