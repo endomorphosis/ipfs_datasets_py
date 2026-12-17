@@ -103,7 +103,7 @@ class LegalQualifierInterpretation:
         return hashlib.sha256(self._bytes).hexdigest()
 
 
-def _expression(value, time, *, depth=0, budget=None):
+def _expression(value, time, *, depth=0, budget=None, allow_root_phrase=False):
     if budget is None:
         budget = [64]
     budget[0] -= 1
@@ -112,7 +112,7 @@ def _expression(value, time, *, depth=0, budget=None):
     op = value.get("op")
     if op == "atom":
         base._closed(value, {"op", "predicate"}, "qualifier_atom")
-        return "(" + base._predicate(value["predicate"]) + " " + time + ")"
+        return "(" + base._predicate(value["predicate"], allow_action_phrase=allow_root_phrase) + " " + time + ")"
     if op == "not":
         base._closed(value, {"op", "operand"}, "qualifier_negation")
         return "(¬ " + _expression(value["operand"], time, depth=depth + 1, budget=budget) + ")"
@@ -124,7 +124,7 @@ def _expression(value, time, *, depth=0, budget=None):
     return "(" + join.join(_expression(child, time, depth=depth + 1, budget=budget) for child in operands) + ")"
 
 
-def _bindings(native, bindings, *, label, indices, literal_bindings):
+def _bindings(native, bindings, *, label, indices, literal_bindings, phrase_indices=()):
     require(type(bindings) is list and len(bindings) == len(indices), "exhaustive_" + label + "_bindings_required")
     expressions = []
     for index, binding in zip(indices, bindings):
@@ -132,13 +132,18 @@ def _bindings(native, bindings, *, label, indices, literal_bindings):
         require(type(binding["source_index"]) is int and binding["source_index"] == index and
                 binding["source_text"] == native[index], "ordered_" + label + "_binding_differs")
         expression = binding["expression"]
-        _expression(expression, "t")
         literal = binding["source_text"]
+        phrase = index in phrase_indices
+        if phrase:
+            require(base._is_action_phrase(literal)
+                    and expression == {"op": "atom", "predicate": {"name": literal, "arguments": []}},
+                    "opaque_qualifier_must_be_the_exact_source_predicate")
+        _expression(expression, "t", allow_root_phrase=phrase)
         if literal in literal_bindings:
             require(literal_bindings[literal] == expression, "same_qualifier_literal_has_conflicting_interpretations")
         else:
             literal_bindings[literal] = expression
-        expressions.append(expression)
+        expressions.append((expression, phrase))
     return expressions
 
 
@@ -183,7 +188,8 @@ def _event_trigger(row, temporal, conditions, exceptions, literal_bindings, *, c
     return code
 
 
-def _formula(row, declaration, family, literal_bindings, *, calendar_event=None, allow_action_phrase=False):
+def _formula(row, declaration, family, literal_bindings, *, calendar_event=None,
+             allow_action_phrase=False, qualifier_phrase_indices=None):
     base._closed(row, {"conditions", "exceptions", "formula_id", "metadata", "operator", "predicate", "provenance"}, "ModalIR_formula")
     base._text(row["formula_id"], "formula_id")
     require(row["metadata"] == {}, "uninterpreted_ModalIR_metadata")
@@ -250,16 +256,20 @@ def _formula(row, declaration, family, literal_bindings, *, calendar_event=None,
     require(family != "temporal" or temporal is not None, "temporal_family_requires_explicit_interval")
     require(all(index == temporal_index or re.fullmatch(r"(?:within|for at least) [0-9]+ (?:days?|hours?)", literal) is None
                 for index, literal in enumerate(conditions)), "duration_literal_cannot_be_an_activation_atom")
+    phrase_indices = qualifier_phrase_indices or {}
     activation = _bindings(conditions, declaration["conditions"], label="condition",
-        indices=[index for index in range(len(conditions)) if index != temporal_index], literal_bindings=literal_bindings)
+        indices=[index for index in range(len(conditions)) if index != temporal_index],
+        literal_bindings=literal_bindings, phrase_indices=phrase_indices.get("conditions", ()))
     exemptions = _bindings(exceptions, declaration["exceptions"], label="exception",
-        indices=list(range(len(exceptions))), literal_bindings=literal_bindings)
+        indices=list(range(len(exceptions))), literal_bindings=literal_bindings,
+        phrase_indices=phrase_indices.get("exceptions", ()))
     scope = declaration["exception_scope"]
     require(scope in {"activation_time_waiver", "per_tick_exemption"}, "unsupported_exception_scope")
     require(scope != "per_tick_exemption" or kind == "minimum_duration" and bool(exemptions),
             "per_tick_exemption_requires_minimum_duration_and_exceptions")
     def exceptions_at(time):
-        return "(" + " ∨ ".join(_expression(e, time) for e in exemptions) + ")"
+        return "(" + " ∨ ".join(_expression(e, time, allow_root_phrase=phrase)
+                                 for e, phrase in exemptions) + ")"
     tick = atom + " u"
     if scope == "per_tick_exemption":
         tick = "(¬ " + exceptions_at("u") + " → " + tick + ")"
@@ -278,7 +288,7 @@ def _formula(row, declaration, family, literal_bindings, *, calendar_event=None,
         body = "(i.modal " + string("deontic:" + op["symbol"]) + " [] (some " + string(annotation) + ") " + body + ")"
     if trigger is not None:
         body = f"(fun t => ∀ triggerTick, t ≤ triggerTick → {trigger} → {body} triggerTick)"
-    guards = [_expression(e, "t") for e in activation]
+    guards = [_expression(e, "t", allow_root_phrase=phrase) for e, phrase in activation]
     if scope == "activation_time_waiver" and exemptions:
         guards.append("(¬ " + exceptions_at("t") + ")")
     if guards:

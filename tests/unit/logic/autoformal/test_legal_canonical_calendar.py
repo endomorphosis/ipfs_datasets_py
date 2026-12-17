@@ -1344,7 +1344,154 @@ def test_phrasal_action_does_not_change_generic_or_qualifier_predicate_contracts
         calendar.interpretation_skeleton(legacy_row)
 
 
-def _roundtrip_phrasal_action_from_compiled_calendar_only(source, tmp_path):
+_PHRASAL_CONDITION = "records must agree"
+_PHRASAL_EXCEPTION = "clerk may postpone"
+_PHRASAL_QUALIFIER_SOURCE = _COMPOSED_SOURCE.replace(
+    '"agency" must "retain" "record"',
+    f'"Café agency" must "retain" "{_PHRASAL_CONDITION}"',
+    1,
+).replace('"requested"', f'"{_PHRASAL_CONDITION}"', 1).replace(
+    '"emergency"', f'"{_PHRASAL_EXCEPTION}"', 1,
+)
+
+
+def _quoted_qualifier_span(source, field, literal, start_at=0):
+    label = "Conditions" if field == "conditions" else "Exceptions"
+    prefix = f' {label}: "'
+    start = source.index(prefix, start_at) + len(prefix)
+    end = start + len(literal)
+    assert source[start:end] == literal and source[end] == '"'
+    return {"char_start": start, "char_end": end}
+
+
+def _interpreted_phrasal_qualifiers(row):
+    declaration = _composed_declaration(row)
+    source = row["source_text"]
+    statement_starts = [0] + [index + 1 for index, char in enumerate(source) if char == "\n"]
+    for formula, source_index in zip(
+            declaration["formulas"], declaration["canonical_to_source_statement_index"], strict=True):
+        for field in ("conditions", "exceptions"):
+            binding, = formula[field]
+            binding.update(
+                source_span=_quoted_qualifier_span(
+                    source, field, binding["source_text"], statement_starts[source_index],
+                ),
+                semantics="opaque_source_qualifier_predicate",
+            )
+    return declaration
+
+
+def test_effective_calendar_binds_phrasal_qualifiers_to_guard_and_waiver():
+    source = _PHRASAL_QUALIFIER_SOURCE
+    row = effective_calendar_candidate(source)
+    skeleton = calendar.interpretation_skeleton(row)
+    for field, literal in (("conditions", _PHRASAL_CONDITION), ("exceptions", _PHRASAL_EXCEPTION)):
+        binding, = skeleton["formulas"][0][field]
+        span = _quoted_qualifier_span(source, field, literal)
+        assert len(source[:span["char_start"]].encode("utf-8")) > span["char_start"]
+        assert binding == {
+            "source_index": 0,
+            "source_text": literal,
+            "expression": None,
+            "source_span": span,
+            "semantics": None,
+        }
+
+    declaration = _interpreted_phrasal_qualifiers(row)
+    result = calendar.prepare_canonical_qualified(row, declaration)
+    assert result["original_canonical_ir"] == row["canonical_ir"]
+    assert previous.reconstruct_canonical(
+        result["native_projection"], result["reversible_mapping"],
+    ) == row["canonical_ir"]
+    assert result["source_semantics_verified"] is result["admitted"] is False
+    body = next(line for line in result["lean_body"].splitlines()
+                if line.startswith("def qualifiedLegalFormula_0 "))
+    assert (
+        f'((fun t => i.atom "{_PHRASAL_CONDITION}" [] t) t) ∧ '
+        f'(¬ (((fun t => i.atom "{_PHRASAL_EXCEPTION}" [] t) t)))'
+    ) in body
+    assert body.index(f'i.atom "{_PHRASAL_EXCEPTION}"') < body.index("∀ triggerTick") < body.index('i.modal "deontic:O"')
+    assert f'i.constant "{_PHRASAL_CONDITION}"' in body
+
+    prepared = gate.prepare_qualified_legal([{"candidate": row, "interpretation": declaration}],
+                                            toolchain="leanprover/lean4:v4.34.1")
+    assert prepared.to_dict()["all_candidates_supported"]
+    gate.validate_preparation(prepared)
+
+
+def test_effective_calendar_keeps_legacy_atomic_bindings_for_phrasal_qualifiers():
+    row = effective_calendar_candidate(_PHRASAL_QUALIFIER_SOURCE)
+    declaration = _composed_declaration(row)
+    formula, = declaration["formulas"]
+    for field, name in (("conditions", "approved_records"), ("exceptions", "authorized_extension")):
+        binding, = formula[field]
+        binding.pop("source_span", None)
+        binding.pop("semantics", None)
+        binding["expression"]["predicate"]["name"] = name
+    result = calendar.prepare_canonical_qualified(row, declaration)
+    assert result["original_canonical_ir"] == row["canonical_ir"]
+    assert 'i.atom "approved_records" []' in result["lean_body"]
+    assert 'i.atom "authorized_extension" []' in result["lean_body"]
+    assert f'i.atom "{_PHRASAL_CONDITION}" []' not in result["lean_body"]
+    assert f'i.atom "{_PHRASAL_EXCEPTION}" []' not in result["lean_body"]
+
+
+@pytest.mark.parametrize("mutation", [
+    "object_span", "off_by_one", "boolean_offset", "float_offset", "missing_span",
+    "wrong_source_text", "alias", "arguments", "negated_atom", "unknown_semantics",
+])
+def test_effective_calendar_refuses_unbound_phrasal_qualifier_declarations(mutation):
+    row = effective_calendar_candidate(_PHRASAL_QUALIFIER_SOURCE)
+    declaration = _interpreted_phrasal_qualifiers(row)
+    condition, = declaration["formulas"][0]["conditions"]
+    if mutation == "object_span":
+        source = row["source_text"]
+        start = source.index(f'"{_PHRASAL_CONDITION}".') + 1
+        end = start + len(_PHRASAL_CONDITION)
+        assert source[start:end] == condition["source_text"]
+        assert start < condition["source_span"]["char_start"]
+        condition["source_span"] = {"char_start": start, "char_end": end}
+    elif mutation == "off_by_one":
+        condition["source_span"]["char_end"] += 1
+    elif mutation == "boolean_offset":
+        condition["source_span"]["char_start"] = True
+    elif mutation == "float_offset":
+        condition["source_span"]["char_start"] = float(condition["source_span"]["char_start"])
+    elif mutation == "missing_span":
+        del condition["source_span"]
+    elif mutation == "wrong_source_text":
+        condition["source_text"] = _PHRASAL_EXCEPTION
+    elif mutation == "alias":
+        condition["expression"]["predicate"]["name"] = "approved_records"
+    elif mutation == "arguments":
+        condition["expression"]["predicate"]["arguments"] = ["record"]
+    elif mutation == "negated_atom":
+        condition["expression"] = {"op": "not", "operand": condition["expression"]}
+    elif mutation == "unknown_semantics":
+        condition["semantics"] = "independently_reviewed"
+        condition["expression"]["predicate"]["name"] = "approved_records"
+    with pytest.raises(ValueError):
+        calendar.prepare_canonical_qualified(row, declaration)
+
+
+def test_effective_calendar_checks_phrasal_qualifiers_against_their_own_statement():
+    original = _PHRASAL_QUALIFIER_SOURCE
+    source = original + "\n" + original.replace(" must ", " may ", 1)
+    row = effective_calendar_candidate(source)
+    declaration = _interpreted_phrasal_qualifiers(row)
+    first, second = declaration["formulas"]
+    assert calendar.prepare_canonical_qualified(row, declaration)["original_canonical_ir"] == row["canonical_ir"]
+    first_exception, = first["exceptions"]
+    second_exception, = second["exceptions"]
+    assert first_exception["source_text"] == second_exception["source_text"]
+    assert first_exception["source_span"] != second_exception["source_span"]
+    first_exception["source_span"] = dict(second_exception["source_span"])
+    with pytest.raises(ValueError):
+        calendar.prepare_canonical_qualified(row, declaration)
+
+
+def _roundtrip_phrasal_predicates_from_compiled_calendar_only(
+        source, tmp_path, interpret, *, receipt_name="phrasal-action-native.json"):
     from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
     from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
 
@@ -1353,7 +1500,7 @@ def _roundtrip_phrasal_action_from_compiled_calendar_only(source, tmp_path):
         pytest.skip("set explicit installed Lake executable")
     toolchain = "leanprover/lean4:v4.34.1"
     row = effective_calendar_candidate(source)
-    interpretation = _interpreted_phrasal_action(row)
+    interpretation = interpret(row)
     build = tmp_path / "build"
     receipt = gate.build_qualified_legal(
         [{"candidate": row, "interpretation": interpretation}],
@@ -1383,15 +1530,24 @@ def _roundtrip_phrasal_action_from_compiled_calendar_only(source, tmp_path):
         assert operation["lifecycle"]["leader_reaped"] and operation["lifecycle"]["cleanup_confirmed"]
     theorem, = result["execution"]["equivalence"]["axiom_free_theorems"]
     assert theorem == "calendarReadback0000_00"
-    (tmp_path / "phrasal-action-native.json").write_text(
+    (tmp_path / receipt_name).write_text(
         json.dumps({"build": receipt, "readback": result}, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
         encoding="utf-8",
     )
 
 
 def test_real_lake_roundtrips_phrasal_action_from_compiled_calendar_only(tmp_path):
-    _roundtrip_phrasal_action_from_compiled_calendar_only(_PHRASAL_ACTION_SOURCE, tmp_path)
+    _roundtrip_phrasal_predicates_from_compiled_calendar_only(_PHRASAL_ACTION_SOURCE, tmp_path, _interpreted_phrasal_action)
 
 
 def test_real_lake_roundtrips_quoted_legal_keyword_from_compiled_calendar_only(tmp_path):
-    _roundtrip_phrasal_action_from_compiled_calendar_only(_LEGAL_KEYWORD_ACTION_SOURCE, tmp_path)
+    _roundtrip_phrasal_predicates_from_compiled_calendar_only(
+        _LEGAL_KEYWORD_ACTION_SOURCE, tmp_path, _interpreted_phrasal_action,
+    )
+
+
+def test_real_lake_roundtrips_phrasal_qualifiers_from_compiled_calendar_only(tmp_path):
+    _roundtrip_phrasal_predicates_from_compiled_calendar_only(
+        _PHRASAL_QUALIFIER_SOURCE, tmp_path, _interpreted_phrasal_qualifiers,
+        receipt_name="phrasal-qualifiers-native.json",
+    )

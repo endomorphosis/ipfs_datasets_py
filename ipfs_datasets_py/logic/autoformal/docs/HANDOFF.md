@@ -71,7 +71,7 @@ up to 128 characters. The interpretation skeleton supplies the action's
 literal and exact character span inside its own quotes. Select
 `opaque_source_action_predicate` in the action's `semantics` field to use
 the exact phrase as the Lean predicate string with its ordered arguments.
-Generic and qualifier predicates still require atomic names.
+The generic profile retains its atomic predicate grammar.
 
 Training projection and source-only span validation keep the entire
 phrase. A truncated prediction or a declaration borrowing a repeated
@@ -102,6 +102,30 @@ seed's earlier role count from 24 to 49 of 54 and raised fresh coverage
 for both seeds. It left source-copy tensors unchanged. The first kernel
 head assigned the correct modality on 53 of 54 fresh clauses, with
 complete verified coverage of 19. Span copying still limits that model.
+
+### Bind multiword conditions and exceptions
+
+For a bounded quoted phrase in `Conditions` or `Exceptions`, the
+effective-date interpretation skeleton supplies the exact interior
+`source_span` and an unfilled `semantics` field. Select
+`opaque_source_qualifier_predicate` and supply an atom whose predicate
+name is the full source phrase and whose argument list is empty.
+The same two-to-eight ASCII identifier-word bound used for action
+phrases applies here. The source replay checks the statement, facet,
+literal, and character offsets before lowering it. Existing callers
+can still supply an atomic alias for a phrasal qualifier.
+
+The Lean term places the condition and the negated waiver at the
+evaluation origin before the event trigger and modality. Compiled-only
+readback preserves both phrases and their roles. The existing pinned
+native CI selection now includes an exact round trip with multiword
+qualifiers. All nine native cases passed locally under its JUnit gate,
+and the software selection passed 338 cases with 16 optional native
+cases skipped.
+
+The [matched qualifier-copy experiment](TRAINING_HISTORY.md#copying-complete-conditions-and-exceptions)
+improved both seeds on a fresh four-way presence panel without losing
+exact rules on either previously exposed panel.
 
 ### Decode unseen dates and named events
 

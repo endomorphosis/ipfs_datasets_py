@@ -1,5 +1,41 @@
 # Training and experiment history
 
+## Copying complete conditions and exceptions
+
+Kept the two 31,559-parameter encoders and their checked modality heads
+fixed. Trained 776 detached parameters for condition and exception
+presence and span boundaries. Both arms used 96 clauses and 120
+updates. Ordinary replay used retained training text. The qualifier
+mixture shared 48 of those rows and added 48 authored clauses that
+balance all four presence combinations. A separate source-only panel
+held out 12 four-way layouts. The encoder and all other head outputs
+matched bit for bit between arms.
+
+| Measurement | Seed 1729, frozen → mixture | Seed 1733, frozen → mixture |
+| --- | ---: | ---: |
+| Fresh exact rules checked in Lean | 10 → 20 / 48 | 8 → 24 / 48 |
+| Fresh rules with both qualifiers exactly preserved | 0 → 1 / 12 | 0 → 4 / 12 |
+| Fresh condition span or absence exact | 24 → 42 / 48 | 24 → 43 / 48 |
+| Fresh exception span or absence exact | 18 → 26 / 48 | 14 → 40 / 48 |
+| All-attempt normalized prose edit loss | 0.820 → 0.634 | 0.860 → 0.564 |
+| Earlier difficult qualifier panel | 6 → 21 / 36 | 4 → 16 / 36 |
+| Earlier width panel | 31 → 31 / 36 | 22 → 22 / 36 |
+
+Ordinary replay left every complete-rule count at the frozen baseline.
+The mixture lost zero previously exact rules on either retained panel.
+The source-only experiment initially found 45 exact predictions that
+the compiler refused because it required atomic qualifier names. The
+explicit source-bound phrase lowering subsequently compiled and
+reconstructed all 45 of those same predictions. Across the three panels,
+Lean checked and read back 97 distinct typed rules. Independent
+condition and exception changes each invalidated the fixed short proof.
+
+The authoring and evaluation panels are fictional. The weights remain
+experimental. Two setup attempts stopped on incorrect retained receipt
+field names before fit. The corrected experiment preserved those logs,
+original predictions and the unsupported-candidate report.
+[Matched qualifier fits and source-to-Lean evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/detached-calendar-qualifiers-gFqgofnN/HANDOFF-detached-calendar-qualifiers.json)
+
 ## Lean feedback on the wider span encoder
 
 On both 31,559-parameter checkpoints, froze the encoder and span-copy
