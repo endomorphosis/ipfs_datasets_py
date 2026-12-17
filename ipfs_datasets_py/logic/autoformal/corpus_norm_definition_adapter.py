@@ -320,15 +320,24 @@ __all__ = ["SCHEMA", "PROFILE", "FALSE_FLAGS", "norm_definition_graph_sha256",
 # contract. The original HTML/contextual projection above is unchanged.
 PARENT_SCHEMA = "legal-corpus-parent-norm-definition-graph/v1"
 PARENT_PROFILE = "parent-literal-term-definition-nomination-custody/v1"
+MIXED_PARENT_SCHEMA = "legal-corpus-mixed-parent-norm-definition-graph/v1"
+MIXED_PARENT_PROFILE = "mixed-parent-literal-term-definition-nomination-custody/v1"
 PARENT_NORM_SCHEMA = "legal-corpus-parent-norm-definition-norm-reference/v1"
 PARENT_DEFINITION_SCHEMA = "legal-corpus-parent-norm-definition-alternative-reference/v1"
 PARENT_USE_SCHEMA = "legal-corpus-parent-norm-definition-typed-use/v1"
 PARENT_NOMINATION_SCHEMA = "legal-corpus-parent-norm-definition-nomination/v1"
 PARENT_FIELDS = FIELDS | {"semantic_mask", "consumer_mask"}
 _PARENT_GRAPH_PINS = None
+_MIXED_PARENT_GRAPH_PINS = None
 
 
-def _parent_graph_preflight(report, args, kwargs, expected_report_sha256):
+def _parent_graph_identity(mixed):
+    if mixed:
+        return MIXED_PARENT_SCHEMA, MIXED_PARENT_PROFILE
+    return PARENT_SCHEMA, PARENT_PROFILE
+
+
+def _parent_graph_preflight(report, args, kwargs, expected_report_sha256, *, mixed):
     """Check closed original parent inputs before discovering operation owners."""
     _check_pure()
     contracts.require_sha256(expected_report_sha256, "expected_report_sha256")
@@ -337,47 +346,57 @@ def _parent_graph_preflight(report, args, kwargs, expected_report_sha256):
           "independent complete parent nomination report pin differs")
     original = {"report": report, "args": list(args), "kwargs": kwargs}
     detached, commitment = owner._parent_definition_snapshot(original)
+    prepare = (owner.prepare_mixed_parent_norm_definition_evidence_v1 if mixed
+               else owner.prepare_parent_norm_definition_evidence_v1)
     try:
-        bound = inspect.signature(owner.prepare_parent_norm_definition_evidence_v1).bind(
-            *detached["args"], **detached["kwargs"])
+        bound = inspect.signature(prepare).bind(*detached["args"], **detached["kwargs"])
     except TypeError as error:
         raise contracts.CorpusContractError("closed original parent nomination inputs required") from error
     parent_inputs = dict(bound.arguments, offered=detached["report"],
         expected_report_sha256=expected_report_sha256, validating=True)
     # This is the genuine upstream pure input preflight. It binds every raw
     # request/candidate/report and both original populations without replay.
-    checked, parent_commitment, parsed = owner._parent_definition_preflight(parent_inputs)
+    checked, parent_commitment, parsed = owner._parent_definition_preflight(parent_inputs, mixed=mixed)
     return owner, original, detached, commitment, parent_inputs, checked, parent_commitment, parsed
 
 
-def _parent_graph_pins(owner, owners):
-    global _PARENT_GRAPH_PINS
+def _parent_graph_pins(owner, owners, *, mixed):
+    global _PARENT_GRAPH_PINS, _MIXED_PARENT_GRAPH_PINS
     result = _check_pure()
-    owner._merge(result, owner._parent_definition_pins(owners))
-    if _PARENT_GRAPH_PINS is None:
-        _PARENT_GRAPH_PINS = dict(result)
-    _need(result == _PARENT_GRAPH_PINS, "parent nomination graph producers changed since first use")
+    owner._merge(result, owner._parent_definition_pins(owners, mixed=mixed))
+    if mixed:
+        if _MIXED_PARENT_GRAPH_PINS is None:
+            _MIXED_PARENT_GRAPH_PINS = dict(result)
+        expected = _MIXED_PARENT_GRAPH_PINS
+    else:
+        if _PARENT_GRAPH_PINS is None:
+            _PARENT_GRAPH_PINS = dict(result)
+        expected = _PARENT_GRAPH_PINS
+    _need(result == expected, "parent nomination graph producers changed since first use")
     return result
 
 
-def _parent_graph_callbacks(owner, owners):
-    functions = (_parent_graph_preflight, _parent_graph_pins, _parent_graph_callbacks,
-        _parent_graph_runtime, _project_parent, _parent_graph_operation,
-        _parent_graph_serialized_fence, build_parent_norm_definition_graph_v1,
-        validate_parent_norm_definition_graph_v1, export_parent_norm_definition_graph_v1,
+def _parent_graph_callbacks(owner, owners, *, mixed):
+    functions = (_parent_graph_identity, _parent_graph_preflight, _parent_graph_pins,
+        _parent_graph_callbacks, _parent_graph_runtime, _project_parent, _parent_graph_operation,
+        _parent_graph_serialized_fence, _validate_parent_graph, _export_parent_graph,
+        build_parent_norm_definition_graph_v1, validate_parent_norm_definition_graph_v1,
+        export_parent_norm_definition_graph_v1, build_mixed_parent_norm_definition_graph_v1,
+        validate_mixed_parent_norm_definition_graph_v1, export_mixed_parent_norm_definition_graph_v1,
         _need, _check_pure, _pure_pins, _owner, _ref, norm_definition_graph_sha256,
         contracts.clone_json, contracts.seal_record, contracts.validate_record,
         graphs.build_node, graphs.validate_node, graphs.build_edge, graphs.validate_edge,
         graphs.build_graph_snapshot, graphs._validate_snapshot_parts,
         cid_utils.canonical_dag_json_bytes)
-    return owner._parent_definition_callbacks(owners) + tuple(
+    return owner._parent_definition_callbacks(owners, mixed=mixed) + tuple(
         (function, getattr(function, "__code__", None),
          id(getattr(function, "__defaults__", None)), id(getattr(function, "__kwdefaults__", None)))
         for function in functions)
 
 
-def _parent_graph_runtime(owner, owners):
-    return {"schema": PARENT_SCHEMA, "profile": PARENT_PROFILE,
+def _parent_graph_runtime(owner, owners, *, mixed):
+    schema, profile = _parent_graph_identity(mixed)
+    return {"schema": schema, "profile": profile,
         "companion_schemas": [REPORT_SCHEMA, PARENT_NORM_SCHEMA, PARENT_DEFINITION_SCHEMA,
                               PARENT_USE_SCHEMA, SOURCE_SCHEMA, PARENT_NOMINATION_SCHEMA],
         "fields": sorted(PARENT_FIELDS), "authority": dict(FALSE_FLAGS),
@@ -385,12 +404,14 @@ def _parent_graph_runtime(owner, owners):
                           contracts.MAX_JSON_NODES],
         "graph_limits": [graphs.MAX_NODES, graphs.MAX_EDGES],
         "graph_node_types": sorted(graphs.NODE_TYPES), "graph_relations": sorted(graphs.RELATIONS),
-        "upstream": owner._parent_definition_runtime(owners)}
+        "upstream": owner._parent_definition_runtime(owners, mixed=mixed)}
 
 
-def _project_parent(report, expected_report_sha256, producers, owner):
+def _project_parent(report, expected_report_sha256, producers, owner, *, mixed):
     """Thin candidate custody; full report and all replay inputs stay external."""
-    _need(report["schema"] == owner.PARENT_SCHEMA and report["profile"] == owner.PARENT_PROFILE,
+    report_identity = ((owner.MIXED_PARENT_SCHEMA, owner.MIXED_PARENT_PROFILE) if mixed
+                       else (owner.PARENT_SCHEMA, owner.PARENT_PROFILE))
+    _need((report["schema"], report["profile"]) == report_identity,
           "explicit complete parent nomination profile required")
     _need(report["selected_interpretation"] is None and report["governing_definition_use"] is None
           and report["native_ast_rewritten"] is False
@@ -421,6 +442,8 @@ def _project_parent(report, expected_report_sha256, producers, owner):
         return sources_by_digest[key]
 
     preparation = report["norm_preparation"]
+    _need(not mixed or preparation["native_ast_sha256"] is None,
+          "mixed parent nomination requires an unavailable native AST")
     correspondence = preparation["correspondence"]
     norm_source = source_ref("norm_parent_source_binding",
         correspondence["source_scope"]["parent_source_binding"])
@@ -546,7 +569,8 @@ def _project_parent(report, expected_report_sha256, producers, owner):
             edge(identity, source_cid, "HAS_SOURCE", identity, index)
         for index, source_cid in enumerate(record["definition_source_record_cids"]):
             edge(identity, source_cid, "HAS_SOURCE", identity, index)
-    return seal({"schema": PARENT_SCHEMA, "profile": PARENT_PROFILE, "report_record": report_record,
+    schema, profile = _parent_graph_identity(mixed)
+    return seal({"schema": schema, "profile": profile, "report_record": report_record,
         "norm_record": norm_record, "definition_records": definitions, "use_records": uses,
         "source_records": sources, "nomination_records": nominations,
         "graph": graphs.build_graph_snapshot(nodes, edges),
@@ -565,33 +589,35 @@ def _parent_graph_serialized_fence(result, serialized, owner):
           "parent nomination graph changed after serialization")
 
 
-def _parent_graph_operation(report, args, kwargs, expected_report_sha256, offered=None):
+def _parent_graph_operation(report, args, kwargs, expected_report_sha256, offered=None, *, mixed):
     (owner, original, detached, commitment, parent_inputs, preflight_inputs,
-     parent_commitment, parsed) = _parent_graph_preflight(report, args, kwargs, expected_report_sha256)
+     parent_commitment, parsed) = _parent_graph_preflight(
+        report, args, kwargs, expected_report_sha256, mixed=mixed)
     if offered is not None:
         try:
             projected = _project_parent(detached["report"], expected_report_sha256,
-                                        offered["producer_pins"], owner)
+                                        offered["producer_pins"], owner, mixed=mixed)
         except (KeyError, TypeError, IndexError, RecursionError) as error:
             raise contracts.CorpusContractError("malformed parent nomination projection") from error
         _need(cid_utils.canonical_dag_json_bytes(projected) == cid_utils.canonical_dag_json_bytes(offered),
               "parent graph projection differs from independently committed report")
     owners = owner._parent_definition_owners()
     _, lineage, source = owners
-    producers = _parent_graph_pins(owner, owners)
-    callbacks = _parent_graph_callbacks(owner, owners)
-    runtime = owner.norm._parent_review_pure_wire(_parent_graph_runtime(owner, owners))
+    producers = _parent_graph_pins(owner, owners, mixed=mixed)
+    callbacks = _parent_graph_callbacks(owner, owners, mixed=mixed)
+    runtime = owner.norm._parent_review_pure_wire(_parent_graph_runtime(owner, owners, mixed=mixed))
     parsed_commitment = owner.norm._parent_review_fingerprint(parsed)
     physical, held = [], []
     result = serialized = None
     primary = None
 
     def fence():
-        _need(_parent_graph_callbacks(owner, owners) == callbacks,
+        _need(_parent_graph_callbacks(owner, owners, mixed=mixed) == callbacks,
               "parent graph replay or projection callbacks changed")
-        _need(owner.norm._parent_review_pure_wire(_parent_graph_runtime(owner, owners)) == runtime,
+        current_runtime = _parent_graph_runtime(owner, owners, mixed=mixed)
+        _need(owner.norm._parent_review_pure_wire(current_runtime) == runtime,
               "parent graph policy or bounds changed")
-        _need(_parent_graph_pins(owner, owners) == producers, "parent graph producer source changed")
+        _need(_parent_graph_pins(owner, owners, mixed=mixed) == producers, "parent graph producer source changed")
         _need(owner._parent_definition_snapshot(original)[1] == commitment
               and owner._parent_definition_snapshot(detached)[1] == commitment,
               "parent graph original or detached inputs changed")
@@ -609,8 +635,10 @@ def _parent_graph_operation(report, args, kwargs, expected_report_sha256, offere
                   "parent graph physical original file changed")
 
     def replay():
-        checked = owner.validate_parent_norm_definition_evidence_v1(detached["report"],
-            *detached["args"], expected_report_sha256=expected_report_sha256, **detached["kwargs"])
+        validate = (owner.validate_mixed_parent_norm_definition_evidence_v1 if mixed
+                    else owner.validate_parent_norm_definition_evidence_v1)
+        checked = validate(detached["report"], *detached["args"],
+            expected_report_sha256=expected_report_sha256, **detached["kwargs"])
         raw = owner._wire(checked)
         held.append((checked, raw))
         _need(hashlib.sha256(raw).hexdigest() == expected_report_sha256,
@@ -644,7 +672,7 @@ def _parent_graph_operation(report, args, kwargs, expected_report_sha256, offere
         for endpoint in preflight_inputs["definitions"]:
             bind_files(endpoint["preparation_inputs"]["parent_inputs"]["replay_inputs"])
         fence()
-        result = _project_parent(checked, expected_report_sha256, producers, owner)
+        result = _project_parent(checked, expected_report_sha256, producers, owner, mixed=mixed)
         serialized = owner.norm._parent_review_pure_wire(result)
         fence()
         return result
@@ -660,18 +688,22 @@ def _parent_graph_operation(report, args, kwargs, expected_report_sha256, offere
 
 def build_parent_norm_definition_graph_v1(report, *args, expected_report_sha256, **kwargs):
     """Replay both whole parent populations and project candidate custody only."""
-    return _parent_graph_operation(report, args, kwargs, expected_report_sha256)
+    return _parent_graph_operation(report, args, kwargs, expected_report_sha256, mixed=False)
 
 
-def validate_parent_norm_definition_graph_v1(record, report, *args,
-        expected_graph_sha256, expected_report_sha256, **kwargs):
-    """Rebuild the exact independently pinned parent nomination companion."""
+def build_mixed_parent_norm_definition_graph_v1(report, *args, expected_report_sha256, **kwargs):
+    """Replay the mixed parent nomination and project candidate custody."""
+    return _parent_graph_operation(report, args, kwargs, expected_report_sha256, mixed=True)
+
+
+def _validate_parent_graph(record, report, args, kwargs, expected_graph_sha256, expected_report_sha256, *, mixed):
     _check_pure()
     contracts.require_sha256(expected_graph_sha256, "expected_graph_sha256")
-    checked = contracts.validate_record(record, schema=PARENT_SCHEMA, fields=PARENT_FIELDS)
+    schema, _ = _parent_graph_identity(mixed)
+    checked = contracts.validate_record(record, schema=schema, fields=PARENT_FIELDS)
     _need(norm_definition_graph_sha256(checked) == expected_graph_sha256,
           "independent complete parent nomination graph pin differs")
-    expected = _parent_graph_operation(report, args, kwargs, expected_report_sha256, offered=checked)
+    expected = _parent_graph_operation(report, args, kwargs, expected_report_sha256, offered=checked, mixed=mixed)
     _need(norm_definition_graph_sha256(record) == expected_graph_sha256,
           "offered parent nomination graph changed during replay")
     _need(cid_utils.canonical_dag_json_bytes(checked) == cid_utils.canonical_dag_json_bytes(expected),
@@ -679,12 +711,21 @@ def validate_parent_norm_definition_graph_v1(record, report, *args,
     return expected
 
 
-def export_parent_norm_definition_graph_v1(record, output_directory, report, *args,
+def validate_parent_norm_definition_graph_v1(record, report, *args,
         expected_graph_sha256, expected_report_sha256, **kwargs):
-    """Replay then use the existing graph bundle; retain whole inputs externally."""
-    checked = validate_parent_norm_definition_graph_v1(record, report, *args,
-        expected_graph_sha256=expected_graph_sha256,
-        expected_report_sha256=expected_report_sha256, **kwargs)
+    """Rebuild the exact independently pinned parent nomination companion."""
+    return _validate_parent_graph(record, report, args, kwargs, expected_graph_sha256,
+                                  expected_report_sha256, mixed=False)
+
+
+def validate_mixed_parent_norm_definition_graph_v1(record, report, *args,
+        expected_graph_sha256, expected_report_sha256, **kwargs):
+    """Rebuild the exact mixed parent nomination companion from its originals."""
+    return _validate_parent_graph(record, report, args, kwargs, expected_graph_sha256,
+                                  expected_report_sha256, mixed=True)
+
+
+def _export_parent_graph(checked, output_directory):
     from . import corpus_graph_exchange as exchange
     path = Path(exchange.__file__).resolve()
     producer = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -695,8 +736,28 @@ def export_parent_norm_definition_graph_v1(record, output_directory, report, *ar
     return manifest
 
 
+def export_parent_norm_definition_graph_v1(record, output_directory, report, *args,
+        expected_graph_sha256, expected_report_sha256, **kwargs):
+    """Replay then use the existing graph bundle; retain whole inputs externally."""
+    checked = validate_parent_norm_definition_graph_v1(record, report, *args,
+        expected_graph_sha256=expected_graph_sha256,
+        expected_report_sha256=expected_report_sha256, **kwargs)
+    return _export_parent_graph(checked, output_directory)
+
+
+def export_mixed_parent_norm_definition_graph_v1(record, output_directory, report, *args,
+        expected_graph_sha256, expected_report_sha256, **kwargs):
+    """Export the replayed mixed candidate graph with original inputs kept externally."""
+    checked = validate_mixed_parent_norm_definition_graph_v1(record, report, *args,
+        expected_graph_sha256=expected_graph_sha256,
+        expected_report_sha256=expected_report_sha256, **kwargs)
+    return _export_parent_graph(checked, output_directory)
+
+
 __all__ += ["PARENT_SCHEMA", "PARENT_PROFILE", "build_parent_norm_definition_graph_v1",
-    "validate_parent_norm_definition_graph_v1", "export_parent_norm_definition_graph_v1"]
+    "validate_parent_norm_definition_graph_v1", "export_parent_norm_definition_graph_v1",
+    "MIXED_PARENT_SCHEMA", "MIXED_PARENT_PROFILE", "build_mixed_parent_norm_definition_graph_v1",
+    "validate_mixed_parent_norm_definition_graph_v1", "export_mixed_parent_norm_definition_graph_v1"]
 
 
 # This fixed profile projects fully replayed reviewed relational units through

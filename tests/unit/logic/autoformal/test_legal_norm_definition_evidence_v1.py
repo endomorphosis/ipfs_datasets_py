@@ -854,3 +854,120 @@ def test_parent_nomination_final_output_cannot_change_after_second_genuine_stora
     monkeypatch.setattr(owner, '_parent_definition_serialized_fence', checked_then_change)
     with pytest.raises(ValueError): _parent_nomination_prepare(deepcopy(parent_nomination_base))
     assert len(calls) == 2
+
+
+MIXED_NOMINATION_SCHEMA = "legal-mixed-parent-norm-definition-evidence/v1"
+MIXED_NOMINATION_REQUEST = "legal-mixed-parent-norm-definition-evidence-request/v1"
+MIXED_NOMINATION_PROFILE = "unsigned-parent-literal-mixed-term-definition-nominations/v1"
+
+
+@pytest.fixture(scope="module")
+def mixed_nomination_cases(parent_nomination_base, tmp_path_factory, request):
+    # Reuse the genuine mixed correspondence fixture's retained typed
+    # hypotheses and its fictional physical parent, with the independently
+    # prepared fictional equivalence endpoints from the Object suite.
+    reports = request.getfixturevalue("mixed_retained_reports")
+    result = []
+    for alternative in (0, 1):
+        inputs = NORM.mixed_parent_review_arguments(
+            tmp_path_factory.mktemp(f"mixed-nomination-{alternative}"), reports,
+            alternative=alternative,
+        )
+        preparation = norm.prepare_mixed_parent_norm_review_evidence_v1(**inputs)
+        candidates = [
+            row for row in preparation["correspondence"]["request"]["typed_rows"]
+            if row["target"]["kind"] in {"variable", "predicate"}
+            and row["disposition"] == "source_linked"
+        ]
+        assert len(candidates) >= 2
+        definitions = deepcopy(parent_nomination_base["definitions"])
+        links = []
+        for row, endpoint in zip(candidates[:2], definitions, strict=True):
+            candidate = json.loads(endpoint["preparation_inputs"]["candidate_inputs"]["candidate_raw"])
+            links.append(dict(alternative_id=endpoint["alternative_id"], target=deepcopy(row["target"]),
+                source_paths=deepcopy(row["source_paths"]),
+                definition_term_ref=_parent_nomination_ref(candidate["term_record"]),
+                definition_ast_ref=_parent_nomination_ref(candidate["ast_record"]),
+                rationale="Fictional nomination only."))
+        nomination = dict(schema=MIXED_NOMINATION_REQUEST, profile=MIXED_NOMINATION_PROFILE,
+            interpretation_status="authored_unreviewed_definition_nomination",
+            norm_preparation_sha256=digest(preparation), links=links)
+        raw = wire(nomination)
+        result.append(dict(norm_preparation=preparation, request_raw=raw,
+            expected_norm_preparation_sha256=digest(preparation), expected_request_sha256=sha(raw),
+            norm_inputs=inputs, definitions=definitions))
+    return result
+
+
+mixed_retained_reports = NORM.mixed_retained_reports
+
+
+@pytest.mark.parametrize("alternative", [0, 1])
+def test_mixed_parent_nomination_replays_exact_pending_endpoints(mixed_nomination_cases, alternative):
+    case = mixed_nomination_cases[alternative]
+    # Originally only the Object entry point existed. Apply the genuine
+    # mixed inputs there to retain a baseline of the actual profile refusal.
+    prepare = getattr(owner, "prepare_mixed_parent_norm_definition_evidence_v1",
+                      owner.prepare_parent_norm_definition_evidence_v1)
+    report = prepare(**case)
+    validate = owner.validate_mixed_parent_norm_definition_evidence_v1
+    assert validate(report, expected_report_sha256=digest(report), **case) == report
+    assert (report["schema"], report["profile"]) == (MIXED_NOMINATION_SCHEMA, MIXED_NOMINATION_PROFILE)
+    assert report["norm_preparation"] == case["norm_preparation"]
+    assert report["norm_preparation"]["native_ast_sha256"] is None
+    assert report["norm_preparation"]["original_parent_context"]["availability"] == "required_unavailable"
+    assert report["selected_interpretation"] is report["governing_definition_use"] is None
+    assert all(value is False for value in report["authority"].values())
+    for key in ("semantic_mask", "consumer_mask", "training_mask", "evaluation_gold_mask"):
+        assert type(report[key]) is int and report[key] == 0
+    assert report["counts"] == dict(alternatives=2, links=2, distinct_typed_uses=2)
+    assert [row["preparation"] for row in report["definitions"]] == [
+        row["preparation"] for row in case["definitions"]]
+    assert [row["request_link"] for row in report["links"]] == json.loads(case["request_raw"])["links"]
+    assert all(link["source_rows"] and link["typed_context"]["target"] == link["request_link"]["target"]
+               for link in report["links"])
+
+
+def test_parent_nomination_does_not_dispatch_across_preparation_or_request_profiles(
+        mixed_nomination_cases, parent_nomination_base):
+    mixed_case = mixed_nomination_cases[0]
+    with pytest.raises(ValueError, match="explicit parent norm review preparation required"):
+        owner.prepare_parent_norm_definition_evidence_v1(**mixed_case)
+    with pytest.raises(ValueError, match="explicit mixed parent norm review preparation required"):
+        owner.prepare_mixed_parent_norm_definition_evidence_v1(**parent_nomination_base)
+    wrong_request = _parent_nomination_request(mixed_case, lambda request: request.update(
+        schema=owner.PARENT_REQUEST_SCHEMA, profile=owner.PARENT_PROFILE))
+    with pytest.raises(ValueError, match="distinct unsigned parent nomination request required"):
+        owner.prepare_mixed_parent_norm_definition_evidence_v1(**wrong_request)
+    wrong_correspondence = {**mixed_case, "norm_inputs": deepcopy(parent_nomination_base["norm_inputs"])}
+    with pytest.raises(ValueError, match="explicit mixed parent correspondence required"):
+        owner.prepare_mixed_parent_norm_definition_evidence_v1(**wrong_correspondence)
+
+
+def test_mixed_parent_nomination_refuses_rehashed_target_from_other_alternative(mixed_nomination_cases):
+    first, second = mixed_nomination_cases
+    foreign = json.loads(second["request_raw"])["links"]
+    keep = json.loads(first["request_raw"])["links"]
+    changed_index, = [index for index in range(len(keep))
+                      if keep[index]["target"] != foreign[index]["target"]][:1]
+    invalid = _parent_nomination_request(first, lambda request: request["links"][changed_index].update(
+        target=foreign[changed_index]["target"], source_paths=foreign[changed_index]["source_paths"]))
+    with pytest.raises(ValueError, match="exact source-linked parent variable or predicate target required"):
+        owner.prepare_mixed_parent_norm_definition_evidence_v1(**invalid)
+
+
+def test_mixed_parent_nomination_detects_late_mixed_replay_callback_substitution(
+        mixed_nomination_cases, monkeypatch):
+    validate = norm.validate_mixed_parent_norm_review_evidence_v1
+    completed = []
+
+    def validate_then_change(*args, **kwargs):
+        checked = validate(*args, **kwargs)
+        completed.append(checked)
+        monkeypatch.setattr(norm, "validate_mixed_parent_norm_review_evidence_v1", lambda *a, **k: checked)
+        return checked
+
+    monkeypatch.setattr(norm, "validate_mixed_parent_norm_review_evidence_v1", validate_then_change)
+    with pytest.raises(ValueError, match="parent nomination replay or custody callbacks changed"):
+        owner.prepare_mixed_parent_norm_definition_evidence_v1(**mixed_nomination_cases[0])
+    assert completed == [mixed_nomination_cases[0]["norm_preparation"]]

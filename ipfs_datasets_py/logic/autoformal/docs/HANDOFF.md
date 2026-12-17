@@ -8178,3 +8178,27 @@ profile. The final software scope covers 23 distinct selected cases. One
 retained revocation test required copying the fixture records without
 copying the signer. A second assertion was corrected to match the plural
 readback diagnostic. Both corrected cases passed on rerun.
+
+### Carry unsigned mixed parent nominations into a candidate graph
+
+The mixed parent nomination endpoint replays the whole mixed review
+preparation and the exact original definition alternatives. The existing
+graph owner now has a matching mixed profile. It rebuilds the nomination
+before exporting the candidate graph and requires the original physical
+replay inputs. The selected interpretation, governing definition use and
+native AST fields stay pending. The graph records candidate custody with
+zero review, semantic and training authority.
+
+Five mixed nomination controls and 71 Object and HTML cases passed.
+The matching graph run passed eight cases, including the mixed
+prepare, build, validation and Parquet round trip. Both exercise
+controlled fixtures and preserve unsigned nominations. Substantive
+Title 10 source, applicability and interpretation decisions remain open.
+
+### Bind preservation index entries to the verified packet bytes
+
+The FOL and TDFOL preservation index reads the committed observation
+directly and verifies the returned packet inventory and original receipt
+against their independent pins before touching the store. Six controls
+reproduced acceptance of changed bytes or divergent parsed observations.
+The ten selected index cases passed after the fix.

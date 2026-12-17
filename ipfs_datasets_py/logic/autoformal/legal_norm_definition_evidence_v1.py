@@ -413,8 +413,12 @@ def validate_norm_definition_evidence_v1(report, *args, expected_report_sha256, 
 PARENT_SCHEMA = "legal-parent-norm-definition-evidence/v1"
 PARENT_REQUEST_SCHEMA = "legal-parent-norm-definition-evidence-request/v1"
 PARENT_PROFILE = "unsigned-parent-literal-term-definition-nominations/v1"
+MIXED_PARENT_SCHEMA = "legal-mixed-parent-norm-definition-evidence/v1"
+MIXED_PARENT_REQUEST_SCHEMA = "legal-mixed-parent-norm-definition-evidence-request/v1"
+MIXED_PARENT_PROFILE = "unsigned-parent-literal-mixed-term-definition-nominations/v1"
 PARENT_MAX_INPUT_NODES = 1_500_000
 _PARENT_DEFINITION_PINS = None
+_MIXED_PARENT_DEFINITION_PINS = None
 _PARENT_NORM_FIELDS = {"correspondence", "expected_correspondence_sha256", "correspondence_inputs"}
 _PARENT_ENDPOINT_FIELDS = {"alternative_id", "preparation", "expected_preparation_sha256", "preparation_inputs"}
 _PARENT_PREPARATION_INPUT_FIELDS = {
@@ -427,7 +431,16 @@ def _parent_definition_snapshot(value):
     return norm._snapshot(value, max_nodes=PARENT_MAX_INPUT_NODES)
 
 
-def _parent_definition_parse(raw, expected_sha256):
+def _parent_definition_domain(mixed):
+    if mixed:
+        return (MIXED_PARENT_SCHEMA, MIXED_PARENT_REQUEST_SCHEMA, MIXED_PARENT_PROFILE,
+                norm.MIXED_PARENT_PREPARATION_SCHEMA, norm.MIXED_PARENT_REVIEW_PROFILE)
+    return (PARENT_SCHEMA, PARENT_REQUEST_SCHEMA, PARENT_PROFILE,
+            norm.PARENT_PREPARATION_SCHEMA, norm.PARENT_REVIEW_PROFILE)
+
+
+def _parent_definition_parse(raw, expected_sha256, *, mixed=False):
+    _, request_schema, profile, _, _ = _parent_definition_domain(mixed)
     _sha(expected_sha256, "parent definition nomination request")
     _need(type(raw) is bytes and 0 < len(raw) <= MAX_REQUEST_BYTES,
           "bounded exact parent nomination request bytes required")
@@ -450,7 +463,7 @@ def _parent_definition_parse(raw, expected_sha256):
         raise ValueError("bounded duplicate-free parent nomination request required") from error
     _keys(request, {"schema", "profile", "interpretation_status", "norm_preparation_sha256", "links"},
           "parent definition nomination request")
-    _need(request["schema"] == PARENT_REQUEST_SCHEMA and request["profile"] == PARENT_PROFILE
+    _need(request["schema"] == request_schema and request["profile"] == profile
           and request["interpretation_status"] == "authored_unreviewed_definition_nomination",
           "distinct unsigned parent nomination request required")
     _sha(request["norm_preparation_sha256"], "request parent norm preparation")
@@ -479,18 +492,20 @@ def _parent_definition_parse(raw, expected_sha256):
     return request
 
 
-def _parent_definition_preflight(original):
+def _parent_definition_preflight(original, *, mixed=False):
     """Check every independent report/raw pin before discovering replay owners."""
+    schema, _, profile, preparation_schema, preparation_profile = _parent_definition_domain(mixed)
     _pure_pins()
     detached, commitment = _parent_definition_snapshot(original)
     _sha(detached["expected_norm_preparation_sha256"], "complete parent norm preparation")
     preparation = detached["norm_preparation"]
-    _need(type(preparation) is dict and preparation.get("schema") == norm.PARENT_PREPARATION_SCHEMA
-          and preparation.get("profile") == norm.PARENT_REVIEW_PROFILE,
+    _need(type(preparation) is dict and preparation.get("schema") == preparation_schema
+          and preparation.get("profile") == preparation_profile,
+          "explicit mixed parent norm review preparation required" if mixed else
           "explicit parent norm review preparation required")
     _need(norm_definition_evidence_sha256(preparation) == detached["expected_norm_preparation_sha256"],
           "independent complete parent norm preparation pin differs")
-    request = _parent_definition_parse(detached["request_raw"], detached["expected_request_sha256"])
+    request = _parent_definition_parse(detached["request_raw"], detached["expected_request_sha256"], mixed=mixed)
     _need(request["norm_preparation_sha256"] == detached["expected_norm_preparation_sha256"],
           "parent request names another norm preparation")
     _keys(detached["norm_inputs"], _PARENT_NORM_FIELDS, "complete parent norm review inputs")
@@ -529,14 +544,14 @@ def _parent_definition_preflight(original):
         _sha(detached["expected_report_sha256"], "complete parent nomination report")
         _need(norm_definition_evidence_sha256(detached["offered"]) == detached["expected_report_sha256"],
               "independent complete parent nomination report pin differs")
-        _need(type(detached["offered"]) is dict and detached["offered"].get("schema") == PARENT_SCHEMA
-              and detached["offered"].get("profile") == PARENT_PROFILE,
+        _need(type(detached["offered"]) is dict and detached["offered"].get("schema") == schema
+              and detached["offered"].get("profile") == profile,
               "explicit parent nomination report profile required")
     # Existing pure endpoint parsers bound original transport before physical
     # replay. They never substitute a saved success flag for genuine replay.
     from . import corpus_definition_review_v2 as review
     parsed = {"request": request,
-        "norm": norm._parent_review_preflight(inputs["correspondence"], inputs["correspondence_inputs"]),
+        "norm": norm._parent_review_preflight(inputs["correspondence"], inputs["correspondence_inputs"], mixed=mixed),
         "definitions": []}
     for endpoint in alternatives:
         replay = endpoint["preparation_inputs"]
@@ -556,15 +571,22 @@ def _parent_definition_owners():
     return corpus_definition_review_v2, legal_producer_lineage, legal_source_norm_scope_v1
 
 
-def _parent_definition_pins(owners):
-    global _PARENT_DEFINITION_PINS
+def _parent_definition_pins(owners, *, mixed=False):
+    global _PARENT_DEFINITION_PINS, _MIXED_PARENT_DEFINITION_PINS
     result = _pure_pins()
     review, _, _ = owners
-    for observed in (norm._parent_review_pins(norm._parent_review_owners()), review._parent_pins(review._owners())):
+    for observed in (norm._parent_review_pins(norm._parent_review_owners(), mixed=mixed),
+                     review._parent_pins(review._owners())):
         _merge(result, observed)
-    if _PARENT_DEFINITION_PINS is None:
-        _PARENT_DEFINITION_PINS = dict(result)
-    _need(result == _PARENT_DEFINITION_PINS, "parent nomination producers changed since first use")
+    if mixed:
+        if _MIXED_PARENT_DEFINITION_PINS is None:
+            _MIXED_PARENT_DEFINITION_PINS = dict(result)
+        expected = _MIXED_PARENT_DEFINITION_PINS
+    else:
+        if _PARENT_DEFINITION_PINS is None:
+            _PARENT_DEFINITION_PINS = dict(result)
+        expected = _PARENT_DEFINITION_PINS
+    _need(result == expected, "parent nomination producers changed since first use")
     return result
 
 
@@ -603,13 +625,21 @@ def _parent_definition_file_witness(plan, lineage):
     return result
 
 
-def _parent_definition_callbacks(owners):
+def _parent_definition_callbacks(owners, *, mixed=False):
     review, lineage, source = owners
     base = norm.correspondence_owner
-    functions = (norm.validate_parent_norm_review_evidence_v1, norm.prepare_parent_norm_review_evidence_v1,
+    if mixed:
+        endpoints = (norm.validate_mixed_parent_norm_review_evidence_v1, norm.prepare_mixed_parent_norm_review_evidence_v1,
+            base.validate_mixed_norm_scope_correspondence_v1, base.prepare_mixed_norm_scope_correspondence_v1,
+            base._mixed_parent_correspondence_pins, base._mixed_correspondence_callbacks,
+            prepare_mixed_parent_norm_definition_evidence_v1, validate_mixed_parent_norm_definition_evidence_v1)
+    else:
+        endpoints = (norm.validate_parent_norm_review_evidence_v1, norm.prepare_parent_norm_review_evidence_v1,
+            base.validate_norm_scope_correspondence_v2, base.prepare_norm_scope_correspondence_v2,
+            prepare_parent_norm_definition_evidence_v1, validate_parent_norm_definition_evidence_v1)
+    functions = (*endpoints,
         norm._parent_review_operation, norm._parent_review_preflight, norm._parent_review_pins,
         norm._parent_review_fingerprint, norm._parent_review_pure_wire, norm._snapshot,
-        base.validate_norm_scope_correspondence_v2, base.prepare_norm_scope_correspondence_v2,
         base._parent_correspondence_pins, base._parent_correspondence_snapshot, base._parse, base._wire, base._scalar_wire,
         review.validate_parent_definition_review_evidence_v1, review.prepare_parent_definition_review_evidence_v1,
         review._parent_preflight, review._parent_pins, review._owners,
@@ -618,11 +648,10 @@ def _parent_definition_callbacks(owners):
         source._parent_finish, source._parent_serialized_fence,
         lineage._opened, lineage._opened.__wrapped__, lineage._need,
         lineage.os.open, lineage.os.fdopen, lineage.os.fstat,
-        _parent_definition_snapshot, _parent_definition_parse, _parent_definition_preflight,
+        _parent_definition_snapshot, _parent_definition_domain, _parent_definition_parse, _parent_definition_preflight,
         _parent_definition_owners, _parent_definition_pins, _parent_definition_file_plan,
         _parent_definition_file_witness, _parent_definition_callbacks, _parent_definition_runtime,
         _parent_definition_link, _parent_definition_serialized_fence, _parent_definition_operation,
-        prepare_parent_norm_definition_evidence_v1, validate_parent_norm_definition_evidence_v1,
         _wire, _same, _pure_pins, norm_definition_evidence_sha256, _identifier, _observe, _at, _merge,
         json.loads, json.dumps)
     return tuple((function, getattr(function, "__code__", None),
@@ -630,16 +659,17 @@ def _parent_definition_callbacks(owners):
                  for function in functions)
 
 
-def _parent_definition_runtime(owners):
+def _parent_definition_runtime(owners, *, mixed=False):
     review, lineage, _ = owners
-    return {"schema": PARENT_SCHEMA, "request_schema": PARENT_REQUEST_SCHEMA, "profile": PARENT_PROFILE,
+    schema, request_schema, profile, preparation_schema, preparation_profile = _parent_definition_domain(mixed)
+    return {"schema": schema, "request_schema": request_schema, "profile": profile,
         "authority": dict(FALSE_FLAGS), "norm_authority": dict(norm.FALSE_FLAGS),
         "definition_authority": dict(review.PARENT_FALSE_FLAGS),
         "limits": [MAX_ALTERNATIVES, MAX_LINKS, MAX_REQUEST_BYTES, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES,
                    PARENT_MAX_INPUT_NODES, norm.MAX_INPUT_BYTES, norm.MAX_BYTES],
         "norm_fields": sorted(_PARENT_NORM_FIELDS), "endpoint_fields": sorted(_PARENT_ENDPOINT_FIELDS),
         "preparation_fields": sorted(_PARENT_PREPARATION_INPUT_FIELDS),
-        "parent_schema": norm.PARENT_PREPARATION_SCHEMA, "parent_profile": norm.PARENT_REVIEW_PROFILE,
+        "parent_schema": preparation_schema, "parent_profile": preparation_profile,
         "definition_schema": review.PARENT_PREPARATION_SCHEMA, "definition_profile": review.PARENT_PROFILE,
         "definition_limits": [review.MAX_INPUT_BYTES, review.MAX_CONTEXT_OCCURRENCES, review.MAX_CONTEXT_OBLIGATIONS],
         "physical_limits": [lineage.MAX_FILE_BYTES, lineage.MAX_REPORT_BYTES, lineage.MAX_PARENT_FILES,
@@ -681,13 +711,14 @@ def _parent_definition_serialized_fence(report, expected_wire):
           "parent nomination report changed after final serialization")
 
 
-def _parent_definition_operation(original):
-    detached, commitment, parsed = _parent_definition_preflight(original)
+def _parent_definition_operation(original, *, mixed=False):
+    detached, commitment, parsed = _parent_definition_preflight(original, mixed=mixed)
     owners = _parent_definition_owners()
     review, lineage, source = owners
-    pins = _parent_definition_pins(owners)
-    callbacks = _parent_definition_callbacks(owners)
-    runtime = norm._parent_review_pure_wire(_parent_definition_runtime(owners))
+    schema, _, profile, _, _ = _parent_definition_domain(mixed)
+    pins = _parent_definition_pins(owners, mixed=mixed)
+    callbacks = _parent_definition_callbacks(owners, mixed=mixed)
+    runtime = norm._parent_review_pure_wire(_parent_definition_runtime(owners, mixed=mixed))
     parsed_commitment = norm._parent_review_fingerprint(parsed)
     held, physical = [], []
     norm_started = False
@@ -701,11 +732,11 @@ def _parent_definition_operation(original):
         return raw
 
     def fence():
-        _need(_parent_definition_callbacks(owners) == callbacks,
+        _need(_parent_definition_callbacks(owners, mixed=mixed) == callbacks,
               "parent nomination replay or custody callbacks changed")
-        _need(norm._parent_review_pure_wire(_parent_definition_runtime(owners)) == runtime,
+        _need(norm._parent_review_pure_wire(_parent_definition_runtime(owners, mixed=mixed)) == runtime,
               "parent nomination policy or bounds changed")
-        _need(_parent_definition_pins(owners) == pins, "parent nomination producers changed")
+        _need(_parent_definition_pins(owners, mixed=mixed) == pins, "parent nomination producers changed")
         for value, raw in held:
             _need(norm._parent_review_pure_wire(value) == raw, "parent nomination actual replay return changed")
         for plan, witness, frozen in physical:
@@ -731,7 +762,9 @@ def _parent_definition_operation(original):
         fence()
 
     def norm_replay():
-        checked = norm.validate_parent_norm_review_evidence_v1(detached["norm_preparation"],
+        validate = (norm.validate_mixed_parent_norm_review_evidence_v1 if mixed
+                    else norm.validate_parent_norm_review_evidence_v1)
+        checked = validate(detached["norm_preparation"],
             expected_report_sha256=detached["expected_norm_preparation_sha256"], **detached["norm_inputs"])
         raw = hold(checked)
         _need(raw == _wire(detached["norm_preparation"]), "complete parent norm review regeneration differs")
@@ -797,7 +830,7 @@ def _parent_definition_operation(original):
         by_id = {endpoint["alternative_id"]: endpoint for endpoint in endpoints}
         links = [_parent_definition_link(row, norm_preparation, by_id[row["alternative_id"]])
                  for row in parsed["request"]["links"]]
-        result = {"schema": PARENT_SCHEMA, "profile": PARENT_PROFILE,
+        result = {"schema": schema, "profile": profile,
             "status": "unsigned_parent_exact_term_use_evidence", "request": parsed["request"],
             "request_raw_sha256": detached["expected_request_sha256"],
             "norm_preparation_sha256": detached["expected_norm_preparation_sha256"],
@@ -850,3 +883,23 @@ def validate_parent_norm_definition_evidence_v1(report, norm_preparation, reques
         expected_norm_preparation_sha256=expected_norm_preparation_sha256,
         expected_request_sha256=expected_request_sha256, norm_inputs=norm_inputs, definitions=definitions,
         offered=report, expected_report_sha256=expected_report_sha256, validating=True))
+
+
+
+def prepare_mixed_parent_norm_definition_evidence_v1(norm_preparation, request_raw, *,
+        expected_norm_preparation_sha256, expected_request_sha256, norm_inputs, definitions):
+    """Replay an exact mixed parent norm and unsigned parent definition nominations."""
+    return _parent_definition_operation(dict(norm_preparation=norm_preparation, request_raw=request_raw,
+        expected_norm_preparation_sha256=expected_norm_preparation_sha256,
+        expected_request_sha256=expected_request_sha256, norm_inputs=norm_inputs, definitions=definitions,
+        offered=None, expected_report_sha256=None, validating=False), mixed=True)
+
+
+def validate_mixed_parent_norm_definition_evidence_v1(report, norm_preparation, request_raw, *,
+        expected_report_sha256, expected_norm_preparation_sha256, expected_request_sha256,
+        norm_inputs, definitions):
+    """Regenerate the mixed nomination companion from independently pinned endpoints."""
+    return _parent_definition_operation(dict(norm_preparation=norm_preparation, request_raw=request_raw,
+        expected_norm_preparation_sha256=expected_norm_preparation_sha256,
+        expected_request_sha256=expected_request_sha256, norm_inputs=norm_inputs, definitions=definitions,
+        offered=report, expected_report_sha256=expected_report_sha256, validating=True), mixed=True)

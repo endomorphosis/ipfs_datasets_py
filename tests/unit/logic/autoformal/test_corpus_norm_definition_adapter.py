@@ -1448,3 +1448,87 @@ def test_nested_selector_requires_explicit_consistent_parent(nested_reviewed_gra
         nested = use
     with pytest.raises(contracts.CorpusContractError):
         owner.prepare_reviewed_norm_graph_entity_selectors_v1(**inputs, nested_definition_uses=nested)
+
+
+# Reuse the upstream test's physical mixed review and definition endpoints.
+_mixed_graph_fixture_owner = fixture_helper()
+mixed_nomination_cases = _mixed_graph_fixture_owner.mixed_nomination_cases
+mixed_retained_reports = _mixed_graph_fixture_owner.mixed_retained_reports
+parent_nomination_base = _mixed_graph_fixture_owner.parent_nomination_base
+parent_nomination_helpers = _mixed_graph_fixture_owner.parent_nomination_helpers
+
+
+def test_mixed_parent_definition_graph_project_and_exchange(mixed_nomination_cases, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal.corpus_graph_exchange import load_graph_bundle
+
+    case = mixed_nomination_cases[0]
+    report = evidence.prepare_mixed_parent_norm_definition_evidence_v1(**case)
+    report_pin = evidence.norm_definition_evidence_sha256(report)
+    build = getattr(owner, "build_mixed_parent_norm_definition_graph_v1",
+                    owner.build_parent_norm_definition_graph_v1)
+    record = build(report, expected_report_sha256=report_pin, **case)
+    assert (record["schema"], record["profile"]) == (
+        owner.MIXED_PARENT_SCHEMA, owner.MIXED_PARENT_PROFILE)
+    assert record["report_record"]["original_schema"] == evidence.MIXED_PARENT_SCHEMA
+    assert record["report_record"]["original_profile"] == evidence.MIXED_PARENT_PROFILE
+    assert record["report_record"]["report_sha256"] == report_pin
+    assert record["norm_record"]["norm_native_ast_sha256"] is None
+    assert record["norm_record"]["norm_ast_sha256"] == report["norm_preparation"]["ast_sha256"]
+    assert record["counts"]["alternatives"] == record["counts"]["typed_uses"] == record["counts"]["nominations"] == 2
+    uses = {row["record_cid"]: row for row in record["use_records"]}
+    for nomination, original_link in zip(record["nomination_records"], report["links"], strict=True):
+        assert nomination["request_link"] == original_link["request_link"]
+        assert nomination["definition_ast_ref"] == original_link["definition_ast_ref"]
+        assert nomination["definition_term_ref"] == original_link["definition_term_ref"]
+        assert_parent_graph_ref(nomination["link_ref"], original_link)
+        use = uses[nomination["use_record_cid"]]
+        assert use["typed_context"] == original_link["typed_context"]
+        assert use["typed_node"] == original_link["typed_node"]
+        assert use["source_rows"] == original_link["source_rows"]
+    assert {edge["relation"] for edge in record["graph"]["edges"]} == {
+        "DERIVED_FROM", "CITES", "HAS_SOURCE"}
+    assert record["view"] == record["graph"]["view"] == "candidate"
+    assert all(value is False for value in record["authority"].values())
+    assert record["selected_interpretation"] is record["governing_definition_use"] is None
+    assert all(type(record[key]) is int and record[key] == 0 for key in (
+        "semantic_mask", "consumer_mask", "training_mask", "evaluation_gold_mask"))
+    assert record["external_complete_inputs_required"] is True
+
+    graph_pin = owner.norm_definition_graph_sha256(record)
+    expected = {"expected_graph_sha256": graph_pin, "expected_report_sha256": report_pin}
+    output = tmp_path / "mixed-candidate-graph"
+    real_replay = evidence.validate_mixed_parent_norm_definition_evidence_v1
+    observed = []
+
+    def traced(value, *args, **kwargs):
+        result = real_replay(value, *args, **kwargs)
+        observed.append(evidence.norm_definition_evidence_sha256(result))
+        return result
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("mixed candidate graph dispatched to the Object nomination validator")
+
+    monkeypatch.setattr(evidence, "validate_mixed_parent_norm_definition_evidence_v1", traced)
+    monkeypatch.setattr(evidence, "validate_parent_norm_definition_evidence_v1", unexpected)
+    manifest = owner.export_mixed_parent_norm_definition_graph_v1(
+        record, output, report, **expected, **case)
+    loaded = load_graph_bundle(output, expected_manifest_sha256=sha(canonical_dag_json_bytes(manifest)))
+    assert loaded["snapshot"] == record["graph"]
+    assert manifest["external_references_verified"] is False
+    assert observed == [report_pin]
+
+    def unexpected_owner():
+        pytest.fail("invalid mixed graph inputs reached the physical replay owners")
+
+    monkeypatch.setattr(evidence, "_parent_definition_owners", unexpected_owner)
+    with pytest.raises(ValueError, match="explicit parent norm review preparation required"):
+        owner.build_parent_norm_definition_graph_v1(report, expected_report_sha256=report_pin, **case)
+    with pytest.raises(ValueError, match="schema"):
+        owner.validate_parent_norm_definition_graph_v1(record, report, **expected, **case)
+    changed = deepcopy(record)
+    changed["semantic_mask"] = False
+    resealed = reseal(changed)
+    with pytest.raises(ValueError, match="projection differs"):
+        owner.validate_mixed_parent_norm_definition_graph_v1(resealed, report,
+            expected_report_sha256=report_pin,
+            expected_graph_sha256=owner.norm_definition_graph_sha256(resealed), **case)
