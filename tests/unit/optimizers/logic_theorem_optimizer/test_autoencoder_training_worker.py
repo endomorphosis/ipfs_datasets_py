@@ -8468,6 +8468,32 @@ def test_aggregate_v4_structural_factory_retains_complete_byte_context_refusal(t
     assert producer.observation()["training_or_restore_performed"] is False
 
 
+def test_aggregate_v4_structural_factory_refuses_policy_mutation_without_public_context_consumer(
+        tmp_path, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    fixture = _aggregate_v4_structural_factory_case(tmp_path)
+    original_policy = fixture.kwargs["context_policy_guard"]
+
+    def forbid_public_consumer(*args, **kwargs):
+        pytest.fail("worker V4 replay called the public aggregate context consumer")
+
+    def mutate_after_policy(commitment):
+        original_policy(commitment)
+        fixture.context["retrieval_rows"][0]["retrieved_refs"].clear()
+
+    monkeypatch.setattr(structured, "consume_reviewed_contexts_v4", forbid_public_consumer)
+    options = dict(fixture.kwargs, context_policy_guard=mutate_after_policy)
+    with pytest.raises(worker.TrainingJobValidationError,
+                       match="fresh TRAIN context provider differs from independent commitment"):
+        worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **options)
+
+    policy, = fixture.policies
+    assert policy["context_inputs_sha256"] == options["expected_context_inputs_sha256"]
+    assert policy["rich_payload_sha256"] == fixture.evaluation._producer_digest(fixture.payload)
+    assert fixture.backend.calls == []
+
+
 @pytest.mark.parametrize("damage",["unknown-profile","no-heldout","wrong-commitment","query-revoked","checkpoint-bytes"])
 def test_aggregate_v4_structural_factory_refuses_before_backend_on_invalid_custody(tmp_path,damage):
     from copy import deepcopy

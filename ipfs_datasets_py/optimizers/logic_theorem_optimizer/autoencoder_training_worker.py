@@ -4960,10 +4960,10 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                  "rich context implementation changed")
         if replay:
             if aggregate_context:
-                payload = structured.consume_reviewed_contexts_v4(**value,
+                payload = structured._prepare_reviewed_contexts_v4(**value,
                     expected_query_rows_sha256=commitment["query_rows_sha256"],
                     expected_retrieval_rows_sha256=commitment["retrieval_rows_sha256"],
-                    consumer=lambda complete: complete, max_context_bytes=logical_context_bytes,
+                    max_context_bytes=logical_context_bytes,
                     heldout_evaluation=first_review["heldout_evaluation"])
                 need(payload["schema"] == structured.AGGREGATE_CONTEXT_V4_SCHEMA
                      and payload["examples_are_complete"] is True,
