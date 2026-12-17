@@ -25,6 +25,7 @@ def authored_request(
     edition=2024,
     cue="means",
     scope_literal="In this title:",
+    inclusion_clause='(1) The term "café filer" {cue} a licensed applicant.',
 ):
     if mode in {"repeated", "gap"}:
         middle = (
@@ -35,6 +36,9 @@ def authored_request(
             + middle
             + '<p class="statutory-body-2em">(A) registered.</p>'
         )
+    elif mode == "inclusion":
+        inclusion_clause = inclusion_clause.format(cue=cue)
+        definition = f'<p class="statutory-body-1em">{inclusion_clause}</p>'
     else:
         definition = (
             f'<p class="statutory-body-1em">(1) The term "café filer" {cue} '
@@ -110,9 +114,12 @@ def authored_request(
         return {"char_start": at, "char_end": at + len(literal), "text": literal}
 
     scope = next(u for u in units if unit_text(u) == f"(a) {scope_literal}")
-    head = next(
-        u for u in units if unit_text(u).startswith('(1) The term "café filer"')
-    )
+    if mode == "inclusion":
+        head = next(u for u in units if unit_text(u) == inclusion_clause)
+    else:
+        head = next(
+            u for u in units if unit_text(u).startswith('(1) The term "café filer"')
+        )
     contributors = [head]
     if mode in {"repeated", "gap"}:
         contributors.append(next(u for u in units if unit_text(u) == "(A) registered."))
@@ -123,6 +130,8 @@ def authored_request(
                 {"op": "atom", "span": span("registered", last=True)},
             ],
         }
+    elif mode == "inclusion":
+        body = {"op": "atom", "span": span("licensed applicant")}
     else:
         body = {
             "op": "all",
@@ -201,6 +210,126 @@ def evaluate(ast, values, environment=None):
         "↔": left == right,
         "→": not left or right,
     }[ast["operator"]["value"]]
+
+
+def inclusion_request(family="fol", *, cue="includes", **fixture):
+    request, inputs = authored_request(family, mode="inclusion", cue=cue, **fixture)
+    request.update(
+        schema="legal-source-definition-inclusion-request/v1",
+        profile="declared-scope-v2-source-unary-inclusion/v1",
+    )
+    return request, inputs
+
+
+@pytest.mark.parametrize("family", ["fol", "tdfol"])
+def test_explicit_source_inclusion_preserves_subset_direction(family):
+    fixture = {}
+    if family == "tdfol":
+        fixture["inclusion_clause"] = "(2) The term “café filer” {cue} a licensed applicant."
+    request, inputs = inclusion_request(family, **fixture)
+    report = bridge.prepare_definition_inclusion_v1(request, **inputs)
+    symbols = {row["source_literal"]: row["symbol"] for row in report["symbols"]}
+    head, included = symbols["café filer"], symbols["licensed applicant"]
+    ast = report["native_ast"]
+    formula = ast["formula"]
+    assert report["schema"] == "legal-source-definition-inclusion/v1"
+    assert report["profile"] == request["profile"]
+    assert ast["quantifier"]["value"] == "∀"
+    assert formula["operator"]["value"] == "→"
+    assert (formula["left"]["name"], formula["right"]["name"]) == (included, head)
+    assert report["native"]["exact_native_ast_roundtrip"] is True
+    assert "∀ v0 : Entity" in report["lean_body"]
+    assert report["lean_body"].index(included) < report["lean_body"].index(head)
+    assert "↔" not in report["lean_body"]
+    for bits in itertools.product((False, True), repeat=4):
+        members = {head: bits[:2], included: bits[2:]}
+        expected = all(not member or wider for member, wider in zip(bits[2:], bits[:2]))
+        assert evaluate(ast, members) is expected
+
+    # Entity 1 is in the wider class without being in the included subclass.
+    members = {head: (True, True), included: (True, False)}
+    reversed_ast = deepcopy(ast)
+    reversed_formula = reversed_ast["formula"]
+    reversed_formula["left"], reversed_formula["right"] = formula["right"], formula["left"]
+    equivalence = deepcopy(ast)
+    equivalence["formula"]["operator"]["value"] = "↔"
+    assert evaluate(ast, members) is True
+    assert evaluate(reversed_ast, members) is False
+    assert evaluate(equivalence, members) is False
+    assert report["explicit_universal_biconditional"] is False
+    assert report["explicit_universal_inclusion"] is True
+    assert report["definition_lexical_coverage_complete"] is False
+    assert all(value is False for value in report["authority"].values())
+    assert report["declaration"] == request["declaration"]
+    assert bridge.validate_definition_inclusion_v1(report, request, **inputs)
+
+    for mutated_ast in (reversed_ast, equivalence):
+        offered = deepcopy(report)
+        offered["native_ast"] = mutated_ast
+        offered.pop("report_sha256")
+        offered["report_sha256"] = bridge.digest(offered)
+        with pytest.raises(ValueError, match="authoritative regeneration"):
+            bridge.validate_definition_inclusion_v1(offered, request, **inputs)
+
+
+@pytest.mark.parametrize("damage", ["means", "different_role", "embedded_cue", "boolean_body"])
+def test_explicit_inclusion_refuses_unsupported_or_unbound_source(damage):
+    cue = {"means": "means", "embedded_cue": "preincludes"}.get(damage, "includes")
+    request, inputs = inclusion_request(cue=cue)
+    declaration = request["declaration"]
+    if damage == "different_role":
+        # A literal cue in a different source block does not authorize this definition.
+        source = inputs["sampling_report"]["document_view_report"]["document"]["document_text"]
+        start = source.rindex("includes")
+        declaration["definition_cue"].update(char_start=start, char_end=start + len("includes"))
+    elif damage == "embedded_cue":
+        declaration["definition_cue"]["char_start"] += len("pre")
+        declaration["definition_cue"]["text"] = "includes"
+    elif damage == "boolean_body":
+        declaration["body"] = {"op": "not", "operand": declaration["body"]}
+    with pytest.raises(ValueError, match={
+        "means": "includes cue",
+        "different_role": "declared original block",
+        "embedded_cue": "standalone includes cue",
+        "boolean_body": "inclusion atom",
+    }[damage]):
+        bridge.prepare_definition_inclusion_v1(request, **inputs)
+
+
+@pytest.mark.parametrize(("clause", "select_tail"), [
+    ('(1) The term "café filer" {cue} a licensed applicant only if a board approves.', False),
+    ('(1) The term "café filer" {cue} a licensed applicant only if a board approves.', True),
+    ('(1) The term "café filer" never {cue} a licensed applicant.', False),
+    ('(1) The term "café filer" {cue} no licensed applicant.', False),
+    ('(1) Except after approval, the term "café filer" {cue} a licensed applicant.', False),
+])
+def test_source_inclusion_refuses_omitted_or_opaque_qualifiers(clause, select_tail):
+    request, inputs = inclusion_request(inclusion_clause=clause)
+    if select_tail:
+        atom = request["declaration"]["body"]["span"]
+        suffix = " only if a board approves"
+        atom["text"] += suffix
+        atom["char_end"] += len(suffix)
+    with pytest.raises(ValueError, match="complete standalone unary inclusion clause"):
+        bridge.prepare_definition_inclusion_v1(request, **inputs)
+
+
+def test_source_inclusion_cannot_enter_legacy_definition_adapter():
+    from ipfs_datasets_py.logic.autoformal import corpus_definition_adapter_v2 as corpus
+
+    request, inputs = inclusion_request()
+    report = bridge.prepare_definition_inclusion_v1(request, **inputs)
+    request_raw, report_raw = bridge.wire(request), bridge.wire(report)
+    with pytest.raises(ValueError, match="explicit V2 definition request profile"):
+        bridge.validate_definition_v2(report, request, **inputs)
+    with pytest.raises(ValueError, match="failed authoritative regeneration"):
+        corpus.adapt_definition_only_bytes_v2(
+            report_raw,
+            expected_report_sha256=hashlib.sha256(report_raw).hexdigest(),
+            request_raw=request_raw,
+            expected_request_sha256=hashlib.sha256(request_raw).hexdigest(),
+            **inputs,
+        )
 
 
 @pytest.mark.parametrize("family", ["fol", "tdfol"])
