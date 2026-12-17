@@ -1372,6 +1372,47 @@ def test_elaboration_report_requires_physical_line(preparations, no_execution, k
     assert not parse(log.rstrip("\n") + "\r", "", document)[2]
 
 
+def _authored_managed_modal_compilers(directory):
+    binaries = {}
+    for filename in ("lake", "lean"):
+        path = directory / filename
+        raw = b"\x7fELF authored binary " + filename.encode()
+        path.write_bytes(raw)
+        path.chmod(0o700)
+        binaries[str(path)] = sha(raw)
+    return binaries
+
+
+def _authored_managed_modal_scheduler(state_path):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as leases
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.proof_resource_safety import ProofHostResources
+
+    return leases.GlobalResourceScheduler(leases.ResourceSchedulerConfig.for_proof_host(
+        state_path=state_path,
+        proof_resource_sampler=lambda: ProofHostResources(
+            8, 8192, 8192, pid_task_limit=8192, available_pid_tasks=8192),
+        total_cpu_slots=2, total_memory_mb=1024, total_child_process_slots=2, proof_memory_headroom_mb=64,
+        lane_reservations={}, auto_renew_leases=False, poll_interval_seconds=0.002))
+
+
+def _authored_managed_modal_lifecycle():
+    import os
+
+    pid = 12345
+    parent_identity, _ = process._linux_owned_identity(os.getpid())
+    assert type(parent_identity) is process.NativeProcessIdentity
+    return process.NativeToolLifecycleObservation(
+        parent_pid=parent_identity.pid, parent_birth_ticks=parent_identity.birth_ticks,
+        leader=process.NativeProcessIdentity(pid, parent_identity.birth_ticks + 1, os.getpid(), pid, pid),
+        observed_descendants=(
+            process.NativeProcessIdentity(pid + 1, parent_identity.birth_ticks + 2, pid, pid, pid),
+        ),
+        leader_reaped=True, descendant_tracking_complete=True, group_scan_complete=True,
+        remaining_group_members=(), remaining_tracked_descendants=(), readers_started=2, readers_joined=2,
+        stdin_writer_started=0, stdin_writer_joined=0,
+        workspace_device=10, workspace_inode=20, workspace_removed=True)
+
+
 @pytest.fixture
 def physical_modal_managed_fixture(tmp_path, monkeypatch):
     """Run real isolated child admission with an authored Lake result."""
@@ -1379,21 +1420,13 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as leases
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.proof_resource_safety import ProofHostResources
 
     if not sys.platform.startswith("linux"):
         pytest.skip("managed physical modal capture requires Linux process observation")
     from tests.unit.logic.autoformal import test_legal_corpus_definition_use_preservation_kernel_claims_v2 as claims
 
     case, retained_args, retained_options = claims._modal_projection_input(mixed=True)
-    binaries = {}
-    for filename in ("lake", "lean"):
-        path = tmp_path / filename
-        raw = b"\x7fELF authored binary " + filename.encode()
-        path.write_bytes(raw)
-        path.chmod(0o700)
-        binaries[str(path)] = sha(raw)
+    binaries = _authored_managed_modal_compilers(tmp_path)
     report = case["modal_report"]
     compiled = report["checked_whole_project_observation"]
     previous_cid = compiled["record_cid"]
@@ -1411,12 +1444,7 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
     report["declared_eligibility"] = qualification.derive_eligibility(
         declared, artifact_cid=declared["artifact_cid"], profile=declared["profile"])
 
-    scheduler = leases.GlobalResourceScheduler(leases.ResourceSchedulerConfig.for_proof_host(
-        state_path=tmp_path / "fixture-resource.json",
-        proof_resource_sampler=lambda: ProofHostResources(
-            8, 8192, 8192, pid_task_limit=8192, available_pid_tasks=8192),
-        total_cpu_slots=2, total_memory_mb=1024, total_child_process_slots=2, proof_memory_headroom_mb=64,
-        lane_reservations={}, auto_renew_leases=False, poll_interval_seconds=0.002))
+    scheduler = _authored_managed_modal_scheduler(tmp_path / "fixture-resource.json")
     parent = scheduler.acquire("orchestration", cpu_slots=1, memory_mb=768, child_process_slots=2, timeout=0)
     handle = object()
     packet = (("build-receipt.json", b"authored observer fixture"),)
@@ -1506,19 +1534,7 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
         assert child["owner_pid"] == os.getpid() and child["child_process_slots"] == 2
         assert not cancellation.is_set()
         outputs = {path: expected_inputs.get(path, b"authored compiled artifact") for path in request.output_paths}
-        pid = 12345
-        parent_identity, _ = process._linux_owned_identity(os.getpid())
-        assert type(parent_identity) is process.NativeProcessIdentity
-        lifetime = process.NativeToolLifecycleObservation(
-            parent_pid=parent_identity.pid, parent_birth_ticks=parent_identity.birth_ticks,
-            leader=process.NativeProcessIdentity(pid, parent_identity.birth_ticks + 1, os.getpid(), pid, pid),
-            observed_descendants=(
-                process.NativeProcessIdentity(pid + 1, parent_identity.birth_ticks + 2, pid, pid, pid),
-            ),
-            leader_reaped=True, descendant_tracking_complete=True, group_scan_complete=True,
-            remaining_group_members=(), remaining_tracked_descendants=(), readers_started=2, readers_joined=2,
-            stdin_writer_started=0, stdin_writer_joined=0,
-            workspace_device=10, workspace_inode=20, workspace_removed=True)
+        lifetime = _authored_managed_modal_lifecycle()
         stdout = "ℹ [2/2] Built PhysicalWholeNormElaboration (1ms)\n" + case["stdout"].decode()
         if replay is not None and calls["damage"] != "missing-kernel-marker":
             line = preparation.to_dict()["replay_report_line"]
@@ -1560,7 +1576,7 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
             case "over-stream-cap":
                 stdout += "\n" + "x" * elaboration_native.MAX_CAPTURE_BYTES
         result = process.ToolRunResult(process.BOUNDED_TOOL_RUNNER_VERSION, process.ToolRuntime.NATIVE,
-            request.argv, 0, stdout, stderr, 0.01, outputs, pid=pid,
+            request.argv, 0, stdout, stderr, 0.01, outputs, pid=lifetime.leader.pid,
             native_lifecycle=lifetime,
             resource_observation=process._tool_resource_observation(request.limits, dispatched=True, returncode=0))
         return replace(result, **fields)

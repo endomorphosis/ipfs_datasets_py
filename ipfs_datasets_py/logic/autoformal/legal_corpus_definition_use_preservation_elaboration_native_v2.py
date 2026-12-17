@@ -1635,6 +1635,17 @@ def _managed_modal_probe_input(request, originals, request_pin, receipt_pin, pac
     }, MAX_INPUT_BYTES)
 
 
+def load_retained_modal_probe_input_v1(raw, *, expected_sha256):
+    """Read a pinned V7 probe input within the managed writer's envelope."""
+    _pin(expected_sha256, "retained modal probe input")
+    _need(type(raw) is bytes and 0 < len(raw) <= MAX_INPUT_BYTES, "bounded retained modal probe input required")
+    _need(_sha(raw) == expected_sha256, "retained modal probe input differs from expected SHA256")
+    return _parse(raw, MAX_INPUT_BYTES)
+
+
+__all__ += ["load_retained_modal_probe_input_v1"]
+
+
 def _managed_modal_replay_receipt_fields(state, inputs, observation_raw):
     return {
         "source_probe_preparation_sha256": state["source_probe_preparation_sha256"],

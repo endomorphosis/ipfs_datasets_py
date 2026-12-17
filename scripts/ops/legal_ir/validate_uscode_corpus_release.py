@@ -247,8 +247,12 @@ def _replay_retained_type_eligibility(args, *, profile):
     if args.saved is not None:
         contracts.require_sha256(args.saved_sha256, "saved handoff SHA256")
     limit = contracts.MAX_RECORD_BYTES
-    raw = _read_regular_file(args.probe_input, maximum_bytes=limit)
-    probe = contracts.load_record_bytes(raw, expected_sha256=args.probe_input_sha256)
+    if profile == _RETAINED_MODAL_V7_PROFILE:
+        raw = _read_regular_file(args.probe_input, maximum_bytes=elaboration.MAX_INPUT_BYTES)
+        probe = elaboration.load_retained_modal_probe_input_v1(raw, expected_sha256=args.probe_input_sha256)
+    else:
+        raw = _read_regular_file(args.probe_input, maximum_bytes=limit)
+        probe = contracts.load_record_bytes(raw, expected_sha256=args.probe_input_sha256)
     contracts.require_keys(probe, ("schema", "request", "request_sha256", "original_files",
                                   "retained_receipt_sha256", "retained_packet_sha256"), "probe input")
     if probe["schema"] != "physical-type-probe-caller-input/v1" or type(probe["original_files"]) is not dict:
