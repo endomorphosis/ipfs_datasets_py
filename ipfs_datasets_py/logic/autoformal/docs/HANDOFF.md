@@ -8164,6 +8164,157 @@ final check still counts imports, Lake files and the binding manifest.
 Fictional controls exercise the exact byte limit and refusal one byte
 over it. Twelve accepted proof terms match their previous bytes.
 
+### Reject reported errors in reviewed Lean captures
+
+The reviewed Native owner checks both streams for compiler diagnostics
+through the existing Lean backend parser. A zero exit and a complete
+set of 30 empty-axiom reports had allowed an error in an authored
+capture. The current fresh build and retained replay refuse those
+captures. The reviewed producer and live callable checks also bind the
+diagnostic owner.
+
+Both signed-source regressions passed locally. The isolated suite
+additionally passed the retained positive and modal fixture cases.
+The installed-Lean admission check returned configuration_missing
+before executing Lean.
+
+### Reject contradictory labels for an exact reviewed endpoint pair
+
+The contrastive handoff checks objective labels across aliases of
+each exact scoped endpoint pair. Incompatible and positive labels for
+the same pair prevent objective masks from becoming ready. Previously
+distinct lane IDs could hide that conflict while keeping full matrix
+coverage. Multiple positive lanes, unknown relations and analogies
+retain their existing handling.
+
+The signed fictional V2 and V4 conflicts both reproduced on the
+baseline and passed after the change. All 257 selected declaration
+and handoff tests passed locally. Model fitting remains unmeasured.
+
+### Verify saved V12 token boundaries with the pinned tokenizer
+
+Saved V12 replay obtains BOS and EOS from the request-pinned tokenizer
+before interpreting the recorded generation boundary. T5 configuration
+can omit a BOS default because the decoder passes explicit prefixes.
+The check also covers empty EOS outputs. Model vocabulary, exact
+decoded text and canonical output remain part of replay.
+
+The baseline rejected valid canonical and empty outputs with missing or
+null model BOS defaults and accepted a fabricated BOS when it matched
+the model configuration. All 80 selected local V11 and V12 tests passed
+after the correction. The whole-path fixture uses an offline tokenizer
+and an authored model stub.
+
+### Carry renewed source review trust into consumer and decoder replay
+
+A bound-source handoff now carries an optionally selected current
+source-review registry and policy. The existing source owner verifies
+the independent pins and checks the original signed binding claims
+against that selection on each use. The reviewed consumer binds the
+selected envelope across preparation, dispatch and callback exit.
+
+The V5 stage restores this trust from the checked historical bound
+input. Continuing components and linked corrections retain that
+selection as a lower bound. Readmission of a withdrawn component
+uses the preceding positive stage. Decoder preparation independently
+rejects an archived successor that rolls its source trust back.
+
+Eleven source-consumer cases and four cycle cases passed locally.
+Five controls had previously failed because the consumer rejected the
+current source-trust field before it could check the selection.
+The signed fictional cases exercise source review revocation,
+omission, rollback and the passing decoder path. They carry zero
+production training and gold masks. Registry freshness and the
+assessment clock remain independently supplied inputs.
+
+### Cache native Lean identity only after a healthy version probe
+
+The Lean backend now requires both successful version output and a
+clean runner result before recording the native identity. A version
+probe that reports a runner error, a workspace-limit violation, or
+unconfirmed cleanup stops before compilation and leaves the identity
+cache empty. A healthy retry can establish the cache entry.
+
+The three fictional faults reproduced incorrect proof acceptance on
+the baseline. The combined kernel and proof-cache suites passed 891
+local tests with nine installed-Lean cases skipped.
+
+### Verify the complete saved retrieval context inventory
+
+The V4 retrieval scorer recomputes the exact union of the source and
+formal endpoint scopes through the existing context validation.
+Index-conditioned counts require that inventory and its independently
+selected commitment. A re-pinned incomplete context inventory had
+previously passed the evaluation boundary.
+
+Three fictional discrepancies reproduced that acceptance. All 351
+semantic metric cases passed locally. The tests evaluate saved source
+and candidate evidence with authored rankings. Model performance and
+legal relevance remain unmeasured.
+
+### Preserve actor identity during sentence-initial capitalization
+
+The canonical decompiler preserves the authored initial of an opaque
+actor when uppercasing would change its lowercase identity. In both
+the standard and named-calendar profiles, spellings containing sharp
+s, ligatures and dotless i had collapsed into different actor names
+with the same rendered text and content identifier.
+
+Six controls reproduced the collisions. The corrected reconstruction
+keeps those actors distinct and preserves ordinary reversible
+capitalization. All 346 compiler and decompiler checks passed locally.
+
+### Join signed source custody to physical V4 review and viewer checks
+
+The V4 release coordinator accepts the separately pinned source-history
+envelope used by the existing physical realization path. It checks current
+source-review trust at the selected time before joining law viewer evidence.
+Its complete physical replay keeps the selected source identity through the
+current review and declared eligibility records. The Native observer for
+the complete source-bound component retains its original handle contract.
+
+The custody fence checks the source-binding and history producers after
+closing the physical files. An adversarial fixture had returned source
+replay and viewer verification after a modeled history producer change
+at that boundary. The corrected result refuses the generation change.
+Seven selected cases passed with signed fictional inputs and offline
+viewer fixtures, including revoked source trust and the two existing
+unbound V4 observations. Conditional proof and corpus admission remain
+pending.
+
+### Replay signed revisions of direct official-source applications
+
+The source-history owner uses the original official-source input profile
+through genesis, fresh revision and final validation. It replays exact
+document and occurrence inputs, checks revision signatures against the
+official subject and preserves the original context status of each
+request. Current candidate use requires fresh revision authority.
+Incomplete or mixed replay frames refuse before epoch regeneration.
+
+The local signed fictional fixture exercised nine selected candidate
+answers and a separate revocation case. The direct route into the
+source-binding owner still needs to carry the official occurrence and
+context through to bound-norm preparation. The Title 10 questions,
+governing context and independent meaning reviews remain pending.
+
+### Check compiler custody before issuing a fresh Lean proof receipt
+
+The kernel now requires confirmed cleanup and a healthy workspace result.
+When a lifecycle observation is supplied, its compiler PID and reaped
+state must match the completed compiler. The local fault controls use
+authored tool results. A separate run passed all nine opt-in cases on
+installed AArch64 Lean 4.34.1, including expected-type and dependency
+policy checks and proof-cache reuse.
+
+### Preserve saved evaluation and reconstruction evidence
+
+The external benchmark refuses conflicting decompiler text aliases and
+disagreeing declarations of a required round trip. Failed packets stay
+in the evaluation denominator. Canonical reconstruction withholds a
+sentence when an opaque action or object would recompile as a separate
+typed exception. Explicit typed exceptions and ordinary words such as
+`excepted` still round-trip in the local tests.
+
 ### Publish incremental evidence after the final source and byte checks
 
 Parent and reviewed incremental builds recheck the original source and
