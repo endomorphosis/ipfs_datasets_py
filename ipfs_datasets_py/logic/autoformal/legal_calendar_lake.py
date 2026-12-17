@@ -14,6 +14,7 @@ import re
 from . import legal_pilot_lake as old
 from . import legal_canonical_calendar as bridge
 from ..backends import process
+from ..backends.kernel import lean as lean_source
 from ..formalization.autoencoder import native_family_lean_emitters as emitters
 from ..formalization.autoencoder import native_legal_qualified_lean as native
 from ..formalization.autoencoder import native_qualified_lean as qualified
@@ -25,6 +26,7 @@ MAX_ROWS = old.MAX_ROWS
 _json, _sha = old._json, old._sha
 _LAKEFILE = ('name = "legal_calendar"\nversion = "0.1.0"\n\n'
              '[[lean_lib]]\nname = "legal"\nroots = ["LegalCalendar"]\n')
+_GENERATED_STRING_PREFIXES = ("i.atom ", "i.constant ", "i.modal ", "some ", ":= ")
 _SCOPE = {
     "admitted": False, "formalized": False, "source_semantics_verified": False,
     "proof_authority": False, "all_logic_families_supported": False,
@@ -35,11 +37,35 @@ _SCOPE = {
 
 def _pins():
     return {str(Path(module.__file__).resolve()): _sha(Path(module.__file__).read_bytes())
-            for module in (old, bridge, process, emitters, native, qualified, contracts)} | {
+            for module in (old, bridge, process, lean_source, emitters, native, qualified, contracts)} | {
                 str(Path(__file__).resolve()): _sha(Path(__file__).read_bytes())} | bridge.producer_pins()
 
 
 _IMPORTED_PINS = _pins()
+
+
+def _has_refused_generated_source(body):
+    if old._REFUSED.search(body) is None:
+        return False
+    marked = lean_source._mask_lean_comments_and_strings(body, allow_comments=False, mark_tokens=True)
+    if old._REFUSED.search(marked):
+        return True
+    # The lexer also marks raw strings, characters and escaped identifiers.
+    # Require ordinary strings in existing emitter positions, including at
+    # the provenance literal, so unknown quote syntax stays outside this path.
+    decoder = json.JSONDecoder()
+    for run in re.finditer(r"«+", marked):
+        start, limit = run.span()
+        if body[start] != '"' or not any(
+            (begin := start - len(prefix)) >= 0 and (begin == 0 or body[begin - 1] in " ([\t\n")
+            and body.startswith(prefix, begin)
+            for prefix in _GENERATED_STRING_PREFIXES
+        ):
+            return True
+        value, end = decoder.raw_decode(body, start)
+        if end != limit or body[start:end] != emitters.string(value):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -99,7 +125,7 @@ def prepare_qualified_legal(rows, *, toolchain):
         try:
             result = bridge.prepare_canonical_qualified(candidate, entry["interpretation"])
             body = result["lean_body"]
-            if old._REFUSED.search(body):
+            if _has_refused_generated_source(body):
                 raise ValueError("refused Lean keyword or placeholder in emitted source")
             if result["lowering_details"]["supported_family_profile"] == "deontic/" + bridge.EFFECTIVE_PROFILE:
                 for path, digest in result["producer_pins"].items():

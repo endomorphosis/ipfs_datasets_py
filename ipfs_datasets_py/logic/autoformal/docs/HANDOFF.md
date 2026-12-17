@@ -81,6 +81,14 @@ proposition with empty axiom dependencies. The mapping and predicate
 strings preserve the action wording. Legal applicability and admission
 remain pending review.
 
+The calendar build also preserves legal words that happen to be Lean
+keywords. For example, a bound action `"admit a claim"` remains an exact
+predicate string. The gate uses the existing Lean lexer to recognize
+ordinary strings in the generator's literal positions and still refuses
+forbidden code tokens. Installed Lean and compiled-only readback checked
+the complete action and the escaped source literals. The unqualified
+pilot retains its original symbol policy.
+
 The [action phrase training comparison](TRAINING_HISTORY.md#learning-to-copy-complete-action-phrases)
 used this route for the full source-to-Lean-to-source experiment. Both
 small-model seeds verified eight unseen phrase clauses after training.

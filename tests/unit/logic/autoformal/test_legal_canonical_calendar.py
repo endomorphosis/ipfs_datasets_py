@@ -1180,6 +1180,9 @@ _PHRASAL_ACTION_SOURCE = _COMPOSED_SOURCE.replace(
     f'"Café {_PHRASAL_ACTION}" must "{_PHRASAL_ACTION}" "{_PHRASAL_ACTION}"',
     1,
 )
+_LEGAL_KEYWORD_ACTION_SOURCE = _COMPOSED_SOURCE.replace(
+    '"retain" "record"', '"admit a claim" ' + json.dumps('Café "record"', ensure_ascii=False), 1,
+)
 
 
 def test_effective_calendar_binds_phrasal_action_to_its_exact_source_slot():
@@ -1219,6 +1222,52 @@ def _interpreted_phrasal_action(row):
         if "action" in formula:
             formula["action"]["semantics"] = "opaque_source_action_predicate"
     return interpretation
+
+
+def test_calendar_gate_keeps_legal_keyword_inside_quoted_action():
+    row = effective_calendar_candidate(_LEGAL_KEYWORD_ACTION_SOURCE)
+    interpretation = _interpreted_phrasal_action(row)
+    preparation = gate.prepare_qualified_legal(
+        [{"candidate": row, "interpretation": interpretation}], toolchain="leanprover/lean4:v4.34.1",
+    )
+    manifest = preparation.to_dict()
+    assert manifest["all_candidates_supported"], manifest["candidates"]
+    declaration = dict(preparation.files)["LegalCalendar/Candidate0000.lean"]
+    assert 'i.atom "admit a claim" ' in declaration
+    assert 'i.constant ' + json.dumps('Café "record"', ensure_ascii=False) in declaration
+    gate.validate_preparation(preparation)
+
+
+@pytest.mark.parametrize("keyword", ["admit", "sorry", "sorryAx", "axiom", "unsafe"])
+def test_generated_calendar_screen_refuses_unquoted_keywords(keyword):
+    body = f'i.atom "Café \\"record\\"" [] t\n{keyword}'
+    assert gate._has_refused_generated_source(body)
+
+
+@pytest.mark.parametrize("body", [
+    's!"admit a claim"',
+    'fixture!"admit a claim"',
+    'fixture! "admit a claim"',
+    'r"admit a claim"',
+    '«admit»',
+    '"admit a claim',
+    r'"admit a \qclaim"',
+    '-- admit a claim',
+    '/- admit a claim -/',
+], ids=["interpolation", "unknown-adjacent-prefix", "unknown-separated-prefix", "raw-string", "quoted-identifier",
+        "unterminated-string", "invalid-escape", "line-comment", "block-comment"])
+def test_generated_calendar_screen_refuses_unsupported_quoted_forms(body):
+    try:
+        refused = gate._has_refused_generated_source(body)
+    except ValueError:
+        return  # A lexical error is also a preparation refusal.
+    assert refused
+
+
+def test_generated_calendar_screen_accepts_only_ordinary_emitter_data():
+    action = emitters.string("admit a claim")
+    role = emitters.string('Café «unsafe» \\ "record"')
+    assert not gate._has_refused_generated_source(f"i.atom {action} [i.constant {role}] t")
 
 
 @pytest.mark.parametrize("mutation", [
@@ -1295,7 +1344,7 @@ def test_phrasal_action_does_not_change_generic_or_qualifier_predicate_contracts
         calendar.interpretation_skeleton(legacy_row)
 
 
-def test_real_lake_roundtrips_phrasal_action_from_compiled_calendar_only(tmp_path):
+def _roundtrip_phrasal_action_from_compiled_calendar_only(source, tmp_path):
     from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
     from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
 
@@ -1303,7 +1352,7 @@ def test_real_lake_roundtrips_phrasal_action_from_compiled_calendar_only(tmp_pat
     if not lake:
         pytest.skip("set explicit installed Lake executable")
     toolchain = "leanprover/lean4:v4.34.1"
-    row = effective_calendar_candidate(_PHRASAL_ACTION_SOURCE)
+    row = effective_calendar_candidate(source)
     interpretation = _interpreted_phrasal_action(row)
     build = tmp_path / "build"
     receipt = gate.build_qualified_legal(
@@ -1325,9 +1374,9 @@ def test_real_lake_roundtrips_phrasal_action_from_compiled_calendar_only(tmp_pat
     assert result["proof_authority"] is result["admitted"] is False
     reconstructed, = result["rows"]
     assert reconstructed["status"] == "reconstructed"
-    assert reconstructed["normalized_prose"] == _PHRASAL_ACTION_SOURCE
+    assert reconstructed["normalized_prose"] == source
     assert reconstructed["typed_ir"] == compile_extended(
-        _PHRASAL_ACTION_SOURCE, profile=EFFECTIVE_DATE_PROSE_PROFILE).to_dict()
+        source, profile=EFFECTIVE_DATE_PROSE_PROFILE).to_dict()
     for stage in ("observation", "equivalence"):
         operation = result["execution"][stage]
         assert operation["returncode"] == 0
@@ -1338,3 +1387,11 @@ def test_real_lake_roundtrips_phrasal_action_from_compiled_calendar_only(tmp_pat
         json.dumps({"build": receipt, "readback": result}, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
         encoding="utf-8",
     )
+
+
+def test_real_lake_roundtrips_phrasal_action_from_compiled_calendar_only(tmp_path):
+    _roundtrip_phrasal_action_from_compiled_calendar_only(_PHRASAL_ACTION_SOURCE, tmp_path)
+
+
+def test_real_lake_roundtrips_quoted_legal_keyword_from_compiled_calendar_only(tmp_path):
+    _roundtrip_phrasal_action_from_compiled_calendar_only(_LEGAL_KEYWORD_ACTION_SOURCE, tmp_path)
