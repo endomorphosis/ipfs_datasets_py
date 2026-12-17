@@ -8710,6 +8710,43 @@ unchanged short form, separate request identities for identical
 realized text, and saved-wire replay. The JUnit SHA-256 is
 `b306915550d5df6510e065afba1c3d220d2a12cedfb74daed54b57f71e47204b`.
 
+### Bind downstream review to the selected source observation
+
+The source-bound admission validator now compares the review clock to
+the observation time in the independently pinned and replayed source
+history. Admission can use that exact time or a later time subject to
+the existing signature, expiry and trust checks. Legal applicability
+continues to use the independently declared civil date and governing
+context.
+
+The signed fictional regression selected a history observation at
+`09:00:02Z`. The earlier validator accepted a downstream assessment at
+`09:00:01Z` with the same report and still-valid signatures. The current
+validator refuses it and accepts the exact observation time and the
+following second. Current replay uses the current producer pins.
+Archived reports retain their original identity. The local
+qualification passed 44 selected cases across the bound
+source, V3 admission and release-review paths. The JUnit SHA-256 is
+`04f93d6a1abf071c157b2e8428b4e4f9e6d6b38c5e8ade4162b6ec9c5f5be06e`.
+
+### Match reviewed viewer rows to the selected release point
+
+Physical V4 validation now requires the release point on each selected
+reviewed viewer row to equal the release point in the independently
+pinned package manifest. The row still has to match its exact source
+CID, text and physical envelope.
+
+The earlier validator accepted resealed signed fictional packages
+whose reviewed row declared a different release point, used a mutable
+label, supplied null or omitted the value. All four now refuse through
+the public V4 entry point. The matching control, surrounding
+selection and CLI cases, and retained V3 control pass. The 12-case
+qualification has JUnit SHA-256
+`43d1e3b2b95a967a07f909d694a5334c9693f10675c9c279c647fbeccf3bb599`.
+The five direct release-point cases also pass with both fixes present.
+The resulting evidence qualifies the software joins on fictional
+inputs. Statutory approval and release authorization are separate.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at
