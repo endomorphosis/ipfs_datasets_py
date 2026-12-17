@@ -3226,6 +3226,60 @@ def reviewed_definition_application_node_ids_v1(value):
     return []
 
 
+def test_whole_norm_proof_refuses_before_rendering_past_project_budget(monkeypatch):
+    def quantified(leaf, depth):
+        result = leaf
+        for index in reversed(range(depth)):
+            result = {
+                "kind": "exists" if index % 2 else "forall", "node_id": f"binder:{index}",
+                "binders": [{"name": f"x{index}"}], "arguments": [result],
+            }
+        return result
+
+    original_leaf = {"kind": "predicate", "symbol": "Covered", "arguments": [{"symbol": "x0"}]}
+    expanded_leaf = {**original_leaf, "symbol": "Registered"}
+    depth = 4
+    original = quantified(original_leaf, depth)
+    expanded = quantified(expanded_leaf, depth)
+    path = "/root" + "/arguments/0" * depth
+    proof = shared._reviewed_definition_application_proof(original, expanded, [path])
+    assert proof.count("(hSourceDefinition bound0)") == 2**depth
+    size = len(proof.encode("utf-8"))
+    assert len(proof) < size  # Existential proof syntax includes multibyte brackets.
+
+    monkeypatch.setattr(shared.joint_owner, "MAX_PROJECT_BYTES", size)
+    assert shared._reviewed_definition_application_proof(original, expanded, [path]) == proof
+    monkeypatch.setattr(shared.joint_owner, "MAX_PROJECT_BYTES", size - 1)
+
+    def refuse_emission():
+        pytest.fail("over-budget proof reached the output buffer")
+
+    monkeypatch.setattr(shared, "StringIO", refuse_emission, raising=False)
+    with pytest.raises(contracts.CorpusContractError, match="definition application proof exceeds"):
+        shared._reviewed_definition_application_proof(original, expanded, [path])
+
+
+def test_whole_norm_application_counts_both_reviewed_expansions_in_one_budget(
+        reviewed_definition_application_control_v1):
+    from ipfs_datasets_py.logic.autoformal import legal_native_ast_preservation as native_ast
+
+    _, realization = reviewed_definition_application_control_v1
+    manifest = realization.to_dict()
+    module = manifest["expected_modules"][-2]
+    args = (manifest["selection"], manifest["units"], manifest["definition_applications"], native_ast, module)
+    emitted, names, bindings = shared._reviewed_definition_application_lean(
+        *args, max_bytes=shared.joint_owner.MAX_PROJECT_BYTES)
+    assert len(manifest["definition_applications"]) == 2
+    assert names == manifest["definition_application_obligations"]
+    assert bindings == manifest["theorem_bindings"][-len(names):]
+    assert dict(realization.files)[module.replace(".", "/") + ".lean"].endswith(emitted + "end " + module + "\n")
+
+    size = len(emitted.encode("utf-8"))
+    assert shared._reviewed_definition_application_lean(*args, max_bytes=size) == (emitted, names, bindings)
+    with pytest.raises(contracts.CorpusContractError, match="definition application proof exceeds"):
+        shared._reviewed_definition_application_lean(*args, max_bytes=size - 1)
+
+
 @pytest.mark.parametrize("change", ["negated-body", "repeated-body"])
 def test_whole_norm_definition_application_rebinds_every_boolean_body_without_capture(
         reviewed_definition_realization_control, change):

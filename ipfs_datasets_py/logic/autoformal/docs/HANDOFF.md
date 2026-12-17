@@ -7798,3 +7798,13 @@ The 23 fictional archive controls passed locally. The workflow shell
 and Python block also parsed, and the verifier imported by the
 workflow's exact module path. Actual hosted dispatch and installed
 proof execution remain unmeasured.
+
+### Bound whole-norm proof rendering by the existing project limit
+
+Shared Lake now measures the UTF-8 size of repeated proof subterms
+before rendering them. Sibling expansions draw from one remaining
+project allowance that includes the retained upstream files, original
+realization and each application's theorem and ABI text. The existing
+final check still counts imports, Lake files and the binding manifest.
+Fictional controls exercise the exact byte limit and refusal one byte
+over it. Twelve accepted proof terms match their previous bytes.

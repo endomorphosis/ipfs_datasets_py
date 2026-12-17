@@ -10,6 +10,7 @@ import hashlib
 import os
 import re
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
 
 from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
@@ -2107,8 +2108,12 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
         **({"allow_modal": True} if allow_modal else {}))
     application_obligations = []
     if applications is not None:
+        # The original Lake file also remains in the finished project as a
+        # companion. Other new files are counted by the final project check.
+        application_budget = joint_owner.MAX_PROJECT_BYTES - len(source.encode("utf-8"))
+        application_budget -= sum(len(body.encode("utf-8")) for body in files.values())
         application_source, application_obligations, application_bindings = _reviewed_definition_application_lean(
-            selection, manifest["units"], applications, native, module,
+            selection, manifest["units"], applications, native, module, max_bytes=application_budget,
             **({"allow_modal": True} if allow_modal else {}))
         ending = "end " + module + "\n"
         if not source.endswith(ending):
@@ -3129,7 +3134,8 @@ def applyMixedDefinitionExpansions (source : LegalMixedRelationalAstPreservation
 '''
 
 
-def _reviewed_definition_application_proof(original, expanded, paths, *, hypothesis="hSourceDefinition", modal=False):
+def _reviewed_definition_application_proof(original, expanded, paths, *,
+        hypothesis="hSourceDefinition", modal=False, max_bytes=None):
     """Constructive congruence over the exact original context.
 
     A head leaf uses the exact independently denoted source definition.
@@ -3138,15 +3144,25 @@ def _reviewed_definition_application_proof(original, expanded, paths, *, hypothe
     """
     selected = set(paths)
     counter = 0
+    max_bytes = joint_owner.MAX_PROJECT_BYTES if max_bytes is None else max_bytes
+
+    def proof_parts(*parts):
+        # A connective can use the same child in both directions. Account for
+        # both copies before emitting either, while retaining only references.
+        size = sum(len(part.encode("utf-8")) if type(part) is str else part[0] for part in parts)
+        if size > max_bytes:
+            _fail("whole-norm definition application proof exceeds the remaining project byte bound")
+        return size, parts
+
     def visit(before, after, path, environment, time):
         nonlocal counter
         if path in selected:
             variable = before["arguments"][0]["symbol"]
             if variable not in environment:
                 _fail("whole-norm head has no exact original bound Object valuation")
-            return "(" + hypothesis + " " + (time + " " if modal else "") + environment[variable] + ")"
+            return proof_parts("(" + hypothesis + " " + (time + " " if modal else "") + environment[variable] + ")")
         if before == after:
-            return "Iff.rfl"
+            return proof_parts("Iff.rfl")
         kind = before["kind"]
         if kind != after["kind"] or before["binders"] != after["binders"] or before["node_id"] != after["node_id"]:
             _fail("whole-norm expansion changed its original logical context")
@@ -3162,30 +3178,51 @@ def _reviewed_definition_application_proof(original, expanded, paths, *, hypothe
             counter += 1
             child = visit(original_extension["children"][0], expanded_extension["children"][0],
                           path + "/extension/children/0", environment, modal_time)
-            return ('(hModalCongruence "deontic:' + letter + '" _ _ ' + time
-                    + " (fun " + modal_time + " => " + child + "))")
+            return proof_parts('(hModalCongruence "deontic:' + letter + '" _ _ ' + time
+                    + " (fun " + modal_time + " => ", child, "))")
         if kind in ("forall", "exists"):
             variable = "bound" + str(counter); counter += 1
             child = visit(before["arguments"][0], after["arguments"][0], path + "/arguments/0",
                 {**environment, before["binders"][0]["name"]: variable}, time)
             if kind == "forall":
-                return "(Iff.intro (fun h " + variable + " => (" + child + ").mp (h " + variable + ")) (fun h " + variable + " => (" + child + ").mpr (h " + variable + ")))"
-            return "(Iff.intro (fun ⟨" + variable + ", h⟩ => ⟨" + variable + ", (" + child + ").mp h⟩) (fun ⟨" + variable + ", h⟩ => ⟨" + variable + ", (" + child + ").mpr h⟩))"
+                return proof_parts("(Iff.intro (fun h " + variable + " => (", child,
+                    ").mp (h " + variable + ")) (fun h " + variable + " => (", child,
+                    ").mpr (h " + variable + ")))")
+            return proof_parts("(Iff.intro (fun ⟨" + variable + ", h⟩ => ⟨" + variable + ", (", child,
+                ").mp h⟩) (fun ⟨" + variable + ", h⟩ => ⟨" + variable + ", (", child, ").mpr h⟩))")
         if kind == "not":
             child = visit(before["arguments"][0], after["arguments"][0], path + "/arguments/0", environment, time)
-            return "(Iff.intro (fun h value => h ((" + child + ").mpr value)) (fun h value => h ((" + child + ").mp value)))"
+            return proof_parts("(Iff.intro (fun h value => h ((", child,
+                ").mpr value)) (fun h value => h ((", child, ").mp value)))")
         if kind not in ("and", "or", "implies", "iff"):
             _fail("only selected heads and original nonmodal logical constructors may change")
         left = visit(before["arguments"][0], after["arguments"][0], path + "/arguments/0", environment, time)
         right = visit(before["arguments"][1], after["arguments"][1], path + "/arguments/1", environment, time)
         if kind == "and":
-            return "(Iff.intro (fun h => ⟨(" + left + ").mp h.1, (" + right + ").mp h.2⟩) (fun h => ⟨(" + left + ").mpr h.1, (" + right + ").mpr h.2⟩))"
+            return proof_parts("(Iff.intro (fun h => ⟨(", left, ").mp h.1, (", right,
+                ").mp h.2⟩) (fun h => ⟨(", left, ").mpr h.1, (", right, ").mpr h.2⟩))")
         if kind == "or":
-            return "(Iff.intro (fun h => Or.elim h (fun value => Or.inl ((" + left + ").mp value)) (fun value => Or.inr ((" + right + ").mp value))) (fun h => Or.elim h (fun value => Or.inl ((" + left + ").mpr value)) (fun value => Or.inr ((" + right + ").mpr value))))"
+            return proof_parts("(Iff.intro (fun h => Or.elim h (fun value => Or.inl ((", left,
+                ").mp value)) (fun value => Or.inr ((", right,
+                ").mp value))) (fun h => Or.elim h (fun value => Or.inl ((", left,
+                ").mpr value)) (fun value => Or.inr ((", right, ").mpr value))))")
         if kind == "implies":
-            return "(Iff.intro (fun h value => (" + right + ").mp (h ((" + left + ").mpr value))) (fun h value => (" + right + ").mpr (h ((" + left + ").mp value))))"
-        return "(Iff.intro (fun h => Iff.trans (Iff.symm (" + left + ")) (Iff.trans h (" + right + "))) (fun h => Iff.trans (" + left + ") (Iff.trans h (Iff.symm (" + right + ")))))"
-    return visit(original, expanded, "/root", {}, "t")
+            return proof_parts("(Iff.intro (fun h value => (", right, ").mp (h ((", left,
+                ").mpr value))) (fun h value => (", right, ").mpr (h ((", left, ").mp value))))")
+        return proof_parts("(Iff.intro (fun h => Iff.trans (Iff.symm (", left, ")) (Iff.trans h (", right,
+            "))) (fun h => Iff.trans (", left, ") (Iff.trans h (Iff.symm (", right, ")))))")
+
+    def emit(plan, output):
+        for part in plan[1]:
+            if type(part) is str:
+                output.write(part)
+            else:
+                emit(part, output)
+
+    plan = visit(original, expanded, "/root", {}, "t")
+    with StringIO() as output:
+        emit(plan, output)
+        return output.getvalue()
 
 
 def _reviewed_modal_congruence_premise(base):
@@ -3227,12 +3264,23 @@ def _reviewed_definition_application_abi_example(unit, definition_module, govern
         + "      " + mix + ".mixedRoleDenote mixedBase mixedAtoms expandedNormRoles_" + n + " expandedNormAst_" + n + " " + mix + ".emptyCountedEnvironment t) := @" + theorem + "\n")
 
 
-def _reviewed_definition_application_lean(selection, units, applications, native, module, *, allow_modal=False):
+def _reviewed_definition_application_lean(selection, units, applications, native, module, *,
+        max_bytes, allow_modal=False):
     obj, mix = "LegalRelationalAstPreservation", "LegalMixedRelationalAstPreservation"
     norms = [unit for unit in units if unit["kind"] == "norm"]
-    text = _reviewed_definition_application_lean_helpers(any(unit["child_family"] == "tdfol" for unit in norms),
+    chunks = []
+    remaining = max_bytes
+
+    def append(*parts):
+        nonlocal remaining
+        remaining -= sum(len(part.encode("utf-8")) for part in parts)
+        if remaining < 0:
+            _fail("whole-norm definition application source exceeds the remaining project byte bound")
+        chunks.extend(parts)
+
+    append(_reviewed_definition_application_lean_helpers(any(unit["child_family"] == "tdfol" for unit in norms),
         modal=allow_modal and any("/extension/children/0" in path
-            for row in applications for path in row["target_typed_paths"]))
+            for row in applications for path in row["target_typed_paths"])))
     names, bindings = [], []
     governing = selection.get("governing_definition")
     targets = norms
@@ -3255,11 +3303,12 @@ def _reviewed_definition_application_lean(selection, units, applications, native
         roles = _reviewed_definition_application_role_map(row["expanded_argument_roles"])
         if is_mixed:
             ast_source = _reviewed_definition_application_mixed_source(expanded, row["expanded_argument_roles"], native)
-            text += "def expandedNormAst_" + n + " : " + mix + ".MixedFormula := " + ast_source + "\n"
+            append("def expandedNormAst_", n, " : ", mix, ".MixedFormula := ", ast_source, "\n")
             role_source = "[" + ", ".join("⟨" + native._string(value["symbol"]) + ", " + native._lean_list(value["roles"]) + "⟩" for value in row["expanded_argument_roles"]) + "]"
-            text += "def expandedNormRoles_" + n + " : List " + mix + ".MixedRoleRow := " + role_source + "\n"
+            append("def expandedNormRoles_", n, " : List ", mix, ".MixedRoleRow := ", role_source, "\n")
         else:
-            text += "def expandedNormAst_" + n + " : " + obj + ".RoleFormula := " + native._relational_source_syntax(expanded["root"], roles) + "\n"
+            append("def expandedNormAst_", n, " : ", obj, ".RoleFormula := ",
+                native._relational_source_syntax(expanded["root"], roles), "\n")
         targets = []
         for replacement in row["replacement_records"]:
             indices = _reviewed_definition_application_indices(replacement["target_typed_path"], allow_modal=allow_modal)
@@ -3276,7 +3325,7 @@ def _reviewed_definition_application_lean(selection, units, applications, native
             + " " + native._string(definition["head_symbol"]) + " " + native._string(definition["head_roles"][0]))
         exact_name = "unit_" + n + "_expansion_source_exact"
         statement = ": " + source + " [" + ", ".join(targets) + "] = some expandedNormAst_" + n
-        text += "theorem " + exact_name + " " + statement + " := by\n  rfl\n#print axioms " + exact_name + "\n"
+        append("theorem ", exact_name, " ", statement, " := by\n  rfl\n#print axioms ", exact_name, "\n")
         names.append(module + "." + exact_name)
         bindings.append({"theorem": names[-1], "binding": {"kind": "whole_norm_expansion_source_exact", "unit_id": unit["unit_id"],
             "original_typed_expression_sha256": row["original_typed_expression_sha256"],
@@ -3312,10 +3361,13 @@ def _reviewed_definition_application_lean(selection, units, applications, native
             derivation = ("  have hExpandedDefinition := (unit_" + str(dependent["ordinal"])
                 + "_whole_norm_definition_expansion " + model + " t hGoverningDefinition).mp hSourceDefinition\n")
         statement = parameters + hypotheses + " :\n    " + conclusion
+        append("theorem ", name, " ", statement, " := by\n", derivation, "  exact ")
+        footer = "\n#print axioms " + name + "\n" + _reviewed_definition_application_abi_example(
+            unit, definition_module, governing_module, modal=modal)
         proof = _reviewed_definition_application_proof(original_expression["root"], expanded["root"],
-            row["target_typed_paths"], hypothesis="hExpandedDefinition" if derived else "hSourceDefinition", modal=modal)
-        text += ("theorem " + name + " " + statement + " := by\n" + derivation + "  exact "
-                 + proof + "\n#print axioms " + name + "\n")
+            row["target_typed_paths"], hypothesis="hExpandedDefinition" if derived else "hSourceDefinition",
+            modal=modal, max_bytes=remaining - len(footer.encode("utf-8")))
+        append(proof, footer)
         names.append(module + "." + name)
         bindings.append({"theorem": names[-1], "binding": {"kind": "whole_norm_definition_expansion", "unit_id": unit["unit_id"],
             "premise_kind": ("independently_denoted_source_definitions" if derived else
@@ -3328,8 +3380,7 @@ def _reviewed_definition_application_lean(selection, units, applications, native
             "definition_typed_expression_sha256": row["definition_typed_expression_sha256"],
             "original_typed_expression_sha256": row["original_typed_expression_sha256"],
             "expanded_typed_expression_sha256": row["expanded_typed_expression_sha256"]}, "declaration": "theorem " + name + " " + statement})
-        text += _reviewed_definition_application_abi_example(unit, definition_module, governing_module, modal=modal)
-    return text, names, bindings
+    return "".join(chunks), names, bindings
 
 
 def _reviewed_definition_application_pins(owners, definition_application_profile):
