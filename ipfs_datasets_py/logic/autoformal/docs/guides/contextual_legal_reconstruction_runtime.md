@@ -97,6 +97,13 @@ inputs to that owner. Its rendered text is a measurable baseline, not a trained
 original-prose decoder. The semantic checkpoint is not relabelled as a prose
 checkpoint.
 
+One rendered rule must retain its selected operative clause. The source-withheld
+path uses the existing deontic parser to check competing modals inside one
+sentence, including comma and semicolon boundaries. It withholds text when an
+opaque actor changes the parsed polarity or an opaque predicate introduces a
+separate condition or exception. Explicit typed qualifiers, dependent clauses,
+and ordinary citation or abbreviation text remain available.
+
 ## Explicit interfaces and original asset selection
 
 `ipfs_datasets_py.logic.formalization.autoencoder.contextual_legal_ir_runtime`

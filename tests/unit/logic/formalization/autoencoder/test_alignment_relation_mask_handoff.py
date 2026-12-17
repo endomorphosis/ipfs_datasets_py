@@ -1414,3 +1414,60 @@ def test_reviewed_v4_historical_endpoint_report_map_remains_excluded_with_curren
         assert not any(map(any, report["objective_permitted_negative_mask"]))
         assert "every_pair_review_obligation_needs_whole_ledger_and_independent_process_evidence" in report["objective_blockers"]
         assert "reviewed_relationship_independent_process_evidence_missing_or_changed" in report["objective_blockers"]
+
+
+@pytest.mark.parametrize("encoding", ["pretty-json", "utf8-bom", "separate-process"])
+def test_reviewed_v4_pair_process_recognizes_reserialized_context_material(reviewed_pair_case_v4, encoding):
+    import hashlib
+
+    case = reviewed_pair_clone_v2(reviewed_pair_case_v4)
+    context_set = case["preparation_inputs"]["body"]["context_set"]
+    if encoding == "separate-process":
+        value = {"observation": "Fictional reviewers independently compared the pairs.",
+                 "cited_context_records": context_set}
+    else:
+        value = context_set
+    raw = json.dumps(value, indent=2, ensure_ascii=True).encode(
+        "utf-8-sig" if encoding == "utf8-bom" else "utf-8")
+    admission = subject.relations._reviewed_owners("v4")[0]
+    assert raw != admission.norm._wire(value)
+    identity = "fixture:reserialized-v4-pair-process"
+    ref = {"artifact_id": identity, "sha256": hashlib.sha256(raw).hexdigest()}
+    for pair in case["preparation_inputs"]["body"]["pairs"]:
+        if pair["relation"] in ("corresponding", "equivalent", "incompatible"):
+            pair["evidence_refs"] = [deepcopy(ref)]
+    _refresh_reviewed_pair_ledger(case, "v4")
+    case["evidence"][identity] = raw
+    for claim in case["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            obligation["evidence_refs"] = [obligation["evidence_refs"][0], deepcopy(ref)]
+    reviewed_pair_resign_v2(case)
+
+    report = reviewed_mask_compile_v4(case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert report["review_authority"]["evidence_artifact_sha256s"][identity] == ref["sha256"]
+    if encoding == "separate-process":
+        assert report["reviewed_objective_mask_ready"] is True
+        assert any(map(any, report["objective_positive_mask"]))
+        return
+    assert report["reviewed_objective_mask_ready"] is False
+    assert not any(map(any, report["objective_positive_mask"]))
+    assert not any(map(any, report["objective_permitted_negative_mask"]))
+    assert "every_pair_review_obligation_needs_whole_ledger_and_independent_process_evidence" in report["objective_blockers"]
+    assert "reviewed_relationship_independent_process_evidence_missing_or_changed" in report["objective_blockers"]
+
+
+@pytest.mark.parametrize(("bound", "message"), [
+    ("count", "bounded independent evidence bodies"),
+    ("bytes", "aggregate review evidence bound exceeded"),
+])
+def test_reviewed_v4_pair_process_keeps_existing_evidence_bounds(reviewed_pair_case_v4, bound, message):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as authority
+
+    case = reviewed_pair_clone_v2(reviewed_pair_case_v4)
+    if bound == "count":
+        case["evidence"].update({f"fixture:unreferenced-{index}": b"" for index in range(authority.MAX_EVIDENCE)})
+    else:
+        case["evidence"]["fixture:excess-pair-process-bytes"] = b" " * authority.MAX_BYTES
+    with pytest.raises(ValueError, match=message):
+        reviewed_mask_compile_v4(case)

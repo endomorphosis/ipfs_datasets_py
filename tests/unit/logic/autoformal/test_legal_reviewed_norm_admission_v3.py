@@ -1853,3 +1853,31 @@ def test_reviewed_coverage_retains_exact_occurrence_record_cap(sibling, v2_saved
         result = prepare_admission(case["declaration"], **prepare_args(case))
         assert result["units"][0]["source_text"] == occurrence["span_text"]
         assert result["semantic_use_eligible"] is False
+
+
+@pytest.mark.parametrize("separate_process_record", [False, True], ids=["sole-declaration", "supplemental-declaration"])
+def test_official_source_binding_declaration_requires_independent_meaning_review_evidence(
+        sibling, mixed_base, official_bound_mixed_case, separate_process_record):
+    case = cloned(mixed_base)
+    declaration = official_bound_mixed_case["binding_report"]["records"][0]["binding_declaration_record"]
+    artifact_id = "fixture:official-source-binding-declaration"
+    raw = norm._wire(declaration)
+    case["evidence"][artifact_id] = raw
+    for claim in case["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            refs = obligation["evidence_refs"]
+            assert len(refs) > 1 and refs[0]["artifact_id"] == case["declaration"]["component_id"]
+            if not separate_process_record:
+                del refs[1:]
+            refs.append({"artifact_id": artifact_id, "sha256": fixture.sha(raw)})
+    fixture.reviewed_resign_v2(case)
+    assert_signatures_valid(case)
+    reviewed = assess(sibling, case)
+    assert reviewed["review_authority"]["authenticated_evidence_count"] == 2
+    assert reviewed["fixture_only"] and reviewed["training_mask"] == reviewed["evaluation_gold_mask"] == 0
+    assert reviewed["semantic_use_eligible"] is separate_process_record
+    if not separate_process_record:
+        assert reviewed["permitted_uses"] == []
+        assert reviewed["blockers"] == [
+            "whole_body_and_independent_process_evidence_required_for_each_review_obligation",
+        ]
