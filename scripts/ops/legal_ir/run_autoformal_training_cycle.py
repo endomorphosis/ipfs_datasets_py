@@ -81,6 +81,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--accelerate-root", type=Path, required=True)
     parser.add_argument("--job-template", type=Path, required=True)
+    parser.add_argument("--expected-job-template-sha256", default=None,
+                        help="Exact template identity selected by the feedback loop when supplied.")
     parser.add_argument("--database", type=Path, required=True)
     parser.add_argument("--runtime-root", type=Path, required=True)
     parser.add_argument("--max-training-seconds", type=float, default=600)
@@ -103,6 +105,14 @@ def main(argv=None) -> int:
         parser.error("storage limit must be between 1 and 50 billion bytes")
     if args.cycle_id and not re.fullmatch(r"cycle-[0-9a-f]{32}", args.cycle_id):
         parser.error("cycle id must be cycle- followed by 32 lowercase hexadecimal characters")
+    with args.job_template.open("rb") as stream:
+        template_bytes = stream.read(64 * 1024 * 1024 + 1)
+    if len(template_bytes) > 64 * 1024 * 1024:
+        raise ValueError("job template exceeds bounded input size")
+    job_template_sha256 = hashlib.sha256(template_bytes).hexdigest()
+    if (args.expected_job_template_sha256 is not None
+            and args.expected_job_template_sha256 != job_template_sha256):
+        raise ValueError("job template differs from the selected SHA256")
     pin = pin_accelerate(args.accelerate_root)
     os.environ.setdefault("IPFS_DATASETS_PY_LAZY_INSTALL_ERGOAI", "0")
     os.environ.update({"IPFS_DATASETS_LEGAL_IR_METRIC_DISK_CACHE": "0", "OMP_NUM_THREADS": "1",
@@ -120,10 +130,9 @@ def main(argv=None) -> int:
     from ipfs_datasets_py.logic.autoformal.supervisor_queue import enqueue_repairs, repair_packets
     from ipfs_accelerate_py.agent_supervisor.task_sources.database_task_source import DatabaseTaskSource
 
-    if args.job_template.stat().st_size > 64 * 1024 * 1024:
-        raise ValueError("job template exceeds bounded input size")
     input_helper_hash = hashlib.sha256(Path(training_cycle_inputs.__file__).read_bytes()).hexdigest()
-    original = TrainingJobSpec.from_dict(json.loads(args.job_template.read_bytes()))
+    original = TrainingJobSpec.from_dict(json.loads(template_bytes))
+    del template_bytes
     cycle_inputs = training_cycle_inputs.verify_cycle_inputs(original)
     verified = cycle_inputs.verification
     training_record_ids = [record.record_id for record in cycle_inputs.training_records]
@@ -237,6 +246,7 @@ def main(argv=None) -> int:
                 huggingface, args, repo_root=ROOT
             )
     summary = {**pin, "cycle_id": cycle_id, "stage": "native_training_and_repair_queue",
+               "job_template_sha256": job_template_sha256,
                "source_input_verification": verified, "code_identity": source_identity,
                "input_helper_source_sha256": input_helper_hash,
                "candidate_version_id": candidate["version_id"], "model_identity": model_identity,

@@ -1,5 +1,6 @@
 """V6/v8 cycle assembly with synthetic vectors and no training or queue calls."""
 from dataclasses import asdict, replace
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -1086,6 +1087,9 @@ def test_cycle_reaches_dispatch_with_owner_staged_contract_without_executing_it(
     def stop(registry, specs, **kwargs):
         seen.extend(specs)
         assert registry.get_run(specs[0].run_id)["status"] == "queued"
+        assert registry.get_version(specs[0].base_version_id)["artifact"] == {
+            "sha256": spec.base_checkpoint.sha256, "bytes": spec.base_checkpoint.bytes,
+        }
         assert worker.verify_corpus_job_inputs(specs[0])["training_record_ids"] == inputs.verify_cycle_inputs(spec).verification["training_record_ids"]
         raise StopBeforeTraining
 
@@ -1093,10 +1097,43 @@ def test_cycle_reaches_dispatch_with_owner_staged_contract_without_executing_it(
     monkeypatch.setattr(autoencoder_training_coordinator, "run_training_jobs", stop)
     with pytest.raises(StopBeforeTraining):
         runner.main(["--accelerate-root", str(tmp_path), "--job-template", str(job),
+            "--expected-job-template-sha256", hashlib.sha256(job.read_bytes()).hexdigest(),
             "--database", str(tmp_path / "never-opened-queue.duckdb"), "--runtime-root", str(tmp_path / "runtime")])
     assert len(seen) == 1 and seen[0].schema_version == spec.schema_version
     assert not Path(seen[0].output_directory).exists()
     assert not (tmp_path / "never-opened-queue.duckdb").exists()
+
+
+def test_cycle_refuses_template_changed_after_selection_before_admission(tmp_path, monkeypatch, runner):
+    job = tmp_path / "job.json"
+    offered = b'{"source":"superseded-reviewed-fixture"}'
+    job.write_bytes(b'{"source":"current-reviewed-fixture"}')
+    monkeypatch.setattr(runner, "pin_accelerate", _forbidden)
+    with pytest.raises(ValueError, match="job template differs from the selected SHA256"):
+        runner.main(["--accelerate-root", str(tmp_path), "--job-template", str(job),
+            "--expected-job-template-sha256", hashlib.sha256(offered).hexdigest(),
+            "--database", str(tmp_path / "queue.duckdb"), "--runtime-root", str(tmp_path / "runtime")])
+    assert not (tmp_path / "runtime").exists()
+
+
+def test_cycle_refuses_explicit_checkpoint_from_another_variant(tmp_path, monkeypatch, runner):
+    spec = _spec(tmp_path / "input")
+    job = tmp_path / "job.json"
+    job.write_text(json.dumps(spec.to_dict()))
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    with AutoencoderRegistry(runtime / "training.duckdb", runtime / "artifacts") as registry:
+        registry.register_variant("register-prior", "prior", {"corpus": "superseded-reviewed-fixture"})
+        artifact = registry.stage_artifact(spec.base_checkpoint.path, spec.base_checkpoint.sha256)
+        prior = registry.register_version("register-prior-base", "prior", artifact)["version_id"]
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_coordinator
+    monkeypatch.setattr(autoencoder_training_coordinator, "run_training_jobs", _forbidden)
+    with pytest.raises(ValueError, match="previous candidate belongs to a different corpus/model variant"):
+        runner.main(["--accelerate-root", str(tmp_path), "--job-template", str(job),
+            "--expected-job-template-sha256", hashlib.sha256(job.read_bytes()).hexdigest(), "--base-version", prior,
+            "--database", str(tmp_path / "queue.duckdb"), "--runtime-root", str(runtime)])
+    assert not (tmp_path / "queue.duckdb").exists()
 
 
 @pytest.mark.parametrize("problem", ["validation_changed", "too_many_feedback_records", "mapped_transport"])

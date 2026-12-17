@@ -7692,3 +7692,13 @@ guarded directory after replay and payload verification. The writer
 preserves a changed manifest if closing verification fails. Three
 regressions reproduced the old acceptance of an edit or replacement.
 The graph export and reconstruction suites passed 110 local tests.
+
+### Resume reviewed feedback training from the selected template
+
+The automatic feedback loop carries the selected job-template digest to
+the child and requires it in the completed receipt. It reuses a prior
+candidate only when the successful journal record binds that exact
+template. A changed corpus template starts from its declared base, and
+the child's existing variant check still governs explicit overrides.
+Unchanged legacy jobs remain idle. Two old stale-base failures reproduced,
+and 63 local feedback and input-contract cases passed without training.
