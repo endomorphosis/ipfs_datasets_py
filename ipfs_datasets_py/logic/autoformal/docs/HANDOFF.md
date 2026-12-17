@@ -7729,3 +7729,16 @@ and a reported sorry dependency refuse. Nine cases reproduced missing
 checks on the former reader. All 37 selected reconstruction tests
 passed with stub process results. Installed Lean and Coq cases were
 left outside this run.
+
+### Preserve distinct coordinate alternatives in source dossiers
+
+The source dossier checks that each observation lists distinct
+coordinate positions. A position may still be cited by two different
+observations. In the regression, repeating one position within a row
+left the aggregate reference and distinct-position counts unchanged
+but falsely described the row as ambiguous. The dossier now refuses
+that receipt before preparing review questions.
+
+The correspondence suites passed 340 local tests, including the
+recorded 130-span dossier. One separate retained-bank replay requires
+explicit enrollment and was skipped.

@@ -1564,7 +1564,8 @@ def _dossier_receipt(raw, generation):
         for index in positions:
             _integer(index, 2**63 - 1, "coordinate span index")
             copied_positions.append(index)
-            indices.append(index)
+        _need(len(set(copied_positions)) == match_count, "duplicate coordinate position within observation")
+        indices.extend(copied_positions)
         identity = row.get("historical_progress_identity")
         _need(type(identity) is dict, "missing historical progress identity")
         for key in ("legal_id", "source_span_id"):
