@@ -1359,3 +1359,174 @@ def body_blocks(directory, report):
         require(view.hexdigest() == e["view_sha256"]
                 and all(counts[k] == e["counts"].get(k, 0) for k in ("blocks", "rows", "modal")),
                 "incomplete book")
+
+
+def temporal_place(text, span, *, deadline):
+    """Give an adjacent lexical hypothesis and preserve every unbound character."""
+    lo, hi = span["char_start"], span["char_end"]
+    require(0 <= lo < hi <= len(text), "invalid temporal region")
+    options = [(0, lo)]
+    if deadline:
+        options.append((hi, len(text)))
+    for a, b in options:
+        left = b - len(text[a:b].lstrip(" ,;:."))
+        right = a + len(text[a:b].rstrip(" ,;:."))
+        if re.search(r"\w", text[left:right]):
+            return {"char_start": left, "char_end": right}
+    return None
+
+
+def _event_hypotheses(receipt, proposal, req, anchor, *, text):
+    """Propose both strengths or a closed interval. No authority or modality."""
+    from . import legal_temporal_event_interpretation as until, legal_temporal_deadline_interpretation as dead
+
+    chunk = text[anchor["char_start"]:anchor["char_end"]]
+    base = dict(req["declaration_skeleton"], time_domain="discrete_unbounded_nat",
+                modal_scope="temporal_property_only")
+    if req["proposal_family"] == "until_event":
+        for strength in ("weak", "strong"):
+            supplied = dict(base, subject_source_span=anchor, subject_source_text=chunk,
+                            state_atom="subject", event_atom="trigger", until_strength=strength,
+                            endpoint="exclude_event_tick", origin="caller_supplied_evaluation_time")
+            yield strength, until.prepare_event_interpretation(receipt, proposal, supplied, source_text=text)
+    else:
+        supplied = dict(base, response_source_span=anchor, response_source_text=chunk,
+                        trigger_atom="trigger", response_atom="response", ticks_per_source_unit=1,
+                        trigger_scope="each_trigger_at_or_after_evaluation_origin",
+                        deadline_origin="each_trigger_occurrence_time", lower_inclusive=True, upper_inclusive=True,
+                        evaluation_origin="caller_supplied_evaluation_time",
+                        response_reuse="one_response_may_satisfy_multiple_triggers")
+        result = dead.prepare_deadline_interpretation(receipt, proposal, supplied, source_text=text)
+        yield "N"+str(result["deadline_ticks"]), result
+
+
+_TEMPORAL_FAMILIES = {"not_later_than_after", "until_event"}
+
+
+def _event_candidates(text, key, query, formulas, log):
+    from . import legal_temporal_event_interpretation as until, legal_temporal_deadline_interpretation as dead
+
+    proposals = query["proposals"]
+    families = {p["family"] for p in proposals if p["status"] == "surface_candidate"} & _TEMPORAL_FAMILIES
+    if not families:
+        return []
+    receipt = until.provenance.build_occurrence_receipt(text, source_id=key)
+    variants = {}
+    for family in sorted(families):
+        build = dead.build_deadline_requests if family == "not_later_than_after" else until.build_interpretation_requests
+        inventory = build(receipt, query, source_text=text)
+        variants[family] = inventory["requests"]
+        require(len(inventory["requests"]) == len(proposals), "missing temporal request")
+    items = []
+    for ix, p in enumerate(proposals):
+        family = p["family"]
+        if family not in families or p["status"] != "surface_candidate":
+            continue
+        req = variants[family][ix]
+        require(req["proposal_index"] == ix and req["query_id"] == p["query"]["id"]
+                and req["proposal_family"] == family, "request order changed")
+        deadline = family == "not_later_than_after"
+        anchor = temporal_place(text, p["query"]["proposed_time_span"], deadline=deadline)
+        status = req["status"]
+        surface = req.get("deadline_surface")
+        item = {"ix": ix, "family": family, "request": req["request_sha256"], "status": status,
+                "receipt": receipt["receipt_sha256"], "parser": req["parser_join"]["status"],
+                "reasons": req["reason_codes"], "anchor": anchor, "templates": [],
+                "amount": None if not surface else [surface["quantity"], surface["source_unit"]]}
+        if not anchor:
+            item["profile"] = "missing_anchor"
+        elif status == "awaiting_caller_interpretation":
+            item["profile"] = "expanded" if deadline else "paired_until"
+            for name, result in _event_hypotheses(receipt, query, req, anchor, text=text):
+                require(result["request"] == req and result["lean_source"] == until.lean.PRELUDE+"\n"+
+                        result["lean_declarations"] and not any(result["authority"].values()), "wrong declaration")
+                template = {k: result[k] for k in ("lean_declarations", "lean_prelude_sha256",
+                                                    "temporal_ast", "tdfol_formula", "atom_roles")}
+                if name in formulas:
+                    require(template == formulas[name], "multiple meanings for temporal template")
+                else:
+                    parsed, _ = until.family._strict_tdfol(result["tdfol_formula"])
+                    native = dead.modal_projections._ast(parsed)
+                    require(result.get("native_tdfol_ast", native) == native, "temporal AST changed")
+                    formulas[name] = template
+                item["templates"].append({"name": name, "receipt": result["receipt_sha256"]})
+                log.write(wire(result))
+        elif status == "unsupported_budget":
+            require(surface and surface["source_unit"] in ("hour", "day")
+                    and surface["quantity"] > dead.MAX_DEADLINE_TICKS, "symbolic bound changed")
+            item["profile"] = "symbolic_ticks_only"
+        elif status == "unsupported_surface" and surface and surface["source_unit"] in ("month", "year", "week"):
+            # No expansion, conversion factor or assumption that a month has a fixed duration.
+            item["profile"] = "calendar_function_only"
+        else:
+            item["profile"] = "abstain"
+        if not item["templates"]:
+            log.write(wire(req))
+        items.append(item)
+    return items
+
+
+def temporal_rows(bodies, body, readings, readings_sha256, formulas, log, counts):
+    """Scan the complete body. Enroll only deadline/until cues, retaining the other cues in each context."""
+    from . import legal_temporal_event_proposer_v4 as proposer
+
+    with readings.open("rb") as fd:
+        require(hashlib.file_digest(fd, "sha256").hexdigest() == readings_sha256, "temporal modal linkage")
+        fd.seek(0)
+        for name, number, source, pieces in body_blocks(bodies, body):
+            counts["blocks"] += 1
+            for p in pieces:
+                counts["parts"] += 1
+                if p[7] not in ("s", "f"):
+                    continue
+                counts["content_parts"] += 1
+                text = "".join(p[8:11])
+                start = p[5]
+                key = f"{name}:{number}:{start}"
+                modal = None
+                if len(p) == 12:
+                    line = fd.readline()
+                    require(line, "missing modal content")
+                    modal = json.loads(line)
+                    require(modal["id"] == key and modal["source_sha256"] == sha(source.encode())
+                            and modal["node"] == p[1] and modal["mode"] == p[11]
+                            and not modal["meaning_selected"], "unrelated modal interpretation")
+                    counts["modal_checked"] += 1
+                matches = [[m.lastgroup, *m.span()] for m in proposer.CUE_RE.finditer(text)
+                           if m.lastgroup in ("deadline", "until")]
+                if not matches:
+                    continue
+                require(source[start:start+len(text)] == text, "temporal part position")
+                counts["enrolled_parts"] += 1
+                counts["lexical_cues"] += len(matches)
+                entry = {"id": key, "node": p[1], "owner": p[2], "position": list(p[3:5]),
+                         "block_sha256": sha(source.encode()), "part_sha256": sha(text.encode()),
+                         "kind": p[7], "flags": p[6], "matches": matches,
+                         "modal": None if modal is None else {"readings": modal["readings"],
+                               "ranges": modal["ranges"], "mode": modal["mode"]},
+                         "issues": [], "proposals": [], "candidates": [], "meaning_selected": False}
+                if len(text) > proposer.MAX_SOURCE_CHARACTERS or len(text.encode()) > proposer.MAX_SOURCE_BYTES:
+                    entry["issues"].append({"cue_span": None, "reason_codes": ["source_size_limit"]})
+                else:
+                    query = proposer.propose(text)
+                    entry["issues"] = query["issues"]
+                    for p0 in query["proposals"]:
+                        entry["proposals"].append({**{k: v for k, v in p0.items() if k != "query"},
+                                                  "id": p0["query"]["id"],
+                                                  "time": p0["query"]["proposed_time_span"]})
+                        counts["proposal:"+p0["family"]+":"+p0["status"]] += 1
+                        counts.update("reason:"+reason for reason in p0["reason_codes"])
+                    entry["candidates"] = _event_candidates(text, key, query, formulas, log)
+                counts.update("issue:"+reason for issue in entry["issues"] for reason in issue["reason_codes"])
+                counts["no_candidate"] += int(not entry["candidates"])
+                for item in entry["candidates"]:
+                    counts["candidate"] += 1
+                    counts["status:"+item["status"]] += 1
+                    counts["profile:"+item["profile"]] += 1
+                    counts["parser:"+item["parser"]] += 1
+                    counts["instantiations"] += len(item["templates"])
+                    if item["amount"]:
+                        counts["unit:"+item["amount"][1]] += 1
+                yield entry, text
+        require(not fd.read() and counts["parts"] == body["counts"]["rows"]
+                and counts["modal_checked"] == body["counts"]["modal"], "incomplete temporal enrollment")

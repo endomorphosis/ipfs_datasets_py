@@ -172,6 +172,70 @@ Obligation and prohibition conflict on an active bearer under the same
 nonempty ideal set. In the independent setting both hold in 32 active
 cases. All 42 inactive cases are excluded from the table.
 
+## Temporal alternatives on the same observations
+
+The temporal command takes pinned **local** builds. The four hashes are
+SHA-256 over the respective receipt.json files. Keep each output separate.
+
+```bash
+python -B scripts/ops/legal_ir/run_uscode_formal_logic.py release temporal-corpus \
+  --bodies "$BODIES" --bodies-sha256 "$BODY_SHA" \
+  --library "$LIB" --library-sha256 "$LIB_SHA" \
+  --arguments "$ARGUMENTS" --arguments-sha256 "$ARGUMENT_SHA" \
+  --unified "$UNIFIED" --unified-sha256 "$UNIFIED_SHA" \
+  --lake "$BIN/lake" --toolchain leanprover/lean4:v4.34.1 --out "$OUT/temporal"
+```
+
+Import `USCodeTemporal` over the 212 objects through `USCodeUnified`.
+The generated `Replay.lean` checks the compiled slots against every book,
+including the part width, adjacent phrase, event complement and modal
+choices. The proof assumes each bound width. The compiled readback checks
+that width with Lean strings. Keep this source check separate from the
+empty axiom reports for the 76 propositions.
+
+The existing v4 event proposer scans whole sentence proposals and
+fragments for "until" and "no/not later than". Of 21,721 parts with a
+cue, 991 have at least one candidate. The ledger preserves all issues
+and deferrals, including oversized sources. Its proposal and role ranges
+are part-relative half-open Unicode offsets. The modal ranges and the
+offset in the identity are block-relative. Of 996 candidates, 538 matched
+an older parser by coordinates and 458 did not. No match asserts ownership.
+
+| Candidate profile | Count | Assumption being tested |
+| --- | ---: | --- |
+| Paired until | 410 | Same observations, event tick excluded |
+| Expanded deadline | 187 | Each trigger, reusable responses, both endpoints included |
+| Symbolic ticks | 258 | Same window beyond the 30-tick expansion limit |
+| Calendar function | 106 | Supplied ordered expiry for each trigger and unit |
+| No adjacent anchor | 22 | No interpretation emitted |
+| Excluded | 13 | Existing exclusions retained |
+
+These give 1,371 slots in 957 parts. Each "until" occurrence has two
+readings that share one binding. The event and state vary per occurrence
+and bearer. A whole neighboring phrase serves only as a lexical anchor.
+Its truth and relationship to the norm are free parameters. Only 473
+slots enclose a proposed modal cue with readings, giving 577 possible
+combinations. Applying a reading requires the caller's mapping, the norm
+hypothesis, category and applicability. Nothing derives fulfillment from a
+duty. No review input or selection of a preferred reading is required.
+
+`declarations.jsonl` records 1,007 prepared artifacts and the unexpanded
+requests. Fourteen templates round-trip through temporal FOL and deontic
+temporal FOL syntax and use native Lean interpretations. In 128 three-state
+traces with a repeating final state and two possible origins, both strengths
+held 82 times, neither held 41 times and only weak held five times. Lean
+proves strong implies weak and eventual occurrence makes them equivalent.
+If the state persists and the event never happens, only weak holds.
+
+The 27 observed tick bounds each have eleven deadline probes including
+two with no active trigger. Twelve bounds also have typed LTL evaluations.
+A simultaneous response and a last-tick response separate the closed
+interval from each open-end alternative when the response is unique.
+The interval induction holds for any natural bound. A nominal day or
+hour is one tick. Calendar expiry is never converted to fixed ticks.
+These checks do not select an interpretation of a statute or establish
+a date, clock convention, occurrence, violation or compliance.
+
 ## Importing the normalized bodies into Lean
 
 Run `body-lake` in the release sequence below. This is a **source** library.

@@ -348,7 +348,9 @@
         "project_definitions",
         "build_definitions",
         "build_arguments",
-        "build_modal_corpus"
+        "build_modal_corpus",
+        "local_unified",
+        "build_temporal_corpus"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -422,7 +424,9 @@
         "crosswalk",
         "routed_contexts",
         "build_bodies",
-        "body_blocks"
+        "body_blocks",
+        "temporal_place",
+        "temporal_rows"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"
@@ -522,7 +526,9 @@
         "prepare_retained_contrasts",
         "build_retained_contrasts",
         "modal_contrasts",
-        "modal_proof_source"
+        "modal_proof_source",
+        "temporal_contrasts",
+        "temporal_proof_source"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

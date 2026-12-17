@@ -177,3 +177,72 @@ def test_ground_rules_use_native_relational_owners_and_reject_substitutions():
     formulas["required"] = formulas["allowed"]
     with pytest.raises(ValueError, match="formula changed"):
         c.modal_proof_source(formulas, comparison, module="USCodeUnified")
+
+
+def _declarations(text):
+    import io
+    from ipfs_datasets_py.logic.autoformal import uscode_uslm as u, legal_temporal_event_proposer_v4 as v4
+    table, log = {}, io.BytesIO()
+    query = v4.propose(text)
+    rows = u._event_candidates(text, "usc01.xml:7:1", query, table, log)
+    return table, rows, list(map(json.loads, log.getvalue().splitlines()))
+
+
+def test_weak_and_strong_have_shared_facts_without_shared_truth():
+    until, choices, declarations = _declarations("The registry shall wait until receipt of notice.")
+    deadline, _, _ = _declarations("The registry shall respond not later than 2 days after notice.")
+    assert choices[0]["profile"] == "paired_until"
+    assert [r["semantics"]["until_strength"] for r in declarations] == ["weak", "strong"]
+    assert len({r["request"]["request_sha256"] for r in declarations}) == 1
+    formulas = {**until, **deadline}
+    checks = c.temporal_contrasts(formulas, [2, 45])
+    pair, = checks["until"]["pairs"]
+    assert pair["counts"] == {"both_false": 41, "both_true": 82, "right_only": 5}
+    assert not pair["unconditional_contradiction_proved"]
+    assert checks["typed_until_probes"] == 256 and checks["typed_closed_probes"] == 11
+    small, large = [checks["deadlines"][k] for k in ("N2", "N45")]
+    assert small["typed_closed_evaluator"] and not large["typed_closed_evaluator"]
+    probes = {r["case"]: r for r in small["comparison"]["observations"]}
+    assert probes["same"]["values"] == [True, False, True]
+    assert probes["final"]["values"] == [True, True, False]
+    assert probes["late"]["values"] == [False]*3
+    assert probes["vacuous"]["values"] == [True]*3
+    assert probes["vacuous"]["active"] == [False]*3
+    assert probes["before_origin"]["active"] == [False]*3
+    assert len(small["comparison"]["pairs"]) == 3
+    source, paths = c.temporal_proof_source(formulas)
+    assert len(paths) == 32 and "USCodeTemporal.sameDataGap" in paths
+    assert source.count("#print axioms ") == len(paths)
+    for field, value in (("tdfol_formula", until["weak"]["tdfol_formula"]), ("lean_declarations", "#eval 7")):
+        bad = deepcopy(formulas)
+        bad["strong"][field] = value
+        with pytest.raises(ValueError):
+            c.temporal_proof_source(bad)
+    bad = deepcopy(formulas)
+    bad["N2"]["temporal_ast"] = until["weak"]["temporal_ast"]
+    with pytest.raises(ValueError, match="deadline AST"):
+        c.temporal_proof_source(bad)
+
+
+@pytest.mark.parametrize("phrase,profile,status", [
+    ("30 days", "expanded", "awaiting_caller_interpretation"),
+    ("31 days", "symbolic_ticks_only", "unsupported_budget"),
+    ("4 months", "calendar_function_only", "unsupported_surface"),
+    ("8 years", "calendar_function_only", "unsupported_surface"),
+])
+def test_symbolic_clocks_do_not_expand_or_relabel_ineligible_inputs(phrase, profile, status):
+    templates, (row,), (log,) = _declarations(f"Not later than {phrase} after notice, the registry shall act.")
+    assert row["profile"] == profile and row["status"] == status
+    if profile != "expanded":
+        assert not templates and "tdfol_formula" not in log
+        assert log["status"] == status
+    else:
+        assert log["response_source"]["source_text"] == "the registry shall act"
+        assert log["deadline_ticks"] == 30
+    assert not any(log["authority"].values())
+
+
+def test_no_owner_inference_from_event_only_fragment():
+    formulas, (row,), (record,) = _declarations("Until receipt of notice.")
+    assert not formulas and row["profile"] == "missing_anchor"
+    assert not row["anchor"] and record["event_source"]["source_text"] == "receipt of notice"

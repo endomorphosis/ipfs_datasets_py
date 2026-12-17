@@ -2,6 +2,14 @@
 
 ## USLM 119-102
 
+The [temporal build](guides/uscode_source_coordinates.md#temporal-alternatives-on-the-same-observations)
+passed 76 axiom audits and 1,371 exact binding readbacks. The 410 paired
+"until" cases share observations. The 187 expanded deadlines, 258 longer
+symbolic bounds and 106 calendar hypotheses have distinct profiles.
+20,730 of the 21,721 parts with a cue have no candidate. Every deferral
+remains in the inventory. The earlier failed import lacked an explicit
+parent path. Source, templates and bindings were identical on retry.
+
 The [combined library](guides/uscode_source_coordinates.md#comparing-modal-readings-in-the-same-context)
 joins body views, definitions and cached arguments. Lean read back
 all 121,548 cue splits and 137,385 proposed readings in order. In v3,

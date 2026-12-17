@@ -305,3 +305,32 @@ def test_modal_exclusion_cannot_authorize(tmp_path):
     assert "applyReading" not in code and "content c" not in code
     with pytest.raises(ValueError):
         d._modal_link(instance, "inclusion", p, [])
+
+
+def test_temporal_roles_share_source_and_bind_readings():
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as v4
+
+    text = "Registry shall wait until receipt of notice."
+    query = v4.propose(text)
+    event, = query["proposals"]
+    row = {"id": "usc01.xml:7:12", "part_sha256": u.sha(text.encode()), "meaning_selected": False,
+           "modal": {"readings": ["required"], "ranges": [[12, 21], [21, 26], [26, 56]]},
+           "proposals": [event], "candidates": [{"ix": 0, "profile": "paired_until",
+           "anchor": u.temporal_place(text, event["query"]["proposed_time_span"], deadline=False),
+           "templates": [{"name": "weak"}, {"name": "strong"}]}]}
+    weak, strong = d._temporal_bindings(row, text)
+    assert weak[0].rsplit("\t", 1)[0] == strong[0].rsplit("\t", 1)[0]
+    assert weak[1].endswith("weak\tRegistry shall wait\treceipt of notice\trequired")
+    assert strong[-2:] == (True, 1)
+    with pytest.raises(ValueError, match="wrong temporal text"):
+        list(d._temporal_bindings(row, text+"x"))
+    row["candidates"][0]["anchor"]["char_end"] = len(text)
+    with pytest.raises(ValueError, match="invalid temporal roles"):
+        list(d._temporal_bindings(row, text))
+
+
+def test_unified_directory_needs_independent_input_commitments(tmp_path):
+    (tmp_path/"receipt.json").write_bytes(b"{}")
+    with pytest.raises(ValueError, match="corpus pin"):
+        d.local_unified(tmp_path, tmp_path, tmp_path, tmp_path, bodies_sha256="a"*64, library_sha256="b"*64,
+                        arguments_sha256="c"*64, unified_sha256="d"*64, lake_executable=None, toolchain="fake")

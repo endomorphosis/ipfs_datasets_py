@@ -1170,7 +1170,8 @@ def _import_local(inputs, source, paths, *, executable, binaries, module, out):
     main, obj = module+".lean", module+".olean"
     (out/main).write_bytes(source.encode())
     (out/"theorems.json").write_bytes(wire(paths))
-    command = (str(executable), main, "-o", obj)
+    # Lean include_str needs an explicit parent even for files at the project root.
+    command = (str(executable), "./"+main, "-o", obj)
     request = process.ToolRunRequest(argv=command, input_files={main: source, **inputs},
                 output_paths=(main, obj), owned_process_observation=True,
                 environment={"LEAN_PATH": "compiled", "LEAN_NUM_THREADS": "1"},
@@ -1534,21 +1535,26 @@ def _replay_ledger(ledger, digest):
 
 def _compiled_readings(inputs, *, receipt, expected_digest, out, executable):
     """Exercise the actual joined reader. Cross-check every cue, alternative and position."""
-    from dataclasses import replace
-    from ..backends import process
-
     require(receipt["passed"] and receipt["module"] == "USCodeUnified"
             and set(receipt["compiled"]) == {"USCodeUnified.olean"}
             and len(inputs) == receipt["imported_objects"], "incomplete modal closure")
+    expected = b"".join(_replay_ledger(out/"readings.jsonl", expected_digest))
+    return _compiled_replay(inputs, receipt=receipt, script_source=_MODAL_READBACK, expected=expected,
+                            out=out, executable=executable)
+
+
+def _compiled_replay(inputs, *, receipt, script_source, expected, out, executable):
+    from dataclasses import replace
+    from ..backends import process
+
     script, table = "Replay.lean", "observed.tsv"
-    (out/script).write_bytes(_MODAL_READBACK.encode())
+    (out/script).write_bytes(script_source.encode())
     command = (str(executable), "--run", script)
     staged = u._stage_checked_files(out, receipt["compiled"])
-    expected = b"".join(_replay_ledger(out/"readings.jsonl", expected_digest))
     limits = process.ToolRunLimits(timeout_seconds=900, cpu_seconds=900, resident_memory_bytes=6 << 30,
              max_input_bytes=1 << 30, max_workspace_bytes=3 << 30, max_output_bytes=128 << 20)
     result = process.BoundedToolRunner().run(process.ToolRunRequest(
-        argv=command, input_files={**inputs, **staged, script: _MODAL_READBACK}, output_paths=(script, table),
+        argv=command, input_files={**inputs, **staged, script: script_source}, output_paths=(script, table),
         owned_process_observation=True, environment={"LEAN_PATH": "compiled", "LEAN_NUM_THREADS": "1"},
         limits=limits))
     observed = replace(result, output_files={}).to_dict()
@@ -1563,9 +1569,263 @@ def _compiled_readings(inputs, *, receipt, expected_digest, out, executable):
         and not result.workspace_limit_exceeded and not result.stderr
         and result.stdout == "".join(n+"\n" for n in u.member_names()) and str(executable) in receipt["binaries"]
         and all(file_sha(Path(k)) == v for k, v in receipt["binaries"].items())
-        and result.output_files.get(script) == _MODAL_READBACK.encode() == (out/script).read_bytes()
+        and result.output_files.get(script) == script_source.encode() == (out/script).read_bytes()
         and data and data == expected and file_sha(out/table) == sha(data))
     return {"passed": passed, "rows": data.count(b"\n"), "expected": expected.count(b"\n"),
             "match": data == expected, "expected_sha256": sha(expected), "observed_sha256": sha(data),
-            "source_sha256": sha(_MODAL_READBACK.encode()), "process_sha256": file_sha(out/"replay.json"),
+            "source_sha256": sha(script_source.encode()), "process_sha256": file_sha(out/"replay.json"),
             "seconds": observed["elapsed_seconds"]}
+
+
+def _checked_module(directory, result, binaries, *, template=False):
+    """Consume only the trusted local proof chain. Do not execute a foreign .olean."""
+    from . import legal_corpus_lake as corpus
+
+    require(result["passed"] is True and result["binary_match"] and result["binaries"] == binaries
+            and not result["diagnostics"], "failed local module check")
+    raw = (directory/"process.json").read_bytes()
+    require(sha(raw) == result["process_sha256"], "changed build process")
+    obs = json.loads(raw)
+    raw = (directory/"theorems.json").read_bytes()
+    if not template:
+        require(sha(raw) == result["theorems_sha256"], "changed local theorem table")
+    paths = json.loads(raw)
+    deps, errors, clean = corpus._empty_axiom_observations(obs["stdout"], obs["stderr"], list(paths),
+                                                          source_overrides=paths)
+    require(clean and not errors and obs["returncode"] == 0 and not obs["error"] and not obs["output_truncated"]
+            and obs["workspace_cleaned"] and obs["native_lifecycle"]["cleanup_confirmed"]
+            and result["expected"] == result["axiom_reports"] == len(deps) == len(paths) > 0, "local axiom audit")
+    if template:
+        modules = {k.removesuffix(".lean") for k in result["sources"] if k.endswith(".lean")}
+        prefix = ".lake/build/lib/lean/"
+        require(result["sources_unchanged"] and len(modules) == result["modules"]
+                and set(result["objects"]) == {prefix+m+".olean" for m in modules}, "template module mismatch")
+        u._stage_checked_files(directory/"project", result["sources"], keep=False)
+        return u._stage_checked_files(directory/"compiled",
+            {k.removeprefix(prefix): v for k, v in result["objects"].items()})
+    name = result["module"]
+    require(re.fullmatch(r"USCode[A-Za-z0-9]+", name) and result["source_match"]
+            and set(result["compiled"]) == {name+".olean"}
+            and file_sha(directory/(name+".lean")) == result["source_sha256"], "local module altered")
+    return u._stage_checked_files(directory, result["compiled"])
+
+
+def local_unified(bodies, library, arguments, unified, *, bodies_sha256, library_sha256, arguments_sha256,
+                  unified_sha256, lake_executable, toolchain):
+    """Reopen an exact aggregate of the local definition, modal, argument and body builds."""
+    raw = (unified/"receipt.json").read_bytes()
+    require(sha(raw) == unified_sha256, "unified corpus pin")
+    report = json.loads(raw)
+    require(report["schema"] == "legal-uslm-conditional-modal-corpus/v3"
+            and report["module"] == "USCodeUnified" and report["toolchain"] == toolchain
+            and report["arguments_sha256"] == arguments_sha256 and report["bodies_sha256"] == bodies_sha256
+            and report["library_sha256"] == library_sha256 and report["import_passed"] and report["templates_passed"]
+            and all(report[k] is False for k in _LIMITS), "unified corpus scope")
+    receipt, _, inputs, executable = local_library(library, library_sha256,
+              graphs_sha256=report["graphs_sha256"], lake_executable=lake_executable, toolchain=toolchain)
+    _, arg_inputs = _local_arguments(arguments, arguments_sha256, receipt=receipt,
+              navigation_sha256=report["navigation_sha256"], library_sha256=library_sha256)
+    body, body_inputs = u._read_local_bodies(bodies, bodies_sha256, receipt)
+    require(report["inventory_sha256"] == body["inventory_sha256"] and report["archive"] == body["archive_sha256"]
+            and set(report["files"]) == {"readings.jsonl", "links.json", "formulas.json",
+                                         "contrasts.json", "templates/receipt.json"}, "unified source mismatch")
+    u._stage_checked_files(unified, report["files"], keep=False)
+    raw = (unified/"templates"/"receipt.json").read_bytes()
+    require(sha(raw) == report["files"]["templates/receipt.json"], "template pin")
+    roles = json.loads(raw)
+    require(report["template_checks"] == roles["expected"], "missing templates")
+    for group in (body_inputs, arg_inputs, _checked_module(unified/"templates", roles, receipt["binaries"],
+                                                           template=True)):
+        require(not inputs.keys() & group.keys(), "conflicting local modules")
+        inputs.update(group)
+    compiled = _checked_module(unified, report, receipt["binaries"])
+    require(not inputs.keys() & compiled.keys() and report["imported_objects"] == len(inputs), "import closure")
+    inputs.update(compiled)
+    dispatch = report["dispatch"]
+    raw = (unified/"replay.json").read_bytes()
+    require(sha(raw) == dispatch["process_sha256"], "modal replay pin")
+    obs = json.loads(raw)
+    lines = b"".join(_replay_ledger(unified/"readings.jsonl", report["files"]["readings.jsonl"]))
+    require(dispatch["passed"] and dispatch["match"] and obs["returncode"] == 0 and not obs["stderr"]
+            and not obs["output_truncated"] and obs["workspace_cleaned"] and obs["native_lifecycle"]["cleanup_confirmed"]
+            and obs["stdout"] == "".join(n+"\n" for n in u.member_names())
+            and file_sha(unified/"Replay.lean") == dispatch["source_sha256"]
+            and file_sha(unified/"observed.tsv") == dispatch["observed_sha256"] == dispatch["expected_sha256"]
+            == sha(lines) and lines.count(b"\n") == body["counts"]["modal"] == dispatch["rows"], "modal replay audit")
+    return report, body, inputs, executable
+
+
+_TEMPORAL_SLOTS = r'''
+namespace USCodeTemporal
+open USCodeBody
+
+def scale : String → Option Scale
+  | "hour" => some .hour
+  | "day" => some .day
+  | "week" => some .week
+  | "month" => some .month
+  | "year" => some .year
+  | _ => none
+
+def ruleName : Rule → String
+  | .weak => "weak"
+  | .strong => "strong"
+  | .ticks .hour n => s!"hour:{n}"
+  | .ticks .day n => s!"day:{n}"
+  | .dated .week n => s!"week:{n}"
+  | .dated .month n => s!"month:{n}"
+  | .dated .year n => s!"year:{n}"
+  | _ => "invalid"
+
+def slotOfLine (s : String) : Option Slot := do
+  let [member, b, o, i, w, a, c, e, g, rule] := s.splitOn "\t" | none
+  let binding : Binding := ⟨member, ← b.toNat?, ← o.toNat?, ← i.toNat?, ← w.toNat?,
+                           (← a.toNat?, ← c.toNat?), (← e.toNat?, ← g.toNat?)⟩
+  let r ← match rule.splitOn ":" with
+    | ["strong"] => pure Rule.strong
+    | ["weak"] => pure Rule.weak
+    | [unit, count] => do
+      let n ← count.toNat?
+      let u ← scale unit
+      guard (0 < n && n < 1000)
+      match u with
+      | .day | .hour => pure (Rule.ticks u n)
+      | _ => pure (Rule.dated u n)
+    | _ => none
+  guard (ruleName r == rule)
+  return ⟨binding, r⟩
+
+def bindings : String := include_str "bindings.tsv"
+
+def key (b : Binding) : String := s!"{b.member}:{b.block}:{b.offset}"
+
+def attachedText (slot : Slot) (member : String) (p : Part) : Option (String × String) := do
+  let text := p.form.source
+  guard (member == slot.member && slot.block == p.block && slot.offset == p.offset && slot.width == text.length)
+  let (a,c) := slot.adjacent
+  let (e,g) := slot.event
+  guard (a < c && e < g && c ≤ slot.width && g ≤ slot.width && (c ≤ e || g ≤ a))
+  return (String.ofList ((text.toList.drop a).take (c-a)), String.ofList ((text.toList.drop e).take (g-e)))
+
+end USCodeTemporal
+'''
+
+_TEMPORAL_READBACK = _MODAL_READBACK.split("def main")[0].replace(
+    "import USCodeUnified", "import USCodeTemporal\nimport Std.Data.HashMap") + r'''
+open USCodeTemporal
+def main : IO Unit := do
+  let mut store : Std.HashMap String (Array Slot) := {}
+  for line in bindings.splitOn "\n" do
+    if line.isEmpty then continue
+    let some s := slotOfLine line | throw (IO.userError "bad temporal row")
+    let k := key s.toBinding
+    store := store.insert k ((store.getD k #[]).push s)
+  let index := store
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for book in books do
+      book.foldM () fun _ p _ => do
+        let k := s!"{book.member}:{p.block}:{p.offset}"
+        for s in index.getD k #[] do
+          let some (a,e) := attachedText s book.member p | throw (IO.userError "temporal coordinates")
+          h.putStrLn (String.intercalate "\t" [
+            k, toString s.occurrence, toString s.width, toString s.adjacent.1, toString s.adjacent.2,
+            toString s.event.1, toString s.event.2, ruleName s.rule, a, e,
+            String.intercalate "," (p.form.choices.map readingName)])
+      IO.println book.member
+'''
+
+
+def _temporal_bindings(entry, text):
+    """One row per interpretation, with shared predicate identities for competing readings."""
+    key = entry["id"]
+    require(entry["part_sha256"] == sha(text.encode()) and entry["meaning_selected"] is False,
+            "wrong temporal text")
+    names = (entry["modal"] or {}).get("readings", [])
+    for item in entry["candidates"]:
+        if item["profile"] in ("missing_anchor", "abstain"):
+            continue
+        proposal = entry["proposals"][item["ix"]]
+        a, b = (item["anchor"][k] for k in ("char_start", "char_end"))
+        e, g = (proposal["event_span"][k] for k in ("char_start", "char_end"))
+        require(proposal["status"] == "surface_candidate" and 0 <= a < b <= len(text) and
+                0 <= e < g <= len(text) and (b <= e or g <= a), "invalid temporal roles")
+        modal = entry["modal"]
+        inside = False
+        if names:
+            start = int(key.rsplit(":", 1)[1])
+            first, last = modal["ranges"][1]
+            inside = start+a <= first < last <= start+b
+        if item["profile"] == "paired_until":
+            readings = [t["name"] for t in item["templates"]]
+            require(readings == ["weak", "strong"], "unpaired temporal hypothesis")
+        else:
+            count, unit = item["amount"]
+            readings = [unit+":"+str(count)]
+        for variant in readings:
+            common = list(map(str, [item["ix"], len(text), a, b, e, g, variant]))
+            record = "\t".join(key.split(":")+common)
+            observed = "\t".join([key, *common, text[a:b], text[e:g], ",".join(names)])
+            yield record, observed, inside, len(names)
+
+
+def build_temporal_corpus(bodies, library, arguments, unified, *, bodies_sha256, library_sha256, arguments_sha256,
+                          unified_sha256, lake_executable, toolchain, out):
+    """Import the joined corpus and check temporal hypotheses with no change of their legal status."""
+    from . import legal_relational_contrast as contrast, legal_temporal_event_proposer_v4 as proposer
+    from . import legal_temporal_deadline_interpretation as deadline, legal_temporal_event_interpretation as until
+
+    pins = dict(bodies_sha256=bodies_sha256, library_sha256=library_sha256, arguments_sha256=arguments_sha256,
+                unified_sha256=unified_sha256, toolchain=toolchain)
+    report, body, inputs, executable = local_unified(bodies, library, arguments, unified,
+                                                    lake_executable=lake_executable, **pins)
+    raw = (library/"project"/"LegalNativeAstPreservation"/"Prelude.lean").read_bytes()
+    require(raw == ("namespace LegalNativeAstPreservation\n"+until.lean.PRELUDE+
+                    "\nend LegalNativeAstPreservation\n").encode(), "different temporal base")
+    out.mkdir(parents=True, exist_ok=False)
+    templates, counts, quantities, expected = {}, Counter(), set(), bytearray()
+    with (out/"declarations.jsonl").open("xb") as log, (out/"inventory.jsonl").open("xb") as ledger, \
+            (out/"bindings.tsv").open("xb") as table:
+        for entry, text in u.temporal_rows(bodies, body, unified/"readings.jsonl", report["files"]["readings.jsonl"],
+                                            templates, log, counts):
+            for line, rendered, covers_cue, size in _temporal_bindings(entry, text):
+                counts["slots"] += 1
+                counts["cooccurring_readings"] += size
+                counts["slots_containing_modal"] += int(covers_cue)
+                counts["nested_reading_candidates"] += size if covers_cue else 0
+                table.write((line+"\n").encode())
+                expected.extend((rendered+"\n").encode())
+            for item in entry["candidates"]:
+                if item["profile"] in ("expanded", "symbolic_ticks_only"):
+                    quantities.add(item["amount"][0])
+            ledger.write(wire(entry))
+    counts["templates"] = len(templates)
+    comparison = contrast.temporal_contrasts(templates, quantities)
+    counts["typed_probes"] = comparison["typed_until_probes"] + comparison["typed_closed_probes"]
+    counts["tick_bounds"] = len(quantities)
+    (out/"templates.json").write_bytes(wire(templates))
+    (out/"contrasts.json").write_bytes(wire(comparison))
+    files = {name: file_sha(out/name) for name in (
+             "declarations.jsonl", "inventory.jsonl", "bindings.tsv", "templates.json", "contrasts.json")}
+    source, paths = contrast.temporal_proof_source(templates)
+    module = "USCodeTemporal"
+    bindings = (out/"bindings.tsv").read_bytes()
+    require(sha(bindings) == files["bindings.tsv"] and bindings.count(b"\n") == counts["slots"]
+            and counts["candidate"] == counts["proposal:until_event:surface_candidate"]+
+            counts["proposal:not_later_than_after:surface_candidate"], "temporal census mismatch")
+    join = _import_local({**inputs, "bindings.tsv": bindings}, source+_TEMPORAL_SLOTS, paths, executable=executable,
+                         binaries=report["binaries"], module=module, out=out)
+    dispatch = (_compiled_replay(inputs, receipt=join, script_source=_TEMPORAL_READBACK, expected=bytes(expected),
+                                  out=out, executable=executable) if join["passed"] else {"passed": False})
+    u._stage_checked_files(out, files, keep=False)
+    result = {"schema": "legal-uslm-temporal-corpus/v1", **pins, "archive": report["archive"],
+              "inventory_sha256": report["inventory_sha256"], "counts": counts, "files": files,
+              "producers": {m.__name__: file_sha(Path(m.__file__)) for m in (u, contrast, proposer, deadline, until)},
+              "producer_sha256": file_sha(Path(__file__)), "objects": len(inputs), "imports_include_data": True,
+              "scope": "Only until and not/no later than cues. Hypothetical adjacency and role mappings."
+                       " Each tick is one nominal day or hour. Calendar expiry is a free ordered function."
+                       " Separate markers per occurrence. No fulfillment inference, no legal scope selected.",
+              "coordinates": "Half-open Unicode code point ranges relative to the named normalized part.",
+              **join, **_LIMITS, "dispatch": dispatch, "import_passed": join["passed"],
+              "passed": join["passed"] and dispatch["passed"] and dispatch["rows"] == counts["slots"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result

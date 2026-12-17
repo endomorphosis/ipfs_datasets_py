@@ -1269,3 +1269,394 @@ def modal_proof_source(records, comparison, *, module):
     require(len(names) == len(set(names)) == 194, "incomplete witness or theorem inventory")
     targets = {"USCodeModal."+name: module+".lean" for name in names}
     return text+"".join(f"#print axioms {name}\n" for name in targets), targets
+
+
+_INTERVAL = r'''namespace USCodeTemporal
+open LegalNativeAstPreservation USCodeBody USCodeModal
+set_option autoImplicit false
+
+@DEADLINE@
+@EVENT@
+
+theorem interval (p : Nat → Prop) (n t : Nat) :
+    boundedResponse p n t ↔ ∃ u, t ≤ u ∧ u ≤ t+n ∧ p u := by
+  induction n generalizing t with
+  | zero =>
+    constructor
+    · exact fun h => ⟨t, Nat.le_refl _, Nat.le_refl _, h⟩
+    · intro h
+      obtain ⟨u, lo, hi, hu⟩ := h
+      have eq : u = t := Nat.le_antisymm hi lo
+      exact eq ▸ hu
+  | succ n ih =>
+    have step : t+1+n = t+(n+1) :=
+      Eq.trans (Nat.add_assoc t 1 n) (congrArg (Nat.add t) (Nat.add_comm 1 n))
+    constructor
+    · intro h
+      cases h with
+      | inl h => exact ⟨t, Nat.le_refl _, Nat.le_add_right _ _, h⟩
+      | inr h =>
+        obtain ⟨u, lo, hi, hu⟩ := (ih (t+1)).mp h
+        exact ⟨u, Nat.le_trans (Nat.le_succ t) lo, step ▸ hi, hu⟩
+    · intro h
+      obtain ⟨u, lo, hi, hu⟩ := h
+      cases Nat.eq_or_lt_of_le lo with
+      | inl h => exact Or.inl (h.symm ▸ hu)
+      | inr h => exact Or.inr ((ih (t+1)).mpr ⟨u, h, step.symm ▸ hi, hu⟩)
+
+def window (p : Nat → Prop) (first last : Nat) : Prop :=
+  ∃ u, first ≤ u ∧ u ≤ last ∧ p u
+
+def afterStart (p : Nat → Prop) (first last : Nat) : Prop :=
+  ∃ u, first < u ∧ u ≤ last ∧ p u
+
+def beforeEnd (p : Nat → Prop) (first last : Nat) : Prop :=
+  ∃ u, first ≤ u ∧ u < last ∧ p u
+
+theorem startImplies {p : Nat → Prop} {a b : Nat} (h : afterStart p a b) : window p a b := by
+  obtain ⟨x, ha, hb, hx⟩ := h
+  exact ⟨x, Nat.le_of_lt ha, hb, hx⟩
+
+theorem endImplies {p : Nat → Prop} {a b : Nat} (h : beforeEnd p a b) : window p a b := by
+  obtain ⟨x, ha, hb, hx⟩ := h
+  exact ⟨x, ha, Nat.le_of_lt hb, hx⟩
+
+theorem onlyAtStart (a b : Nat) (h : a ≤ b) :
+    window (· = a) a b ∧ ¬ afterStart (· = a) a b := by
+  refine ⟨⟨a, Nat.le_refl _, h, rfl⟩, ?_⟩
+  rintro ⟨_, ha, _, rfl⟩
+  exact Nat.lt_irrefl _ ha
+
+theorem onlyAtEnd (a b : Nat) (h : a ≤ b) :
+    window (· = b) a b ∧ ¬ beforeEnd (· = b) a b := by
+  refine ⟨⟨b, h, Nat.le_refl _, rfl⟩, ?_⟩
+  rintro ⟨_, _, hb, rfl⟩
+  exact Nat.lt_irrefl _ hb
+
+theorem late (a b : Nat) : ¬ window (· = b+1) a b := by
+  rintro ⟨x, _, h, he⟩
+  subst x
+  exact Nat.not_succ_le_self b h
+
+theorem early (a b : Nat) : ¬ window (· = a) (a+1) b := by
+  rintro ⟨x, h, _, he⟩
+  exact Nat.not_succ_le_self a (he ▸ h)
+
+def each (trigger p : Nat → Prop) (stop : Nat → Nat) (origin : Nat) : Prop :=
+  ∀ t, origin ≤ t → trigger t → window p t (stop t)
+
+theorem progression (trigger p : Nat → Prop) (stop : Nat → Nat) (origin t : Nat)
+    (h : each trigger p stop origin) (atOrAfter : origin ≤ t) (yes : trigger t) :
+    window p t (stop t) := h t atOrAfter yes
+
+theorem vacuous (p : Nat → Prop) (stop : Nat → Nat) (origin : Nat) :
+    each (fun _ => False) p stop origin := fun _ _ h => h.elim
+
+theorem distinctClocks (p q : Nat → Nat) (t : Nat) (a : t ≤ p t) (b : p t < q t) :
+    each (· = t) (· = q t) q t ∧ ¬ each (· = t) (· = q t) p t := by
+  constructor
+  · intro u _ hu
+    subst u
+    exact ⟨q t, Nat.le_trans a (Nat.le_of_lt b), Nat.le_refl _, rfl⟩
+  · intro h
+    obtain ⟨x, _, hx, he⟩ := h t (Nat.le_refl t) rfl
+    exact Nat.not_le_of_lt b (he ▸ hx)
+
+theorem strength (s e : Nat → Prop) (t : Nat) (h : untilTime s e t) :
+    weakUntilTime s e t := Or.inl h
+
+theorem strongForces (s e : Nat → Prop) (t : Nat) (h : untilTime s e t) :
+    eventuallyTime e t := by
+  obtain ⟨u, htu, he, _⟩ := h
+  exact ⟨u, htu, he⟩
+
+theorem holdingForever (s e : Nat → Prop) (t : Nat) (held : alwaysTime s t)
+    (absent : ¬ eventuallyTime e t) : weakUntilTime s e t ∧ ¬ untilTime s e t :=
+  ⟨Or.inr held, fun h => absent (strongForces s e t h)⟩
+
+theorem whenEventual (s e : Nat → Prop) (t : Nat) (seen : eventuallyTime e t) :
+    weakUntilTime s e t ↔ untilTime s e t := by
+  constructor
+  · intro h
+    cases h with
+    | inl h => exact h
+    | inr h =>
+      obtain ⟨u, a, b⟩ := seen
+      exact ⟨u, a, b, fun x hx _ => h x hx⟩
+  · exact strength s e t
+
+theorem now (s e : Nat → Prop) (t : Nat) (marker : e t) : untilTime s e t :=
+  ⟨t, Nat.le_refl _, marker, fun _ h x => (Nat.not_le_of_lt x h).elim⟩
+
+theorem broken (s e : Nat → Prop) (t : Nat) (noHold : ¬ s t) (noEvent : ¬ e t) :
+    ¬ weakUntilTime s e t := by
+  intro h
+  cases h with
+  | inl h =>
+    obtain ⟨u, htu, he, hs⟩ := h
+    cases Nat.eq_or_lt_of_le htu with
+    | inl h => exact noEvent (h.symm ▸ he)
+    | inr h => exact noHold (hs t (Nat.le_refl _) h)
+  | inr h => exact noHold (h t (Nat.le_refl _))
+
+inductive Scale where
+  | hour | day | week | month | year
+  deriving Repr
+
+inductive Rule where
+  | weak | strong
+  | ticks (unit : Scale) (n : Nat)
+  | dated (unit : Scale) (n : Nat)
+  deriving Repr
+
+structure Binding where
+  member : String
+  block : Nat
+  offset : Nat
+  occurrence : Nat
+  width : Nat
+  adjacent : Nat × Nat
+  event : Nat × Nat
+  deriving Repr
+
+structure Slot extends Binding where
+  rule : Rule
+  deriving Repr
+
+structure World (E : Type) where
+  marker : Binding → E → Nat → Prop
+  adjacent : Binding → E → Nat → Prop
+  expiry : Scale → Nat → Nat → Nat
+  ordered : ∀ unit n t, t ≤ expiry unit n t
+
+variable {E : Type} {A : Type}
+
+def meaning (w : World E) (k : Slot) (x : E) : Nat → Prop :=
+  let p := w.adjacent k.toBinding x
+  let e := w.marker k.toBinding x
+  match k.rule with
+  | .weak => weakUntilTime p e
+  | .strong => untilTime p e
+  | .ticks _ n => each e p (fun t => t+n)
+  | .dated unit n => each e p (w.expiry unit n)
+
+def withTime (c : Context E) (w : World E) (k : Slot) : Context E :=
+  { c with conduct := meaning w k }
+
+def attached (k : Slot) (member : String) (p : Part) : Prop :=
+  k.member = member ∧ k.block = p.block ∧ k.offset = p.offset ∧
+  k.adjacent.1 < k.adjacent.2 ∧ k.event.1 < k.event.2 ∧
+  k.adjacent.2 ≤ k.width ∧ k.event.2 ≤ k.width ∧
+  (k.adjacent.2 ≤ k.event.1 ∨ k.event.2 ≤ k.adjacent.1)
+
+theorem matched {c : Context E} {w : World E} {k : Slot} {p : Part} {member : String}
+    {e : E} {t : Nat} {r : Reading} {mapping : Part → Reading → Context E → Prop}
+    (bound : attached k member p)
+    (h : Routed p r (withTime c w k) e t mapping) (x : E) (cat : c.category x t) (app : c.applies x t) :
+    k.member = member ∧ k.block = p.block ∧ k.offset = p.offset ∧
+    content (withTime c w k) x t r :=
+  ⟨bound.1, bound.2.1, bound.2.2.1, applyReading h x cat app⟩
+
+theorem dutyOnly (c : Context E) (w : World E) (k : Slot) (x : E) (t : Nat) :
+    content (withTime c w k) x t .required ↔ c.obligation (meaning w k x) t := Iff.rfl
+
+theorem noFulfilmentInference (c : Context E) (w : World E) (k : Slot) (x : E) (t : Nat)
+    (required : ∀ p, c.obligation p t) (violation : ¬ meaning w k x t) :
+    content (withTime c w k) x t .required ∧ ¬ meaning w k x t :=
+  ⟨required _, violation⟩
+
+theorem tickEncoding (w : World E) (k : Slot) (x : E) (t n : Nat) (unit : Scale)
+    (h : k.rule = .ticks unit n) :
+    meaning w k x t ↔ alwaysTime (fun u => w.marker k.toBinding x u →
+      boundedResponse (w.adjacent k.toBinding x) n u) t := by
+  unfold meaning
+  rw [h]
+  exact ⟨fun h u hu a => (interval _ _ u).mpr (h u hu a),
+         fun h u hu a => (interval _ _ u).mp (h u hu a)⟩
+
+theorem elapsed (t u : Nat) (h : t ≤ u) : t + (u - t) = u := by
+  induction t generalizing u with
+  | zero => exact Nat.zero_add _
+  | succ t ih =>
+    cases u with
+    | zero => exact (Nat.not_succ_le_zero _ h).elim
+    | succ u =>
+      rw [Nat.succ_sub_succ, Nat.succ_add, ih u (Nat.le_of_succ_le_succ h)]
+
+theorem datedEncoding (w : World E) (k : Slot) (x : E) (t n : Nat) (unit : Scale)
+    (h : k.rule = .dated unit n) :
+    meaning w k x t ↔ alwaysTime (fun u => w.marker k.toBinding x u →
+      boundedResponse (w.adjacent k.toBinding x) (w.expiry unit n u - u) u) t := by
+  unfold meaning
+  rw [h]
+  constructor
+  · intro yes u hu a
+    apply (interval _ _ _).mpr
+    rw [elapsed _ _ (w.ordered unit n u)]
+    exact yes u hu a
+  · intro yes u hu a
+    have ans := (interval _ _ u).mp (yes u hu a)
+    rw [elapsed _ _ (w.ordered unit n u)] at ans
+    exact ans
+
+theorem sameObservations (w : World E) (b : Binding) (x : E) (t : Nat) :
+    meaning w ⟨b, .strong⟩ x t → meaning w ⟨b, .weak⟩ x t :=
+  strength _ _ t
+
+theorem sameDataGap (w : World E) (b : Binding) (x : E) (t : Nat)
+    (held : alwaysTime (w.adjacent b x) t) (absent : ¬ eventuallyTime (w.marker b x) t) :
+    meaning w ⟨b, .weak⟩ x t ∧ ¬ meaning w ⟨b, .strong⟩ x t :=
+  holdingForever _ _ t held absent
+'''
+_DEADLINE_CORRESPONDENCE = r'''
+theorem exactAt (z : DeadlineEventInterpretation) (t : Nat) :
+    deadlineTemporalProperty z t ↔ deadlineExpandedProperty z t :=
+  ⟨fun h u hu a => (interval _ _ u).mpr (h u hu a),
+   fun h u hu a => (interval _ _ u).mp (h u hu a)⟩
+
+theorem expanded (z : DeadlineEventInterpretation) (t : Nat) :
+    deadlineExpandedProperty z t ↔ deadlineNativeLTLProperty z t := Iff.rfl
+
+theorem renderer (i : Interpretation E A) (t : Nat) :
+    deadlineNativeLTLProperty ⟨fun name => i.atom name []⟩ t ↔ (@RENDER@) t := Iff.rfl
+
+theorem grounded (w : World E) (b : Binding) (x : E) (unit : Scale) (t : Nat) :
+    meaning w ⟨b, .ticks unit @TICKS@⟩ x t ↔
+      deadlineNativeLTLProperty ⟨fun name =>
+        if name = "trigger" then w.marker b x else w.adjacent b x⟩ t :=
+  (exactAt ⟨fun name => if name = "trigger" then w.marker b x else w.adjacent b x⟩ t).trans (expanded _ _)
+'''
+_EVENT_CORRESPONDENCE = r'''
+theorem renderer (i : Interpretation E A) (t : Nat) :
+    eventTemporalProperty ⟨fun name => i.atom name [], fun name => i.atom name []⟩ t ↔
+      (@RENDER@) t := Iff.rfl
+
+theorem grounded (w : World E) (b : Binding) (x : E) (t : Nat) :
+    meaning w ⟨b, .@KIND@⟩ x t ↔
+      eventTemporalProperty ⟨fun _ => w.adjacent b x, fun _ => w.marker b x⟩ t := Iff.rfl
+'''
+
+
+def temporal_proof_source(templates):
+    """Only exact native trees from the existing temporal adapters may reach Lean."""
+    import re
+    from . import legal_temporal_deadline_interpretation as dead
+    from . import legal_temporal_event_interpretation as until
+    from ..software_verification.temporal import TemporalFormula
+
+    require(templates and all(re.fullmatch(r"weak|strong|N[1-9][0-9]?", k) for k in templates),
+            "unknown time expression")
+    witnesses = {}
+    declarations = {}
+    expansions = {}
+    for key, rec in sorted(templates.items()):
+        concrete = rec["tdfol_formula"]
+        native = dead.modal_projections._ast(until.family._strict_tdfol(concrete)[0])
+        expression = until.lean.FormulaRenderer().formula(native)
+        require(rec["lean_prelude_sha256"] == sha(until.lean.PRELUDE.encode()), "temporal prelude changed")
+        if key.startswith("N"):
+            ticks = int(key[1:])
+            require(ticks <= dead.MAX_DEADLINE_TICKS, "expansion budget")
+            typed, formula = dead._expanded_formulas("trigger", "response", ticks)
+            require(rec["temporal_ast"] == typed.to_dict()
+                    and concrete == formula.to_string(pretty=True)
+                    and native == dead.modal_projections._ast(formula), "deadline AST mismatch")
+            source = dead._lean_declarations("trigger", "response", ticks, typed)
+            tail = _DEADLINE_CORRESPONDENCE.replace("@TICKS@", str(ticks))
+            marker, definition = "@DEADLINE@", "def deadlineTemporalProperty"
+        else:
+            strong = key == "strong"
+            operator = "until" if strong else "weak_until"
+            typed = TemporalFormula(operator=operator, operands=tuple(TemporalFormula(operator="atom",
+                    proposition=atom) for atom in ("subject", "trigger")))
+            require(rec["temporal_ast"] == typed.to_dict()
+                    and concrete == ("(subject U trigger)" if strong else "(subject W trigger)"),
+                    "mismatched temporal operator")
+            source = ("structure EventInterpretation where\n  holds : String → Nat → Prop\n"
+                      "  occurs : String → Nat → Prop\n\ndef eventTemporalProperty (trace : EventInterpretation)"
+                      " : Nat → Prop :=\n  "+("untilTime" if strong else "weakUntilTime")
+                      +' (trace.holds "subject") (trace.occurs "trigger")\n')
+            tail = _EVENT_CORRESPONDENCE.replace("@KIND@", key)
+            marker, definition = "@EVENT@", "def eventTemporalProperty"
+        first, token, rest = source.partition(definition)
+        require(token and source == rec["lean_declarations"] and declarations.setdefault(marker, first) == first,
+                "temporal declarations differ")
+        expansions[key] = token+rest+tail.replace("@RENDER@", expression)
+    require("@DEADLINE@" in declarations and set(templates) >= {"strong", "weak"}, "incomplete temporal bridge")
+    header = _INTERVAL.replace("@DEADLINE@", declarations["@DEADLINE@"]).replace("@EVENT@", declarations["@EVENT@"])
+    def record(body, namespace):
+        for name in re.findall(r"^theorem ([A-Za-z0-9]+) ", body, re.M):
+            target = "USCodeTemporal."+namespace+name
+            require(target not in witnesses, "duplicate temporal theorem")
+            witnesses[target] = "USCodeTemporal.lean"
+    record(header, "")
+    lines = ["import USCode\nimport USCodeUnified", header]
+    for key, body in expansions.items():
+        name = "Reading"+key
+        record(body, name+".")
+        lines.extend(["namespace "+name, body, "end "+name])
+    lines.append("end USCodeTemporal")
+    lines.extend("#print axioms "+n for n in witnesses)
+    return "\n".join(lines)+"\n", witnesses
+
+
+def _time_value(rec, states, *, origin=0):
+    from ..software_verification.temporal import TemporalFormula
+    from ..software_verification.trace import TraceIR, TraceKind
+
+    trace = TraceIR.from_state_sequence(states, trace_kind=TraceKind.INFINITE, loop_start=len(states)-1,
+                                        proposition_adapter=lambda row: row)
+    answer = TemporalFormula.from_dict(rec["temporal_ast"]).evaluate(trace, position=origin).verdict.value
+    require(answer in ("true", "false"), "inconclusive temporal trace")
+    return answer == "true"
+
+
+def temporal_contrasts(templates, quantities):
+    """Separate joint satisfaction, separation and vacuous success. Cases are probes, not votes."""
+    from itertools import product
+
+    rows, cases = [], {}
+    for bits in product((False, True), repeat=6):
+        s, e = bits[:3], bits[3:]
+        states = [dict(subject=a, trigger=b) for a, b in zip(s, e, strict=True)]
+        for origin in (0, 1):
+            name = "".join("1" if b else "0" for b in bits)+"_"+str(origin)
+            event = next((j for j in range(origin, len(e)) if e[j]), None)
+            strong = event is not None and all(s[origin:event])
+            result = [_time_value(templates[k], states, origin=origin) for k in ("strong", "weak")]
+            require(result == [strong, strong or all(s[origin:])], "until evaluator discrepancy")
+            rows.append({"case": name, "values": result, "active": [True, True]})
+            cases[name] = {"states": states, "origin": origin}
+    until = compare_truths(rows, assumptions="Three states, final state loops. Event tick excluded. "
+        "Both strengths share the same state and event streams.", alternatives=["strong", "weak"])
+    until_cases, deadline, checked = cases, {}, 0
+    for n in sorted(set(quantities)):
+        require(type(n) is int and 0 < n < 1000, "invalid response interval")
+        probes = [
+            ("vacuous", [], [], 0), ("missing", [1], [], 0), ("early", [1], [0], 0),
+            ("same", [1], [1], 0), ("next", [1], [2], 1), ("final", [1], [n+1], 0),
+            ("late", [1], [n+2], 0), ("reuse", [0, 1], [n], 0),
+            ("uncovered", [0, n+1], [n], 0), ("before_origin", [0], [], 1),
+            ("only_one_in_scope", [0, n+2], [n+2], 1),
+        ]
+        cases, rows = {}, []
+        key = "N"+str(n)
+        for name, events, responses, origin in probes:
+            live = [e for e in events if e >= origin]
+            values = [all(any(e+a <= r <= e+n-b for r in responses) for e in live)
+                      for a, b in ((0, 0), (1, 0), (0, 1))]
+            if key in templates:
+                states = [dict(trigger=t in events, response=t in responses)
+                          for t in range(max(origin, *events, *responses, 0)+n+2)]
+                require(_time_value(templates[key], states, origin=origin) == values[0],
+                        "deadline evaluator discrepancy")
+                checked += 1
+            cases[name] = {"unit_ticks": n, "events": events, "responses": responses, "origin": origin}
+            rows.append({"case": name, "values": values, "active": [bool(live)]*3})
+        comparison = compare_truths(rows, assumptions="One nominal tick per unit. Each live trigger uses its "
+            "own window. Shared responses permitted. Finite events followed by silence.",
+            alternatives=["closed", "open_start", "open_end"])
+        deadline[key] = {"cases": cases, "comparison": comparison, "typed_closed_evaluator": key in templates}
+    require(all(k in deadline for k in templates if k.startswith("N")), "untested deadline")
+    return {"until": until, "until_cases": until_cases, "deadlines": deadline, "typed_until_probes": 2*len(until_cases),
+            "typed_closed_probes": checked, "source_frequency_estimate": False, "meaning_selected": False}
