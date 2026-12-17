@@ -2511,7 +2511,8 @@ def _fixture_reprofile_unicode_split(splits, manifest, rows):
 
 
 def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source_identity=False,
-        defer_heldout_check=False, training_prefix="T", split_overlap=None, shared_extracted_view=False):
+        defer_heldout_check=False, training_prefix="T", split_overlap=None, shared_extracted_view=False,
+        source_bound_training=None):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as ch
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
@@ -2522,7 +2523,19 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
     populations, replays, exposures, components = {}, {}, {}, {}
     train_permission = "TRAIN grants officers permission to inspect a register with a supervisor at an event and time."
     holdout_permission = "QUERY permits covered officers to inspect records with supervisors at the designated event and time."
+    train_source_replay = {}
     for partition, prefix, operation in [("train", "T", "training"), ("holdout", "Q", "heldout_evaluation")]:
+        if partition == "train" and source_bound_training is not None:
+            assert version == "v3"
+            current, handoff = source_bound_training
+            _, _, _, rows, training = ch.reviewed_public_mixed_consumer_case(current=current)
+            populations[partition] = rows
+            replays[partition] = training["admission_inputs"]
+            exposures[partition] = training["exposure_records"]
+            components[partition] = current
+            train_source_replay = {"bound_component_inputs": handoff,
+                "expected_bound_component_inputs_sha256": ch.owner.reviewed_admission_inputs_sha256(handoff)}
+            continue
         texts = (["TRAIN defines covered officers by appointment to its independent coastal board.",
                   "TRAIN officers must send annual notices except when the coastal board excuses them.",
                   train_permission]
@@ -2638,19 +2651,23 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
         manifest = _fixture_reprofile_unicode_split(ch.splits, manifest, all_rows)
     bindings={}
     for part,rows in populations.items():
+        source_option = {"bound_component_inputs": train_source_replay["bound_component_inputs"]} if (
+            part == "train" and train_source_replay) else {}
         bindings[part] = getattr(ch.owner,"prepare_reviewed_source_span_consumer_binding_"+version)(rows,
             expected_rows_sha256=ch.digest(rows),split_manifest=manifest,expected_split_manifest_sha256=ch.digest(manifest),
             admission_inputs=replays[part],expected_admission_inputs_sha256=ch.owner.reviewed_admission_inputs_sha256(replays[part]),
             exposure_records=exposures[part],expected_exposure_sha256=ch.digest(exposures[part]),
             operation="training" if part=="train" else "heldout_evaluation",allow_fictional_fixture=True,
-            allow_heldout_evaluation=part=="holdout",heldout_evaluation_purpose=purpose if part=="holdout" else None)
+            allow_heldout_evaluation=part=="holdout",heldout_evaluation_purpose=purpose if part=="holdout" else None,
+            **source_option)
         assert bindings[part].receipt()["status"] == "ready"
     train,query=populations["train"],populations["holdout"]
     inputs=dict(binding=bindings["train"],training_rows=train,split_manifest=manifest,
         admission_inputs=replays["train"],exposure_records=exposures["train"],
         query_rows=[dict(id=r["id"],source_text=r["source_text"]) for r in query],
         retrieval_rows=[dict(id=r["id"],source_sha256=ch.source_digest(r["source_text"]),
-            index_sha256=ch.digest(train),retrieved_ids=[train[2]["id"]]) for r in query])
+            index_sha256=ch.digest(train),retrieved_ids=[train[2]["id"]]) for r in query],
+        **train_source_replay)
     payload=structured._consume_reviewed_contexts(**inputs,expected_query_rows_sha256=ch.digest(inputs["query_rows"]),
         expected_retrieval_rows_sha256=ch.digest(inputs["retrieval_rows"]),consumer=lambda x:x,
         # Adversarial evaluator cases may offer ordinary reviewed TRAIN context
@@ -2664,6 +2681,61 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
         retrieved_examples={r["id"]:[dict(id=e["id"],content=e) for e in r["examples"]] for r in payload["rows"]},
         context_policy_guard=lambda _:None)
     return ch,options,populations,replays,components
+
+
+@pytest.fixture(scope="module")
+def source_bound_v3_heldout_options():
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as ch
+
+    source_bound_training = ch.direct_official_mixed_source_handoff.__wrapped__()
+    _, options, _, _, _ = _rich_v3_heldout_case(source_bound_training=source_bound_training)
+    return options
+
+
+def test_rich_v3_heldout_replays_complete_signed_training_source_custody(source_bound_v3_heldout_options):
+    options = dict(source_bound_v3_heldout_options)
+    train = options["reviewed_training_context"]
+    receipt = train["binding"].receipt()
+    assert receipt["bound_component_inputs_sha256"] == train["expected_bound_component_inputs_sha256"]
+    assert receipt["bound_component_identity"]["bound_component_report_sha256"] == (
+        train["bound_component_inputs"]["expected_report_sha256"])
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+    policy_calls = []
+    producer_calls = []
+
+    def producer(arguments):
+        producer_calls.extend(arguments)
+        assert all(row["context"] == dict(permitted=[], retrieved=options["retrieved_examples"][row["id"]])
+                   for row in arguments)
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    artifact = _producer_evaluate(dict(options, context_policy_guard=policy_calls.append), producer)
+    payload = _producer_payload(artifact)
+    assert len(producer_calls) == artifact.to_dict()["metrics"]["complete_norm_payload"]["denominator"] == 3
+    assert policy_calls == [payload["configuration"]["rich_training_context"]] * 2
+    assert payload["corpus_admitted"] is payload["heldout_generalization_established"] is False
+
+
+@pytest.mark.parametrize("damage, diagnostic", [
+    ("bound_component_inputs", "closed reviewed TRAIN context inputs"),
+    ("expected_bound_component_inputs_sha256", "closed reviewed TRAIN context inputs"),
+    ("pin", "independent bound component commitment differs from TRAIN binding"),
+])
+def test_rich_v3_heldout_refuses_incomplete_signed_training_source_custody(
+        source_bound_v3_heldout_options, damage, diagnostic):
+    options = dict(source_bound_v3_heldout_options)
+    train = options["reviewed_training_context"] = dict(options["reviewed_training_context"])
+    if damage == "pin":
+        train["expected_bound_component_inputs_sha256"] = "0" * 64
+    else:
+        del train[damage]
+
+    def forbidden(_):
+        pytest.fail("Invalid TRAIN source custody reached an external callback")
+
+    options["context_policy_guard"] = forbidden
+    with pytest.raises(ValueError, match=diagnostic):
+        _producer_evaluate(options, forbidden)
 
 
 def test_rich_v3_heldout_complete_mixed_context_reaches_existing_producer_without_reference_targets():

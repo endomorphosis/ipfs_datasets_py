@@ -1504,6 +1504,8 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     route over complete V3 endpoint components. This does not upgrade the heldout
     purpose or grant model/context permission: present TRAIN reviews, the exact
     union population and the existing independent context policy are replayed.
+    A source-bound single-component V3 TRAIN context supplies its complete
+    source handoff and independent SHA256 with the context inputs.
     When supplied, bound_component_inputs is replayed by the existing consumer
     at every gate. Only its validated receipt and commitments are recorded.
     The producer never receives the replay inputs.
@@ -1699,8 +1701,14 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
                 "training_admission_inputs_sha256": payload["training_admission_inputs_sha256"],
                 "context_payload_sha256": structured.reviewed_context_inputs_sha256(payload),
                 "retrieved_example_ids": sorted({record["id"] for records in retrieval.values() for record in records})}
-        closed(inputs, ("binding", "training_rows", "split_manifest", "admission_inputs",
-                       "exposure_records", "query_rows", "retrieval_rows"), "reviewed TRAIN context inputs")
+        train_fields = {"binding", "training_rows", "split_manifest", "admission_inputs",
+                        "exposure_records", "query_rows", "retrieval_rows"}
+        train_binding = inputs.get("binding") if type(inputs) is dict else None
+        if (admission_version == "v3"
+                and type(train_binding) is consumer.ReviewedSourceSpanConsumerBinding
+                and train_binding.receipt().get("bound_component_inputs_sha256") is not None):
+            train_fields.update(structured._RICH_SOURCE_REPLAY_FIELDS)
+        closed(inputs, train_fields, "reviewed TRAIN context inputs")
         require(snapshot(inputs["query_rows"]) == [{"id": row["id"], "source_text": row["source_text"]}
                 for row in row_copy] and snapshot(inputs["split_manifest"]) == manifest_copy,
                 "reviewed TRAIN context must bind the exact heldout source and common manifest")
