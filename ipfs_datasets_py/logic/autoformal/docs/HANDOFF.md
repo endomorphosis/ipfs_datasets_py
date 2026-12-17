@@ -9369,3 +9369,18 @@ different dependency generation.
 The selected record order and the per-record inputs are checked before
 replaying the span-to-section bridge. The regenerated bridge must match
 the independently pinned digest and that exact ordered population.
+
+### Check the dependency pin after manifest regeneration
+
+Dependency validation checks that the regenerated manifest still matches
+the independently selected digest before using it for invalidation.
+A caller edit during regeneration cannot substitute a different valid
+dependency generation.
+The same check covers component imports and additional declared edges.
+Dropping an unresolved definition while replaying the manifest previously
+made all three components in a test graph appear reusable. The changed
+manifest now fails validation, including when replaying a saved invalidation.
+Component identities in the manifest come from the checked graph. Changes
+to the caller's pin list after graph validation cannot alter them. Rebuild
+fresh review evidence with the current producer hashes. Existing reviewed
+records keep their original provenance and eligibility limits.

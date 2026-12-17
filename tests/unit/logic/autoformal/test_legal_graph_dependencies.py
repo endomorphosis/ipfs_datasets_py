@@ -300,3 +300,127 @@ def test_invalidation_decision_and_report_share_same_observations(monkeypatch, c
     assert result["reusable_under_declared_dependencies"] == ["source", "rule"]
     assert subject.validate_invalidation(result, value, **original) == result
     assert subject.invalidate_dependencies(value, **current)["stale_artifact_ids"] == ["source", "rule"]
+
+
+@pytest.mark.parametrize("operation", ["validate", "invalidate"])
+@pytest.mark.parametrize("changed", [False, True], ids=["unchanged", "live-edit"])
+def test_dependency_manifest_replay_keeps_its_independent_pin(monkeypatch, operation, changed):
+    artifacts = [artifact("source"), artifact("rule")]
+    original = manifest(artifacts, [edge("rule", "source")])
+    replacement = manifest(artifacts)
+    offered = deepcopy(original)
+    pin = original["manifest_sha256"]
+    assert replacement["manifest_sha256"] != pin
+
+    if operation == "validate":
+        replay = subject.validate_dependency_manifest
+        options = {"expected_manifest_sha256": pin}
+        expected = original
+    else:
+        replay = subject.invalidate_dependencies
+        options = observations(original)
+        options["observed_artifact_sha256s"]["source"] = "c" * 64
+        expected = replay(original, **options)
+        assert expected["stale_artifact_ids"] == ["source", "rule"]
+
+    real_build = subject.build_dependency_manifest
+    regenerated_pins = []
+
+    def regenerate_with_caller_edit(artifacts, edges, *, expected_artifact_ids):
+        if changed:
+            live_edges = offered["edges"]
+            live_edges[:] = deepcopy(replacement["edges"])
+            offered.update(deepcopy(replacement), edges=live_edges)
+        result = real_build(artifacts, edges, expected_artifact_ids=expected_artifact_ids)
+        assert result == (replacement if changed else original)
+        regenerated_pins.append(result["manifest_sha256"])
+        return result
+
+    monkeypatch.setattr(subject, "build_dependency_manifest", regenerate_with_caller_edit)
+    if changed:
+        with pytest.raises(subject.GraphDependencyError, match="independently expected identity"):
+            replay(offered, **options)
+        assert offered == replacement
+        assert regenerated_pins == [replacement["manifest_sha256"]]
+    else:
+        assert replay(offered, **options) == expected
+        assert offered == original
+        assert regenerated_pins == [pin]
+
+
+@pytest.mark.parametrize("operation", ["validate", "invalidate", "validate_invalidation"])
+@pytest.mark.parametrize("remove_missing_edge", [False, True])
+def test_component_dependencies_keep_the_selected_manifest_during_replay(
+    monkeypatch, operation, remove_missing_edge
+):
+    case, selected, options = component_dependency_case_v2(
+        declared=[edge("component-2", "missing-definition")]
+    )
+    offered = deepcopy(selected)
+    graph = case["graph"]
+    current = observations(selected["dependency_manifest"])
+    current.pop("expected_manifest_sha256")
+    unchanged = subject.invalidate_component_dependencies_v2(selected, graph, **options, **current)
+    assert unchanged["disposition"] == "declared_dependencies_missing"
+    assert len(unchanged["invalidation"]["stale_artifact_ids"]) == 3
+    foreign = subject.build_component_dependency_manifest_v2(
+        graph, expected_composition_cid=options["expected_composition_cid"],
+        expected_components=case["pins"], declared_dependencies=[]
+    )
+    foreign_result = subject.invalidate_component_dependencies_v2(
+        foreign, graph, **dict(options, expected_manifest_sha256=foreign["manifest_sha256"]), **current
+    )
+    assert foreign_result["disposition"] == "unchanged_declared_dependencies_only"
+    assert foreign_result["invalidation"]["stale_artifact_ids"] == []
+    real_build = subject.build_component_dependency_manifest_v2
+
+    def rebuild(*args, **kwargs):
+        if remove_missing_edge:
+            edges = kwargs["declared_dependencies"]
+            edges.clear()
+            offered.update(deepcopy(foreign), declared_dependencies=edges)
+        result = real_build(*args, **kwargs)
+        assert result == (foreign if remove_missing_edge else selected)
+        return result
+
+    monkeypatch.setattr(subject, "build_component_dependency_manifest_v2", rebuild)
+    if operation == "validate":
+        replay = subject.validate_component_dependency_manifest_v2
+        args = (offered, graph)
+        expected = selected
+    else:
+        options.update(current)
+        expected = unchanged
+        replay = subject.invalidate_component_dependencies_v2
+        args = (offered, graph)
+        if operation == "validate_invalidation":
+            replay = subject.validate_component_invalidation_v2
+            args = (foreign_result if remove_missing_edge else unchanged, *args)
+    if remove_missing_edge:
+        with pytest.raises(subject.GraphDependencyError, match="independent identity"):
+            replay(*args, **options)
+        assert offered == foreign
+    else:
+        assert replay(*args, **options) == expected
+
+
+@pytest.mark.parametrize("field", ["review_sha256", "snapshot_sha256", "snapshot_cid"])
+def test_dependency_component_pins_come_from_the_validated_graph(monkeypatch, field):
+    from ipfs_datasets_py.logic.autoformal import corpus_graph as graphs
+
+    case, selected, options = component_dependency_case_v2()
+    caller_pins = deepcopy(case["pins"])
+    original = graphs.validate_component_graph_v2
+
+    def change_pin_after_validation(*args, **kwargs):
+        checked = original(*args, **kwargs)
+        caller_pins[0][field] = caller_pins[1][field]
+        assert caller_pins != case["pins"]
+        return checked
+
+    monkeypatch.setattr(graphs, "validate_component_graph_v2", change_pin_after_validation)
+    rebuilt = subject.build_component_dependency_manifest_v2(
+        case["graph"], expected_composition_cid=options["expected_composition_cid"],
+        expected_components=caller_pins, declared_dependencies=[]
+    )
+    assert rebuilt == selected
