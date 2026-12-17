@@ -26,6 +26,26 @@ use reflexivity for literal commitments. Both paths test string
 nonemptiness by UTF-8 byte count, which avoids reducing a list of
 characters in the kernel.
 
+## Compare methods on the same evidence
+
+In `evaluate_complete_norm_retrieval_rankings`, source identity must agree
+for each shared query. Match all supplied input, vector, split, sample and
+exposure identities across methods. A source-only abstention still counts
+in the population. It provides no vector or retrieval measurement. Older
+cohorts can omit the optional fields consistently. Rankings and scores may
+differ between methods.
+
+A canonical round trip can only complete L2 after successful L1 and T1
+results. Each failure must agree with the completed prefix and the first
+unsuccessful result. If the request boundary discarded a response, that
+stage cannot count as complete. A genuine L2 abstention retains the L1
+measurement. It provides no L2 match.
+
+Use `evaluate_proof_auxiliary_heads` for held-out proof feedback.
+`train_proof_auxiliary_heads` and the training aliases require the TRAIN
+partition. The compatibility argument `require_train_partition` must be
+exactly true. Disabling the filter raises before any update.
+
 ## Feedback comparisons on a fixed population
 
 [The ablation runner](../../../optimizers/logic_theorem_optimizer/proof_feedback_ablation.py)

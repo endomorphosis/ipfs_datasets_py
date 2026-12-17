@@ -2725,7 +2725,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     Index-conditioned availability requires the complete V4 handoff and its
     independently selected checkpoint-wire digest. Without the handoff,
     availability is measured relative to the supplied candidate bank.
-    Query eligibility uses the frozen producer's reported exclusions.
+    Query eligibility uses the frozen producer's reported exclusions. When
+    recorded, the source and input identities for each query must agree
+    across methods. A source-only abstention needs no vector or split fields.
     Absent exact counterparts have no conditional-match denominator. Unknown
     semantic relevance remains unscored, even when payload fields match.
     """
@@ -2833,6 +2835,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             pair=pairs['cases'][i*n+j];grid[qid][cid]=pair['scores']
             details.append(dict(query_id=qid,candidate_id=cid,candidate_payload_shape_supported=pair['candidate_payload_shape_supported'],scores=pair['scores']))
     common=None;order=None;methods={};eligible_by_query={}
+    query_sources, query_inputs = {}, {}
+    input_digest_fields = ('query_input_sha256', 'query_vector_sha256')
+    input_split_fields = ('source_split', 'split_sample_id', 'source_exposure_group')
     identity_fields=('checkpoint_sha256','current_index_handoff_sha256','query_input_sha256','query_lane_bundle_sha256')
     v4_schema = 'legal-joint-retrieval-result/v4'
     for method,producer in ranked.items():
@@ -2878,6 +2883,19 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             need(status in ('retrieved','abstained') and type(chosen) is list
                  and all(identity(key) and key in bank for key in chosen) and len(chosen)==len(set(chosen)),
                  'complete unique known ranked candidates required')
+            source = row.get('source_sha256')
+            need('source_sha256' not in row or pin(source), 'reported query source digest is invalid')
+            need(query_sources.setdefault(qid, source) == source,
+                 'retrieval methods have different reported query sources')
+            inputs = {field: row[field] for field in input_digest_fields + input_split_fields if field in row}
+            need(all(pin(inputs[field]) for field in input_digest_fields if field in inputs)
+                 and all(identity(inputs[field]) for field in input_split_fields if field in inputs),
+                 'reported query input identities are invalid')
+            # A regular abstention omits input/vector and split details. With
+            # no reported details it participates only in the source check.
+            if status == 'retrieved' or inputs:
+                need(query_inputs.setdefault(qid, inputs) == inputs,
+                     'retrieval methods have different reported query input identities')
             excluded=row.get('excluded_examples');need(type(excluded) is list,'explicit query candidate exclusions required')
             excluded_ids=[]
             for item in excluded:

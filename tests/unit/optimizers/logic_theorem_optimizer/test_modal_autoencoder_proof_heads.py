@@ -314,6 +314,45 @@ def test_untrusted_stale_holdout_invalid_and_duplicate_feedback_never_train(curr
     assert autoencoder.state.applied_proof_feedback_ids == [trusted.record_id]
 
 
+def test_holdout_proof_feedback_is_evaluation_only_even_with_training_override(current_proof_sample) -> None:
+    versions = _versions()
+    record, target = _bound_record(
+        current_proof_sample,
+        "evaluation-only",
+        versions=versions,
+        partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=1.0),
+        deterministic_trusted=False,
+        route_statuses={},
+        backend_outcomes={},
+        minimal_failing_contract={
+            "contract_id": "legal-ir-view/deontic-ir/v1",
+            "failure_code": "missing_exception_scope",
+            "failing_fields": ["formulas.exceptions"],
+            "deterministic": True,
+            "evidence_id": "holdout-contract-evidence",
+        },
+    )
+    assert record.partition.value == "holdout" and target.matches(record)
+    autoencoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = autoencoder.state.to_dict()
+
+    evaluation = autoencoder.evaluate_proof_auxiliary_heads([record], expected_versions=versions)
+    assert evaluation["eligible_count"] == 1
+    assert autoencoder.state.to_dict() == before
+    targets = {target.obligation_id: target}
+    default_training = autoencoder.train_proof_auxiliary_heads(
+        [record], current_proof_targets=targets, expected_versions=versions,
+    )
+    assert default_training["skipped_holdout_count"] == 1 and default_training["applied_count"] == 0
+
+    with pytest.raises(ValueError, match="proof auxiliary training requires the TRAIN partition"):
+        autoencoder.train_proof_auxiliary_heads(
+            [record], current_proof_targets=targets, expected_versions=versions,
+            require_train_partition=False, learning_rate=0.0,
+        )
+    assert autoencoder.state.to_dict() == before
+
+
 def test_proof_updates_cannot_override_primary_objective_parameters(current_proof_sample) -> None:
     state = ModalAutoencoderTrainingState(
         decoded_embeddings={"sample": [0.1, 0.2]},

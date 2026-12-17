@@ -464,6 +464,16 @@ passes and one optional Z3 skip. The selection excluded nine installed
 Lean cases and one managed SQL case. These tests used fictional inputs
 and an in-memory learner. No production weights changed.
 
+## Reserve held-out proof feedback for evaluation
+
+LIR-20, LIR-22 and LIR-23. A training override could select held-out proof
+records. The auxiliary trainer now refuses the override before touching
+weights. The [evaluation checks](ARCHITECTURE.md#compare-methods-on-the-same-evidence)
+also refuse mixed query identities and round trips whose outer error
+contradicts the completed stages. They preserve source-only abstentions
+and L1 credit on genuine reparse failures. These checks use authored
+examples and establish no improvement in learned accuracy.
+
 ## Bind proof feedback to the current toolchain and split
 
 LIR-22 now requires the complete [checked toolchain identity](ARCHITECTURE.md#checked-proof-strategies)
