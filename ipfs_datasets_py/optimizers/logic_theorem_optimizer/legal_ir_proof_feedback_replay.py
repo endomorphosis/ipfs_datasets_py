@@ -17,7 +17,7 @@ current execution policy. Cache records are content checked before use and
 written atomically. Changes to policy, bounds, tools or trust create a new
 cache namespace. The authority profile also versions this fingerprint.
 Earlier cache rows retain their bytes and require fresh execution to supply
-current feedback because their flattened flags cannot prove alias agreement.
+current feedback because they cannot recover omitted route or alias evidence.
 
 Only bounded categorical fields and digests are serialized.  In particular,
 statements, decoded text, prompts, proof scripts, solver output, historical
@@ -49,6 +49,8 @@ from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer_translation im
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import (
     LEGAL_IR_OBLIGATION_SCHEMA_VERSION,
     LegalIRProofObligation,
+    _require_graph_document_hashes,
+    _selected_graph_document_hashes,
 )
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
     KernelReconstructionFeedback,
@@ -60,6 +62,7 @@ from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (
     LegalIRProofRouteResult,
     ProofTrustLevel,
+    _require_matching_goal,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler import (
     GlobalResourceScheduler,
@@ -83,7 +86,7 @@ LEGAL_IR_HISTORICAL_HAMMER_EXECUTION_RESULT_SCHEMA_VERSION = (
 
 # This fixed profile versions the authority-validation contract, independently
 # of preserved transport schemas and historical receipt/source identities.
-LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE = "strict-proof-boolean-authority-v3"
+LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE = "strict-proof-boolean-authority-v7"
 
 
 CANONICAL_HISTORICAL_CYCLE_FILE_COUNT = 115
@@ -207,6 +210,10 @@ class HistoricalHammerCacheIntegrityError(HistoricalHammerReplayError):
 
 class HistoricalHammerExecutionError(HistoricalHammerReplayError):
     """A configured current proof executor is malformed or unavailable."""
+
+
+class _HistoricalHammerRouteBindingError(HistoricalHammerExecutionError):
+    """The routed proof does not bind the selected replay obligation."""
 
 
 class ReplayFailureClass(str, Enum):
@@ -489,6 +496,30 @@ class HistoricalHammerObligation:
     def replay_obligation_id(self) -> str:
         return f"historical-hammer-{self.digest[:32]}"
 
+    def _computed_address(self) -> str:
+        return _digest_identifier(
+            {
+                "execution_metadata": self.execution_metadata,
+                "kind": self.kind,
+                "legal_ir_view": self.legal_ir_view,
+                "logic_family": self.logic_family,
+                "premise_hints": list(self.premise_hints),
+                "statement": self.statement,
+            },
+            "historical-hammer-obligation",
+        )
+
+    def _checked_copy(self) -> "HistoricalHammerObligation":
+        # Inventory fields include nested mutable semantic slots. Keep the
+        # caller, executor and cache/feedback coordinator on separate copies.
+        current = replace(
+            self, premise_hints=tuple(self.premise_hints),
+            execution_metadata=_json_ready(self.execution_metadata),
+        )
+        if current.content_address != current._computed_address():
+            raise HistoricalHammerInventoryError("historical obligation content address mismatch")
+        return current
+
     def to_legal_ir_obligation(self) -> LegalIRProofObligation:
         """Build a fresh current-schema obligation for the current router."""
 
@@ -561,15 +592,19 @@ def _candidate_from_mapping(
         key: _bounded_execution_value(metadata[key])
         for key in sorted(_EXECUTION_METADATA_KEYS.intersection(metadata))
     }
-    identity = {
-        "execution_metadata": execution_metadata,
-        "kind": kind,
-        "legal_ir_view": legal_ir_view,
-        "logic_family": logic_family,
-        "premise_hints": list(hints),
-        "statement": statement,
-    }
-    digest = replay_content_digest(identity)
+    # Graph edge text alone cannot distinguish the same triple in two
+    # documents, or two occurrences of a triple in one document.
+    if kind == "knowledge_graph_edge_typing":
+        if "document_hash" in metadata:
+            pin = metadata["document_hash"]
+            if type(pin) is not str or not pin.strip() or len(pin) > 2048:
+                raise HistoricalHammerInventoryError("invalid graph document hash")
+            execution_metadata["document_hash"] = pin
+        if "triple_index" in metadata:
+            position = metadata["triple_index"]
+            if type(position) is not int or position < 1:
+                raise HistoricalHammerInventoryError("invalid graph triple index")
+            execution_metadata["triple_index"] = position
     original_id = (
         value.get("obligation_id") or metadata.get("obligation_id") or value.get("id") or ""
     )
@@ -579,8 +614,8 @@ def _candidate_from_mapping(
             "json_pointer_sha256": replay_content_digest(list(pointer)),
         }
     )
-    return HistoricalHammerObligation(
-        content_address=f"historical-hammer-obligation-{digest}",
+    candidate = HistoricalHammerObligation(
+        content_address="",
         kind=kind,
         legal_ir_view=legal_ir_view,
         logic_family=logic_family,
@@ -591,6 +626,7 @@ def _candidate_from_mapping(
         statement=statement,
         execution_metadata=execution_metadata,
     )
+    return replace(candidate, content_address=candidate._computed_address())
 
 
 @dataclass(frozen=True, slots=True)
@@ -870,6 +906,30 @@ class ReplayExecutorContext:
     trusted_root_ids: tuple[str, ...]
 
 
+def _require_bound_route(
+    route: LegalIRProofRouteResult,
+    candidate: HistoricalHammerObligation,
+    context: ReplayExecutorContext,
+) -> None:
+    goal = route.hammer_result.goal
+    if (
+        context.obligation_content_address != candidate.content_address
+        or route.obligation_id != candidate.replay_obligation_id
+        or route.checked_statement != candidate.statement
+        or goal.statement != candidate.statement
+        or not isinstance(goal.metadata, Mapping)
+        or goal.metadata.get("obligation_id") not in (None, "", candidate.replay_obligation_id)
+        or goal.metadata.get("replay_content_address") not in (None, "", candidate.content_address)
+    ):
+        raise _HistoricalHammerRouteBindingError(
+            "routed proof does not match the selected replay obligation and statement"
+        )
+    try:
+        _require_matching_goal(candidate.to_legal_ir_obligation(), goal)
+    except ValueError as exc:
+        raise _HistoricalHammerRouteBindingError(str(exc)) from exc
+
+
 @dataclass(frozen=True, slots=True)
 class ReplayExecutorResult:
     """Bounded current-execution receipt accepted by the replay trust gate."""
@@ -918,11 +978,13 @@ class ReplayExecutorResult:
             "checker",
             "trust_root_id",
         ):
-            value = str(getattr(self, name))
-            if value and _safe_identifier(value, fallback="") != value:
+            value = getattr(self, name)
+            if not isinstance(value, str) or (value and _safe_identifier(value, fallback="") != value):
                 raise HistoricalHammerExecutionError(
                     f"executor result {name} is not a bounded identifier"
                 )
+        if self.schema_version != LEGAL_IR_HISTORICAL_HAMMER_EXECUTION_RESULT_SCHEMA_VERSION:
+            raise HistoricalHammerExecutionError("unexpected executor result schema")
         for family in self.selected_premise_families:
             if _safe_identifier(family) != family:
                 raise HistoricalHammerExecutionError(
@@ -957,7 +1019,24 @@ class ReplayExecutorResult:
         }
 
     @classmethod
+    def _from_cache_dict(cls, value: Mapping[str, Any]) -> "ReplayExecutorResult":
+        # The cache writer always emits the complete flat result. Loose executor
+        # aliases and defaults must never turn a prior refusal into a proof.
+        fields = dict(value)
+        families = fields.get("selected_premise_families")
+        if "route_result" in fields or not isinstance(families, list):
+            raise ValueError("invalid cached replay fields")
+        fields["selected_premise_families"] = tuple(families)
+        result = cls(**fields)
+        if result.to_cache_dict() != value:
+            raise ValueError("incomplete cached replay result")
+        return result
+
+    @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "ReplayExecutorResult":
+        if value.get("route_result") is not None:
+            raise _HistoricalHammerRouteBindingError("attached routes require a typed executor result")
+
         def supplied_sections(*names: str) -> tuple[dict[str, Any], ...]:
             return tuple(_mapping(raw) for name in names if (raw := value.get(name)))
 
@@ -1031,13 +1110,8 @@ class ReplayExecutorResult:
                 )
             ),
             translation_status=_safe_identifier(
-                str(
-                    first(
-                        value.get("translation_status"),
-                        receipt.get("translation_status"),
-                        default="success",
-                    )
-                ).lower()
+                str(value.get("translation_status", receipt.get("translation_status", "success"))).lower(),
+                fallback="",
             ),
             backend=_safe_identifier(
                 first(value.get("backend"), receipt.get("backend"), default="unknown")
@@ -1075,12 +1149,7 @@ class ReplayExecutorResult:
             reconstruction_status=reconstruction_status,
             checker=checker,
             trust_root_id=_safe_identifier(
-                first(
-                    value.get("trust_root_id"),
-                    receipt.get("trust_root_id"),
-                    checker,
-                    default="",
-                ),
+                value.get("trust_root_id", receipt.get("trust_root_id", checker)),
                 fallback="",
             ),
             selected_premise_families=tuple(
@@ -1103,6 +1172,7 @@ class ReplayExecutorResult:
         context: ReplayExecutorContext,
         trust_root_id: str = "",
     ) -> "ReplayExecutorResult":
+        _require_bound_route(route_result, candidate, context)
         receipt = reconstruction_receipt_from_hammer_result(
             route_result.hammer_result,
             obligation_id=candidate.replay_obligation_id,
@@ -1158,7 +1228,8 @@ class ReplayExecutorResult:
             backend=_safe_identifier(backend),
             backend_proved=receipt.backend_proved,
             proof_checked=bool(
-                receipt.native_reconstruction_verified
+                route_result.trust_satisfied
+                and receipt.native_reconstruction_verified
                 and route_result.trust_level >= ProofTrustLevel.KERNEL
             ),
             trusted=receipt.trusted,
@@ -1211,11 +1282,27 @@ class CurrentLegalIRHammerExecutor:
         self.sample_or_document = sample_or_document
         self.trust_root_id = trust_root_id
 
+    def _check_source(self, candidate: HistoricalHammerObligation, document: Any) -> None:
+        """Check both the submitted document and the current binding across callbacks."""
+        if candidate.kind != "knowledge_graph_edge_typing":
+            return
+        hashes = _selected_graph_document_hashes((candidate.to_legal_ir_obligation(),))
+        try:
+            _require_graph_document_hashes(hashes, document)
+            current = self.sample_or_document
+            if current is not document:
+                _require_graph_document_hashes(hashes, current)
+        except ValueError as exc:
+            raise _HistoricalHammerRouteBindingError(str(exc)) from exc
+
     def __call__(
         self,
         candidate: HistoricalHammerObligation,
         context: ReplayExecutorContext,
     ) -> ReplayExecutorResult:
+        selected = candidate._checked_copy()
+        document = self.sample_or_document
+        self._check_source(selected, document)
         router_policy = getattr(self.proof_router, "policy", None)
         configured_timeout = getattr(router_policy, "total_timeout_seconds", None)
         if configured_timeout is not None and not math.isclose(
@@ -1236,25 +1323,23 @@ class CurrentLegalIRHammerExecutor:
                 raise HistoricalHammerExecutionError(
                     "current proof router policy fingerprint does not match replay policy"
                 )
-        obligation = candidate.to_legal_ir_obligation()
         goal = HammerGoal(
-            candidate.statement,
-            name=candidate.replay_obligation_id,
+            selected.statement,
+            name=selected.replay_obligation_id,
             metadata={
-                "obligation_id": candidate.replay_obligation_id,
-                "replay_content_address": candidate.content_address,
+                "obligation_id": selected.replay_obligation_id,
+                "replay_content_address": selected.content_address,
             },
         )
-        premises = self.premises(candidate) if callable(self.premises) else self.premises
+        premises = tuple(self.premises(candidate) if callable(self.premises) else self.premises)
+        self._check_source(selected, document)
         route_result = self.proof_router.route(
-            obligation,
-            goal,
-            tuple(premises),
-            sample_or_document=self.sample_or_document,
+            selected.to_legal_ir_obligation(), goal, premises, sample_or_document=document,
         )
+        self._check_source(selected, document)
         return ReplayExecutorResult.from_route_result(
             route_result,
-            candidate=candidate,
+            candidate=selected,
             context=context,
             trust_root_id=self.trust_root_id,
         )
@@ -1443,13 +1528,17 @@ class HistoricalHammerReplayCache:
                 raise ValueError("cache execution key mismatch")
             if envelope.get("content_sha256") != replay_content_digest(addressed):
                 raise ValueError("cache digest mismatch")
-            return ReplayExecutorResult.from_mapping(result_payload)
+            return ReplayExecutorResult._from_cache_dict(result_payload)
         except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
             raise HistoricalHammerCacheIntegrityError(
                 f"invalid replay cache entry {execution_key}"
             ) from exc
 
     def put(self, execution_key: str, result: ReplayExecutorResult) -> bool:
+        if result.route_result is not None:
+            raise HistoricalHammerCacheIntegrityError(
+                "an attached route requires coordinator validation before caching"
+            )
         path = self.path_for(execution_key)
         self.entries.mkdir(parents=True, exist_ok=True)
         addressed = {
@@ -1619,6 +1708,30 @@ class HistoricalHammerProofFeedbackReplay:
         context: ReplayExecutorContext,
     ) -> ReplayExecutorResult:
         if isinstance(raw, ReplayExecutorResult):
+            # Revalidate the original flags before a live route can replace
+            # the wrapper's receipt fields. Keep a private snapshot for replay.
+            raw = replace(raw, selected_premise_families=tuple(raw.selected_premise_families))
+            route = raw.route_result
+            if route is None:
+                return raw
+            if not isinstance(route, LegalIRProofRouteResult):
+                raise _HistoricalHammerRouteBindingError("invalid attached replay route")
+            _require_bound_route(route, candidate, context)
+            # The cache omits live routes. Check a would-be positive against
+            # the routed reconstruction before its wrapper can be persisted.
+            if _classify_result(raw, candidate=candidate, context=context) == ReplayFailureClass.NONE:
+                actual = ReplayExecutorResult.from_route_result(
+                    route, candidate=candidate, context=context, trust_root_id=raw.trust_root_id,
+                )
+                if (
+                    _classify_result(actual, candidate=candidate, context=context) != ReplayFailureClass.NONE
+                    or raw.backend != actual.backend
+                    or raw.checker != actual.checker
+                ):
+                    raise _HistoricalHammerRouteBindingError("executor proof disagrees with attached route")
+                # Persist the receipt IDs and premise selection derived from
+                # the verified route. The cached form omits the live route.
+                return actual
             return raw
         if isinstance(raw, LegalIRProofRouteResult):
             return ReplayExecutorResult.from_route_result(raw, candidate=candidate, context=context)
@@ -1627,6 +1740,12 @@ class HistoricalHammerProofFeedbackReplay:
         raise HistoricalHammerExecutionError(
             f"executor returned unsupported type {type(raw).__name__}"
         )
+
+    def _check_current_source(self, candidate: HistoricalHammerObligation) -> None:
+        # A cache hit bypasses the current router. Apply its source check
+        # here too, using the document actually selected by the adapter.
+        if isinstance(self.executor, CurrentLegalIRHammerExecutor):
+            self.executor._check_source(candidate, self.executor.sample_or_document)
 
     def _execute_one(
         self,
@@ -1649,8 +1768,11 @@ class HistoricalHammerProofFeedbackReplay:
                 timeout=self.policy.resource_wait_timeout_seconds,
                 request_id=execution_key,
             )
+        requested = candidate._checked_copy()
         with lease_context:
-            raw = self.executor(candidate, context)
+            raw = self.executor(requested, context)
+        if requested._computed_address() != candidate.content_address:
+            raise _HistoricalHammerRouteBindingError("executor changed the replay obligation")
         return self._coerce_result(raw, candidate=candidate, context=context)
 
     def _outcome(
@@ -1721,12 +1843,20 @@ class HistoricalHammerProofFeedbackReplay:
             else load_historical_hammer_obligations(inputs)
         )
         self.policy.validate_inventory(inventory)
+        inventory = replace(inventory, obligations=tuple(item._checked_copy() for item in inventory.obligations))
         outcomes: dict[str, HistoricalHammerReplayOutcome] = {}
         pending: list[tuple[HistoricalHammerObligation, str]] = []
         for candidate in inventory.obligations:
             execution_key = self._execution_key(candidate)
             try:
                 cached = self.cache.get(execution_key)
+                if cached is not None:
+                    self._check_current_source(candidate)
+            except _HistoricalHammerRouteBindingError:
+                outcomes[candidate.content_address] = self._failure_outcome(
+                    candidate, execution_key, ReplayFailureClass.RECEIPT_MISMATCH
+                )
+                continue
             except HistoricalHammerCacheIntegrityError:
                 outcomes[candidate.content_address] = self._failure_outcome(
                     candidate, execution_key, ReplayFailureClass.CACHE_INTEGRITY
@@ -1756,8 +1886,15 @@ class HistoricalHammerProofFeedbackReplay:
                     candidate, execution_key = futures[future]
                     try:
                         result = future.result()
-                        self.cache.put(execution_key, result)
+                        self._check_current_source(candidate)
+                        # Only _coerce_result has both the candidate and the
+                        # policy context needed to validate the live route.
+                        self.cache.put(execution_key, replace(result, route_result=None))
                         outcome = self._outcome(candidate, execution_key, result, cache_hit=False)
+                    except _HistoricalHammerRouteBindingError:
+                        outcome = self._failure_outcome(
+                            candidate, execution_key, ReplayFailureClass.RECEIPT_MISMATCH
+                        )
                     except HistoricalHammerCacheIntegrityError:
                         outcome = self._failure_outcome(
                             candidate,
