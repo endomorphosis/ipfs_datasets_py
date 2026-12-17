@@ -3325,7 +3325,14 @@ def _reviewed_definition_application_lean(selection, units, applications, native
             + " " + native._string(definition["head_symbol"]) + " " + native._string(definition["head_roles"][0]))
         exact_name = "unit_" + n + "_expansion_source_exact"
         statement = ": " + source + " [" + ", ".join(targets) + "] = some expandedNormAst_" + n
-        append("theorem ", exact_name, " ", statement, " := by\n  rfl\n#print axioms ", exact_name, "\n")
+        proof = "rfl"
+        if is_mixed:
+            # The denotation skips unused predicates. Check the complete emitted
+            # role table separately against the selected application ledger.
+            statement += (" ∧ " + mix + ".mixedRoleRowsValue expandedNormRoles_" + n + " = "
+                          + native._counted_json_value(row["expanded_argument_roles"]))
+            proof = "exact ⟨rfl, rfl⟩"
+        append("theorem ", exact_name, " ", statement, " := by\n  ", proof, "\n#print axioms ", exact_name, "\n")
         names.append(module + "." + exact_name)
         bindings.append({"theorem": names[-1], "binding": {"kind": "whole_norm_expansion_source_exact", "unit_id": unit["unit_id"],
             "original_typed_expression_sha256": row["original_typed_expression_sha256"],
