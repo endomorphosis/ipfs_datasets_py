@@ -5755,6 +5755,16 @@ are no proof, training or admission credits from this projection.
 Authored type fixtures cover both families. Native validation still
 requires a genuine type capture under an admitted operator.
 
+Use the existing `retained-type-eligibility` command with
+`--profile source-bound-physical-modal-v7` to save or reload a V7
+claim handoff. Select the graph and unit independently of the report.
+The selected request must use `physical-whole-project-output/v1`.
+The CLI replays the pinned observer and probe inputs. A reload compares
+the entire saved handoff with the regenerated claim and keeps the same
+declared eligibility views. The receipt includes the handoff CID and
+projection digest. The V4 profile remains the default. Both profiles
+use the existing one MiB limit for the bundled probe input.
+
 ## Evidence607 — Exact required citation scoring
 
 External benchmark citation credit now requires the selected U.S. Code section and full case-sensitive subdivision path. Dotted and plain reporter abbreviations and subdivision spacing are accepted. Citations grouped together for split assignment still earn credit individually. Unparsed text retains its normalization under a separate key, and repeated terminal periods fail structured recognition. The first focused run reproduced ten failures. Three additional cases exposed key collisions and malformed punctuation before the follow-up fix. The final run passed 60 owning and nine downstream gate tests. Packet and split identities remain stable. [Citation scorer fixture evidence](/tmp/P8-external-citation-identity-private-y3MYOQWy/actual-exact-citation-benchmark-qualification.json)
