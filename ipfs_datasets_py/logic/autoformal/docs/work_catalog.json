@@ -367,7 +367,9 @@
         "prepare_nested",
         "prove_branches",
         "local_branches",
-        "build_tree_corpus"
+        "build_tree_corpus",
+        "local_tree_corpus",
+        "build_term_contexts"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -597,7 +599,9 @@
         "branch_templates",
         "nested_contrasts",
         "nested_effects",
-        "nested_proofs"
+        "nested_proofs",
+        "definition_contexts",
+        "meaning_proofs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

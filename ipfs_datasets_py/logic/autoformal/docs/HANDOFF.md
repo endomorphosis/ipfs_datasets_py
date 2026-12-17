@@ -2,6 +2,17 @@
 
 ## USLM 119-102
 
+[Term contexts](guides/uscode_source_coordinates.md#comparing-term-meanings-across-contexts)
+extend the quoted inventory to 32,194 conditional bindings and 5,989
+unresolved occurrences. The v2 comparison withholds 210 modified or
+otherwise indirect references. The 1,197 proposed transfers include
+40 inclusions and 14 exclusions. Keep these one-way. All 43,085 Lean
+observations matched. Each of 895,052 comparable pairs has a compatible
+model. Sharing identical descriptions allows 625 of 724 same-frame pairs
+to give opposite answers under some assignments. Keep the actual witness
+and scope assumptions. No independent reviewer or assignment of a
+preferred meaning is required.
+
 [Nested list comparisons](guides/uscode_source_coordinates.md#nested-lists-and-changing-one-connector)
 recovered 12,156 structures and 7,504 outer rule hypotheses. Lean
 replayed 224,126 records including 28,935 distinguishing or compatible

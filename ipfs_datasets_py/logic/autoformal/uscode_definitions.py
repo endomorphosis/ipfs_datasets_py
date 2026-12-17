@@ -4062,3 +4062,665 @@ def build_tree_corpus(*, out, **local):
               "passed":imported["passed"] and replay["passed"] and replay["rows"] == counts["observed_rows"]}
     (out/"receipt.json").write_bytes(wire(result))
     return result
+
+
+_MEANINGS = "legal-uslm-term-contexts/v2"
+_MEANING_SUFFIX = re.compile(r"(?:[.;]|; (?:and|or))$")
+_RENAMED = re.compile(r'\b(?:given (?:to )?|assigned (?:to )?)(?:the )?term [“"]([^“”"]+)[”"]', re.I)
+
+
+_REFERENCE_FORM = re.compile(
+    r"(?:(?:given|assigned|provided|ascribed|prescribed)(?: (?:to |for )?"
+    r"(?:(?:the|that|such) term(?: <quoted>)?|it))?|set forth|stated|as|described|"
+    r"(?:that|such) term has) (?:in|by|under)")
+# The citation may supply both the act name and a US Code address in parentheses.
+_PARENTHETIC = re.compile(
+    r"(?P<lead>.+? (?:in|by|under)) section [0-9a-zA-Z–\-()]+ of the [A-Za-z0-9 ,’'&\-]+ \(")
+
+
+def _reference_form(phrase, start, reference):
+    """Allow a direct locator or a parenthetical US Code address. Preserve any extra language."""
+    a,b = reference["range"]
+    require(0 <= a-start < b-start <= len(phrase), "reference not in definition complement")
+    lead = phrase[:a-start].rstrip()
+    tail = phrase[b-start:].strip()
+    named = _PARENTHETIC.fullmatch(lead)
+    if named and tail == ")":
+        lead = named["lead"]
+        shape = "parenthetical_candidate"
+    elif tail not in ("",", United States Code"):
+        return "extra_tail"
+    else:
+        shape = "direct_candidate"
+    simplified = re.sub(r'“[^“”]+”|"[^"]+"',"<quoted>",lead)
+    if _REFERENCE_FORM.fullmatch(simplified) is None:
+        return "extra_prefix"
+    return shape
+
+
+def _term_part(r, text, pieces, at_block, block, prior):
+    """Recover one candidate complement, with the original flags and every open dependency.
+
+    Never turn a reference into a definition by stripping the locator. The relative offsets
+    are in the original normalized block. A whole phrase is a free predicate under a
+    separate completion assumption, even when it contains further operators.
+    """
+    from . import legal_flat_scope_dependencies_v3 as flat
+
+    head, verb = r["head"], r["cue"]
+    a, b = head["char_start"], head["char_end"]
+    c, e = verb["char_start"], verb["char_end"]
+    require(0 < a < b < c < e <= len(text) and head == _span(text,a,b) and
+            verb == _span(text,c,e) and r["text_sha256"] == sha(text.encode()) and
+            r["end"] == len(text) and r["operator"] == _OPERATORS.get(verb["text"].lower())
+            and r["id"] == f'{r["member"]}:{r["block"]}:{a}' and
+            any(m.end()==e and (m.start("curly")==a or m.start("straight")==a)
+                for m in _CUE.finditer(text)), "misbound definition")
+    part = next(p for p in pieces if p[5] <= a < p[5]+len("".join(p[8:11])))
+    start = part[5]
+    end = start+len("".join(part[8:11]))
+    require((r["block"],r["node"],r["owner"] or 0) == part[:3] and
+            text[start:end] == "".join(part[8:11]) and
+            r["region_offsets"] == list(pieces[0][3:5]), "misbound source part")
+    different = [v["id"] for v in at_block if v["id"] != r["id"]
+                 and start <= v["head"]["char_start"] < end]
+    references = []
+    for link in (block or {}).get("references", ()):
+        x,y = link["range"]
+        require(0 <= x < y <= len(text) and link["span_sha256"] == sha(text[x:y].encode()),
+                "misbound definition link")
+        if e <= x and y <= end:
+            references.append(link)
+    tail = _MEANING_SUFFIX.search(text,start,end)
+    stop = tail.start() if tail and tail.start()>e else max(e,end)
+    lo,hi = flat._trim(text,e,stop)
+    if hi<lo:
+        hi=lo
+    predicate = text[lo:hi]
+    gap = None
+    if prior in ("flat","nested"):
+        # The existing collective projection includes the numbered material as one slot.
+        # Never alias a bare introduction to a complete complement.
+        lo = hi = e
+        predicate = ""
+    elif e>end or different:
+        gap = "crosses_part" if e>end else "several_heads"
+    elif "status_or_owner" in r["gaps"] or "empty_or_reflexive" in r["gaps"]:
+        gap = "blocked_source"
+    elif not tail or lo < e or end <= e or not predicate or not any(x.isalnum() for x in predicate):
+        gap = "incomplete_complement"
+    elif len(predicate.encode())>_MAX_LITERAL_BYTES or verb["text"] != verb["text"].lower():
+        gap = "outside_lexical_profile"
+    elif head["text"].casefold()==predicate.casefold():
+        gap = "reflexive"
+    elif flat._protect(text[start:end])[1]:
+        gap = "literal_boundary"
+    elif not r["operator"] and verb["text"] not in ("has the meaning","shall have the meaning"):
+        gap = "other_relation"
+    if prior == "single":
+        require(r["readings"] and r["operator"] and not r["gaps"] and
+                r["readings"]["opaque"]["span"] == _span(text,lo,hi), "different prior atom")
+        # Preserve the actual prior result even if the added boundary screen would abstain.
+        gap = None
+    if e>end:
+        lo=hi=e
+        predicate=""
+    links = _RENAMED.findall(predicate)
+    label = links[0] if len(links)==1 else head["text"]
+    form = None
+    if not r["operator"] and gap is None:
+        if len(links)>1 or (not links and re.search(r'[“”"]',predicate)):
+            gap="ambiguous_reference_label"
+        elif len(references)!=1 or references[0]["status"]!="unique_address":
+            gap="unresolved_locator"
+        else:
+            form = _reference_form(predicate,lo,references[0])
+            if form in ("extra_prefix","extra_tail"):
+                gap = "qualified_reference"
+    return {"id": r["id"], "member": r["member"], "block": r["block"], "node":r["node"],
+        "owner":r["owner"], "frame":r["frame"], "scope":r["scope"], "original_sha256":sha(wire(r)),
+        "block_sha256":r["text_sha256"], "surroundings":r["surroundings"], "split":r["source_join"].get("split"),
+        "head":head, "cue":verb, "selector":r["operator"], "part":[start,end], "flags":part[6],
+        "kind":part[7], "range":[lo,hi], "phrase":predicate, "other_heads":different,
+        "prior":prior, "gaps":r["gaps"], "gap":gap, "references":references,
+        "reference_form":form, "lookup":label if not r["operator"] else None, "targets":[], "target":None,
+        **_LIMITS}
+
+
+def _definition_roots(local):
+    old = {}
+    pieces = defaultdict(set)
+    for kind, loader, source in (("flat",_list_records,"lists"),("nested",_nested_records,"nested")):
+        meta, rows = loader(local[source], local[source+"_sha256"])
+        require(all(meta[k] == local[k] for k in (
+            "inventory_sha256","crosswalk_sha256","bodies_sha256","navigation_sha256")), "different list inputs")
+        for row in rows:
+            if row["status"] != "hypothesis":
+                continue
+            for p in row["pieces"]:
+                pieces[row["member"],p["block"]].add(kind)
+            program = row["program"]
+            if program["family"]=="definition":
+                key = program["definition"]
+                require(key not in old, "duplicate collective head")
+                old[key] = kind, program, sha(wire(row))
+    return old, pieces
+
+
+def _term_sources(definitions, definitions_sha256, local):
+    from . import corpus_index as index
+
+    def load(k):
+        return _pinned_json(local[k]/"manifest.json", local[k+"_sha256"])
+    manifest = u.open_inventory(local["inventory"],manifest_sha256=local["inventory_sha256"])
+    original = _pinned_json(definitions/"manifest.json",definitions_sha256)
+    nav, graphs = load("navigation"),load("graphs")
+    bodies = _pinned_json(local["bodies"]/"receipt.json",local["bodies_sha256"])
+    require(original["schema"] == SCHEMA and graphs["schema"] == PROJECTION and
+            original["routes_sha256"] == bodies["routes_sha256"] and
+            original["crosswalk_sha256"] == local["crosswalk_sha256"] and
+            all(m["archive"]==manifest["archive_sha256"] and m["inventory_sha256"]==local["inventory_sha256"]
+                and all(m[k] is False for k in _LIMITS) for m in (original, graphs)) and
+            nav["graphs_sha256"]==local["graphs_sha256"] and nav["definitions_sha256"]==
+            graphs["definitions_sha256"]==definitions_sha256, "unrelated term sources")
+    prior, block_types = _definition_roots(local)
+    del block_types
+    heads, _, stream = index._linked_bodies(local["bodies"],bodies,local["navigation"],nav)
+    candidates = index._member_candidates(definitions,manifest,original,graphs)
+    terms = []
+    for m, items in candidates:
+        by_block = defaultdict(list)
+        for r in items:
+            by_block[r["block"]].append(r)
+        for ctx in u.contexts(local["inventory"],m):
+            member, number, text, pieces, block = next(stream)
+            require((member,number,text)==(ctx.member,ctx.row["block"],ctx.row["text"]), "different body stream")
+            records = by_block.pop(number, [])
+            for r in records:
+                key = r["id"]
+                h = heads.pop(key)
+                require(h["hypothesis_sha256"]==sha(wire(r)) and h["head"]==r["head"] and
+                        h["frame"]==r["frame"] and h["gaps"]==r["gaps"] and
+                        bool(h["readings"])==bool(r["readings"]), "different head navigation")
+                origin, root_digest = ("single" if r["readings"] else "residual"), None
+                if key in prior:
+                    origin, p, root_digest = prior.pop(key)
+                    require(not r["readings"] and p["head"]==r["head"] and p["cue"]==r["cue"] and
+                            p["frame"]==r["frame"] and p["mode"]==r["operator"], "wrong numbered definition")
+                record = _term_part(r,text,pieces,records,block,origin)
+                terms.append({**record, "path":[n["node"] for n in ctx.path], "numbered":root_digest,
+                              "sequence":len(terms)})
+        require(not by_block, "orphan original heads")
+    require(not heads and not prior and next(stream,None) is None and
+            len(terms)==original["counts"]["occurrences"], "incomplete term census")
+    return terms
+
+
+def _term_edges(terms):
+    """An exact XML location can contain zero, one or many matching heads. Keep them all."""
+    from . import legal_graph_dependencies as deps
+
+    by_name = defaultdict(list)
+    edges = []
+    graph = {}
+    for item in terms:
+        by_name[item["member"],item["head"]["text"]].append(item)
+        require(item["id"] not in graph and item["target"] is None and not item["targets"], "duplicate term")
+        graph[item["id"]] = item
+    for item in terms:
+        if item["selector"] or item["lookup"] is None:
+            continue
+        matches = []
+        for ref in item["references"]:
+            for member, node, _, _ in ref["destinations"]:
+                for other in by_name[member,item["lookup"]]:
+                    if node in other["path"]:
+                        matches.append(other["id"])
+        item["targets"] = sorted(set(matches))
+        if item["gap"] is not None:
+            continue
+        if len(matches)!=1:
+            item["gap"]="several_targets" if matches else "missing_target"
+            continue
+        target, = matches
+        item["target"]=target
+        edges.append({"dependent_id":item["id"],"dependency_id":target})
+    cycles = deps._cycles(graph, edges)
+    cycle_ids = {k for group in cycles for k in group}
+    for k in cycle_ids:
+        graph[k]["gap"]="cyclic_reference"
+    unresolved = set()
+    for i in terms:
+        chain, target = [], i
+        while target["target"] and not target["gap"]:
+            chain.append(target["target"])
+            target = graph[chain[-1]]
+            require(len(chain) <= len(edges), "undetected reference cycle")
+        if chain and target["gap"]:
+            unresolved.add(i["id"])
+        if chain and not target["gap"]:
+            require(target["selector"] in _OPERATORS.values(), "no definition at end of chain")
+            # Transport is conditional on valid reference, applicable context and matching sense.
+            # Copying a one-way rule as an equivalence would silently strengthen it.
+            i["selector"]=target["selector"]
+        i.update(chain=chain, terminal=target["id"] if not target["gap"] else None)
+    for k in unresolved:
+        graph[k]["gap"] = "unresolved_chain"
+    return {"edges":edges,"cycles":cycles,"identity_assumed":False}
+
+
+def local_tree_corpus(*, trees, trees_sha256, **local):
+    """Reopen the additive native library without treating captured programs as imports."""
+    parent, inputs, exe, records, _, _ = local_branches(**local)
+    checked = _checked_capture(trees, trees_sha256, parent={**_tree_pins(local),
+        "source_archive":parent["source_archive"]}, schema=_TREE_CORPUS, module="USCodeNested",
+        binaries=parent["binaries"], inputs=inputs)
+    return checked, inputs, exe, records
+
+
+def _meaning_terms(terms, records):
+    """Intern exact names, existing contexts and hypothesized predicate identities separately."""
+    from . import legal_relational_contrast as contrast
+
+    scopes, names, bodies, owners = {}, {}, {}, {}
+    lookup = {r["id"]:r for r in terms}
+    require(len(lookup)==len(terms), "duplicate term source")
+    for j,r in enumerate(terms):
+        require(j==r["sequence"] and (r["gap"] is None)==(r["terminal"] is not None), "invalid term census")
+        name = r["head"]["text"]
+        scope = scopes.setdefault(r["frame"],len(scopes))
+        label = names.setdefault(name,len(names))
+        owner = owners.setdefault((r["member"],r["owner"] or r["id"]),len(owners))
+        terminal = lookup[r["terminal"]] if r["terminal"] else None
+        if terminal:
+            key = r["selector"]
+            idx = contrast._collective_template(records,key)["index"]
+            actual = terminal["sequence"]
+            require(terminal["selector"]==key and not terminal["gap"] and terminal["id"]==terminal["terminal"]
+                    and ((not r["chain"] and j==actual) or (r["chain"] and r["chain"][-1]==terminal["id"])),
+                    "lost definition direction or endpoint")
+            body = ("numbered",terminal["numbered"]) if terminal["numbered"] else ("literal",terminal["phrase"])
+            require(body[1], "no collective phrase")
+            value = bodies.setdefault(body,len(bodies))
+            target = "t"+str(actual)
+            literal = "b"+str(value)
+        else:
+            key,idx,value,literal,target = "unresolved",None,None,"missing","unbound"
+        attrs = {"body":literal, "context":"c"+str(scope),"head":"h"+str(label),
+                 "origin":"n"+str(owner),"reading":key,"target":target}
+        require(tuple(attrs)==contrast._TERM_SLOTS, "unsupported occurrence frame")
+        fact, _ = contrast._slot_frame("occ"+str(j),attrs)
+        yield {**r,"frame_fact":fact,"scope_key":scope,"owner_key":owner,"label_key":label,
+               "body_key":value,"interpretation":key,"template_index":idx,"slot_values":attrs}
+
+
+def _context_cell(a,b):
+    """Three reference mappings. Never merge predicates merely because the label repeats."""
+    scope = 0 if a["scope_key"]==b["scope_key"] else (1 if a["owner_key"]==b["owner_key"] else 2)
+    body = (0 if a["body_key"] is None or b["body_key"] is None else
+            1 if a["terminal"]==b["terminal"] else 2 if a["body_key"]==b["body_key"] else 3)
+    return scope,body,a["interpretation"],b["interpretation"]
+
+
+def _meaning_profiles(rows, tables):
+    from itertools import combinations
+
+    groups = defaultdict(list)
+    for r in rows:
+        groups[r["label_key"]].append(r)
+    seen, totals = Counter(), Counter()
+    for key, group in groups.items():
+        if len(group)==1:
+            continue
+        cells = Counter(_context_cell(a,b) for a,b in combinations(group,2))
+        group_size = len(group)*(len(group)-1)//2
+        require(sum(cells.values())==group_size, "lost term pair")
+        seen.update(cells)
+        yield key,[r["sequence"] for r in group],cells
+
+    scope_names = ("same_frame","same_owner","different_owner")
+    body_names = ("missing","same_endpoint","same_phrase","different_slots")
+    cells = []
+    for (s,m,a,b),count in sorted(seen.items()):
+        values = {"scope":scope_names[s],"body":body_names[m],"left":a,"right":b,"pairs":count}
+        totals["same_spelling"]+=count
+        totals["scope:"+scope_names[s]]+=count
+        totals["body:"+body_names[m]]+=count
+        if m:
+            require("unresolved" not in (a,b), "unsupported predicate")
+            totals["pairs_compared"]+=count
+            totals["compared:"+scope_names[s]]+=count
+            for mapping, equality in (("free",False),("endpoint",m==1),("literal",m<=2)):
+                key = a+"/"+b+("/equal" if equality else "/free")
+                values[mapping]=key
+                c = tables[key]["projection"]["counts"]
+                totals[mapping+":conditional_conflict"]+=count*int(c["opposite"]>0)
+                totals[mapping+":coexistence"]+=count*int(c["coexist"]>0)
+                totals[mapping+":no_shared_model"]+=count*int(not c["coexist"])
+                totals[mapping+":jointly_active"]+=count*int(
+                    c["joint_active_present"]+c["joint_active_absent"]>0)
+                totals[mapping+":opposite_assignments"]+=count*c["opposite"]
+                totals[mapping+":assignments"]+=count*tables[key]["projection"]["contexts"]
+                totals[mapping+":separate_conflicts"]+=count*tables[key]["separate_conflicts"]
+                totals[mapping+":"+scope_names[s]+":conditional_conflict"]+=count*int(c["opposite"]>0)
+        else:
+            totals["pairs_incomplete"]+=count
+        cells.append(values)
+    yield None, cells, totals
+
+
+def _meaning_sweep(terms, edges, records, out):
+    from . import legal_relational_contrast as contrast, corpus_index as index
+
+    ops = (*contrast._CONTEXT_OPS,"unresolved")
+    tables = contrast.definition_contexts(records)
+    selected = {}
+    expected, ledger = bytearray(), bytearray()
+    row = _tsv
+    counts = Counter()
+    for op in ops[:3]:
+        record = contrast._collective_template(records,op)
+        selector = index._formula_selector(tuple(record["program"]),record)
+        selected[op] = selector
+        require(set(selector["markers"])=={"HeadMarker","GroupMarker"}, "unexpected collective symbols")
+        ledger.extend(row("D",op,selector["index"]))
+        expected.extend(row("D",op,selector["index"],"1001" if op=="equivalence" else
+                            "1110" if op=="exclusion" else "1101"))
+    for k,q in tables.items():
+        for case in q["cases"]:
+            x,y = map(int,case["values"])
+            ledger.extend(row("P",k,x,y))
+            bits = "".join(str(int(k in case["shared"])) for k in (False,True))
+            sep = "".join(str(int(v)) for v in case["separate_witness"])
+            expected.extend(row("P",k,x,y,bits,sep))
+            counts["comparison_cases"]+=1
+    rows = list(_meaning_terms(terms,records))
+    by_id = {r["id"]:r for r in rows}
+    with (out/"terms.jsonl").open("xb") as src,(out/"terms.flr").open("xb") as facts:
+        for r in rows:
+            src.write(wire(r))
+            facts.write((r["frame_fact"]+"\n").encode())
+            i, h, v = r["sequence"],r["head"],r["cue"]
+            s,a,c,e = h["char_start"],h["char_end"],v["char_start"],v["char_end"]
+            op = r["interpretation"]
+            chain = ",".join(str(by_id[k]["sequence"]) for k in r["chain"]) or "-"
+            incoming = [i,r["member"],r["block"],s,a,c,e,*r["range"],r["label_key"],r["scope_key"],
+                        r["owner_key"],"-" if r["body_key"] is None else r["body_key"],op,chain]
+            ledger.extend(row("T",*incoming))
+            expected.extend(row("T",r["id"],r["node"],r["owner"] or 0,h["utf8_start"],h["utf8_end"],
+                          h["text"],v["utf8_start"],v["utf8_end"],v["text"],r["phrase"],r["frame_fact"]))
+            counts["terms"]+=1
+            if r["reference_form"]:
+                counts["ref:"+r["reference_form"]]+=1
+            counts["prior:"+r["prior"]]+=1
+            counts["op:"+op]+=1
+            if r["gap"]:
+                counts["gap:"+r["gap"]]+=1
+            else:
+                counts["resolved_slots"]+=1
+                counts["conditional_new"]+=r["prior"]=="residual"
+                counts["with_prior_flags"]+=bool(r["gaps"])
+                counts["coordinated_original"]+=r["numbered"] is not None
+                counts["joined:"+str(r["split"])]+=1
+                if r["chain"]:
+                    counts["transported"]+=1
+                    counts["chain:"+str(len(r["chain"]))]+=1
+                    counts["transport:"+op]+=1
+                    counts["other_spelling"]+=r["head"]["text"]!=by_id[r["terminal"]]["head"]["text"]
+    counts["edges"] = len(edges["edges"])
+    counts["cycles"] = len(edges["cycles"])
+    counts["labels"] = len({r["label_key"] for r in rows})
+    counts["contexts"] = len({r["scope_key"] for r in rows})
+    counts["distinct_blocks"] = len({(r["member"],r["block"]) for r in rows if not r["gap"]})
+    counts["new_blocks"] = len({(r["member"],r["block"]) for r in rows if not r["gap"]}-
+                               {(r["member"],r["block"]) for r in rows if r["prior"]!="residual"})
+    totals = None
+    with (out/"groups.jsonl").open("xb") as f:
+        for label, group, cells in _meaning_profiles(rows,tables):
+            if label is None:
+                summary, totals = group, cells
+                break
+            f.write(wire({"label":label,"members":group,"pairs":sum(cells.values())}))
+            counts["groups"]+=1
+            ledger.extend(row("G",label,",".join(map(str,group))))
+            def cell(s,m,a,b):
+                return ((s*4+m)*4+ops.index(a))*4+ops.index(b)
+            bins = sorted((cell(*k),v) for k,v in cells.items())
+            expected.extend(row("G",label,",".join(str(k)+":"+str(v) for k,v in bins)))
+    require(totals is not None and totals["same_spelling"]==totals["pairs_compared"]+totals["pairs_incomplete"]
+            and counts["terms"]==len(terms) and counts["resolved_slots"]+counts["op:unresolved"]==len(terms),
+            "incomplete term analysis")
+    files = {name:file_sha(out/name) for name in ("terms.jsonl","terms.flr","groups.jsonl")}
+    for key,data in {"edges.json":wire(edges),"meanings.tsv":ledger,"formulas.json":wire(selected),
+                     "tables.json":wire(tables),"summary.json":wire(summary)}.items():
+        (out/key).write_bytes(data)
+        files[key] = sha(data)
+    counts["observed_rows"] = expected.count(b"\n")
+    return files,bytes(ledger),bytes(expected),dict(counts),dict(totals)
+
+
+_MEANING_READBACK = _LIST_READBACK.split("def recoverRow")[0].replace(
+    "import USCodeCoordination", "import USCodeMeanings") + r'''
+open USCodeMeanings
+
+def opKey (word : String) : Option Nat := do
+  match word with
+  | "equivalence" => return 0
+  | "exclusion" => return 1
+  | "inclusion" => return 2
+  | "unresolved" => return 3
+  | _ => none
+
+def opName (i : Nat) : String :=
+  #["equivalence","exclusion","inclusion","unresolved"][i]?.getD "unknown"
+
+def validTemplate (op : String) (i : Nat) : Option String := do
+  guard ((← opKey op) == i && (← identifiers[i]?) == "definition:0:collective:" ++ op ++ "::")
+  let term ← formulas[i]?
+  let mut bits := ""
+  for b in [false,true] do
+    for k in [false,true] do
+      bits := bits ++ encodeBit (evaluate (Point b k) term 0)
+  return String.intercalate "\t" ["D",op,toString i,bits]
+
+def binWord (s : String) : Option Bool := do
+  let [c] := s.toList | none
+  binary c
+
+def checkPair (key x y : String) : Option String := do
+  let [l,r,condWord] := key.splitOn "/" | none
+  guard (condWord == "free" || (condWord == "equal" && x == y))
+  let a ← binWord x
+  let b ← binWord y
+  let left ← formulas[← opKey l]?
+  let right ← formulas[← opKey r]?
+  let mut p := ""
+  let mut q := ""
+  let mut togetherBits := ""
+  for h in [false,true] do
+    let u := evaluate (Point a h) left 0
+    let v := evaluate (Point b h) right 0
+    if p.isEmpty && u then p := encodeBit h
+    if q.isEmpty && v then q := encodeBit h
+    togetherBits := togetherBits ++ encodeBit (u && v)
+  guard (!p.isEmpty && !q.isEmpty)
+  return String.intercalate "\t" ["P",key,x,y,togetherBits,p++q]
+
+structure Entry where
+  spelling : String
+  label : Nat
+  scope : Nat
+  owner : Nat
+  body : Option Nat
+  direction : Nat
+  chain : List Nat
+  targetId : Nat
+  literal : String
+
+def Entry.fact (e : Entry) (i : Nat) : String :=
+  let body := (e.body.map (fun n => "b" ++ toString n)).getD "missing"
+  let t := if e.body.isSome then "t" ++ toString e.targetId else "unbound"
+  "occ" ++ toString i ++ "[body -> " ++ body ++ ", context -> c" ++ toString e.scope ++
+    ", head -> h" ++ toString e.label ++ ", origin -> n" ++ toString e.owner ++
+    ", reading -> " ++ opName e.direction ++ ", target -> " ++ t ++ "]."
+
+def inspectTerm (parts : Array Segment) (member : String) (idx : Nat)
+    (fields : List String) : Option (Entry × String) := do
+  let [location,hs,he,cs,ce,bs,be,hk,fk,ok,bk,word,via] := fields | none
+  let [n,a,b,c,d,x,y,headId,scopeId,ownerId] ←
+    [location,hs,he,cs,ce,bs,be,hk,fk,ok].mapM String.toNat? | none
+  let part ← parts[n-1]?
+  let s := part.words
+  guard (n > 0 && a > 0 && a < b && b < c && c < d && d ≤ x && x ≤ y && y ≤ s.length)
+  let direction ← opKey word
+  let body ← if bk == "-" then some none else some <$> bk.toNat?
+  let path ← if via == "-" then some [] else (via.splitOn ",").mapM String.toNat?
+  let headName := sliceRole s a b
+  let cue := sliceRole s c d
+  let loc := path.getLast?.getD idx
+  guard ((direction == 3) == body.isNone)
+  if direction != 3 then
+    if path.isEmpty then
+      let lead ← recoverLead s a b c d 0 0
+      guard (lead.family == "definition" && lead.mode == word)
+    else
+      guard (cue == "has the meaning" || cue == "shall have the meaning")
+  let item : Entry := ⟨headName,headId,scopeId,ownerId,body,direction,path,loc,sliceRole s x y⟩
+  let line := ["T",member ++ ":" ++ location ++ ":" ++ hs,toString part.node,toString part.owner] ++
+              role s a b ++ role s c d ++ [item.literal, item.fact idx]
+  return (item, String.intercalate "\t" line)
+
+def checkEntries (items : Array Entry) : Option Unit := do
+  let mut keys : Std.HashMap String Nat := {}
+  let mut names : Std.HashMap Nat String := {}
+  let mut byPhrase : Std.HashMap String Nat := {}
+  let mut phrases : Std.HashMap Nat String := {}
+  for h in [:items.size] do
+    let item ← items[h]?
+    guard (keys.getD item.spelling item.label == item.label && names.getD item.label item.spelling == item.spelling)
+    keys := keys.insert item.spelling item.label
+    names := names.insert item.label item.spelling
+    if let some j := item.chain.head? then
+      let ref ← items[j]?
+      guard (item.chain.tail == ref.chain && ref.direction == item.direction &&
+             item.body == ref.body && item.targetId == ref.targetId && !(item.chain.contains h))
+    if let some k := item.body then
+      let orig ← items[item.targetId]?
+      guard (orig.chain.isEmpty && orig.body == some k && item.direction == orig.direction)
+      -- A numbered antecedent is referenced by occurrence, never the empty prefix.
+      let candidate := if orig.literal.isEmpty then "n" ++ toString item.targetId else "s" ++ orig.literal
+      guard (byPhrase.getD candidate k == k && phrases.getD k candidate == candidate)
+      byPhrase := byPhrase.insert candidate k
+      phrases := phrases.insert k candidate
+  return ()
+
+def entryCell (a b : Entry) : Nat :=
+  let s := if a.scope == b.scope then 0 else if a.owner == b.owner then 1 else 2
+  let m := if a.body.isNone || b.body.isNone then 0 else if a.targetId == b.targetId then 1
+           else if a.body == b.body then 2 else 3
+  ((s * 4 + m) * 4 + a.direction) * 4 + b.direction
+
+def scanGroup (items : Array Entry) (key word : String) : Option String := do
+  let label ← key.toNat?
+  let indices ← (word.splitOn ",").mapM String.toNat?
+  let rows ← indices.mapM fun j => items[j]?
+  let mut bins : Array Nat := Array.replicate 192 0
+  let mut count := 0
+  let mut before := #[]
+  let mut last := 0
+  for j in indices do
+    guard (last ≤ j)
+    last := j+1
+  for r in rows do
+    guard (r.label == label)
+    for l in before do
+      let k := entryCell l r
+      let v ← bins[k]?
+      bins := bins.set! k (v+1)
+      count := count+1
+    before := before.push r
+  guard (rows.length ≥ 2 && count * 2 == rows.length*(rows.length-1))
+  let mut result := #[]
+  for i in [:bins.size] do
+    let n ← bins[i]?
+    if n > 0 then result := result.push (toString i ++ ":" ++ toString n)
+  return String.intercalate "\t" ["G",key,String.intercalate "," result.toList]
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut sections : Std.HashMap String (Array (List String)) := {}
+    let mut batches := #[]
+    for line in USCodeMeanings.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      match line.toString.splitOn "\t" with
+      | ["D",name,idx] =>
+        let some n := idx.toNat? | throw (IO.userError "missing template")
+        let some r := validTemplate name n | throw (IO.userError "wrong direction")
+        h.putStrLn r
+      | ["P",name,a,b] =>
+        let some r := checkPair name a b | throw (IO.userError "bad pair")
+        h.putStrLn r
+      | "T" :: j :: member :: fields =>
+        sections := sections.alter member (fun v => some ((v.getD #[]).push (j :: fields)))
+      | ["G",key,ids] => batches := batches.push (key,ids)
+      | _ => throw (IO.userError "unknown term record")
+    let mut items : Array Entry := #[]
+    for book in books do
+      let rows := sections.getD book.member #[]
+      if !rows.isEmpty then
+        let parts ← book.foldM #[] appendPart
+        for line in rows do
+          let j :: fields := line | throw (IO.userError "missing index")
+          unless j.toNat? == some items.size do throw (IO.userError "missing term")
+          let some (item,ans) := inspectTerm parts book.member items.size fields |
+            throw (IO.userError ("bad source or direction " ++ j))
+          items := items.push item
+          h.putStrLn ans
+        sections := sections.erase book.member
+      IO.println book.member
+    unless sections.isEmpty && (checkEntries items).isSome do throw (IO.userError "term map disagreement")
+    let mut census : Std.HashMap Nat Nat := {}
+    for item in items do
+      census := census.alter item.label (fun v => some (v.getD 0 + 1))
+    for (key,ids) in batches do
+      let some label := key.toNat? | throw (IO.userError "nonnumeric group")
+      unless census[label]? == some (ids.splitOn ",").length do throw (IO.userError "partial or duplicate group")
+      census := census.erase label
+      let some ans := scanGroup items key ids | throw (IO.userError ("bad group " ++ key))
+      h.putStrLn ans
+    for (_,n) in census do
+      unless n == 1 do throw (IO.userError "missing comparison group")
+'''
+
+
+def build_term_contexts(*, definitions, definitions_sha256, out, **local):
+    """Self-supervised context tests for all quoted heads, including retained gaps."""
+    from . import corpus_index as index, legal_graph_dependencies as graph, legal_flat_scope_dependencies_v3 as flat
+    from . import legal_relational_contrast as contrast
+    from ..parsers import flogic
+    from ..formalization.autoencoder import native_family_lean_emitters as emit
+
+    checked,inputs,exe,records = local_tree_corpus(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    terms = _term_sources(definitions,definitions_sha256,local)
+    edges = _term_edges(terms)
+    files,table,expected,counts,summary = _meaning_sweep(terms,edges,records,out)
+    code,paths = contrast.meaning_proofs(records)
+    imported = _import_local({**inputs,"meanings.tsv":table},code,paths,
+                    executable=exe,binaries=checked["binaries"],module="USCodeMeanings",out=out)
+    replay = (_compiled_replay(inputs,receipt=imported,script_source=_MEANING_READBACK,
+                expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result = {"schema":_MEANINGS, **_tree_pins(local), "definitions_sha256":definitions_sha256,
+              **_LIMITS, **imported, "counts":counts, "profiles":summary, "files":files,
+              "objects":len(inputs), "imports_include_data":True, "source_archive":checked["source_archive"],
+              "producer":file_sha(Path(__file__)), "producers":{m.__name__:file_sha(Path(m.__file__))
+                      for m in (u,contrast,index,flat,graph,flogic,emit)},
+              "scope":"An exact spelling only nominates pairs. Assume both contexts apply to the same object. "
+                      "Keep separate membership judgments unless testing their identification. Bodies are free "
+                      "predicates, including whole numbered groups. Neither completion nor transport is proved. "
+                      "No external context, interpretation or legal outcome is selected.",
+              "import_passed":imported["passed"],"dispatch":replay,
+              "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result

@@ -3512,3 +3512,282 @@ def nested_proofs():
     import re
     paths = {"USCodeNested."+q:"USCodeNested.lean" for q in re.findall(r"^theorem (\w+)",_NESTED_LOGIC,re.M)}
     return _NESTED_LOGIC+"".join("#print axioms "+n+"\n" for n in paths),paths
+
+
+_CONTEXT_OPS = ("equivalence", "exclusion", "inclusion")
+
+
+def _collective_template(records, key):
+    program = ("definition", 0, "collective", key, "", "")
+    item = records[program]
+    require(key in _CONTEXT_OPS and tuple(item["program"]) == program and type(item["index"]) is int
+            and item["index"]>=0 and item["instance"].startswith("LegalRelationalAstPreservation.Instance")
+            and len(item["instance"].split("Instance")[1])==64 and
+            all(c in "0123456789abcdef" for c in item["instance"].split("Instance")[1]),
+            "missing definition template")
+    return item
+
+
+def definition_contexts(records):
+    """Compare one object under two candidate descriptions, then relax identification.
+
+    The two free body predicates may be identified as an additional hypothesis.
+    The complete truth tables are shared by all bindings of the same two operators.
+    Local predicates are jointly realized by separate models in every feasible world.
+    """
+    tables = {}
+    for key in _CONTEXT_OPS:
+        item = _collective_template(records,key)
+        require(wire(item["description_logic"]) == wire(_list_ontology(item["program"])),
+                "changed collective definition direction or expression")
+    for lhs in _CONTEXT_OPS:
+        for rhs in _CONTEXT_OPS:
+            for same in (False,True):
+                def context(op, name, marker):
+                    item = _collective_template(records, op)
+                    return {"scope":"proposed-common", "operator":op, "source":name, "head":"HeadMarker",
+                        "markers":{"HeadMarker":"H","GroupMarker":marker},
+                        "expression":item["description_logic"]["expression"]}
+
+                a, b = context(lhs,"left","A"), context(rhs,"right","A" if same else "B")
+                report = compare_scoped_memberships(a,b)
+                checks = []
+                for x in (False,True):
+                    for y in (False,True):
+                        if same and x != y:
+                            continue
+
+                        def options(op, value):
+                            if op == "equivalence":
+                                return [value]
+                            return [op == "inclusion"] if value else [False,True]
+                        l, r = options(lhs,x), options(rhs,y)
+                        common = sorted(set(l).intersection(r))
+                        checks.append({"values":[x,y], "left":l, "right":r,
+                            "separate_witness":[l[0],r[0]], "shared":common,
+                            "conditional_conflict":not common})
+                c = report["counts"]
+                require(c["coexist"]+c["opposite"] == report["contexts"] == len(checks) and
+                        c["left_infeasible"] == c["right_infeasible"] == 0 and
+                        sum(x["conditional_conflict"] for x in checks)==c["opposite"]
+                        and all(x["left"] and x["right"] for x in checks), "invalid scope contrast")
+                for name,present in (("coexist_absent",False),("coexist_present",True)):
+                    require(sum(present in x["shared"] for x in checks)==c[name], "changed shared witness")
+                key = f"{lhs}/{rhs}/"+("equal" if same else "free")
+                tables[key] = {"left":lhs,"right":rhs,"equal_complement":same,
+                    "projection":report, "cases":checks, "separate_conflicts":0,
+                    "minimal_suspensions_when_opposed":[["left"],["right"],["shared_head"]],
+                    "applies_to":"both contexts active for one proposed object"}
+    return tables
+
+
+def _slot_frame(subject, slots):
+    """Canonical ground scalar frames. Require a lossless trip through the existing frontend."""
+    from ..parsers import flogic
+
+    def identifier(name):
+        return type(name) is str and 1 <= len(name) <= 254 and name[0].islower() and (
+            name.isascii() and name.isalnum())
+
+    require(slots and all(identifier(v) for v in (subject,*slots,*slots.values())), "invalid frame identifier")
+    attrs = ", ".join(f"{k} -> {v}" for k,v in sorted(slots.items()))
+    fact = f"{subject}[{attrs}]."
+    result = flogic.parse_print_parse_flogic(fact)
+    require(result.ok and not result.diagnostics and len(result.document.statements)==1 and
+            result.printed.splitlines()[-1]==fact, "noncanonical frame parse")
+    row, = result.document.statements
+    h = row.head
+    require(row.kind=="fact" and not row.body and not row.unsupported_reason and
+            h.object.name==subject and h.object.kind=="constant" and not h.object.arguments
+            and h.isa is None and h.subclass_of is None and len(h.specs)==len(slots) and
+            all(s.kind.value=="scalar_value" and s.method.kind=="constant" and not s.method.arguments
+                and len(s.values)==1 and s.values[0].kind=="constant" and not s.values[0].arguments
+                for s in h.specs) and [(s.method.name,s.values[0].name) for s in h.specs]==sorted(slots.items()),
+            "lossy occurrence frame")
+    return fact, result
+
+
+def _frame_correspondence(methods):
+    """Generalize an actual native ground lowering only over its individual constants."""
+    from ..formalization.autoencoder import native_family_lean_emitters as emit
+
+    slots = {k:k+"0" for k in sorted(methods)}
+    _, result = _slot_frame("object0",slots)
+    native,meta = emit.supplied_formula({"ast_format":"flogic_native","formula":result.printed,
+                    "printed":result.printed,"native_ast":result.document.to_dict()})
+    # This proof checks the entire annotated lowering using definitional equality.
+    # No user string is inserted into generated Lean identifiers or terms.
+    require(meta["operators"]==["scalar_value"]*len(slots) and len(slots)==len(methods)
+            and all(k.isalpha() and k.islower() for k in methods), "unsupported frame template")
+    decl = native.replace("def frame_0 ", "def frameSlots ")
+    names = ["object0",*slots.values()]
+    encoded = []
+    for name in names:
+        key = emit.string(json.dumps({"kind":"constant","name":name},sort_keys=True,separators=(",",":")))
+        require(decl.count(key)==(len(slots) if name=="object0" else 1), "unexpected scalar translation")
+        encoded.append(key)
+        decl=decl.replace(key,name)
+    args = " ".join(names)
+    decl=decl.replace(" : Prop :=",f" ({args} : String) : Prop :=")
+    return f'''
+{native}
+{decl}
+
+theorem parsedSlots {{E A : Type}} (i : Interpretation E A) :
+    frame_0 i ↔ frameSlots i {" ".join(encoded)} := Iff.rfl
+'''
+
+
+_TERM_SLOTS = ("body","context","head","origin","reading","target")
+
+
+def meaning_proofs(records):
+    """Two readings may disagree under identification and still have separate models."""
+    import re
+
+    prefix = '''import USCode
+import USCodeNested
+
+namespace USCodeMeanings
+open LegalRelationalAstPreservation USCodeLists
+set_option autoImplicit false
+def data : String := include_str "meanings.tsv"
+'''
+    code = prefix+_frame_correspondence(_TERM_SLOTS)+r'''
+theorem slotInterpretation {E A : Type} (i : Interpretation E A)
+    (o b c h n r t : String) :
+    frameSlots i o b c h n r t ↔
+    (i.frameScalar (i.constant o) "body" = i.constant b) ∧
+    (i.frameScalar (i.constant o) "context" = i.constant c) ∧
+    (i.frameScalar (i.constant o) "head" = i.constant h) ∧
+    (i.frameScalar (i.constant o) "origin" = i.constant n) ∧
+    (i.frameScalar (i.constant o) "reading" = i.constant r) ∧
+    (i.frameScalar (i.constant o) "target" = i.constant t) := Iff.rfl
+
+inductive Direction where
+  | equivalence | exclusion | inclusion
+  deriving DecidableEq
+
+def Means (op : Direction) (h b : Prop) : Prop :=
+  match op with
+  | .equivalence => h ↔ b
+  | .inclusion => b → h
+  | .exclusion => b → ¬ h
+
+theorem changeName {x y b : Prop} (op : Direction) (agreement : x ↔ y)
+    (givenRule : Means op x b) : Means op y b := by
+  cases op
+  · exact agreement.symm.trans givenRule
+  · exact fun hb hy => givenRule hb (agreement.mpr hy)
+  · exact fun h => agreement.mp (givenRule h)
+
+def Conditional (applicable : Prop) (op : Direction) (h b : Prop) : Prop :=
+  applicable → Means op h b
+
+theorem separateContexts (op : Direction) (b : Prop) : ∃ h : Prop, Means op h b := by
+  cases op
+  · exact ⟨b, Iff.rfl⟩
+  · exact ⟨False, fun _ h => h⟩
+  · exact ⟨True, fun _ => trivial⟩
+
+theorem separateSatisfiable (l r : Direction) (a b u v : Prop) :
+    ∃ x y : Prop, Conditional u l x a ∧ Conditional v r y b := by
+  obtain ⟨x,h⟩ := separateContexts l a
+  obtain ⟨y,k⟩ := separateContexts r b
+  exact ⟨x,y, fun _ => h, fun _ => k⟩
+
+theorem inapplicable {u : Prop} (off : ¬ u) (d : Direction) (b : Prop) :
+    ∀ h, Conditional u d h b := fun _ on => (off on).elim
+
+theorem identifyingConflict {l r : Direction} {u v a b : Prop}
+    (live : u) (other : v) (positive : ∀ h, Means l h a → h)
+    (negative : ∀ h, Means r h b → ¬ h) :
+    ¬ ∃ h, Conditional u l h a ∧ Conditional v r h b :=
+  fun ⟨x,h,k⟩ => negative x (k other) (positive x (h live))
+
+theorem bothPossible (x y : Prop) : Means .equivalence x x ∧ Means .equivalence y y :=
+  ⟨Iff.rfl,Iff.rfl⟩
+
+theorem oneWayOpen (h b : Prop) (off : ¬ b) :
+    Means .inclusion h b ∧ Means .exclusion h b :=
+  ⟨fun p => (off p).elim, fun p _ => off p⟩
+
+def Point (b h : Bool) : Facts :=
+  { USCodeCoordination.witness false with head := h, group := b }
+
+def Replies (p : RelationalFOL) (b h : Bool) : Prop := holds (Point b h) p
+
+theorem common (p q : Bool → Prop) (h : Bool) (l : p h) (r : q h) :
+    ∃ x, p x ∧ q x := ⟨h,l,r⟩
+
+theorem together {x y : Bool} {l r : Bool → Prop}
+    (yes : l x) (no : r y) (lp : ∀ b, l b → b = x) (rp : ∀ b, r b → b = y) (sep : x ≠ y) :
+    (∃ a b, l a ∧ r b) ∧ ¬ ∃ a, l a ∧ r a :=
+  ⟨⟨x,y,yes,no⟩,fun ⟨z,u,v⟩ => sep ((lp z u).symm.trans (rp z v))⟩
+'''
+    tables = definition_contexts(records)
+    ids = {}
+    boolean = ("false","true")
+    for k in _CONTEXT_OPS:
+        item = _collective_template(records,k)
+        raw = item["instance"]
+        term = f"{raw}.typedNativeAst"
+        ids[k] = item["index"]
+        code += f'''
+def formula_{k} := {term}
+
+theorem meaning_{k} {{E A : Type}} (i : Interpretation E A) (t : Nat) :
+    {raw}.formula_0 i t ↔
+    ∀ x : E, Means .{k} (i.atom "HeadMarker" [x] t) (i.atom "GroupMarker" [x] t) := Iff.rfl
+
+theorem response_{k} (b h : Bool) :
+    Replies formula_{k} b h ↔ evaluate (Point b h) formula_{k} 0 = true :=
+  (sound (Point b h) {term} {raw}.supportedBody 0)
+'''
+        for y in (False,True):
+            pos = y if k=="equivalence" else k=="inclusion"
+            suffix = k+str(int(y))
+            values = [pos] if y or k=="equivalence" else [False,True]
+            for v in (False,True):
+                arg = f"{boolean[y]} {boolean[v]}"
+                clause = f"Replies formula_{k} {arg}"
+                label = suffix+str(int(v))
+                if v in values:
+                    code+=f"theorem yes_{label} : {clause} := (response_{k} {arg}).mpr rfl\n"
+                else:
+                    code+=f"theorem no_{label} : ¬ {clause} := fun h => Bool.noConfusion ((response_{k} {arg}).mp h)\n"
+            if len(values)==1:
+                blocked = "no_"+suffix+str(int(not pos))
+                code+=f'''theorem force_{suffix} (h : Bool) (q : Replies formula_{k} {boolean[y]} h) :
+    h = {boolean[pos]} := by
+  cases h
+  · exact {"("+blocked+" q).elim" if pos else "rfl"}
+  · exact {"rfl" if pos else "("+blocked+" q).elim"}
+'''
+    require(len(set(ids.values()))==3, "repeated definition selector")
+    for name, q in tables.items():
+        if q["equal_complement"]:
+            continue
+        for row in q["cases"]:
+            a,b = row["values"]
+            x,y = row["separate_witness"]
+            left,right = q["left"],q["right"]
+            l,r = left+str(int(a)),right+str(int(b))
+            lp,rp = "Replies formula_"+left+" "+boolean[a], "Replies formula_"+right+" "+boolean[b]
+            suffix = l+"_"+r
+            if row["conditional_conflict"]:
+                code+=f'''
+theorem identify_{suffix} :
+    (∃ x y, {lp} x ∧ {rp} y) ∧ ¬ ∃ x, {lp} x ∧ {rp} x :=
+  together (l := {lp}) (r := {rp}) yes_{l}{int(x)} yes_{r}{int(y)}
+    force_{l} force_{r} (fun h => Bool.noConfusion h)
+'''
+            else:
+                z = int(row["shared"][0])
+                code+=f'''
+theorem identify_{suffix} :
+    ∃ x, {lp} x ∧ {rp} x :=
+  common ({lp}) ({rp}) {boolean[z]} yes_{l}{z} yes_{r}{z}
+'''
+    paths = {"USCodeMeanings."+name:"USCodeMeanings.lean" for name in re.findall(r"^theorem (\w+)",code,re.M)}
+    return code+"\nend USCodeMeanings\n"+"".join("#print axioms "+n+"\n" for n in paths),paths

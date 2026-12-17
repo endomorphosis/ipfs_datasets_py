@@ -664,6 +664,18 @@ def release_main(argv: list[str]) -> int:
     branch_inputs(tree)
     tree.add_argument("--branches",type=Path,required=True)
     tree.add_argument("--branches-sha256",required=True)
+    def tree_inputs(cmd):
+        branch_inputs(cmd)
+        for field in ("branches","trees"):
+            cmd.add_argument("--"+field,type=Path,required=True)
+            cmd.add_argument("--"+field+"-sha256",required=True)
+    def tree_options():
+        return {**scoped_options(),**{k:getattr(args,k) for f in
+               ("nested","branches","trees") for k in (f,f+"_sha256")}}
+    context = commands.add_parser("term-contexts",help="contrast same-spelling terms under scoped hypotheses")
+    tree_inputs(context)
+    context.add_argument("--definitions",type=Path,required=True)
+    context.add_argument("--definitions-sha256",required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1241,6 +1253,15 @@ def release_main(argv: list[str]) -> int:
                    branches=args.branches, branches_sha256=args.branches_sha256, out=args.out, **scoped_options())
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"counts":result["counts"],
                         "passed":result["passed"],"axiom_reports":result["axiom_reports"]}))
+                return int(not result["passed"])
+        if args.command == "term-contexts":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13500,
+                                        child_process_slots=2,timeout=180):
+                result = defs.build_term_contexts(definitions=args.definitions,
+                    definitions_sha256=args.definitions_sha256, out=args.out, **tree_options())
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"counts":result["counts"],
+                    "profiles":result["profiles"],"passed":result["passed"],"axiom_reports":result["axiom_reports"]}))
                 return int(not result["passed"])
     raise ValueError("unknown release command")
 

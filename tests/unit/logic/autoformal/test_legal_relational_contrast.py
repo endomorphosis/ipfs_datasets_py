@@ -518,3 +518,44 @@ def test_branch_extension_reuses_layout_and_refuses_changed_parent():
     records[original[1]]["index"] = 0
     with pytest.raises(ValueError):
         c.branch_templates(demand,records,toolchain=tc,template_sources=sources)
+
+
+def test_competing_term_scopes_keep_separate_models_and_open_answers():
+    groups = [_list_example("definition",2,k) for k in c._CONTEXT_OPS]
+    _,_,records = _list_code(groups)
+    contexts = c.definition_contexts(records)
+    assert len(contexts) == 18 and sum(len(v["cases"]) for v in contexts.values()) == 54
+    # If x is fruit in the first context and is outside vegetables in the
+    # second, the two conditional answers need not name the same predicate.
+    case = contexts["equivalence/equivalence/free"]["cases"][2]
+    assert case["values"] == [True,False] and case["separate_witness"] == [True,False]
+    assert case["shared"] == [] and case["conditional_conflict"]
+    assert contexts["equivalence/equivalence/equal"]["projection"]["counts"]["opposite"] == 0
+    inc = contexts["inclusion/exclusion/equal"]
+    assert inc["projection"]["counts"]["opposite"] == 1 and not inc["separate_conflicts"]
+    assert inc["cases"][0]["shared"] == [False,True] and inc["cases"][1]["shared"] == []
+    for profile in contexts.values():
+        assert not profile["projection"]["legal_contradiction_asserted"]
+        for pair in profile["cases"]:
+            assert pair["shared"] == sorted(set(pair["left"]) & set(pair["right"]))
+            assert pair["conditional_conflict"] == (not pair["shared"])
+    code,targets = c.meaning_proofs(records)
+    assert len(targets) == code.count("#print axioms ") == 69
+    assert "USCodeMeanings.identify_equivalence1_equivalence0" in targets
+    assert "USCodeMeanings.separateSatisfiable" in targets and "USCodeMeanings.inapplicable" in targets
+    assert "USCodeMeanings.parsedSlots" in targets and "USCodeMeanings.slotInterpretation" in targets
+    assert "native_decide" not in code and "sorry" not in code
+    key = ("definition",0,"collective","exclusion","","")
+    records[key]["description_logic"]["expression"] = ["implies",["atom","GroupMarker"],["atom","HeadMarker"]]
+    with pytest.raises(ValueError):
+        c.definition_contexts(records)
+
+
+def test_ground_occurrence_frames_only_use_declared_constant_slots():
+    fact, doc = c._slot_frame("occ17",{"reading":"exclusion","head":"h9","body":"b1"})
+    assert fact == "occ17[body -> b1, head -> h9, reading -> exclusion]." and doc.ok
+    for bad in ("x_y","á","x]","Zvar","two words","x, more -> y",""):
+        with pytest.raises(ValueError):
+            c._slot_frame("occ17",{"reading":bad})
+    with pytest.raises(ValueError):
+        c._frame_correspondence(["same","same"])

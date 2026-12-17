@@ -6,6 +6,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Term meanings](docs/guides/uscode_source_coordinates.md#comparing-term-meanings-across-contexts)
+keep alternatives and unresolved definitions separate. Inspect the
+premises, supporting and opposing answers in each model, and what
+changes if a repeated label must have the same meaning across contexts.
+
 [Nested alternatives](docs/guides/uscode_source_coordinates.md#nested-lists-and-changing-one-connector)
 check what follows if one connective changes while the facts stay fixed.
 Opposing answers, changes of applicability and joint satisfaction have
@@ -262,18 +267,20 @@ Fresh original-owned qualification passed **115 parent cases, 345 phases and 69 
 
 The peer programme preparer is adopted in the existing owner; `programme-index prepare|verify` supplies metadata preparation and verification. See [current handoff](docs/HANDOFF.md) for scope, evidence and the existing 9103 implementation. **Current operations:** the dedicated runtime has separate accepted two-sample evidence on source `677329ab904ec1b15734a5c53021bc993dfca7d3`, release `1e35437a45b9e3e1e704`, with held/spent budgets and native history preserved. Accelerator [PR310](https://github.com/endomorphosis/ipfs_accelerate_py/pull/310) is officially merged at `345a8f60939f4baacfcc198091b9aec86618f3a7` (2026-10-28 17:05:34 UTC); this supersedes the earlier open/billing cutoff below. Runtime acceptance, publication, source qualification and scientific acceptance remain separate evidence.
 
-The programme goal is the **entire pinned U.S. Code represented as reviewed formal logic, scoped term/entity/definition graphs and a versioned Lean4 corpus**. Reuse the existing **34-goal / 64-task native supervisor hierarchy** and the original 24 parent work items. The maintained [handoff](docs/HANDOFF.md), [task catalog](docs/guides/legal_ir_supervisor_task_catalog_20261016.md) and [training history](docs/TRAINING_HISTORY.md) contain the plan, dependencies, completed work and remaining gates.
+The self-supervised goal is to represent the **entire pinned U.S. Code as conditional formal logic, scoped term and entity graphs, and a versioned Lean 4 corpus**. Preserve competing interpretations and their proofs. The historical signed programme below has its own admission rules. Reuse the existing **34-goal / 64-task native supervisor hierarchy** and the original 24 parent work items. The maintained [handoff](docs/HANDOFF.md), [task catalog](docs/guides/legal_ir_supervisor_task_catalog_20261016.md) and [training history](docs/TRAINING_HISTORY.md) contain the plan, dependencies, completed work and remaining gates.
 
 ```mermaid
 flowchart LR
   S["Pinned US Code"] --> B["Source and span bindings"]
   B --> C["Span cache: candidates and evidence"]
-  C --> R["Reviewed complete typed IR"]
+  C --> R["Typed hypotheses and alternate proofs"]
   R --> G["Scoped terms, entities and definitions"]
   G --> L["Versioned Lean4 library and Lake checks"]
   L --> P["Coherent source/span/entity/Lean release"]
   M["8D / 384D / 768D / Leanstral 4096D proposals"] --> C
-  C --> Q["Native repair and review tasks"]
+  C --> Q["Optional signed review profile"]
+  G --> A["Check consistency and counterexamples within each scope"]
+  A --> L
 ```
 
 

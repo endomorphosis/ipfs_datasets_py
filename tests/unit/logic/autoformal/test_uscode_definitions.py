@@ -591,3 +591,93 @@ def test_nested_manifest_cannot_omit_abstentions_or_claim_review(tmp_path):
     file.write_bytes(u.wire(row)*2)
     with pytest.raises(ValueError):
         read(dict(info,inventory_file_sha256=u.file_sha(file)))
+
+
+def _frame_fixture(tmp_path, clause, *, prior="residual", reference=None):
+    ctx, meta, h = example(tmp_path,clause,trailing="Only during harvest.")
+    routing = u._candidates(ctx,meta["archive_sha256"],u._attachments(tmp_path,meta["members"][0]))
+    pieces = list(u._body_parts(ctx,routing))
+    refs = []
+    if reference:
+        lo=clause.index(reference)
+        hi=lo+len(reference)
+        refs.append({"span_sha256":u.sha(reference.encode()),"range":[lo,hi],"status":"unique_address",
+                     "destinations":[["usc01.xml",17,"section",None]]})
+    return d._term_part(h,clause,pieces,[h],{"references":refs},prior)
+
+
+@pytest.mark.parametrize("cue,predicate,gap",[
+    ("means","a fruit.",""),("does not include","a vegetable.",""),
+    ("means","a fruit except during harvest.",""),("means","a berry;",""),
+    ("means","fruit and vegetables—","incomplete_complement"),
+    ("refers to","a fruit.","other_relation"),
+    ("has the meaning","given that term in section 17.","unresolved_locator")])
+def test_inherited_scope_kept_visible_without_reviewer(tmp_path,cue,predicate,gap):
+    clause = f'The term “tomato” {cue} {predicate}'
+    row = _frame_fixture(tmp_path,clause)
+    assert (row["gap"] or "")==gap and row["head"]["text"]=="tomato"
+    assert row["prior"]=="residual" and row["surroundings"] and "additional_context" in row["gaps"]
+    a,b = row["range"]
+    assert row["phrase"]==clause[a:b]
+    assert row["selector"]==d._OPERATORS.get(cue) and all(row[k] is False for k in d._LIMITS)
+
+
+def _link_node(name,node,*,reading=None,link=None,lookup="tomato",gap=None):
+    return dict(id=name,member="usc01.xml",head={"text":"tomato"},selector=reading,path=[1,node],
+                references=[{"destinations":[["usc01.xml",link,"section",None]]}] if link else [],
+                lookup=lookup,gap=gap,targets=[],target=None)
+
+
+def test_term_chain_keeps_direction_and_detects_cycles(tmp_path):
+    x = _frame_fixture(tmp_path,'The term “produce” has the meaning given the term “tomato” in section 17.',
+                       reference="section 17")
+    assert x["lookup"] == "tomato" and x["gap"] is None
+    x["path"] = [1,4]
+    a,b = _link_node("a",17,link=20), _link_node("b",20,reading="exclusion")
+    for order in ((x,a,b),(a,b,x),(b,x,a)):
+        items = deepcopy(order)
+        info=d._term_edges(items)
+        assert not info["cycles"] and len(info["edges"])==2
+        assert all(r["terminal"]=="b" and r["selector"]=="exclusion" for r in items)
+        assert next(r for r in items if r["id"]==x["id"])["chain"]==["a","b"]
+    a,b,c = (_link_node("a",17,link=20), _link_node("b",20,link=17), _link_node("c",21,link=20))
+    info=d._term_edges([c,a,b])
+    assert info["cycles"] == [["a","b"]] and a["gap"]==b["gap"]=="cyclic_reference"
+    assert c["gap"]=="unresolved_chain" and not c["terminal"] and c["chain"]==["b"]
+
+
+def test_literal_and_locator_are_not_automatically_same_sense():
+    a,b = _link_node("a",17,link=20), _link_node("b",20,reading="inclusion")
+    c = _link_node("c",20,reading="exclusion")
+    out = d._term_edges([a,b,c])
+    assert not out["edges"] and a["targets"]==["b","c"] and a["gap"]=="several_targets"
+    a = _link_node("a",17,link=20,lookup="Tomato")
+    assert not d._term_edges([a,b])["edges"] and a["gap"]=="missing_target"
+    a = _link_node("a",17,link=99)
+    assert not d._term_edges([a,b])["edges"] and a["gap"]=="missing_target"
+    r=dict(interpretation="equivalence",terminal="a",scope_key=10,owner_key=4,body_key=5)
+    assert d._context_cell(r,dict(r,terminal="b"))[:2]==(0,2)
+    assert d._context_cell(r,dict(r,scope_key=11,body_key=6,terminal="b"))[:2]==(1,3)
+    assert d._context_cell(r,dict(r,owner_key=9,scope_key=11))[:2]==(2,1)
+    assert d._context_cell(r,dict(r,owner_key=9,scope_key=11,body_key=None))[:2]==(2,0)
+
+
+@pytest.mark.parametrize("before,after,form",[
+    ("given such term in ","","direct_candidate"),
+    ("given that term in section 5 of the Produce Act (",")","parenthetical_candidate"),
+    ("given such term in ",", except that it excludes juice","extra_tail"),
+    ("given such term in "," and also includes soup","extra_tail"),
+    ("given such term in the first sentence of ","","extra_prefix")])
+def test_transport_does_not_strip_exceptions_or_subparagraphs(tmp_path,before,after,form):
+    clause = f'The term “tomato” has the meaning {before}section 17{after}.'
+    item = _frame_fixture(tmp_path,clause,reference="section 17")
+    assert item["reference_form"] == form
+    item.update(path=[1,4])
+    target = _link_node("a",17,reading="inclusion")
+    d._term_edges([item,target])
+    assert item["targets"]==["a"]
+    if form.startswith("extra"):
+        assert item["gap"]=="qualified_reference" and item["terminal"] is None
+        assert item["selector"] is None and item["phrase"].endswith(after)
+    else:
+        assert item["gap"] is None and item["terminal"]=="a" and item["selector"]=="inclusion"

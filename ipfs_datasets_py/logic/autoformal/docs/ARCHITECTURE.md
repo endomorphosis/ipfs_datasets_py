@@ -2,6 +2,15 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_definitions.build_term_contexts` joins all quoted heads to their
+USLM paths, existing hypothesis bytes, candidate cross-references and
+collective templates. `legal_relational_contrast.definition_contexts`
+replays the admitted template syntax and computes the finite response
+tables. The F-logic parser and native emitter supply the occurrence
+frame profile. `USCodeMeanings` proves conditional directions and checks
+the [alternative interpretations](guides/uscode_source_coordinates.md#comparing-term-meanings-across-contexts)
+without requiring anyone to certify which sense applies.
+
 `uscode_uslm.nested_root` preserves each block, subtree and local
 delimiter in the earlier nested residual. The [nested comparisons](guides/uscode_source_coordinates.md#nested-lists-and-changing-one-connector)
 use `legal_relational_contrast` for the two-way tables and typed

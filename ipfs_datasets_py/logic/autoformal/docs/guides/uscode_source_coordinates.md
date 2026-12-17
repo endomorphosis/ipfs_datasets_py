@@ -961,6 +961,123 @@ consumer matched 224,126 ordered rows including all 104,299 piece uses,
 generation, comparing interpretations and checking the proofs require
 no reviewer record. No result picks a governing interpretation.
 
+## Comparing term meanings across contexts
+
+Pass the original `defs` and the completed `trees` arrays above. All files
+are local. No independent review evidence is needed.
+
+```bash
+"${usc[@]}" term-contexts "${trees[@]}" "${defs[@]}" --out "$OUT/term-contexts"
+terms=("${trees[@]}" "${defs[@]}" --meanings "$OUT/term-contexts"
+       --meanings-sha256 "$(file_pin "$OUT/term-contexts/receipt.json")")
+```
+
+The subject is one hypothetical object. Each occurrence has its own
+applicability premise. An occurrence of “fruit” and one of “vegetable”
+can both hold for one subject. To test a premise of exclusivity, use the
+[standalone case](#open-world-classification-checks). The corpus check
+asks a different question. If two provisions use **the same spelling**,
+can their clauses force opposite answers for that object? Change just
+the assumption that the label identifies one class. Requiring a single
+answer across scopes is a stress test. Keeping two classes separate
+always admits a model in this fragment.
+
+`terms.jsonl` retains every source occurrence, ancestry, part flags,
+scope observations, prior gaps, references, split, and any original
+numbered-list digest. `terms.flr` is the corresponding list of individual
+F-logic facts in sequence order. Each scalar frame points to one source
+occurrence, spelling, context, enclosing owner, candidate rule direction,
+complement and reference endpoint. The integers are local to this release
+and traversal order. Read them through the ledger. Unknown slots have no
+formula. Compare `original_sha256` to the exact definition row before using
+its offset or attaching an application.
+
+An isolated complete phrase can serve as an **opaque** predicate under
+a new explicit completion hypothesis. Its internal syntax, original
+context and scope can still be wrong. A numbered definition binds the
+collective placeholder to its full group. Its existing detailed readings
+remain available. A reference must supply one exact XML address and a
+single exact spelling in that subtree, possibly an explicitly quoted
+alias. A parenthetical address is still a nomination. Keep modifiers,
+ambiguous destinations, incomplete endpoints and cycles open. Transport
+depends on a meaning correspondence in the relevant context and on every
+link applying. An inclusion stays one-way through a chain.
+
+`edges.json` lists the proposed links and cyclic components. `groups.jsonl`
+stores all repeated-spelling groups. Enumerate all combinations of
+two distinct indices in a group, preserving the original index order.
+The two source records choose the operators. `summary.json` gives the
+counts and keys for `tables.json`, where the four free assignments of
+the two descriptions or the two equal assignments each have a witness.
+Each witness supplies a separate answer for each occurrence and the
+complete set of shared answers. A missing shared answer signals a
+conditional conflict. Relaxing the shared label or suspending either
+premise suffices in that case. The system never applies a retraction.
+With one-way rules the body can be false and leave both answers open.
+
+The original `USCodeLists` templates supply typed FOL, deontic FOL,
+TDFOL and description logic selectors in `formulas.json`. The F-logic
+frontend parses, prints and reparses each ground frame. Its actual
+scalar lowering supplies a shared Lean declaration parameterized over
+encoded constants. Lean checks this specialization and slot semantics.
+`USCodeMeanings` also proves the response, coexistence, separation and
+reference lemmas, including simultaneous activation with separate senses.
+The consumer reads source cuts, directions, witness values, reference
+chains, name identities, group membership and pair counts from the
+compiled library. The XML lookup and context mapping stay Python
+hypotheses. Replaying a context identifier cannot prove its applicability.
+
+### Results on USLM 119-102
+
+The stricter second pass read back **43,085 rows**. These include three
+definition directions, 54 model cases, all 38,183 quoted heads and 4,845
+groups with two or more occurrences of one exact spelling.
+All 69 theorem reports had empty axiom sets. One earlier proof probe used
+string concatenation in a definition, needed propositional extensionality
+and had syntax and exclusion-shape errors. Passing encoded ground names
+as parameters and checking the actual negative implication fixed those
+problems. A negative test now rejects a substituted operator up front.
+
+| Source observation | Occurrences |
+| --- | ---: |
+| Prior single-block hypotheses | 8,726 |
+| Prior flat groups and nested groups | 5,738 and 1,147 |
+| Additional conditional predicates on whole phrases | 15,386 |
+| Additional conditional transfers | 1,197 |
+| No proposed formula | 5,989 |
+
+These counts partition the quoted-head inventory, not every definition
+in the Code. For example a quoted copula can fall outside the original
+cue grammar. The 32,194 bindings cover 32,049 distinct blocks. The
+earlier population of 15,611 and 16,583 additions overlap at the block
+level. Only 15,948 additional blocks had no earlier attachment through
+definitions, modal or numbered paths.
+
+The original context run retained 1,278 reference transfers, including
+additional clauses the target alone would not express. The second run
+keeps 210 qualified references open. It withdrew 80 previously successful
+direct matches and one downstream match. The current 1,472 links include
+275 with unresolved endpoints. There were no cycles. Transported
+directions are 1,143 equivalences, 40 inclusions and 14 exclusions.
+Five references use two hops. None of the 1,197 has a source training
+partition. Destination partitions include 46 holdouts. Do not train
+on this analysis, regroup the release or choose a checkpoint from it.
+
+| One answer for each repeated label | Comparable pairs admitting an opposition | Among 724 same-frame pairs |
+| --- | ---: | ---: |
+| Free complements | 856,299 | 633 |
+| Share a complement at the same reference endpoint | 852,021 | 629 |
+| Also share identical whole phrases | 825,723 | 625 |
+
+The denominator is 895,052 out of 1,006,689 spelling pairs. The other
+111,637 lack at least one formula. All comparable pairs also admit some
+shared answer. In 889,031 there is a common witness with both antecedents
+active. Different contexts can keep separate answers in every case.
+Never interpret these counts as observed legal contradictions or rates of
+model accuracy. With two independent arbitrary predicates it is easy
+to choose different truth values. The useful evidence is the assumptions
+and example assignments that change the conclusion.
+
 ## Training and checking numbered clauses
 
 Start after the scoped comparisons above. The inputs are all the original
