@@ -7491,6 +7491,8 @@ promotion cases.
 
 ## Check checkpoint and input identity before scoring saved decoder arms
 
+The structured-retrieval comparison also checks each arm's declared context treatment against its selected checkpoint and saved run. The verified treatment determines which disabled-context, cross-family, and cyclic-modality intervention reports are required. A changed label or an omitted required intervention blocks comparison.
+
 The comparison reader also recomputes the held-out, regression, and tuning panels from the saved row-level reports. It checks each panel against the pinned cohort and selected arm, and compares the recomputed scores with the saved summaries. Missing rows and inconsistent scores block comparison. Recorded abstentions remain in the denominator.
 
 The authored four-arm decoder comparison now checks the frozen
