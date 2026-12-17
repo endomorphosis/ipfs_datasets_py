@@ -247,24 +247,19 @@ def _load_train_split(paths):
     return load_source_partitions(Path(frozen), expected_sha256=frozen_pin, inventory=inventory)
 
 
-def _compare_uslm(result: dict, archive: Path) -> dict:
+def _compare_uslm(result: dict, args: argparse.Namespace) -> dict:
     from ipfs_datasets_py.logic.autoformal.uscode_ingest import (
-        _HOUSE_COMPARISON_ARCHIVE, compare_uscode_reference_views,
+        _HOUSE_COMPARISON_ARCHIVE, review_uscode_retrieval,
     )
 
-    # Coalesce a hit that is also a cited document by occurrence, never by
-    # legal ID. Retrieval rank and graph context remain separate in result.
-    rows = {}
-    for group in (result["results"], *result.get("cited_documents", {}).values()):
-        for hit in group:
-            previous = rows.setdefault(hit["entry_cid"], hit)
-            if any(previous[k] != hit[k] for k in ("record_sha256", "text_sha256", "legal_id", "text")):
-                raise ValueError("inconsistent copies of a retrieved occurrence")
-    if not archive.is_file():
+    if not args.compare_uslm.is_file():
         raise ValueError("supply a local House comparison archive")
-    with archive.open("rb") as f:
+    with args.compare_uslm.open("rb") as f:
         data = f.read(_HOUSE_COMPARISON_ARCHIVE[0] + 1)
-    return compare_uscode_reference_views(list(rows.values()), house_archive=data, release_id=result["release_id"])
+    return review_uscode_retrieval(
+        result, house_archive=data, lookup_targets=args.lookup_uslm_targets,
+        release_root=args.graphrag_root, cache_dir=args.graphrag_cache,
+    )
 
 
 def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
@@ -280,6 +275,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                         help="Include one-hop graph evidence and separately hydrate declared citations.")
     parser.add_argument("--compare-uslm", type=Path, metavar="ZIP",
                         help="Compare hits and citations against the pinned historical House XML without editing them.")
+    parser.add_argument("--lookup-uslm-targets", action="store_true",
+                        help="Look up one hop of explicit House section IDs in the same annotated release.")
     parser.add_argument("--retrieve-only", type=Path,
                         help="Write hydrated retrieval JSON to a new file and stop before compilation or queueing.")
     parser.add_argument("--top-k", type=int, help="Number of results for --retrieve-only.")
@@ -319,6 +316,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.lookup_uslm_targets and args.compare_uslm is None:
+        parser.error("--lookup-uslm-targets requires --compare-uslm with a pinned House XML archive")
     if args.compare_uslm is not None:
         from ipfs_datasets_py.logic.autoformal.uscode_ingest import published_uscode_manifest
 
@@ -380,7 +379,7 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
             result["query_receipt_sha256"] = args.query_receipt[1]
         if args.compare_uslm is not None:
             try:
-                result["source_comparison"] = _compare_uslm(result, args.compare_uslm)
+                result.update(_compare_uslm(result, args))
             except (OSError, ValueError) as exc:
                 parser.error(str(exc))
         data = json.dumps(result, ensure_ascii=False, sort_keys=True, allow_nan=False)

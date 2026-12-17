@@ -376,3 +376,114 @@ def test_reference_comparison_pins_publication_content_and_occurrence_identity(m
     observed = ingest.compare_uscode_reference_views([row], house_archive=z, release_id=row["release_id"])["rows"][0]
     assert observed["comparison"] == "matches_no_references"
     assert not observed["gaps"] and observed["sections"][0]["visible_references"] == 0
+
+
+
+def _review_page(*hits):
+    return {"release_id": hits[0]["release_id"], "results": list(hits), "cited_documents": {}}
+
+
+def test_reference_target_lookup_preserves_aliases_selectors_and_missing_ids(monkeypatch):
+    raw = _section('Use <ref href="/us/usc/t39/s7/a/3">one</ref> and <ref href="/us/usc/t39/s7">two</ref>,'
+                   ' then <ref href="/us/usc/t39/s12–4">another</ref>.')
+    archive = _view_archive(monkeypatch, raw)
+    host = _view_row("Use and , then .")
+    page = _review_page(host)
+    before = deepcopy(page)
+    targets = [dict(_view_row(s, who, "7"), legal_id_occurrences=2) for s, who in (("A", "b"), ("B", "c"))]
+    calls = []
+
+    def exact(ids, **opts):
+        calls.append((ids, opts))
+        return {**_review_page(*targets), "occurrences": {"usc:us:39:7": 2, "usc:us:39:12-4": 0},
+                "missing": ["usc:us:39:12-4"], "fetch_trace": {"observed": True}}
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", exact)
+    assert set(ingest.review_uscode_retrieval(page, house_archive=archive)) == {"source_comparison"}
+    assert not calls
+    out = ingest.review_uscode_retrieval(page, house_archive=archive, lookup_targets=True, release_root="local")
+    assert page == before
+    assert len(calls) == 1 and calls[0][0] == ["usc:us:39:7", "usc:us:39:12-4"]
+    assert calls[0][1]["release_root"] == "local" and not calls[0][1].get("with_graph")
+    context = out["uslm_target_lookup"]
+    assert context["documents"] == {"usc:us:39:7": targets, "usc:us:39:12-4": []}
+    assert [r["status"] for r in context["references"]] == ["multiple_occurrences", "multiple_occurrences", "missing"]
+    assert [r["below_section"] for r in context["references"]] == ["/a/3", "", ""]
+    assert [r["gap_index"] for r in context["references"]] == [0, 1, 2]
+    assert all(r["source_entry_cid"] == host["entry_cid"] for r in context["references"])
+    assert context["house_archive_sha256"] == out["source_comparison"]["house_archive_sha256"]
+    assert context["release_id"] == page["release_id"]
+    assert context["fetch_trace"] == {"observed": True}
+    assert not any(context[k] for k in ("subsection_resolved", "training_qualified", "legal_authority",
+                                         "proof_authority", "published_graph_modified"))
+
+
+def test_reference_target_lookup_stops_at_one_hop(monkeypatch):
+    raw = (_section('Read <ref href="/us/usc/t39/s8/b">this</ref>.') +
+           '<section identifier="/us/usc/t39/s7"><content>See <ref href="/us/usc/t39/s9">that</ref>.</content></section>')
+    archive = _view_archive(monkeypatch, raw)
+    page = _review_page(_view_row("Read ."))
+    page["cited_documents"]["usc:us:39:7"] = [_view_row("See .", "c", "7")]
+    target = _view_row("Context only.", "d", "8")
+
+    def lookup(ids, **kwargs):
+        assert ids == ["usc:us:39:8"]
+        return {**_review_page(target), "occurrences": {ids[0]: 1}, "missing": [], "fetch_trace": {}}
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lookup)
+    result = ingest.review_uscode_retrieval(page, house_archive=archive, lookup_targets=True)
+    assert len(result["source_comparison"]["rows"]) == 2
+    lookup = result["uslm_target_lookup"]
+    assert lookup["references"][0]["status"] == "single_occurrence"
+    assert lookup["references"][0]["below_section"] == "/b"
+    assert lookup["documents"] == {"usc:us:39:8": [target]}
+    assert not lookup["subsection_resolved"]
+
+
+@pytest.mark.parametrize("locator", [
+    "https://example.invalid/us/usc/t2/s19", "/us/pl/119/7", "/us/usc/t2/s19..20",
+    "/us/usc/t2/s19/malformed%2Fa", "/us/usc/t2/s19#x", "/us/usc/t2/s19/../s2", "/us/usc/t2/s19/",
+])
+def test_reference_lookup_never_follows_other_locator_shapes(monkeypatch, locator):
+    archive = _view_archive(monkeypatch, _section(f'Read <ref href="{locator}">that</ref>.'))
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lambda *a, **kw: pytest.fail("unrequested fetch"))
+    page = _review_page(_view_row("Read ."))
+    result = ingest.review_uscode_retrieval(page, house_archive=archive, lookup_targets=True)["uslm_target_lookup"]
+    assert result["references"][0]["status"] == "unsupported_locator" and not result["documents"]
+
+
+def test_lookup_refuses_weak_ambiguous_inactive_or_filtered_sources(monkeypatch):
+    raw = _section('Read <ref href="/us/usc/t39/s7">that</ref>.')
+    archive = _view_archive(monkeypatch, raw)
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lambda *a, **kw: pytest.fail("unrequested fetch"))
+    row = _view_row("Read .")
+    for record, reason in ((dict(row, legal_id_occurrences=2), "ambiguous_source"),
+                           (_view_row("Read."), "spacing_difference")):
+        result = ingest.review_uscode_retrieval(_review_page(record), house_archive=archive, lookup_targets=True)
+        assert result["uslm_target_lookup"]["references"][0]["status"] == reason
+    page = _review_page(row)
+    with pytest.raises(ValueError, match="unfiltered"):
+        ingest.review_uscode_retrieval(dict(page, population={"split": "train"}), house_archive=archive, lookup_targets=True)
+    archived = _view_archive(monkeypatch, raw.replace("<section ", '<section status="repealed" '))
+    result = ingest.review_uscode_retrieval(page, house_archive=archived, lookup_targets=True)
+    assert result["uslm_target_lookup"]["references"][0]["status"] == "source_status_present"
+
+
+def test_lookup_refuses_too_many_distinct_targets_before_any_read(monkeypatch):
+    raw = _section("Read " + "".join(f'<ref href="/us/usc/t39/s{i}">law</ref>' for i in range(1, 130)) + ".")
+    z = _view_archive(monkeypatch, raw)
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lambda *a, **kw: pytest.fail("partial lookup"))
+    with pytest.raises(ValueError, match="128"):
+        ingest.review_uscode_retrieval(_review_page(_view_row("Read .")), house_archive=z, lookup_targets=True)
+
+
+def test_lookup_rejects_drift_in_the_target_reply(monkeypatch):
+    z = _view_archive(monkeypatch, _section('Read <ref href="/us/usc/t39/s7">that</ref>.'))
+    page = _review_page(_view_row("Read ."))
+    target = _view_row("Intended.", "b", "7")
+    valid = {**_review_page(target), "missing": [], "occurrences": {"usc:us:39:7": 1}, "fetch_trace": {}}
+    for change in ({"release_id": "other"}, {"occurrences": {"usc:us:39:7": 2}}, {"missing": ["usc:us:39:7"]},
+                   {"results": [dict(target, text="changed")]}, {"results": [_view_row("Elsewhere.", "c", "8")]}):
+        monkeypatch.setattr(ingest, "retrieve_uscode_sections", lambda *a, **kw: dict(valid, **change))
+        with pytest.raises(ValueError):
+            ingest.review_uscode_retrieval(page, house_archive=z, lookup_targets=True)

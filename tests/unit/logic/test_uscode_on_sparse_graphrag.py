@@ -935,3 +935,41 @@ def test_uslm_cli_comparison_preserves_both_ranked_and_cited_occurrences(tmp_pat
     with pytest.raises(SystemExit):
         script.main(args + ["--query", "mail", "--retrieve-only", str(failed)])
     assert not failed.exists()
+
+
+
+def test_lookup_uslm_targets_is_opt_in_and_uses_the_same_pinned_local_root(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from tests.unit.logic.autoformal.test_uscode_source_coordinates import _section, _view_archive, _view_row
+
+    module = _module()
+    archive = tmp_path / "observed.zip"
+    archive.write_bytes(_view_archive(monkeypatch, _section('Visit <ref href="/us/usc/t39/s7/a">seven</ref>.')))
+    origin, target = _view_row("Visit ."), _view_row("Section.", "b", "7")
+    calls = []
+
+    def exact(keys, **opts):
+        calls.append((keys, opts))
+        row = origin if len(calls) == 1 else target
+        assert keys == [row["legal_id"]]
+        return {"release_id": row["release_id"], "results": [row], "occurrences": {keys[0]: 1},
+                "missing": [], "fetch_trace": {"trace": len(calls)}}
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", exact)
+    out = tmp_path / "result.json"
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+    args = ["--legal-id", origin["legal_id"], "--graphrag-revision", rev, "--graphrag-root", str(tmp_path),
+            "--retrieve-only", str(out), "--lookup-uslm-targets"]
+    with pytest.raises(SystemExit):
+        module.main(args)
+    assert not calls and not out.exists()
+    assert module.main(args + ["--compare-uslm", str(archive)]) == 0
+    assert len(calls) == 2
+    assert all(o["release_root"] == tmp_path and o["repo_id"] == "justicedao/ipfs_uscode"
+               and o["revision"] == rev and not o.get("with_graph") for _, o in calls)
+    payload = json.loads(out.read_bytes())
+    assert payload["results"] == [origin] and payload["fetch_trace"] == {"trace": 1}
+    assert payload["uslm_target_lookup"]["documents"] == {target["legal_id"]: [target]}
+    assert payload["uslm_target_lookup"]["references"][0]["below_section"] == "/a"
+    assert payload["uslm_target_lookup"]["fetch_trace"] == {"trace": 2}

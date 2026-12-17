@@ -921,3 +921,131 @@ def compare_uscode_reference_views(
         "requires_review": True, "edition_equivalence_verified": False, "source_text_replaced": False,
         "training_qualified": False, "proof_authority": False, "admitted": False, "formalized": False,
     }
+
+
+
+def _uslm_section_target(href):
+    """Parse a complete internal locator. Never fetch a URL or shorten a malformed ID."""
+    from ipfs_datasets_py.processors.legal_data.uscode_identity import build_legal_id, normalize_dash_chars
+
+    if not isinstance(href, str) or len(href) > 512:
+        return None
+    m = re.fullmatch(
+        r"/us/usc/t([1-9][0-9]?[aA]?)/s([0-9][0-9A-Za-z]*(?:[.–—-][0-9A-Za-z]+)*)"
+        r"((?:/[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)*)",
+        href,
+    )
+    if m is None:
+        return None
+    try:
+        section = normalize_dash_chars(m[2])
+        legal_id = build_legal_id(title=m[1], section=section)
+    except ValueError:
+        return None
+    # Refuse a lossy parse, including leading numeric zeros.
+    if legal_id != f"usc:us:{m[1].lower()}:{section}":
+        return None
+    return legal_id, m[3]
+
+
+def _reference_requests(review, primary):
+    requests = []
+    keys = {}
+    for row in review["rows"]:
+        cid = row["entry_cid"]
+        if cid not in primary:
+            continue
+        for index, gap in enumerate(row["gaps"]):
+            target = _uslm_section_target(gap["href"])
+            entry = {"source_entry_cid": cid, "gap_index": index, "href": gap["href"]}
+            if row["legal_id_occurrences"] != 1:
+                entry["status"] = "ambiguous_source"
+            elif row["comparison"] != "matches_after_omitting_references":
+                entry["status"] = "spacing_difference"
+            elif row["sections"][0]["status_attribute"] is not None:
+                entry["status"] = "source_status_present"
+            elif not target:
+                entry["status"] = "unsupported_locator"
+            else:
+                key, suffix = target
+                entry.update(legal_id=key, below_section=suffix)
+                keys.setdefault(key, [])
+            requests.append(entry)
+    if len(keys) > 128:
+        raise ValueError("over 128 distinct section targets, split the source query")
+    return requests, keys
+
+
+def review_uscode_retrieval(
+    result: Mapping[str, Any], *, house_archive: bytes, lookup_targets: bool = False,
+    release_root: Any | None = None, cache_dir: Any | None = None,
+) -> dict[str, Any]:
+    """Return separate review evidence for an unfiltered, direct-root result.
+
+    An opt-in lookup hydrates a single hop of literal USLM section IDs from
+    the same ipfs_uscode revision. Supply release_root to keep it local.
+    No label becomes part of the indexed text, ranking or published graph.
+    """
+    if (not isinstance(result, Mapping) or "population" in result or type(lookup_targets) is not bool
+            or not isinstance(result.get("results"), list) or not isinstance(result.get("cited_documents", {}), Mapping)):
+        raise ValueError("expected one unfiltered published search or section response")
+    # A ranked occurrence may also be cited. The entry CID identifies the
+    # occurrence. Two rows with one legal ID must both survive.
+    primary, hits = set(), {}
+    for group in (result["results"], *result.get("cited_documents", {}).values()):
+        if not isinstance(group, list):
+            raise ValueError("expected a list of retrieved occurrences")
+        for hit in group:
+            if not isinstance(hit, Mapping) or type(hit.get("entry_cid")) is not str:
+                raise ValueError("retrieval must identify every occurrence")
+            cid = hit["entry_cid"]
+            if group is result["results"]:
+                if cid in primary:
+                    raise ValueError("duplicate primary occurrence")
+                primary.add(cid)
+            previous = hits.setdefault(cid, hit)
+            if previous is not hit and any(previous.get(k) != hit.get(k) for k in (
+                "record_sha256", "text_sha256", "text", "legal_id", "release_id", "release_point", "title",
+                "section", "row_index", "shard", "shard_sha256", "retrieval_profile", "legal_id_occurrences",
+            )):
+                raise ValueError("inconsistent copies of a retrieved occurrence")
+    review = compare_uscode_reference_views(
+        list(hits.values()), house_archive=house_archive, release_id=result.get("release_id"),
+    )
+    if not lookup_targets:
+        return {"source_comparison": review}
+
+    requests, documents = _reference_requests(review, primary)
+    trace = None
+    if documents:
+        release_id = review["release_id"]
+        found = retrieve_uscode_sections(
+            list(documents), repo_id="justicedao/ipfs_uscode", revision=release_id.split("@", 1)[1].split("#", 1)[0],
+            release_root=release_root, cache_dir=cache_dir,
+        )
+        seen = set()
+        for item in found["results"]:
+            normalized = normalize_uscode_hit(item)
+            key = normalized["legal_id"]
+            cid = normalized["entry_cid"]
+            if (normalized.get("release_id") != release_id or key not in documents or cid in seen
+                    or normalized["legal_id_occurrences"] != found["occurrences"].get(key)):
+                raise ValueError("inconsistent occurrence in target lookup")
+            documents[key].append(item)
+            seen.add(cid)
+        if (found["release_id"] != release_id or found["occurrences"] != {k: len(v) for k, v in documents.items()}
+                or found["missing"] != [k for k, v in documents.items() if not v]):
+            raise ValueError("inconsistent section lookup response")
+        trace = found["fetch_trace"]
+    for request in requests:
+        if "legal_id" in request:
+            matches = documents[request["legal_id"]]
+            request["status"] = ("missing" if not matches else
+                                 "single_occurrence" if len(matches) == 1 else "multiple_occurrences")
+    return {"source_comparison": review, "uslm_target_lookup": {
+        "schema": "uscode-uslm-section-lookup/v1", "release_id": review["release_id"],
+        "house_archive_sha256": review["house_archive_sha256"], "references": requests,
+        "documents": documents, "fetch_trace": trace, "subsection_resolved": False,
+        "published_graph_modified": False, "proof_authority": False, "legal_authority": False,
+        "training_qualified": False,
+    }}
