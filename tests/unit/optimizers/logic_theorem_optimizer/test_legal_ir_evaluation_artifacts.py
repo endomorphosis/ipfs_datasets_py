@@ -3076,7 +3076,10 @@ def reviewed_profiled_retention_artifacts(tmp_path_factory, request):
         return artifact
 
     before, before_error = evaluate(), evaluate(preflight_error=True)
-    original_before = evaluate(generation_policy=original_policy) if policy != original_policy else None
+    uses_alternate_cache = policy != original_policy
+    original_before = evaluate(generation_policy=original_policy) if uses_alternate_cache else None
+    original_error = (evaluate(preflight_error=True, generation_policy=original_policy)
+                      if uses_alternate_cache else None)
     with fixture.native.torch.no_grad():
         next(fixture.backend.model.parameters()).add_(0.25)
     changed = fixture.backend.snapshot_checkpoint()
@@ -3090,6 +3093,7 @@ def reviewed_profiled_retention_artifacts(tmp_path_factory, request):
     artifacts = {"before": before, "after": after, "before-error": before_error, "after-error": after_error}
     if original_before is not None:
         artifacts["original-profile-before"] = original_before
+        artifacts["original-profile-error"] = original_error
     saved_paths = {}
     for name, artifact in artifacts.items():
         path = records / (name + ".json")
@@ -3170,6 +3174,163 @@ def test_reviewed_profiled_retention_compares_saved_shared_prefix_and_refuses_mi
                         lambda *_: pytest.fail("mixed generation profiles reached retention scoring"))
     with pytest.raises(ValueError, match="normal retention observations differ in frozen producer inputs or tokenized source"):
         _compare_reviewed_retention(original, after)
+
+
+def _reopen_profiled_retention_artifact(fixture, name):
+    import json
+
+    artifact_type = type(fixture["normal"][0])
+    return artifact_type.from_dict(json.loads(fixture["saved_paths"][name].read_text(encoding="utf-8")))
+
+
+def _compare_reviewed_llama_cache_profiles(baseline, shared_prefix, **pins):
+    expected = {
+        "expected_baseline_sha256": _producer_digest(baseline.to_dict()),
+        "expected_shared_prefix_sha256": _producer_digest(shared_prefix.to_dict()),
+    }
+    return _producer_owner.compare_reviewed_llama_cache_profiles(
+        baseline, shared_prefix, **(expected | pins))
+
+
+def _saved_profiled_call(artifact):
+    return artifact.to_dict()["metadata"]["source_generation_observation"]["last_call"]
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts", ("builtin-llama-shared-prefix-kv/v1",),
+                         indirect=True, ids=("shared-prefix",))
+def test_compare_reviewed_llama_cache_profiles_preserves_three_saved_trace_pairs(
+        reviewed_profiled_retention_artifacts, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    fixture = reviewed_profiled_retention_artifacts
+    baseline = _reopen_profiled_retention_artifact(fixture, "original-profile-before")
+    shared_prefix = _reopen_profiled_retention_artifact(fixture, "before")
+    baseline_rows = _saved_profiled_call(baseline)["raw_generation_outputs"]
+    prefix_rows = _saved_profiled_call(shared_prefix)["raw_generation_outputs"]
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+        lambda *_: pytest.fail("cache profile comparison invoked semantic scoring"))
+
+    report = _compare_reviewed_llama_cache_profiles(baseline, shared_prefix)
+
+    assert report["denominator"] == report["paired_trace_count"] == len(report["cases"]) == 3
+    assert report["semantic_scoring_performed"] is report["proof_authority"] is False
+    for row, left, right in zip(report["cases"], baseline_rows, prefix_rows, strict=True):
+        assert (row["id"], row["unit_id"]) == (left["id"], left["unit_id"]) == (right["id"], right["unit_id"])
+        for profile, observed in (("baseline", left), ("shared_prefix", right)):
+            assert row[profile] == dict(outcome=observed["outcome"], reason=observed["reason"],
+                emitted_token_count=len(observed["generated_token_ids"]) - 1)
+        left_ids, right_ids = (observed["generated_token_ids"][1:] for observed in (left, right))
+        compared = min(len(left_ids), len(right_ids))
+        assert row["compared_token_count"] == compared
+        assert left_ids[:compared] == right_ids[:compared]
+        assert row["matching_prefix_token_count"] == (compared or None)
+        assert row["first_token_mismatch"] is None
+        assert row["overlapping_tokens_equal"] is (True if compared else None)
+        assert row["complete_token_sequences_equal"] is None
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts", ("builtin-llama-shared-prefix-kv/v1",),
+                         indirect=True, ids=("shared-prefix",))
+def test_compare_reviewed_llama_cache_profiles_distinguishes_missing_and_bos_only_traces(
+        reviewed_profiled_retention_artifacts):
+    fixture = reviewed_profiled_retention_artifacts
+    baseline_error = _reopen_profiled_retention_artifact(fixture, "original-profile-error")
+    shared_error = _reopen_profiled_retention_artifact(fixture, "before-error")
+    missing = _compare_reviewed_llama_cache_profiles(baseline_error, shared_error)
+    assert missing["denominator"] == len(missing["cases"]) == 3
+    assert missing["paired_trace_count"] == 0
+    references = _producer_payload(baseline_error)["reference_population"]
+    for case, reference in zip(missing["cases"], references, strict=True):
+        assert (case["id"], case["unit_id"]) == (reference["id"], reference["unit_id"])
+        for key, artifact in (("baseline", baseline_error), ("shared_prefix", shared_error)):
+            assert case[key] == dict(outcome="error", reason=_saved_profiled_call(artifact)["exception_type"],
+                emitted_token_count=None)
+        assert case["compared_token_count"] == 0
+        assert case["matching_prefix_token_count"] is case["first_token_mismatch"] is None
+        assert case["overlapping_tokens_equal"] is case["complete_token_sequences_equal"] is None
+
+    def with_fictional_incomplete_traces(artifact, sequences):
+        offered = artifact.to_dict()
+        call = offered["metadata"]["source_generation_observation"]["last_call"]
+        for row, ids in zip(call["raw_generation_outputs"], sequences, strict=True):
+            assert row["outcome"] == "incomplete"
+            row["generated_token_ids"] = [row["generated_token_ids"][0], *ids]
+            row["reason"] = "generation_time_limit_without_eos" if len(ids) < 2 else "output_limit_without_eos"
+        return _reseal_reviewed_retention(artifact, offered)
+
+    baseline = _reopen_profiled_retention_artifact(fixture, "original-profile-before")
+    shared_prefix = _reopen_profiled_retention_artifact(fixture, "before")
+    baseline = with_fictional_incomplete_traces(baseline, ([17, 23], [17], [23]))
+    shared_prefix = with_fictional_incomplete_traces(shared_prefix, ([17, 41], [], [23, 41]))
+    report = _compare_reviewed_llama_cache_profiles(baseline, shared_prefix)
+    assert report["denominator"] == report["paired_trace_count"] == 3
+
+    different, bos_only, short = report["cases"]
+    assert different["compared_token_count"] == 2
+    assert different["matching_prefix_token_count"] == 1
+    assert different["first_token_mismatch"] == dict(zero_based_index=1, baseline_token_id=23,
+        shared_prefix_token_id=41)
+    assert different["overlapping_tokens_equal"] is False
+    assert bos_only["baseline"]["emitted_token_count"] == 1
+    assert bos_only["shared_prefix"]["emitted_token_count"] == bos_only["compared_token_count"] == 0
+    assert bos_only["matching_prefix_token_count"] is bos_only["first_token_mismatch"] is None
+    assert bos_only["overlapping_tokens_equal"] is None
+    assert short["compared_token_count"] == short["matching_prefix_token_count"] == 1
+    assert short["first_token_mismatch"] is None and short["overlapping_tokens_equal"] is True
+    assert all(case["complete_token_sequences_equal"] is None for case in report["cases"])
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts", ("builtin-llama-shared-prefix-kv/v1",),
+                         indirect=True, ids=("shared-prefix",))
+@pytest.mark.parametrize(("damage", "message"), [
+    ("checkpoint-pair", "checkpoint"),
+    ("source-token-receipt", "token|receipt|frozen"),
+    ("source-context", "context|frozen"),
+    ("out-of-vocab", "raw generation tokens"),
+    ("terminal-reason", "incomplete output contradicts"),
+    ("output-budget", "budget|frozen"),
+    ("reversed", "profile"),
+    ("baseline-pin", "commitment|digest|SHA"),
+    ("shared-prefix-pin", "commitment|digest|SHA"),
+])
+def test_compare_reviewed_llama_cache_profiles_refuses_changed_custody(
+        reviewed_profiled_retention_artifacts, damage, message):
+    fixture = reviewed_profiled_retention_artifacts
+    baseline = _reopen_profiled_retention_artifact(fixture, "original-profile-before")
+    shared_prefix = _reopen_profiled_retention_artifact(fixture, "before")
+    pins = {}
+    if damage == "checkpoint-pair":
+        shared_prefix = _reopen_profiled_retention_artifact(fixture, "after")
+    elif damage == "reversed":
+        baseline, shared_prefix = shared_prefix, baseline
+    elif damage == "baseline-pin":
+        pins["expected_baseline_sha256"] = "0" * 64
+    elif damage == "shared-prefix-pin":
+        pins["expected_shared_prefix_sha256"] = "0" * 64
+    else:
+        offered = shared_prefix.to_dict()
+        observation = offered["metadata"]["source_generation_observation"]
+        commitment = observation["input_commitment"]
+        receipt = observation["last_call"]["input_receipt"]
+        if damage == "source-token-receipt":
+            receipt["row_commitments"][0]["source_token_ids_sha256"] = "f" * 64
+        elif damage == "source-context":
+            receipt["source_contexts_sha256"] = commitment["source_contexts_sha256"] = "f" * 64
+        elif damage == "out-of-vocab":
+            tokens = observation["last_call"]["raw_generation_outputs"][0]["generated_token_ids"]
+            tokens[-1] = receipt["tokenizer_contract"]["vocab_size"]
+        elif damage == "terminal-reason":
+            row = observation["last_call"]["raw_generation_outputs"][0]
+            bos = receipt["tokenizer_contract"]["bos_token_id"]
+            row["generated_token_ids"] = [bos, 17]
+            row["reason"] = "output_limit_without_eos"
+        else:
+            commitment["max_output_tokens"] += 1
+            payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+            payload["configuration"]["input_profile"]["max_output_tokens"] = commitment["max_output_tokens"]
+        shared_prefix = _recommit_profiled_retention(shared_prefix, offered)
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=message):
+        _compare_reviewed_llama_cache_profiles(baseline, shared_prefix, **pins)
 
 
 @pytest.mark.parametrize("damage",("commitment-schema","observation-schema","missing-policy","generation-policy-schema",

@@ -1983,6 +1983,34 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     bundle is not stored here: equality does not reverify its signatures or
     current admission, and a callback observation is not model qualification.
     """
+    return _compare_reviewed_source_span_artifacts(
+        before, after, expected_before_sha256=expected_before_sha256,
+        expected_after_sha256=expected_after_sha256,
+        cache_source_epoch_profile=cache_source_epoch_profile, llama_cache_profiles=False,
+    )
+
+
+def compare_reviewed_llama_cache_profiles(baseline, shared_prefix, *,
+                                          expected_baseline_sha256, expected_shared_prefix_sha256):
+    """Compare observed tokens from two pinned, otherwise identical Llama runs.
+
+    Each expected digest covers the full saved evaluation artifact. Both
+    observations must use the same checkpoint, reviewed inputs and budgets.
+    Only the prescribed generation profile may differ. A token comparison
+    excludes BOS, stops at the shared observed length, and does not score
+    legal meaning. An authenticated failed invocation keeps the full cohort
+    in the denominator while leaving its token evidence unavailable.
+    """
+    return _compare_reviewed_source_span_artifacts(
+        baseline, shared_prefix, expected_before_sha256=expected_baseline_sha256,
+        expected_after_sha256=expected_shared_prefix_sha256,
+        cache_source_epoch_profile=None, llama_cache_profiles=True,
+    )
+
+
+def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sha256,
+                                             expected_after_sha256, cache_source_epoch_profile,
+                                             llama_cache_profiles):
     from hashlib import sha256
     from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import REVIEWED_USES
     from .legal_ir_semantic_metrics import (
@@ -2629,6 +2657,24 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                 "cache retention profile requires actual normal digest source observations")
         cache_profile_evidence, cache_projected_commitments = _reviewed_digest_cache_retention_profile(
             cache_source_epoch_profile, (prior_generation, next_generation))
+    if llama_cache_profiles:
+        require(prior_generation is not None, "Llama cache comparison requires normal producer observations")
+        cache_projected_commitments = []
+        for generation, profile in zip((prior_generation, next_generation),
+                ("builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1"), strict=True):
+            fixed = generation["fixed_commitment"]
+            policy = fixed.get("generation_policy")
+            require(type(policy) is dict and policy.get("generation_profile") == profile,
+                    "Llama cache comparison requires ordinary and shared-prefix profiles in order")
+            cache_projected_commitments.append({
+                **fixed, "generation_policy": {key: value for key, value in policy.items()
+                                                if key != "generation_profile"},
+            })
+        require(prior_generation["checkpoint_pair"] == next_generation["checkpoint_pair"]
+                and prior_generation.get("checkpoint_source_commitments") ==
+                    next_generation.get("checkpoint_source_commitments")
+                and prior_config["checkpoint_declarations"] == next_config["checkpoint_declarations"],
+                "Llama cache comparison requires the same checkpoint pair, source and declarations")
     if prior_generation is not None:
         require(("checkpoint_source_commitments" in prior_generation) == ("checkpoint_source_commitments" in next_generation),
                 "retention checkpoint provenance routes differ")
@@ -2724,6 +2770,23 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     # validation of retained TRAIN references in a rich comparison.
     validate_panel(before, prior_payload, prior_config)
     validate_panel(after, next_payload, next_config)
+    if llama_cache_profiles:
+        cases, paired = _compare_reviewed_llama_token_traces(
+            prior_payload["reference_population"],
+            previous["metadata"]["source_generation_observation"]["last_call"],
+            current["metadata"]["source_generation_observation"]["last_call"],
+            max_output_tokens=prior_config["input_profile"]["max_output_tokens"],
+        )
+        return {
+            "schema": "reviewed-llama-cache-profile-token-comparison/v1",
+            "baseline_artifact_sha256": expected_before_sha256,
+            "shared_prefix_artifact_sha256": expected_after_sha256,
+            "reference_population_sha256": before.key.sample_hash,
+            "matched_tokenized_inputs": (prior_generation["input_receipt"] is not None
+                                         and next_generation["input_receipt"] is not None),
+            "denominator": len(cases), "paired_trace_count": paired, "cases": cases,
+            "semantic_scoring_performed": False, "proof_authority": False,
+        }
     if rich_retention:
         training_references = {}
         for records in prior_config["retrieved_examples"].values():
@@ -2799,7 +2862,65 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     return result
 
 
-__all__ += ["compare_reviewed_source_span_retention"]
+def _compare_reviewed_llama_token_traces(references, baseline, shared_prefix, *, max_output_tokens):
+    from .autoencoder_inference import _check_reviewed_generation_terminal
+
+    def traces(call):
+        raw = call["raw_generation_outputs"]
+        if raw is None:
+            return [None] * len(references)
+        contract = call["input_receipt"]["tokenizer_contract"]
+        vocab, bos, eos = (contract.get(name) for name in ("vocab_size", "bos_token_id", "eos_token_id"))
+        if (contract.get("schema") != "reviewed-decoder-tokenizer-contract/v2"
+                or type(vocab) is not int or type(bos) is not int or type(eos) is not int
+                or not 0 <= bos < vocab or not 0 <= eos < vocab or bos == eos):
+            raise InvalidEvaluationArtifactError("Llama cache comparison requires the saved tokenizer contract")
+        for item in raw:
+            try:
+                _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
+                    max_output_tokens=max_output_tokens, scope="Llama cache comparison",
+                    time_limit_supported=True)
+            except ValueError as error:
+                raise InvalidEvaluationArtifactError(str(error)) from error
+            if item["outcome"] != "complete" and item["candidate"] is not None:
+                raise InvalidEvaluationArtifactError("Llama cache comparison requires null incomplete candidates")
+        return raw
+
+    def disposition(item, call):
+        if item is None:
+            return {"outcome": "error", "reason": call["exception_type"], "emitted_token_count": None}
+        return {"outcome": item["outcome"], "reason": item["reason"],
+                "emitted_token_count": len(item["generated_token_ids"]) - 1}
+
+    cases = []
+    paired = 0
+    for row, left, right in zip(references, traces(baseline), traces(shared_prefix), strict=True):
+        case = {
+            "id": row["id"], "unit_id": row["unit_id"],
+            "baseline": disposition(left, baseline), "shared_prefix": disposition(right, shared_prefix),
+            "compared_token_count": 0, "matching_prefix_token_count": None, "first_token_mismatch": None,
+            "overlapping_tokens_equal": None, "complete_token_sequences_equal": None,
+        }
+        if left is not None and right is not None:
+            paired += 1
+            first = left["generated_token_ids"][1:]
+            second = right["generated_token_ids"][1:]
+            overlap = min(len(first), len(second))
+            case["compared_token_count"] = overlap
+            if overlap:
+                mismatch = next((index for index, (a, b) in enumerate(zip(first, second)) if a != b), None)
+                case["overlapping_tokens_equal"] = mismatch is None
+                case["matching_prefix_token_count"] = overlap if mismatch is None else mismatch
+                if mismatch is not None:
+                    case["first_token_mismatch"] = {"zero_based_index": mismatch,
+                        "baseline_token_id": first[mismatch], "shared_prefix_token_id": second[mismatch]}
+            if left["outcome"] == right["outcome"] == "complete":
+                case["complete_token_sequences_equal"] = first == second
+        cases.append(case)
+    return cases, paired
+
+
+__all__ += ["compare_reviewed_source_span_retention", "compare_reviewed_llama_cache_profiles"]
 
 
 REVIEWED_DIGEST_CACHE_RETENTION_PROFILE = "reviewed-digest-cache-source-retention-profile/v1"
