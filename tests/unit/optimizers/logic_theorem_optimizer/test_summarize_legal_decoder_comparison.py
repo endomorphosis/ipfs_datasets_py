@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec
+from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec, legal_hybrid_formula
 from scripts.ops.legal_ir import compare_legal_decoder_architectures as producer
 from scripts.ops.legal_ir import summarize_legal_decoder_comparison as comparison
 
@@ -77,7 +77,12 @@ def saved_comparison(tmp_path):
     heads, entries = [], []
     for arm in comparison.ARMS:
         name = f"{arm}-13"
-        pin = _write(run / name / "checkpoint.json", {"arm": arm, "steps": 4}, canonical=True)
+        enabled, loss = producer.ARMS[arm]
+        pin = _write(run / name / "checkpoint.json", {
+            "schema": legal_hybrid_formula.SCHEMA,
+            "config": {"seed": 13, "latent_enabled": enabled, "loss_mode": loss},
+            "progress": {"epochs_completed": 4, "row_cursor": 0, "optimizer_steps": 4},
+        }, canonical=True)
         model_pins[name] = pin["sha256"]
         head = {"arm": arm, "seed": 13, "optimizer_steps": 4, "checkpoint": pin}
         heads.append(head)
@@ -157,6 +162,64 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     assert report["dataset_transfer"]["existing_latent"]["semantic_accuracy"] is None
     assert report["latent_sensitivity"]["hybrid_ce-13"]["disabled_latent"]["control_metrics"]["count"] == 2
     assert report["statutory_semantic_accuracy_verified"] is False
+
+
+def test_comparison_rejects_reported_steps_that_disagree_with_saved_checkpoints(saved_comparison):
+    run = saved_comparison
+    plan_path = run / "plan.json"
+    plan = _read(plan_path)
+    plan["new_steps_per_arm"] = 5
+    summary_path = run / "summary.json"
+    summary = _read(summary_path)
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    frozen_path = run / "frozen-heads.json"
+    frozen = _read(frozen_path)
+    for entry in frozen + summary["runs"]:
+        if "arm" in entry:
+            entry["optimizer_steps"] = 5
+    summary["frozen_heads"] = _write(frozen_path, frozen)
+    _write(summary_path, summary)
+
+    with pytest.raises(ValueError, match="frozen checkpoint optimizer steps differ: source_ce-13"):
+        comparison.summarize(run)
+
+
+def test_comparison_reports_verified_steps_below_requested_budget(saved_comparison):
+    run = saved_comparison
+    plan_path = run / "plan.json"
+    plan = _read(plan_path)
+    plan["new_steps_per_arm"] = 5
+    summary_path = run / "summary.json"
+    summary = _read(summary_path)
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    _write(summary_path, summary)
+
+    report = comparison.summarize(run)
+    assert report["training_steps"] == {f"{arm}-13": 4 for arm in comparison.ARMS}
+    assert report["requested_steps_per_branch"] == 5
+    assert report["all_branches_completed_equal_requested_steps"] is False
+
+
+@pytest.mark.parametrize(("field", "value"), [("seed", 14), ("latent_enabled", False), ("loss_mode", "facet_balanced")])
+def test_comparison_binds_checkpoint_configuration_to_frozen_arm(saved_comparison, field, value):
+    run = saved_comparison
+    name = "hybrid_ce-13"
+    checkpoint_path = run / name / "checkpoint.json"
+    checkpoint = _read(checkpoint_path)
+    checkpoint["config"][field] = value
+    ref = _write(checkpoint_path, checkpoint, canonical=True)
+    summary_path = run / "summary.json"
+    summary = _read(summary_path)
+    frozen_path = run / "frozen-heads.json"
+    frozen = _read(frozen_path)
+    for entry in frozen + summary["runs"]:
+        if entry.get("arm") == "hybrid_ce":
+            entry["checkpoint"] = ref
+    summary["frozen_heads"] = _write(frozen_path, frozen)
+    _write(summary_path, summary)
+
+    with pytest.raises(ValueError, match="frozen checkpoint branch configuration differs: hybrid_ce-13"):
+        comparison.frozen_run(run)
 
 
 @pytest.mark.parametrize(("name", "control"), [

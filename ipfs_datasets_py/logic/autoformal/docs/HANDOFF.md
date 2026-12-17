@@ -7651,3 +7651,13 @@ address raise an integrity error and remain available for investigation.
 The two interleavings failed on the prior implementation and passed with
 the change. The full local feedback, training and historical replay suites
 passed 502 cases.
+
+### Read comparison training counts from each saved checkpoint
+
+The decoder scorer verifies the saved checkpoint digest and checks its
+optimizer count, seed, latent setting and loss mode against the frozen
+branch before reading sealed targets. The evaluation summary must report
+the same optimizer count. An accurately reported short run still produces
+scores and records that the requested training budget was unmet. Four new
+adversarial cases failed on the old scorer. The local producer and scorer
+suites passed 61 cases using saved software fixtures.

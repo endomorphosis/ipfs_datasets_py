@@ -75,19 +75,36 @@ def read(path):
 
 def frozen_run(directory):
     """Authenticate completion before any sealed-reference access."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import SCHEMA as HYBRID_CHECKPOINT_SCHEMA
+
     frozen_path = directory / "frozen-heads.json"
     require(frozen_path.is_file(), "all branch checkpoints must be frozen before references are opened")
     summary, summary_ref = _read_artifact(directory / "summary.json")
     plan, plan_ref = _read_artifact(directory / "plan.json", expected_sha256=summary["plan_sha256"])
     require(summary["new_challenge_target_access_after_all_training"] is True, "completed freeze boundary missing")
+    requested_steps = plan.get("new_steps_per_arm")
+    require(type(requested_steps) is int and requested_steps > 0, "positive requested step count required")
     frozen, frozen_ref = _read_artifact(frozen_path, expected_sha256=summary["frozen_heads"]["sha256"])
     expected = {(arm, seed) for arm in ARMS for seed in plan["seeds"]}
     require(len(frozen) == len(expected) and {(r["arm"], r["seed"]) for r in frozen} == expected,
             "frozen branch coverage differs")
     by_name = {f"{row['arm']}-{row['seed']}": row for row in frozen}
     for name, row in by_name.items():
-        require(sha(directory / name / "checkpoint.json") == row["checkpoint"]["sha256"],
-                "frozen checkpoint bytes differ: " + name)
+        checkpoint, _ = _read_artifact(directory / name / "checkpoint.json",
+                                       expected_sha256=row["checkpoint"]["sha256"])
+        require(type(checkpoint) is dict and checkpoint.get("schema") == HYBRID_CHECKPOINT_SCHEMA,
+                "frozen hybrid checkpoint schema differs: " + name)
+        progress = checkpoint.get("progress")
+        steps = row.get("optimizer_steps")
+        require(type(progress) is dict and type(progress.get("optimizer_steps")) is int
+                and type(steps) is int and 0 <= steps == progress["optimizer_steps"],
+                "frozen checkpoint optimizer steps differ: " + name)
+        config = checkpoint.get("config")
+        enabled, loss = PRODUCER_ARMS[row["arm"]]
+        require(type(config) is dict and type(config.get("seed")) is int
+                and type(row["seed"]) is int and config["seed"] == row["seed"]
+                and config.get("latent_enabled") is enabled and config.get("loss_mode") == loss,
+                "frozen checkpoint branch configuration differs: " + name)
     expected_kinds = {**dict.fromkeys(by_name, "hybrid"), **{name: kind for name, (kind, _) in BASELINES.items()}}
     require({row["name"]: row["kind"] for row in summary["runs"]} == expected_kinds
             and len(summary["runs"]) == len(expected_kinds),
@@ -95,7 +112,8 @@ def frozen_run(directory):
     for row in summary["runs"]:
         name = row["name"]
         if name in by_name:
-            require(all(row.get(field) == by_name[name][field] for field in ("arm", "seed", "checkpoint")),
+            require(type(row.get("optimizer_steps")) is int and all(
+                row.get(field) == by_name[name][field] for field in ("arm", "seed", "checkpoint", "optimizer_steps")),
                     "completed evaluation entry differs from frozen checkpoint: " + name)
     return summary, plan, frozen, {"summary": summary_ref, "plan": plan_ref, "frozen_heads": frozen_ref}
 
