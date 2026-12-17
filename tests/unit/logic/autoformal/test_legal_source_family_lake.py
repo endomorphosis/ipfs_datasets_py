@@ -615,3 +615,162 @@ def test_content_fragments_check_returned_native_emission(monkeypatch, key):
     monkeypatch.setattr(gate.bridge.routes, "prepare_native_fragment", changed)
     with pytest.raises(ValueError, match="reconstitute"):
         gate.prepare_ground_family_comparison(_ground_requests(), toolchain=TOOLCHAIN, include_content=True)
+
+
+@pytest.mark.parametrize("actor,obj,threshold", [
+    ("The grant", "$1,250", "125000 < amount"),
+    ("The number of beacons", "17", "17 < amount"),
+    ("The subsidy", "12 per centum of fuel costs", "12 * basis < 100 * amount"),
+])
+def test_literal_ceiling_preserves_arithmetic_force_and_all_native_views(actor, obj, threshold):
+    queries = _ground_requests(actor=actor, modality="F", action="exceed", obj=obj)
+    legacy = gate.prepare_ground_family_comparison(queries, toolchain=TOOLCHAIN, include_content=True)
+    report = gate.prepare_ground_family_comparison(queries, toolchain=TOOLCHAIN, include_ceilings=True)
+    assert gate.validate_ground_family_comparison(report, queries, toolchain=TOOLCHAIN, include_ceilings=True)
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_family_comparison(report, queries, toolchain=TOOLCHAIN, include_content=True)
+    assert report["schema"] == "legal-source-ground-ceiling-comparison/v1"
+    row, = report["comparisons"]
+    assert "ceiling" not in legacy["comparisons"][0]
+    assert legacy["comparisons"][0].items() <= row.items()
+    result = row["ceiling"]
+    assert result["status"] == "projected" and result["literal"] > 0
+    assert row["ceiling_goal"] == "LegalSourceFamily.OccurrenceView0000.ceilingPreserved"
+    body = report["lean_source"]
+    assert actor not in body and json.dumps(obj) not in body and threshold in body
+    assert obj.isdecimal() or obj not in body
+    assert body.count("#print axioms ") == 2
+    assert "#print axioms " + row["ceiling_goal"] in body
+    assert result["subject_symbol"] in body and result["object_symbol"] in body
+    if result["unit"] == "percent":
+        assert result["basis_symbol"] in body and "fuel costs" not in body
+    for s in ("TemporalGround.Occurrence0000.formula_0", "Dcec.Occurrence0000.formula_0",
+              "Deontic.Occurrence0000.formula_0", "FolContent.formula_0", "TemporalContent.formula_0",
+              'i.modal "deontic:F" [] none', "¬ exceeds", "≤"):
+        assert s in body.split("theorem ceilingPreserved", 1)[1]
+    assert report["lean_sha256"] == hashlib.sha256(body.encode()).hexdigest()
+    assert not any(report[k] for k in ("backend_executed", "admitted", "proof_authority", "formalized",
+                                       "source_semantics_verified"))
+
+
+def test_literal_ceiling_refuses_silent_scalarization_without_dropping_base_comparisons():
+    first = _ground_requests(actor="A grant", modality="F", action="exceed", obj="$15")
+    other = _ground_requests(actor="A grant", modality="P", action="exceed", obj="$15")
+    for request in other:
+        request["candidate"]["candidate_id"] = "other"
+        request["interpretation"] = bridge.interpretation_skeleton(request["candidate"])
+        request["interpretation"].update(activation_scope=bridge.ACTIVATION_SCOPE,
+                                         exception_scope=bridge.EXCEPTION_SCOPE)
+    report = gate.prepare_ground_family_comparison(first + other, toolchain=TOOLCHAIN, include_ceilings=True)
+    yes, no = report["comparisons"]
+    assert yes["ceiling_goal"] and no["ceiling_goal"] is None
+    assert no["ceiling"]["status"] == "out_of_profile" and no["ceiling"]["reason"]
+    assert len(no["content"]) == 2 and len(no["families"]) == 3
+    assert report["lean_source"].count("#print axioms ") == 3
+
+
+@pytest.mark.parametrize("change", ["amount", "force", "inclusive", "boundary", "basis", "subject", "goal"])
+def test_literal_ceiling_regeneration_detects_repaired_hashes(change):
+    q = _ground_requests(actor="A grant", modality="F", action="exceed", obj="33 percent of wages")
+    report = gate.prepare_ground_family_comparison(q, toolchain=TOOLCHAIN, include_ceilings=True)
+    row, = report["comparisons"]
+    if change == "boundary":
+        row["ceiling"]["boundary"]["amount"] = 34
+    elif change == "goal":
+        row["ceiling_goal"] = row["goal"]
+    else:
+        key, replacement = {
+            "subject": (row["ceiling"]["subject_symbol"], row["ceiling"]["object_symbol"]),
+            "basis": (row["ceiling"]["basis_symbol"], row["ceiling"]["subject_symbol"]),
+            "amount": ("33 * basis", "34 * basis"),
+            "inclusive": (" < 100 * amount", " ≤ 100 * amount"),
+            "force": ("deontic:F", "deontic:P"),
+        }[change]
+        old = report["lean_source"]
+        report["lean_source"] = old.replace(key, replacement)
+        assert old != report["lean_source"]
+        report["lean_sha256"] = gate._sha(report["lean_source"])
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_family_comparison(report, q, toolchain=TOOLCHAIN, include_ceilings=True)
+
+
+@pytest.mark.parametrize("flag", [1, 0, "yes", [], None])
+def test_literal_ceiling_selects_only_a_boolean_profile(flag):
+    with pytest.raises(ValueError, match="ceiling"):
+        gate.prepare_ground_family_comparison(_ground_requests(), toolchain=TOOLCHAIN, include_ceilings=flag)
+
+
+def _ceiling_terms(actor, obj):
+    requests = _ground_requests(actor=actor, modality="F", action="exceed", obj=obj)
+    report = gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN, include_ceilings=True)
+    row, = report["comparisons"]
+    bodies = [bridge.prepare_source_family(**x)["lean_body"] for x in requests]
+    value = row["ceiling"]
+    arithmetic = row["ceiling_lean"]
+    assert arithmetic in report["lean_source"]
+    assert row["ceiling_lean_sha256"] == gate._sha(arithmetic)
+    return dict(arithmetic=arithmetic, subject=actor, basis=value["basis"], family_bodies=bodies), requests
+
+
+@pytest.mark.parametrize("actor,obj,unit", [
+    ("Each fee", "$1234", "usdCents"),
+    ("Each fee", "$1,234", "usdCents"),
+    ("The number of filings", "1000", "count"),
+    ("The number of returns", "1,000", "count"),
+    ("The local share", "10 percent of costs", "common"),
+    ("The summer allowance", "an amount equal to 10 per centum of all wages", "common"),
+    ("The local share", "0 per centum of the budget", "common"),
+    ("Le supplément", "$0", "usdCents"),
+])
+def test_literal_ceiling_inverse_recovers_bound_without_object_text(actor, obj, unit):
+    inputs, requests = _ceiling_terms(actor, obj)
+    before = deepcopy(inputs)
+    assert f"def unit : CeilingUnit := .{unit}" in inputs["arithmetic"]
+    assert all(obj not in body for body in inputs["family_bodies"])
+    restored = gate.recover_ceiling_terms(**inputs)
+    assert before == inputs
+    assert len(restored) == 3 and [x["family"] for x in restored] == list(bridge.SUPPORTED_FAMILIES)
+    for term, request in zip(restored, requests, strict=True):
+        assert bridge.read_ground_lean_rule(**term).to_dict() == request["candidate"]["canonical_ir"]
+        generated = bridge.prepare_source_family(**request)
+        assert term == {k: generated[k] for k in ("family", "lean_body", "symbol_table")}
+
+
+@pytest.mark.parametrize("fault", [
+    "basis", "unit", "number", "scale", "polarity", "subject", "boundary", "suffix", "other",
+    "missing", "wrong_arity", "bool", "unsafe", "fractional_cents", "bogus_basis",
+])
+def test_literal_ceiling_inverse_refuses_inconsistent_triple_or_reading(fault):
+    obj = "$100" if fault in ("fractional_cents", "bogus_basis") else "25 percent of receipts"
+    args, _ = _ceiling_terms("The local share", obj)
+    b = args["arithmetic"]
+    if fault in ("basis", "bogus_basis"):
+        args["basis"] = "revenues"
+    elif fault == "unit":
+        args["arithmetic"] = b.replace(".common", ".usdCents")
+    elif fault == "number":
+        args["arithmetic"] = b.replace("25 * basis", "20 * basis")
+    elif fault == "scale":
+        args["arithmetic"] = b.replace("100 * amount", "10 * amount")
+    elif fault == "fractional_cents":
+        args["arithmetic"] = b.replace("10000 < amount", "10001 < amount")
+    elif fault == "polarity":
+        args["family_bodies"][0] = args["family_bodies"][0].replace("deontic:F", "deontic:P")
+    elif fault == "other":
+        args["family_bodies"][1] = _ceiling_terms("The local share", "$5")[0]["family_bodies"][1]
+    elif fault == "missing":
+        args["family_bodies"].pop()
+    elif fault == "wrong_arity":
+        args["family_bodies"].append(args["family_bodies"][0])
+    elif fault == "bool":
+        args["arithmetic"] = True
+    elif fault == "boundary":
+        args["arithmetic"] = b.replace("exceeds 26 100", "exceeds 25 100")
+    elif fault == "subject":
+        args["subject"] = "An annual subsidy"
+    elif fault == "suffix":
+        args["arithmetic"] += "\n"
+    else:
+        args["arithmetic"] = b.replace("by unfold exceeds", "by sorry")
+    with pytest.raises(ValueError):
+        gate.recover_ceiling_terms(**args)

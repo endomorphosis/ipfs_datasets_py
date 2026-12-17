@@ -1,5 +1,14 @@
 # Current handoff
 
+## Preserve numeric units and reference scope
+
+The [literal limit study](guides/uscode_source_coordinates.md#check-a-literal-limit)
+`ipfs-uscode-typed-ceilings-20261217` used the frozen source-only decoder.
+Count 149 conditional proposals, including 19 earlier ground examples.
+The 31 ambiguous wording returns still need provenance. Preserve all
+refusals. The separate multilingual comparison missed its preset target.
+Do not promote a teacher from the character error alone.
+
 ## Retrieve an earlier proof example
 
 [Rank only sections with prior examples](guides/uscode_source_coordinates.md#rank-sections-with-prior-proof-examples).

@@ -586,6 +586,122 @@ def read_literal_guard_lean_rule(lean_body: str, *, family: str, symbol_table: l
     return CanonicalRoundTripIR.from_dict(core)
 
 
-__all__ = ["prepare_source_family", "validate_source_family", "interpretation_skeleton",
+# A narrow arithmetic reading *after* the ordinary source binding. Unresolved
+# subjects and percentage bases name measures. No dollar rounding, head-count
+# ontology, reference resolution or applicability determination is implicit.
+_CEILING_NUMERAL = r"(?:0|[1-9][0-9]{0,11}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3})"
+_CEILING_DOLLARS = re.compile(r"\$(?P<number>" + _CEILING_NUMERAL + ")")
+_CEILING_COUNT = re.compile(r"(?P<number>" + _CEILING_NUMERAL + ")")
+_CEILING_SHARE = re.compile(
+    r"(?:an amount equal to )?(?P<number>0|[1-9][0-9]?|100) (?:percent|per centum) of "
+    r"(?P<basis>[^\W\d_]+(?:[ -][^\W\d_]+){0,31})")
+_CEILING_REMAINDER = re.compile(
+    r"\b(?:if|unless|except|excluding|but|or|and|provided|where|when|whenever|while|before|"
+    r"after|until|during|within|subject|later|earlier|pending|including|notwithstanding|although|"
+    r"who|whose|that|which|neither|nor|may|must|shall|can|could|will|would|should|"
+    r"no|not|without|never|more|less|minimum|maximum\s+of|exceed|exceeds|exceeding)\b", re.I)
+
+
+def _quantity_name(text):
+    """Limited nominal surface, including single enumeration/heading prefixes."""
+    if _CEILING_REMAINDER.search(text):
+        return False
+    if "\n" in text:
+        header, text = text.split("\n", 1)
+        if not re.fullmatch(r"\([a-zA-Z0-9]{1,5}\) [^\W\d_]+(?:[ -][^\W\d_]+){0,7}", header):
+            return False
+    return bool(re.fullmatch(
+        r"(?:\([a-zA-Z0-9]{1,5}\) )?[^\W\d_]+(?:[ -](?:[^\W\d_]+|\([a-zA-Z0-9]{1,5}\))){0,47}", text))
+
+
+def _ceiling_measure(subject, obj):
+    """The same literal grammar applies in both directions."""
+    if (not _quantity_name(subject) or len(subject.encode()) > 4096 or len(obj.encode()) > 4096):
+        return None, None
+    basis = None
+    match = _CEILING_DOLLARS.fullmatch(obj)
+    if match:
+        unit = "usd_cents"
+    elif (match := _CEILING_SHARE.fullmatch(obj)):
+        unit, basis = "percent", match["basis"]
+        if not _quantity_name(basis) or basis.casefold() == subject.casefold():
+            return None, None
+    elif (match := _CEILING_COUNT.fullmatch(obj)) and re.search(r"\b(?:number|count) of ", subject, re.I):
+        unit = "count"
+    else:
+        return None, None
+    literal = int(match["number"].replace(",", ""))
+
+    symbols = _Symbols("deontic_fol")
+    return {"subject": subject, "object": obj,
+            "predicate_symbol": symbols.bind("predicate", "exceed", 2),
+            "subject_symbol": symbols.bind("constant", subject), "object_symbol": symbols.bind("constant", obj),
+            "basis_symbol": symbols.bind("constant", basis) if basis else None,
+            "comparison": "strictly_greater_than", "unit": unit, "literal": literal, "basis": basis,
+            "boundary": {"amount": literal * (100 if unit == "usd_cents" else 1),
+                         "basis": 100 if basis else None}}, match
+
+
+def project_literal_ceiling(candidate, occurrence_bindings):
+    """Read an explicit prohibition of exceeding a literal bound.
+
+    Offsets are half-open relative to the complete candidate text. Input
+    corruption raises. A valid rule outside this fragment retains a reason.
+    The whole subject (including headings) and any basis stay opaque. A
+    caller must supply nonnegative measures in the declared common unit.
+    """
+    candidate = _candidate(candidate)
+    occurrences = _occurrences(occurrence_bindings, candidate)
+    source = candidate["source_text"]
+    result = {**_FALSE, "schema": "legal-source-literal-ceiling/v1",
+              "source_sha256": candidate["source_sha256"], "candidate_sha256": digest(candidate),
+              "occurrences_sha256": digest(occurrences)}
+
+    def skip(why):
+        return {**result, "status": "out_of_profile", "reason": why}
+
+    if len(occurrences) != 1 or len(candidate["canonical_ir"]["rules"]) != 1:
+        return skip("single_occurrence_required")
+    hit = occurrences[0]
+    rule = candidate["canonical_ir"]["rules"][0]
+    if rule["conditions"] or rule["exceptions"] or rule["temporal"]:
+        return skip("qualified_rule")
+    if rule["modality"] != "F" or rule["action"] != "exceed" or not rule["object"]:
+        return skip("expected_prohibition_of_exceeding")
+    slots = hit["facets"]
+    cue = slots["modality"]["source_text"]
+    if cue not in ("may not", "shall not", "must not"):
+        return skip("negative_cue_required")
+    subject, obj = rule["actor"], rule["object"]
+    if hit["start_char"] != 0 or hit["end_char"] != len(source) or source != f"{subject} {cue} exceed {obj}.":
+        return skip("incomplete_clause")
+    # A repeated mention is not interchangeable with the predicted interval.
+    cursor = 0
+    for role in ("actor", "modality", "action", "object"):
+        if slots[role]["start_char"] != cursor:
+            return skip("facet_order")
+        cursor = slots[role]["end_char"] + 1
+    if cursor != len(source) or not _quantity_name(subject):
+        return skip("unresolved_subject_shape")
+
+    payload, match = _ceiling_measure(subject, obj)
+    if payload is None:
+        if _CEILING_SHARE.fullmatch(obj):
+            return skip("unresolved_percentage_basis")
+        return skip("unresolved_unit_or_expression")
+
+    def coordinates(field):
+        start, end = match.span(field)
+        offset = slots["object"]["start_char"]
+        start += offset
+        end += offset
+        return {"char": [start, end], "utf8": [len(source[:start].encode()), len(source[:end].encode())]}
+
+    return {**result, **payload, "status": "projected", "force": "F", "cue": cue,
+            "spans": {"number": coordinates("number"), "basis": coordinates("basis") if payload["basis"] else None},
+            "subject_resolved": False, "basis_resolved": False, "applicability_verified": False}
+
+
+__all__ = ["project_literal_ceiling", "prepare_source_family", "validate_source_family", "interpretation_skeleton",
            "read_ground_lean_rule", "literal_guard_expression", "read_literal_guard_lean_rule",
            "producer_pins", "digest", "SCHEMA", "PROFILE", "SUPPORTED_FAMILIES"]

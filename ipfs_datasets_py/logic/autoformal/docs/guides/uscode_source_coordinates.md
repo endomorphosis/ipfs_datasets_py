@@ -84,6 +84,66 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Check a literal limit
+
+Read the **original physical record** from the pinned release. Keep the
+same training partition and checkpoint used for the unguarded views.
+This example retrieves four passages in one section. Their ordinal
+numbers start at zero.
+
+```bash
+python -B scripts/ops/legal_ir/check_legal_uscode_family_bridge.py \
+  --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --train-split "$INVENTORY" "$INVENTORY_SHA256" "$PARTITIONS" "$PARTITIONS_SHA256" \
+  --grounded-checkpoint "$CHECKPOINT" "$CHECKPOINT_SHA256" \
+  --legal-id usc:us:29:672 --span-offset 6 --span-limit 4 \
+  --compare-ceilings --recover-wording --shared-wording-scan \
+  --toolchain leanprover/lean4:v4.34.1 --output "$OUT/limits"
+```
+
+`--compare-ceilings` includes the action comparison and preserves
+its three normative views. Inspect `decisions.json` before the
+`ceiling` field in each comparison. A refusal can occur before a
+comparison is prepared. For the 90 percent passage in this example,
+the subject includes alternatives the literal grammar cannot handle.
+The 50 percent passage has a different basis. Check the selected
+occurrence and the surrounding subsections before interpreting either.
+
+Use `legal_source_family_lake.validate_ground_family_comparison` with
+`include_ceilings=True` and the exact source-bound requests. Separately
+check the Lean file and every named dependency report. The arithmetic
+theorem describes the interpretation of a single predicate. A prohibition
+of excess and the raw excess test have different logical types.
+The measurement function is external. Counts and cents are naturals.
+For a percentage p, excess means `p * basis < 100 * amount`, in
+common units without rounding. This does not determine the correct
+measurement, reference period, basis, funding source or exception.
+Keep `--trailing-guard` separate.
+
+To test the inverse without passing a dictionary, supply the generated
+`ceiling_lean` to `recover_ceiling_terms` as `arithmetic`, the three
+ordered `family_bodies`, and the external labels `subject` and `basis`.
+The function extracts the amount and unit, checks candidate spellings
+against all three terms, then reconstructs their dictionaries. Check
+the original module independently. Use `recover_indexed_wording` for a
+literal search of all supported spellings. The CLI's default wording
+check uses the original dictionaries. Neither mode can distinguish
+identical copies without further evidence.
+
+The local study `ipfs-uscode-typed-ceilings-20261217` found 3,003
+passages among 432,956 training passages containing a selected
+negative modal followed by “exceed”. The frozen model matched the
+surface constraints on 1,588. Of those, 149 fit the arithmetic profile,
+including 77 percentages, 66 dollar amounts and six counts. All 298
+conditional theorem reports were axiom-free. The independent inverse
+identified 118 exact source locations. It withheld 31 ambiguous cases.
+A separate historical comparison flagged 47 of the 149 for review.
+These counts overlap prior studies. They provide no legal acceptance.
+
+Five of eleven deliberately changed proofs still compiled. Regeneration
+and the inverse rejected all eleven. Give a proof proposal no reward
+unless it preserves the original obligation and the exact binding.
+
 ## Rank sections with prior proof examples
 
 Use the published `justicedao/ipfs_uscode` index and its stored

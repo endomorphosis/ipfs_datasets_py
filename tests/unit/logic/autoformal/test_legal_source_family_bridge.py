@@ -500,3 +500,91 @@ def test_dcec_inverse_and_revalidation_detect_tampering_in_guarded_term(change):
     doc["report_sha256"] = bridge.digest(doc)
     with pytest.raises(ValueError, match="regeneration"):
         bridge.validate_source_family(doc, **supplied)
+
+
+@pytest.mark.parametrize("actor,obj,kind,literal,base,amount", [
+    ("The amount of the grant", "$0", "usd_cents", 0, None, 0),
+    ("The allowance", "$1,250", "usd_cents", 1250, None, 125000),
+    ("Le supplément", "$50500", "usd_cents", 50500, None, 5050000),
+    ("The number of wards", "17", "count", 17, None, 17),
+    ("The total number of seats", "1,002", "count", 1002, None, 1002),
+    ("The share", "25 percent of program costs", "percent", 25, "program costs", 25),
+    ("(B) Local share\nThe grant", "7 per centum of the annual budget", "percent", 7, "the annual budget", 7),
+    ("The share", "an amount equal to 100 percent of receipts", "percent", 100, "receipts", 100),
+])
+def test_literal_ceiling_keeps_measure_units_and_exact_intervals(actor, obj, kind, literal, base, amount):
+    candidate, _, occurrence = case(modality="F", qualified=False, action="exceed", actor=actor, obj=obj)
+    prior = deepcopy((candidate, occurrence))
+    result = bridge.project_literal_ceiling(candidate, occurrence)
+    assert (candidate, occurrence) == prior
+    assert result["status"] == "projected" and result["schema"] == "legal-source-literal-ceiling/v1"
+    assert result["source_sha256"] == candidate["source_sha256"] and result["basis"] == base
+    assert result["unit"] == kind and result["literal"] == literal and result["subject"] == actor
+    assert result["comparison"] == "strictly_greater_than" and result["force"] == "F"
+    assert result["boundary"] == {"amount": amount, "basis": 100 if base else None}
+    assert result["cue"] == "shall not" and result["object"] == obj
+    text = candidate["source_text"]
+    for role, value in (("number", str(literal)), ("basis", base)):
+        coords = result["spans"][role]
+        if value is None:
+            assert coords is None
+            continue
+        shown = text[slice(*coords["char"])]
+        assert shown == text.encode()[slice(*coords["utf8"])].decode()
+        assert (shown.replace(",", "") if role == "number" else shown) == value
+    assert all(result[k] is False for k in ("source_semantics_verified", "formalized", "admitted", "proof_authority"))
+
+
+@pytest.mark.parametrize("obj", [
+    "the annual budget", "$10 if licensed", "$1,250 for any worker", "$120 or $121", "100",
+    "07 percent of wages", "100.0 percent of wages", "101 percent of wages", "10 per cent of wages",
+    "20 percent", "10 percent of", "10 percent of receipts unless extended", "10 percent of A or B",
+    "10 percent of expenses after enactment", "20 percent of the budget, if any", "$-1", "$1.50", "$01",
+    "$50,00", "$1,2345", "$1,23,456", "$０", "$٠", "$1234567890123", "$10\nMore", "0x42",
+])
+def test_literal_ceiling_does_not_coerce_open_or_untyped_bounds(obj):
+    c, _, o = case(modality="F", qualified=False, action="exceed", actor="The limit", obj=obj)
+    result = bridge.project_literal_ceiling(c, o)
+    assert result["status"] == "out_of_profile" and result["reason"] and "boundary" not in result
+
+
+@pytest.mark.parametrize("options", [
+    {"modality": "P"}, {"modality": "O"}, {"action": "pay"}, {"qualified": True}, {"repeat": True},
+    {"actor": "If approved the grant"}, {"actor": "The grant shall apply and the credit"},
+    {"actor": "The grant unless exempt"}, {"actor": "No part of the grant"},
+])
+def test_literal_ceiling_keeps_nonmatching_norms_out_of_arithmetic(options):
+    c, _, o = case(**({"modality": "F", "qualified": False, "action": "exceed", "obj": "$10"} | options))
+    assert bridge.project_literal_ceiling(c, o)["status"] == "out_of_profile"
+
+
+@pytest.mark.parametrize("change", ["bool", "slice", "hash", "whole", "cue", "order", "overlap"])
+def test_literal_ceiling_requires_the_exact_full_clause(change):
+    c, _, o = case(modality="F", qualified=False, action="exceed", actor="The payment", obj="$100")
+    if change == "hash":
+        c["source_sha256"] = "a"*64
+    elif change == "bool":
+        o[0]["start_char"] = False
+    elif change == "slice":
+        o[0]["facets"]["object"]["end_char"] -= 1
+    elif change == "cue":
+        c["source_text"] = c["source_text"].replace("shall not", "shall now")
+        o[0]["source_text"] = c["source_text"]
+        o[0]["facets"]["modality"]["source_text"] = "shall now"
+    elif change == "whole":
+        c["source_text"] += " Unless exempt."
+    elif change == "order":
+        c["source_text"] = c["source_text"][:-1] + " $100."
+        o[0]["source_text"] = c["source_text"]
+        o[0]["end_char"] += 5
+        o[0]["facets"]["object"]["start_char"] += 5
+        o[0]["facets"]["object"]["end_char"] += 5
+    else:
+        o[0]["facets"]["modality"].update(start_char=0, end_char=11, source_text="The payment")
+    if change != "hash":
+        c["source_sha256"] = hashlib.sha256(c["source_text"].encode()).hexdigest()
+    if change in ("bool", "slice", "hash"):
+        with pytest.raises(ValueError):
+            bridge.project_literal_ceiling(c, o)
+    else:
+        assert bridge.project_literal_ceiling(c, o)["status"] == "out_of_profile"

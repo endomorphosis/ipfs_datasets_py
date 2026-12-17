@@ -10,6 +10,11 @@ and per-job logs in the existing workspace outside the release. Preserve
 every `entry_cid` when a section number resolves to several texts.
 The search result has no review, proof or training authority.
 
+Use [the literal limit option](guides/uscode_source_coordinates.md#check-a-literal-limit)
+for supported whole-dollar, count and percentage ceilings. Resolve the
+subject and basis independently. Retain both the ground proof result and
+any arithmetic refusal for each candidate.
+
 For [proof example retrieval](guides/uscode_source_coordinates.md#rank-sections-with-prior-proof-examples)
 repeat `--candidate-entry` with `--similar-to-entry`. Keep whole
 section groups and verify the recorded pool digest. Restriction applies

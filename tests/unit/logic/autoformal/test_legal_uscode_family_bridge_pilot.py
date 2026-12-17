@@ -1757,3 +1757,44 @@ def test_ground_content_preparation_preserves_reverse_questions(tmp_path, monkey
                                      object(), trailing_guard=False)
     assert called == [[_ground_terms()]]
     assert pilot.evaluation.read(response["terms"]) == called[0]
+
+
+@pytest.mark.parametrize("section", [False, True])
+def test_literal_ceiling_review_routes_new_mode_without_changing_inputs(tmp_path, monkeypatch, section):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+
+    seen = []
+    monkeypatch.setattr(cli, "_load_train_split", lambda *args: object())
+    method = "prepare_indexed_section_review" if section else "prepare_indexed_review"
+    original = getattr(pilot, method)
+    monkeypatch.setattr(pilot, method, lambda *a, **kw: seen.append((a, kw)) or {"path": "ok"})
+    args = ["--output", str(tmp_path / "new"), "--toolchain", TOOLCHAIN, "--compare-ceilings"]
+    mode = ["--legal-id", "usc:us:1:2"] if section else ["--quote", "A grant may not exceed $10."]
+    local = ["--graphrag-root", str(tmp_path), "--train-split", "a", "1"*64, "b", "2"*64,
+             "--graphrag-revision", "c"*40, "--grounded-checkpoint", "d", "3"*64]
+    assert pilot.main(args + mode + local + ["--recover-wording"]) == 0
+    assert len(seen) == 1
+    _, kw = seen[0]
+    assert kw["include_ceilings"] is True and kw["recover_wording"] and not kw["trailing_guard"]
+    for bad in [mode + local + ["--trailing-guard"], ["--evaluation-summary", "old", "--lake-executable", "lake"]]:
+        with pytest.raises(SystemExit) as e:
+            pilot.main(args + bad)
+        assert e.value.code == 2
+    assert len(seen) == 1
+    for guard, flag in [(True, True), (False, 0), (False, "no"), (False, None)]:
+        with pytest.raises(ValueError, match="ceiling"):
+            original("X", tmp_path / "bad", revision="c"*40, release_root=tmp_path, partitions=object(),
+                     checkpoint="d", checkpoint_sha256="3"*64, toolchain=TOOLCHAIN,
+                     trailing_guard=guard, include_ceilings=flag)
+    assert not (tmp_path / "bad").exists() and not (tmp_path / "new").exists()
+
+
+def test_literal_ceiling_receipt_keeps_unsupported_candidates(tmp_path):
+    src, answer = example()
+    q = pilot.indexed_request_for_prediction(src, answer, "a"*64)
+    requests = [dict(q, family=f) for f in pilot.FAMILIES]
+    group, = pilot._indexed_comparisons(tmp_path, requests, TOOLCHAIN, include_ceilings=True)
+    report = pilot.evaluation.read(group["report"])
+    assert group["request_count"] == 3 and report["comparisons"][0]["ceiling"]["status"] == "out_of_profile"
+    assert report["comparisons"][0]["ceiling_goal"] is None
+    assert pilot.gate.validate_ground_family_comparison(report, requests, toolchain=TOOLCHAIN, include_ceilings=True)

@@ -471,15 +471,17 @@ def _add_guarded_dcec(requests):
     return triples
 
 
-def _check_content_mode(trailing_guard, include_content):
+def _check_content_mode(trailing_guard, include_content, include_ceilings):
+    _require(type(include_ceilings) is bool and not (include_ceilings and trailing_guard),
+             "ceiling_requires_unguarded_ground_review")
     _require(type(include_content) is bool and not (include_content and trailing_guard),
              "content_requires_unguarded_ground_review")
 
 
 def _indexed_comparisons(output, requests, toolchain, *, trailing_guard=False, include_dcec=False,
-                         include_content=False):
+                         include_content=False, include_ceilings=False):
     """Regenerate complete pairs or triples. Leave Lean execution to its owner."""
-    _check_content_mode(trailing_guard, include_content)
+    _check_content_mode(trailing_guard, include_content, include_ceilings)
     groups = []
     prepare = gate.prepare_literal_guard_comparison if trailing_guard else gate.prepare_ground_family_comparison
     validate = gate.validate_literal_guard_comparison if trailing_guard else gate.validate_ground_family_comparison
@@ -487,6 +489,8 @@ def _indexed_comparisons(output, requests, toolchain, *, trailing_guard=False, i
     options = {"include_dcec": True} if include_dcec else {}
     if include_content:
         options["include_content"] = True
+    if include_ceilings:
+        options["include_ceilings"] = True
     for offset in range(0, len(requests), width):
         batch = requests[offset:offset+width]
         report = prepare(batch, toolchain=toolchain, **options)
@@ -802,7 +806,7 @@ def _review_wording(output, requests, groups, local, partitions, *, trailing_gua
 
 def prepare_indexed_review(quotes, output, *, revision, release_root, partitions, checkpoint,
                            checkpoint_sha256, toolchain, insert_phrases=None, recover_wording=False,
-                           trailing_guard=False, include_dcec=False, shared_scan=False, include_content=False):
+                           trailing_guard=False, include_dcec=False, shared_scan=False, include_content=False, include_ceilings=False):
     """Search local train parents and prepare review material without executing Lean.
 
     No submitted quote or supplied completion is used as inference text.
@@ -814,7 +818,7 @@ def prepare_indexed_review(quotes, output, *, revision, release_root, partitions
     _require(type(recover_wording) is bool, "wording_flag_required")
     _require(type(shared_scan) is bool and (not shared_scan or recover_wording), "shared_scan_requires_wording")
     _review_families(trailing_guard, include_dcec)
-    _check_content_mode(trailing_guard, include_content)
+    _check_content_mode(trailing_guard, include_content, include_ceilings)
     output, pins, local = _open_indexed_review(
         output, revision, release_root, partitions, toolchain, checkpoint_sha256)
     page = ingest.retrieve_uscode_quotes(quotes, train_partitions=partitions, insert_phrases=insert_phrases,
@@ -825,7 +829,7 @@ def prepare_indexed_review(quotes, output, *, revision, release_root, partitions
     return _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
                                   checkpoint_sha256, toolchain, recover_wording=recover_wording,
                                   trailing_guard=trailing_guard, include_dcec=include_dcec, shared_scan=shared_scan,
-                                  include_content=include_content)
+                                  include_content=include_content, include_ceilings=include_ceilings)
 
 
 def _section_page(page, legal_id, entry_cid, offset, limit):
@@ -1004,7 +1008,7 @@ def _withhold_guard_pairs(decisions, requests, positions):
 def prepare_indexed_section_review(legal_id, output, *, revision, release_root, partitions, checkpoint,
                                    checkpoint_sha256, toolchain, entry_cid=None, span_offset=0, span_limit=64,
                                    recover_wording=False, trailing_guard=False, guard_archive=None, include_dcec=False,
-                                   shared_scan=False, include_content=False):
+                                   shared_scan=False, include_content=False, include_ceilings=False):
     """Review a bounded page in one train-split section by its published ID.
 
     With a guard archive the separate unfiltered occurrence comparison is
@@ -1030,7 +1034,7 @@ def prepare_indexed_section_review(legal_id, output, *, revision, release_root, 
     _require(type(recover_wording) is bool, "wording_flag_required")
     _require(type(shared_scan) is bool and (not shared_scan or recover_wording), "shared_scan_requires_wording")
     _review_families(trailing_guard, include_dcec)
-    _check_content_mode(trailing_guard, include_content)
+    _check_content_mode(trailing_guard, include_content, include_ceilings)
     output, pins, local = _open_indexed_review(
         output, revision, release_root, partitions, toolchain, checkpoint_sha256)
     page = ingest.retrieve_uscode_sections([legal_id], train_partitions=partitions, with_graph=True, **local)
@@ -1040,12 +1044,12 @@ def prepare_indexed_section_review(legal_id, output, *, revision, release_root, 
     return _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
                                   checkpoint_sha256, toolchain, section=info, recover_wording=recover_wording,
                                   trailing_guard=trailing_guard, guard_archive=guard_archive, include_dcec=include_dcec,
-                                  shared_scan=shared_scan, include_content=include_content)
+                                  shared_scan=shared_scan, include_content=include_content, include_ceilings=include_ceilings)
 
 
 def _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
                            checkpoint_sha256, toolchain, *, section=None, recover_wording=False, trailing_guard=False,
-                           guard_archive=None, include_dcec=False, shared_scan=False, include_content=False):
+                           guard_archive=None, include_dcec=False, shared_scan=False, include_content=False, include_ceilings=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     families = _review_families(trailing_guard, include_dcec)
@@ -1089,13 +1093,18 @@ def _finish_indexed_review(output, pins, local, page, locations, partitions, che
     decisions_ref = evaluation.write(output / "decisions.json", decisions)
     requests_ref = evaluation.write(output / "requests.json", requests)
     groups = _indexed_comparisons(output, requests, toolchain, trailing_guard=trailing_guard,
-                                  include_dcec=include_dcec, include_content=include_content)
+                                  include_dcec=include_dcec, include_content=include_content, include_ceilings=include_ceilings)
     wording = None
     if recover_wording and requests:
         wording = _review_wording(output, requests, groups, local, partitions,
                                   trailing_guard=trailing_guard, include_dcec=include_dcec, shared_scan=shared_scan)
     _require((_pins() | _indexed_pins()) == pins, "pilot_or_gate_producer_changed")
-    if include_content:
+    if include_ceilings:
+        schema = ("legal-uscode-local-indexed-ceiling-review/v1" if section is None
+                  else "legal-uscode-local-section-ceiling-review/v1")
+        scope = ("Exact unguarded ground comparisons, with a separate projection or reason for declining "
+                 "arithmetic. Measurements and percentage bases are external. No legal conclusions.")
+    elif include_content:
         schema = ("legal-uscode-local-indexed-content-review/v1" if section is None
                   else "legal-uscode-local-section-content-review/v1")
         scope = ("Three ground norms and two projections of their action. No new temporal operators. The object "
@@ -1121,7 +1130,7 @@ def _finish_indexed_review(output, pins, local, page, locations, partitions, che
                                     "query_indices_mean": "zero-based position within the requested span page"}),
         "release_id": page["release_id"], "population": page["population"], "toolchain": toolchain,
         "producer_pins": pins, "families": list(families),
-        **({"content_families": ["fol", "temporal_fol"]} if include_content else {}),
+        **({"content_families": ["fol", "temporal_fol"]} if include_content or include_ceilings else {}),
         "lookup": lookup,
         **({"indexed_wording": wording} if recover_wording else {}),
         **({"guard_source_review": review_ref} if guard_archive is not None else {}),
@@ -1159,6 +1168,8 @@ def main(argv=None):
                         help="Check all reverse spellings in a single literal scan with --recover-wording.")
     parser.add_argument("--trailing-guard", action="store_true",
                         help="Require one predicted trailing if or unless. Compare deontic FOL and TDFOL.")
+    parser.add_argument("--compare-ceilings", action="store_true",
+                        help="Include ground content and an explicit arithmetic check for supported literal ceilings.")
     parser.add_argument("--compare-content", action="store_true",
                         help="Also compare the action atom in FOL and temporal FOL for unguarded indexed review.")
     parser.add_argument("--guard-dcec", action="store_true",
@@ -1168,6 +1179,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.shared_wording_scan and not args.recover_wording:
         parser.error("--shared-wording-scan requires --recover-wording")
+    if args.compare_ceilings and (args.trailing_guard or args.evaluation_summary is not None):
+        parser.error("--compare-ceilings requires unguarded local index review")
     if args.compare_content and (args.trailing_guard or args.evaluation_summary is not None):
         parser.error("--compare-content requires unguarded local index review")
     if args.guard_dcec and not args.trailing_guard:
@@ -1198,6 +1211,8 @@ def main(argv=None):
                        include_dcec=args.guard_dcec)
         if args.shared_wording_scan:
             options["shared_scan"] = True
+        if args.compare_ceilings:
+            options["include_ceilings"] = True
         if args.compare_content:
             options["include_content"] = True
         if args.guard_uslm is not None:

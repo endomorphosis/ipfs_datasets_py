@@ -287,7 +287,124 @@ def _ground_content_theorem(rule, deontic_report):
     return parts, {"content": receipts, "modality": force, "content_is_complete_norm": False}
 
 
-def prepare_ground_family_comparison(requests, *, toolchain, include_content=False):
+def _ceiling_theorem(projection, deontic_report):
+    """Interpret just this native binary atom. Leave the modal operator arbitrary."""
+    symbols = {s["symbol"]: s for s in deontic_report["symbol_table"]}
+    subject, obj, predicate = (projection[k + "_symbol"] for k in ("subject", "object", "predicate"))
+    if not (re.fullmatch("S[0-9a-f]{64}", predicate)
+            and all(re.fullmatch("entity:[0-9a-f]{64}", s) for s in (subject, obj))
+            and set(symbols) == {subject, obj, predicate}
+            and symbols[predicate]["kind"] == "predicate" and symbols[predicate]["arity"] == 2
+            and symbols[predicate]["value"] == "exceed"
+            and all(symbols[s]["kind"] == "constant" and symbols[s]["value"] == projection[k]
+                    for s, k in ((subject, "subject"), (obj, "object")))):
+        raise ValueError("literal ceiling differs from native symbols")
+    literal = projection["literal"]
+    if type(literal) is not int or not 0 <= literal < 10**12:
+        raise ValueError("literal ceiling requires a bounded natural")
+    base = projection["basis_symbol"]
+    if projection["unit"] == "percent":
+        if not (type(base) is str and re.fullmatch("entity:[0-9a-f]{64}", base) and literal <= 100):
+            raise ValueError("invalid percentage basis")
+        left, right = f"{literal} * basis", "100 * amount"
+        amount, basis = literal, 100
+        arguments = f'(q unit "{subject}" t) (q unit "{base}" t)'
+        second = "basis"
+    else:
+        if projection["unit"] not in ("usd_cents", "count") or base is not None:
+            raise ValueError("unsupported ceiling unit")
+        amount, basis = literal * (100 if projection["unit"] == "usd_cents" else 1), 0
+        left, right = str(amount), "amount"
+        arguments = f'(q unit "{subject}" t) 0'
+        second = "_basis"
+    if projection["boundary"] != {"amount": amount, "basis": basis if base else None}:
+        raise ValueError("arithmetic boundary differs")
+    # q is an external measurement in the declared units. The object and
+    # predicate are also checked, so other atoms keep their interpretation.
+    # Only integers and validated content addresses are spliced into Lean.
+    unit = {"percent": "common", "count": "count", "usd_cents": "usdCents"}[projection["unit"]]
+    return (
+        f"def unit : CeilingUnit := .{unit}\n\n"
+        f"def exceeds (amount {second} : Nat) : Prop := {left} < {right}\n\n"
+        "def violation (q : CeilingUnit → String → Nat → Nat) (t : Nat) : Prop :=\n"
+        f"  exceeds {arguments}\n\n"
+        "def withMeasures {A : Type} (i : Interpretation String A) (q : CeilingUnit → String → Nat → Nat) :\n"
+        "    Interpretation String A :=\n"
+        "  { i with constant := id, atom := fun k args t =>\n"
+        f'      if k == "{predicate}" && args == ["{subject}", "{obj}"] then\n'
+        "        violation q t else i.atom k args t }\n\n"
+        "theorem ceilingPreserved {A : Type} (i : Interpretation String A) (q : CeilingUnit → String → Nat → Nat) :\n"
+        "    let j := withMeasures i q\n"
+        "    FolContent.formula_0 j = violation q ∧\n"
+        "    TemporalContent.formula_0 j = violation q ∧\n"
+        '    Deontic.Occurrence0000.formula_0 j = i.modal "deontic:F" [] none (violation q) ∧\n'
+        '    TemporalGround.Occurrence0000.formula_0 j = i.modal "deontic:F" [] none (violation q) ∧\n'
+        '    Dcec.Occurrence0000.formula_0 (adaptGround j) = i.modal "deontic:F" [] none (violation q) ∧\n'
+        f"    (∀ amount {second} : Nat, ¬ exceeds amount {second} ↔ {right} ≤ {left}) ∧\n"
+        f"    ¬ exceeds {amount} {basis} ∧ exceeds {amount+1} {basis} :=\n"
+        "  ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => Nat.not_lt,\n"
+        "   by unfold exceeds; decide +kernel, by unfold exceeds; decide +kernel⟩")
+
+
+def _reading_options(arithmetic, basis):
+    """Invert the bounded integer expressions. No float conversion or value search."""
+    fixed = re.match(
+        r"def unit : CeilingUnit := \.(usdCents|count)\n\n"
+        r"def exceeds \(amount _basis : Nat\) : Prop := ([0-9]{1,14}) < amount\n", arithmetic)
+    if fixed and basis is None:
+        unit, threshold = fixed.groups()
+        n = int(threshold)
+        if unit == "usdCents":
+            n, fraction = divmod(n, 100)
+            if fraction:
+                raise ValueError("expected a whole dollar amount in cents")
+        prefix = "$" if unit == "usdCents" else ""
+        return list(dict.fromkeys((prefix + str(n), prefix + format(n, ","))))
+    share = re.match(
+        r"def unit : CeilingUnit := \.common\n\n"
+        r"def exceeds \(amount basis : Nat\) : Prop := ([0-9]{1,3}) \* basis < 100 \* amount\n", arithmetic)
+    if share and type(basis) is str and 0 < len(basis) <= 4096:
+        return [f"{prefix}{share[1]} {spelling} of {basis}"
+                for prefix in ("", "an amount equal to ") for spelling in ("percent", "per centum")]
+    raise ValueError("expected a literal ceiling expression and matching unit")
+
+
+def recover_ceiling_terms(*, arithmetic, family_bodies, subject, basis):
+    """Rebuild three symbol tables from Lean and just the external measure labels.
+
+    Recover the number and unit from the generated arithmetic. Only the bound
+    object whose content address matches all terms can survive. The original
+    cue spelling and location still require a separate lookup. This verifies
+    structural consistency only. Callers must authenticate and check the
+    original Lean artifact independently before relying on a proof.
+    """
+    if (type(arithmetic) is not str or len(arithmetic) > 8192 or type(subject) is not str
+            or not 0 < len(subject) <= 4096 or type(family_bodies) is not list or len(family_bodies) != 3
+            or any(type(body) is not str or len(body) > 1024 for body in family_bodies)):
+        raise ValueError("bounded measure label, arithmetic and three family bodies required")
+    matches = []
+    for obj in _reading_options(arithmetic, basis):
+        payload, _ = bridge._ceiling_measure(subject, obj)
+        if not payload or payload.get("basis") != basis:
+            continue
+        terms = []
+        for family, body in zip(bridge.SUPPORTED_FAMILIES, family_bodies, strict=True):
+            symbols = bridge._Symbols(family)
+            symbols.predicate("exceed", [subject, obj])
+            table = [symbols.rows[k] for k in sorted(symbols.rows)]
+            terms.append({"family": family, "lean_body": body, "symbol_table": table})
+        if _ceiling_theorem(payload, terms[0]) != arithmetic:
+            continue
+        rule = {"actor": subject, "modality": "F", "action": "exceed", "object": obj,
+                "conditions": [], "exceptions": [], "temporal": []}
+        if all(bridge.read_ground_lean_rule(**term).to_dict() == {"rules": [rule]} for term in terms):
+            matches.append(terms)
+    if len(matches) != 1:
+        raise ValueError("expected one consistent literal ceiling reconstruction")
+    return matches[0]
+
+
+def prepare_ground_family_comparison(requests, *, toolchain, include_content=False, include_ceilings=False):
     """Generate one self-contained Lean file for ordered, source-identical triples.
 
     Each triple must use deontic FOL, ground TDFOL and DCEC, in that order.
@@ -300,11 +417,16 @@ def prepare_ground_family_comparison(requests, *, toolchain, include_content=Fal
     With include_content=True, check two additional native projections
     (FOL and the non-temporal part of temporal FOL). They denote the action
     under the original operator. The theorem also separates that action from
-    the entire norm using an explicit interpretation.
+    the entire norm using an explicit interpretation. With include_ceilings=True
+    also check literal arithmetic for each supported "not exceed" prohibition.
+    A declined projection retains its ordinary content and norm comparison.
     """
     if type(include_content) is not bool:
         raise ValueError("explicit Boolean content selection required")
-    return _family_comparison(requests, toolchain, guarded=False, include_content=include_content)
+    if type(include_ceilings) is not bool:
+        raise ValueError("explicit Boolean ceiling selection required")
+    return _family_comparison(requests, toolchain, guarded=False, include_content=include_content or include_ceilings,
+                              include_ceilings=include_ceilings)
 
 
 def prepare_literal_guard_comparison(requests, *, toolchain, include_dcec=False):
@@ -347,7 +469,10 @@ def _guard_theorem(rule, report, *, include_dcec=False):
     ))
 
 
-def _family_comparison(requests, toolchain, *, guarded, include_dcec=False, include_content=False):
+def _family_comparison(requests, toolchain, *, guarded, include_dcec=False, include_content=False,
+                       include_ceilings=False):
+    if include_ceilings and (guarded or not include_content):
+        raise ValueError("ceiling comparison requires unguarded content")
     if include_content and guarded:
         raise ValueError("content comparison requires an unguarded ground triple")
     if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
@@ -363,6 +488,8 @@ def _family_comparison(requests, toolchain, *, guarded, include_dcec=False, incl
         raise ValueError("complete literal guard pairs required" if pair else "complete ground family triples required")
 
     parts = [_prelude(), "namespace LegalSourceFamily"]
+    if include_ceilings:
+        parts.append("inductive CeilingUnit where\n  | usdCents\n  | count\n  | common")
     comparisons = []
     for offset in range(0, len(inputs), size):
         group = inputs[offset:offset + size]
@@ -406,6 +533,15 @@ def _family_comparison(requests, toolchain, *, guarded, include_dcec=False, incl
                 content_parts, content_record = _ground_content_theorem(rule, reports[0])
                 parts.extend(content_parts)
                 extra.update(content_record)
+                if include_ceilings:
+                    projection = bridge.project_literal_ceiling(candidate, first["occurrence_bindings"])
+                    goal = arithmetic = None
+                    if projection["status"] == "projected":
+                        arithmetic = _ceiling_theorem(projection, reports[0])
+                        parts.append(arithmetic)
+                        goal = f"LegalSourceFamily.{namespace}.ceilingPreserved"
+                    extra.update(ceiling=projection, ceiling_goal=goal, ceiling_lean=arithmetic,
+                                 ceiling_lean_sha256=_sha(arithmetic) if arithmetic is not None else None)
             else:
                 parts.append(
                     "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
@@ -418,12 +554,18 @@ def _family_comparison(requests, toolchain, *, guarded, include_dcec=False, incl
                             "goal": f"LegalSourceFamily.{namespace}.preserved", **extra, "families": rows})
     parts.append("end LegalSourceFamily")
     parts.extend("#print axioms " + row["goal"] for row in comparisons)
+    parts.extend("#print axioms " + row["ceiling_goal"] for row in comparisons if row.get("ceiling_goal"))
     source = "\n\n".join(parts) + "\n"
     if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source):
         raise ValueError("unsafe or oversized ground comparison")
     if _pins() != _IMPORTED_PINS:
         raise ValueError("source family gate producer changed during preparation")
-    if include_content:
+    if include_ceilings:
+        schema = "legal-source-ground-ceiling-comparison/v1"
+        scope = ("Ground content plus conditional arithmetic for literal prohibitions only. Subjects and "
+                 "percentage bases denote externally supplied natural measures. No applicability, unit "
+                 "resolution, reference resolution, temporal interpretation or legal judgment.")
+    elif include_content:
         schema = "legal-source-ground-content-comparison/v1"
         scope = ("FOL and temporal FOL share only the action atom. The norm retains its original operator "
                  "in deontic FOL, ground TDFOL and ground DCEC under explicit nullary conversion. "
@@ -446,9 +588,10 @@ def _family_comparison(requests, toolchain, *, guarded, include_dcec=False, incl
             "scope": scope}
 
 
-def validate_ground_family_comparison(report, requests, *, toolchain, include_content=False):
+def validate_ground_family_comparison(report, requests, *, toolchain, include_content=False, include_ceilings=False):
     """Verify by regeneration from the original requests. A report cannot authorize its own source."""
-    expected = prepare_ground_family_comparison(requests, toolchain=toolchain, include_content=include_content)
+    expected = prepare_ground_family_comparison(requests, toolchain=toolchain, include_content=include_content,
+                                                include_ceilings=include_ceilings)
     if type(report) is not dict or _json(report) != _json(expected):
         raise ValueError("ground comparison differs from authoritative regeneration")
     return True
@@ -462,7 +605,7 @@ def validate_literal_guard_comparison(report, requests, *, toolchain, include_dc
     return True
 
 
-__all__ = ["prepare_ground_family_comparison", "validate_ground_family_comparison",
+__all__ = ["recover_ceiling_terms", "prepare_ground_family_comparison", "validate_ground_family_comparison",
            "prepare_literal_guard_comparison", "validate_literal_guard_comparison",
            "prepare_source_family_legal", "validate_preparation", "build_source_family_legal",
            "SourceFamilyPreparation", "SourceFamilyReceipt", "SCHEMA", "MAX_ROWS"]
