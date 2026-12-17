@@ -376,5 +376,75 @@ def validate_source_family(report, *, candidate, interpretation, occurrence_bind
     return True
 
 
+# Grammar of the single-occurrence, unqualified fragment emitted by
+# native_family_lean_emitters.native_modal. Closed syntax makes it impossible
+# to discard a guard, an additional rule, another argument or an annotation.
+_GROUND_PREFIX = (
+    "namespace Occurrence0000\n"
+    "def formula_0 {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := "
+)
+_GROUND_SUFFIX = " t))\nend Occurrence0000\n"
+_GROUND_EXPRESSION = re.compile(
+    re.escape(_GROUND_PREFIX)
+    + r'\(i\.modal "deontic:([OPF])" \[\] none \(fun t => i\.atom "(S[0-9a-f]{64})" \[([^\n]{1,256})\]'
+    + re.escape(_GROUND_SUFFIX)
+)
+_GROUND_ARGUMENT = re.compile(r'\(i\.constant "(entity:[0-9a-f]{64})"\)')
+_DCEC_ARGUMENT = re.compile(r'\(i\.function "(S[0-9a-f]{64})" \[\]\)')
+
+
+def read_ground_lean_rule(lean_body: str, *, family: str, symbol_table: list) -> CanonicalRoundTripIR:
+    """Recover one generated rule from its Lean body and content-addressed names.
+
+    Accepts the exact body emitted for one ground, null-context occurrence.
+    No original IR, spans, source text or rule order are supplied to the reader.
+    The names carry the atom values. The Lean term determines their roles and
+    the modality. TDFOL and deontic FOL share the same representation here.
+
+    This is a structural inverse only. Check the bound artifact separately
+    before relying on its identity, provenance, or compilation status.
+    """
+    _require(type(family) is str and family in SUPPORTED_FAMILIES, "unsupported ground family")
+    _require(type(lean_body) is str and len(lean_body) <= 1024, "bounded generated Lean body required")
+    matched = _GROUND_EXPRESSION.fullmatch(lean_body)
+    _require(matched is not None, "expected one unqualified generated ground occurrence")
+    modality, predicate, arguments = matched.groups()
+    argument_pattern = _DCEC_ARGUMENT if family == "dcec" else _GROUND_ARGUMENT
+    names = []
+    for argument in arguments.split(", "):
+        term = argument_pattern.fullmatch(argument)
+        _require(term is not None, "ground argument incompatible with family")
+        names.append(term.group(1))
+    _require(len(names) in (1, 2), "a ground actor and optional object are required")
+    required = {predicate, *names}
+    _require(type(symbol_table) is list and len(symbol_table) == len(required),
+             "exact symbol dictionary required")
+    symbols = _Symbols(family)
+    for row in symbol_table:
+        _require(type(row) is dict and type(row.get("symbol")) is str and row["symbol"] in required,
+                 "unreferenced ground symbol")
+        name = row["symbol"]
+        required.remove(name)
+        is_predicate = name == predicate
+        _closed(row, {"kind", "symbol", "value", "arity"} if is_predicate else {"kind", "symbol", "value"},
+                "ground symbol")
+        if is_predicate:
+            _require(type(row["arity"]) is int and row["arity"] == len(names),
+                     "ground predicate arity differs")
+        kind = "predicate" if is_predicate else "constant"
+        value = _text(row["value"], "ground symbol value")
+        _require(row["kind"] == kind and symbols.bind(kind, value, row.get("arity")) == name,
+                 "ground symbol disagrees with content address")
+    rule = {
+        "modality": modality,
+        "actor": symbols.rows[names[0]]["value"],
+        "action": symbols.rows[predicate]["value"],
+        "object": symbols.rows[names[1]]["value"] if len(names) == 2 else "",
+        "conditions": [], "exceptions": [], "temporal": [],
+    }
+    return CanonicalRoundTripIR.from_dict({"rules": [rule]})
+
+
 __all__ = ["prepare_source_family", "validate_source_family", "interpretation_skeleton",
+           "read_ground_lean_rule",
            "producer_pins", "digest", "SCHEMA", "PROFILE", "SUPPORTED_FAMILIES"]

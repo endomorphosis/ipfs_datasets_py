@@ -234,3 +234,67 @@ def test_input_objects_are_never_mutated_and_non_json_never_serializes():
     candidate["canonical_ir"]["rules"][0]["actor"] = object()
     with pytest.raises(ValueError, match="inert JSON"):
         bridge.interpretation_skeleton(candidate)
+
+
+@pytest.mark.parametrize("family", bridge.SUPPORTED_FAMILIES)
+@pytest.mark.parametrize("modality", ("O", "P", "F"))
+@pytest.mark.parametrize("obj", ("", "papiers déposés", "Bureau"))
+def test_read_ground_lean_uses_only_published_formula_and_symbols(family, modality, obj):
+    original = case(qualified=False, actor="Bureau", action="déposer", obj=obj, modality=modality)
+    report = prepare(original, family)
+    recovered = bridge.read_ground_lean_rule(
+        report["lean_body"], family=family, symbol_table=report["symbol_table"]
+    )
+    assert isinstance(recovered, CanonicalRoundTripIR)
+    assert recovered.to_dict() == original[0]["canonical_ir"]
+
+
+@pytest.mark.parametrize("family", bridge.SUPPORTED_FAMILIES)
+def test_read_ground_lean_direction_and_force_are_observed_in_the_bytes(family):
+    original = prepare(case(qualified=False), family)
+    symbols = original["symbol_table"]
+    swapped = prepare(case(qualified=False, actor="records", obj="Agency", modality="F"), family)
+    assert symbols == swapped["symbol_table"]
+    actual = bridge.read_ground_lean_rule(swapped["lean_body"], family=family, symbol_table=symbols)
+    assert actual.rules[0].modality == "F"
+    assert actual.rules[0].actor == "records"
+    assert actual.rules[0].object == "Agency"
+
+
+@pytest.mark.parametrize("family", bridge.SUPPORTED_FAMILIES)
+@pytest.mark.parametrize("change", ("omitted", "duplicate", "extra", "forged", "bool_arity", "other_family",
+                                     "wrong_force", "extra_code", "repeated", "truncated", "unbound"))
+def test_read_ground_lean_rejects_changed_syntax_or_dictionary(family, change):
+    report = prepare(case(qualified=False, repeat=change == "repeated", obj=""), family)
+    body, symbols = report["lean_body"], report["symbol_table"]
+    predicate = next(row for row in symbols if row["kind"] == "predicate")
+    if change == "omitted":
+        symbols.pop()
+    elif change == "duplicate":
+        symbols.append(dict(symbols[0]))
+    elif change == "extra":
+        other = prepare(case(qualified=False, actor="Deputy"), family)
+        symbols.append(next(row for row in other["symbol_table"] if row["value"] == "Deputy"))
+    elif change == "forged":
+        symbols[-1]["value"] = "Changed"
+    elif change == "bool_arity":
+        predicate["arity"] = True
+    elif change == "other_family":
+        family = "tdfol" if family == "dcec" else "dcec"
+    elif change == "wrong_force":
+        body = body.replace("deontic:O", "deontic:X")
+    elif change == "extra_code":
+        body += "-- an extra declaration would also be refused\n"
+    elif change == "truncated":
+        body = body[:-1]
+    elif change == "unbound":
+        body = body.replace(predicate["symbol"], "S" + "0" * 64)
+    with pytest.raises(ValueError):
+        bridge.read_ground_lean_rule(body, family=family, symbol_table=symbols)
+
+
+@pytest.mark.parametrize("family", ("tdfol", "deontic_fol"))
+def test_read_ground_lean_refuses_conditional_rule(family):
+    report = prepare(case(qualified=True), family)
+    with pytest.raises(ValueError):
+        bridge.read_ground_lean_rule(report["lean_body"], family=family, symbol_table=report["symbol_table"])
