@@ -4953,6 +4953,150 @@ def reviewed_aggregate_rich_retention_artifacts():
                         for component in options["reviewed_training_context"]["components"]])
 
 
+@pytest.fixture(scope="module")
+def observed_shared_rich_retention_pair(tmp_path_factory):
+    from pathlib import Path
+
+    from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
+
+    directory = tmp_path_factory.mktemp("observed-shared-rich-retention")
+    fixture = models._aggregate_v4_structural_factory_case(directory,
+        tokenizer=models._aggregate_v4_existing_public_fast_tokenizer(), context_transport="shared_json_v4")
+    backend = fixture.backend
+    identity = {**backend.identity(),
+                "implementation_sha256": hashlib.sha256(Path(models.worker.__file__).read_bytes()).hexdigest()}
+    backend.identity = lambda: identity.copy()
+    original_generate = backend.generate_batch
+
+    def generate(records, **options):
+        outputs = original_generate(records, **options)
+        for output in outputs:
+            output["generated_token_ids"] = [backend.tokenizer.bos_token_id, backend.tokenizer.eos_token_id]
+        return outputs
+
+    backend.generate_batch = generate
+
+    def observed(options):
+        producer = models.worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **options)
+        declarations = {
+            "encoder": {"id": "fixture:retention-encoder", "sha256": "b" * 64},
+            "decoder": {"id": identity["backend_id"], "sha256": options["model_checkpoint"].sha256},
+        }
+        artifact = producer.evaluate(compiler_commit="fixture:observed-rich-retention", checkpoint_declarations=declarations)
+        assert producer.observation()["last_call"]["completed"] is True
+        return artifact
+
+    options = {**fixture.kwargs, "backend_identity": identity}
+    before = observed(options)
+    backend.pair = (b"Second fictional model state", b"Second fictional optimizer state")
+    for role, raw in zip(("model_checkpoint", "optimizer_checkpoint"), backend.pair, strict=True):
+        path = directory / (role + "-second.txt")
+        path.write_bytes(raw)
+        options[role] = models.worker.CheckpointArtifact(
+            path=str(path), bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    after = observed(options)
+    return before, after
+
+
+def test_reviewed_retention_replays_observed_shared_rich_decoder(observed_shared_rich_retention_pair, monkeypatch):
+    import builtins
+
+    original_import = builtins.__import__
+
+    def no_native(name, *args, **kwargs):
+        if name.split(".", 1)[0] in {"torch", "transformers", "tokenizers"} or name.endswith("autoencoder_training_worker"):
+            pytest.fail("saved rich retention imported a model or tokenizer")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_native)
+    before, after = observed_shared_rich_retention_pair
+    result = _compare_reviewed_retention(before, after)
+    assert result["denominator"] == 3
+    assert result["producer_route"] == "normal_rich_context_producer"
+    assert result["before_decoder"] != result["after_decoder"]
+    assert result["before_outcome_counts"]["abstained"] == result["after_outcome_counts"]["abstained"] == 3
+    assert result["training_review_signatures_reverified"] is False
+    assert result["loaded_checkpoint_identity_verified"] is False
+    receipt = result["after_source_generation"]["input_receipt"]
+    assert receipt["context_transport"] == "shared_json_v4"
+    assert receipt == result["before_source_generation"]["input_receipt"]
+
+
+@pytest.mark.parametrize("damage,message", [
+    ("source-wire", "rich source wire or context row"),
+    ("wrong-context-hash", "rich source wire or context row"),
+    ("too-many-context-tokens", "rich source wire or context row"),
+    ("receipt-transport", "rich input receipt transport or budget"),
+    ("producer-population", "rich TRAIN population or producer commitments"),
+    ("observed-policy", "rich context observation differs"),
+    ("output-trace", "token trace violates"),
+])
+def test_reviewed_retention_refuses_resealed_rich_decoder_observations(
+        observed_shared_rich_retention_pair, damage, message, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    before, after = observed_shared_rich_retention_pair
+    offered = after.to_dict()
+    observation = offered["metadata"]["source_generation_observation"]
+    call = observation["last_call"]
+    receipt = call["input_receipt"]
+    if damage == "source-wire":
+        receipt["row_commitments"][0]["source_wire_sha256"] = "0" * 64
+    elif damage == "wrong-context-hash":
+        receipt["row_commitments"][0]["context_sha256"] = "0" * 64
+    elif damage == "too-many-context-tokens":
+        receipt["row_commitments"][0]["context_tokens_including_bos_eos"] = receipt["max_context_tokens"] + 1
+    elif damage == "receipt-transport":
+        receipt["context_transport"] = "shared_json_v3"
+    elif damage == "producer-population":
+        observation["input_commitment"]["context_records_sha256"] = "0" * 64
+        receipt["context_records_sha256"] = "0" * 64
+        observation["context"]["context_records_sha256"] = "0" * 64
+    elif damage == "observed-policy":
+        observation["context"]["context_policy_certified"] = True
+    elif damage == "output-trace":
+        call["raw_generation_outputs"][0]["generated_token_ids"] = [0] * 4
+    changed = _recommit_mixed_retention(after, offered, prefix="reviewed-decoder-rich-TRAIN-producer/v1:")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("inconsistent rich generation reached retention scoring")
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", forbidden)
+    with pytest.raises(ValueError, match=message):
+        _compare_reviewed_retention(before, changed)
+
+
+def test_reviewed_rich_field_layout_policy_retains_the_explicit_qwen_budget(observed_shared_rich_retention_pair):
+    # Exercise the saved DATA contract for this producer setting with the
+    # same fictional rows and token counts. This runs no Qwen model.
+    budget_profile = "qwen2-full-context-16384/v1"
+
+    def with_policy(artifact):
+        offered = artifact.to_dict()
+        observation = offered["metadata"]["source_generation_observation"]
+        observation["schema"] = "reviewed-decoder-source-producer-observation/v4"
+        observation["input_commitment"].update(
+            schema="reviewed-decoder-source-producer-policy/v4", runtime_profile="builtin-qwen2-bfloat16/v1",
+            max_context_tokens=16384, generation_policy={
+                "schema": "reviewed-decoder-generation-policy/v2", "generation_profile": "builtin-qwen2-dynamic-kv/v1",
+                "conditioning_profile": "qwen2-chatml-field-layouts/v1",
+                "context_budget_profile": budget_profile, "max_generation_seconds": 12,
+            })
+        observation["last_call"]["input_receipt"].update(
+            schema="reviewed-decoder-context-generation-input-receipt/v2",
+            profile="rich-TRAIN-reviewed-decoder-generation-inputs/v2",
+            max_context_tokens=16384, context_budget_profile=budget_profile)
+        offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["configuration"][
+            "input_profile"]["max_context_tokens"] = 16384
+        return _recommit_mixed_retention(artifact, offered, prefix="reviewed-decoder-qwen2-profiled-producer/v1:")
+
+    before, after = map(with_policy, observed_shared_rich_retention_pair)
+    report = _compare_reviewed_retention(before, after)
+    assert report["denominator"] == 3
+    assert report["before_source_generation"]["input_receipt"]["context_budget_profile"] == budget_profile
+    assert report["producer_route"] == "normal_rich_context_producer"
+
+
 def _assert_reviewed_rich_retention_counts(fixture):
     report = _compare_reviewed_retention(fixture["before"], fixture["after"])
     assert report["denominator"] == 3

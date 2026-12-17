@@ -1885,6 +1885,73 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
 __all__ += ["evaluate_reviewed_source_span_producer_artifact"]
 
 
+def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows, budget_profile):
+    """Rebuild the committed rich source wires without loading a tokenizer."""
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    transport = commitment.get("context_transport")
+    source_profile = "reviewed-source-with-training-context/v1"
+    pack = None
+    if transport is not None:
+        shared_version = inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS[transport].rsplit("/", 1)[1]
+        source_profile = "reviewed-source-with-shared-training-context/" + shared_version
+        pack = getattr(inputs, "pack_reviewed_context_json_" + shared_version)
+
+    version = "v2" if budget_profile is not None else "v1"
+    profile = "reviewed-decoder-training-context/v1"
+    expected = {
+        "schema": "reviewed-decoder-context-generation-input-receipt/" + version,
+        "profile": "rich-TRAIN-reviewed-decoder-generation-inputs/" + version,
+        "source_profile": source_profile, "context_profile": profile, "context_mode": "rich_full_ast",
+        "context_records_sha256": commitment["context_records_sha256"],
+        "max_context_tokens": commitment["max_context_tokens"],
+        "max_context_bytes": commitment["max_context_bytes"],
+        "context_budget_is_inside_source_budget": True,
+        **dict.fromkeys(("semantic_selection_supported", "source_facts_authenticated",
+            "current_admission_replayed", "context_use_permission_verified",
+            "backend_execution_authorized", "target_access_performed",
+            "training_stage_access_performed", "proof_authority", "corpus_admitted"), False),
+    }
+    if pack is not None:
+        expected.update(context_transport=transport, max_expanded_context_bytes=commitment["max_expanded_context_bytes"])
+    if budget_profile is not None:
+        expected["context_budget_profile"] = budget_profile
+    extra = {"record_count", "source_arguments_sha256", "source_contexts_sha256", "prepared_records_sha256",
+             "row_commitments", "tokenizer_contract", "max_source_tokens"}
+    if set(receipt) != expected.keys() | extra or stable_digest(expected) != stable_digest(
+            {key: receipt[key] for key in expected}):
+        raise InvalidEvaluationArtifactError("normal retention rich input receipt transport or budget differs")
+
+    interpretations = {row["canonical_ir"]["interpretation_id"] for row in rows}
+    if len(interpretations) != 1:
+        raise InvalidEvaluationArtifactError("normal retention rich input requires one selected interpretation")
+    selection = {"schema": "caller-known-interpretation-selection/v1",
+                 "interpretation_id": next(iter(interpretations)), "selection_mode": "identifier_only"}
+    source_rows = [
+        {"id": row["id"], "unit_id": row["unit_id"], "governing_context": row["canonical_ir"]["governing_context"],
+         "source_binding": row["canonical_ir"]["source_binding"]} for row in rows
+    ]
+    if stable_digest({"profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE, "selection_context": selection,
+                      "rows": source_rows}) != commitment["source_contexts_sha256"]:
+        raise InvalidEvaluationArtifactError("normal retention rich source context differs from reviewed rows")
+
+    for item, argument, source_row in zip(receipt["row_commitments"], arguments, source_rows, strict=True):
+        context = (pack(argument["context"]) if pack else
+                   {"profile": profile, "mode": "rich_full_ast", **argument["context"]})
+        source = {"profile": source_profile, "source_text": argument["source_text"], "selection_context": selection,
+                  "context": context, "governing_context": source_row["governing_context"],
+                  "source_binding": source_row["source_binding"]}
+        if (set(item) != {"id", "unit_id", "source_wire_sha256", "source_token_ids_sha256",
+                          "context_sha256", "context_tokens_including_bos_eos"}
+                or item["source_wire_sha256"] != stable_digest(source)
+                or item["context_sha256"] != stable_digest(context)
+                or type(item["source_token_ids_sha256"]) is not str
+                or re.fullmatch(r"[0-9a-f]{64}", item["source_token_ids_sha256"]) is None
+                or type(item["context_tokens_including_bos_eos"]) is not int
+                or not 3 <= item["context_tokens_including_bos_eos"] <= commitment["max_context_tokens"]):
+            raise InvalidEvaluationArtifactError("normal retention rich source wire or context row differs")
+
+
 def compare_reviewed_source_span_retention(before, after, *, expected_before_sha256, expected_after_sha256, cache_source_epoch_profile=None):
     """Compare two pinned heldout observations with one frozen inference context.
 
@@ -1904,7 +1971,9 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     saved-text assembly through the pure input owner. Both checks use the
     stored artifacts and commitments.
     Rich TRAIN comparisons additionally freeze the complete saved examples and
-    commitments to the original signed TRAIN inputs. The original review-input
+    commitments to the original signed TRAIN inputs. Normal rich producers join
+    those examples to their saved generation input receipts and rebuild the
+    packed source wires without model or tokenizer execution. The original review-input
     bundle is not stored here: equality does not reverify its signatures or
     current admission, and a callback observation is not model qualification.
     """
@@ -2177,6 +2246,12 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                 "reviewed-decoder-digest-omitted-source-producer-policy/v1",
                 REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE, "complete-reviewed-mixed-sort-norm-admission/v3"),
         }
+        rich = "rich_training_context" in config
+        if rich:
+            purpose = config["heldout_evaluation"]["purpose"]
+            source_prefix = ("reviewed-decoder-source-producer/v1:" if purpose == REVIEWED_HELDOUT_CONTEXT_PURPOSE
+                             else "reviewed-decoder-source-producer/v2:")
+            contracts["reviewed-decoder-rich-TRAIN-producer/v1:"] = contracts[source_prefix]
         observation = metadata.get("source_generation_observation")
         expected = metadata.get("source_generation_input_commitment_sha256")
         selected = [(prefix, contract) for prefix, contract in contracts.items()
@@ -2209,6 +2284,14 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
             fields.add("runtime_profile")
         if digest_omitted_generation:
             fields.add("output_derivation")
+        if rich:
+            require(not digest_omitted_generation and prefix != source_prefix,
+                    "normal retention rich context requires its explicit producer route")
+            fields.update(("context_profile", "context_inputs_sha256", "context_records_sha256",
+                           "rich_payload_sha256", "context_source_sha256", "max_context_tokens", "max_context_bytes"))
+            shared_scope = {"context_transport", "max_expanded_context_bytes", "shared_context_schema"}
+            if type(commitment) is dict and shared_scope.intersection(commitment):
+                fields.update(shared_scope)
         require((admission_profile is None and "admission_profile" not in observation
                  or admission_profile is not None and observation.get("admission_profile") == admission_profile)
                 and all(type(payload.get(field)) is dict
@@ -2246,6 +2329,7 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                 and expected == observation.get("input_commitment_sha256") == stable_digest(commitment)
                 and observation.get("input_profile_id") == config["input_profile"]["profile_id"] == prefix + expected,
                 "normal retention source-generation commitment or derived profile differs")
+        budget_profile = None
         if profiled_generation:
             # Metadata-only replay of the closed producer-policy contract. Do
             # not import numerical/runtime owners in this saved-artifact path.
@@ -2255,6 +2339,13 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                 generation_fields.add("context_budget_profile")
             if digest_omitted_generation:
                 generation_fields.add("target_codec")
+                conditioning_profiles = {"qwen2-chatml-digest-omitted-legal-ir/v1"}
+            elif qwen2_generation:
+                conditioning_profiles = {"qwen2-chatml-complete-legal-ir/v1"}
+                if rich:
+                    conditioning_profiles.add("qwen2-chatml-field-layouts/v1")
+            else:
+                conditioning_profiles = {"chatml-complete-legal-ir/v1"}
             require(type(generation) is dict and set(generation) == generation_fields
                     and type(generation["schema"]) is str
                     and generation["schema"] == ("reviewed-decoder-digest-omitted-generation-policy/v1" if digest_omitted_generation
@@ -2264,15 +2355,15 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                     and generation["generation_profile"] == ("builtin-qwen2-dynamic-kv/v1" if qwen2_generation
                                                             else "builtin-llama-dynamic-kv/v1")
                     and type(generation["conditioning_profile"]) is str
-                    and generation["conditioning_profile"] == ("qwen2-chatml-digest-omitted-legal-ir/v1" if digest_omitted_generation
-                                                              else "qwen2-chatml-complete-legal-ir/v1" if qwen2_generation
-                                                              else "chatml-complete-legal-ir/v1")
+                    and generation["conditioning_profile"] in conditioning_profiles
                     and (not digest_omitted_generation or type(generation["target_codec"]) is str
                          and generation["target_codec"] == "complete-reviewed-norm-digest-omitted-json/v1")
                     and (not qwen2_generation or type(commitment["runtime_profile"]) is str
                          and commitment["runtime_profile"] == "builtin-qwen2-bfloat16/v1"
                          and type(generation["context_budget_profile"]) is str
-                         and generation["context_budget_profile"] == "qwen2-full-context-8192/v1"),
+                         and generation["context_budget_profile"] in (
+                             ("qwen2-full-context-8192/v1", "qwen2-full-context-16384/v1") if rich
+                             else ("qwen2-full-context-8192/v1",))),
                     "normal retention profiled generation policy differs")
             seconds = generation["max_generation_seconds"]
             try:
@@ -2280,6 +2371,54 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
             except OverflowError:
                 finite_positive = False
             require(finite_positive, "normal retention profiled generation policy differs")
+            if qwen2_generation:
+                budget_profile = generation["context_budget_profile"]
+        if rich:
+            from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+            require(1 <= len(payload["reference_population"]) <= 32,
+                    "normal retention rich generation requires a bounded row population")
+            rich_receipt = config["rich_training_context"]
+            context_rows = [{key: argument[key] for key in ("id", "context")}
+                            for argument in payload["producer_arguments"]]
+            context_pins = commitment["context_source_sha256"]
+            require(type(context_pins) is dict and set(context_pins) == {"legal_structured_retrieval.py",
+                        "legal_joint_retrieval.py", "legal_formula_codec.py", "legal_ir_grammar_decoder.py",
+                        "legal_ir_evaluation_artifacts.py", "canonical_contracts.py"}
+                    and all(type(pin) is str and re.fullmatch(r"[0-9a-f]{64}", pin) is not None
+                            for pin in (commitment["context_inputs_sha256"], *context_pins.values()))
+                    and commitment["context_profile"] == rich_receipt["profile"]
+                    and commitment["rich_payload_sha256"] == rich_receipt["context_payload_sha256"]
+                    and commitment["context_records_sha256"] == stable_digest(context_rows),
+                    "normal retention rich TRAIN population or producer commitments differ")
+            transport = commitment.get("context_transport")
+            if shared_scope <= fields:
+                require(admission_profile is not None and type(transport) is str
+                        and transport in inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS
+                        and commitment["shared_context_schema"] == inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS[transport]
+                        and type(commitment["max_expanded_context_bytes"]) is int
+                        and commitment["max_expanded_context_bytes"] == inputs.REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES
+                        and (not qwen2_generation or transport != "shared_json_v1"),
+                        "normal retention rich transport commitment differs")
+            else:
+                require(not qwen2_generation, "normal retention Qwen2 rich context requires a lossless transport")
+            context_budget = {"qwen2-full-context-8192/v1": 8192, "qwen2-full-context-16384/v1": 16384}.get(
+                budget_profile, 4096)
+            require(type(commitment["max_context_tokens"]) is int
+                    and commitment["max_context_tokens"] == config["input_profile"]["max_context_tokens"] == context_budget
+                    and type(commitment["max_context_bytes"]) is int and commitment["max_context_bytes"] == 16 * 1024,
+                    "normal retention rich context budget differs from the declared limit")
+            observed_context = observation.get("context")
+            context_projection = {"profile": commitment["context_profile"], "rich_payload_sha256": commitment["rich_payload_sha256"],
+                "context_records_sha256": commitment["context_records_sha256"], "context_source_sha256": context_pins,
+                "inputs_sha256": commitment["context_inputs_sha256"],
+                "context_permission_source": "trusted_caller_callback_only",
+                "heldout_context_supported": True, "context_policy_certified": False}
+            counters = {"full_replays", "provider_checks", "policy_checks"}
+            require(type(observed_context) is dict and set(observed_context) == context_projection.keys() | counters
+                    and stable_digest({key: observed_context[key] for key in context_projection}) == stable_digest(context_projection)
+                    and all(type(observed_context[key]) is int and observed_context[key] > 0 for key in counters),
+                    "normal retention rich context observation differs from its producer commitment")
         if digest_omitted_generation:
             derivation = commitment["output_derivation"]
             require(type(derivation) is dict and set(derivation) == {
@@ -2296,10 +2435,11 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
         identity = commitment["backend_identity"]
         require(commitment["operation"] == config["operation"]
                 and commitment["training_requested"] is commitment["restore_requested"] is False
-                and commitment["supplied_context_supported"] == "empty_permitted_and_retrieved_only"
+                and commitment["supplied_context_supported"] == ("complete_replayed_TRAIN_rich_examples" if rich
+                    else "empty_permitted_and_retrieved_only")
                 and commitment["max_source_tokens"] == profile["max_source_tokens"]
                 and commitment["max_output_tokens"] == profile["max_output_tokens"]
-                and profile["max_context_tokens"] == 1
+                and (rich or profile["max_context_tokens"] == 1)
                 and commitment["exposure_sha256"] == config["input_sha256s"]["exposure"]
                 and all(commitment["admission_inputs_sha256"] == payload[field].get("admission_inputs_sha256")
                         for field in ("admission_before", "admission_after"))
@@ -2438,8 +2578,9 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
         receipt = call.get("input_receipt")
         if receipt is not None:
             rows = payload["reference_population"]
-            require(type(receipt) is dict and receipt.get("schema") == "reviewed-decoder-generation-input-receipt/v1"
-                    and receipt.get("profile") == "source-only-reviewed-decoder-generation-inputs/v1"
+            require(type(receipt) is dict
+                    and (rich or (receipt.get("schema") == "reviewed-decoder-generation-input-receipt/v1"
+                        and receipt.get("profile") == "source-only-reviewed-decoder-generation-inputs/v1"))
                     and receipt.get("source_arguments_sha256") == call.get("source_arguments_sha256")
                         == config["producer_arguments_sha256"]
                     and receipt.get("prepared_records_sha256") == call.get("source_records_sha256")
@@ -2450,9 +2591,18 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                     and type(receipt.get("row_commitments")) is list and len(receipt["row_commitments"]) == len(rows)
                     and all(type(observed) is dict and observed.get("id") == row["id"]
                             and observed.get("unit_id") == row["unit_id"]
-                            and observed.get("source_text_sha256") == sha256(row["source_text"].encode("utf-8")).hexdigest()
+                            and (rich or observed.get("source_text_sha256")
+                                 == sha256(row["source_text"].encode("utf-8")).hexdigest())
                             for observed, row in zip(receipt["row_commitments"], rows, strict=True)),
                     "normal retention input receipt differs from source generation commitments")
+            if rich:
+                try:
+                    _check_observed_rich_retention_receipt(
+                        receipt, commitment, payload["producer_arguments"], rows, budget_profile)
+                except InvalidEvaluationArtifactError:
+                    raise
+                except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
+                    raise InvalidEvaluationArtifactError("normal retention rich source wire could not be replayed") from error
         else:
             require(call.get("completed") is False, "normal retention completed generation requires its input receipt")
         normalized = {key: value for key, value in commitment.items()
@@ -2623,7 +2773,8 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
         "complete_payload_coverage": {"before": complete_payload_coverage(prior_scores),
                                       "after": complete_payload_coverage(next_scores)},
         "before_complete_norm_scores": prior_scores, "after_complete_norm_scores": next_scores,
-        "producer_route": "normal_source_producer" if prior_generation is not None else "generic_callback",
+        "producer_route": ("normal_rich_context_producer" if rich_retention else "normal_source_producer")
+            if prior_generation is not None else "generic_callback",
         "before_source_generation": prior_generation, "after_source_generation": next_generation,
         "scope": "paired_full_nine_payload_exactness_on_one_declared_frozen_heldout_component",
         "current_admission_replayed": False, "loaded_checkpoint_identity_verified": False,
