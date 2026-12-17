@@ -2006,6 +2006,100 @@ def test_managed_modal_packet_refuses_late_change_to_read_members(physical_modal
         elaboration_native.validate_retained_managed_modal_type_capture_v2(*args, **kwargs)
 
 
+def _managed_modal_kernel_packet_inputs(fixture):
+    replay = fixture.select_kernel_replay()
+    preparation_pin = owner.preparation_sha256(replay.preparation)
+    receipt = fixture.build(kernel_replay=replay.selection, expected_preparation_sha256=preparation_pin)
+    assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is True, receipt["refusal"]
+    packet = fixture.output
+    return (packet, fixture.case["request"], fixture.case["files"]), {
+        "expected_managed_receipt_sha256": sha((packet / "build-receipt.json").read_bytes()),
+        "expected_probe_input_sha256": sha((packet / "probe-input.json").read_bytes()),
+        "kernel_replay": replay.selection,
+        "expected_replay_preparation_sha256": preparation_pin,
+    }, receipt
+
+
+def test_retained_managed_modal_kernel_packet_replays_the_fresh_observation(physical_modal_managed_fixture):
+    f = physical_modal_managed_fixture
+    args, options, receipt = _managed_modal_kernel_packet_inputs(f)
+    packet = args[0]
+    replayed = elaboration_native.validate_retained_managed_modal_type_capture_v2(*args, **options)
+    observation = (packet / "kernel-replay-observation.json").read_bytes()
+    assert replayed["receipt_sha256"] == options["expected_managed_receipt_sha256"]
+    assert replayed["receipt_cid"] == receipt["record_cid"]
+    assert replayed["kernel_request_sha256"] == options["kernel_replay"]["expected_kernel_request_sha256"]
+    assert replayed["probe_preparation_sha256"] == options["expected_replay_preparation_sha256"]
+    assert replayed["kernel_replay_observation_sha256"] == receipt["kernel_replay_observation_sha256"] == sha(observation)
+    assert replayed["type_capture_sha256"] == sha((packet / "type-checks.json").read_bytes())
+    assert replayed["compiled_artifact_count"] == len(receipt["compiled_artifact_sha256"])
+    assert replayed["executed_source_count"] == len(receipt["executed_source_sha256"])
+    assert replayed["kernel_replay_passed"] is replayed["historical_lifecycle_consistency_checked"] is True
+    assert replayed["fresh_native_execution_performed"] is replayed["live_admission_revalidated"] is False
+    assert f.calls == {"observer": 2, "runner": 1, "damage": None}
+    assert not f.parent.released and len(f.scheduler.active_leases()) == 1
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ("replay-interval", "observation"),
+    ("legacy-wall-limit", "resource limits"),
+])
+def test_retained_managed_modal_kernel_packet_refuses_resealed_evidence(physical_modal_managed_fixture, change, reason):
+    f = physical_modal_managed_fixture
+    args, options, receipt = _managed_modal_kernel_packet_inputs(f)
+    packet = args[0]
+    if change == "replay-interval":
+        name = "kernel-replay-observation.json"
+        original = (packet / name).read_bytes()
+        observation = json.loads(original)
+        observation["start"] += 1
+        observation["end"] += 1
+        replacement = canonical(observation)
+        assert len(replacement) == len(original)
+        assert observation["end"] - observation["start"] == observation["steps"] == 100
+        (packet / name).write_bytes(replacement)
+        receipt["kernel_replay_observation_sha256"] = sha(replacement)
+        receipt["evidence_files"][name] = {"bytes": len(replacement), "sha256": sha(replacement)}
+    else:
+        resources = receipt["resource_observation"]
+        requested = resources["admission"]["requested_limits"]
+        effective = resources["effective_limits"]
+        wall = requested["wall_seconds"] + 1
+        assert wall <= f.case["request"].bounds.timeout_ms / 1000
+        for limits in (requested, effective):
+            limits.update(wall_seconds=wall, cpu_seconds_configured=wall)
+    raw = canonical(seal(receipt))
+    (packet / "build-receipt.json").write_bytes(raw)
+    options["expected_managed_receipt_sha256"] = sha(raw)
+    with pytest.raises(ValueError, match=reason):
+        elaboration_native.validate_retained_managed_modal_type_capture_v2(*args, **options)
+    assert f.calls["runner"] == 1
+
+
+def test_retained_managed_modal_kernel_packet_refuses_late_sidecar_change(physical_modal_managed_fixture, monkeypatch):
+    f = physical_modal_managed_fixture
+    args, options, _ = _managed_modal_kernel_packet_inputs(f)
+    sidecar = args[0] / "kernel-replay-observation.json"
+    original = sidecar.read_bytes()
+    replacement = original.replace(b'"start":123', b'"start":124', 1)
+    assert replacement != original and len(replacement) == len(original)
+    check_resources = elaboration_native._check_managed_modal_resources
+
+    def change_after_read(*args):
+        check_resources(*args)
+        previous = sidecar.stat()
+        with sidecar.open("r+b") as stream:
+            stream.write(replacement)
+        updated = sidecar.stat()
+        assert updated.st_ino == previous.st_ino and updated.st_size == previous.st_size
+        assert updated.st_ctime_ns != previous.st_ctime_ns
+
+    monkeypatch.setattr(elaboration_native, "_check_managed_modal_resources", change_after_read)
+    with pytest.raises(ValueError, match="managed modal packet.*changed"):
+        elaboration_native.validate_retained_managed_modal_type_capture_v2(*args, **options)
+    assert f.calls["runner"] == 1
+
+
 @pytest.mark.parametrize(("mode", "reason"), [
     ("missing-digest", "must be supplied together"),
     ("v4", "requires the V7 modal profile"),

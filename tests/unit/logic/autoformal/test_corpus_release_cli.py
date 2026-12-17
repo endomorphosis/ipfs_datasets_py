@@ -3861,6 +3861,48 @@ def test_modal_kernel_request_cli_requires_exact_bounds_and_v7_closure(tmp_path,
     assert not Path(missing).exists() and path.read_bytes() == raw
 
 
+@pytest.mark.parametrize(("selection", "reason"), [
+    ("missing-directory", "must be supplied together"),
+    ("missing-receipt", "must be supplied together"),
+    ("missing-preparation", "must be supplied together"),
+    ("missing-bounds", "requires independently pinned kernel request bounds"),
+    ("legacy-profile", "requires a pinned V7 modal handoff"),
+    ("invalid-receipt", "managed kernel replay receipt SHA256"),
+    ("invalid-preparation", "managed kernel replay preparation SHA256"),
+    ("output-inside-packet", "outside the managed kernel replay packet"),
+])
+def test_managed_kernel_replay_cli_requires_closed_selection(tmp_path, capsys, selection, reason):
+    from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    missing = str(tmp_path / "must-not-open")
+    packet = tmp_path / "managed-kernel-replay"
+    args = ["validate-closure", "--profile", cli._WHOLE_NORM_V4_PROFILE, "--request", missing,
+            "--request-sha256", "0" * 64, "--saved", missing, "--saved-sha256", "1" * 64]
+    if selection != "legacy-profile":
+        args += ["--retained-type-profile", cli._RETAINED_MODAL_V7_PROFILE]
+    raw = canonical_dag_json_bytes(ExecutionBounds().to_dict())
+    bounds = tmp_path / "bounds.json"
+    bounds.write_bytes(raw)
+    if selection != "missing-bounds":
+        args += ["--kernel-request-bounds", str(bounds), "--kernel-request-bounds-sha256",
+                 hashlib.sha256(raw).hexdigest()]
+    if selection != "missing-directory":
+        args += ["--managed-kernel-replay", str(packet)]
+    if selection != "missing-receipt":
+        args += ["--managed-kernel-receipt-sha256", "wrong" if selection == "invalid-receipt" else "2" * 64]
+    if selection != "missing-preparation":
+        args += ["--managed-kernel-preparation-sha256", "wrong" if selection == "invalid-preparation" else "3" * 64]
+    if selection == "output-inside-packet":
+        args += ["--retain-physical-request", str(packet / "output.json")]
+    assert cli.main(args) == 1
+    refused = json.loads(capsys.readouterr().out)
+    assert reason in refused["error"], refused
+    assert not {"closure", "retained_type_eligibility", "planned_kernel_request",
+                "planned_kernel_request_sha256", "managed_kernel_replay_packet"} & refused.keys()
+    assert not packet.exists() and not Path(missing).exists() and bounds.read_bytes() == raw
+
+
 def _source_bound_modal_closure_args(packet, directory, *, revoke=None):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
     from ipfs_datasets_py.logic.autoformal import legal_graph_review, legal_release_coordinator_v1 as release
@@ -3989,9 +4031,17 @@ def test_source_bound_physical_closure_refuses_valid_foreign_modal_handoff(
     assert "closure" not in refused and "retained_type_eligibility" not in refused
 
 
-@pytest.mark.parametrize("revoke", [None, "source"])
+@pytest.mark.parametrize(("revoke", "managed"), [
+    (None, False),
+    (None, True),
+    ("source", True),
+], ids=["plan", "managed-replay", "revoked-source"])
 def test_source_bound_physical_closure_plans_exact_retained_kernel_request(
-        source_bound_physical_modal_retained_handoff, tmp_path, capsys, revoke):
+        source_bound_physical_modal_retained_handoff, tmp_path, capsys, monkeypatch, revoke, managed):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_preservation_elaboration_native_v2 as elaboration,
+        legal_corpus_definition_use_preservation_kernel_requests_v2 as kernels,
+    )
     from ipfs_datasets_py.logic.ir_core.claims import IRClaim
     from ipfs_datasets_py.logic.ir_core.protocols import BackendRequest, ExecutionBounds, QueryKind
     from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
@@ -4002,15 +4052,48 @@ def test_source_bound_physical_closure_plans_exact_retained_kernel_request(
     raw = canonical_dag_json_bytes(bounds.to_dict())
     bounds_path = tmp_path / "planned-bounds.json"
     bounds_path.write_bytes(raw)
-    status = cli.main([*args, *_modal_handoff_args(selection), "--kernel-request-bounds", str(bounds_path),
-                       "--kernel-request-bounds-sha256", hashlib.sha256(raw).hexdigest()])
+    args += [*_modal_handoff_args(selection), "--kernel-request-bounds", str(bounds_path),
+             "--kernel-request-bounds-sha256", hashlib.sha256(raw).hexdigest()]
+    packet = str(tmp_path / "managed-kernel-replay")
+    receipt_pin, replay_preparation_pin = "a" * 64, "b" * 64
+    input_pin = args[args.index("--probe-input-sha256") + 1]
+    saved_bytes = selection["saved_path"].read_bytes()
+    called = []
+
+    def validate_packet(directory, request, sources, *, expected_managed_receipt_sha256,
+                        expected_probe_input_sha256, kernel_replay, expected_replay_preparation_sha256):
+        assert directory == packet and expected_managed_receipt_sha256 == receipt_pin
+        assert expected_probe_input_sha256 == input_pin
+        assert expected_replay_preparation_sha256 == replay_preparation_pin
+        assert request == selection["planned_request"]
+        caller_input = json.loads(Path(args[args.index("--probe-input") + 1]).read_bytes())
+        assert sources == tuple(sorted(caller_input["original_files"].items()))
+        assert set(kernel_replay) == {"projection", "stdout_raw", "stderr_raw", "expected_kernel_request_sha256",
+                                      "request_inputs"}
+        assert kernel_replay["projection"].to_dict() == selection["handoff"]["kernel_claim_projection"]
+        for stream in ("stdout", "stderr"):
+            assert kernel_replay[stream + "_raw"] == Path(args[args.index("--" + stream) + 1]).read_bytes()
+        prepared = kernels.prepare_retained_source_bound_modal_kernel_request_v2(
+            kernel_replay["projection"], request, sources, kernel_replay["stdout_raw"], kernel_replay["stderr_raw"],
+            **kernel_replay["request_inputs"])
+        assert prepared.digest == kernel_replay["expected_kernel_request_sha256"]
+        matched = {"receipt_sha256": receipt_pin, "kernel_request_sha256": prepared.digest}
+        called.append(matched)
+        return matched
+
+    monkeypatch.setattr(elaboration, "validate_retained_managed_modal_type_capture_v2", validate_packet)
+    if managed:
+        args += ["--managed-kernel-replay", packet, "--managed-kernel-receipt-sha256", receipt_pin,
+                 "--managed-kernel-preparation-sha256", replay_preparation_pin]
+    status = cli.main(args)
     captured = capsys.readouterr()
     assert captured.err == ""
     result = json.loads(captured.out)
     if revoke:
         assert status == 1 and "current source binding trust veto: current_trust_principal_revoked" in result["error"]
         assert not {"closure", "retained_type_eligibility", "planned_kernel_request",
-                    "planned_kernel_request_sha256"} & result.keys()
+                    "planned_kernel_request_sha256", "managed_kernel_replay_packet"} & result.keys()
+        assert not called
         return
 
     assert status == 0, result
@@ -4039,7 +4122,13 @@ def test_source_bound_physical_closure_plans_exact_retained_kernel_request(
     assert payload["quantified_hypothesis_count"] == 2 and payload["premises_remain_quantified"] is True
     assert payload["dispatch_qualified"] is payload["execution_profile_qualified"] is False
     assert all(value is False for value in payload["authority"].values())
-    assert hashlib.sha256(selection["saved_path"].read_bytes()).hexdigest() == selection["saved_sha256"]
+    if managed:
+        matched, = called
+        assert result["managed_kernel_replay_packet"] == matched
+        assert matched["kernel_request_sha256"] == request.digest
+    else:
+        assert not called and "managed_kernel_replay_packet" not in result
+    assert not Path(packet).exists() and selection["saved_path"].read_bytes() == saved_bytes
 
 
 def _assert_source_bound_physical_v4_cli_replay(packet, tmp_path, capsys, selection, expected_error):

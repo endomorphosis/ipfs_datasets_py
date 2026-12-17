@@ -72,6 +72,9 @@ def _parser():
     closure.add_argument("--retained-type-profile", choices=(_RETAINED_MODAL_V7_PROFILE,))
     closure.add_argument("--kernel-request-bounds", metavar="PATH")
     closure.add_argument("--kernel-request-bounds-sha256", metavar="SHA")
+    closure.add_argument("--managed-kernel-replay", metavar="DIRECTORY")
+    closure.add_argument("--managed-kernel-receipt-sha256", metavar="SHA")
+    closure.add_argument("--managed-kernel-preparation-sha256", metavar="SHA")
     physical_request = closure.add_mutually_exclusive_group()
     physical_request.add_argument("--retain-physical-request", metavar="DEST")
     physical_request.add_argument("--replay-retained-artifacts", action="store_true")
@@ -405,6 +408,27 @@ def _kernel_request_bounds_for_closure(args):
     return ExecutionBounds.from_dict(bounds)
 
 
+def _check_managed_kernel_replay_options(args):
+    directory = args.managed_kernel_replay
+    receipt_pin = args.managed_kernel_receipt_sha256
+    preparation_pin = args.managed_kernel_preparation_sha256
+    if directory is receipt_pin is preparation_pin is None:
+        return
+    if directory is None or receipt_pin is None or preparation_pin is None:
+        raise CLIError("--managed-kernel-replay, --managed-kernel-receipt-sha256 and "
+                       "--managed-kernel-preparation-sha256 must be supplied together")
+    if args.kernel_request_bounds is args.kernel_request_bounds_sha256 is None:
+        raise CLIError("managed kernel replay requires independently pinned kernel request bounds")
+    destination = args.retain_physical_request
+    if destination is not None and Path(destination).absolute().is_relative_to(Path(directory).absolute()):
+        raise CLIError("save the retained physical request outside the managed kernel replay packet")
+
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+
+    contracts.require_sha256(receipt_pin, "managed kernel replay receipt SHA256")
+    contracts.require_sha256(preparation_pin, "managed kernel replay preparation SHA256")
+
+
 def _plan_retained_modal_kernel_request(attachment, replay, bounds):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_native_v2 as native
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_claims_v2 as claims
@@ -419,11 +443,17 @@ def _plan_retained_modal_kernel_request(attachment, replay, bounds):
     document = handoff["kernel_claim_projection"]
     projection = claims.KernelClaimProjection(native._wire(document, claims.MAX_RECORD_BYTES).decode("utf-8"),
                                               tuple(IRClaim.from_dict(row) for row in document["claims"]))
-    return prepare_retained_source_bound_modal_kernel_request_v2(
-        projection, *capture_inputs, expected_projection_sha256=handoff["kernel_claim_projection_sha256"],
+    request_inputs = dict(
+        expected_projection_sha256=handoff["kernel_claim_projection_sha256"],
         expected_unit_id=handoff["unit_id"], expected_definition_unit_id=document["source_definition"]["unit_id"],
         bounds=bounds, expected_closure_attachment_sha256=hashlib.sha256(canonical_dag_json_bytes(attachment)).hexdigest(),
         observer_report_raw=report_raw, **capture_pins)
+    planned = prepare_retained_source_bound_modal_kernel_request_v2(projection, *capture_inputs, **request_inputs)
+    _, _, stdout_raw, stderr_raw = capture_inputs
+    return planned, {
+        "projection": projection, "stdout_raw": stdout_raw, "stderr_raw": stderr_raw,
+        "expected_kernel_request_sha256": planned.digest, "request_inputs": request_inputs,
+    }
 
 
 def _bind_retained_modal_to_closure(closure, handoff, observer, saved_sha256):
@@ -546,7 +576,9 @@ def main(argv=None):
                     "--bound-component-inputs PATH --bound-component-inputs-sha256 SHA "
                     "--bound-component-inputs-commitment-sha256 SHA "
                     "[--managed-capture DIRECTORY --managed-receipt-sha256 SHA] "
-                    "[--kernel-request-bounds PATH --kernel-request-bounds-sha256 SHA]")
+                    "[--kernel-request-bounds PATH --kernel-request-bounds-sha256 SHA "
+                    "[--managed-kernel-replay DIRECTORY --managed-kernel-receipt-sha256 SHA "
+                    "--managed-kernel-preparation-sha256 SHA]]")
                 result["retained_physical_request_usage"] = (
                     f"validate-closure --profile {_WHOLE_NORM_V4_PROFILE} --request PATH --request-sha256 SHA "
                     "(--retain-physical-request DEST | --replay-retained-artifacts "
@@ -572,6 +604,7 @@ def main(argv=None):
                 sys.stdout.write(json.dumps(result, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")
                 return 0
             if command == "validate-closure":
+                _check_managed_kernel_replay_options(args)
                 kernel_request_bounds = _kernel_request_bounds_for_closure(args)
                 if ((args.retain_physical_request is not None or args.replay_retained_artifacts)
                         and args.profile != _WHOLE_NORM_V4_PROFILE):
@@ -644,9 +677,21 @@ def main(argv=None):
                         closure, retained_handoff, retained_observer, args.saved_sha256)
                     result["retained_type_eligibility"] = attachment
                     if kernel_request_bounds is not None:
-                        planned = _plan_retained_modal_kernel_request(attachment, retained_replay, kernel_request_bounds)
+                        planned, kernel_replay = _plan_retained_modal_kernel_request(
+                            attachment, retained_replay, kernel_request_bounds)
                         result["planned_kernel_request"] = planned.to_dict()
                         result["planned_kernel_request_sha256"] = planned.digest
+                        if args.managed_kernel_replay is not None:
+                            from ipfs_datasets_py.logic.autoformal.legal_corpus_definition_use_preservation_elaboration_native_v2 import (
+                                validate_retained_managed_modal_type_capture_v2,
+                            )
+                            original_request, original_files, _, _ = retained_replay[1]
+                            result["managed_kernel_replay_packet"] = validate_retained_managed_modal_type_capture_v2(
+                                args.managed_kernel_replay, original_request, original_files,
+                                expected_managed_receipt_sha256=args.managed_kernel_receipt_sha256,
+                                expected_probe_input_sha256=args.probe_input_sha256,
+                                kernel_replay=kernel_replay,
+                                expected_replay_preparation_sha256=args.managed_kernel_preparation_sha256)
                 elif retained_handoff is not None:
                     result["retained_type_eligibility"] = _bind_retained_type_to_closure(
                         closure, retained_handoff, args.saved_sha256)
