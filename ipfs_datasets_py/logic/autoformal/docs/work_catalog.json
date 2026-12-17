@@ -528,7 +528,8 @@
         "ipfs-uscode-passages-20261217",
         "ipfs-uscode-ranks-20261217",
         "ipfs-uscode-context-20261217",
-        "ipfs-uscode-lean-review-20261217"
+        "ipfs-uscode-lean-review-20261217",
+        "ipfs-uscode-section-replay-20261217"
       ],
       "id": "source-coordinates",
       "notes": "Supplied-text coordinate and explicit cache/worker transport owners are implemented; see uscode-source-coordinates for distinct qualification scopes and portable report bytes. Raw physical-row capture/default corpus integration and automatic publication remain open. Newer opt-in raw/paired/context/join transport is separately qualified and committed on431c9c7; see selected_git_delivery. Legacy historical transport flags retain their original observation scope; default adoption/publication and semantic/crosswalk gates remain separate.",
@@ -11234,7 +11235,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-17T08:26:45+00:00",
+  "last_updated_at_utc": "2026-12-17T09:35:54+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41120,6 +41121,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "260 local queries found 257 distinct training spans. Lean checked 253 ground comparisons under explicit conversion. Four refusals retained. No source meaning, admission or legal authority established.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 699,
+      "id": "ipfs-uscode-section-replay-20261217",
+      "observed_bytes": 814414,
+      "observed_sha256": "6d16d837b07044ef88d84d5899e62a0cb1c7e40bb60dc6b78b4f83b4f010664a",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/section-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "831 training passages, six refusals and 825 structural comparisons checked in Lean. Modal wording recovery consulted the published index. No legal meaning or admission established.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

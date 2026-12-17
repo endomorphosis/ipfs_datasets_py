@@ -1,5 +1,15 @@
 # Current handoff
 
+## Resume a section review
+
+[Use the pinned section lookup](guides/uscode_source_coordinates.md#inspect-a-section-by-id).
+Retain ambiguous entries, rejected proposals and unresolved scope.
+Evidence `ipfs-uscode-section-replay-20261217` records 825 structural
+comparisons and six refusals from 831 selected training passages.
+Keep the exact index and cue alternatives when reproducing recovery.
+Six earlier fit rows would be refused by the later context guards.
+Check scope and context before any interpretation or training credit.
+
 ## Inspect local decoder output against the index
 
 The [indexed review procedure](guides/uscode_source_coordinates.md#review-an-indexed-passage-in-lean)

@@ -15,6 +15,11 @@ Keep the original text, predicted fields and review decision together.
 The comparison checks a ground representation. Legal interpretation
 requires separate evidence.
 
+[Start with a section ID](docs/guides/uscode_source_coordinates.md#inspect-a-section-by-id)
+to review consecutive passages. Keep every occurrence of a repeated ID
+until a specific entry is selected. Reverse lookup can recover missing
+modal wording from the pinned index. It can also find multiple answers.
+
 ## Current Lean verifier profile
 
 New proof receipts and cache reuse require `lean-kernel-verification/v7`.

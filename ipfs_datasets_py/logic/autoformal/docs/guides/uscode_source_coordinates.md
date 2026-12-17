@@ -116,6 +116,66 @@ both for the whole match and for the phrase. `--train-split` limits search
 to the supplied frozen training partition. Recheck every physical selector
 with `materialize_uscode_train_spans` before downstream use.
 
+## Inspect a section by ID
+
+Use the published `justicedao/ipfs_uscode` index with the same pinned
+training population, resource owner and checkpoint inputs described
+[below](#review-an-indexed-passage-in-lean). The example reads the first
+five spans in a section. Provide a new directory.
+
+```bash
+python -B scripts/ops/legal_ir/check_legal_uscode_family_bridge.py \
+  --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --train-split "$INVENTORY" "$INVENTORY_SHA256" "$PARTITIONS" "$PARTITIONS_SHA256" \
+  --grounded-checkpoint "$CHECKPOINT" "$CHECKPOINT_SHA256" \
+  --legal-id usc:us:10:330 --span-offset 0 --span-limit 5 --recover-wording \
+  --toolchain leanprover/lean4:v4.34.1 --output "$OUT/new"
+```
+
+Read `section` in `summary.json`. The section node represents a legal ID.
+It cannot identify a particular published entry. An `ambiguous_entry`
+result lists the matching `entry_cids` without choosing an occurrence
+or running inference. Review `lookup.json` before supplying an explicit
+`--entry-cid sha256:…`. For example, `usc:us:40:3318` has two entries in
+this training population. Missing IDs, unmatched entry CIDs and empty
+pages produce no comparison.
+
+Continue at `next_span_offset` until it is null. Positions start at zero.
+The limit is 1 to 64 spans. Source offsets refer to the original parent.
+The decoder receives only the physically verified passages. Inspect
+adjacent material separately. The graph can be incomplete and cannot
+supply missing text.
+
+### Recover the original modal wording
+
+Add `--recover-wording` to a section or quotation review. When a
+comparison exists, `terms.json` contains only ordered family names,
+Lean bodies and symbol tables. `ground_wording_options` in the pilot
+checks all three inverses and enumerates the permitted lowercase cues.
+`recover_indexed_wording` checks every alternative across the same
+training population. Inspect `wording.json` for the alternatives,
+their alignment counts and the result. A hit must be unique over
+all spellings and cover a whole span. A partial hit, a miss, another
+occurrence of the same text or two different valid spellings withhold
+the recovered text. Preserve the returned selector for re-verification.
+
+This measures reconstruction **with access to the index**. The symbol
+tables carry literal arguments. The term alone cannot decide whether
+the author wrote “shall” or “must”. Calendar dates containing “May”,
+heading cues and certain list continuations require more context and
+can be refused. The profile still treats the object as opaque.
+
+Evidence `ipfs-uscode-section-replay-20261217` covers 831 preselected
+passages from the frozen training population. The local model learned
+field boundaries from 2,048 other training examples with 256 for tuning.
+On 512 passages from separate training titles, canonical rendering
+matched 22 exactly, fixed cue rendering matched 493 and indexed lookup
+matched 508. In a separate diagnostic sample it recovered 317 of 319.
+Six proposals were refused across both samples. Lean checked 825
+structural comparisons in 47 files. All named dependency reports
+were empty. These are literal and structural results. No semantic labels
+or legal conclusions follow from them.
+
 ## Review an indexed passage in Lean
 
 To inspect a quotation before running a model, add `--locate-quote-spans`

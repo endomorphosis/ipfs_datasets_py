@@ -26,6 +26,12 @@ with `--quote` and the supplied `--insert-phrase` alternatives. Keep multiple
 alignments unresolved. `--locate-windows` supplies approximate lexical
 context and can cross a sentence boundary.
 
+For [section review](guides/uscode_source_coordinates.md#inspect-a-section-by-id),
+resolve ambiguous occurrences explicitly. Keep the revision, partition
+hashes, entry CID and zero-based page offset together. Run each page
+into a new directory. Record whether wording recovery used the index.
+Retain the search results even when no single spelling can be selected.
+
 For the [local quotation review](guides/uscode_source_coordinates.md#review-an-indexed-passage-in-lean),
 keep ambiguous and partial results in the response. Verify unique selectors
 against the frozen training population. The indexed decoder command emits
