@@ -1167,3 +1167,318 @@ def test_guard_input_is_strict_boolean_before_output(tmp_path, unexpected, secti
         mode("x", tmp_path / "out", revision="b"*40, release_root=tmp_path, partitions=None,
              checkpoint=None, checkpoint_sha256="c"*64, toolchain=TOOLCHAIN, trailing_guard=unexpected)
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("payload", [
+    "any, who is ordered to pay",
+    "any, and suggest actions",
+    "necessary, identifying the sensitivity",
+    "appropriate, options to consider",
+    "applicable, on the cost",
+    "relevant, that contained in a report",
+    "ordered, during the hearing",  # also screened for time
+    "sûr, les documents sont rendus",
+])
+@pytest.mark.parametrize("word", ["if", "unless"])
+@pytest.mark.parametrize("comma", [True, False])
+def test_single_guard_requires_review_of_a_possible_interruption(payload, word, comma):
+    src, pred = _guard_prediction(word=word, payload=payload, comma=comma)
+    before = deepcopy((src, pred))
+    reason = "clock_profile" if "during" in payload else "interrupted_guard"
+    with pytest.raises(pilot.Refusal, match=reason):
+        pilot.trailing_guard_positions(src["source_text"])
+    with pytest.raises(pilot.Refusal, match=reason):
+        pilot.indexed_guard_request_for_prediction(src, pred, "b"*64)
+    assert (src, pred) == before
+
+
+@pytest.mark.parametrize("payload", [
+    "any applicant files a report",
+    "any of the parties makes a request",
+    "the agency approves, in writing",
+    "a rule applies",
+    "any records are found",
+    "otherwise provided by law",
+    "the claimant owes 5,000 dollars",
+])
+@pytest.mark.parametrize("word", ["if", "unless"])
+def test_single_guard_conservative_screen_keeps_longer_layouts(payload, word):
+    src, pred = _guard_prediction(word=word, payload=payload)
+    x, y = pilot.trailing_guard_positions(src["source_text"])["guard"]
+    assert src["source_text"][x:y] == payload
+    reply = pilot.indexed_guard_request_for_prediction(src, pred, "d"*64)
+    assert reply["candidate"]["canonical_ir"] == pred["canonical_ir"]
+
+
+
+@pytest.mark.parametrize("word", ["if", "unless"])
+@pytest.mark.parametrize("payload", [
+    "agreed to by the parties, restitution to other persons",
+    "that tax, fee, or payment applies",
+    "specifically waived, and from confiscation",
+])
+def test_guard_screen_withholds_delimited_attachment_but_retains_all_reverse_choices(word, payload):
+    src, pred = _guard_prediction(word=word, payload=payload, comma=True)
+    with pytest.raises(pilot.Refusal, match="guard_delimited"):
+        pilot.indexed_guard_request_for_prediction(src, pred, "a"*64)
+    alternate, alt_pred = _guard_prediction(word=word, payload=payload, comma=False)
+    request = pilot.indexed_guard_request_for_prediction(alternate, alt_pred, "a"*64)
+    terms = []
+    for family in pilot.GUARD_FAMILIES:
+        full = pilot.bridge.prepare_source_family(**dict(request, family=family))
+        terms.append({k: full[k] for k in ("family", "lean_body", "symbol_table")})
+    # Commas outside the guard are absent from the terms. Do not suppress a
+    # distinct real alignment and thereby make an ambiguous query look unique.
+    choices = pilot.guard_wording_options(terms)
+    assert src["source_text"] in choices and alternate["source_text"] in choices
+
+
+@pytest.mark.parametrize("payload", ["an amount exceeds 5,000 dollars", "any records are found"])
+def test_guard_delimiter_avoids_numeric_commas(payload):
+    src, pred = _guard_prediction(payload=payload, comma=True)
+    request = pilot.indexed_guard_request_for_prediction(src, pred, "a"*64)
+    assert request["candidate"]["source_text"] == src["source_text"]
+
+
+def _comparison_geometry():
+    span = {
+        "selector": {"source_span_id": "span", "entry_cid": "cid", "shard_sha256": "shard"},
+        "document_text_sha256": "doc", "record_sha256": "record", "shard": "part", "legal_id": "usc:us:1:1",
+        "row_index": 3, "split": "train", "char_start": 4, "char_end": 20, "byte_start": 6, "byte_end": 25,
+    }
+    view = {
+        "entry_cid": "cid", "shard_sha256": "shard", "text_sha256": "doc", "record_sha256": "record",
+        "shard": "part", "legal_id": "usc:us:1:1", "row_index": 3, "legal_id_occurrences": 1,
+        "sections": [{"status_attribute": None}], "gaps": [], "comparison": "matches_no_references",
+    }
+    return span, view
+
+
+@pytest.mark.parametrize("chars,byte_range,contact", [
+    ((0, 1), (0, 1), False), ((1, 4), (3, 6), True), ((4, 4), (6, 6), True),
+    ((6, 8), (9, 11), True), ((16, 16), (21, 21), True), ((19, 20), (24, 25), True),
+    ((20, 20), (25, 25), True), ((20, 21), (25, 26), True), ((21, 22), (26, 27), False),
+])
+def test_guard_comparison_respects_zero_width_and_touching_gaps(chars, byte_range, contact):
+    span, view = _comparison_geometry()
+    gap = dict(char_start=chars[0], char_end=chars[1], byte_start=byte_range[0], byte_end=byte_range[1])
+    view.update(comparison="matches_after_omitting_references_nonspace_only", gaps=[gap, dict(gap)])
+    before = deepcopy((span, view))
+    assert pilot._guard_reference_risk(span, view) == {
+        "source_id": "span", "contact_indices": [0, 1] if contact else [],
+        "review_reasons": ["reference_interval"] if contact else [],
+    }
+    assert (span, view) == before
+
+
+@pytest.mark.parametrize("field,value", [
+    ("char_start", -1), ("char_start", True), ("char_end", 3), ("char_end", 21.0),
+    ("byte_start", 4.), ("byte_start", 3), ("byte_end", None), ("byte_end", 21),
+])
+def test_guard_comparison_rejects_malformed_or_disagreeing_geometry(field, value):
+    span, view = _comparison_geometry()
+    span[field] = value
+    with pytest.raises(pilot.Refusal):
+        pilot._guard_reference_risk(span, view)
+
+
+@pytest.mark.parametrize("drift", ["entry_cid", "shard_sha256", "text_sha256", "record_sha256", "legal_id",
+                                   "row_index", "shard", "split", "contact"])
+def test_guard_comparison_binds_full_occurrence_and_contact(drift):
+    span, view = _comparison_geometry()
+    if drift == "split":
+        span[drift] = "other"
+    elif drift == "contact":
+        view["gaps"] = [dict(char_start=19, char_end=20, byte_start=28, byte_end=29)]
+    else:
+        view[drift] = "changed"
+    with pytest.raises(pilot.Refusal):
+        pilot._guard_reference_risk(span, view)
+
+
+@pytest.mark.parametrize("status", ["different_text", "no_section_in_view", "multiple_sections_in_view",
+                                    "matches_arbitrary", "", None])
+def test_guard_comparison_never_assumes_unknown_alignments_are_safe(status):
+    span, view = _comparison_geometry()
+    view["comparison"] = status
+    assert pilot._guard_reference_risk(span, view)["review_reasons"] == ["section_unaligned"]
+
+
+def test_guard_comparison_records_concurrent_risks_without_inserting_missing_text():
+    span, view = _comparison_geometry()
+    view.update(comparison="different_text", legal_id_occurrences=2,
+                sections=[{"status_attribute": "repealed"}],
+                gaps=[dict(char_start=6, char_end=6, byte_start=9, byte_end=9, value="not in the corpus")])
+    row = pilot._guard_reference_risk(span, view)
+    assert row["review_reasons"] == ["alias", "section_unaligned", "status_attribute", "reference_interval"]
+    assert "not in the corpus" not in str(row)
+
+
+def _candidate_screen():
+    s, d = _guard_prediction()
+    t, e = _guard_prediction("unless", "may")
+    u, v = _guard_prediction(actor="An officer")
+    for i, x in enumerate((s, t, u)):
+        x.update(id=f"case-{i}", query_indices=[i])
+    frozen = {"rows": [d, e, dict(v, status="abstained")], "checkpoint_sha256": "b"*64,
+              "schema": "source-grounded-span-inference/v1", "trigger_ablation": "none",
+              "target_access": False, "teacher_forcing": False, "training_executed": False, "model_state_unchanged": True}
+    decisions, requests = pilot._indexed_decisions([s, t, u], frozen, "b"*64, trailing_guard=True)
+    warnings = [dict(source_id=x["id"], review_reasons=["reference_interval"] if i != 1 else [])
+                for i, x in enumerate((s, t, u))]
+    return decisions, requests, warnings
+
+
+def test_guard_review_only_withholds_whole_pairs_and_keeps_original_refusals():
+    d, q, w = _candidate_screen()
+    before = deepcopy((d, q, w))
+    a, retained = pilot._withhold_guard_pairs(d, q, w)
+    assert retained == q[2:] and len(retained) == 2 and a[1:] == d[1:]
+    assert a[0]["reason"] == "separate_review/reference_interval" and "candidate_id" not in a[0]
+    assert a[-1]["reason"] == "decoder_did_not_produce_candidate"
+    assert (d, q, w) == before
+
+
+@pytest.mark.parametrize("drift", ["short", "order", "extra", "swap", "missing", "wrong", "caller", "source"])
+def test_guard_review_rejects_mismatched_predictions_even_for_withheld_rows(drift):
+    d, q, w = _candidate_screen()
+    if drift == "short":
+        w.pop()
+    elif drift == "order":
+        w.reverse()
+    elif drift == "extra":
+        q.extend(q[:2])
+    elif drift == "swap":
+        q[0], q[1] = q[1], q[0]
+    elif drift == "missing":
+        q.pop()
+    elif drift == "wrong":
+        d[0]["status"] = "ignored"
+    elif drift == "caller":
+        q[0]["candidate"]["candidate_id"] = "another"
+    elif drift == "source":
+        q[1]["candidate"]["source_sha256"] = "f"*64
+    with pytest.raises(pilot.Refusal):
+        pilot._withhold_guard_pairs(d, q, w)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("row_index", True), ("row_index", 3.0), ("legal_id_occurrences", True),
+    ("legal_id_occurrences", 1.0), ("legal_id_occurrences", 0),
+])
+def test_guard_comparison_disallows_numeric_aliases(field, value):
+    span, view = _comparison_geometry()
+    if value is True:
+        span["row_index"] = 1
+    view[field] = value
+    with pytest.raises(pilot.Refusal):
+        pilot._guard_reference_risk(span, view)
+
+
+@pytest.mark.parametrize("guard,data", [
+    (False, b"abc"), (True, b""), (True, bytearray(b"abc")), (True, b"123"), (True, b"abcd"),
+])
+def test_guard_archive_pin_checked_before_output_or_lookup(tmp_path, monkeypatch, guard, data):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "_HOUSE_COMPARISON_ARCHIVE", (3, pilot.hashlib.sha256(b"abc").hexdigest()))
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lambda *_a, **_kw: pytest.fail("unexpected lookup"))
+    with pytest.raises(pilot.Refusal, match="guard_archive"):
+        pilot.prepare_indexed_section_review(
+            "usc:us:1:1", tmp_path / "out", revision="b"*40, release_root=tmp_path, partitions=None,
+            checkpoint=None, checkpoint_sha256="a"*64, toolchain=TOOLCHAIN, trailing_guard=guard,
+            guard_archive=data)
+    assert not (tmp_path / "out").exists()
+
+
+def test_guard_archive_only_for_a_guarded_section_and_never_downloaded(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+
+    archive = tmp_path / "comparison.zip"
+    monkeypatch.setattr(ingest, "_HOUSE_COMPARISON_ARCHIVE", (3, pilot.hashlib.sha256(b"abc").hexdigest()))
+    monkeypatch.setattr(cli, "_load_train_split", lambda *_: object())
+    calls = []
+    monkeypatch.setattr(pilot, "prepare_indexed_section_review", lambda *a, **kw: calls.append((a, kw)) or {})
+    args = ["--output", str(tmp_path / "out"), "--toolchain", TOOLCHAIN,
+            "--graphrag-root", str(tmp_path), "--train-split", "a", "1"*64, "b", "2"*64,
+            "--graphrag-revision", "3"*40, "--grounded-checkpoint", "x", "4"*64, "--guard-uslm", str(archive)]
+    page = ["--legal-id", "usc:us:1:1", "--trailing-guard"]
+    with pytest.raises(SystemExit) as error:
+        pilot.main(args + page)
+    assert error.value.code == 2 and not calls
+    archive.write_bytes(b"abcXYZ")
+    for params in (page[:2], ["--quote", "x", "--trailing-guard"], ["--evaluation-summary", "x"]):
+        with pytest.raises(SystemExit) as error:
+            pilot.main(args + params)
+        assert error.value.code == 2
+    assert not calls and pilot.main(args + page) == 0
+    assert len(calls) == 1 and calls[0][0][0] == "usc:us:1:1" and calls[0][1]["trailing_guard"] is True
+    # Keep one byte beyond the expected length so an appended byte is detectable.
+    assert calls[0][1]["guard_archive"] == b"abcX"
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("variation", [
+    "single", "other_occurrence", "filtered", "unverified", "duplicate", "route", "cited",
+    "graph", "other_release", "wrong_entry", "unknown_selection", "wrong_occurrences",
+    "missing", "claim", "authority", "alias_count_drift", "coordinates", "hash", "edition",
+])
+def test_guard_archive_second_route_never_mixes_other_hits_or_inflates_scope(monkeypatch, variation):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    span, view = _comparison_geometry()
+    key = view["legal_id"]
+    release = "hf:demo#manifest-sha256:manifest"
+    local = {"repo_id": "demo", "revision": "r", "release_root": "release"}
+    info = {"legal_id": key, "selected_entry_cid": "wrong" if variation == "unknown_selection" else "cid"}
+    evidence = {"release_id": release, "rows": [span]}
+    multiple = variation in ("other_occurrence", "duplicate", "alias_count_drift")
+    n = 2 if multiple else 1
+    rows = [dict(legal_id=key, entry_cid="cid", release_id=release, legal_id_occurrences=n)]
+    if multiple:
+        rows.append(dict(rows[0], entry_cid="cid" if variation == "duplicate" else "other"))
+    view.update(legal_id_occurrences=1 if variation == "alias_count_drift" else n)
+    if variation == "wrong_entry":
+        span["selector"]["entry_cid"] = "different"
+    page = dict(schema="uscode-published-sections/v1", graph={} if variation == "graph" else None,
+                release_id=release + "_new" if variation == "other_release" else release, manifest_sha256="manifest",
+                results=rows, occurrences={key: 3 if variation == "wrong_occurrences" else n},
+                missing=[key] if variation == "missing" else [], cited_documents={"x": []} if variation == "cited" else {},
+                fetch_trace=dict(verification_state="partial" if variation == "unverified" else "verified",
+                                 route_justified=variation != "route"),
+                training_qualified=variation == "claim", legal_authority=False, proof_authority=False)
+    if variation == "filtered":
+        page.update(population={})
+    result = dict(schema="uscode-indexed-reference-comparison/v1", release_id=release, rows=[view],
+                  house_publication=ingest._HOUSE_PUBLICATION,
+                  house_archive_sha256="other" if variation == "hash" else ingest._HOUSE_COMPARISON_ARCHIVE[1],
+                  coordinate_system="bytes" if variation == "coordinates" else "indexed-text-half-open-codepoints-and-utf8-bytes",
+                  requires_review=True, edition_equivalence_verified=variation == "edition", source_text_replaced=False,
+                  training_qualified=False, admitted=False, formalized=False, proof_authority=variation == "authority")
+    log = []
+    before = deepcopy((info, evidence, page, result))
+
+    def direct(ids, **kw):
+        assert ids == [key] and kw == local
+        log.append("direct")
+        return page
+
+    def compare(selected, **kw):
+        assert selected == rows[:1] and kw == dict(release_id=release, house_archive=b"test")
+        log.append("comparison")
+        return result
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", direct)
+    monkeypatch.setattr(ingest, "compare_uscode_reference_views", compare)
+    if variation in ("single", "other_occurrence"):
+        record = pilot._guard_reference_observation(local, info, evidence, b"test")
+        assert record["source_comparison"] == result and record["fetch_trace"] == page["fetch_trace"]
+        assert record["positions"] == [dict(source_id="span", contact_indices=[], review_reasons=["alias"] if multiple else [])]
+        assert all(record[k] is False for k in ("training_qualified", "model_input_changed",
+                                               "source_text_replaced", "formalized", "legal_authority"))
+        assert log == ["direct", "comparison"]
+    else:
+        with pytest.raises(pilot.Refusal):
+            pilot._guard_reference_observation(local, info, evidence, b"test")
+    assert (info, evidence, page, result) == before

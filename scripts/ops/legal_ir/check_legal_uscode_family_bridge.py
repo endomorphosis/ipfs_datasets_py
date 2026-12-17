@@ -369,6 +369,9 @@ def trailing_guard_positions(text):
              and len(payload.split()) >= 2 and payload == payload.strip()
              and not payload.endswith(("-", ",")) and not payload.startswith(","),
              "unsupported_guard_attachment")
+    # "if any, who ..." can modify an argument inside a longer clause.
+    # Do not bind everything after that marker as the antecedent of the norm.
+    _require(not re.match(r"^[^\s,]+, ", payload), "possible_interrupted_guard")
     fields = {"actor": [0, start - 1], "modality": [start, end], "action": [end + 1, split],
               "object": [split + 1, stop], "guard": [right + 1, len(text) - 1], "marker": [left, right]}
     for a, b in fields.values():
@@ -384,7 +387,12 @@ def indexed_guard_request_for_prediction(source, prediction, checkpoint_sha256):
     splits a predicted object, adds a missing condition or chooses a polarity
     for the decoder. Every predicted field must already agree.
     """
-    positions = trailing_guard_positions(source["source_text"])
+    text = source["source_text"]
+    positions = trailing_guard_positions(text)
+    # A comma on both sides can introduce an embedded qualification. Keep
+    # both punctuation variants in the inverse search to expose ambiguities.
+    _require(positions["separator"] != ", " or ", " not in text[slice(*positions["guard"])],
+             "guard_delimited_attachment_needs_review")
     return _bind_prediction(source, prediction, checkpoint_sha256, positions=positions)
 
 
@@ -795,10 +803,133 @@ def _section_page(page, legal_id, entry_cid, offset, limit):
     return dict(info, status="page", span_count=end - offset, next_span_offset=end if end < n else None), locations
 
 
+def _guard_reference_risk(span, reference):
+    """Compare the selected interval to gaps in an independent House view.
+
+    Both coordinate systems are half open. A missing label at exactly the
+    start or end could still belong to this passage, so contact counts.
+    Neither gap contents nor the linked section can supply a missing field.
+    """
+    _require(type(span["row_index"]) is int and span["row_index"] >= 0
+             and type(reference["row_index"]) is int
+             and type(reference["legal_id_occurrences"]) is int and reference["legal_id_occurrences"] > 0
+             and span["selector"]["entry_cid"] == reference["entry_cid"] and
+             span["selector"]["shard_sha256"] == reference["shard_sha256"] and
+             span["document_text_sha256"] == reference["text_sha256"] and
+             span["record_sha256"] == reference["record_sha256"] and
+             span["legal_id"] == reference["legal_id"] and span["row_index"] == reference["row_index"] and
+             span["shard"] == reference["shard"] and span["split"] == "train",
+             "guard_reference_occurrence_differs")
+    intervals = ("char_start", "char_end", "byte_start", "byte_end")
+
+    def bounds(row, *, empty):
+        a, b, c, d = [row[k] for k in intervals]
+        _require(all(type(v) is int and v >= 0 for v in (a, b, c, d)) and
+                 a <= c <= 4*a and b <= d <= 4*b and b-a <= d-c <= 4*(b-a) and
+                 (a < b and c < d or empty and a == b and c == d), "guard_reference_interval_differs")
+        return a, b, c, d
+
+    a, b, c, d = bounds(span, empty=False)
+    matches = []
+    for i, gap in enumerate(reference["gaps"]):
+        lo, hi, left, right = bounds(gap, empty=True)
+        touching = lo <= b and hi >= a
+        _require(touching == (left <= d and right >= c), "guard_reference_contact_differs")
+        if touching:
+            matches.append(i)
+    sections = reference["sections"]
+    aligned = {
+        mode + suffix
+        for mode in ("matches_no_references", "matches_with_references", "matches_after_omitting_references")
+        for suffix in ("", "_nonspace_only")
+    }
+    why = []
+    if reference["legal_id_occurrences"] != 1:
+        why.append("alias")
+    if reference["comparison"] not in aligned or len(sections) != 1:
+        why.append("section_unaligned")
+    if any(s["status_attribute"] is not None for s in sections):
+        why.append("status_attribute")
+    if matches:
+        why.append("reference_interval")
+    return {"source_id": span["selector"]["source_span_id"], "contact_indices": matches, "review_reasons": why}
+
+
+def _guard_reference_observation(local, section, evidence, house_archive):
+    """After inference only, compare one exact entry using the unfiltered reader."""
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    key = section["legal_id"]
+    cid = section["selected_entry_cid"]
+    page = ingest.retrieve_uscode_sections([key], **local)
+    rows, trace = page["results"], page["fetch_trace"]
+    _require("population" not in page and page["graph"] is None and not page["cited_documents"]
+             and all(page[k] is False for k in ("training_qualified", "proof_authority", "legal_authority"))
+             and page["schema"] == "uscode-published-sections/v1" and page["release_id"] == evidence["release_id"]
+             and page["manifest_sha256"] == evidence["release_id"].split("#manifest-sha256:")[-1]
+             and trace["verification_state"] == "verified" and trace["route_justified"] is True
+             and not page["missing"] and page["occurrences"] == {key: len(rows)}
+             and len({r["entry_cid"] for r in rows}) == len(rows) and
+             all(r["legal_id"] == key and r["release_id"] == page["release_id"]
+                 and type(r["legal_id_occurrences"]) is int and r["legal_id_occurrences"] == len(rows) for r in rows),
+             "guard_reference_route_differs")
+    chosen = [r for r in rows if r["entry_cid"] == cid]
+    _require(len(chosen) == 1 and all(r["selector"]["entry_cid"] == cid for r in evidence["rows"]),
+             "guard_reference_entry_differs")
+    # Keep any other occurrences outside the comparison. The count on the
+    # chosen hit still records the full population and can withhold a match.
+    result = ingest.compare_uscode_reference_views(
+        chosen, release_id=page["release_id"], house_archive=house_archive)
+    _require(result["schema"] == "uscode-indexed-reference-comparison/v1"
+             and result["coordinate_system"] == "indexed-text-half-open-codepoints-and-utf8-bytes"
+             and result["release_id"] == page["release_id"] and len(result["rows"]) == 1
+             and result["house_archive_sha256"] == ingest._HOUSE_COMPARISON_ARCHIVE[1]
+             and result["house_publication"] == ingest._HOUSE_PUBLICATION and result["requires_review"] is True
+             and result["rows"][0]["legal_id_occurrences"] == len(rows)
+             and all(result[k] is False for k in ("source_text_replaced", "edition_equivalence_verified",
+                 "training_qualified", "proof_authority", "admitted", "formalized")), "guard_reference_scope_differs")
+    return {"schema": "guarded-index-reference-review/v1", "source_comparison": result, "fetch_trace": trace,
+            "positions": [_guard_reference_risk(s, result["rows"][0]) for s in evidence["rows"]],
+            "compared_after_inference": True, "training_qualified": False, "legal_authority": False,
+            "model_input_changed": False, "source_text_replaced": False, "formalized": False}
+
+
+def _withhold_guard_pairs(decisions, requests, positions):
+    """Apply a review veto to whole ordered pairs only. Never repair a prediction."""
+    _require(len(decisions) == len(positions), "guard_reference_count_differs")
+    kept, answers = [], []
+    offset = 0
+    for d, observation in zip(decisions, positions, strict=True):
+        _require(d["source_id"] == observation["source_id"], "guard_reference_order_differs")
+        if d["status"] == "refused":
+            answers.append(d)
+            continue
+        pair = requests[offset:offset+len(GUARD_FAMILIES)]
+        offset += len(GUARD_FAMILIES)
+        _require(d["status"] == "surface_only" and tuple(q["family"] for q in pair) == GUARD_FAMILIES
+                 and all(q["candidate"]["candidate_id"] == d["candidate_id"] and
+                         q["candidate"]["source_sha256"] == d["source_sha256"] for q in pair),
+                 "guard_reference_pair_differs")
+        reasons = observation["review_reasons"]
+        if reasons:
+            row = {k: v for k, v in d.items() if k != "candidate_id"}
+            answers.append(dict(row, status="refused", reason="separate_review/" + reasons[0],
+                                review_reasons=list(reasons)))
+        else:
+            answers.append(d)
+            kept.extend(pair)
+    _require(offset == len(requests), "guard_reference_unused_requests")
+    return answers, kept
+
+
 def prepare_indexed_section_review(legal_id, output, *, revision, release_root, partitions, checkpoint,
                                    checkpoint_sha256, toolchain, entry_cid=None, span_offset=0, span_limit=64,
-                                   recover_wording=False, trailing_guard=False):
+                                   recover_wording=False, trailing_guard=False, guard_archive=None):
     """Review a bounded page in one train-split section by its published ID.
+
+    With a guard archive the separate unfiltered occurrence comparison is
+    consulted after the generation is fixed. It can only withhold whole
+    pairs and has no role in learning or choosing alternative text.
 
     Page positions are zero-based. A section node identifies a legal ID,
     never a particular occurrence. Re-read every selected source span from
@@ -806,6 +937,12 @@ def prepare_indexed_section_review(legal_id, output, *, revision, release_root, 
     """
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
+    if guard_archive is not None:
+        _require(trailing_guard is True and type(guard_archive) is bytes,
+                 "guard_archive_requires_guarded_section")
+        size, digest = ingest._HOUSE_COMPARISON_ARCHIVE
+        _require(len(guard_archive) == size and hashlib.sha256(guard_archive).hexdigest() == digest,
+                 "guard_archive_pin_differs")
     _require(type(span_offset) is int and span_offset >= 0 and type(span_limit) is int
              and 1 <= span_limit <= 64, "section_page_bounds")
     _require(entry_cid is None or type(entry_cid) is str and re.fullmatch("sha256:[0-9a-f]{64}", entry_cid),
@@ -820,16 +957,17 @@ def prepare_indexed_section_review(legal_id, output, *, revision, release_root, 
     page["section_locations"] = locations
     return _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
                                   checkpoint_sha256, toolchain, section=info, recover_wording=recover_wording,
-                                  trailing_guard=trailing_guard)
+                                  trailing_guard=trailing_guard, guard_archive=guard_archive)
 
 
 def _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
-                           checkpoint_sha256, toolchain, *, section=None, recover_wording=False, trailing_guard=False):
+                           checkpoint_sha256, toolchain, *, section=None, recover_wording=False, trailing_guard=False,
+                           guard_archive=None):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     lookup = evaluation.write(output / "lookup.json", page)
     indices, selectors = _indexed_selection(locations)
-    verified = frozen = generation_ref = None
+    verified = frozen = generation_ref = review_ref = None
     sources, decisions, requests = [], [], []
     if selectors:
         _, inputs, evidence = ingest.materialize_local_uscode_train_spans(
@@ -857,6 +995,11 @@ def _finish_indexed_review(output, pins, local, page, locations, partitions, che
         generation = _indexed_generation([s["source_text"] for s in sources], checkpoint, checkpoint_sha256)
         generation_ref = evaluation.write(output / "generation.json", generation)
         decisions, requests = _indexed_decisions(sources, generation, checkpoint_sha256, trailing_guard=trailing_guard)
+        if guard_archive is not None:
+            _require(trailing_guard and section is not None, "guard_archive_requires_guarded_section")
+            review = _guard_reference_observation(local, section, evidence, guard_archive)
+            review_ref = evaluation.write(output / "guard-review.json", review)
+            decisions, requests = _withhold_guard_pairs(decisions, requests, review["positions"])
     decisions_ref = evaluation.write(output / "decisions.json", decisions)
     requests_ref = evaluation.write(output / "requests.json", requests)
     groups = _indexed_comparisons(output, requests, toolchain, trailing_guard=trailing_guard)
@@ -884,6 +1027,7 @@ def _finish_indexed_review(output, pins, local, page, locations, partitions, che
         "producer_pins": pins, "families": list(families),
         "lookup": lookup,
         **({"indexed_wording": wording} if recover_wording else {}),
+        **({"guard_source_review": review_ref} if guard_archive is not None else {}),
         "location_counts": dict(Counter(r["status"] for r in locations)), "unique_spans": len(sources),
         "verified": verified, "sources": frozen, "generation": generation_ref,
         "requested_checkpoint_sha256": checkpoint_sha256, "inference_performed": bool(sources),
@@ -916,7 +1060,11 @@ def main(argv=None):
                         help="Search the local train split for one exact wording per comparison.")
     parser.add_argument("--trailing-guard", action="store_true",
                         help="Require one predicted trailing if or unless. Compare deontic FOL and TDFOL only.")
+    parser.add_argument("--guard-uslm", type=Path, metavar="HOUSE_ZIP",
+                        help="For a guarded section, withhold comparisons with independent source alignment warnings.")
     args = parser.parse_args(argv)
+    if args.guard_uslm is not None and (args.legal_id is None or not args.trailing_guard):
+        parser.error("--guard-uslm requires --legal-id and --trailing-guard")
     local = (args.graphrag_root, args.graphrag_revision, args.train_split, args.grounded_checkpoint)
     if args.legal_id is not None:
         if len(args.legal_id) != 1 or args.insert_phrase:
@@ -938,6 +1086,12 @@ def main(argv=None):
                        partitions=_load_train_split(args.train_split), checkpoint=args.grounded_checkpoint[0],
                        checkpoint_sha256=args.grounded_checkpoint[1], toolchain=args.toolchain,
                        recover_wording=args.recover_wording, trailing_guard=args.trailing_guard)
+        if args.guard_uslm is not None:
+            from ipfs_datasets_py.logic.autoformal.uscode_ingest import _HOUSE_COMPARISON_ARCHIVE
+            if not args.guard_uslm.is_file():
+                parser.error("--guard-uslm requires a local House archive")
+            with args.guard_uslm.open("rb") as archive:
+                options["guard_archive"] = archive.read(_HOUSE_COMPARISON_ARCHIVE[0] + 1)
         if args.legal_id:
             result = prepare_indexed_section_review(
                 args.legal_id[0], args.output, entry_cid=args.entry_cid,
