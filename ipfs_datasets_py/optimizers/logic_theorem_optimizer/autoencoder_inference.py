@@ -928,7 +928,22 @@ def _check_reviewed_generation_policy(request, policy):
         raise ValueError("generation policy differs from the original request")
 
 
-def _check_train_source_evaluation_outputs(cycle, request, evaluation, generation, accepted_policy):
+def _check_train_source_decoder_declaration(request):
+    import re
+
+    declarations = request["checkpoint_declarations"]
+    identity = request["backend_identity"]
+    if (type(declarations) is not dict or set(declarations) != {"encoder", "decoder"}
+            or any(type(value) is not dict or set(value) != {"id", "sha256"}
+                   or type(value["id"]) is not str or not value["id"].strip()
+                   or type(value["sha256"]) is not str or re.fullmatch(r"[0-9a-f]{64}", value["sha256"]) is None
+                   for value in declarations.values())
+            or type(identity) is not dict or declarations["decoder"] != {
+                "id": identity.get("backend_id"), "sha256": request["assets"]["model_checkpoint"]["sha256"]}):
+        raise ValueError("v13 decoder declaration must bind the original model checkpoint and backend")
+
+
+def _check_train_source_evaluation_outputs(cycle, request, loader, evaluation, generation, accepted_policy):
     """Join saved V13 evidence to the exact policy observed on the original parent channel."""
     from . import autoencoder_training_worker as worker
     from ...logic.autoformal import training_cycle_inputs as inputs
@@ -940,6 +955,8 @@ def _check_train_source_evaluation_outputs(cycle, request, evaluation, generatio
         return worker._parse_json(worker._reviewed_decoder_artifact(
             worker.CheckpointArtifact.from_dict(request[name]), limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES))
 
+    _check_train_source_decoder_declaration(request)
+    _check_reviewed_saved_loader_output(loader, request)
     context = request["training_context"]
     if (cycle.get("train_source_evaluation_inputs") != _train_source_evaluation_commitment(context)
             or cycle.get("current_admission_sha256") != request["admission_inputs_sha256"]
@@ -1049,10 +1066,9 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, accepted_context_polic
         if reference.path != path:
             raise ValueError("reviewed output artifact path differs from original request")
         load_evaluation = digest_omitted and name == "evaluation"
-        load_train = train_source_bound and name in ("evaluation", "generation")
         body = worker._reviewed_decoder_artifact(reference, limit=REVIEWED_EVALUATION_OUTPUT_LIMIT,
-                                                 load=load_evaluation or source_bound or load_train)
-        if load_train:
+                                                 load=load_evaluation or source_bound or train_source_bound)
+        if train_source_bound:
             rich_outputs[name] = worker._parse_json(body)
         if load_evaluation:
             evaluation_bytes = body
@@ -1061,7 +1077,7 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, accepted_context_polic
     if source_bound:
         _check_source_bound_evaluation_outputs(cycle, request, source_bound_outputs)
     if train_source_bound:
-        _check_train_source_evaluation_outputs(cycle, request, rich_outputs["evaluation"],
+        _check_train_source_evaluation_outputs(cycle, request, rich_outputs["loader"], rich_outputs["evaluation"],
                                                rich_outputs["generation"], accepted_context_policy)
     if "generation_policy" in request:
         generation = worker._parse_json(worker._reviewed_decoder_artifact(
@@ -1099,7 +1115,7 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, accepted_context_polic
         if digest_omitted:
             loader = worker._parse_json(worker._reviewed_decoder_artifact(
                 worker.CheckpointArtifact.from_dict(descriptors["loader"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))
-            _check_digest_omitted_loader_output(loader, request)
+            _check_reviewed_saved_loader_output(loader, request)
             _check_digest_omitted_generation_outputs(generation, request)
             evaluation = worker._parse_json(evaluation_bytes)
             metadata = evaluation.get("metadata") if type(evaluation) is dict else None
@@ -1203,6 +1219,8 @@ def _read_reviewed_evaluation_request(request_artifact):
     for item in (*value["assets"].values(), *(value[name] for name in
             ("admission_transport_artifact", "source_contexts_artifact", "rows_artifact", "split_manifest_artifact", "exposure_artifact"))):
         worker.CheckpointArtifact.from_dict(item)
+    if train_source_bound:
+        _check_train_source_decoder_declaration(value)
     if rich_context:
         context = value["training_context"]
         artifacts = ("admission_transport_artifact", "rows_artifact", "exposure_artifact", "retrieval_rows_artifact")
@@ -1942,25 +1960,44 @@ def _check_reviewed_context_transport_policy(context, policy):
 
 
 
-def _check_digest_omitted_loader_output(loader, request):
+def _check_reviewed_saved_loader_output(loader, request):
     """Check the selected loader's saved DATA, never infer asset authority."""
     from . import autoencoder_training_worker as worker
     asset_names = ("recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact", "model_checkpoint", "optimizer_checkpoint")
-    expected = {"schema": "reviewed-local-digest-omitted-decoder-runtime-load/v1",
-        "target_codec": worker.REVIEWED_DIGEST_OMITTED_TARGET_CODEC,
-        "expected_backend_identity": request["backend_identity"], "loaded_backend_identity": request["backend_identity"],
+    expected = {"expected_backend_identity": request["backend_identity"], "loaded_backend_identity": request["backend_identity"],
         "producer_pins": request["source_sha256"], "artifacts": [request["assets"][name] for name in asset_names],
-        "runtime_profile": request["runtime_profile"], "device": "cpu", "dtype": "bfloat16",
+        "device": "cpu",
         "checkpoint_restored": True, "matched_pair": True, "load_performed": True, "restore_performed": True,
         "training_performed": False, "downloads_performed": False, "resource_granted": False,
-        "automatic_old_source_checkpoint_migration": False, "old_objective_checkpoint_migration_performed": False,
+        "automatic_old_source_checkpoint_migration": False,
         "license_bytes_are_permission": False, "pretrained_quality_verified": False, "legal_meaning_verified": False,
         "proof_authority": False, "convergence_proved": False, "corpus_admitted": False}
+    digest_omitted = request["schema"] == REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA
+    if digest_omitted:
+        expected.update(schema="reviewed-local-digest-omitted-decoder-runtime-load/v1",
+            target_codec=worker.REVIEWED_DIGEST_OMITTED_TARGET_CODEC, runtime_profile=request["runtime_profile"],
+            dtype="bfloat16", old_objective_checkpoint_migration_performed=False)
+    else:
+        expected.update(schema="reviewed-local-decoder-runtime-load/v2", admission_profile=request["admission_profile"],
+            dtype="float32", attention_implementation="eager", max_model_bytes=request["max_model_bytes"])
     if (type(loader) is not dict or not set(expected) <= set(loader)
             or worker._json_bytes({key: loader[key] for key in expected}) != worker._json_bytes(expected)
             or type(loader.get("optimizer_steps")) is not int or not 0 <= loader["optimizer_steps"] <= 10**9
             or ("explicit_source_epoch_migration_performed" in loader and loader["explicit_source_epoch_migration_performed"] is not False)):
-        raise ValueError("v11 saved loader identity, pair or scope differs")
+        raise ValueError(f"{'v11' if digest_omitted else 'v13'} saved loader identity, pair or scope differs")
+    if not digest_omitted:
+        for key in ("model_unique_tensor_bytes", "materialized_model_unique_tensor_bytes", "model_preflight_estimated_bytes"):
+            if type(loader.get(key)) is not int or not 0 < loader[key] <= request["max_model_bytes"]:
+                raise ValueError("v13 saved loader model byte bound differs")
+        identities = {}
+        for name, limit in (("recipe", 1024**2), ("model_config", 1024**2),
+                            ("tokenizer", worker.MAX_REVIEWED_TOKENIZER_PIPELINE_BYTES)):
+            artifact = worker.CheckpointArtifact.from_dict(request["assets"][name + "_artifact"])
+            raw = worker._reviewed_decoder_artifact(artifact, limit=limit)
+            identities[name] = {"raw_sha256": artifact.sha256,
+                                "canonical_json_sha256": worker._digest(worker._json_bytes(worker._parse_json(raw)))}
+        if loader.get("json_artifact_identities") != identities:
+            raise ValueError("v13 saved loader JSON asset identities differ")
 
 
 def _check_reviewed_generation_terminal(item, *, vocab, bos, eos, max_output_tokens,

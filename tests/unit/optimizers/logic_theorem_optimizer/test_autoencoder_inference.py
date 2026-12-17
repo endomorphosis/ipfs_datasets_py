@@ -5028,6 +5028,9 @@ def test_reviewed_inference_v12_original_parent_restores_persisted_v5_and_scores
 def _reviewed_source_history_rich_request_data(tmp_path):
     worker, consumer, request, write = _reviewed_mixed_rich_request_data(tmp_path)
     request["schema"] = "reviewed-source-evaluation-request/v13"
+    request["backend_identity"] = {"backend_id": "fixture:local-decoder"}
+    request["checkpoint_declarations"] = {"encoder": {"id": "fixture:encoder", "sha256": "b" * 64},
+        "decoder": {"id": "fixture:local-decoder", "sha256": request["assets"]["model_checkpoint"]["sha256"]}}
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings, legal_graph_dependencies
 
     for module in (corpus_source_bindings, legal_graph_dependencies):
@@ -5045,7 +5048,8 @@ def _reviewed_source_history_rich_request_data(tmp_path):
 
 
 @pytest.mark.parametrize("damage", [None, "legacy", "missing-transport", "missing-pin", "same-digest",
-    "same-transport", "historical-source-map", "checkpoint-role", "query-purpose"])
+    "same-transport", "historical-source-map", "checkpoint-role", "query-purpose", "missing-decoder-declaration",
+    "decoder-declaration-identity", "decoder-declaration-checkpoint"])
 def test_reviewed_inference_v13_source_bound_train_request_is_closed_data(tmp_path, monkeypatch, damage):
     import builtins
 
@@ -5068,6 +5072,12 @@ def test_reviewed_inference_v13_source_bound_train_request_is_closed_data(tmp_pa
         request["source_bound_replay"] = {}
     elif damage == "query-purpose":
         request["heldout_evaluation_purpose"] = consumer.REVIEWED_HELDOUT_PURPOSE
+    elif damage == "missing-decoder-declaration":
+        request["checkpoint_declarations"].pop("decoder")
+    elif damage == "decoder-declaration-identity":
+        request["checkpoint_declarations"]["decoder"]["id"] = "fixture:other-decoder"
+    elif damage == "decoder-declaration-checkpoint":
+        request["checkpoint_declarations"]["decoder"]["sha256"] = "0" * 64
 
     original_import = builtins.__import__
 
@@ -5081,6 +5091,9 @@ def test_reviewed_inference_v13_source_bound_train_request_is_closed_data(tmp_pa
     if damage is None:
         reference, raw, parsed = inference._read_reviewed_evaluation_request(artifact)
         assert asdict(reference) == artifact and worker._parse_json(raw) == parsed == request
+    elif "decoder-declaration" in damage:
+        with pytest.raises(ValueError, match="v13 decoder declaration must bind"):
+            inference._read_reviewed_evaluation_request(artifact)
     else:
         with pytest.raises(ValueError):
             inference._read_reviewed_evaluation_request(artifact)
@@ -5245,8 +5258,32 @@ def test_reviewed_inference_v13_executes_pinned_train_history_through_the_child_
     def structural_loader(*, registry, current_admission_provider, execution_guard, asset_policy_guard, **kwargs):
         assert kwargs["expected_admission_inputs_sha256"] == request["admission_inputs_sha256"]
         loads.append(1)
+        # The deterministic fixture backend uses opaque checkpoint bytes. Model
+        # loading is outside this test, so supply a fictional loader observation.
+        receipt = {"schema": "reviewed-local-decoder-runtime-load/v2", "scope": "model-free structural fixture",
+            "artifacts": [asdict(kwargs[key]) for key in ("recipe_artifact", "model_config_artifact",
+                "tokenizer_artifact", "license_artifact", "model_checkpoint", "optimizer_checkpoint")],
+            "producer_pins": kwargs["expected_source_sha256"], "admission_profile": kwargs["admission_profile"],
+            "expected_backend_identity": kwargs["expected_backend_identity"],
+            "loaded_backend_identity": structural.backend.identity(),
+            "device": "cpu", "dtype": "float32", "attention_implementation": "eager",
+            "max_model_bytes": kwargs["max_model_bytes"], "model_unique_tensor_bytes": 1,
+            "materialized_model_unique_tensor_bytes": 1, "model_preflight_estimated_bytes": 1,
+            "optimizer_steps": 0, "checkpoint_restored": True, "matched_pair": True,
+            "load_performed": True, "restore_performed": True,
+            **dict.fromkeys(("training_performed", "downloads_performed", "resource_granted",
+                "automatic_old_source_checkpoint_migration", "license_bytes_are_permission",
+                "pretrained_quality_verified", "legal_meaning_verified", "proof_authority",
+                "convergence_proved", "corpus_admitted"), False)}
+        identities = {}
+        for name in ("recipe", "model_config", "tokenizer"):
+            asset = kwargs[name + "_artifact"]
+            parsed = worker._parse_json(Path(asset.path).read_bytes())
+            identities[name] = {"raw_sha256": asset.sha256,
+                                "canonical_json_sha256": worker._digest(worker._json_bytes(parsed))}
+        receipt["json_artifact_identities"] = identities
         return worker.ReviewedDecoderRuntime(registry, structural.backend, structural.backend.tokenizer,
-            current_admission_provider, execution_guard, asset_policy_guard), {"scope": "model-free structural fixture"}
+            current_admission_provider, execution_guard, asset_policy_guard), receipt
 
     monkeypatch.setattr(worker, "load_local_reviewed_decoder_runtime_v3", structural_loader)
     hold = train["bound_component_transport_artifact"]
@@ -5294,7 +5331,7 @@ def test_reviewed_inference_v13_executes_pinned_train_history_through_the_child_
         inference._check_reviewed_evaluation_outputs(cycle, request,
             accepted_context_policy={**accepted, "context_record_population_sha256": "0" * 64})
     descriptors = cycle["output_artifacts"]
-    saved = {key: json.loads(Path(descriptors[key]["path"]).read_bytes()) for key in ("generation", "evaluation")}
+    saved = {key: json.loads(Path(descriptors[key]["path"]).read_bytes()) for key in ("generation", "evaluation", "loader")}
 
     def reseal(name, value):
         descriptor = descriptors[name]
@@ -5302,6 +5339,24 @@ def test_reviewed_inference_v13_executes_pinned_train_history_through_the_child_
         data = inputs._reviewed_wire(value)
         path.write_bytes(data)
         descriptor.update(bytes=len(data), sha256=_sha(path))
+
+    # New matching file descriptors cannot make an alternate checkpoint pair,
+    # an unperformed restore, or a different tokenizer receipt agree with the request.
+    for role, index in (("model", 4), ("optimizer", 5)):
+        loader = deepcopy(saved["loader"])
+        loader["artifacts"][index] = put(f"foreign-{role}.DATA", b"fictional alternate checkpoint bytes")
+        reseal("loader", loader)
+        with pytest.raises(ValueError, match="v13 saved loader identity, pair or scope differs"):
+            inference._check_reviewed_evaluation_outputs(cycle, request, accepted_context_policy=accepted)
+    reseal("loader", {**saved["loader"], "matched_pair": False})
+    with pytest.raises(ValueError, match="v13 saved loader identity, pair or scope differs"):
+        inference._check_reviewed_evaluation_outputs(cycle, request, accepted_context_policy=accepted)
+    loader = deepcopy(saved["loader"])
+    loader["json_artifact_identities"]["tokenizer"]["canonical_json_sha256"] = "0" * 64
+    reseal("loader", loader)
+    with pytest.raises(ValueError, match="v13 saved loader JSON asset identities differ"):
+        inference._check_reviewed_evaluation_outputs(cycle, request, accepted_context_policy=accepted)
+    reseal("loader", saved["loader"])
 
     for damage, message in (
             ("invalid-token", "v13 raw generation tokens"),
