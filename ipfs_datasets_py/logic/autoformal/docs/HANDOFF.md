@@ -1,5 +1,24 @@
 # Current handoff
 
+## Recover two official sections around repeated note markers
+
+The USLM selector recognizes a repeated numeric footnote marker when
+the same parent already contains the uniquely linked adjacent note and
+the marker matches exactly. The selector retains every intervening
+operative character. Unresolved, ambiguous, substantive, and status-marked
+markers still prevent complete physical selection.
+
+The pinned 119-102 replay reopened Title 2 §§142l and 179n with unchanged
+XML, full text, and occurrence identities. The resulting paired-source
+batch has 15 exact selectors, 15 pending source requests, and 43 distinct
+clips. The two anchors are disjoint from the previously verified roster.
+The physical snapshot now has 50,296 anchors and 444,216 clips. Both
+sections remain pending legal review. The owning XML suite passed 98
+cases after reproducing the repeated-marker refusal.
+
+[Exact physical replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/ogc-repeat-footnote-7HUQs4CN/CLOSED-two-repeat-linked-footnotes-physical-readback.json)
+[Updated disjoint source census](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/compiled-source-panel-scoring-3n35saOm/CLOSED-OLRC-source-50296-after-exact-footnote-recovery.json)
+
 ## Score reconstruction against every selected source
 
 The compiled flat-rule comparison now accepts a separately pinned
