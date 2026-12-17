@@ -246,3 +246,23 @@ def test_no_owner_inference_from_event_only_fragment():
     formulas, (row,), (record,) = _declarations("Until receipt of notice.")
     assert not formulas and row["profile"] == "missing_anchor"
     assert not row["anchor"] and record["event_source"]["source_text"] == "receipt of notice"
+
+
+def test_qualifier_placement_has_counterexamples_separate_from_activation():
+    report = c.qualifier_contrasts()
+    assert not report["independent_review_required"] and not report["meaning_selected"]
+    assert len(report["contexts"]) == 14 and len(c.scope_requests()) == 42
+    for q in ("condition", "exception"):
+        ctx = report["contexts"][q+"_required"]
+        assert not ctx["errors"] and len(ctx["interpretations"]) == 192
+        gate, joint, inner = ctx["comparison"]["pairs"]
+        assert gate["counts"] == {"both_inactive": 144, "only_right_active": 24,
+                                  "both_false": 11, "right_only": 3, "both_true": 10}
+        assert gate["disagreement"]["denominator"] == joint["jointly_active"] == 24
+        assert inner["jointly_active"] == 48 and inner["counts"]["left_only"] == 24
+        assert not inner["unconditional_contradiction_proved"]
+        assert report["contexts"][q+"_forbidden"]["comparison"]["pairs"][0]["counts"]["left_only"] == 3
+    with pytest.raises(ValueError):
+        c._modal_request("required", "exception", "unknown")
+    with pytest.raises(ValueError):
+        c._modal_request("required", None, "joint")

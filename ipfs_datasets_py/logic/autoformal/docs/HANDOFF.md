@@ -2,6 +2,14 @@
 
 ## USLM 119-102
 
+The [qualifier extension](guides/uscode_source_coordinates.md#conditional-and-exception-readings)
+imports the temporal build. Its 42 templates have 31,965 conditional
+uses in 8,605 source parts. Only 62 have atoms inside the old lexical
+grammar. The other 8,543 use free predicates, preserving prior deferrals.
+All 221 Lean checks had empty axiom reports. The 2,688 finite cases compare
+scope placements with joint activation tracked separately. Use the v2
+qualifier manifest for the 17 residual polarity corrections.
+
 The [temporal build](guides/uscode_source_coordinates.md#temporal-alternatives-on-the-same-observations)
 passed 76 axiom audits and 1,371 exact binding readbacks. The 410 paired
 "until" cases share observations. The 187 expanded deadlines, 258 longer

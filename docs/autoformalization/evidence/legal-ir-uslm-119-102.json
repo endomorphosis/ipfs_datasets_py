@@ -1,5 +1,512 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "scope_alternatives": {
+    "admitted": false,
+    "applicability_verified": false,
+    "archive": "55c8d19543c4a972a33e33532b592ac3984c83fdcb04de9f5a64ef1f8483d300",
+    "arguments_sha256": "56ecb775ef3a877a7bcc6ce353c33f65ba1e855025f454a08040e2c0a840901c",
+    "axiom_reports": 221,
+    "binaries": {
+      "lake": "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
+      "lean": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085"
+    },
+    "binary_match": true,
+    "bodies_sha256": "135c94ff0459b6d4ef344cadcc956f99df0fc0fe6f51f286913a44f64bfc3779",
+    "compiled": {
+      "USCodeQualification.olean": "6fec3a6fb7e45e554e3295a70aae0aa38014b2d37b3bfedcc18445cc5dcea42d"
+    },
+    "counts": {
+      "clauses": 8605,
+      "comparisons": 14,
+      "declared_atom": 62,
+      "finite_cases": 2688,
+      "opaque_only": 8543,
+      "readings": 31965,
+      "residual_changed": 17,
+      "templates": 42,
+      "templates_used": 42,
+      "use:condition_conditional_allowed": 2352,
+      "use:condition_conditional_allowedOmission": 193,
+      "use:condition_conditional_forbidden": 860,
+      "use:condition_conditional_noDuty": 54,
+      "use:condition_conditional_noPermission": 221,
+      "use:condition_conditional_required": 4265,
+      "use:condition_conditional_requiredOmission": 639,
+      "use:condition_gate_allowed": 2352,
+      "use:condition_gate_allowedOmission": 193,
+      "use:condition_gate_forbidden": 860,
+      "use:condition_gate_noDuty": 54,
+      "use:condition_gate_noPermission": 221,
+      "use:condition_gate_required": 4265,
+      "use:condition_gate_requiredOmission": 639,
+      "use:condition_joint_allowed": 2352,
+      "use:condition_joint_allowedOmission": 193,
+      "use:condition_joint_forbidden": 860,
+      "use:condition_joint_noDuty": 54,
+      "use:condition_joint_noPermission": 221,
+      "use:condition_joint_required": 4265,
+      "use:condition_joint_requiredOmission": 639,
+      "use:exception_conditional_allowed": 66,
+      "use:exception_conditional_allowedOmission": 247,
+      "use:exception_conditional_forbidden": 607,
+      "use:exception_conditional_noDuty": 89,
+      "use:exception_conditional_noPermission": 321,
+      "use:exception_conditional_required": 455,
+      "use:exception_conditional_requiredOmission": 286,
+      "use:exception_gate_allowed": 66,
+      "use:exception_gate_allowedOmission": 247,
+      "use:exception_gate_forbidden": 607,
+      "use:exception_gate_noDuty": 89,
+      "use:exception_gate_noPermission": 321,
+      "use:exception_gate_required": 455,
+      "use:exception_gate_requiredOmission": 286,
+      "use:exception_joint_allowed": 66,
+      "use:exception_joint_allowedOmission": 247,
+      "use:exception_joint_forbidden": 607,
+      "use:exception_joint_noDuty": 89,
+      "use:exception_joint_noPermission": 321,
+      "use:exception_joint_required": 455,
+      "use:exception_joint_requiredOmission": 286
+    },
+    "crosswalk_sha256": "55178750477c48d80ddc4e3d3e889414c458900195eed9338847b298bf6fc0f5",
+    "diagnostics": [],
+    "dispatch": {
+      "expected": 8605,
+      "expected_sha256": "3423f23975106ccd6ba7c4282167dc95126e1089408fc53227cabf1368f87c61",
+      "match": true,
+      "observed_sha256": "3423f23975106ccd6ba7c4282167dc95126e1089408fc53227cabf1368f87c61",
+      "passed": true,
+      "process_sha256": "404c89cc214372da1dffadc00803ad68b1ba54e2716442dba72e47b49838a476",
+      "rows": 8605,
+      "seconds": 46.26923504809383,
+      "source_sha256": "bcaa7e76148e5771742935a6e60681f6de5144da9fc1688998a4c1287e185ed7"
+    },
+    "expected": 221,
+    "files": {
+      "clauses.tsv": "70ee7caf7fb0766e934f5e0577fc93314a11eba3c5c24693cbac181e4a49e080",
+      "contrasts.json": "12be402d2d2d61c09b123192571554a348472fcdc500fa97588ba4be8516d395",
+      "formulas.json": "75f58acfb98466d7a7f24e67a07d3f8570c0b84433d36b33189c115916a3a3f7"
+    },
+    "formalized": false,
+    "governing_scope_selected": false,
+    "human_review_required": false,
+    "import_passed": true,
+    "imported_objects": 214,
+    "imports_include_data": true,
+    "inventory_sha256": "e786a10ef792bad054034603a21234744a3163382877c6c41a2de2d7c274e3eb",
+    "library_sha256": "7c2839f779f8b8f8c1624b9e86f6253c89aecfefc908cf1c8bd2e6da79282dba",
+    "meaning_selected": false,
+    "module": "USCodeQualification",
+    "native_seconds": 6.217276536975987,
+    "objects": 213,
+    "passed": true,
+    "process_sha256": "d4c3c340bd34dbd50659d1f547a5c6308bc22c1f2b29d70bcc85449de8d5dd32",
+    "producer_sha256": "12c038c689391c7bec67ae9bbe74d7fe97b569fbd62164417ec29b637b88419a",
+    "producers": {
+      "ipfs_datasets_py.logic.autoformal.legal_relational_contrast": "5129a5b1d0e9fa44887038d7ebc0046c843280ca4ad502bc3bd484032874e89a",
+      "ipfs_datasets_py.logic.autoformal.uscode_uslm": "b7de382c01e2194a031d103a7ae4d70c7562e6a464b5dafac6b5d2a87190809e"
+    },
+    "qualifiers_sha256": "6f0960bccdc3f06def8ed450fccbe7a409d98e26eba7049b5be541dfae663c3f",
+    "schema": "legal-uslm-qualifier-corpus/v1",
+    "scope": "Uninterpreted atoms, conditional hypotheses. An exception negates eligibility. Internal implication and conjunction are sensitivity controls. No reading selected.",
+    "semantic_gold": false,
+    "source_match": true,
+    "source_semantics_verified": false,
+    "source_sha256": "e01dfcd6a665fd82bb0767e3e4ad2b97b6eedf01ff4e4fc9af3ad22609e4429a",
+    "temporal_sha256": "aa86a1703d17d0c544430bf3b133976676f6dd0079341d4b48d6fac2cec4ea5d",
+    "theorems_sha256": "50a58e6dab0f3cd479bfb5e1aaa0f02c2ab720185a9055cf175d5fee50b6bceb",
+    "toolchain": "leanprover/lean4:v4.34.1",
+    "training_qualified": false,
+    "unified_sha256": "c9f912c7631017276aa155df178706c043d1840c1ea3f0bc51b2ec05e3e4cc1b",
+    "receipt_sha256": "663209d96188866aaa76ce668bd02c586a1e72ea3a243c252749ec92767e0ca5",
+    "qualifiers": {
+      "admitted": false,
+      "applicability_verified": false,
+      "archive": "55c8d19543c4a972a33e33532b592ac3984c83fdcb04de9f5a64ef1f8483d300",
+      "bodies_sha256": "135c94ff0459b6d4ef344cadcc956f99df0fc0fe6f51f286913a44f64bfc3779",
+      "contrast_sha256": "ddf2d8eb3dcb1ba4abb07c196b109251011bd48e65db01d35f2c860d181d663c",
+      "counts": {
+        "abstain": 11214,
+        "abstain:joint_or_missing_qualifier": 1968,
+        "abstain:open_boundary": 2289,
+        "abstain:polarity_unresolved": 469,
+        "abstain:residual_polarity_unresolved": 33,
+        "abstain:source_limit": 7,
+        "abstain:unbound_separator": 49,
+        "abstain:unresolved_structure": 6399,
+        "blocks": 692662,
+        "enrolled": 19819,
+        "hypotheses_flagged": 5776,
+        "hypothesis": 8605,
+        "kind:condition": 7477,
+        "kind:exception": 1128,
+        "lexical_cues": 21678,
+        "modal_alternatives": 10655,
+        "modal_checked": 121548,
+        "mode:NMay": 96,
+        "mode:NShall": 132,
+        "mode:O": 4731,
+        "mode:ON": 782,
+        "mode:P": 2424,
+        "mode:PN": 440,
+        "parts": 852898,
+        "position:prefix": 4573,
+        "position:suffix": 4032,
+        "profile:declared_atom": 62,
+        "profile:opaque_only": 8543,
+        "residual_changed": 17,
+        "v3:deferred": 19735,
+        "v3:outside_budget": 7,
+        "v3:structurally_flat": 77,
+        "v3_reason:dangling_qualifier": 787,
+        "v3_reason:local_qualifier_atom_outside_declared_grammar": 19668,
+        "v3_reason:missing_explicit_surface_actor": 95,
+        "v3_reason:missing_explicit_surface_predicate": 7,
+        "v3_reason:oversize": 7,
+        "v3_reason:plan_cuts_do_not_match_complete_top_level_norms": 146,
+        "v3_reason:segment_without_explicit_norm": 146,
+        "v3_reason:shared_preamble_or_unclassified_colon": 62,
+        "v3_reason:unclassified_cross_clause_context": 1308,
+        "v3_reason:unclassified_exception_cue": 656,
+        "v3_reason:unclassified_necessary_condition_cue": 817,
+        "v3_reason:unclassified_proviso_cue": 1534,
+        "v3_reason:unclosed_prefix_qualifier": 348,
+        "v3_reason:unresolved_cross_clause_context": 68,
+        "v3_reason:unresolved_semantic_reference": 3904
+      },
+      "crosswalk_sha256": "55178750477c48d80ddc4e3d3e889414c458900195eed9338847b298bf6fc0f5",
+      "files": {
+        "hypotheses.jsonl": "b89b08b4a44915db4b0a91ce7a6fe6368d4fe2492de5b07832dc37839c90a537",
+        "inventory.jsonl": "1a45ae314ce548527a77ffe27c5e0f190cd053ea6dcd3a6faee404c5dd478c2a"
+      },
+      "formalized": false,
+      "governing_scope_selected": false,
+      "human_review_required": false,
+      "inventory_sha256": "e786a10ef792bad054034603a21234744a3163382877c6c41a2de2d7c274e3eb",
+      "meaning_selected": false,
+      "producer_sha256": "b7de382c01e2194a031d103a7ae4d70c7562e6a464b5dafac6b5d2a87190809e",
+      "profile": "declared-local-flat-surface-grammar/v3",
+      "schema": "legal-uslm-qualifiers/v2",
+      "scope": "Prefix or suffix of one cue-bearing part. All v3 vetoes retained. An opaque atom may parameterize a hypothetical comparison without becoming a declared local predicate.",
+      "semantic_gold": false,
+      "source_semantics_verified": false,
+      "training_qualified": false,
+      "unified_sha256": "c9f912c7631017276aa155df178706c043d1840c1ea3f0bc51b2ec05e3e4cc1b"
+    },
+    "profile_pins_digest": "2b27f4df11c5f661ab6946589aba7b6145e0872f3206e1757d0eabc8aa1ce365",
+    "contexts": {
+      "condition_allowed": {
+        "gate/conditional": {
+          "both_false": 7,
+          "both_inactive": 144,
+          "both_true": 14,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "gate/joint": {
+          "both_false": 10,
+          "both_inactive": 144,
+          "both_true": 11,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "conditional/joint": {
+          "both_false": 9,
+          "both_inactive": 144,
+          "both_true": 15,
+          "left_only": 24
+        }
+      },
+      "condition_allowedOmission": {
+        "gate/conditional": {
+          "both_false": 7,
+          "both_inactive": 144,
+          "both_true": 14,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "gate/joint": {
+          "both_false": 10,
+          "both_inactive": 144,
+          "both_true": 11,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "conditional/joint": {
+          "both_false": 9,
+          "both_inactive": 144,
+          "both_true": 15,
+          "left_only": 24
+        }
+      },
+      "condition_forbidden": {
+        "gate/conditional": {
+          "both_false": 14,
+          "both_inactive": 144,
+          "both_true": 7,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "gate/joint": {
+          "both_false": 11,
+          "both_inactive": 144,
+          "both_true": 10,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "conditional/joint": {
+          "both_false": 15,
+          "both_inactive": 144,
+          "both_true": 9,
+          "right_only": 24
+        }
+      },
+      "condition_noDuty": {
+        "gate/conditional": {
+          "both_false": 10,
+          "both_inactive": 144,
+          "both_true": 11,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "gate/joint": {
+          "both_false": 7,
+          "both_inactive": 144,
+          "both_true": 14,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "conditional/joint": {
+          "both_false": 9,
+          "both_inactive": 144,
+          "both_true": 15,
+          "right_only": 24
+        }
+      },
+      "condition_noPermission": {
+        "gate/conditional": {
+          "both_false": 14,
+          "both_inactive": 144,
+          "both_true": 7,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "gate/joint": {
+          "both_false": 11,
+          "both_inactive": 144,
+          "both_true": 10,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "conditional/joint": {
+          "both_false": 15,
+          "both_inactive": 144,
+          "both_true": 9,
+          "right_only": 24
+        }
+      },
+      "condition_required": {
+        "gate/conditional": {
+          "both_false": 11,
+          "both_inactive": 144,
+          "both_true": 10,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "gate/joint": {
+          "both_false": 14,
+          "both_inactive": 144,
+          "both_true": 7,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "conditional/joint": {
+          "both_false": 15,
+          "both_inactive": 144,
+          "both_true": 9,
+          "left_only": 24
+        }
+      },
+      "condition_requiredOmission": {
+        "gate/conditional": {
+          "both_false": 11,
+          "both_inactive": 144,
+          "both_true": 10,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "gate/joint": {
+          "both_false": 14,
+          "both_inactive": 144,
+          "both_true": 7,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "conditional/joint": {
+          "both_false": 15,
+          "both_inactive": 144,
+          "both_true": 9,
+          "left_only": 24
+        }
+      },
+      "exception_allowed": {
+        "gate/conditional": {
+          "both_false": 7,
+          "both_inactive": 144,
+          "both_true": 14,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "gate/joint": {
+          "both_false": 10,
+          "both_inactive": 144,
+          "both_true": 11,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "conditional/joint": {
+          "both_false": 9,
+          "both_inactive": 144,
+          "both_true": 15,
+          "left_only": 24
+        }
+      },
+      "exception_allowedOmission": {
+        "gate/conditional": {
+          "both_false": 7,
+          "both_inactive": 144,
+          "both_true": 14,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "gate/joint": {
+          "both_false": 10,
+          "both_inactive": 144,
+          "both_true": 11,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "conditional/joint": {
+          "both_false": 9,
+          "both_inactive": 144,
+          "both_true": 15,
+          "left_only": 24
+        }
+      },
+      "exception_forbidden": {
+        "gate/conditional": {
+          "both_false": 14,
+          "both_inactive": 144,
+          "both_true": 7,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "gate/joint": {
+          "both_false": 11,
+          "both_inactive": 144,
+          "both_true": 10,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "conditional/joint": {
+          "both_false": 15,
+          "both_inactive": 144,
+          "both_true": 9,
+          "right_only": 24
+        }
+      },
+      "exception_noDuty": {
+        "gate/conditional": {
+          "both_false": 10,
+          "both_inactive": 144,
+          "both_true": 11,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "gate/joint": {
+          "both_false": 7,
+          "both_inactive": 144,
+          "both_true": 14,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "conditional/joint": {
+          "both_false": 9,
+          "both_inactive": 144,
+          "both_true": 15,
+          "right_only": 24
+        }
+      },
+      "exception_noPermission": {
+        "gate/conditional": {
+          "both_false": 14,
+          "both_inactive": 144,
+          "both_true": 7,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "gate/joint": {
+          "both_false": 11,
+          "both_inactive": 144,
+          "both_true": 10,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "conditional/joint": {
+          "both_false": 15,
+          "both_inactive": 144,
+          "both_true": 9,
+          "right_only": 24
+        }
+      },
+      "exception_required": {
+        "gate/conditional": {
+          "both_false": 11,
+          "both_inactive": 144,
+          "both_true": 10,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "gate/joint": {
+          "both_false": 14,
+          "both_inactive": 144,
+          "both_true": 7,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "conditional/joint": {
+          "both_false": 15,
+          "both_inactive": 144,
+          "both_true": 9,
+          "left_only": 24
+        }
+      },
+      "exception_requiredOmission": {
+        "gate/conditional": {
+          "both_false": 11,
+          "both_inactive": 144,
+          "both_true": 10,
+          "only_right_active": 24,
+          "right_only": 3
+        },
+        "gate/joint": {
+          "both_false": 14,
+          "both_inactive": 144,
+          "both_true": 7,
+          "left_only": 3,
+          "only_right_active": 24
+        },
+        "conditional/joint": {
+          "both_false": 15,
+          "both_inactive": 144,
+          "both_true": 9,
+          "left_only": 24
+        }
+      }
+    },
+    "superseded_inventory": "8b9fad61a5dda8d88ca755059fff54e338a88ac60b295cba5e6ba916471e55a8",
+    "superseded_hypotheses": 8637
+  },
   "temporal_alternatives": {
     "admitted": false,
     "applicability_verified": false,

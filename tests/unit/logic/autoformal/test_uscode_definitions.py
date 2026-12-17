@@ -334,3 +334,18 @@ def test_unified_directory_needs_independent_input_commitments(tmp_path):
     with pytest.raises(ValueError, match="corpus pin"):
         d.local_unified(tmp_path, tmp_path, tmp_path, tmp_path, bodies_sha256="a"*64, library_sha256="b"*64,
                         arguments_sha256="c"*64, unified_sha256="d"*64, lake_executable=None, toolchain="fake")
+
+
+def test_clause_preserves_unselected_negative_and_spelling():
+    text = "If the notice arrives, no employee shall disclose the notice."
+    pos = text.index("shall")
+    result = u.qualifier_hypothesis(text, "usc01.xml:1:0", expected_modal=(pos, pos+5), choices=["required"])
+    row = {**result, "text": text, "source_sha256": u.sha(text.encode())}
+    assert d.qualifier_fields(row) == ["condition", "lead", "If", "the notice arrives", "no employee",
+                                      "shall", "disclose the notice", "NShall"]
+    for changes in [{"role_mode": "O"}, {"kind": "exception"}, {"position": "suffix"}]:
+        with pytest.raises(ValueError):
+            d.qualifier_fields(dict(row, **changes))
+    row["spans"]["atom"][-1] -= 1
+    with pytest.raises(ValueError):
+        d.qualifier_fields(row)

@@ -455,6 +455,18 @@ def release_main(argv: list[str]) -> int:
     timed.add_argument("--lake", type=Path, required=True)
     timed.add_argument("--toolchain", required=True)
     timed.add_argument("--out", type=Path, required=True)
+    qinv = commands.add_parser("qualifiers", help="inventory conditions and exceptions without choosing a scope")
+    for field in ("bodies", "crosswalk", "unified"):
+        qinv.add_argument("--"+field, type=Path, required=True)
+        qinv.add_argument("--"+field+"-sha256", required=True)
+    qinv.add_argument("--out", type=Path, required=True)
+    qproof = commands.add_parser("qualifier-corpus", help="check scope alternatives in the unified library")
+    for field in ("bodies", "library", "arguments", "unified", "temporal", "qualifiers"):
+        qproof.add_argument("--"+field, type=Path, required=True)
+        qproof.add_argument("--"+field+"-sha256", required=True)
+    qproof.add_argument("--lake", type=Path, required=True)
+    qproof.add_argument("--toolchain", required=True)
+    qproof.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -755,6 +767,28 @@ def release_main(argv: list[str]) -> int:
                                         child_process_slots=3, timeout=90):
                 result = uscode_definitions.build_temporal_corpus(
                     args.bodies, args.library, args.arguments, args.unified,
+                    bodies_sha256=args.bodies_sha256, library_sha256=args.library_sha256,
+                    arguments_sha256=args.arguments_sha256, unified_sha256=args.unified_sha256,
+                    lake_executable=args.lake, toolchain=args.toolchain, out=args.out)
+            print(json.dumps({"passed": result["passed"], "sha256": uslm.file_sha(args.out/"receipt.json"),
+                  "counts": result["counts"], "axiom_reports": result["axiom_reports"]}, sort_keys=True))
+            return 0 if result["passed"] else 1
+        if args.command == "qualifiers":
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=2600,
+                                        child_process_slots=0, timeout=90):
+                result = uslm.prepare_qualifiers(args.bodies, args.crosswalk, args.unified,
+                    bodies_sha256=args.bodies_sha256, crosswalk_sha256=args.crosswalk_sha256,
+                    unified_sha256=args.unified_sha256, out=args.out)
+            print(json.dumps({"sha256": uslm.file_sha(args.out/"manifest.json"), "counts": result["counts"]},
+                             sort_keys=True))
+            return 0
+        if args.command == "qualifier-corpus":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=8400,
+                                        child_process_slots=3, timeout=90):
+                result = uscode_definitions.build_qualifier_corpus(
+                    args.bodies, args.library, args.arguments, args.unified, args.temporal, args.qualifiers,
+                    temporal_sha256=args.temporal_sha256, qualifiers_sha256=args.qualifiers_sha256,
                     bodies_sha256=args.bodies_sha256, library_sha256=args.library_sha256,
                     arguments_sha256=args.arguments_sha256, unified_sha256=args.unified_sha256,
                     lake_executable=args.lake, toolchain=args.toolchain, out=args.out)

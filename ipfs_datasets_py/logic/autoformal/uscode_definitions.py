@@ -1829,3 +1829,224 @@ def build_temporal_corpus(bodies, library, arguments, unified, *, bodies_sha256,
               "passed": join["passed"] and dispatch["passed"] and dispatch["rows"] == counts["slots"]}
     (out/"receipt.json").write_bytes(wire(result))
     return result
+
+
+_SCOPE_SLOTS = r'''
+namespace USCodeQualification
+open USCodeBody
+
+def allScopes : List Scope := [.gate, .conditional, .joint]
+
+def Clause.hypotheses (k : Clause) : List (Scope × Reading) :=
+  k.options.flatMap fun r => allScopes.map fun s => (s, r)
+
+def parseClause (s : String) : Option (String × Clause) := do
+  let [identity, kind, ordering, cue, atom, subject, modal, conduct, tag] := s.splitOn "\t" | none
+  let q ← qualifierOf cue
+  let order ← match ordering with
+    | "lead" => some Order.lead
+    | "tail" => some Order.tail
+    | "separated" => some Order.separated
+    | _ => none
+  let subjectText := if order == .lead then cleanSubject subject else subject
+  let (mode, seen) ← decodeMode subjectText modal
+  let record : Clause := ⟨q, order, cue, atom, subject, modal, conduct, mode⟩
+  guard ((if q == .condition then "condition" else "exception") == kind && tag == seen && record.valid)
+  return (identity, record)
+
+def data : String := include_str "clauses.tsv"
+
+end USCodeQualification
+'''
+
+_SCOPE_READBACK = _TEMPORAL_READBACK.split("def main")[0].replace(
+    "import USCodeTemporal", "import USCodeQualification").replace("open USCodeTemporal", "open USCodeQualification") + r'''
+def main : IO Unit := do
+  let mut store : Std.HashMap String Clause := {}
+  for line in USCodeQualification.data.splitOn "\n" do
+    if line.isEmpty then continue
+    let some (key, record) := parseClause line | throw (IO.userError "bad qualifier")
+    if store.contains key then throw (IO.userError "duplicate qualifier")
+    store := store.insert key record
+  let index := store
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for book in books do
+      book.foldM () fun _ p _ => do
+        let key := s!"{book.member}:{p.block}:{p.offset}"
+        if let some k := index[key]? then
+          let .candidate _ cue _ _ := p.form | throw (IO.userError "nonmodal parent")
+          unless p.form.source == k.words && cue == k.modal do
+            throw (IO.userError "qualifier source differs")
+          let readings := k.hypotheses.map fun (s,r) =>
+            let name := match s with
+              | .gate => "gate"
+              | .conditional => "conditional"
+              | .joint => "joint"
+            name ++ "/" ++ readingName r
+          h.putStrLn (String.intercalate "\t" [
+            key, toString p.node, toString p.owner, toString p.charPos, toString p.bytePos, toString p.flags,
+            String.intercalate "," (p.form.choices.map readingName), String.intercalate "," readings, k.words])
+      IO.println book.member
+'''
+
+
+def _checked_capture(directory, pin, *, parent, schema, module, binaries, inputs):
+    """Check local aggregate, compiled inputs and exact native readback before downstream imports."""
+    raw = (directory/"receipt.json").read_bytes()
+    require(sha(raw) == pin, "wrong upstream proof receipt")
+    receipt = json.loads(raw)
+    require(receipt["schema"] == schema and receipt["module"] == module
+            and receipt["import_passed"] is True and receipt["passed"] is True
+            and all(receipt[k] is False for k in _LIMITS)
+            and all(receipt[k] == v for k, v in parent.items()) and receipt["objects"] == len(inputs)
+            and receipt["imported_objects"] == len(inputs)+1, "unrelated proof chain")
+    u._stage_checked_files(directory, receipt["files"], keep=False)
+    compiled = _checked_module(directory, receipt, binaries)
+    meta = receipt["dispatch"]
+    raw = (directory/"replay.json").read_bytes()
+    require(sha(raw) == meta["process_sha256"] and not compiled.keys() & inputs.keys(), "replay or module mismatch")
+    obs = json.loads(raw)
+    require(meta["passed"] and meta["expected"] == meta["rows"] > 0 and meta["match"]
+            and obs["returncode"] == 0 and obs["native_lifecycle"]["cleanup_confirmed"]
+            and obs["workspace_cleaned"] and not obs["output_truncated"] and not obs["error"] and not obs["stderr"]
+            and obs["stdout"] == "".join(m+"\n" for m in u.member_names())
+            and file_sha(directory/"Replay.lean") == meta["source_sha256"]
+            and file_sha(directory/"observed.tsv") == meta["expected_sha256"] == meta["observed_sha256"],
+            "incomplete upstream readback")
+    inputs.update(compiled)
+    return receipt
+
+
+def qualifier_inputs(directory, pin, *, unified_sha256, bodies_sha256, crosswalk_sha256):
+    """Bind every eligible entry to the full ledger, keeping its v3 result unchanged."""
+    from . import legal_relational_contrast as contrast
+
+    raw = (directory/"manifest.json").read_bytes()
+    require(sha(raw) == pin, "wrong qualifiers manifest")
+    m = json.loads(raw)
+    require(m["schema"] == "legal-uslm-qualifiers/v2" and all(m[k] is False for k in _LIMITS)
+            and m["unified_sha256"] == unified_sha256 and m["bodies_sha256"] == bodies_sha256
+            and m["crosswalk_sha256"] == crosswalk_sha256
+            and set(m["files"]) == {"inventory.jsonl", "hypotheses.jsonl"}, "qualifier scope")
+    u._stage_checked_files(directory, m["files"], keep=False)
+    counts = Counter()
+    with (directory/"inventory.jsonl").open("rb") as ledger, (directory/"hypotheses.jsonl").open("rb") as selected:
+        for raw in ledger:
+            record = json.loads(raw)
+            counts["enrolled"] += 1
+            if record["status"] != "hypothesis":
+                require(record["status"] == "abstain", "unknown qualifier status")
+                continue
+            row = json.loads(selected.readline())
+            text = row["text"]
+            require(sha(raw) == row["record_sha256"] and {**record, "text": text, "record_sha256": sha(raw)} == row
+                    and sha(text.encode()) == row["source_sha256"] and row["realization_selected"] is False
+                    and row["applicability_verified"] is False and row["role_readings"] ==
+                    list(contrast._CUE_READINGS[row["role_mode"]]) and row["role_readings"], "broken scope link")
+            require((row["v3"], row["reasons"], row["profile"]) in (
+                ("deferred", ["local_qualifier_atom_outside_declared_grammar"], "opaque_only"),
+                ("structurally_flat", [], "declared_atom")), "unexpected v3 decision")
+            counts["hypothesis"] += 1
+            counts["modal_alternatives"] += len(row["role_readings"])
+            yield row
+        require(not selected.read() and counts["enrolled"] > 0
+                and all(m["counts"][k] == v for k, v in counts.items()), "truncated qualifier inventory")
+
+
+def qualifier_fields(row):
+    """Convert one binding to the five exact strings and three constructor tags."""
+    text, spans = row["text"], row["spans"]
+    require(sha(text.encode()) == row["source_sha256"] and not re.search(r"[\t\r\n\x00]", text),
+            "bad qualifier literal")
+    def slot(k):
+        a, b = spans[k]
+        require(0 <= a < b <= len(text), "bad role interval")
+        return text[a:b]
+    lead = row["position"] == "prefix"
+    subject, modal, conduct, cue, atom = map(slot, ("subject", "modal", "conduct", "cue", "atom"))
+    tag = u.cue_mode("No "+subject[3:] if lead and subject.startswith("no ") else subject, modal)
+    qual = cue+" "+atom
+    rule = subject+" "+modal+" "+conduct
+    order = "lead" if lead else "separated" if text[spans["conduct"][-1]] == "," else "tail"
+    expected = qual+", "+rule+"." if lead else rule+(", " if order == "separated" else " ")+qual+"."
+    require(expected == text and tag == row["role_mode"] and row["kind"] ==
+            ("exception" if cue.lower().startswith(("unless", "except")) else "condition"), "role spelling")
+    return [row["kind"], order, cue, atom, subject, modal, conduct, tag]
+
+
+def _qualifier_tables(rows, out, formulas):
+    from . import legal_relational_contrast as contrast
+    expected, counts = bytearray(), Counter()
+    with (out/"clauses.tsv").open("xb") as target:
+        for row in rows:
+            fields = qualifier_fields(row)
+            target.write(("\t".join([row["id"], *fields])+"\n").encode())
+            names = []
+            counts["clauses"] += 1
+            counts[row["profile"]] += 1
+            counts["residual_changed"] += row["role_mode"] != row["mode"]
+            for r in row["role_readings"]:
+                for p in contrast._SCOPE_VARIANTS:
+                    key = row["kind"]+"_"+p+"_"+r
+                    require(key in formulas, "scope variant missing")
+                    counts["use:"+key] += 1
+                    counts["readings"] += 1
+                    names.append(p+"/"+r)
+            expected.extend(("\t".join(map(str, [row["id"], row["node"], row["owner"], *row["book_offsets"],
+                     row["flags"], ",".join(row["readings"]), ",".join(names), row["text"]]))+"\n").encode())
+    return expected, counts
+
+
+def local_temporal(bodies, library, arguments, unified, temporal, *, temporal_sha256, lake_executable, **pins):
+    report, body, inputs, executable = local_unified(bodies, library, arguments, unified,
+                                                     lake_executable=lake_executable, **pins)
+    checked = _checked_capture(temporal, temporal_sha256, parent=pins, schema="legal-uslm-temporal-corpus/v1",
+                              module="USCodeTemporal", binaries=report["binaries"], inputs=inputs)
+    require(checked["dispatch"]["rows"] == checked["counts"]["slots"], "incomplete time inventory")
+    return report, body, inputs, executable
+
+
+def build_qualifier_corpus(bodies, library, arguments, unified, temporal, qualifiers, *, bodies_sha256,
+                           library_sha256, arguments_sha256, unified_sha256, temporal_sha256, qualifiers_sha256,
+                           lake_executable, toolchain, out):
+    """Generate paired gate vs internal attachment proofs over the verified local closure."""
+    from . import legal_relational_contrast as contrast
+
+    pins = dict(bodies_sha256=bodies_sha256, library_sha256=library_sha256, arguments_sha256=arguments_sha256,
+                unified_sha256=unified_sha256, temporal_sha256=temporal_sha256, toolchain=toolchain)
+    report, body, inputs, executable = local_temporal(bodies, library, arguments, unified, temporal,
+                                                     lake_executable=lake_executable, **pins)
+    out.mkdir(parents=True, exist_ok=False)
+    comparisons = contrast.qualifier_contrasts()
+    raw = (unified/"templates"/"receipt.json").read_bytes()
+    require(sha(raw) == report["files"]["templates/receipt.json"], "changed template sources")
+    source, paths, formulas = contrast.scope_proof_source(toolchain, template_sources=json.loads(raw)["sources"],
+                                                          comparisons=comparisons)
+    (out/"formulas.json").write_bytes(wire(formulas))
+    (out/"contrasts.json").write_bytes(wire(comparisons))
+    rows = qualifier_inputs(qualifiers, qualifiers_sha256, unified_sha256=unified_sha256, bodies_sha256=bodies_sha256,
+                            crosswalk_sha256=body["crosswalk_sha256"])
+    expected, counts = _qualifier_tables(rows, out, formulas)
+    counts["templates"] = len(formulas)
+    counts["templates_used"] = sum(counts["use:"+k] > 0 for k in formulas)
+    counts["comparisons"] = len(comparisons["contexts"])
+    counts["finite_cases"] = sum(len(k["interpretations"]) for k in comparisons["contexts"].values())
+    files = {n: file_sha(out/n) for n in ("formulas.json", "contrasts.json", "clauses.tsv")}
+    data = (out/"clauses.tsv").read_bytes()
+    require(sha(data) == files["clauses.tsv"] and data.count(b"\n") == counts["clauses"], "bad scope data")
+    join = _import_local({**inputs, "clauses.tsv": data}, source+_SCOPE_SLOTS, paths, executable=executable,
+                         binaries=report["binaries"], module="USCodeQualification", out=out)
+    dispatch = (_compiled_replay(inputs, receipt=join, script_source=_SCOPE_READBACK, expected=bytes(expected),
+                                  out=out, executable=executable) if join["passed"] else {"passed": False})
+    u._stage_checked_files(out, files, keep=False)
+    result = {"schema": "legal-uslm-qualifier-corpus/v1", **pins, "archive": report["archive"],
+              "qualifiers_sha256": qualifiers_sha256, "crosswalk_sha256": body["crosswalk_sha256"],
+              "inventory_sha256": report["inventory_sha256"], "counts": counts, "files": files,
+              "producers": {m.__name__: file_sha(Path(m.__file__)) for m in (u, contrast)},
+              "producer_sha256": file_sha(Path(__file__)), "objects": len(inputs), "imports_include_data": True,
+              "scope": "Uninterpreted atoms, conditional hypotheses. An exception negates eligibility."
+                       " Internal implication and conjunction are sensitivity controls. No reading selected.",
+              **join, **_LIMITS, "dispatch": dispatch, "import_passed": join["passed"],
+              "passed": join["passed"] and dispatch["passed"] and dispatch["rows"] == counts["clauses"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result

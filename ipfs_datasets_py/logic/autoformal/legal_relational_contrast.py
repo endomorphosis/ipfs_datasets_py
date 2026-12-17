@@ -896,7 +896,7 @@ _CUE_READINGS = {"O": ("required",), "P": ("allowed",),
                  "NPermitted": ("forbidden", "noPermission"), "open": ()}
 
 
-def _modal_request(reading):
+def _modal_request(reading, qualifier=None, placement=None):
     """One guarded, role-preserving template. No opaque legal sentence enters a predicate."""
     from ..syntax_core import ast, signatures
 
@@ -907,16 +907,31 @@ def _modal_request(reading):
     def predicate(name):
         return ast.mk_predicate("decl:"+name, name, [ast.mk_variable("var:"+name, "x", sort)])
 
-    cat, live, target = (predicate(k) for k in ("CategoryMarker", "AppliesMarker", "ConductMarker"))
+    names = ("CategoryMarker", "AppliesMarker", "ConductMarker")
+    cat, live, target = map(predicate, names)
     act = ast.mk_not("decl:omission", target) if inner else target
+    guard = ast.mk_and("decl:guard", cat, live)
+    if qualifier is not None:
+        require(qualifier in ("condition", "exception") and placement in ("gate", "conditional", "joint"),
+                "unsupported qualifier placement")
+        names += ("ClauseMarker",)
+        atom = predicate("ClauseMarker")
+        eligible = atom if qualifier == "condition" else ast.mk_not("decl:waiver", atom)
+        if placement == "gate":
+            guard = ast.mk_and("decl:activation", guard, eligible)
+        elif placement == "conditional":
+            act = ast.mk_implies("decl:conditional", eligible, act)
+        else:
+            act = ast.mk_and("decl:joint", eligible, act)
+    else:
+        require(placement is None, "missing qualifier")
     modal = ast.mk_extension("decl:modal", family="tdfol", profile="tdfol_default",
         features=("legacy."+kind, "legacy.classic_letter"), payload_schema="legacy.deontic/v1",
         payload={"kind": kind, "letter": letter, "resolution": "deontic",
                  "schema_version": "legacy.deontic/v1"}, children=(act,))
     claim = ast.mk_not("decl:negation", modal) if outer else modal
-    formula = ast.mk_implies("decl:rule", ast.mk_and("decl:guard", cat, live), claim)
+    formula = ast.mk_implies("decl:rule", guard, claim)
     root = ast.mk_forall("decl:all", [ast.Binder("x", sort)], formula)
-    names = ("CategoryMarker", "AppliesMarker", "ConductMarker")
     signature = signatures.LogicSignature("decl:signature", family="tdfol", profile="tdfol_default",
         sorts=(sort,), symbols=tuple(signatures.declare_predicate(name, (sort,)) for name in names))
     expression = ast.TypedExpression("decl:expression", root, signature)
@@ -976,12 +991,14 @@ def modal_contrasts():
             "source_semantics_verified": False, "meaning_selected": False, "formalized": False}
 
 
-def _modal_templates(toolchain):
+def _modal_templates(toolchain, *, requests=None, module_name="USCodeModal"):
     from . import legal_family_routes as routes, legal_native_ast_preservation as owner
 
     files, paths, mapping, records = {}, {}, {}, {}
-    for reading in _MODAL_FORMS:
-        raw = _modal_request(reading)
+    if requests is None:
+        requests = {r: _modal_request(r) for r in _MODAL_FORMS}
+    require(module_name in ("USCodeModal", "USCodeScope"), "unsupported template root")
+    for reading, raw in requests.items():
         report = bridge.prepare_relational_norm_v1(raw, expected_request_sha256=sha(raw))
         fragment = report["native_fragment"]
         projection = routes.prepare_native_fragment(family="tdfol", formula=fragment["formula"],
@@ -1006,9 +1023,9 @@ def _modal_templates(toolchain):
         records[reading] = {"request": json.loads(raw), "request_sha256": sha(raw),
                             "report_sha256": bridge.relational_norm_report_sha256(report),
                             "instance": instance, "deontic_fol": fragment, "tdfol": projection}
-    files["USCodeModal.lean"] = "".join(f"import {value}\n" for value in mapping.values())
+    files[module_name+".lean"] = "".join(f"import {value}\n" for value in mapping.values())
     files["lakefile.toml"] = ('name = "usmodal"\nversion = "0.1.0"\n\n[[lean_lib]]\n'
-        'name = "legal"\nroots = ["USCodeModal", "'+root+'.Prelude", "'+root+'.Semantics", '+
+        'name = "legal"\nroots = ["'+module_name+'", "'+root+'.Prelude", "'+root+'.Semantics", '+
         ", ".join('"'+k+'"' for k in mapping.values())+"]\n")
     files["lean-toolchain"] = toolchain+"\n"
     return files, paths, records
@@ -1660,3 +1677,288 @@ def temporal_contrasts(templates, quantities):
     require(all(k in deadline for k in templates if k.startswith("N")), "untested deadline")
     return {"until": until, "until_cases": until_cases, "deadlines": deadline, "typed_until_probes": 2*len(until_cases),
             "typed_closed_probes": checked, "source_frequency_estimate": False, "meaning_selected": False}
+
+
+_SCOPE_VARIANTS = ("gate", "conditional", "joint")
+_SCOPE_ROLES = ("condition", "exception")
+
+
+def scope_requests():
+    """Predeclare all hypotheses. No preferred interpretation."""
+    from itertools import product
+    return {q+"_"+p+"_"+r: _modal_request(r, q, p)
+            for q, p, r in product(_SCOPE_ROLES, _SCOPE_VARIANTS, _MODAL_FORMS)}
+
+
+def _scope_models(letter):
+    # All combinations of the qualifier, conduct and eligibility bits on two points.
+    # The root guard is recorded separately from interior truth.
+    for model in _modal_models(True):
+        for v in range(4):
+            yield {**model, "case": model["case"]+"c"+str(v),
+                   "atoms": {**model["atoms"], "ClauseMarker": [[i, 0] for i in range(2) if (v >> i) & 1]},
+                   "modal": {letter: model["modal"][letter]}}
+
+
+def _scope_expected(model, reading, qualifier):
+    """Second computation from membership in the actual ideal set, without tree evaluation."""
+    letter, inner, outer = _MODAL_FORMS[reading]
+    ideal = int(model["case"].split("c")[0][-1])
+    points = [w for w in (0, 1) if bool(ideal & 1 << w)]
+    def fact(name, w):
+        return [w, 0] in model["atoms"][name+"Marker"]
+    def eligible(n):
+        return fact("Clause", n) != (qualifier == "exception")
+    def act(n):
+        return fact("Conduct", n) != inner
+    ops = {"O": all, "P": any, "F": lambda truths: not any(truths)}
+    require(points and model["modal"][letter] == [sum(1 << v for v in range(4)
+          if ops[letter]([bool(v & (1 << w)) for w in points]))]*2, "unbound ideal mask")
+    active = fact("Category", 0) and fact("Applies", 0)
+    guards = [active and eligible(0), active, active]
+    expressions = [act, lambda n: not eligible(n) or act(n), lambda n: eligible(n) and act(n)]
+    values = [(not on) or (ops[letter]([expr(n) for n in points]) != outer)
+              for on, expr in zip(guards, expressions, strict=True)]
+    return values, guards
+
+
+def qualifier_contrasts():
+    """Compare scopes within each reading, holding the qualifier facts fixed for the entire row."""
+    requests = scope_requests()
+    result = {}
+    for q in _SCOPE_ROLES:
+        for reading, (op, _, _) in _MODAL_FORMS.items():
+            selected = {k: (raw, sha(raw)) for k in _SCOPE_VARIANTS
+                        for raw in [requests[q+"_"+k+"_"+reading]]}
+            subject = sha(wire([q, reading, [pin for _, pin in selected.values()]]))
+            report = compare_alternatives(selected, list(_scope_models(op)), subject_sha256=subject,
+                assumptions="One bearer. Two points. One nonempty ideal subset. External activation at 0,"
+                            " internal implication or conjunction at ideal points. Negate the exception atom.")
+            require(not report["errors"], "scope comparison unresolved")
+            for row, model in zip(report["comparison"]["observations"], report["interpretations"], strict=True):
+                require((row["values"], row["active"]) == _scope_expected(model, reading, q),
+                        "guard or modal discrepancy")
+            result[q+"_"+reading] = report
+    return {"contexts": result, "schema": "legal-scope-contrast/v1", "scope": "declared models only",
+            "meaning_selected": False, "independent_review_required": False}
+
+
+_SCOPE_LEAN = r'''namespace USCodeQualification
+open USCodeBody USCodeModal LegalRelationalAstPreservation
+set_option autoImplicit false
+
+inductive Qualifier where
+  | condition | exception
+  deriving DecidableEq, Repr
+
+inductive Scope where
+  | gate | conditional | joint
+  deriving DecidableEq, Repr
+
+inductive Order where
+  | lead | tail | separated
+  deriving DecidableEq, Repr
+
+structure Clause where
+  qualifier : Qualifier
+  order : Order
+  connective : String
+  atom : String
+  subject : String
+  modal : String
+  conduct : String
+  mode : Mode
+  deriving Repr
+
+def Clause.words (k : Clause) : String :=
+  let a := k.connective ++ " " ++ k.atom
+  let b := k.subject ++ " " ++ k.modal ++ " " ++ k.conduct
+  match k.order with
+  | .lead => a ++ ", " ++ b ++ "."
+  | .tail => b ++ " " ++ a ++ "."
+  | .separated => b ++ ", " ++ a ++ "."
+
+def Clause.options (k : Clause) : List Reading := alternatives k.mode
+
+def cleanSubject (s : String) : String :=
+  if s.startsWith "no " then "No " ++ (s.drop 3).toString else s
+
+def qualifierOf (s : String) : Option Qualifier :=
+  match s.toLower with
+  | "if" | "when" | "provided that" => some .condition
+  | "unless" | "except when" | "except where" => some .exception
+  | _ => none
+
+def Clause.valid (k : Clause) : Bool :=
+  !k.subject.isEmpty && !k.atom.isEmpty && !k.conduct.isEmpty &&
+  qualifierOf k.connective == some k.qualifier && !k.options.isEmpty &&
+  ((decodeMode (if k.order == .lead then cleanSubject k.subject else k.subject) k.modal).map Prod.fst ==
+    some k.mode)
+
+variable {E : Type}
+
+def eligible : Qualifier → Prop → Prop
+  | .condition, p => p
+  | .exception, p => ¬ p
+
+def action (r : Reading) (act : Nat → Prop) : Nat → Prop :=
+  match r with
+  | .requiredOmission | .allowedOmission => fun u => ¬ act u
+  | .required | .allowed | .forbidden | .noPermission | .noDuty => act
+
+def payload (s : Scope) (eligible act : Nat → Prop) : Nat → Prop :=
+  match s with
+  | .gate => act
+  | .conditional => fun u => eligible u → act u
+  | .joint => fun u => eligible u ∧ act u
+
+def claim (c : Context E) (r : Reading) (p : Nat → Prop) (t : Nat) : Prop :=
+  match r with
+  | .required | .requiredOmission => c.obligation p t
+  | .allowed | .allowedOmission => c.permission p t
+  | .forbidden => c.prohibition p t
+  | .noPermission => ¬ c.permission p t
+  | .noDuty => ¬ c.obligation p t
+
+def appliesAt (c : Context E) (a : E → Nat → Prop) (q : Qualifier) (s : Scope) (x : E) (t : Nat) : Prop :=
+  match s with
+  | .gate => (c.category x t ∧ c.applies x t) ∧ eligible q (a x t)
+  | .conditional | .joint => c.category x t ∧ c.applies x t
+
+def norm (c : Context E) (a : E → Nat → Prop) (q : Qualifier) (s : Scope)
+    (r : Reading) (t : Nat) : Prop :=
+  ∀ x, appliesAt c a q s x t →
+    claim c r (payload s (fun u => eligible q (a x u)) (action r (c.conduct x))) t
+
+def environment (c : Context E) (a : E → Nat → Prop) (e : E) : Interpretation E Unit :=
+  { interpret c e with atom := fun name xs t =>
+      if name = "ClauseMarker" then a (xs.headD e) t else (interpret c e).atom name xs t }
+
+def expression (c : Context E) (a : E → Nat → Prop) (e : E) (t : Nat) :
+    Qualifier → Scope → Reading → Prop :=
+  let i := environment c a e
+  fun q s r => match q, s, r with
+@ROWS@
+
+theorem projection (c : Context E) (a : E → Nat → Prop) (e : E) (t : Nat)
+    (q : Qualifier) (s : Scope) (r : Reading) :
+    expression c a e t q s r ↔ norm c a q s r t := by
+  cases q <;> cases s <;> cases r <;> exact Iff.rfl
+
+def activate (c : Context E) (a : E → Nat → Prop) (q : Qualifier) : Context E :=
+  { c with applies := fun x t => c.applies x t ∧ eligible q (a x t) }
+
+theorem activation (c : Context E) (a : E → Nat → Prop) (e : E) (t : Nat)
+    (q : Qualifier) (r : Reading) :
+    expression c a e t q .gate r ↔ projected r (activate c a q) e t := by
+  apply (projection c a e t q .gate r).trans
+  apply Iff.trans _ (USCodeModal.projection r (activate c a q) e t).symm
+  cases r <;> exact ⟨fun h x hx => h x ⟨⟨hx.1, hx.2.1⟩, hx.2.2⟩,
+    fun h x hx => h x ⟨hx.1.1, hx.1.2, hx.2⟩⟩
+
+def RoutedClause (k : Clause) (s : Scope) (r : Reading) (c : Context E) (a : E → Nat → Prop)
+    (e : E) (t : Nat) (mapping : Clause → Scope → Reading → Context E → (E → Nat → Prop) → Prop) : Prop :=
+  r ∈ k.options ∧ mapping k s r c a ∧ expression c a e t k.qualifier s r
+
+theorem applyRule {k : Clause} {s : Scope} {r : Reading} {c : Context E} {a : E → Nat → Prop}
+    {e : E} {t : Nat} {m : Clause → Scope → Reading → Context E → (E → Nat → Prop) → Prop}
+    (h : RoutedClause k s r c a e t m) (x : E) (active : appliesAt c a k.qualifier s x t) :
+    claim c r (payload s (fun u => eligible k.qualifier (a x u)) (action r (c.conduct x))) t :=
+  (projection c a e t k.qualifier s r).mp h.2.2 x active
+
+theorem blocked (c : Context E) (a : E → Nat → Prop) (e : E) (t : Nat) (r : Reading)
+    (exempt : ∀ x, a x t) : expression c a e t .exception .gate r :=
+  (projection _ _ _ _ _ _ _).mpr fun x h => (h.2 (exempt x)).elim
+
+theorem conflict {c : Context E} {a : E → Nat → Prop} {e : E} {t : Nat} {q : Qualifier} {s : Scope}
+    (x : E) (active : appliesAt c a q s x t)
+    (yes : expression c a e t q s .required) (no : expression c a e t q s .noDuty) : False :=
+  (projection c a e t q s .noDuty).mp no x active ((projection c a e t q s .required).mp yes x active)
+
+theorem jointEntailsConditional (c : Context E) (a : E → Nat → Prop) (i : Nat → Nat → Prop)
+    (q : Qualifier) (e : E) (t : Nat) (h : expression (shared c i) a e t q .joint .required) :
+    expression (shared c i) a e t q .conditional .required := by
+  apply (projection _ _ _ _ _ _ _).mpr
+  intro x hx u hu _
+  exact ((projection _ _ _ _ _ _ _).mp h x hx u hu).2
+
+theorem stableDuty (c : Context E) (a : E → Nat → Prop) (i : Nat → Nat → Prop)
+    (q : Qualifier) (e : E) (t : Nat)
+    (stable : ∀ x u, i t u → (eligible q (a x u) ↔ eligible q (a x t))) :
+    expression (shared c i) a e t q .gate .required ↔
+    expression (shared c i) a e t q .conditional .required := by
+  apply (projection _ _ _ _ _ _ _).trans
+  apply Iff.trans _ (projection _ _ _ _ _ _ _).symm
+  constructor
+  · intro h x hx u hu ha
+    exact h x ⟨hx, (stable x u hu).mp ha⟩ u hu
+  · intro h x hx u hu
+    exact h x hx.1 u hu ((stable x u hu).mpr hx.2)
+
+theorem changingDuty (c : Context E) (a : E → Nat → Prop) (i : Nat → Nat → Prop)
+    (q : Qualifier) (e : E) (t : Nat) (x : E) (u : Nat) (accessible : i t u)
+    (live : appliesAt c a q .gate x t)
+    (withdrawn : ∀ y v, i t v → ¬ eligible q (a y v)) (missing : ¬ c.conduct x u) :
+    expression (shared c i) a e t q .conditional .required ∧
+    ¬ expression (shared c i) a e t q .gate .required := by
+  constructor
+  · exact (projection _ _ _ _ _ _ _).mpr fun y _ v hv ha => (withdrawn y v hv ha).elim
+  · intro h
+    exact missing ((projection _ _ _ _ _ _ _).mp h x live u accessible)
+
+theorem obligationMayFail (c : Context E) (a : E → Nat → Prop) (e : E) (t : Nat)
+    (q : Qualifier) (s : Scope) (x : E)
+    (force : ∀ p, c.obligation p t) (violation : ¬ c.conduct x t) :
+    expression c a e t q s .required ∧ ¬ c.conduct x t :=
+  ⟨(projection _ _ _ _ _ _ _).mpr fun _ _ => force _, violation⟩
+
+theorem waiverDoesNotForcePermission (c : Context E) (e : E) (t : Nat) (x : E)
+    (bad : ¬ c.permission (c.conduct x) t) :
+    expression c (fun _ _ => True) e t .exception .gate .required ∧
+    ¬ c.permission (c.conduct x) t :=
+  ⟨blocked _ _ _ _ _ (fun _ => True.intro), bad⟩
+
+theorem temporalGate (c : Context E) (a : E → Nat → Prop) (w : USCodeTemporal.World E)
+    (k : USCodeTemporal.Slot) (e : E) (t : Nat) (q : Qualifier) (r : Reading) :
+    expression (USCodeTemporal.withTime c w k) a e t q .gate r ↔
+      projected r (activate (USCodeTemporal.withTime c w k) a q) e t :=
+  activation _ _ _ _ _ _
+
+end USCodeQualification
+'''
+
+
+def scope_proof_source(toolchain, *, template_sources, comparisons):
+    """Extend the imported shared semantics with the exact checked relational instances."""
+    import re
+
+    requests = scope_requests()
+    sources, checks, records = _modal_templates(toolchain, requests=requests, module_name="USCodeScope")
+    shared = ("LegalRelationalAstPreservation/Prelude.lean", "LegalRelationalAstPreservation/Semantics.lean")
+    require(all(sha(sources[k].encode()) == template_sources[k] for k in shared), "different role interpretation")
+    body = ["import USCode\nimport USCodeTemporal"]
+    cases = []
+    for key, record in records.items():
+        q, p, r = key.split("_")
+        report = comparisons["contexts"][q+"_"+r]["reports"][p]
+        require(all(report[k] == record[k] for k in ("report_sha256", "request_sha256")),
+                "different scope semantics")
+        instance = record["instance"]
+        path = instance.replace(".", "/")+".lean"
+        code = sources[path]
+        require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}", instance)
+                and code.startswith("import LegalRelationalAstPreservation.Semantics\nnamespace "+instance+"\n"),
+                "malformed role template")
+        body.append(code.partition("\n")[2])
+        cases.append(f"  | .{q}, .{p}, .{r} => {instance}.formula_0 i t")
+    module = "USCodeQualification"
+    uses = _SCOPE_LEAN.replace("@ROWS@", "\n".join(cases))
+    body.append(uses)
+    targets = {name: module+".lean" for name in checks}
+    for name in re.findall(r"^theorem ([A-Za-z0-9]+) ", uses, re.M):
+        label = module+"."+name
+        require(label not in targets, "duplicate scope lemma")
+        body.append("#print axioms "+label)
+        targets[label] = module+".lean"
+    require(len(records) == 42 and len(checks) == 5*len(records), "partial scope library")
+    return "\n".join(body)+"\n", targets, records

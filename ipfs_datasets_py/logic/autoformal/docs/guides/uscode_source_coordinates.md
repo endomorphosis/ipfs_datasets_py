@@ -172,6 +172,64 @@ Obligation and prohibition conflict on an active bearer under the same
 nonempty ideal set. In the independent setting both hold in 32 active
 cases. All 42 inactive cases are excluded from the table.
 
+## Conditional and exception readings
+
+```bash
+B=(--bodies "$BODIES" --bodies-sha256 "$BODY_SHA" --unified "$UNIFIED" --unified-sha256 "$UNIFIED_SHA")
+python -B scripts/ops/legal_ir/run_uscode_formal_logic.py release qualifiers \
+  "${B[@]}" --crosswalk "$CROSSWALK" --crosswalk-sha256 "$CROSSWALK_SHA" --out "$OUT/qualifiers"
+python -B scripts/ops/legal_ir/run_uscode_formal_logic.py release qualifier-corpus \
+  "${B[@]}" --arguments "$ARGUMENTS" --arguments-sha256 "$ARGUMENT_SHA" \
+  --library "$LIB" --library-sha256 "$LIB_SHA" \
+  --temporal "$OUT/temporal" --temporal-sha256 "$TEMPORAL_SHA" \
+  --qualifiers "$OUT/qualifiers" --qualifiers-sha256 "$QUALIFIERS_SHA" \
+  --lake "$BIN/lake" --toolchain leanprover/lean4:v4.34.1 --out "$OUT/qualified"
+```
+
+Use the manifest digest for the qualifiers input and receipt digests for
+the local builds. The inventory checks the 121,548 modal cues. It found
+19,819 parts with a qualifier cue. The v3 flat checker accepted 77,
+deferred 19,735 and had no input for seven above its size limit. The
+separate comparison requires one prefix or suffix, an exact partition
+and no other structural veto. A qualifier outside the finite atom grammar
+can be a free predicate. Its v3 result remains deferred.
+
+The current profile preserves 62 declared atoms and 8,543 opaque ones.
+It keeps 11,214 abstentions. Of the 8,605 hypotheses, 7,477 contain a
+condition and 1,128 an exception. The reader verifies the actual words,
+source position and modal options. After removing a leading qualifier,
+17 subjects have negative options that supersede the generic positive cue
+**for this hypothesis only**. Another 33 remain open. The first run
+withheld all 50 and included 49 unsupported separators now excluded.
+
+For each reading let E stand for eligibility. An exception makes E the
+negation of its atom. Preserve both the deontic operator and the location
+of any negation of the action or whole modal expression. Compare three
+scopes under the same category, applicability, action and atom facts.
+
+* The gate uses E at evaluation time. For a duty this gives E → O(A).
+* The conditional scope tests O(E → A).
+* The joint scope tests O(E ∧ A).
+
+The latter two are sensitivity controls. These three possible placements
+give 31,965 uses of 42 reusable templates across 10,655 modal alternatives.
+There are 5,776 parts with earlier profile or dependency warnings.
+`USCodeQualification` imports the temporal corpus. It checks five native
+preservation claims per template plus eleven results on scope, activation,
+conflict and consequences. All 221 have empty axiom reports. Native
+readback reproduces the exact normalized wording of the 8,605 clauses.
+No model, independent review or choice of a legal interpretation is needed.
+
+The 14 comparisons each have 192 assignments with one bearer, two points
+and a nonempty ideal set. Typed and native formulas are evaluated separately
+and checked against direct enumeration. For each duty comparison, 144
+assignments are inactive on both sides and 24 activate only the internal
+conditional. Of 24 with both active, the conditional alone holds in three.
+A Lean proof gives equivalence when eligibility is stable over the relevant
+ideal outcomes. Waiving a duty never supplies a permission by itself.
+The finite counts describe the chosen probes. Neither these results nor
+the spelling checks certify that the source expresses any of the scopes.
+
 ## Temporal alternatives on the same observations
 
 The temporal command takes pinned **local** builds. The four hashes are

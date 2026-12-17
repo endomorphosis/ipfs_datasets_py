@@ -167,3 +167,40 @@ def test_negative_quantifier_is_not_normal_duty(lead, cue, mode):
     ctx, _, routing = body_row(lead+cue+" act.")
     phrase, = u._body_parts(ctx, routing)
     assert phrase[-1] == mode and "".join(phrase[8:11]) == ctx.row["text"]
+
+
+def _qualifier(text, cue="shall"):
+    lo = text.index(cue)
+    return u.qualifier_hypothesis(text, "usc01.xml:1:0", expected_modal=(lo, lo+len(cue)), choices=["required"])
+
+
+@pytest.mark.parametrize("text,kind,position,profile", [
+    ("If a notice arrives, the registry shall act.", "condition", "prefix", "declared_atom"),
+    ("The registry shall act unless a court intervenes.", "exception", "suffix", "opaque_only"),
+    ("The registry shall act, except where a court intervenes.", "exception", "suffix", "opaque_only"),
+    ("When a court intervenes, no employee shall act.", "condition", "prefix", "opaque_only"),
+])
+def test_scoped_atoms_keep_every_veto(text, kind, position, profile):
+    result = _qualifier(text)
+    assert result["status"] == "hypothesis" and result["position"] == position
+    assert result["kind"] == kind and result["profile"] == profile
+    assert result["role_mode"] == ("NShall" if "no employee" in text else "O")
+    if profile == "opaque_only":
+        assert result["v3"] == "deferred" and result["reasons"] == ["local_qualifier_atom_outside_declared_grammar"]
+    else:
+        assert result["v3"] == "structurally_flat" and not result["reasons"]
+    assert result["spans"]["atom"] == result["qualifiers"][0]["atom_span"]
+    assert text[slice(*result["spans"]["conduct"])] == "act"
+
+
+@pytest.mark.parametrize("text", [
+    "The registry shall act only if a notice arrives.",
+    "The registry shall act as-if a notice arrives.",
+    "The registry shall act if a notice arrives unless a court intervenes.",
+    "If a notice arrives, neither employee shall act.",
+    "If a notice arrives, no more than two employees shall act.",
+    "If the condition is valid, the registry shall act under section 9.",
+    "The registry shall act unless " + "word "*260 + "sufficient.",
+])
+def test_no_unlicensed_qualifier(text):
+    assert _qualifier(text)["status"] == "abstain"

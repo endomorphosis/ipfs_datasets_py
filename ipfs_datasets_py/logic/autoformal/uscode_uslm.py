@@ -1530,3 +1530,184 @@ def temporal_rows(bodies, body, readings, readings_sha256, formulas, log, counts
                 yield entry, text
         require(not fd.read() and counts["parts"] == body["counts"]["rows"]
                 and counts["modal_checked"] == body["counts"]["modal"], "incomplete temporal enrollment")
+
+
+def qualifier_hypothesis(text, identity, *, expected_modal, choices):
+    """Inspect the entire normalized part and retain the v3 decision, including every veto."""
+    from . import legal_flat_scope_dependencies_v3 as scope, legal_rule_list_composition as comp
+
+    tokens = list(comp._TOKENS.finditer(text))
+    def abstain(reason):
+        return {"status": "abstain", "reason": reason}
+    if len(text) > comp.MAX_CLAUSE_CHARACTERS or len(text.encode()) > scope.MAX_SOURCE_BYTES or \
+            len(tokens) > comp.MAX_CLAUSE_TOKENS or any(len(m[0].casefold().encode()) > comp.MAX_TOKEN_BYTES
+                                                         for m in tokens):
+        return {"v3": "outside_budget", "reasons": ["oversize"], **abstain("source_limit")}
+    src = {"candidate_id": identity, "source_text": text, "source_sha256": sha(text.encode())}
+    plan = comp.prepare_source_plan(src, [{"clause_id": "one", "char_start": 0, "char_end": len(text),
+                                          "scope": comp.FLAT_SCOPE}])
+    ev = scope.prepare_flat_scope_dependencies(src, plan, expected_plan_sha256=plan["plan_sha256"])
+    require(ev["source"] == src and not ev["scope_or_clause_model_changed"] and
+            not ev["source_semantics_verified"] and not ev["qualified"], "wrong scope evidence")
+    observation = {"v3": ev["status"], "reasons": ev["reasons"], "plan_sha256": plan["plan_sha256"],
+                   "v3_sha256": ev["evidence_sha256"], "modals": ev["modal_nodes"],
+                   "qualifiers": ev["qualifier_nodes"], "edges": ev["dependency_edges"],
+                   "atom_observations": ev["local_atom_checks"], "unknown_cues": ev["unclassified_cue_findings"]}
+    def result():
+        if not choices:
+            return abstain("polarity_unresolved")
+        if len(ev["modal_nodes"]) != 1 or len(ev["qualifier_nodes"]) != 1:
+            return abstain("joint_or_missing_qualifier")
+        norm, q = ev["modal_nodes"][0], ev["qualifier_nodes"][0]
+        if [norm["char_start"], norm["char_end"]] != list(expected_modal):
+            return abstain("inconsistent_modal")
+        if q["kind"] not in ("condition", "exception") or q["attachment_status"] != "local_declared_atom":
+            return abstain("nonlocal_or_temporal")
+        if set(ev["reasons"]) - {"local_qualifier_atom_outside_declared_grammar"}:
+            return abstain("unresolved_structure")
+        if len(ev["local_atom_checks"]) != 1:
+            return abstain("missing_atom_check")
+        atom = ev["local_atom_checks"][0]
+        require(q["owner_norm_id"] == norm["node_id"] and q["node_id"] == atom["qualifier_id"] and
+                q["atom_span"] == [atom["char_start"], atom["char_end"]] and
+                bool(atom["within_declared_atom_grammar"]) == ev["allows_flat_composition"], "scope pairing changed")
+        # Preserve the exact condition, including negation, as one uninterpreted predicate.
+        start, end = q["atom_span"]
+        lo, hi = expected_modal
+        front = q["char_start"] == 0 and end < lo and text[end:end+2] == ", "
+        back = end == len(text)-1 and hi < q["char_start"]
+        if not (front or back) or not text.endswith("."):
+            return abstain("open_boundary")
+        left = end+2 if front else 0
+        right = len(text)-1 if front else q["char_start"]
+        if back:
+            right = len(text[:right].rstrip(" ,"))
+        if not (left < lo-1 and hi+1 < right and all(re.search(r"\w", s) for s in
+              (text[left:lo-1], text[hi+1:right], text[start:end]))):
+            return abstain("incomplete_residual")
+        if text[lo-1:lo] != " " or text[hi:hi+1] != " ":
+            return abstain("unsupported_separators")
+        # Protect tokens such as "as-if", residuals after dashes and otherwise unparsed gaps.
+        if text[q["char_end"]:start] != " " or (back and text[right:q["char_start"]] not in (" ", ", ")):
+            return abstain("unbound_separator")
+        # An initial qualifier can conceal a negative subject. Re-evaluate only its complete
+        # residual. Keep the original cue's readings in the parent ledger, outside this scope.
+        residual = text[left:lo]
+        if front and residual.startswith("no "):
+            residual = "No " + residual[3:]
+        tag = cue_mode(residual, text[lo:hi])
+        if tag == "open":
+            return abstain("residual_polarity_unresolved")
+        if tag != cue_mode(text[:lo], text[lo:hi]):
+            require(front and tag.startswith("N"), "unexplained qualifier polarity change")
+        order = "prefix" if front else "suffix"
+        spans = {"subject": [left, lo-1], "modal": [lo, hi], "conduct": [hi+1, right],
+                 "cue": [q["char_start"], q["char_end"]], "atom": [start, end]}
+        require(all(0 <= x < y <= len(text) for x, y in spans.values()), "empty conditional role")
+        return {"status": "hypothesis", "kind": q["kind"], "position": order, "spans": spans, "role_mode": tag,
+                "profile": "declared_atom" if ev["allows_flat_composition"] else "opaque_only"}
+    return {**observation, **result()}
+
+
+def _crosswalk_stream(directory, report):
+    for entry in report["members"]:
+        member = entry["member"]
+        with (directory/(member+".jsonl")).open("rb") as source:
+            require(hashlib.file_digest(source, "sha256").hexdigest() == entry["sha256"], "crosswalk changed")
+            source.seek(0)
+            for index, row in enumerate(source, 1):
+                link = json.loads(row)
+                require(link["block"] == index, "misordered crosswalk")
+                yield member, link
+
+
+def qualifier_rows(bodies, body, unified, modal, crosswalk, cross, counts):
+    """Enroll every QUALIFIER match in the existing modal domain. All offsets are part-local."""
+    from . import legal_flat_scope_dependencies_v3 as scope, legal_relational_contrast as contrast
+
+    links = _crosswalk_stream(crosswalk, cross)
+    with (unified/"readings.jsonl").open("rb") as fd:
+        require(hashlib.file_digest(fd, "sha256").hexdigest() == modal["files"]["readings.jsonl"], "changed modal file")
+        fd.seek(0)
+        for name, block, source, pieces in body_blocks(bodies, body):
+            counts["blocks"] += 1
+            member, link = next(links)
+            require((name, block, sha(source.encode())) == (member, link["block"], link["sha256"]),
+                    "unbound source block")
+            for p in pieces:
+                counts["parts"] += 1
+                if len(p) != 12:
+                    continue
+                counts["modal_checked"] += 1
+                r = json.loads(fd.readline())
+                key = f"{name}:{block}:{p[5]}"
+                left, form, right, mode = p[8:]
+                require(r["id"] == key and r["source_sha256"] == link["sha256"] and r["flags"] == p[6]
+                        and r["mode"] == mode and r["readings"] == list(contrast._CUE_READINGS[mode])
+                        and r["meaning_selected"] is False, "invalid cue crosswalk")
+                text = left+form+right
+                matches = [list(m.span()) for m in scope.QUALIFIER.finditer(text)]
+                if not matches:
+                    continue
+                counts["enrolled"] += 1
+                counts["lexical_cues"] += len(matches)
+                norm = (len(left), len(left)+len(form))
+                require(r["ranges"][1] == [k+p[5] for k in norm] and source[p[5]:p[5]+len(text)] == text,
+                        "qualifier coordinates")
+                profile = qualifier_hypothesis(text, key, expected_modal=norm, choices=r["readings"])
+                counts.update((profile["status"], "v3:"+profile["v3"]))
+                counts.update("v3_reason:"+v for v in profile["reasons"])
+                if profile["status"] == "hypothesis":
+                    counts.update(("profile:"+profile["profile"], "kind:"+profile["kind"],
+                                   "position:"+profile["position"], "mode:"+mode))
+                    profile["role_readings"] = list(contrast._CUE_READINGS[profile["role_mode"]])
+                    counts["residual_changed"] += profile["role_mode"] != mode
+                    counts["modal_alternatives"] += len(profile["role_readings"])
+                    counts["hypotheses_flagged"] += bool(p[6])
+                else:
+                    counts["abstain:"+profile["reason"]] += 1
+                yield {"id": key, "source_sha256": sha(text.encode()), "node": p[1], "owner": p[2],
+                       "book_offsets": list(p[3:5]), "block_offset": p[5], "flags": p[6], "matches": matches,
+                       "link": link, "mode": mode, "readings": r["readings"], "realization_selected": False,
+                       "applicability_verified": False, **profile}, text
+        require(not fd.read() and next(links, None) is None and counts["modal_checked"] == body["counts"]["modal"]
+                and counts["parts"] == body["counts"]["rows"], "qualifier census incomplete")
+
+
+def prepare_qualifiers(bodies, crosswalk, unified, *, bodies_sha256, crosswalk_sha256, unified_sha256, out):
+    """No object execution. The consumer must reopen the local proof dependencies."""
+    from . import legal_flat_scope_dependencies_v3 as scope, legal_relational_contrast as contrast
+    from . import uscode_definitions as definitions
+
+    def read(path, pin):
+        raw = (path/"receipt.json").read_bytes()
+        require(sha(raw) == pin, "qualifier source pin")
+        return json.loads(raw)
+    body, modal = read(bodies, bodies_sha256), read(unified, unified_sha256)
+    cross = open_crosswalk(crosswalk, inventory_sha256=body["inventory_sha256"], crosswalk_sha256=crosswalk_sha256)
+    require(body["schema"] == BODY_SCHEMA and body["passed"] and body["crosswalk_sha256"] == crosswalk_sha256
+            and modal["schema"] == "legal-uslm-conditional-modal-corpus/v3" and modal["passed"]
+            and all(modal[k] is False for k in definitions._LIMITS) and modal["dispatch"]["passed"]
+            and modal["archive"] == body["archive_sha256"] and modal["bodies_sha256"] == bodies_sha256,
+            "wrong qualifier parent")
+    out.mkdir(parents=True, exist_ok=False)
+    counts = Counter()
+    with (out/"inventory.jsonl").open("xb") as ledger, (out/"hypotheses.jsonl").open("xb") as selected:
+        for row, text in qualifier_rows(bodies, body, unified, modal, crosswalk, cross, counts):
+            raw = wire(row)
+            ledger.write(raw)
+            if row["status"] == "hypothesis":
+                selected.write(wire({**row, "text": text, "record_sha256": sha(raw)}))
+    require(counts["blocks"] == cross["counts"]["blocks"] and
+            counts["enrolled"] == counts["hypothesis"] + counts["abstain"], "missing qualifier evidence")
+    result = {"schema": "legal-uslm-qualifiers/v2", "counts": counts, "bodies_sha256": bodies_sha256,
+              "crosswalk_sha256": crosswalk_sha256, "unified_sha256": unified_sha256, "archive": modal["archive"],
+              "inventory_sha256": body["inventory_sha256"], "splits": cross["splits"],
+              "producer_sha256": file_sha(Path(__file__)), "scope_pins": scope.producer_pins(),
+              "contrast_sha256": file_sha(Path(contrast.__file__)), "profile": scope.PROFILE,
+              "files": {n: file_sha(out/n) for n in ("inventory.jsonl", "hypotheses.jsonl")},
+              "scope": "Prefix or suffix of one cue-bearing part. All v3 vetoes retained. An opaque atom"
+                       " may parameterize a hypothetical comparison without becoming a declared local predicate.",
+              **definitions._LIMITS}
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
