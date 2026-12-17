@@ -1,5 +1,30 @@
 # Training and experiment history
 
+## Source-only alternatives for actor and action span choices
+
+The frozen grounded checkpoint supplied source-only scores for 24 new
+fictional single-clause documents in 12 matched pairs. Six pairs reversed
+actor and object roles and six changed the action's span. The experiment
+used the declaration-sized input from the test protocol. The selector held
+modality and optional-field decisions fixed. It returned four compatible
+assignments for each document. Candidate generation, compilation, and
+compiled-only readback finished before the independent labels were opened.
+
+| Measurement | Existing single choice | Best of four using the reference |
+| --- | ---: | ---: |
+| Exact typed IR | 5 / 24 | 10 / 24 |
+| Exact typed IR with verified compiled readback | 4 / 24 | 5 / 24 |
+
+All 25 selected distinct candidates compiled and read back their emitted
+rules. Five matched the authored reference. Three additional authored
+matches in the candidate roster had a multiword action that the flat
+composer refused. The source dependency check deferred the other two
+authored matches. No matched pair had both clauses recovered after the
+formal checks, including with reference selection. The roster supplies
+alternatives for a future reranker. It made no model updates and the
+reference-based ceiling is separate from the first choice's accuracy.
+[Blind compilation and independently scored results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/compiled-reference-evidence-dnup35Ym/actual-fresh-actor-action-roster-scoring.json)
+
 ## Matched source-grounding fit and artifact-only reverse pass
 
 The two local CPU arms started with identical weights, used the same

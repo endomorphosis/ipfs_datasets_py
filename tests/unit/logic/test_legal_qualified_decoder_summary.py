@@ -92,6 +92,28 @@ def test_incomplete_build_blocks_reference_access(tmp_path, monkeypatch):
     assert opened == []
 
 
+def test_read_ref_parses_the_same_snapshot_it_authenticates(tmp_path, monkeypatch):
+    target = tmp_path / "target.json"
+    replacement = tmp_path / "replacement.json"
+    original = b'{"target":"selected"}'
+    substituted = b'{"target":"substituted"}'
+    target.write_bytes(original)
+    replacement.write_bytes(substituted)
+    open_path = Path.open
+
+    def replace_after_open(path, *args, **kwargs):
+        stream = open_path(path, *args, **kwargs)
+        if path == target and replacement.exists():
+            replacement.replace(target)
+        return stream
+
+    monkeypatch.setattr(Path, "open", replace_after_open)
+    assert summary.read_ref({"path": str(target), "sha256": hashlib.sha256(original).hexdigest()}) == {
+        "target": "selected",
+    }
+    assert target.read_bytes() == substituted
+
+
 def receipt_fixture(tmp_path):
     from ipfs_datasets_py.logic.autoformal import legal_qualified_lake as gate
     row = candidate()

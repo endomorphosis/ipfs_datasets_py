@@ -1,5 +1,32 @@
 # Current handoff
 
+## Preserve candidate alternatives and score source agreement after Lean
+
+`propose_joint_span_candidates` returns a bounded, ranked set of compatible
+span assignments from saved model scores. It preserves character offsets
+and discloses score ties and search limits. The existing single-choice
+selector keeps its original behavior.
+
+`score_flat_compiled_reference_batch` compares three independently selected
+records from the retained calendar workflow. The build and readback must
+agree on the artifact inventory and toolchain. Each recovered clause must
+have a matching axiom-free check. The scorer then requires recovered IR to
+match the emitted IR and the separately pinned authored target before it
+counts a reference match. The posthoc JSON reader parses the bytes it
+authenticated, including when another file replaces the selected path
+after it is opened.
+
+On 24 new fictional clauses, the fixed four-candidate roster offered ten
+exact typed alternatives. Five survived composition and matched the
+reference after compiled-only readback. The existing single choice
+matched four after the same checks. The five matches measure the ceiling
+when the reference can select a candidate. On the separately retained
+five model builds, all five round-tripped their emitted IR and only one
+matched its authored target. These comparisons grant neither statutory
+review nor permission to reuse TEST examples for training. All 368
+selected tests passed, including the installed Lean control.
+[Candidate and reference evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/compiled-reference-evidence-dnup35Ym/CLOSED-candidate-roster-and-reference-fidelity.json)
+
 ## Read flat deontic rules back from compiled Lean
 
 Use the retained artifacts from [the existing calendar gate](#read-back-compiled-calendar-rules)

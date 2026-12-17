@@ -108,6 +108,103 @@ def verify_receipt(reference, entries):
     return receipt
 
 
+def _completed_flat_readback(build, readback):
+    for receipt in (build, readback):
+        require(digest({k: v for k, v in receipt.items() if k != "receipt_sha256"}) == receipt["receipt_sha256"],
+                "internal receipt hash differs")
+        require(all(receipt[k] is False for k in ("admitted", "source_semantics_verified", "proof_authority")),
+                "unexpected legal authority in compiled comparison")
+    require(build["schema"] == "legal-explicit-calendar-lake/v1" and build["status"] == "passed" and
+            build["returncode"] == 0 and all(build[k] is True for k in (
+                "build_passed", "manifest_coverage_passed", "compiled_module_artifacts_retained",
+                "binary_pins_match", "backend_executed", "workspace_cleaned")), "completed retained calendar build required")
+    require(readback["schema"] == "legal-calendar-compiled-readback/v1" and
+            readback["profile"] == "compiled-flat-deontic-readback/v1" and
+            readback["source_text_staged"] is False, "source-withheld flat readback required")
+    require(all(build[field] == readback[field] for field in ("toolchain", "binary_sha256", "artifact_sha256")),
+            "readback differs from the selected build's artifacts or toolchain")
+
+    candidates, recovered_rows = build["candidates"], readback["rows"]
+    require(type(candidates) is list and candidates and type(recovered_rows) is list and
+            len(candidates) == len(recovered_rows), "complete compiled comparison rows required")
+    modules = [f"LegalCalendar.Candidate{index:04d}" for index in range(len(candidates))]
+    expected_inventory = ["LegalCalendar.Prelude", *modules, "LegalCalendar"]
+    artifacts = build["artifact_sha256"]
+    require(build["compiled_modules"] == expected_inventory and
+            set(artifacts) == {".lake/build/lib/lean/" + name.replace(".", "/") + ".olean"
+                               for name in expected_inventory} and
+            all(type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) for value in artifacts.values()),
+            "compiled module inventory differs")
+    require([row["module"] for row in candidates] == [row["module"] for row in recovered_rows] == modules and
+            all(row["status"] == "supported" for row in candidates), "compiled row identity or order differs")
+    execution = readback["execution"]
+    for operation in execution.values():
+        life = operation["lifecycle"]
+        require(operation["returncode"] == 0 and life["leader_reaped"] is True and life["cleanup_confirmed"] is True and
+                not life["remaining_group_members"] and not life["remaining_tracked_descendants"],
+                "compiled readback execution must close successfully")
+    proofs = []
+    completed = 0
+    for index, row in enumerate(recovered_rows):
+        ir, count = row["typed_ir"], row["formula_count"]
+        require(type(count) is int, "compiled rule count must be an integer")
+        if row["status"] == "reconstructed":
+            require(type(ir) is dict and set(ir) == {"rules"} and type(ir["rules"]) is list and
+                    len(ir["rules"]) == count and 1 <= count <= 64,
+                    "reconstructed rule inventory differs")
+            proofs.extend(f"calendarReadback{index:04d}_{ordinal:02d}" for ordinal in range(count))
+            completed += 1
+        else:
+            require(row["status"] == "unsupported" and ir is None and count == 0,
+                    "unsupported compiled rows cannot supply a reconstruction")
+    expected_status = "passed" if completed == len(recovered_rows) else ("partial" if completed else "unsupported")
+    require(readback["status"] == expected_status and
+            set(execution) == ({"observation", "equivalence"} if proofs else {"observation"}) and
+            execution.get("equivalence", {}).get("axiom_free_theorems", []) == proofs,
+            "compiled clause proof roster differs")
+    return candidates, recovered_rows
+
+
+def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref):
+    """Join three independently pinned reports for authored-reference evaluation.
+
+    The trusted runner's build and readback references must be selected before
+    scoring. They bind the emitted IR, retained artifacts, and the checked
+    declarations. The source SHA and canonical target SHA in the separately
+    selected target reference bind the expected typed rules. This comparison
+    carries no statutory or training authority.
+    """
+    build, readback = read_ref(build_ref), read_ref(readback_ref)
+    candidates, recovered_rows = _completed_flat_readback(build, readback)
+    source_ids = {row["candidate_id"] for row in candidates}
+    require(len(source_ids) == len(candidates), "duplicate compiled candidate identity")
+    references = read_ref(target_ref)["targets"]
+    gold = {row["id"]: row for row in references}
+    require(len(gold) == len(references) and set(gold) == source_ids, "authored target coverage differs")
+    counts = Counter()
+    results = []
+    for built, recovered in zip(candidates, recovered_rows, strict=True):
+        identity = built["candidate_id"]
+        target = gold[identity]
+        expected = target["canonical_ir"]
+        require(target["source_sha256"] == built["source_sha256"] and
+                digest(expected, ascii=True) == target["canonical_target_sha256"], "authored target binding differs")
+        ir = recovered["typed_ir"]
+        preserves = ir is not None and digest(ir) == built["canonical_ir_sha256"]
+        exact = preserves and ir == expected
+        counts.update(readback_reconstructed=int(ir is not None), emitted_ir_preserved=int(preserves),
+                      exact_reference=int(exact), preserved_but_wrong=int(preserves and not exact),
+                      readback_differs_from_emitted=int(ir is not None and not preserves))
+        results.append({"id": identity, "module": built["module"], "source_sha256": built["source_sha256"],
+                        "readback_status": recovered["status"], "emitted_ir_preserved": preserves,
+                        "exact_authored_reference_match": exact})
+    return {"schema": "legal-flat-compiled-reference-comparison/v1", "rows": results,
+            "totals": {"built": len(candidates), **dict(counts)}, "build": build_ref,
+            "readback": readback_ref, "target_reference": target_ref,
+            "references_opened_after_readback_verification": True,
+            "source_semantics_verified": False, "admitted": False, "proof_authority": False}
+
+
 def summarize(run_directory, build_directory, output):
     from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate
     from scripts.ops.legal_ir.summarize_legal_structured_retrieval_experiment import verify_generation

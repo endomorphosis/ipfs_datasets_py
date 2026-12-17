@@ -18,6 +18,8 @@ import struct
 SCORE_SCHEMA = "joint-source-span-scores/v1"
 SCHEMA = "joint-copied-span-selection/v1"
 ORIGIN = "bounded_joint_source_span_selector"
+ROSTER_SCHEMA = "joint-copied-span-candidates/v1"
+ROSTER_ORIGIN = "bounded_joint_source_span_candidate_roster"
 FIELDS = ("actor", "action", "object", "conditions", "exceptions", "temporal")
 OPTIONAL_FIELDS = FIELDS[2:]
 QUALIFIERS = FIELDS[3:]
@@ -25,6 +27,7 @@ MODALITIES = ("O", "P", "F")
 AMBIGUITY_GUARD = 1e-7
 MAX_TOP_K = 16
 MAX_SEARCH_NODES = 50000
+MAX_CANDIDATE_LIMIT = 16
 FALSE = {
     "qualified": False, "admitted": False, "formalized": False,
     "roundtrip_ok": False, "proof_authority": False,
@@ -207,6 +210,28 @@ def select_joint_spans(source_text, scores, *, top_k=8, max_search_nodes=50000):
     A truncated candidate domain never establishes full-domain optimality.
     Any search-budget cutoff returns abstention, even if a candidate was found.
     """
+    return _select(source_text, scores, top_k, max_search_nodes, candidate_limit=None)
+
+
+def propose_joint_span_candidates(source_text, scores, *, top_k=8, max_search_nodes=50000, candidate_limit=4):
+    """Propose a bounded, ranked roster of compatible copied-span assignments.
+
+    Uses the same fixed head decisions, score ordering and search bounds as
+    the single-result selector. Coordinate order breaks equal scores for the
+    roster only. A tied or truncated roster does not select a rule.
+    """
+    _require(type(candidate_limit) is int and 1 <= candidate_limit <= MAX_CANDIDATE_LIMIT,
+             "candidate_limit must be between 1 and 16")
+    return _select(source_text, scores, top_k, max_search_nodes, candidate_limit)
+
+
+def _span_diagnostics(source, tokens, present, selection):
+    return {field: {"present": present[field],
+                    "span": _span(source, tokens, selection[field]) if present[field] else None}
+            for field in FIELDS}
+
+
+def _select(source_text, scores, top_k, max_search_nodes, candidate_limit):
     _require(type(top_k) is int and 1 <= top_k <= MAX_TOP_K, "top_k must be between 1 and 16")
     _require(type(max_search_nodes) is int and 1 <= max_search_nodes <= MAX_SEARCH_NODES,
              "max_search_nodes must be between 1 and 50000")
@@ -250,30 +275,38 @@ def select_joint_spans(source_text, scores, *, top_k=8, max_search_nodes=50000):
               "best_score": None, "runner_up_score": None, "joint_score_margin": None,
               "best_observed_spans": None,
               "node_count_scope": "every attempted facet assignment, including conflicts and pruned nodes"}
-    result = {"schema": SCHEMA, "origin": ORIGIN, "status": "abstained", "reason": None,
+    roster = candidate_limit is not None
+    result = {"schema": ROSTER_SCHEMA if roster else SCHEMA,
+              "origin": ROSTER_ORIGIN if roster else ORIGIN, "status": "abstained", "reason": None,
               "source_sha256": hashlib.sha256(source_text.encode("utf-8")).hexdigest(),
               "scores_sha256": hashlib.sha256(_raw(clean)).hexdigest(), "input_token_count": len(tokens),
               "top_k": top_k, "max_search_nodes": max_search_nodes, "ambiguity_guard": AMBIGUITY_GUARD,
               "objective": "math.fsum_float64_of_float32_start_plus_end_in_canonical_facet_order/v1",
               "candidate_domain_truncated": truncated, "candidate_summary": candidate_summary,
-              "fixed_decisions": decisions, "independent_greedy": greedy, "search": search,
-              "canonical_ir": None, "span_diagnostics": None, "formal_outputs": [],
-              "canonical_rule_valid": False, "family_syntax_checked": False,
-              "readout_policy_changed": True, "raw_output_repaired": False, **FALSE}
+              "fixed_decisions": decisions, "independent_greedy": greedy, "search": search}
+    if roster:
+        result.update(candidate_limit=candidate_limit, candidates=[], roster_truncated=False,
+                      cutoff_tied_within_guard=False)
+    else:
+        result.update(canonical_ir=None, span_diagnostics=None, formal_outputs=[],
+                      canonical_rule_valid=False, family_syntax_checked=False)
+    result.update(readout_policy_changed=True, raw_output_repaired=False, **FALSE)
     if ambiguous:
         result["reason"] = "ambiguous_fixed_head_decision"
         return result
 
     fields = tuple(domains)
-    top_two = []
+    ranked = []
+    # Keep the runner-up for the single rule and one extra for the roster cutoff.
+    keep = candidate_limit + 1 if roster else 2
 
     def visit(depth, chosen, occupied):
         if depth == len(fields):
             value = math.fsum(chosen[field][0] for field in fields)
             coordinates = tuple((chosen[field][1], chosen[field][2]) for field in fields)
-            top_two.append((value, coordinates, dict(chosen)))
-            top_two.sort(key=lambda item: (-item[0], item[1]))
-            del top_two[2:]
+            ranked.append((value, coordinates, dict(chosen)))
+            ranked.sort(key=lambda item: (-item[0], item[1]))
+            del ranked[keep:]
             search["feasible_assignments"] += 1
             return
         field = fields[depth]
@@ -287,10 +320,10 @@ def select_joint_spans(source_text, scores, *, top_k=8, max_search_nodes=50000):
                 search["conflict_nodes"] += 1
                 continue
             chosen[field] = candidate
-            # Prune only below the known runner-up, preserving all best-score ties.
+            # An equal score may change the retained coordinate order.
             bound = math.fsum([chosen[item][0] for item in fields[:depth + 1]] +
                               [domains[item][0][0] for item in fields[depth + 1:]])
-            if len(top_two) == 2 and bound < top_two[1][0]:
+            if len(ranked) == keep and bound < ranked[-1][0]:
                 search["bound_pruned_nodes"] += 1
             else:
                 visit(depth + 1, chosen, occupied | positions)
@@ -300,34 +333,51 @@ def select_joint_spans(source_text, scores, *, top_k=8, max_search_nodes=50000):
 
     visit(0, {}, 0)
     search["completed"] = not search["budget_exhausted"]
-    if top_two:
-        search["best_score"] = top_two[0][0]
+    if ranked:
+        search["best_score"] = ranked[0][0]
         search["best_observed_spans"] = {field: _span(source_text, tokens, candidate)
-                                         for field, candidate in top_two[0][2].items()}
-    if len(top_two) == 2:
-        search["runner_up_score"] = top_two[1][0]
-        search["joint_score_margin"] = top_two[0][0] - top_two[1][0]
+                                         for field, candidate in ranked[0][2].items()}
+    if len(ranked) > 1:
+        search["runner_up_score"] = ranked[1][0]
+        search["joint_score_margin"] = ranked[0][0] - ranked[1][0]
     if search["budget_exhausted"]:
         result["reason"] = "search_budget_exhausted"
         return result
-    if not top_two:
+    if not ranked:
         result["reason"] = "no_compatible_assignment_in_retained_domain"
         return result
     search["retained_domain_optimality_established"] = True
     search["full_domain_optimality_established"] = not truncated
-    if len(top_two) == 2 and search["joint_score_margin"] <= AMBIGUITY_GUARD:
+    joint_tied = len(ranked) > 1 and search["joint_score_margin"] <= AMBIGUITY_GUARD
+    if roster:
+        search["unique_within_guard"] = not joint_tied
+        try:
+            candidates = [
+                {"rank": rank, "objective_score": score,
+                 "canonical_ir": _canonical(source_text, tokens, decisions["modality"], present, selection),
+                 "span_diagnostics": _span_diagnostics(source_text, tokens, present, selection),
+                 "canonical_rule_valid": True, "family_syntax_checked": True, **FALSE}
+                for rank, (score, _, selection) in enumerate(ranked[:candidate_limit], 1)
+            ]
+        except ValueError as error:
+            result.update(reason="generated_ir_rejected", detail=str(error))
+            return result
+        roster_truncated = len(ranked) > candidate_limit
+        result.update(status="proposed", candidates=candidates, roster_truncated=roster_truncated,
+                      cutoff_tied_within_guard=roster_truncated and
+                      ranked[-2][0] - ranked[-1][0] <= AMBIGUITY_GUARD)
+        return result
+    if joint_tied:
         result["reason"] = "ambiguous_joint_scores"
         return result
     search["unique_within_guard"] = True
-    selection = top_two[0][2]
+    selection = ranked[0][2]
     try:
         ir = _canonical(source_text, tokens, decisions["modality"], present, selection)
     except ValueError as error:
         result.update(reason="generated_ir_rejected", detail=str(error))
         return result
-    diagnostics = {field: {"present": present[field],
-                           "span": _span(source_text, tokens, selection[field]) if present[field] else None}
-                   for field in FIELDS}
+    diagnostics = _span_diagnostics(source_text, tokens, present, selection)
     display = json.dumps(ir, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     result.update(status="selected", canonical_ir=ir, span_diagnostics=diagnostics,
                   canonical_rule_valid=True, family_syntax_checked=True,

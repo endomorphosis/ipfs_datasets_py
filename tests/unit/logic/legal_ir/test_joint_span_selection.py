@@ -272,6 +272,86 @@ def test_branch_bound_best_and_runner_up_match_independent_exhaustive_oracle():
     assert result["search"]["bound_pruned_nodes"] > 0
 
 
+def test_joint_roster_matches_ranked_compatible_assignments_with_exact_offsets():
+    source = "État archive 文書"
+    fields = ("actor", "action", "object")
+    scores = packet(source, present=("object",))
+    before = copy.deepcopy(scores)
+    # Three present facets and three tokens force one distinct token per facet.
+    exact = [(sum(scores["start_logits"][field][token] + scores["end_logits"][field][token]
+                  for field, token in zip(fields, permutation, strict=True)), permutation)
+             for permutation in itertools.permutations(range(3))]
+    exact.sort(key=lambda item: (-item[0], item[1]))
+    result = subject.propose_joint_span_candidates(source, scores, top_k=16)
+    assert scores == before
+    assert result["schema"] == "joint-copied-span-candidates/v1" and result["status"] == "proposed"
+    assert "canonical_ir" not in result
+    assert result["search"]["completed"] and result["search"]["full_domain_optimality_established"]
+    assert result["roster_truncated"] and not result["cutoff_tied_within_guard"]
+    assert [row["rank"] for row in result["candidates"]] == [1, 2, 3, 4]
+    for choice, (score, permutation) in zip(result["candidates"], exact[:4], strict=True):
+        assert choice["objective_score"] == score
+        assert all(choice[field] is False and result[field] is False for field in subject.FALSE)
+        rule = owner.codec_module._rule(choice["canonical_ir"])
+        for field, token in zip(fields, permutation, strict=True):
+            span = choice["span_diagnostics"][field]["span"]
+            assert coordinates(choice, field) == (token, token)
+            assert source[span["char_start"]:span["char_end"]] == rule[field]
+            assert source.encode()[span["utf8_byte_start"]:span["utf8_byte_end"]].decode() == rule[field]
+        for field in subject.QUALIFIERS:
+            assert choice["span_diagnostics"][field] == {"present": False, "span": None}
+
+
+def test_joint_roster_reports_coordinate_ties_without_selecting_a_winner():
+    source = "alpha beta"
+    scores = packet(source)
+    for field in ("actor", "action"):
+        scores["start_logits"][field] = scores["end_logits"][field] = [0.0, 0.0]
+    complete = subject.propose_joint_span_candidates(source, scores, top_k=16, candidate_limit=2)
+    limited = subject.propose_joint_span_candidates(source, scores, top_k=16, candidate_limit=1)
+    assert complete["status"] == limited["status"] == "proposed"
+    assert [coordinates(choice, "actor") for choice in complete["candidates"]] == [(0, 0), (1, 1)]
+    assert limited["candidates"] == complete["candidates"][:1]
+    assert not complete["roster_truncated"]
+    assert limited["roster_truncated"] and limited["cutoff_tied_within_guard"]
+    assert not complete["search"]["unique_within_guard"] and not limited["search"]["unique_within_guard"]
+    assert subject.select_joint_spans(source, scores, top_k=16)["reason"] == "ambiguous_joint_scores"
+
+
+def test_joint_roster_refuses_incomplete_search_or_ambiguous_fixed_heads():
+    source = "alpha beta gamma"
+    scores = packet(source)
+    incomplete = subject.propose_joint_span_candidates(source, scores, max_search_nodes=2)
+    assert incomplete["search"]["best_observed_spans"] is not None
+    assert incomplete["reason"] == "search_budget_exhausted"
+    assert incomplete["status"] == "abstained" and incomplete["candidates"] == []
+    scores["presence_logits"]["conditions"] = [0.0, 0.0]
+    ambiguous = subject.propose_joint_span_candidates(source, scores)
+    assert ambiguous["reason"] == "ambiguous_fixed_head_decision"
+    assert ambiguous["search"]["visited_nodes"] == 0
+    assert ambiguous["status"] == "abstained" and ambiguous["candidates"] == []
+
+
+def test_joint_roster_requires_bounded_limit_and_validates_the_entire_emission(monkeypatch):
+    source = "alpha beta"
+    scores = packet(source)
+    for limit in (0, 17, 1.0, True):
+        with pytest.raises(ValueError, match="candidate_limit"):
+            subject.propose_joint_span_candidates(source, scores, candidate_limit=limit)
+    original = owner.codec_module._rule
+
+    def reject_second(ir):
+        rule = original(ir)
+        if rule["actor"] == "beta":
+            raise ValueError("second candidate failed typed codec")
+        return rule
+
+    monkeypatch.setattr(owner.codec_module, "_rule", reject_second)
+    result = subject.propose_joint_span_candidates(source, scores, candidate_limit=2)
+    assert result["status"] == "abstained" and result["reason"] == "generated_ir_rejected"
+    assert result["candidates"] == []
+
+
 @pytest.mark.parametrize("value", [True, False, float("nan"), float("inf"), -float("inf"),
                                    0.1, 1e40, 10 ** 1000, "1", None])
 def test_invalid_or_non_float32_scores_rejected(value):
