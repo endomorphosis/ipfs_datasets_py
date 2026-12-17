@@ -754,6 +754,60 @@ and 27,448 have multiple. No identity merge, status import, semantic
 qualification, independent review or training decision occurs here.
 A counter match, a cache record and a proof are three separate observations.
 
+## Source graphs for numbered clauses
+
+Use the current `coord` from the [list run](#coordinated-lists-and-opposing-conclusions)
+and the `links`, `counters`, `ledger` and `old` inputs from [cache recovery](#reusing-the-archived-span-and-entity-caches).
+All outputs below are local observations, without review gates.
+
+```bash
+overlaps=(--overlaps "$OUT/cache-overlaps" --overlaps-sha256 "$(file_pin "$OUT/cache-overlaps/manifest.json")")
+"${usc[@]}" list-graphs "${coord[@]}" "${links[@]}" "${overlaps[@]}" --out "$OUT/list-graphs"
+listgraphs=(--list-graphs "$OUT/list-graphs" --list-graphs-sha256 "$(file_pin "$OUT/list-graphs/manifest.json")")
+"${usc[@]}" cache-quotes "${bodies[@]}" "${links[@]}" "${old[@]}" "${counters[@]}" "${overlaps[@]}" \
+  "${listgraphs[@]}" --out "$OUT/cache-quotes"
+```
+
+The retained run used `--workers 9`. The default is serial. Workers receive
+only the source records and template selectors for the current batch.
+One parent owns the index and writes in original order. The 35,347 checked
+list bindings generate 732,108 nodes and 1,155,287 edges over 140,787
+blocks. Each selector points to a pinned native AST, logic projections and
+an existing Lean declaration. Bindings replay both the compiled dispatch
+line and the recovered text. `list_graph_rows` checks index order, digests,
+counts and byte ranges. Pass `check_snapshots=True` to revalidate the graph
+contracts. A local record seal cannot attest to the assigned meaning.
+
+Every body block gets its own source version. Within one candidate graph
+we share source occurrences, exact terms and identical ordered argument
+lists. Alternatives have separate assertions. The 5,738 definition
+introductions cover 5,696 scoped symbols and 17,214 formula uses. A shared
+prefix is still an assumption in 3,415 definitions. There are 41 repeated
+scoped symbols. The applicability guard remains unassigned. Earlier
+single-block hypotheses and failed projections stay in the ledger.
+
+In 24,304 graphs every block has a current-parent address hit in the
+archived entity table. 15,597 graphs have a competing address for at least
+one block. A complete address is insufficient for an exact phrase match.
+`cache-quotes` records an additional search for balanced curly double
+quotes rendered with straight double quotes. It records every changed
+character position, original and variant hashes and every returned old
+coordinate. This adds 11,160 current blocks with enrolled hits. No trained
+example or original coordinate changes. Keep both profiles.
+
+| Source | Every block literal at an enrolled position | Literal and ordered in one old record | Ordered allowing the quote change | Gain |
+| --- | ---: | ---: | ---: | ---: |
+| Definition | 0 | 0 | 916 | 916 |
+| Modal | 4,526 | 4,525 | 4,599 | 74 |
+| Qualified modal | 282 | 282 | 288 | 6 |
+
+The ordered check asks whether a disjoint increasing sequence exists in
+one archived document. It also retains cases with several possible
+sequences. Of 1,389 definition introductions matched with this profile,
+916 have a chain through all items. Across the three rows, 5,803 chains
+also have an ordered current crosswalk to one current parent. Reused text
+can occur in notes or differ in legal effect across editions.
+
 ## Explicit cache transport profile
 
 The explicit cache transport profile is installed with the same source bytes tested in immutable private candidate copies. The [candidate qualification](../../../../../workspace/test-logs/federal-corpus-audits/coordinate-cache-20261020-01/candidate-validation-retry/qualification.json) records **36 passed cases / 108 passed phases** and 75 hash-checked sealed files, with original source/native/storage release. Its receipt remains explicitly candidate-only: installation binds those tested byte identities, without claiming a separate runtime test of the installed checkout. The earlier 31-case qualification below covers the supplied-text inventory and replay API.

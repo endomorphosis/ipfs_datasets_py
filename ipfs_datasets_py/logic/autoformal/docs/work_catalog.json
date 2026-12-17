@@ -386,10 +386,14 @@
         "build_uslm_index",
         "recover_uslm_caches",
         "compare_uslm_counters",
-        "bridge_uslm_cache_occurrences"
+        "bridge_uslm_cache_occurrences",
+        "build_list_graphs",
+        "list_graph_rows",
+        "compare_uslm_quotations"
       ],
       "owning_tests": [
-        "tests/unit/logic/autoformal/test_uscode_definition_index.py"
+        "tests/unit/logic/autoformal/test_uscode_definition_index.py",
+        "tests/unit/logic/autoformal/test_uscode_definitions.py"
       ],
       "notes": "Index addresses, candidate term references and distinct readings without a governing meaning.",
       "task_ids": [

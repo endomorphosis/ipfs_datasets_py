@@ -1222,3 +1222,566 @@ def bridge_uslm_cache_occurrences(*, cache_links, cache_links_sha256, counters, 
               "historical_producer_authenticated":False, "training_executed":False, **_USLM_LIMITS}
     (out/"manifest.json").write_bytes(u.wire(report))
     return report
+
+
+_USLM_LIST_GRAPH = "legal-uslm-list-graph/v1"
+
+
+def _formula_selector(program, template):
+    """Reference the exact saved formulas, their checked Lean names and explicit placeholder interface."""
+    from . import legal_canonical_calendar as calendar
+    from .uscode_uslm import require, wire, sha
+
+    roles = template["request"]["argument_roles"]
+    native = template["tdfol"]
+    require(tuple(template["program"]) == program and all(r["roles"] == ["bearer"] for r in roles)
+            and native["native_ast_sha256"] == calendar.digest(native["native_ast"])
+            and native["exact_native_ast_roundtrip"] is True, "different template or marker family")
+    families = {k:sha(wire(template[k])) for k in ("fol","tdfol","deontic_fol","description_logic") if k in template}
+    return dict(program=list(program), index=template["index"], markers=[r["symbol"] for r in roles],
+                request_sha256=template["request_sha256"], ast_sha256=native["native_ast_sha256"],
+                lean=template["instance"]+".checkedValue", template_sha256=sha(wire(template)), projections=families)
+
+
+def _list_graph_sources(row, contexts, manifest, link, indices):
+    """Rebuild the same source selectors as the compiled list readback, across distinct versions."""
+    from . import uscode_definitions as d, uscode_uslm as u
+
+    material = {ctx.row["block"]:(ctx,) for ctx in contexts}
+    u.require(len(material)==len(row["pieces"]) and len(material)==len(contexts)
+              and row["id"]==contexts[0].key and row["status"]=="hypothesis"
+              and indices==link["indices"] and u.sha(u.wire(row))==link["record_sha256"]
+              and all(row[k] is False for k in d._LIMITS), "different list or incomplete source")
+    line, recovered = d._binding_rows(row, material, link["group"], indices)
+    u.require(u.sha(line)==link["line_sha256"] and u.sha(recovered)==link["readback_sha256"], "lost Lean readback")
+    versions, occurrences, anchors, children = [], [], {}, []
+    p = row["program"]
+    for i, (ctx, item) in enumerate(zip(contexts,row["pieces"],strict=True)):
+        text = ctx.row["text"]
+        u.require(ctx.member==row["member"] and item["node"]==ctx.row["node"]
+                  and ctx.row["block"]==item["block"] and item["begin"]==[ctx.row["char"],ctx.row["utf8"]]
+                  and text[item["stop"][0]:]==item["suffix"] and u.sha(text.encode())==item["sha256"],
+                  "list block moved")
+        _, parent, _ = ctx.bind(manifest)
+        versions.append(parent)
+
+        def find(span):
+            u.require(span==d._span(text,span["char_start"],span["char_end"]), "changed marker coordinates")
+            occ = u.corpus_source._build_occurrence_for_validated_parent(parent,extracted_text=text,
+                 start_char=span["char_start"],end_char=span["char_end"],
+                 start_utf8=span["utf8_start"],end_utf8=span["utf8_end"])
+            occurrences.append(occ)
+            return occ["record_cid"]
+
+        stop = d._span(text,0,item["stop"][0])
+        u.require(stop["utf8_end"]==item["stop"][1], "invalid list end")
+        if i:
+            children.append(find(stop))
+        else:
+            first = "head" if p["family"]=="definition" else "subject"
+            for key in (first,"cue","marker"):
+                if key in p:
+                    anchors[key] = find(p[key])
+            # Shared text is retained even when it is not a complete action or qualifier.
+            a = p["cue"]["char_end"]
+            b = p["marker"]["char_start"]-1 if "marker" in p else stop["char_end"]
+            if "marker" in p:
+                u.require(text[b:b+1]==" " and p["marker"]["char_end"]==stop["char_end"], "lost delimiter")
+            u.require(text[a:b]==p["prefix"], "shared prefix mismatch")
+            if a<b:
+                anchors["prefix"] = find(d._span(text,a,b))
+    u.require(len(occurrences)==len(set(r["record_cid"] for r in occurrences)), "duplicate graph occurrence")
+    return versions, occurrences, anchors, children
+
+
+def _list_slots(program, anchors, children):
+    """Map every predicate to its ordered source arguments or an explicit open assumption."""
+    from .uscode_uslm import require
+
+    family, n, variant, *_ = program
+    require(n==len(children) or (family=="definition" and variant=="collective" and n==0), "different arity")
+    prefix = [anchors["prefix"]] if "prefix" in anchors else []
+    if family=="definition":
+        slots = {"HeadMarker":[anchors["head"]]}
+        if variant=="collective":
+            return {**slots, "GroupMarker":prefix+children}
+    else:
+        slots = {"CategoryMarker":[anchors["subject"]], "AppliesMarker":[]}
+    for i, child in enumerate(children):
+        slots["Item"+str(i)] = ([] if family=="qualified" else prefix)+[child]
+    if family=="qualified":
+        require(prefix and "marker" in anchors, "missing action or attachment")
+        slots["ConductMarker"] = prefix
+    return slots
+
+
+def _coordinated_graph(job, manifest, formulas):
+    """A V1 candidate snapshot with local endpoints, one distinct source version per block."""
+    from . import corpus_graph as graph, legal_relational_contrast as contrast
+    from . import legal_source_definition_bridge_v2 as definition
+    from . import corpus_definition_adapter_v2 as adapter
+    from .uscode_uslm import require, wire, sha
+
+    row, contexts, link, navigation = job
+    p, key = row["program"], row["id"]
+    programs = tuple(contrast.list_programs(row))
+    indices = [formulas[program]["index"] for program in programs]
+    versions, occurrences, anchors, children = _list_graph_sources(row, contexts, manifest, link, indices)
+    records, nodes, edges, readings = [*versions,*occurrences], [], [], []
+    origins = [v["record_cid"] for v in occurrences]
+    by_source = dict(zip(origins,occurrences,strict=True))
+    is_definition = p["family"]=="definition"
+
+    def record(kind, **fields):
+        obj = adapter._seal("legal-uslm-list-"+kind+"/v1", **fields, **_USLM_LIMITS)
+        records.append(obj)
+        return obj["record_cid"]
+
+    def node(kind, content, sources=(), reading=None):
+        meta = {} if reading is None else dict(alternative_group_id=key, alternative_id=reading,
+                                               interpretation_cids=[reading])
+        result = graph.build_node(node_type=kind, stable_id=content, content_cid=content,
+                                  source_occurrence_cids=list(sources), **meta)
+        nodes.append(result)
+        return result["record_cid"]
+
+    def edge(a, b, label, evidence, ordinal=None):
+        edges.append(graph.build_edge(src_cid=a,dst_cid=b,relation=label,ordinal=ordinal,evidence_cids=[evidence]))
+
+    version_nodes = {s["record_cid"]:node("source_version",s["record_cid"]) for s in versions}
+    occurrence_nodes = {}
+    for occ in occurrences:
+        cid = occ["record_cid"]
+        occurrence_nodes[cid] = node("occurrence",cid)
+        edge(occurrence_nodes[cid],version_nodes[occ["source_version_cid"]],"HAS_SOURCE",cid)
+    symbol = term_node = None
+    if is_definition:
+        symbol = "D"+definition.digest({"scope":p["frame"],"literal":p["head"]["text"],"arity":1})
+        term = record("term", source_occurrence_cids=[anchors["head"]], frame=p["frame"], symbol=symbol,
+                      definition_id=p["definition"], scope_status=p["scope_status"], prior_sha256=p["head_sha256"])
+        term_node = node("term_sense",term,[anchors["head"]])
+        edge(term_node,occurrence_nodes[anchors["head"]],"HAS_SOURCE",anchors["head"])
+    # Share marker expressions across alternatives only if all of their source arguments agree.
+    expression_nodes = {}
+    for program in programs:
+        template = formulas[program]
+        slots = _list_slots(program,anchors,children)
+        require(list(slots)==template["markers"] and list(program)==template["program"]
+                and all(c in by_source for v in slots.values() for c in v), "marker language or binding changed")
+        interpretation = record("interpretation", source_id=key, selector=template, slot_cids=slots,
+                   observation=link, evidence="self_supervised", warnings=row["warnings"], connective=row["connective"],
+                   open_assumptions=["scope","common_denotation"]+([] if is_definition else ["AppliesMarker"])
+                             +(["prefix_attachment"] if p["prefix"] else []))
+        reading_node = node("interpretation",interpretation,origins,interpretation)
+        assertion = record("assertion", source_occurrence_cids=origins, interpretation_cid=interpretation,
+                     cue_cid=anchors["cue"], attachment_cid=anchors.get("marker"), family=p["family"], mode=p["mode"])
+        typ = "definition_assertion" if is_definition else "norm_assertion"
+        claim = node(typ,assertion,origins,interpretation)
+        edge(claim,reading_node,"DERIVED_FROM",interpretation)
+        edge(claim,occurrence_nodes[anchors["cue"]],"HAS_SOURCE",anchors["cue"])
+        if "marker" in anchors:
+            edge(claim,occurrence_nodes[anchors["marker"]],"HAS_SOURCE",anchors["marker"])
+        if is_definition:
+            edge(claim,term_node,"DEFINES",interpretation)
+        for ordinal,(marker, refs) in enumerate(slots.items()):
+            if marker in ("HeadMarker","AppliesMarker"):
+                continue
+            compound = (marker,tuple(refs))
+            if compound not in expression_nodes:
+                expression = record("expression", symbol=marker, source_occurrence_cids=refs)
+                expr = node("expression",expression,refs)
+                expression_nodes[compound] = expr
+                for j, ref in enumerate(refs):
+                    edge(expr,occurrence_nodes[ref],"HAS_SOURCE",ref,j)
+            expr = expression_nodes[compound]
+            if is_definition:
+                role = "CONTAINS"
+            elif marker=="CategoryMarker":
+                role = "HAS_ACTOR"
+            elif marker.startswith("Item") and p["family"]=="qualified":
+                role = "HAS_CONDITION" if p["qualifier"]=="condition" else "HAS_EXCEPTION"
+            else:
+                role = "HAS_ACTION"
+            edge(claim,expr,role,interpretation,ordinal)
+        readings.append(dict(program=list(program),index=template["index"],assertion_cid=assertion,
+                             node_cid=claim,interpretation_cid=interpretation))
+    snapshot = graph.build_graph_snapshot(nodes,edges)
+    require(len({n["record_cid"] for n in records})==len(records)
+            and {n["content_cid"] for n in nodes}=={n["record_cid"] for n in records}
+            and len(readings)==len(set(indices)), "disconnected or duplicate list graph record")
+    details = {"snapshot":snapshot,"records":records}
+    packed = wire(details)
+    index = dict(id=key, member=row["member"], block=row["block"], family=p["family"], mode=p["mode"],
+        split=row["split"], warnings=row["warnings"], frame=p.get("frame"), symbol=symbol,
+        definition=p.get("definition"), source_blocks=[entry["block"] for entry in row["pieces"]],
+        anchor_cids=anchors, item_cids=children, programs=readings, group=link["group"],
+        bindings=link, navigation=navigation, snapshot_cid=snapshot["record_cid"], sha256=sha(packed),
+        nodes=len(nodes), edges=len(edges), **_USLM_LIMITS)
+    return wire(index), packed
+
+
+def _list_navigation(cache_links, overlaps, expected_blocks):
+    """Compact physical navigation by block key and parent, retaining all address candidates."""
+    import json
+    import pyarrow.parquet as pq
+    from .uscode_uslm import require
+
+    with (cache_links/"addresses.jsonl").open("rb") as f:
+        parents = {r["entry_cid"]:(r["legal_id"],r["section_ordinals"]) for r in map(json.loads,f)}
+    cache = {}
+    columns = ["unit","parent","split","status","occurrences","covered","aliases","composites"]
+    for batch in pq.ParquetFile(overlaps/"units.parquet").iter_batches(batch_size=32768,
+                        columns=["kind", *columns], use_threads=False):
+        for k,*fields in zip(*(batch[name].to_pylist() for name in ["kind", *columns]),strict=True):
+            if k=="block":
+                require(fields[0] not in cache, "duplicate block address")
+                cache[fields[0]] = tuple(fields[1:])
+    require(len(cache)==expected_blocks, "incomplete block navigation")
+    return parents, cache
+
+
+def _list_graph_jobs(lists, inventory, crosswalk, bodies, navigation, *, links, cache, parents, **pins):
+    from . import uscode_definitions as d
+    from .uscode_uslm import require, wire
+
+    _, rows = d._list_records(lists,pins.pop("lists_sha256"))
+    generated = d._list_inputs(inventory,crosswalk,bodies,navigation,**pins)
+    for (row,material), stored in zip(generated,rows,strict=True):
+        require(wire(row)==wire(stored), "different list derivation")
+        if row["status"]!="hypothesis":
+            continue
+        contexts, refs = [], []
+        for piece in row["pieces"]:
+            ctx, link, *_ = material[piece["block"]]
+            parent, split, status, locations, covered, aliases, composites = cache.pop(ctx.key)
+            require((parent,split,status)==(link.get("parent"),link.get("split"),link["result"])
+                    and ctx.member==row["member"] and 0<=aliases<=covered<=locations
+                    and 0<=composites<=covered, "wrong block, split, or cache candidate")
+            legal_id, ordinals = parents[parent] if status=="unique_literal" else (None,[])
+            contexts.append(ctx)
+            refs.append(dict(unit=ctx.key, parent=parent, legal_id=legal_id, entity_ordinals=ordinals,
+                       occurrences=locations, covered=covered, aliases=aliases, composites=composites))
+        yield row, contexts, links[row["id"]], refs
+
+
+def _graph_batch(batch, manifest, formulas):
+    # Plain objects only. Worker reads no source books and writes no index or queue.
+    return [_coordinated_graph(job,manifest,formulas) for job in batch]
+
+
+def _ordered_graphs(jobs, manifest, formulas, workers):
+    from collections import deque
+    from concurrent.futures import ProcessPoolExecutor
+    from itertools import islice
+    import multiprocessing
+    from . import legal_relational_contrast as contrast
+    from .uscode_uslm import require
+
+    require(type(workers) is int and 1<=workers<=12, "graph worker bound")
+    if workers==1:
+        for job in jobs:
+            yield _coordinated_graph(job,manifest,formulas)
+        return
+
+    def work():
+        while batch := list(islice(jobs,4)):
+            relevant = {j[0]["member"] for j in batch}
+            entries = [p for p in manifest["members"] if p["member"] in relevant]
+            terms = {program:formulas[program] for row,*_ in batch for program in contrast.list_programs(row)}
+            yield batch, {**manifest,"members":entries}, terms
+
+    pending = deque()
+    with ProcessPoolExecutor(max_workers=workers,mp_context=multiprocessing.get_context("spawn")) as pool:
+        for batch,meta,terms in work():
+            pending.append(pool.submit(_graph_batch,batch,meta,terms))
+            if len(pending)>=workers*3:
+                yield from pending.popleft().result()
+        while pending:
+            yield from pending.popleft().result()
+
+
+def _count_list_graph(row, counts):
+    from .uscode_uslm import require
+
+    family = row["family"]
+    require(len(row["item_cids"])+1==len(row["source_blocks"])==len(row["navigation"])
+            and [r["index"] for r in row["programs"]]==row["bindings"]["indices"]
+            and all(row[k] is False for k in _USLM_LIMITS), "incomplete list graph")
+    counts["graphs"] += 1
+    counts[family] += 1
+    counts["alternatives"] += len(row["programs"])
+    counts["blocks"] += len(row["navigation"])
+    counts["nodes"] += row["nodes"]
+    counts["edges"] += row["edges"]
+    counts["with_warning"] += bool(row["warnings"])
+    counts["fully_enrolled"] += all(r["covered"] for r in row["navigation"])
+    counts["unique_physical_enrollment"] += all(r["covered"]==1 and r["occurrences"]==1 and not r["aliases"]
+                                                for r in row["navigation"])
+    counts["some_enrolled"] += any(r["covered"] for r in row["navigation"])
+    counts["linked_entity_addresses"] += all(r["entity_ordinals"] for r in row["navigation"])
+    counts["competing_entity_addresses"] += any(len(r["entity_ordinals"])>1 for r in row["navigation"])
+    if family=="definition":
+        counts["definition_readings"] += len(row["programs"])
+        counts["definition_fully_enrolled"] += all(r["covered"] for r in row["navigation"])
+        counts["definition_shared_prefix"] += "prefix" in row["anchor_cids"]
+
+
+def _pack_graphs(stream, links, out):
+    from collections import Counter
+    import json
+    from .uscode_uslm import require, sha, wire
+
+    counts, symbols, seen = Counter(), Counter(), set()
+    with (out/"index.jsonl").open("xb") as index, (out/"graphs.jsonl").open("xb") as graphs:
+        for data, payload in stream:
+            row = json.loads(data)
+            k = row["id"]
+            require(k not in seen and row["bindings"]==links[k] and sha(payload)==row["sha256"]
+                    and len(payload)<=(16<<20), "unexpected list graph envelope")
+            seen.add(k)
+            _count_list_graph(row,counts)
+            if row["definition"]:
+                symbols[row["symbol"]] += 1
+            index.write(wire(dict(row, start=graphs.tell(), size=len(payload))))
+            graphs.write(payload)
+        require(seen==links.keys(), "partial graph index")
+    counts["distinct_scoped_symbols"] = len(symbols)
+    counts["repeated_scoped_symbols"] = sum(v>1 for v in symbols.values())
+    return counts
+
+
+def build_list_graphs(*, inventory, crosswalk, navigation, cache_links, cache_links_sha256, overlaps,
+                      overlaps_sha256, out, workers=1, **compiled):
+    """Attach the complete verified list dispatch to local source/marker graphs and cache navigation."""
+    from pathlib import Path
+    from . import uscode_definitions as d, uscode_uslm as u, corpus_graph as graph
+    from . import corpus_definition_adapter_v2 as adapter, legal_source_definition_bridge_v2 as definition
+
+    meta, modules, _, records, _, links = d.local_list_corpus(**compiled)
+    del modules
+    pins = {k+"_sha256":compiled[k+"_sha256"] for k in ("inventory","crosswalk","navigation","bodies","lists")}
+    inventory_report = u.open_inventory(inventory,manifest_sha256=pins["inventory_sha256"])
+    archive = _sealed_cache(cache_links,cache_links_sha256,_USLM_REUSE)
+    views = _sealed_cache(overlaps,overlaps_sha256,_USLM_SUBSTRINGS)
+    u.require(views["cache_links_sha256"]==cache_links_sha256
+              and archive["archive"]==inventory_report["archive_sha256"]==meta["source_archive"]
+              and views["bodies_sha256"]==pins["bodies_sha256"]
+              and all(archive[k]==pins[k] for k in ("inventory_sha256","crosswalk_sha256","bodies_sha256")),
+              "different source or cache campaign")
+    parents,cache = _list_navigation(cache_links,overlaps,views["counts"]["block"])
+    jobs = _list_graph_jobs(compiled["lists"],inventory,crosswalk,compiled["bodies"],navigation,links=links,
+                             cache=cache,parents=parents,**pins)
+    formulas = {program:_formula_selector(program,row) for program,row in records.items()}
+    out.mkdir(parents=True, exist_ok=False)
+    selectors = sorted(formulas.values(),key=lambda r:r["index"])
+    (out/"selectors.json").write_bytes(u.wire(selectors))
+    counts = _pack_graphs(_ordered_graphs(jobs,inventory_report,formulas,workers),links,out)
+    u.require(counts["graphs"]==meta["counts"]["bindings"] and counts["alternatives"]==meta["counts"]["uses"]
+              and counts["blocks"]==meta["counts"]["blocks"]==views["counts"]["block"]-len(cache),
+              "partial graph dispatch")
+    _sealed_cache(cache_links,cache_links_sha256,_USLM_REUSE)
+    _sealed_cache(overlaps,overlaps_sha256,_USLM_SUBSTRINGS)
+    report = dict(schema=_USLM_LIST_GRAPH, **pins, coordinated_sha256=compiled["coordinated_sha256"],
+                  templates_sha256=compiled["templates_sha256"], source_archive=meta["source_archive"],
+                  cache_links_sha256=cache_links_sha256, overlaps_sha256=overlaps_sha256,
+                  producer=u.file_sha(Path(__file__)), workers=workers,
+                  dependencies={m.__name__:u.file_sha(Path(m.__file__)) for m in (d,u,graph,adapter,definition)},
+                  files={p.name:u.file_sha(p) for p in out.iterdir()}, counts=counts,
+                  scope="Local candidate snapshots. A slot is an ordered selector, not a resolved referent."
+                        " The applicability guard is unassigned. A term key is an exact scoped spelling."
+                        " Cross-edition navigation never changes a proof or supplies a training label.",
+                  legacy_outputs_imported=False,cross_edition_equivalence=False,**_USLM_LIMITS)
+    (out/"manifest.json").write_bytes(u.wire(report))
+    return report
+
+
+def list_graph_rows(directory, *, graphs_sha256, check_snapshots=False):
+    """Read every index position against the pinned graph stream and optionally revalidate graph contracts."""
+    from collections import Counter
+    import json
+    from . import corpus_graph as graph, uscode_uslm as u
+
+    report = _sealed_cache(directory,graphs_sha256,_USLM_LIST_GRAPH)
+    u.require(all(report[k] is False for k in _USLM_LIMITS)
+              and set(report["files"])=={"graphs.jsonl","selectors.json","index.jsonl"}, "wrong graph transport")
+    counts, seen, blocks, symbols = Counter(), set(), set(), Counter()
+    with (directory/"index.jsonl").open("rb") as stream, (directory/"graphs.jsonl").open("rb") as packed:
+        for row in map(json.loads,stream):
+            u.require(row["start"]==packed.tell() and 0<row["size"]<=16<<20 and row["id"] not in seen,
+                      "changed graph order or size")
+            raw = packed.read(row["size"])
+            u.require(len(raw)==row["size"] and u.sha(raw)==row["sha256"], "list graph slice changed")
+            seen.add(row["id"])
+            for key in row["source_blocks"]:
+                u.require((row["member"],key) not in blocks, "duplicate list block")
+                blocks.add((row["member"],key))
+            _count_list_graph(row,counts)
+            if row["definition"]:
+                symbols[row["symbol"]] += 1
+            if check_snapshots:
+                data = json.loads(raw)
+                snapshot = graph.validate_graph_snapshot(data["snapshot"])
+                u.require(snapshot["record_cid"]==row["snapshot_cid"] and len(snapshot["nodes"])==row["nodes"]
+                          and len(snapshot["edges"])==row["edges"]
+                          and {n["content_cid"] for n in snapshot["nodes"]}=={r["record_cid"] for r in data["records"]},
+                          "different graph endpoints")
+            yield row
+        u.require(not packed.read(1), "unaccounted graph suffix")
+    counts["distinct_scoped_symbols"] = len(symbols)
+    counts["repeated_scoped_symbols"] = sum(v>1 for v in symbols.values())
+    u.require(counts==report["counts"], "incomplete list graphs")
+
+
+
+_USLM_QUOTATIONS = "legal-uslm-double-quotation-navigation/v1"
+
+
+def _quote_variant(phrase):
+    """Proposal only. Preserve every character except the two ends of a paired curly double quote."""
+    from .semantic_integrity import _QUOTED
+
+    changes = []
+    for match in _QUOTED.finditer(phrase):
+        if match[0][0]=="“":
+            changes += [match.start(),match.end()-1]
+    if not changes:
+        return None
+    letters = list(phrase)
+    for k in changes:
+        letters[k] = '"'
+    return "".join(letters), changes
+
+
+def _quote_targets(bodies, report, cache_links, addresses):
+    from collections import defaultdict, Counter
+    from . import uscode_uslm as u
+
+    original, all_units = _body_candidates(bodies,report,_ordered_rows(cache_links/"body-targets.parquet"),addresses)
+    queries, changes, totals = defaultdict(list), {}, Counter()
+    for label, candidates in original.items():
+        for key, kind, phrase, start in candidates:
+            result = _quote_variant(phrase)
+            if result is None:
+                continue
+            variant, edits = result
+            u.require(key not in changes and all(phrase[k] in "“”" for k in edits)
+                      and len(variant)==len(phrase) and variant!=phrase, "quotation edit drift")
+            changes[key] = dict(unit=key,kind=kind,original_sha256=u.sha(phrase.encode()),
+                     comparison_sha256=u.sha(variant.encode()), quote_positions=[i+start for i in edits])
+            queries[label].append((key,kind,variant,start))
+            totals[kind+":addressable"] += 1
+    return queries, changes, totals, all_units
+
+
+def _ordered_locations(rows):
+    """Test for at least one same-document strictly ordered, disjoint chain. Never choose a location."""
+    if not rows:
+        return False
+    common = set.intersection(*({r["source_row"] for r in unit} for unit in rows))
+    # Earliest finish is sufficient and necessary for extending a partial chain.
+    for parent in sorted(common):
+        previous = 0
+        for unit in rows:
+            end = min((r["source_end"] for r in unit if r["source_row"]==parent
+                       and previous<=r["source_start"]<r["source_end"]),default=None)
+            if end is None:
+                break
+            previous = end
+        else:
+            return True
+    return False
+
+
+def _quote_lists(graphs, graphs_sha256, exact, additional, totals, target):
+    from collections import defaultdict
+    from .uscode_uslm import require, wire
+
+    by_unit = defaultdict(list)
+    for label, records in (("exact",exact), ("quotation",additional)):
+        for r in records:
+            if r["kind"]=="block" and r["coverage"]=="full":
+                by_unit[r["unit"]].append({k:r[k] for k in ("source_row","source_start","source_end")} |
+                                           {"method":label})
+    for graph in list_graph_rows(graphs,graphs_sha256=graphs_sha256):
+        refs = graph["navigation"]
+        both = [by_unit.get(c["unit"],[]) for c in refs]
+        literal = [[r for r in sub if r["method"]=="exact"] for sub in both]
+        require([len(r) for r in literal]==[r["covered"] for r in refs], "different literal navigation")
+        flags = dict(exact=all(literal), expanded=all(both), exact_chain=_ordered_locations(literal),
+                     expanded_chain=_ordered_locations(both), same_current_parent=bool(graph["split"]),
+                     introduction=bool(both[0]))
+        require((not flags["exact"] or flags["expanded"]) and
+                (not flags["exact_chain"] or flags["expanded_chain"]), "lost literal match")
+        family = graph["family"]
+        flags["crosswalk_and_chain"] = flags["same_current_parent"] and flags["expanded_chain"]
+        flags["requires_quote_change"] = flags["expanded_chain"] and not flags["exact_chain"]
+        totals[family+":total"] += 1
+        for col,val in flags.items():
+            totals[family+":"+col] += int(val)
+        target.write(wire(dict(id=graph["id"],snapshot=graph["snapshot_cid"],**flags)))
+
+
+def compare_uslm_quotations(*, source, source_sha256, bodies, bodies_sha256, cache_links, cache_links_sha256,
+                           counters, counters_sha256, overlaps, overlaps_sha256, list_graphs, list_graphs_sha256, out):
+    """Compute a separate edit-constrained lookup, with all previous literal and training decisions intact."""
+    from collections import Counter
+    from pathlib import Path
+    import json
+    from . import uscode_uslm as u, semantic_integrity as quotes
+
+    pinned = [(cache_links,cache_links_sha256,_USLM_REUSE),(counters,counters_sha256,_CACHE_COUNTERS),
+              (overlaps,overlaps_sha256,_USLM_SUBSTRINGS),(list_graphs,list_graphs_sha256,_USLM_LIST_GRAPH)]
+    base, counters_meta, views, graphs = (_sealed_cache(*params) for params in pinned)
+    book = (bodies/"receipt.json").read_bytes()
+    u.require(u.sha(book)==bodies_sha256==base["bodies_sha256"]==graphs["bodies_sha256"]
+              and graphs["overlaps_sha256"]==overlaps_sha256 and counters_sha256==views["counters_sha256"]
+              and source_sha256==views["source_sha256"]==base["source"]["sha256"]
+              and source.absolute()==source.resolve(strict=True)
+              and all(p["cache_links_sha256"]==cache_links_sha256 for p in (counters_meta,views,graphs)),
+              "incorrect graph or cache inputs")
+    with (cache_links/"sections.jsonl").open("rb") as f:
+        addresses = {s["legal_id"] for s in map(json.loads,f)}
+    by_label, changes, totals, original = _quote_targets(bodies,json.loads(book),cache_links,addresses)
+    u.require(all(views["counts"][k]==v for k,v in original.items()), "different target population")
+    out.mkdir(parents=True,exist_ok=False)
+    matched, covered = Counter(), Counter()
+    with (out/"candidates.jsonl").open("xb") as stream:
+        for h in _archived_ranges(source,source_sha256,cache_links,counters,by_label,totals):
+            matched[h["unit"]] += 1
+            covered[h["unit"]] += h["coverage"]=="full"
+            stream.write(u.wire(h))
+    u.require(all(views["counts"][k]==totals[k] for k in ("enrolled_documents","assigned_coordinates",
+              "ids_at_positions")), "wrong archived coordinates")
+    seen = set()
+    with (out/"changes.jsonl").open("xb") as stream:
+        for item in _ordered_rows(overlaps/"units.parquet",["unit","covered","occurrences"]):
+            key = item["unit"]
+            if key not in changes:
+                continue
+            change = changes[key]
+            k = change["kind"]
+            u.require(key not in seen, "duplicate unit")
+            seen.add(key)
+            totals[k+":any"] += matched[key]>0
+            totals[k+":enrolled"] += covered[key]>0
+            totals[k+":multiple"] += covered[key]>1
+            totals[k+":added"] += covered[key]>0 and not item["covered"]
+            stream.write(u.wire(dict(change, exact_covered=item["covered"],exact_count=item["occurrences"],
+                                      covered=covered[key],count=matched[key])))
+    u.require(seen==changes.keys(), "lost edited unit")
+    with (out/"lists.jsonl").open("xb") as stream, (out/"candidates.jsonl").open("rb") as quotes_found:
+        _quote_lists(list_graphs,list_graphs_sha256,_ordered_rows(overlaps/"overlaps.parquet"),
+                     map(json.loads,quotes_found),totals,stream)
+    u.require(u.file_sha(source)==source_sha256, "archived file changed")
+    for args in pinned:
+        _sealed_cache(*args)
+    result = dict(schema=_USLM_QUOTATIONS, source_sha256=source_sha256, bodies_sha256=bodies_sha256,
+            cache_links_sha256=cache_links_sha256, counters_sha256=counters_sha256, overlaps_sha256=overlaps_sha256,
+            list_graphs_sha256=list_graphs_sha256, counts=totals, producer=u.file_sha(Path(__file__)),
+            quotation_owner=u.file_sha(Path(quotes.__file__)),files={p.name:u.file_sha(p) for p in out.iterdir()},
+            scope="Additional exact search after replacing balanced curly double quotes in current terms."
+                  " All changes are indexed. A chain is disjoint and ordered within one old text."
+                  " No edition selection, model supervision, or assignment of meaning.",
+            legacy_outputs_imported=False,cross_edition_equivalence=False,**_USLM_LIMITS)
+    (out/"manifest.json").write_bytes(u.wire(result))
+    return result

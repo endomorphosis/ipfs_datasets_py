@@ -410,3 +410,64 @@ def test_shared_language_not_a_license_to_assume_roles(tmp_path):
     for lead in ["A buyer may sell or—", "A buyer may sell and shall buy—", "In this section—"]:
         other = d._list_occurrence(*_mini_list(tmp_path, lead))
         assert "program" not in other and other["gap"] in {"open_attachment", "several_modals", "missing_modal"}
+
+
+
+@pytest.mark.parametrize("lead,group,width", [
+    ("The term “item” means—","definition",3),
+    ("An agent shall deliver—","modal",3),
+    ("A buyer may not sell unless—","qualified",9),
+    ("An agent shall maintain records if—","qualified",3)])
+def test_coordinated_source_graph_keeps_roles_and_local_endpoints(tmp_path,lead,group,width):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci, corpus_graph as graph
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+
+    args = _mini_list(tmp_path,lead)
+    material = args[2]
+    row = d._list_occurrence(*args)
+    meta = {"members":[{"member":"usc01.xml","xml_sha256":"a"*64}], "archive_sha256":"4"*64,
+            "release":"119-102","normalization":u.SCHEMA}
+    indices = list(range(width))
+    line, seen = d._binding_rows(row,material,"g1",indices)
+    refs = {"indices":indices,"group":"g1","line_sha256":u.sha(line),"record_sha256":u.sha(u.wire(row)),
+            "readback_sha256":u.sha(seen)}
+    terms = {}
+    for i,pr in enumerate(contrast.list_programs(row)):
+        role = json.loads(contrast._list_request(pr))["argument_roles"]
+        terms[pr] = {"program":list(pr),"index":i,"markers":[r["symbol"] for r in role]}
+    job = row,[v[0] for v in material.values()],refs,[{"unit":v[0].key} for v in material.values()]
+    record, packed = ci._coordinated_graph(job,meta,terms)
+    saved = json.loads(record)
+    assert saved["sha256"]==u.sha(packed) and saved["family"]==group and len(saved["programs"])==width
+    bundle = json.loads(packed)
+    snapshot = graph.validate_graph_snapshot(bundle["snapshot"])
+    assert snapshot["record_cid"]==saved["snapshot_cid"] and not snapshot["admitted"]
+    nodes = {v["record_cid"]:v for v in snapshot["nodes"]}
+    assert sum(n["node_type"]=="source_version" for n in nodes.values())==3
+    choices = {r["record_cid"]:r for r in bundle["records"] if "slot_cids" in r}
+    assert len(choices)==width
+    roles = Counter(e["relation"] for e in snapshot["edges"])
+    assert not roles["APPLIES_WITHIN"] and not roles["USES_DEFINITION"]
+    for r in saved["programs"]:
+        alt = choices[r["interpretation_cid"]]
+        assert not alt["human_review_required"] and not alt["meaning_selected"]
+        assert nodes[r["node_cid"]]["alternative_id"]==r["interpretation_cid"]
+        if group=="definition":
+            assert roles["DEFINES"]==width and saved["symbol"].startswith("D")
+            if r["program"][2]=="collective":
+                assert alt["slot_cids"]["GroupMarker"]==saved["item_cids"]
+        else:
+            assert roles["HAS_ACTOR"]==width and alt["slot_cids"]["AppliesMarker"]==[]
+            assert roles["HAS_ACTION"]==width*(1 if group=="qualified" else 2)
+            if group=="qualified":
+                assert roles["HAS_EXCEPTION" if "unless" in lead else "HAS_CONDITION"]==width*2
+                assert alt["slot_cids"]["ConductMarker"]==[saved["anchor_cids"]["prefix"]]
+    wrong = deepcopy(terms)
+    wrong[next(iter(wrong))]["markers"].reverse()
+    with pytest.raises(ValueError,match="marker language"):
+        ci._coordinated_graph(job,meta,wrong)
+    with pytest.raises(ValueError):
+        ci._coordinated_graph((row,list(reversed(job[1])),refs,job[3]),meta,terms)
+    with pytest.raises(ValueError,match="readback"):
+        ci._coordinated_graph((row,job[1],dict(refs,readback_sha256="0"*64),job[3]),meta,terms)
+    assert ci._coordinated_graph(job,meta,terms)==(record,packed)

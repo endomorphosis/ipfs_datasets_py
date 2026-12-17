@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+The [numbered graphs](guides/uscode_source_coordinates.md#source-graphs-for-numbered-clauses)
+link 118,776 readings to 140,787 current blocks. Earlier fragments
+include 5,738 definition introductions with 17,214 readings now bound
+to ordered list templates. The literal cache had zero complete definition
+lists. A separate quotation comparison found 916 ordered candidates.
+Neither profile decides legal identity, applicability or correctness.
+
 The [archive replay](guides/uscode_source_coordinates.md#reusing-the-archived-span-and-entity-caches)
 accounts for 1,232,806 distinct progress IDs using two counter hypotheses.
 Keep the 1,356 IDs with multiple positions unresolved. The range map

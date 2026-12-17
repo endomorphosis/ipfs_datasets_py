@@ -2,6 +2,12 @@
 
 ## Alternative readings and proofs without review
 
+[Numbered clause graphs](guides/uscode_source_coordinates.md#source-graphs-for-numbered-clauses)
+combine `Context.bind`, the local `corpus_graph` snapshot and the compiled
+list readback. Each occurrence belongs to its own source version.
+`corpus_index` keeps the archive association outside the semantic payload
+and uses `semantic_integrity` to find paired quotation marks.
+
 For [archive navigation](guides/uscode_source_coordinates.md#reusing-the-archived-span-and-entity-caches),
 `corpus_index` reuses `legacy_span_intake`, `uscode_identity_recovery`,
 `uscode_ingest`, `legal_parent_text_views` and `legal_entity_index_intake`.

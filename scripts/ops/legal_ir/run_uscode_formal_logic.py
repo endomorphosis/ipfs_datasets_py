@@ -575,6 +575,17 @@ def release_main(argv: list[str]) -> int:
         overlaps.add_argument("--"+name, type=Path, required=True)
         overlaps.add_argument("--"+name+"-sha256", required=True)
     overlaps.add_argument("--out", type=Path, required=True)
+    lg = commands.add_parser("list-graphs", help="join verified alternatives to local source and expression graphs")
+    coordinated_inputs(lg, compiled=True)
+    for name in ("cache-links","overlaps"):
+        lg.add_argument("--"+name, type=Path, required=True)
+        lg.add_argument("--"+name+"-sha256", required=True)
+    lg.add_argument("--workers", type=int, default=1, choices=range(1,13))
+    qs = commands.add_parser("cache-quotes", help="compare paired quotation variants without changing exact matches")
+    for name in ("source","bodies","cache-links","counters","overlaps","list-graphs"):
+        qs.add_argument("--"+name,type=Path,required=True)
+        qs.add_argument("--"+name+"-sha256",required=True)
+    qs.add_argument("--out",type=Path,required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1033,6 +1044,26 @@ def release_main(argv: list[str]) -> int:
                            for k in (s, s+"_sha256")}
                 result = navigation.bridge_uslm_cache_occurrences(out=args.out, **options)
                 print(json.dumps({"sha256": uslm.file_sha(args.out/"manifest.json"), "counts": result["counts"]}))
+                return 0
+        if args.command == "list-graphs":
+            from ipfs_datasets_py.logic.autoformal import corpus_index
+            n = args.workers
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=n+1, memory_mb=12400+950*n,
+                                        child_process_slots=0 if n==1 else n+1, timeout=180):
+                result = corpus_index.build_list_graphs(out=args.out, workers=n, **coordinated_options(),
+                        coordinated=args.coordinated, coordinated_sha256=args.coordinated_sha256,
+                        cache_links=args.cache_links, cache_links_sha256=args.cache_links_sha256,
+                        overlaps=args.overlaps, overlaps_sha256=args.overlaps_sha256)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"manifest.json"),"counts":result["counts"]}))
+                return 0
+        if args.command == "cache-quotes":
+            from ipfs_datasets_py.logic.autoformal import corpus_index
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=7600,
+                                        child_process_slots=0, timeout=180):
+                options = {k:getattr(args,k) for s in ("source","bodies","cache_links","counters","overlaps",
+                           "list_graphs") for k in (s, s+"_sha256")}
+                result = corpus_index.compare_uslm_quotations(out=args.out, **options)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"manifest.json"),"counts":result["counts"]}))
                 return 0
     raise ValueError("unknown release command")
 

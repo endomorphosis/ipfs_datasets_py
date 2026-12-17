@@ -242,3 +242,26 @@ def test_archived_literal_spans_partial_aliases_and_repeated_unicode():
         list(ci._section_hits(a["text"],slots,{2:2},[]))
     with pytest.raises(ValueError):
         list(ci._section_hits(a["text"],slots,{},[("key","f"," ",0)]))
+
+
+
+@pytest.mark.parametrize("phrase,expected",[
+    ('A “fruït” and “B”',('A "fruït" and "B"',[2,8,14,16])),
+    ('X “Y” “Z',('X "Y" “Z',[2,4])),
+    ('The word "unchanged" and a single ’',None),
+    ('open “phrase',None),
+])
+def test_quotation_profile_preserves_all_other_characters(phrase,expected):
+    assert ci._quote_variant(phrase)==expected
+
+
+def test_archive_chains_require_one_parent_and_disjoint_order():
+    def locate(r,start,end):
+        return dict(source_row=r,source_start=start,source_end=end)
+    a,b,c,d = locate(0,0,3),locate(0,5,9),locate(1,10,15),locate(0,0,6)
+    assert ci._ordered_locations([[d,a],[b]])
+    assert not ci._ordered_locations([[d],[b]])
+    assert not ci._ordered_locations([[a],[c]])
+    assert not ci._ordered_locations([[b],[a]])
+    assert not ci._ordered_locations([[a],[]])
+    assert not ci._ordered_locations([])

@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Numbered clause graphs](docs/guides/uscode_source_coordinates.md#source-graphs-for-numbered-clauses)
+join scoped term readings, source selectors and checked Lean templates.
+Alternate punctuation is a separate archive query.
+
 Start with the [existing release CLI](docs/guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments).
 This path preserves alternative interpretations and checks their implications
 without requiring independent review. Each receipt distinguishes source
