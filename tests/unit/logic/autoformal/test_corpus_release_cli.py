@@ -6295,3 +6295,147 @@ def test_prepare_physical_span_crosswalk_v4_refuses_inexact_selection(
     with pytest.raises(release.ReleaseCoordinatorError):
         release.prepare_physical_span_crosswalk_v4(raw,
             expected_unit_selection_sha256=pin, paired_payload_inputs=material["paired_location"])
+
+
+@pytest.mark.parametrize("operation", ("artifact", "receipt"))
+@pytest.mark.parametrize("boundary", ("after-link", "after-directory-sync"))
+def test_local_coordinator_refuses_published_payload_rewritten_in_place(
+        tmp_path, monkeypatch, operation, boundary):
+    release, path, publish = _local_coordinator_publication(tmp_path, operation)
+    original_link, original_sync = os.link, os.fsync
+    observed = []
+
+    def rewrite():
+        if observed or not path.exists():
+            return
+        before = path.stat()
+        original = path.read_bytes()
+        if operation == "receipt":
+            digest = json.loads(original)["artifacts"][0]["sha256"].encode("ascii")
+            replacement = (b"f" if digest.startswith(b"0") else b"0") + digest[1:]
+            changed = original.replace(digest, replacement, 1)
+        else:
+            assert original == b"payload"
+            changed = b"PAYLOAD"
+        assert changed != original and len(changed) == len(original)
+        path.write_bytes(changed)
+        assert os.path.samestat(before, path.stat())
+        assert path.read_bytes() == changed
+        observed.append(original)
+
+    def link_then_rewrite(source, destination, *args, **kwargs):
+        original_link(source, destination, *args, **kwargs)
+        if destination == path.name:
+            rewrite()
+
+    def sync_then_rewrite(descriptor):
+        original_sync(descriptor)
+        if os.path.samestat(os.fstat(descriptor), path.parent.stat()):
+            rewrite()
+
+    with monkeypatch.context() as patch:
+        if boundary == "after-link":
+            patch.setattr(os, "link", link_then_rewrite)
+        else:
+            patch.setattr(os, "fsync", sync_then_rewrite)
+        with pytest.raises((release.ReleaseCoordinatorError, OSError)):
+            publish()
+
+    assert len(observed) == 1
+    assert not path.exists()
+    assert not list(path.parent.glob(".release-*"))
+    if operation == "receipt":
+        assert (tmp_path / "payload").read_bytes() == b"payload"
+    result = publish()
+    assert path.read_bytes() == observed[0]
+    if operation == "artifact":
+        assert result["sha256"] == hashlib.sha256(observed[0]).hexdigest()
+    else:
+        assert json.loads(path.read_bytes()) == result
+
+
+@pytest.mark.parametrize("fault", [
+    "fdopen-refuses", "fdopen-consumes", "initial-fstat", "stage-replaced",
+])
+def test_retained_handoff_stage_failure_closes_owned_descriptor_and_allows_retry(tmp_path, monkeypatch, fault):
+    import errno
+
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    destination = tmp_path / "saved-eligibility.json"
+    old = tmp_path / "earlier-handoff.json"
+    old.write_bytes(b"independently retained handoff")
+    old_identity = old.stat()
+    foreign = tmp_path / "replacement.json"
+    foreign_bytes = b"independent replacement"
+    if fault == "stage-replaced":
+        foreign.write_bytes(foreign_bytes)
+        foreign_identity = foreign.stat()
+
+    opening, wrapping, inspecting, close = cli.os.open, cli.os.fdopen, cli.os.fstat, cli.os.close
+    opened = []
+    failure = OSError(errno.EIO, "injected retained handoff stage failure")
+
+    def record_open(name, flags, *args, **kwargs):
+        descriptor = opening(name, flags, *args, **kwargs)
+        if flags & os.O_CREAT and flags & os.O_EXCL:
+            opened.append((tmp_path / name, descriptor, inspecting(descriptor)))
+        return descriptor
+
+    def fail_wrap(descriptor, *args, **kwargs):
+        if not opened or descriptor != opened[0][1]:
+            return wrapping(descriptor, *args, **kwargs)
+        if fault == "stage-replaced":
+            os.replace(foreign, opened[0][0])
+        if fault == "fdopen-consumes" and kwargs.get("closefd", True):
+            close(descriptor)
+        raise failure
+
+    def fail_initial_inspection(descriptor):
+        if opened and descriptor == opened[0][1]:
+            raise failure
+        return inspecting(descriptor)
+
+    raw = b'{"retained":"verified"}'
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(cli.os, "open", record_open)
+            if fault == "initial-fstat":
+                patch.setattr(cli.os, "fstat", fail_initial_inspection)
+            else:
+                patch.setattr(cli.os, "fdopen", fail_wrap)
+            with pytest.raises(OSError) as caught:
+                cli._write_new_handoff(destination, raw, maximum_bytes=1024)
+
+        assert caught.value is failure
+        assert len(opened) == 1
+        stage, descriptor, _ = opened[0]
+        with pytest.raises(OSError) as closed:
+            inspecting(descriptor)
+        assert closed.value.errno == errno.EBADF
+        assert not destination.exists()
+        assert old.read_bytes() == b"independently retained handoff"
+        assert os.path.samestat(old.stat(), old_identity)
+        if fault == "stage-replaced":
+            assert stage.read_bytes() == foreign_bytes
+            assert os.path.samestat(stage.stat(), foreign_identity)
+        elif fault != "initial-fstat":
+            assert not stage.exists()
+
+        cli._write_new_handoff(destination, raw, maximum_bytes=1024)
+        assert destination.read_bytes() == raw
+        if fault == "stage-replaced":
+            assert stage.read_bytes() == foreign_bytes
+            assert os.path.samestat(stage.stat(), foreign_identity)
+    finally:
+        # Close a leaked test-owned descriptor even when running on a
+        # failing baseline. A different open file may reuse its number.
+        for _, descriptor, identity in opened:
+            try:
+                remaining = inspecting(descriptor)
+            except OSError as error:
+                if error.errno != errno.EBADF:
+                    raise
+            else:
+                if os.path.samestat(remaining, identity):
+                    close(descriptor)

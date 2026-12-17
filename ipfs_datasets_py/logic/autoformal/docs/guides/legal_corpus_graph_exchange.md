@@ -393,3 +393,17 @@ in each selected default-viewer row with the release point in the verified
 package manifest. A foreign or mutable value blocks the release replay,
 even when the row's source CID and text match. Legacy rows that omit the
 field use the manifest's release identity for this check.
+
+## Local publication readback and failed saves
+
+The local coordinator reads the published artifact or receipt back by name
+and verifies its bytes after syncing the directory. An in-place rewrite
+of the same inode fails the check. Cleanup checks the staged inode before
+removing an entry, so a different file installed by another writer is
+preserved.
+
+The retained-request and retained-eligibility CLI saves keep explicit
+ownership of the staging descriptor through the final readback. An
+interrupted save closes the descriptor and removes the entries whose
+ownership it can verify. An unresolved staging identity leaves its pending
+entry available for inspection while preserving the original error.

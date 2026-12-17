@@ -155,7 +155,7 @@ def _remove_owned_file(directory_fd, name, inode):
 
 
 def _write_new_handoff(path, raw, *, maximum_bytes):
-    """Read back an exclusive stage and publish a closed file without overwrite."""
+    """Read back an exclusive stage and publish verified bytes without overwrite."""
     if not 0 < len(raw) <= maximum_bytes:
         raise CLIError("retained eligibility handoff exceeds its byte bound")
     with _file_location(path) as (directory_fd, name):
@@ -168,14 +168,16 @@ def _write_new_handoff(path, raw, *, maximum_bytes):
         stage = ".retained-type-eligibility-" + secrets.token_hex(16) + ".pending"
         descriptor = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                              0o600, dir_fd=directory_fd)
+        descriptor_open = True
         linked = False
         inode = None
         try:
-            with os.fdopen(descriptor, "wb") as stream:
-                inode = _file_inode(os.fstat(stream.fileno()))
-                stream.write(raw)
+            inode = _file_inode(os.fstat(descriptor))
+            with os.fdopen(descriptor, "wb", closefd=False) as stream:
+                if stream.write(raw) != len(raw):
+                    raise CLIError("incomplete retained eligibility handoff write")
                 stream.flush()
-                os.fsync(stream.fileno())
+                os.fsync(descriptor)
             if _read_named_file(directory_fd, stage, maximum_bytes) != raw:
                 raise CLIError("staged retained eligibility handoff differs from replay")
             if _file_inode(os.stat(stage, dir_fd=directory_fd, follow_symlinks=False)) != inode:
@@ -193,14 +195,31 @@ def _write_new_handoff(path, raw, *, maximum_bytes):
                         or _file_inode(os.stat(current_name, dir_fd=current_fd, follow_symlinks=False)) != inode
                         or _read_named_file(current_fd, current_name, maximum_bytes) != raw):
                     raise CLIError("published retained eligibility handoff differs from replay")
-        except BaseException:
+            descriptor_open = False
+            os.close(descriptor)
+        except BaseException as error:
+            if inode is None and descriptor_open:
+                try:
+                    inode = _file_inode(os.fstat(descriptor))
+                except OSError as cleanup:
+                    error.add_note(f"retained stage ownership could not be established: {cleanup}")
             if linked:
-                _remove_owned_file(directory_fd, name, inode)
-                os.fsync(directory_fd)
-            raise
-        finally:
+                try:
+                    _remove_owned_file(directory_fd, name, inode)
+                except OSError as cleanup:
+                    error.add_note(f"published retained handoff rollback failed: {cleanup}")
             if inode is not None:
-                _remove_owned_file(directory_fd, stage, inode)
+                try:
+                    _remove_owned_file(directory_fd, stage, inode)
+                    os.fsync(directory_fd)
+                except OSError as cleanup:
+                    error.add_note(f"retained stage cleanup could not complete: {cleanup}")
+            if descriptor_open:
+                try:
+                    os.close(descriptor)
+                except OSError as cleanup:
+                    error.add_note(f"retained stage descriptor close failed: {cleanup}")
+            raise
 
 
 def _replay_retained_type_eligibility(args):

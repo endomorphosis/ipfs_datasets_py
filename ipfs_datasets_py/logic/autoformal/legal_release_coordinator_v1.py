@@ -146,6 +146,8 @@ def _publish_immutable_bytes(directory: int, name: str, payload: bytes, *, exist
                     os.unlink(staged, dir_fd=directory)
                 os.fsync(directory)
                 _need(_entry_matches(directory, name, identity), "publication entry changed")
+                _verify_published_artifact(directory, name, len(payload), hashlib.sha256(payload).hexdigest())
+                _need(_entry_matches(directory, name, identity), "publication entry changed")
             except BaseException:
                 if _entry_matches(directory, name, identity):
                     os.unlink(name, dir_fd=directory)
