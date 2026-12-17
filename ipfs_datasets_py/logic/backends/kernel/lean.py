@@ -1159,18 +1159,30 @@ def _native_executable_snapshot(executable: str) -> tuple[str, str, int, FrozenM
         path = Path(executable).resolve(strict=True)
         if not path.is_absolute():
             raise LeanKernelError("absolute native executable required")
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
-            first = os.fstat(stream.fileno())
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            first = os.fstat(descriptor)
             if not stat.S_ISREG(first.st_mode) or first.st_nlink != 1 or not 0 < first.st_size <= LEAN_MAX_EXECUTABLE_BYTES:
                 raise LeanKernelError("bounded ordinary native executable required")
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            last = os.fstat(stream.fileno())
+            digest = hashlib.sha256()
+            remaining = first.st_size
+            while remaining:
+                block = os.read(descriptor, min(remaining, 1024 * 1024))
+                if not block:
+                    raise LeanKernelError("native executable shortened during hashing")
+                digest.update(block)
+                remaining -= len(block)
+            if os.read(descriptor, 1):
+                raise LeanKernelError("native executable grew during hashing")
+            last = os.fstat(descriptor)
+        finally:
+            os.close(descriptor)
         stamp = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
         if stamp(first) != stamp(last) or stamp(last) != stamp(path.lstat()):
             raise LeanKernelError("native executable changed during hashing")
         observed = FrozenMap(dict(device=last.st_dev, inode=last.st_ino, size=last.st_size,
                                   mtime_ns=last.st_mtime_ns, ctime_ns=last.st_ctime_ns))
-        return str(path), digest, last.st_size, observed
+        return str(path), digest.hexdigest(), last.st_size, observed
     except (OSError, ValueError) as error:
         raise LeanKernelError("native executable identity could not be observed") from error
 

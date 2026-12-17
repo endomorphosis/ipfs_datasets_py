@@ -1281,6 +1281,45 @@ def test_lean_v3_native_binary_digest_is_raw_bytes_and_detects_replacement(tmp_p
 
 
 
+@pytest.mark.parametrize(("replacement", "expected_read"), [
+    pytest.param(b"stub" + b"growth" * 200, 5, id="growth-probe-only"),
+    pytest.param(b"st", 2, id="early-eof"),
+])
+def test_lean_native_hash_read_stops_at_the_observed_size(
+    tmp_path, monkeypatch, replacement, expected_read,
+):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    executable = tmp_path / "fictional-native-bytes"
+    executable.write_bytes(b"stub")
+    real_fstat = os.fstat
+    witness_fd = None
+    native_fd = None
+
+    def change_after_size_observation(fd):
+        nonlocal witness_fd, native_fd
+        info = real_fstat(fd)
+        if witness_fd is None:
+            # The duplicate retains the file offset after the owner closes.
+            native_fd = fd
+            witness_fd = os.dup(fd)
+            executable.write_bytes(replacement)
+        return info
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(lean.os, "fstat", change_after_size_observation)
+            with pytest.raises(LeanKernelError):
+                lean._native_executable_snapshot(str(executable))
+        assert witness_fd is not None
+        assert os.lseek(witness_fd, 0, os.SEEK_CUR) == expected_read
+        with pytest.raises(OSError):
+            real_fstat(native_fd)
+    finally:
+        if witness_fd is not None:
+            os.close(witness_fd)
+
+
 def test_lean_v3_explicit_trusted_policy_applies_to_guard_dependencies():
     source="import Init.Classical\ntheorem wanted {p : Prop} [h : Nonempty (Decidable p)] : Nonempty (Decidable p) := h\n"
     proposition="Nonempty (Decidable (∀ p : Prop, p ∨ ¬p))"
