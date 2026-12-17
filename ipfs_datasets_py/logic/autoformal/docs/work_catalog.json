@@ -538,7 +538,12 @@
         "ipfs-uscode-ranked-proof-examples-20261217",
         "ipfs-uscode-typed-ceilings-20261217",
         "ipfs-uscode-section-wording-20261217",
-        "ipfs-uscode-shared-layouts-20261217"
+        "ipfs-uscode-shared-layouts-20261217",
+        "ipfs-uscode-subject-scope-20261217",
+        "ipfs-uscode-definition-ranking-20261217",
+        "ipfs-uscode-referral-comparison-20261217",
+        "ipfs-uscode-copy-replay-20261217",
+        "ipfs-uscode-boundary-edit-20261217"
       ],
       "id": "source-coordinates",
       "notes": "Supplied-text coordinate and explicit cache/worker transport owners are implemented; see uscode-source-coordinates for distinct qualification scopes and portable report bytes. Raw physical-row capture/default corpus integration and automatic publication remain open. Newer opt-in raw/paired/context/join transport is separately qualified and committed on431c9c7; see selected_git_delivery. Legacy historical transport flags retain their original observation scope; default adoption/publication and semantic/crosswalk gates remain separate.",
@@ -11244,7 +11249,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-17T22:54:57+00:00",
+  "last_updated_at_utc": "2026-12-17T23:22:45+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41240,6 +41245,61 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "174,848 named structural Lean checks on 175,766 training attempts in the original GraphRAG release. Recovery produced 173,492 exact physical locations with a known section. Preserves 918 refusals and all out-of-screen counts. No legal approval or semantic test.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 709,
+      "id": "ipfs-uscode-subject-scope-20261217",
+      "observed_bytes": 10469,
+      "observed_sha256": "cd9c1d38bf4dec97f5730b3fb803204917557f3625662b7535b1f5e1acce74d6",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/negative-scope-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "97 negative subjects, 291 named conditional Lean checks, three rejected substitutions and 3,347 unique software cases. No legal authority.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 710,
+      "id": "ipfs-uscode-definition-ranking-20261217",
+      "observed_bytes": 7958,
+      "observed_sha256": "f916b04b76ab2d05f35b33b6e06b4fdf879e35150fd7038ff25289c01991e859",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/definition-referrals-before-comparison.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Frozen training rankings from the original keyword postings and section vectors. The separate historical comparison had no role in ranking.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 711,
+      "id": "ipfs-uscode-referral-comparison-20261217",
+      "observed_bytes": 12698,
+      "observed_sha256": "1357e9af3bef9343a4e3716e7eecbb180a6dd7a48f774c1786b13f6b609d71cc",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/definition-referrals-detached-comparison.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "209 of 320 physical targets within the first eight combined results after term restriction. 3,236 referral dispositions retained. No citation repairs.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 712,
+      "id": "ipfs-uscode-copy-replay-20261217",
+      "observed_bytes": 133576,
+      "observed_sha256": "ff02a962b101b1f93a90d4b47b9abd1f1d4c16270afa209ee9a41783b6ce8e09",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/index-replay-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "24 small CPU copying trials at two widths, four training variants and three starts. The earlier misses and retention panels came from the training split.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 713,
+      "id": "ipfs-uscode-boundary-edit-20261217",
+      "observed_bytes": 41738,
+      "observed_sha256": "9b269316e448ea3802ecad6611d2083a866ed3ec94345171b5a2c4643ba3327d",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/index-boundary-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Bounded interventions on four readout rows with matched controls. All edited copies discarded. No checkpoint or legal training promotion.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

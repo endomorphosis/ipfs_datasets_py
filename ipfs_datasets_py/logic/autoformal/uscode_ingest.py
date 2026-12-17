@@ -484,6 +484,137 @@ def retrieve_related_uscode_sections(
     return page
 
 
+def _quoted_definition_terms(terms):
+    """Literal, case-sensitive requests in the publisher's decoded text."""
+    import unicodedata
+
+    quotes = {}
+    for term in terms:
+        # Terms like “veterans’ disability compensation” include a
+        # possessive apostrophe. Preserve its glyph and all whitespace.
+        if (type(term) is not str or not 1 <= len(term) <= 128 or term != term.strip()
+                or any(c in '“”‘"' or unicodedata.category(c).startswith("C") for c in term)
+                or any(c in "'’" and (not i or not term[i - 1].isalnum() or i + 1 == len(term)
+                    or not (term[i + 1].isalnum() or term[i + 1].isspace())) for i, c in enumerate(term))
+                or not any(c.isalnum() for c in term)):
+            raise ValueError("expected a nonempty, unquoted definition term of up to 128 characters")
+        for left, right in (("“", "”"), ("‘", "’"), ('"', '"'), ("'", "'")):
+            quotes[left + term + right + " means"] = term
+    return quotes
+
+
+def _definition_markers(page, quotes, with_graph):
+    """Describe introductions, including those embedded within longer sentences."""
+    import bisect
+
+    nodes = _quote_section_nodes(page) if with_graph else {}
+    sections = {term: set() for term in quotes.values()}
+    markers, rejected = [], []
+    for hit in page["results"]:
+        doc, selectors = uscode_occurrence_span_selectors(hit)
+        spans = doc["spans"]
+        starts = [s["source_char_start"] for s in spans]
+        for item in hit["quote_matches"]:
+            phrase = page["queries"][item["query_index"]]["quote"]
+            start, end = item["char_start"], item["char_end"]
+            term = quotes[phrase]
+            entry = {
+                "term": term, "entry_cid": hit["entry_cid"], "legal_id": hit["legal_id"],
+                "section_node_cid": nodes.get(hit["legal_id"]),
+                "location": dict(item), "containing_selector": None,
+            }
+            # Preserve substring evidence but reject attached words such
+            # as “means-tested” before selecting the ranked population.
+            if re.match(r"[\w'’‐‑-]", hit["text"][end:end + 1]):
+                rejected.append({**entry, "reason": "continuation_after_means"})
+                continue
+            i = bisect.bisect_right(starts, start) - 1
+            if i >= 0 and end <= spans[i]["source_char_end"]:
+                entry["containing_selector"] = selectors[i]
+            markers.append(entry)
+            sections[term].add(hit["legal_id"])
+    if len(markers) + len(rejected) != page["match_count"]:
+        raise USCodeSourceCoordinatesError("marker count differs from literal scan")
+    return sections, markers, rejected
+
+
+def retrieve_uscode_definition_candidates(
+    entry_cids: Sequence[str], terms: Sequence[str], *, repo_id: str, revision: str,
+    release_root: Any, train_partitions: Any | None = None, top_k: int = 8, with_graph: bool = False,
+) -> dict[str, Any]:
+    """Locate and rank possible definitions in a local published ipfs_uscode release.
+
+    One exact term per distinct origin. Locate quoted terms followed by
+    the literal ' means' in one verified pass, retaining all coordinates.
+    Rank complete matching section groups with the existing BM25 postings
+    and stored vectors. As usual, similarity excludes the origin's whole
+    section. Every matching occurrence, including local ones, stays in
+    markers. A returned alias can lack the marker. See has_exact_marker.
+
+    These are starting positions, not complete definitions or an answer
+    about which law applies. Capitalization, quote spelling, inflection,
+    embedded amendment text, date and scope all require separate review.
+    """
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryLimits
+
+    manifest = published_uscode_manifest(repo_id, revision)
+    if manifest is None or release_root is None:
+        raise ValueError("a recognized pinned local ipfs_uscode release is required")
+    if (type(entry_cids) not in (tuple, list) or not 1 <= len(entry_cids) <= 64
+            or any(type(k) is not str or not re.fullmatch(r"sha256:[0-9a-f]{64}", k) for k in entry_cids)
+            or len(set(entry_cids)) != len(entry_cids) or type(terms) not in (tuple, list)
+            or len(terms) != len(entry_cids) or type(with_graph) is not bool
+            or type(top_k) is not int or not 1 <= top_k <= 1000):
+        raise ValueError("supply one term per distinct origin, up to 64 origins, and top_k in 1..1000")
+    origins, terms = tuple(entry_cids), tuple(terms)
+    quotes = _quoted_definition_terms(terms)
+    release_id = f"hf:{repo_id}@{revision}#manifest-sha256:{manifest.sha256}"
+    entries = selection = None
+    if train_partitions is not None:
+        entries, selection = _training_population(train_partitions, release_id)
+        if not set(origins).issubset(entries):
+            raise ValueError("definition query origin outside training population")
+
+    matches = retrieve_uscode_quotes(
+        list(quotes), repo_id=repo_id, revision=revision, release_root=release_root,
+        train_partitions=train_partitions, shared_scan=True, locate_spans=True, with_graph=with_graph,
+        include_cited_documents=not with_graph)
+    groups, markers, rejected = _definition_markers(matches, quotes, with_graph)
+    considered = [sorted(groups[term]) for term in terms]
+    limits = QueryLimits(max_rows=24_000_000, max_shards=2048, max_bytes=1200 * 1024**2,
+                         max_nodes=150000, max_edges=225000, max_time_ms=900000, max_depth=1)
+    client = UscodeQueryClient(_uscode_resolver(repo_id, revision, release_root, None), limits=limits)
+    ranked = client.published_similarity_many(
+        origins, manifest=manifest, top_k=top_k, with_graph=with_graph,
+        eligible_entry_cids=entries, candidate_legal_ids_by_query=considered,
+        context_queries=[term + " means" for term in terms], candidate_k=max(32, top_k))
+    if selection is not None:
+        ranked["population"].update(selection)
+    if (ranked["release_id"] != release_id or matches["release_id"] != release_id
+            or ranked.get("population") != matches.get("population")
+            or ranked["document_count"] != matches["document_count"]):
+        raise ValueError("definition lookup and ranking must cover the same release and population")
+    exact = {(m["term"], m["entry_cid"]) for m in markers}
+    for cid, term, query in zip(origins, terms, ranked["queries"], strict=True):
+        source_id = query["origin"]["legal_id"]
+        if query["origin"]["entry_cid"] != cid or query["candidate_pool"]["section_ids"] != sorted(groups[term]):
+            raise ValueError("definition candidates or origin changed during ranking")
+        query["definition_term"] = term
+        query["same_section_marker"] = source_id in groups[term]
+        for hit in query["results"]:
+            if hit["legal_id"] not in groups[term] or hit["legal_id"] == source_id:
+                raise ValueError("unmatched or self section in definition ranking")
+            hit["has_exact_marker"] = (term, hit["entry_cid"]) in exact
+    return {
+        "schema": "ipfs-uscode-definition-candidates/v1", "release_id": release_id,
+        "ranked": ranked, "literal": matches, "markers": markers, "rejected": rejected,
+        "scope": "Quoted introductions only. Governing use and the end of each definition remain unresolved.",
+        "legal_authority": False, "proof_authority": False, "training_qualified": False,
+        "governing_use_verified": False, "source_semantics_verified": False, "admitted": False,
+    }
+
+
 def _release_searcher(repo_id, revision, release_root, cache_dir, bound):
     from ipfs_datasets_py.retrieval.hf_graphrag.query import BoundedRemoteQueryEngine
 

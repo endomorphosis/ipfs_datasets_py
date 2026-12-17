@@ -784,7 +784,124 @@ def validate_shared_ground_comparison(report, requests, *, toolchain):
     return True
 
 
-__all__ = ["recover_shared_ground_terms", "prepare_shared_ground_comparison", "validate_shared_ground_comparison",
+
+# The five declared formulas below are produced by the ordinary compact,
+# relational, native-parser and Lean emitters. These proofs compare their
+# meanings as functions, without assuming any law of modal duality.
+_COUNTERMODEL = """def emptyModal : Interpretation Unit Unit where
+  agent := fun _ => ()
+  cognitive := fun _ _ _ _ => False
+  constant := fun _ => ()
+  function := fun _ _ => ()
+  atom := fun _ _ _ => True
+  modal := fun _ _ _ _ _ => False
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => ()
+  member := fun _ _ => False
+  subclass := fun _ _ => False"""
+
+_NEGATIVE_PROOFS = """theorem redistribute {Entity Agent : Type} (i : Interpretation Entity Agent) (t : Nat) :
+    Outer.formula_0 i t ↔ Point.formula_0 i t :=
+  ⟨fun h x hx hp => h ⟨x, hx, hp⟩,
+   fun h ⟨x, hx, hp⟩ => h x hx hp⟩
+
+theorem distinguish :
+    Outer.formula_0 emptyModal 0 ∧
+    ¬ Force.formula_0 emptyModal 0 ∧
+    ¬ Inner.formula_0 emptyModal 0 ∧
+    ¬ Dropped.formula_0 emptyModal 0 :=
+  ⟨fun ⟨_, _, hf⟩ => hf, fun h => h () True.intro, fun h => h () True.intro, fun h => h () True.intro⟩
+
+theorem withDuality {Entity Agent : Type} (i : Interpretation Entity Agent) (t : Nat)
+    (dual : ∀ (p : Nat → Prop) (s : Nat),
+      i.modal "deontic:F" [] none p s ↔ ¬ i.modal "deontic:P" [] none p s) :
+    Outer.formula_0 i t ↔ Force.formula_0 i t :=
+  (redistribute i t).trans
+    ⟨fun h x hx => (dual _ t).mpr (h x hx),
+     fun h x hx => (dual _ t).mp (h x hx)⟩"""
+
+
+def prepare_negative_subject_comparison(requests, *, toolchain):
+    """Declare a testable quantified hypothesis from each exact pair of source readings.
+
+    Input uses the unmodified literal layout. Its class and whole verb
+    phrase remain uninterpreted. Neither the old ground interpretation
+    nor a different use of permission is claimed equivalent to this one.
+    A separate kernel execution must check all the named declarations.
+    """
+    if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
+        raise ValueError("explicit version-pinned Lean toolchain required")
+    if _pins() != _IMPORTED_PINS:
+        raise ValueError("source family gate producer changed since import")
+    inputs = _inputs(requests)
+    if len(inputs) % 2:
+        raise ValueError("complete negative subject pairs required")
+    families = ("deontic_fol", "tdfol")
+    pins = dict(_IMPORTED_PINS)
+    parts = [_prelude(), "namespace LegalSourceFamily.NegativeSubject", _COUNTERMODEL]
+    goals, comparisons = [], []
+    for offset in range(0, len(inputs), 2):
+        left, right = inputs[offset:offset + 2]
+        if (left["family"], right["family"]) != families:
+            raise ValueError("expected an ordered pair of deontic_fol and tdfol")
+        if _json(left) != _json({**right, "family": left["family"]}):
+            raise ValueError("same negative subject, interpretation and occurrence required")
+        projection = bridge.project_negative_subject_permission(left["candidate"], left["occurrence_bindings"])
+        if projection["status"] != "reading_proposed":
+            raise ValueError("outside negative subject profile: " + projection["reason"])
+        ground = []
+        for entry in (left, right):
+            adapter = _regenerate_adapter(entry)
+            ground.append({"family": entry["family"], "bridge_sha256": _sha(_json(adapter)),
+                           "request_sha256": _sha(_json(entry))})
+        symbols = projection["symbols"]
+        vocabulary = bridge._scope_context(symbols)
+        formulas = bridge._scope_fragments(vocabulary, ("Outer", "Point", "Force", "Inner", "Dropped"))
+        identity = _sha(_json([left, right]))
+        name = "Case_" + identity
+        parts.append("namespace " + name)
+        for label, row in formulas.items():
+            for path, checksum in row.pop("producer_pins").items():
+                if pins.setdefault(path, checksum) != checksum:
+                    raise ValueError("producer mismatch between declarations")
+            parts.append(f"namespace {label}\n" + row["lean_body"] + f"\nend {label}")
+        recovered = bridge.recover_negative_subject_terms(formulas["Outer"]["lean_body"], symbols=symbols)
+        if recovered["option"] != left["candidate"]["source_text"]:
+            raise ValueError("outer reading did not recover the exact surface wording")
+        parts.extend((_NEGATIVE_PROOFS, "end " + name))
+        current = [f"LegalSourceFamily.NegativeSubject.{name}.{key}"
+                   for key in ("redistribute", "distinguish", "withDuality")]
+        goals.extend(current)
+        comparisons.append({"goals": current, "request_sha256": identity, "literal_requests": ground,
+                            "projection": projection, "context": vocabulary, "readings": formulas,
+                            "inverse_sha256": _sha(_json(recovered))})
+
+    parts.append("end LegalSourceFamily.NegativeSubject")
+    parts.extend("#print axioms " + name for name in goals)
+    source = "\n\n".join(parts) + "\n"
+    if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source):
+        raise ValueError("unsafe or oversized negative subject comparison")
+    if _pins() != _IMPORTED_PINS or any(_sha(Path(k).read_bytes()) != h for k, h in pins.items()):
+        raise ValueError("negative subject producer changed")
+    return {**_SCOPE, "schema": "legal-negative-subject-comparison/v1", "input_sha256": _sha(_json(inputs)),
+            "scope": "Hypothetical denial of permission for the full verb phrase. Subject is grammatical. "
+                     "The counterexample uses one object and false modalities. Only withDuality assumes F iff not P.",
+            "unsupported": ["quantified_dcec", "agent_identification", "inner_qualifiers", "source_meaning"],
+            "backend_executed": False, "training_qualified": False, "original_reading_equivalence_verified": False,
+            "toolchain": toolchain, "producer_pins": pins, "families": list(families),
+            "comparisons": comparisons, "lean_source": source, "lean_sha256": _sha(source)}
+
+
+def validate_negative_subject_comparison(report, requests, *, toolchain):
+    """Regenerate the original source bindings, all alternatives and all proof obligations."""
+    expected = prepare_negative_subject_comparison(requests, toolchain=toolchain)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("negative subject comparison differs from authoritative regeneration")
+    return True
+
+
+__all__ = ["prepare_negative_subject_comparison", "validate_negative_subject_comparison",
+           "recover_shared_ground_terms", "prepare_shared_ground_comparison", "validate_shared_ground_comparison",
            "recover_ceiling_terms", "prepare_ground_family_comparison", "validate_ground_family_comparison",
            "prepare_literal_guard_comparison", "validate_literal_guard_comparison",
            "prepare_source_family_legal", "validate_preparation", "build_source_family_legal",

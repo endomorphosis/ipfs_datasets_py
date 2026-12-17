@@ -1205,6 +1205,12 @@ def _published_export(root, *, defect=None, vectors=False, graph=False, split_ve
         documents.append(dict(entry_cid=cid, legal_id=lid, title="5", section=sec, document_index=i,
                               field_lengths={name: 10 if name == "body" else 0 for name in FIELD_ORDER}))
         postings.append(dict(term="record", entry_cid=cid, tf=i+1))
+    if defect == "definition_candidates":
+        corpus[0]["text"] = ("Café 𝄞. The term “record” means a saved entry. "
+                             "They proposed: “The term “record” means a file.” ‘aid’ means-tested.")
+        corpus[1]["text"] = "In this version no definition appears."
+        corpus[2]["text"] = ("No record may be sold. The term ‘notice’ means a letter. "
+                             "The term 'letter' means an envelope. The term \"agency\" means a public body.")
     if defect == "section_wording":
         # The first two records share one public graph node. The third has another.
         corpus[0]["text"] = ("Café 𝄞. The agency shall retain records. The agency may retain records. "
@@ -2720,3 +2726,261 @@ def test_section_wording_no_cited_documents_needs_explicit_boolean_and_graph(tmp
     with pytest.raises(UscodeQueryInputError, match="include_cited_documents"):
         _published_client(root, tmp_path / "control").published_quotes(
             ["record"], manifest=pin, with_graph=graph, include_cited_documents=value)
+
+
+@pytest.mark.parametrize("lexical", [False, True])
+@pytest.mark.parametrize("split", [False, True])
+def test_distinct_candidate_sections_match_isolated_searches_with_one_vector_pass(tmp_path, lexical, split):
+    import hashlib
+    import json
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, split_vectors=split, distinct=True)
+    a, b, c = [f"sha256:{n:064x}" for n in range(1, 4)]
+    client = _published_client(root, tmp_path / "cache", embedder=lambda *_: pytest.fail("new encoding"))
+    sections = [["usc:us:5:552"], ["usc:us:5:551"], []]
+    opts = dict(manifest=pin, top_k=1, candidate_k=1, eligible_entry_cids=[a, b, c])
+    queries = ["record", "record", "record"] if lexical else None
+    before = client.published_similarity_many([a, b, c], context_queries=queries, **opts)
+    result = client.published_similarity_many([a, b, c], candidate_legal_ids_by_query=sections,
+                                              context_queries=queries, **opts)
+    assert "candidate_pool" not in result
+    assert result["population"] == before["population"]
+    assert result["vector_rows_scored_per_query"] == 3 and result["query_embeddings_computed"] == 0
+    if lexical:
+        assert result["bm25_config"] == before["bm25_config"]
+        assert result["document_frequencies"] == before["document_frequencies"]
+    seen = [f["relative_path"] for f in result["fetch_trace"]["files"] if f["route"]["family"] == "vectors"]
+    assert len(set(seen)) == len(seen) == (3 if split else 1)
+    for j, (origin, allowed) in enumerate(((a, [b]), (b, [a]), (c, []))):
+        answer = result["queries"][j]
+        assert answer["candidate_pool"] == {
+            "selection": "by_query_section/v1", "scope": "ranked_hits_only",
+            "before_cutoff": True, "complete_section_groups": True, "section_ids": sections[j],
+            "entry_count": len(allowed),
+            "entry_cids_sha256": hashlib.sha256(json.dumps(allowed).encode()).hexdigest(),
+            "proof_authority": False, "legal_authority": False, "training_qualified": False,
+        }
+        assert answer["origin"]["entry_cid"] == origin
+        assert [h["entry_cid"] for h in answer["results"]] == allowed
+        if lexical:
+            for k in ("cosine", "bm25"):
+                assert [x["entry_cid"] for x in answer["candidates"][k]] == allowed
+        if allowed:
+            one = client.published_similarity_many([origin], candidate_entry_cids=allowed, **opts,
+                                                    context_queries=["record"] if lexical else None)["queries"][0]
+            assert {k: v for k, v in answer.items() if k != "candidate_pool"} == one
+    assert client.published_similarity_many([a, b, c], context_queries=queries, **opts)["queries"] == before["queries"]
+
+
+def test_complete_candidate_sections_preserve_aliases_without_granting_graph_authority(tmp_path):
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, split_vectors=True, graph=True)
+    a, b, c = [f"sha256:{n:064x}" for n in range(1, 4)]
+    client = _published_client(root, tmp_path / "cache")
+    alias, endpoint = "usc:us:5:552", "usc:us:5:553"
+    opts = dict(manifest=pin, eligible_entry_cids=(a, b, c), top_k=3, with_graph=True)
+    first = client.published_similarity_many([c, a, b], candidate_legal_ids_by_query=[[alias], [alias], []], **opts)
+    assert [h["entry_cid"] for h in first["queries"][0]["results"]] == [a, b]
+    assert [row["candidate_pool"]["entry_count"] for row in first["queries"]] == [2, 2, 0]
+    assert all(not row["results"] for row in first["queries"][1:])
+    assert not first["graph"]["source_occurrences_bound"] and not first["graph"]["legal_authority"]
+    second = client.published_similarity_many([a], candidate_legal_ids_by_query=[[]], **opts)
+    assert second["cited_documents"][endpoint][0]["entry_cid"] == c
+    assert not second["queries"][0]["results"]
+
+
+@pytest.mark.parametrize("bad", [
+    [], [[], []], "invalid", [None], [[False]], [[0]], [[{}]], [{"id": "unknown"}], ["usc:us:5:552"],
+    [["usc:us:5:552", "usc:us:5:552"]], [["usc:us:5:553 "]], [["x" * 513]], [["usc:us:5:999"]],
+    [[f"usc:us:5:{n}" for n in range(1001)]],
+])
+def test_per_origin_pool_rejects_ambiguous_or_unavailable_input(tmp_path, bad):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True)
+    with pytest.raises(UscodeQueryInputError):
+        _published_client(root, tmp_path / "cache").published_similarity_many(
+            [f"sha256:{3:064x}"], manifest=pin, candidate_legal_ids_by_query=bad)
+
+
+def test_per_origin_pool_excludes_other_populations_and_conflicting_selection(tmp_path):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True)
+    a, b, c = [f"sha256:{n:064x}" for n in range(1, 4)]
+    client = _published_client(root, tmp_path / "cache")
+    with pytest.raises(UscodeQueryInputError, match="outside"):
+        client.published_similarity_many([a], manifest=pin, eligible_entry_cids=[a, b],
+                                         candidate_legal_ids_by_query=[["usc:us:5:553"]])
+    with pytest.raises(UscodeQueryInputError, match="no common"):
+        client.published_similarity_many([a], manifest=pin, candidate_entry_cids=[c],
+                                         candidate_legal_ids_by_query=[["usc:us:5:553"]])
+    with pytest.raises(UscodeQueryInputError, match="origin"):
+        client.published_similarity_many([c], manifest=pin, eligible_entry_cids=[a, b], candidate_legal_ids_by_query=[[]])
+
+
+@pytest.mark.parametrize("defect", ["wrong_model", "wrong_chunk", "missing_vector", "wrong_norm"])
+def test_empty_candidate_list_still_checks_every_vector(tmp_path, defect):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, defect=defect, distinct=True)
+    with pytest.raises(QueryIntegrityError):
+        _published_client(root, tmp_path / "cache").published_similarity_many(
+            [f"sha256:{3:064x}"], manifest=pin, candidate_legal_ids_by_query=[[]])
+
+
+def test_candidate_section_lookup_and_expansion_charge_rows(tmp_path):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryBudgetExhausted
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True)
+    a, b, c = [f"sha256:{n:064x}" for n in range(1, 4)]
+    client = _published_client(root, tmp_path / "cache")
+    old = client.published_similarity_many([c], manifest=pin, candidate_entry_cids=[a, b])
+    args = dict(manifest=pin, candidate_legal_ids_by_query=[["usc:us:5:552"]])
+    result = client.published_similarity_many([c], **args)
+    wanted = old["fetch_trace"]["budget_usage"]["rows"] + 3 + 2
+    assert result["fetch_trace"]["budget_usage"]["rows"] == wanted
+    with pytest.raises(QueryBudgetExhausted):
+        _published_client(root, tmp_path / "other", max_rows=wanted - 1).published_similarity_many([c], **args)
+
+
+@pytest.mark.parametrize("graph", [False, True])
+def test_rank_definition_introductions_preserves_aliases_and_exact_quote_evidence(tmp_path, monkeypatch, graph):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as u
+
+    root = tmp_path / "index"
+    pin = _published_export(root, vectors=True, graph=graph, defect="definition_candidates")
+    monkeypatch.setattr(u, "published_uscode_manifest", lambda repo_id, revision: pin)
+    listing = set(root.rglob("*"))
+    a, b, c = [f"sha256:{n:064x}" for n in range(1, 4)]
+    got = u.retrieve_uscode_definition_candidates([c, a, b], ["record", "notice", "aid"],
+        repo_id=REPO_ID, revision=PINNED_REVISION, release_root=root, with_graph=graph)
+    assert got["schema"] == "ipfs-uscode-definition-candidates/v1"
+    assert got["ranked"]["query_embeddings_computed"] == 0
+    assert all(not got[k] for k in ("legal_authority", "proof_authority", "training_qualified",
+        "admitted", "source_semantics_verified", "governing_use_verified"))
+    assert set(root.rglob("*")) == listing
+    assert len(got["markers"]) == 3 and got["literal"]["match_count"] == 4
+    assert len(got["rejected"]) == 1 and got["rejected"][0]["term"] == "aid"
+    physical = {x["entry_cid"]: x for x in got["literal"]["results"]}
+    for m in got["markers"]:
+        hit = physical[m["entry_cid"]]
+        p = m["location"]
+        word = got["literal"]["queries"][p["query_index"]]["quote"]
+        assert word == hit["text"][p["char_start"]:p["char_end"]]
+        assert word.encode() == hit["text"].encode()[p["byte_start"]:p["byte_end"]]
+        assert m["containing_selector"]["entry_cid"] == m["entry_cid"]
+        assert m["section_node_cid"] == (f"sha256:{4 if m['entry_cid'] == a else 5:064x}" if graph else None)
+        assert m["legal_id"] == hit["legal_id"]
+    left, middle, right = got["ranked"]["queries"]
+    assert left["candidate_pool"]["section_ids"] == ["usc:us:5:552"]
+    assert left["candidate_pool"]["entry_count"] == 2
+    assert {x["entry_cid"]: x["has_exact_marker"] for x in left["results"]} == {a: True, b: False}
+    assert [x["entry_cid"] for x in middle["results"]] == [c] and middle["results"][0]["has_exact_marker"]
+    assert right["candidate_pool"]["section_ids"] == [] and right["results"] == []
+    assert right["candidates"] == {"cosine": [], "bm25": []}
+    if graph:
+        assert "usc:us:5:553" in got["ranked"]["cited_documents"]
+        assert not got["literal"]["cited_documents"]
+
+
+@pytest.mark.parametrize(("term", "count"), [
+    ("record", 2), ("Record", 0), ("records", 0), ("letter", 1), ("agency", 1), ("notice", 1), ("missing", 0),
+])
+def test_definition_terms_are_literal_and_self_is_never_a_ranked_hit(tmp_path, monkeypatch, term, count):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as u
+
+    root = tmp_path / "index"
+    pin = _published_export(root, vectors=True, graph=True, defect="definition_candidates")
+    monkeypatch.setattr(u, "published_uscode_manifest", lambda repo_id, revision: pin)
+    cid = f"sha256:{1 if term == 'record' else 3:064x}"
+    got = u.retrieve_uscode_definition_candidates([cid], [term], repo_id=REPO_ID, revision=PINNED_REVISION,
+                                                  release_root=root, with_graph=True)
+    assert len(got["markers"]) == count
+    query, = got["ranked"]["queries"]
+    assert not query["results"] and query["same_section_marker"] is bool(count)
+    assert query["context_query"] == term + " means"
+
+
+def test_repeated_subjects_reuse_literal_scan_but_exclude_self_per_origin(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as u
+
+    root = tmp_path / "index"
+    pin = _published_export(root, vectors=True, graph=True, defect="definition_candidates")
+    monkeypatch.setattr(u, "published_uscode_manifest", lambda repo_id, revision: pin)
+    a, b, c = [f"sha256:{n:064x}" for n in range(1, 4)]
+    page = u.retrieve_uscode_definition_candidates([b, c], ["record", "record"],
+        repo_id=REPO_ID, revision=PINNED_REVISION, release_root=root, with_graph=True)
+    assert len(page["literal"]["queries"]) == 4
+    first, second = page["ranked"]["queries"]
+    assert first["same_section_marker"] and not first["results"]
+    assert not second["same_section_marker"] and len(second["results"]) == 2
+    assert all(x["entry_cid"] == a for x in page["markers"])
+
+
+@pytest.mark.parametrize("bad", ["", " a", "a\nb", "a\tb", "′", "👤", "term ", "“term”", "'term'", "a" * 129,
+                                 "’term", "term’", "a’’b", "a’“", "a 'b", "a’—b",
+                                 "a\u200db", True, None, 0, [], b"x"])
+def test_quoted_definition_input_stops_before_lookup(tmp_path, monkeypatch, bad):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as u
+
+    monkeypatch.setattr(u, "published_uscode_manifest", lambda *a: type("Pin", (), {"sha256": "a" * 64})())
+    monkeypatch.setattr(u, "_uscode_resolver", lambda *a: pytest.fail("unexpected query"))
+    with pytest.raises(ValueError, match="definition term"):
+        u.retrieve_uscode_definition_candidates([f"sha256:{1:064x}"], [bad],
+            repo_id=REPO_ID, revision=PINNED_REVISION, release_root=tmp_path)
+
+
+@pytest.mark.parametrize("args", [
+    ["--context-query", "record"], ["--candidate-entry", f"sha256:{1:064x}"], ["--schedule-queue", "q"],
+    ["--database", "db"], ["--graphrag-cache", "cache"], ["--definition-term", "agency"],
+    ["--query", "other"], ["--quote", "record"], ["--compare-uslm", "zip"], ["--locate-windows"],
+])
+def test_definition_command_refuses_conflicting_inputs(tmp_path, args):
+    from scripts.ops.legal_ir.run_uscode_on_sparse_graphrag import main
+
+    dest = tmp_path / "query.json"
+    with pytest.raises(SystemExit) as rejected:
+        main(["--similar-to-entry", f"sha256:{3:064x}", "--definition-term", "record", "--graphrag-root", str(tmp_path),
+              "--graphrag-revision", PINNED_REVISION, "--retrieve-only", str(dest), *args])
+    assert rejected.value.code == 2 and not dest.exists()
+
+
+def test_related_definition_local_cli_is_read_only(tmp_path, monkeypatch):
+    import json
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as u
+    from scripts.ops.legal_ir.run_uscode_on_sparse_graphrag import main
+
+    root = tmp_path / "index"
+    pin = _published_export(root, vectors=True, graph=True, defect="definition_candidates")
+    monkeypatch.setattr(u, "published_uscode_manifest", lambda repo_id, revision: pin)
+    existing = set(root.rglob("*"))
+    dest = tmp_path / "review.json"
+    command = ["--similar-to-entry", f"sha256:{3:064x}", "--definition-term", "record", "--with-graph",
+               "--graphrag-root", str(root), "--graphrag-revision", PINNED_REVISION, "--graphrag-repo-id", REPO_ID,
+               "--retrieve-only", str(dest), "--top-k", "1"]
+    assert main(command) == 0
+    raw = dest.read_bytes()
+    response = json.loads(raw)
+    item, = response["ranked"]["queries"]
+    assert len(item["results"]) == 1 and len(response["markers"]) == 2
+    assert response["admitted"] is False and response["governing_use_verified"] is False
+    with pytest.raises(SystemExit) as refused:
+        main(command)
+    assert refused.value.code == 2 and dest.read_bytes() == raw and set(root.rglob("*")) == existing
+
+
+@pytest.mark.parametrize("term", ["full amount of the victim’s losses", "physicians’ services",
+                                  "veterans’ disability compensation", "employee's records"])
+def test_possessive_inside_a_definition_is_preserved_literally(term):
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import _quoted_definition_terms
+
+    assert _quoted_definition_terms([term]) == {
+        left + term + right + " means": term
+        for left, right in (("“", "”"), ("‘", "’"), ('"', '"'), ("'", "'"))
+    }

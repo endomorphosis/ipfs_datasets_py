@@ -84,6 +84,108 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Look up a definition by its quoted term
+
+Keep the physical entry CID of the passage needing interpretation. Look
+up the introduction in its original spelling. This command uses the same
+offline release and output settings as the first example above.
+
+```bash
+CID=sha256:aeddbc5eabec3a0006e7081b965e85dc899f6e4a2e8bd31352b3d6791e03ca94
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --similar-to-entry "$CID" --definition-term person --top-k 8 --with-graph \
+  --retrieve-only "$OUT/definitions.json"
+```
+
+For model development, also pass the verified `--train-split` arguments
+described above. The example as shown covers the full index. Keep the
+output of a full search away from fitting. The training-only example
+returned 169 introductions in 168 sections. None is a choice of law.
+
+Use `uscode_ingest.retrieve_uscode_definition_candidates` for batches of
+up to 64 distinct origins. Provide one term per origin. The API uses four
+quote styles followed by a literal space and `means`. It keeps raw matches
+and rejects continuations such as `means-tested`. Inspect `markers`,
+`rejected` and the optional `containing_selector` at the physical
+position. The character and UTF-8 intervals end before the upper bound.
+Markers from the origin section stay visible, even though ranking excludes
+the entire source section.
+
+When `UscodeQueryClient.published_similarity_many` receives
+`candidate_legal_ids_by_query`, each query ranks all physical entries of
+the specified sections. It keeps the selected population for BM25
+statistics. The candidate restriction applies before either shortlist.
+A second occurrence of a section may lack the marker. Inspect
+`has_exact_marker` on every returned entry. The stored vector represents
+the original section. None of these operations needs a new vector index.
+
+### Separate wording from the referenced section
+
+In the training split, 77 of 97 source subjects had a matching
+introduction. Ordinary combined retrieval located 29 within eight hits.
+The term filter found all 77. This comparison measures marker retrieval.
+
+A second experiment froze 1,745 distinct requests for 1,751 predicted
+gaps among 3,236 referrals. It used the explicit alternate term when
+available and considered `means`, `includes` and referrals to other
+definitions. It independently checked the saved ranks and 61,948,974
+vector comparisons before consulting separate archived House XML.
+Only 320 referrals had a matching gap, unique origin and unique training
+target under the exact comparison rule. They represent 291 physical
+pairs. Results below count the physical target in the first eight.
+
+| Ranking | No term filter | Filter the shortlist | Filter before ranking |
+| --- | ---: | ---: | ---: |
+| BM25 | 155 | 176 | 194 |
+| Stored cosine | 58 | 85 | 199 |
+| Equal reciprocal rank fusion | 149 | 129 | 209 |
+
+The combined search gained 80 and lost 20 relative to unrestricted search.
+It ranked 113 correct targets first. Four of 43 single-section candidate
+sets identified the wrong section. Keep the returned records available
+for review. Do not fill in missing citations, edit the published graph
+or convert this comparison to training targets.
+
+### Keep the negative subject visible
+
+For one occurrence of `No <word> may <verb> ...`, use
+`legal_source_family_bridge.project_negative_subject_permission`.
+The class describes the grammatical subject. The entire predicate stays
+opaque. In 76 of the 97 occurrences the predicate starts with `be`.
+A subject can be the party or thing affected by a rule.
+
+Pass matched deontic FOL and TDFOL requests, in that order, to
+`legal_source_family_lake.prepare_negative_subject_comparison`. Regenerate
+the full report with `validate_negative_subject_comparison` and check
+every requested goal through the existing local Lean owner. The nine
+batches yielded 291 empty axiom reports. Each group of three checks
+establishes the following facts under the declared interpretation.
+
+1. Denying that any member has permission agrees with denying permission
+   for each member.
+2. A one-object interpretation with true atoms and false modalities
+   distinguishes this denial from prohibition, permission to refrain,
+   and unqualified permission.
+3. The prohibition reading follows when the interpretation explicitly
+   makes prohibition equivalent to denial of permission.
+
+All three attempts to substitute those alternatives in the first proof
+failed. `recover_negative_subject_terms` recovered all 97 wordings
+using a retained symbol dictionary. No quantifier reading, governing
+definition, inner qualifier or source interpretation was legally approved.
+
+### Choose examples for local decoder experiments
+
+Use stored vectors and keyword postings to identify candidates within a
+fixed split. Compare to matched alternatives before making neighbors part
+of fitting. On 146 observed misses, width 32 improved by 33.56 percentage
+points over controls when fitting 128 other misses. Adding neighbors to
+those misses changed recovery by −0.23 points across three starts. The
+24 runs used training data only. The smaller width missed the preset
+joint thresholds. All temporary readout edits were discarded after
+the boundary and retention checks. The learning target was an exact
+surface layout. Tests of semantic fidelity on untouched data remain open.
+
 ## Inspect a shared Lean comparison
 
 Use `legal_source_family_lake.prepare_shared_ground_comparison` on the

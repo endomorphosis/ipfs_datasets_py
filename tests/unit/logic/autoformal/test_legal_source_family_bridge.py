@@ -588,3 +588,106 @@ def test_literal_ceiling_requires_the_exact_full_clause(change):
             bridge.project_literal_ceiling(c, o)
     else:
         assert bridge.project_literal_ceiling(c, o)["status"] == "out_of_profile"
+
+
+def _negative(case_args=None, **override):
+    args = {"actor": "No member", "action": "enter", "obj": "the café unless invited",
+            "modality": "P", "qualified": False}
+    args.update(case_args or {})
+    args.update(override)
+    return case(**args)
+
+
+@pytest.mark.parametrize(("actor", "action", "remainder"), [
+    ("No member", "enter", "the café unless invited"),
+    ("No person", "receive", "the bonus more than once every 3 years"),
+    ("No funds", "be", "obligated without a vote"),
+    ("No State", "require", "a fee if—\n(1) the applicant is not represented"),
+])
+def test_outer_negation_exact_intervals_and_opaque_phrase(actor, action, remainder):
+    original = _negative(actor=actor, action=action, obj=remainder)
+    candidate, _, occurrences = deepcopy(original)
+    report = bridge.project_negative_subject_permission(candidate, occurrences)
+    assert report["status"] == "reading_proposed" and report["argument_role"] == "subject"
+    assert report["reading"] == "no_member_has_permission_for_whole_phrase"
+    slices = {"negation": "No", "group": actor[3:], "permission": "may",
+              "verb_phrase": action + " " + remainder}
+    source = candidate["source_text"]
+    for key, literal in slices.items():
+        pos = report["spans"][key]
+        assert source[slice(*pos["char"])] == literal
+        assert source.encode()[slice(*pos["utf8"])] == literal.encode()
+    assert [r["role"] for r in report["symbols"]] == ["group", "verb_phrase"]
+    assert [r["value"] for r in report["symbols"]] == [slices["group"], slices["verb_phrase"]]
+    assert all(report[k] is False for k in ("admitted", "training_qualified", "agent_identified",
+        "predicate_meanings_resolved", "inner_qualifiers_resolved", "permission_prohibition_duality_assumed",
+        "backend_executed", "applicability_verified", "source_semantics_verified", "formalized"))
+    assert candidate == original[0] and occurrences == original[2]
+    assert candidate["canonical_ir"]["rules"][0]["actor"] == actor
+
+
+def test_same_negative_wording_at_different_occurrence_is_a_distinct_symbol_pair():
+    candidate, _, occurrences = _negative()
+    first = bridge.project_negative_subject_permission(candidate, occurrences)
+    occurrences[0]["occurrence_id"] += "-secondary"
+    second = bridge.project_negative_subject_permission(candidate, occurrences)
+    assert first["source_sha256"] == second["source_sha256"]
+    for a, b in zip(first["symbols"], second["symbols"], strict=True):
+        assert a["value"] == b["value"] and a["symbol"] != b["symbol"]
+
+
+@pytest.mark.parametrize(("args", "reason"), [
+    ({"actor": "A member"}, "single_negative_subject_required"),
+    ({"actor": "No active member"}, "single_negative_subject_required"),
+    ({"actor": "Nobody"}, "single_negative_subject_required"),
+    ({"actor": "No. 3"}, "single_negative_subject_required"),
+    ({"actor": "no member"}, "single_negative_subject_required"),
+    ({"modality": "O"}, "literal_may_required"),
+    ({"modality": "F"}, "literal_may_required"),
+    ({"action": "not"}, "negative_action_head"),
+    ({"action": "never"}, "negative_action_head"),
+    ({"action": "enter here"}, "simple_head_and_remainder_required"),
+    ({"obj": ""}, "simple_head_and_remainder_required"),
+    ({"obj": "the room and must leave a note"}, "additional_cue"),
+    ({"qualified": True}, "structured_qualifiers_present"),
+    ({"repeat": True}, "single_occurrence_required"),
+])
+def test_outer_negation_preserves_outside_profile(args, reason):
+    candidate, _, occ = _negative(args)
+    report = bridge.project_negative_subject_permission(candidate, occ)
+    assert report["status"] == "out_of_profile" and report["reason"] == reason
+    assert "symbols" not in report and report["admitted"] is False
+
+
+def test_relocated_verb_to_later_literal_is_not_the_predicted_position():
+    candidate, _, occ = _negative(obj="the café, enter the hall")
+    slot = occ[0]["facets"]["action"]
+    slot["start_char"] = candidate["source_text"].rindex("enter")
+    slot["end_char"] = slot["start_char"] + len("enter")
+    assert bridge.project_negative_subject_permission(candidate, occ)["reason"] == "facet_order"
+
+
+def test_outer_negation_refuses_partial_occurrence():
+    candidate, _, occ = _negative()
+    candidate["source_text"] += " More."
+    candidate["source_sha256"] = hashlib.sha256(candidate["source_text"].encode()).hexdigest()
+    assert bridge.project_negative_subject_permission(candidate, occ)["reason"] == "incomplete_clause"
+
+
+@pytest.mark.parametrize("change", ["start", "same_integer", "source", "role", "digest", "rule"])
+def test_outer_negation_malformed_inputs_raise_before_labels(change):
+    candidate, _, occ = _negative()
+    if change == "start":
+        occ[0]["facets"]["actor"]["start_char"] = 1
+    elif change == "same_integer":
+        occ[0]["facets"]["actor"]["start_char"] = False
+    elif change == "source":
+        occ[0]["facets"]["modality"]["source_text"] = "May"
+    elif change == "role":
+        occ[0]["facets"]["modality"]["canonical_value"] = "F"
+    elif change == "digest":
+        candidate["source_sha256"] = "a" * 64
+    else:
+        candidate["canonical_ir"]["rules"][0]["actor"] = "member"
+    with pytest.raises(ValueError):
+        bridge.project_negative_subject_permission(candidate, occ)

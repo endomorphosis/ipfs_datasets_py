@@ -10,6 +10,11 @@ and per-job logs in the existing workspace outside the release. Preserve
 every `entry_cid` when a section number resolves to several texts.
 The search result has no review, proof or training authority.
 
+For [definition candidates](guides/uscode_source_coordinates.md#look-up-a-definition-by-its-quoted-term),
+freeze the ranks and verify physical coordinates before any
+comparison to a separate archive. Leave each proposed reference
+unresolved until its scope has been independently reviewed.
+
 For [shared ground comparisons](guides/uscode_source_coordinates.md#inspect-a-shared-lean-comparison),
 regenerate from the ordered requests and verify every named theorem.
 Score frozen lookup answers only after opening the original selectors.

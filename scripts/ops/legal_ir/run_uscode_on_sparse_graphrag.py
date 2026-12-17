@@ -4,6 +4,7 @@
 Use --retrieve-only for a pinned occurrence export without compilation or
 queue activity. A saved query receipt enables hybrid ranking without inference.
 Use --similar-to-entry for cosine search from one stored occurrence vector.
+Add --definition-term for a local quote-first search for possible definitions.
 Use --rank-batch with --train-split for local rankings. Only --rank-windows
 also reads shortlisted texts and adds normalized term proximity rankings.
 
@@ -336,6 +337,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                              "phrase. Repeat for up to 8 alternatives and up to 32 local quotes.")
     parser.add_argument("--similar-to-entry", action="append", metavar="CID",
                         help="Use one stored occurrence vector to rank other sections without an encoder.")
+    parser.add_argument("--definition-term", action="append", metavar="TERM",
+                        help="Local --similar-to-entry. Rank sections with a literal quoted TERM followed by means.")
     parser.add_argument("--candidate-entry", action="append", metavar="CID",
                         help="Restrict ranked --similar-to-entry hits to these whole sections. Repeat per CID.")
     parser.add_argument("--context-query", action="append", metavar="TEXT",
@@ -399,6 +402,13 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.definition_term is not None:
+        allowed = {"definition_term", "similar_to_entry", "graphrag_root", "graphrag_repo_id",
+                   "graphrag_revision", "train_split", "retrieve_only", "with_graph", "top_k"}
+        if (len(args.definition_term) != 1 or not args.similar_to_entry or not args.graphrag_root
+                or not args.retrieve_only or searcher is not None
+                or any(v != parser.get_default(k) for k, v in vars(args).items() if k not in allowed)):
+            parser.error("--definition-term requires one local --similar-to-entry query with --retrieve-only")
     if args.candidate_entry is not None:
         import re
 
@@ -546,9 +556,22 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                 source["context_query"] = args.context_query[0]
             if args.train_split:
                 source["train_partitions"] = _load_train_split(args.train_split)
-            result = retrieve_related_uscode_sections(
-                args.similar_to_entry[0], top_k=args.top_k or 10, with_graph=args.with_graph, **source,
-            )
+            if args.definition_term:
+                from ipfs_datasets_py.logic.autoformal.uscode_ingest import retrieve_uscode_definition_candidates
+                from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryEngineError
+
+                try:
+                    result = retrieve_uscode_definition_candidates(
+                        args.similar_to_entry, args.definition_term, repo_id=args.graphrag_repo_id,
+                        revision=args.graphrag_revision, release_root=args.graphrag_root,
+                        top_k=args.top_k or 8, with_graph=args.with_graph,
+                        train_partitions=source.get("train_partitions"))
+                except (ValueError, QueryEngineError) as exc:
+                    parser.error(str(exc))
+            else:
+                result = retrieve_related_uscode_sections(
+                    args.similar_to_entry[0], top_k=args.top_k or 10, with_graph=args.with_graph, **source,
+                )
         else:
             if args.train_split or args.query_receipt:
                 pin = published_uscode_manifest(args.graphrag_repo_id, args.graphrag_revision)

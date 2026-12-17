@@ -702,6 +702,190 @@ def project_literal_ceiling(candidate, occurrence_bindings):
             "subject_resolved": False, "basis_resolved": False, "applicability_verified": False}
 
 
-__all__ = ["project_literal_ceiling", "prepare_source_family", "validate_source_family", "interpretation_skeleton",
+
+# This is an additional reading of a surface proposal. It never changes its
+# original actor, lexical tag, learned intervals or admission disposition.
+_NEGATIVE_HEAD = re.compile(r"No ([A-Za-z]+)")
+_NEGATIVE_CUE = re.compile(r"\b(?:may|must|shall)\b", re.IGNORECASE)
+_SCOPE_ROLES = (("group", "N"), ("verb_phrase", "V"))
+
+
+def _scope_symbol(prefix, component):
+    import base64
+    value = base64.b32encode(bytes.fromhex(digest(component))).decode("ascii")
+    return prefix + value.rstrip("=")
+
+
+def project_negative_subject_permission(candidate, occurrence_bindings):
+    """Propose one explicit scope for a single 'No <word> may ...' occurrence.
+
+    In this reading no member of a class has permission for the whole verb
+    phrase. The argument is a grammatical subject, including in passives.
+    Neither predicate is interpreted. Nested qualifications, anaphora,
+    references, frequency and applicability must still be resolved. All
+    offsets are relative to the candidate, with an exclusive upper bound.
+    """
+    candidate = _candidate(candidate)
+    occurrences = _occurrences(occurrence_bindings, candidate)
+    source = candidate["source_text"]
+    result = {**_FALSE, "schema": "legal-source-negative-subject-permission/v1",
+              "source_sha256": candidate["source_sha256"], "candidate_sha256": digest(candidate),
+              "occurrences_sha256": digest(occurrences), "training_qualified": False,
+              "applicability_verified": False, "agent_identified": False}
+
+    def skip(reason):
+        return {**result, "status": "out_of_profile", "reason": reason}
+
+    if len(occurrences) != 1 or len(candidate["canonical_ir"]["rules"]) != 1:
+        return skip("single_occurrence_required")
+    hit = occurrences[0]
+    slots = hit["facets"]
+    rule = candidate["canonical_ir"]["rules"][0]
+    if rule["conditions"] or rule["exceptions"] or rule["temporal"]:
+        return skip("structured_qualifiers_present")
+    if rule["modality"] != "P" or slots["modality"]["source_text"] != "may":
+        return skip("literal_may_required")
+    m = _NEGATIVE_HEAD.fullmatch(rule["actor"])
+    if not m:
+        return skip("single_negative_subject_required")
+    if not re.fullmatch("[a-z]+", rule["action"]) or not rule["object"]:
+        return skip("simple_head_and_remainder_required")
+    if rule["action"] in ("not", "never", "no", "neither", "nor"):
+        return skip("negative_action_head")
+    phrase = rule["action"] + " " + rule["object"]
+    if hit["start_char"] != 0 or hit["end_char"] != len(source) or source != rule["actor"] + " may " + phrase + ".":
+        return skip("incomplete_clause")
+    start = 0
+    for key in ("actor", "modality", "action", "object"):
+        if slots[key]["start_char"] != start:
+            return skip("facet_order")
+        start = slots[key]["end_char"] + 1
+    if len(_NEGATIVE_CUE.findall(source)) != 1:
+        return skip("additional_cue")
+    if phrase != phrase.strip() or rule["object"] != rule["object"].strip():
+        return skip("noncanonical_spacing")
+
+    def coordinates(a, b):
+        return {"char": [a, b], "utf8": [len(source[:a].encode()), len(source[:b].encode())]}
+
+    spans = {"negation": coordinates(0, 2), "group": coordinates(*m.span(1)),
+             "permission": coordinates(slots["modality"]["start_char"], slots["modality"]["end_char"]),
+             "verb_phrase": coordinates(slots["action"]["start_char"], len(source) - 1)}
+    # Two occurrences of identical words need not denote the same thing.
+    scope = digest([result["candidate_sha256"], result["occurrences_sha256"]])
+    entries = []
+    for role, prefix in _SCOPE_ROLES:
+        value = source[slice(*spans[role]["char"])]
+        component = {"scope": scope, "role": role, "value": value}
+        entries.append({"symbol": _scope_symbol(prefix, component), **component})
+    return {**result, "status": "reading_proposed", "symbols": entries, "spans": spans,
+            "reading": "no_member_has_permission_for_whole_phrase", "argument_role": "subject",
+            "predicate_meanings_resolved": False, "inner_qualifiers_resolved": False,
+            "permission_prohibition_duality_assumed": False}
+
+
+def _scope_context(symbols):
+    """Use only two occurrence-scoped unary predicate names as the vocabulary."""
+    from . import legal_compact_content_v1 as compact
+    from ..syntax_core import signatures
+
+    _wire(symbols, bound=MAX_INPUT_BYTES)
+    _require(type(symbols) is list and len(symbols) == 2, "two predicate literals required")
+    names = []
+    for (role, prefix), row in zip(_SCOPE_ROLES, symbols):
+        _closed(row, {"symbol", "role", "value", "scope"}, "scoped predicate")
+        _require(row["role"] == role and type(row["scope"]) is str and
+                 re.fullmatch("[0-9a-f]{64}", row["scope"]) and row["scope"] == symbols[0]["scope"],
+                 "exact role and shared scope required")
+        component = {key: row[key] for key in ("role", "scope", "value")}
+        _require(_scope_symbol(prefix, component) == row["symbol"], "scoped symbol differs")
+        names.append(row["symbol"])
+    group, phrase = (row["value"] for row in symbols)
+    _require(type(group) is str and re.fullmatch("[A-Za-z]+", group) and len(group) <= 4093,
+             "literal subject word required")
+    _require(type(phrase) is str, "verb phrase must be literal text")
+    head, _, rest = phrase.partition(" ")
+    _require(re.fullmatch("[a-z]+", head) and len(head) <= 4096 and rest and rest == rest.strip() and
+             len(rest.encode()) <= 4096 and head not in ("not", "never", "no", "neither", "nor") and
+             not _NEGATIVE_CUE.search(group) and not _NEGATIVE_CUE.search(phrase),
+             "single-cue verb phrase required")
+    sort = signatures.LogicSort("Object")
+    signature = signatures.LogicSignature(
+        "negative-subject:context", family="tdfol", profile="tdfol_default", sorts=(sort,),
+        symbols=tuple(signatures.declare_predicate(name, (sort,)) for name in names))
+    sig = _wire(signature.to_dict())
+    roles = _wire([{"symbol": name, "roles": ["subject"]} for name in names])
+    context = compact.prepare_context_v1(
+        sig, roles, expected_signature_sha256=hashlib.sha256(sig).hexdigest(),
+        expected_argument_roles_sha256=hashlib.sha256(roles).hexdigest())
+    _require([row["name"] for row in context["signature"]["symbols"]] == names, "predicate order changed")
+    return context
+
+
+def _scope_fragments(context, readings):
+    """Check each finite declaration with the existing compact and relational owners."""
+    from . import legal_compact_content_v1 as compact
+    from . import legal_relational_norm_v1 as relational
+
+    group = ["predicate", 0, [["variable", 0]]]
+    phrase = ["predicate", 1, [["variable", 0]]]
+    permit = ["extension", "P", phrase]
+
+    def every(consequent):
+        return ["forall", 0, ["implies", group, consequent]]
+
+    trees = {
+        "Outer": ["not", ["exists", 0, ["and", group, permit]]],
+        "Point": every(["not", permit]),
+        "Force": every(["extension", "F", phrase]),
+        "Inner": every(["extension", "P", ["not", phrase]]),
+        "Dropped": every(permit),
+    }
+    vocabulary = _wire(context)
+    fragments = {}
+    for name in readings:
+        content = {"schema": compact.CONTENT_SCHEMA, "tree": trees[name]}
+        decoded = compact.decode_prediction_v1(
+            _wire(content), vocabulary, expected_content_sha256=digest(content),
+            expected_context_sha256=digest(context))
+        raw = _wire(decoded["request"])
+        rel = relational.prepare_relational_norm_v1(raw, expected_request_sha256=decoded["request_sha256"])
+        tdfol = routes.prepare_native_fragment(
+            family="tdfol", formula=rel["native_formula"], expected_ast=rel["native_ast"])
+        _require(rel["native_fragment"]["family"] == "deontic_fol" and
+                 rel["native_fragment"]["native_ast"] == tdfol["native_ast"] == rel["native_ast"] and
+                 rel["lean_body"] == tdfol["lean_body"] and not rel["source_bound"] and
+                 not any(rel["authority"].values()) and not any(decoded["authority"].values()),
+                 "both relational routes must reproduce the identical declared body")
+        # Original requests can be regenerated from the content and vocabulary.
+        fragments[name] = {
+            "content": content, "request_sha256": decoded["request_sha256"],
+            "expression_sha256": rel["typed_expression_sha256"],
+            "native_formula": rel["native_formula"], "native_ast": rel["native_ast"],
+            "lean_body": rel["lean_body"], "relational_sha256": relational.relational_norm_report_sha256(rel),
+            "tdfol_sha256": digest(tdfol), "decoder_sha256": digest(decoded),
+            "producer_pins": rel["producer_pins"] | {p["path"]: p["sha256"] for p in decoded["owner_pins"]}}
+    return fragments
+
+
+def recover_negative_subject_terms(lean_body, *, symbols):
+    """Read only the exact outer-negation declaration plus the two literal names.
+
+    Returns a surface option under the specified reading. No original
+    selector, cue label, IR, target or proof receipt is an input. The
+    occurrence addresses are checked for coherence, not authenticated here.
+    """
+    _require(type(lean_body) is str and 0 < len(lean_body.encode()) <= 65536, "bounded Lean body required")
+    context = _scope_context(symbols)
+    rebuilt = _scope_fragments(context, ("Outer",))["Outer"]["lean_body"]
+    _require(lean_body == rebuilt, "expected exact emitted outer negation")
+    group, phrase = (row["value"] for row in symbols)
+    return {"schema": "legal-negative-subject-surface-option/v1",
+            "group": group, "verb_phrase": phrase, "option": f"No {group} may {phrase}.",
+            "source_bound": False, "training_qualified": False, **_FALSE}
+
+
+__all__ = ["recover_negative_subject_terms", "project_negative_subject_permission",
+           "project_literal_ceiling", "prepare_source_family", "validate_source_family", "interpretation_skeleton",
            "read_ground_lean_rule", "literal_guard_expression", "read_literal_guard_lean_rule",
            "producer_pins", "digest", "SCHEMA", "PROFILE", "SUPPORTED_FAMILIES"]

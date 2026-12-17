@@ -1657,7 +1657,22 @@ class _PublishedUscodeRows:
             yield keys, matrix / norms
         _wire_check(seen == self.by_cid.keys(), "incomplete published vector coverage")
 
-    def _cosine_rankings(self, blocks, q, count, *, exclude_sections=None, candidates=None):
+    def _section_pools(self, groups):
+        """Expand each requested section to all its physical members before ranking."""
+        by_section = defaultdict(list)
+        for cid in self.population:
+            by_section[self.by_cid[cid][2]].append(cid)
+        result = []
+        for keys in groups:
+            if any(k not in by_section for k in keys):
+                raise UscodeQueryInputError("candidate section outside the selected population")
+            size = sum(len(by_section[k]) for k in keys)
+            self.engine.usage.check(self.engine.limits, extra_rows=size)
+            result.append(frozenset(cid for key in keys for cid in by_section[key]))
+            self.engine.usage.charge(rows=size)
+        return result
+
+    def _cosine_rankings(self, blocks, q, count, *, exclude_sections=None, candidates=None, pools=None):
         import numpy as np
 
         best = [[] for _ in q]
@@ -1673,10 +1688,13 @@ class _PublishedUscodeRows:
                 # the entire origin section before the cutoff, even for aliases.
                 for j in range(start, stop):
                     ranked = best[j]
+                    allowed = candidates if pools is None else pools[j]
+                    if allowed is not None and not allowed:
+                        continue
                     positions = np.argsort(-scores[:, j - start], kind="stable")
                     added = 0
                     for i in positions:
-                        if candidates is not None and keys[i] not in candidates:
+                        if allowed is not None and keys[i] not in allowed:
                             continue
                         if exclude_sections is not None and self.by_cid[keys[i]][2] == exclude_sections[j]:
                             continue
@@ -1710,7 +1728,7 @@ class _PublishedUscodeRows:
         q /= norms
         return self._cosine_rankings(self._vector_blocks(space), q, count)
 
-    def stored_rankings(self, entry_cids, count, *, candidates=None):
+    def stored_rankings(self, entry_cids, count, *, candidates=None, pools=None):
         """Resolve origins and candidates together without a second scan or an on-disk index."""
         import numpy as np
 
@@ -1728,7 +1746,7 @@ class _PublishedUscodeRows:
         _wire_check(vectors.keys() == origins.keys() and all(origins.values()), "missing published query vector")
         q = np.stack([vectors[cid] for cid in entry_cids])
         excluded = [self.by_cid[cid][2] for cid in entry_cids]
-        ranked = self._cosine_rankings(blocks, q, count, exclude_sections=excluded, candidates=candidates)
+        ranked = self._cosine_rankings(blocks, q, count, exclude_sections=excluded, candidates=candidates, pools=pools)
         return ranked, origins, space
 
     def population_evidence(self):
@@ -2240,6 +2258,7 @@ class UscodeQueryClient:
         with_graph: bool = False, eligible_entry_cids: Sequence[str] | None = None,
         context_queries: Sequence[str] | None = None, candidate_k: int = 100,
         candidate_entry_cids: Sequence[str] | None = None,
+        candidate_legal_ids_by_query: Sequence[Sequence[str]] | None = None,
     ) -> dict[str, Any]:
         """Use 1–64 published occurrences as queries, without an encoder.
 
@@ -2257,6 +2276,15 @@ class UscodeQueryClient:
         the population and may mention sections outside the ranked subset.
         Candidate membership conveys no authority or proof eligibility.
 
+        Alternatively supply candidate_legal_ids_by_query, one list of up
+        to 1,000 distinct section IDs per origin. Every ID must occur in
+        the selected population. Each list expands to complete physical
+        groups before cosine, lexical cutoffs and fusion. An empty list
+        explicitly yields zero hits for its query. All vector blocks and
+        origins are still verified. The graph can include other sections.
+        This charges the section lookup and each expanded physical member
+        in addition to the usual full-population comparisons.
+
         The origin and its vector row remain unranked evidence. An optional
         graph covers origins and hits only one hop deep. Similarity implies
         neither a citation nor authority.
@@ -2271,6 +2299,17 @@ class UscodeQueryClient:
         if _require_positive_int(top_k, "top_k") > MAX_TOP_K or type(with_graph) is not bool:
             raise UscodeQueryInputError(f"top_k must be <= {MAX_TOP_K} and with_graph must be boolean")
         origins = tuple(entry_cids)
+        sections = candidate_legal_ids_by_query
+        if sections is not None:
+            if (candidate_entry_cids is not None or type(sections) not in (tuple, list)
+                    or len(sections) != len(origins)):
+                raise UscodeQueryInputError("supply exactly one section list per origin and no common candidate pool")
+            for keys in sections:
+                if (type(keys) not in (list, tuple) or len(keys) > MAX_TOP_K
+                        or any(type(key) is not str or not 1 <= len(key) <= 512 for key in keys)
+                        or len(set(keys)) != len(keys)):
+                    raise UscodeQueryInputError("each candidate section list needs at most 1000 distinct section IDs")
+            sections = tuple(tuple(keys) for keys in sections)
         lexical = context_queries is not None
         if lexical:
             if not isinstance(context_queries, (list, tuple)) or len(context_queries) != len(origins):
@@ -2297,8 +2336,13 @@ class UscodeQueryClient:
                 "training_qualified": False,
                 "proof_authority": False,
             }
+        pools = None
+        if sections is not None:
+            self.engine.usage.check(self.engine.limits, extra_rows=len(wire.population))
+            self.engine.usage.charge(rows=len(wire.population))
+            pools = wire._section_pools(sections)
         rankings, sources, space = wire.stored_rankings(
-            origins, candidate_k if lexical else top_k, candidates=pool,
+            origins, candidate_k if lexical else top_k, candidates=pool, pools=pools,
         )
         if lexical:
             groups = wire.postings(sorted(set().union(*terms)))
@@ -2310,9 +2354,18 @@ class UscodeQueryClient:
         panels = []
         for i, (cid, vectors) in enumerate(zip(origins, rankings, strict=True)):
             panel = {"vector_source": sources[cid]}
+            allowed = pool if pools is None else pools[i]
+            if pools is not None:
+                panel["candidate_pool"] = {
+                    "selection": "by_query_section/v1", "scope": "ranked_hits_only",
+                    "before_cutoff": True, "complete_section_groups": True,
+                    "section_ids": sorted(sections[i]), "entry_count": len(allowed),
+                    "entry_cids_sha256": content_sha256(canonical_json_dumps(sorted(allowed))),
+                    "training_qualified": False, "legal_authority": False, "proof_authority": False,
+                }
             if lexical:
                 hits = wire.score_lexical(
-                    groups, terms[i], candidate_k, exclude=wire.by_cid[cid][2], candidates=pool,
+                    groups, terms[i], candidate_k, exclude=wire.by_cid[cid][2], candidates=allowed,
                 )
                 panel.update(context_query=context_queries[i], terms=terms[i], candidates={
                     "bm25": [{"entry_cid": h["entry_cid"], "score": h["score"]} for h in hits],

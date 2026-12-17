@@ -1,5 +1,18 @@
 # Current handoff
 
+## Inspect definition candidates and quantified subjects
+
+Use the [definition guide](guides/uscode_source_coordinates.md#look-up-a-definition-by-its-quoted-term)
+to inspect the 97 negative subjects and the separate comparison with
+320 eligible references. Verify physical occurrences even when a
+single candidate remains. Preserve all 3,236 referral dispositions.
+The 291 Lean checks concern an explicit reading. None authorizes
+selecting a governing definition or admitting a training label.
+
+Record training retrieval separately from conditioning. Retain the
+three-start width comparison and the discarded boundary edits.
+The measured copying gains concern earlier misses only.
+
 ## Verify shared ground comparisons
 
 Follow the [shared layout guide](guides/uscode_source_coordinates.md#inspect-a-shared-lean-comparison)

@@ -959,3 +959,148 @@ def test_shared_inverse_meaningful_role_swap_needs_separate_source_comparison():
     for term in gate.recover_shared_ground_terms(symbols, symbol_table=table):
         rule, = bridge.read_ground_lean_rule(**term).to_dict()["rules"]
         assert (rule["actor"], rule["action"], rule["object"]) == ("ledger", "retain", "Agency")
+
+
+def _negative_subject_request(identity="subject", *, actor="No permit"):
+    action, obj = "be", "issued without a résumé"
+    t = f"{actor} may {action} {obj}."
+    candidate = {"candidate_id": identity, "source_text": t, "source_sha256": hashlib.sha256(t.encode()).hexdigest(),
+                 "canonical_ir": {"rules": [{"actor": actor, "action": action, "object": obj,
+                     "modality": "P", "temporal": [], "conditions": [], "exceptions": []}]}}
+    interpretation = bridge.interpretation_skeleton(candidate)
+    interpretation.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+    facets = {"conditions": [], "exceptions": [], "temporal": []}
+    start = 0
+    for k, word in zip(("actor", "modality", "action", "object"), (actor, "may", action, obj)):
+        facets[k] = {"start_char": start, "end_char": start + len(word), "source_text": word,
+                     "canonical_value": "P" if k == "modality" else word}
+        start += len(word) + 1
+    bindings = [{"occurrence_id": "one", "rule_index": 0, "start_char": 0, "end_char": len(t),
+                 "source_text": t, "facets": facets}]
+    return [deepcopy({"candidate": candidate, "occurrence_bindings": bindings, "family": family,
+                      "interpretation": interpretation}) for family in ("deontic_fol", "tdfol")]
+
+
+def test_permission_uses_checked_relational_owners_and_exact_alternatives():
+    from ipfs_datasets_py.logic.autoformal import legal_compact_content_v1 as compact
+    from ipfs_datasets_py.logic.autoformal import legal_relational_norm_v1 as relational
+
+    pairs = _negative_subject_request() + _negative_subject_request("other", actor="No license")
+    original = deepcopy(pairs)
+    v = gate.prepare_negative_subject_comparison(pairs, toolchain=TOOLCHAIN)
+    assert v["families"] == ["deontic_fol", "tdfol"] and len(v["comparisons"]) == 2
+    assert gate.validate_negative_subject_comparison(v, pairs, toolchain=TOOLCHAIN)
+    assert all(v[k] is False for k in ("source_semantics_verified", "backend_executed", "formalized",
+        "proof_authority", "cross_family_equivalence_verified", "original_reading_equivalence_verified",
+        "training_qualified", "admitted"))
+    assert pairs == original and "quantified_dcec" in v["unsupported"]
+    source = v["lean_source"]
+    assert hashlib.sha256(source.encode()).hexdigest() == v["lean_sha256"]
+    assert source.count("#print axioms ") == 6 and source.count("theorem redistribute ") == 2
+    assert "theorem distinguish" in source and 'i.modal "deontic:F" [] none p s ↔ ¬ i.modal "deontic:P"' in source
+    assert "résumé" not in source
+    for r, pair in zip(v["comparisons"], pairs[::2], strict=True):
+        assert all(source.count("#print axioms " + name + "\n") == 1 for name in r["goals"])
+        views = r["readings"]
+        assert set(views) == {"Outer", "Point", "Force", "Inner", "Dropped"}
+        assert len({x["lean_body"] for x in views.values()}) == 5
+        assert views["Outer"]["content"]["tree"][0] == "not"
+        assert views["Outer"]["content"]["tree"][1][:2] == ["exists", 0]
+        assert views["Point"]["content"]["tree"][:2] == ["forall", 0]
+        for name, term in views.items():
+            assert "\nnamespace " + name + "\n" + term["lean_body"] + "\nend " + name in source
+            c, vocabulary = term["content"], r["context"]
+            x = compact.decode_prediction_v1(bridge._wire(c), bridge._wire(vocabulary),
+                     expected_content_sha256=bridge.digest(c), expected_context_sha256=bridge.digest(vocabulary))
+            receipt = relational.prepare_relational_norm_v1(bridge._wire(x["request"]),
+                         expected_request_sha256=term["request_sha256"])
+            assert receipt["lean_body"] == term["lean_body"]
+            assert receipt["native_ast"] == term["native_ast"]
+            assert receipt["source_bound"] is False
+            assert relational.relational_norm_report_sha256(receipt) == term["relational_sha256"]
+        option = bridge.recover_negative_subject_terms(views["Outer"]["lean_body"], symbols=r["projection"]["symbols"])
+        assert option["option"] == pair["candidate"]["source_text"]
+        assert option["verb_phrase"] == "be issued without a résumé"
+        assert option["source_bound"] is option["formalized"] is option["admitted"] is False
+
+
+@pytest.fixture(scope="module")
+def negative_subject_snapshot():
+    return gate.prepare_negative_subject_comparison(_negative_subject_request(), toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("change", ["Point", "Force", "Inner", "Dropped", "edited", "role", "phrase",
+                                    "scope", "reversed", "missing", "tag", "declared_source"])
+def test_negative_subject_inverse_rejects_different_scope_or_terms(negative_subject_snapshot, change):
+    r = deepcopy(negative_subject_snapshot["comparisons"][0])
+    symbols = r["projection"]["symbols"]
+    body = r["readings"]["Outer"]["lean_body"]
+    if change in r["readings"]:
+        body = r["readings"][change]["lean_body"]
+    elif change == "edited":
+        body = body.replace("deontic:P", "deontic:F")
+    elif change == "role":
+        symbols[1]["role"] = "agent"
+    elif change == "phrase":
+        symbols[1]["value"] += " today"
+    elif change == "scope":
+        symbols[1]["scope"] = "d" * 64
+    elif change == "reversed":
+        symbols.reverse()
+    elif change == "missing":
+        symbols.pop()
+    elif change == "tag":
+        symbols[0]["symbol"] = symbols[1]["symbol"]
+    else:
+        symbols[1]["source_text"] = "untrusted"
+    with pytest.raises(ValueError):
+        bridge.recover_negative_subject_terms(body, symbols=symbols)
+
+
+@pytest.mark.parametrize("change", ["odd", "reordered", "dcec", "aliased", "inconsistent", "outside",
+                                    "unselected", "moving_toolchain"])
+def test_negative_subject_requires_original_requests_and_typed_profile(change):
+    requests = _negative_subject_request()
+    chain = TOOLCHAIN
+    if change == "odd":
+        requests.pop()
+    elif change == "reordered":
+        requests.reverse()
+    elif change == "dcec":
+        requests[1]["family"] = "dcec"
+    elif change == "aliased":
+        requests += deepcopy(requests)
+    elif change == "inconsistent":
+        requests[1]["occurrence_bindings"][0]["occurrence_id"] = "changed"
+    elif change == "outside":
+        requests = _negative_subject_request(actor="A permit")
+    elif change == "unselected":
+        for entry in requests:
+            entry["interpretation"]["activation_scope"] = None
+    else:
+        chain = "leanprover/lean4:stable"
+    with pytest.raises(ValueError):
+        gate.prepare_negative_subject_comparison(requests, toolchain=chain)
+
+
+@pytest.mark.parametrize("field", ["body", "reading", "control", "goal", "producer", "constraint", "authority"])
+def test_negative_subject_regenerates_scope_and_proof(negative_subject_snapshot, field):
+    altered = deepcopy(negative_subject_snapshot)
+    r = altered["comparisons"][0]
+    if field == "body":
+        altered["lean_source"] = altered["lean_source"].replace("Point.formula_0 i t", "Inner.formula_0 i t")
+        altered["lean_sha256"] = hashlib.sha256(altered["lean_source"].encode()).hexdigest()
+    elif field == "reading":
+        r["readings"]["Outer"]["content"]["tree"] = r["readings"]["Inner"]["content"]["tree"]
+    elif field == "control":
+        del r["readings"]["Force"]
+    elif field == "goal":
+        r["goals"].pop()
+    elif field == "producer":
+        altered["producer_pins"].clear()
+    elif field == "constraint":
+        r["projection"]["inner_qualifiers_resolved"] = True
+    else:
+        altered["source_semantics_verified"] = True
+    with pytest.raises(ValueError, match="authoritative regeneration"):
+        gate.validate_negative_subject_comparison(altered, _negative_subject_request(), toolchain=TOOLCHAIN)
