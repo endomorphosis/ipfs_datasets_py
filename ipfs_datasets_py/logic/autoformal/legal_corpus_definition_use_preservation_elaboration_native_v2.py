@@ -18,6 +18,7 @@ import stat
 
 BUILD_SCHEMA = "legal-corpus-v2-preservation-elaboration-native-build/v1"
 _MANAGED_MODAL_CAPTURE_SCHEMA = "legal-corpus-source-bound-physical-modal-native-type-capture/v1"
+_MANAGED_MODAL_KERNEL_REPLAY_SCHEMA = "legal-corpus-source-bound-physical-modal-native-kernel-replay/v1"
 _MANAGED_MODAL_CAPTURE_FIELDS = frozenset((
     "planned_request_sha256", "probe_preparation_sha256", "observer_report_sha256",
     "original_receipt_sha256", "original_packet_sha256", "declaration", "alias", "command", "binary_sha256",
@@ -25,6 +26,11 @@ _MANAGED_MODAL_CAPTURE_FIELDS = frozenset((
     "evidence_files", "omitted_output_groups", "compiled_artifact_sha256", "executed_source_sha256",
     "type_capture_sha256", "capture_passed", "refusal", "fixture_only", "proof_receipt_issued", "authority",
     "training_mask", "evaluation_gold_mask",
+))
+_MANAGED_MODAL_REPLAY_FIELDS = _MANAGED_MODAL_CAPTURE_FIELDS | frozenset((
+    "source_probe_preparation_sha256", "kernel_request_sha256", "kernel_statement_sha256",
+    "kernel_request_bounds", "retained_observer_report_sha256", "retained_type_capture_sha256",
+    "kernel_replay_passed", "kernel_replay_observation_sha256",
 ))
 PROFILE = "clean-native-corpus-theorem-type-elaboration/v1"
 TYPE_CHECK_SCHEMA = "legal-corpus-v2-native-theorem-type-check/v1"
@@ -1209,7 +1215,8 @@ def _physical_modal_probe_result(run, invocation, native, process, bounds):
     from ..backends.kernel.lean import _lean_error_diagnostics
 
     _need(run.interface_version == process.BOUNDED_TOOL_RUNNER_VERSION
-          and run.runtime is process.ToolRuntime.NATIVE and type(run.returncode) is int and run.ok
+          and run.runtime is process.ToolRuntime.NATIVE and type(run.returncode) is int
+          and run.returncode == 0 and run.ok
           and run.termination_reason in ("", "completed") and run.command == invocation.argv
           and not (run.error or run.output_truncated or run.workspace_limit_exceeded),
           "successful bounded Lake exit required for a modal type capture")
@@ -1244,16 +1251,100 @@ def _managed_modal_run_limits(process, bounds, wall, memory, output_files):
         max_output_files=output_files)
 
 
+def _check_managed_modal_replay_origin(inputs, current):
+    from . import corpus_contracts as contracts
+    from .legal_graph_review import _time
+
+    retained = contracts.load_record_bytes(inputs["observer_report_raw"],
+        expected_sha256=inputs["expected_observer_report_sha256"])
+    # Review and opening links are resealed during observation. The compiled
+    # packet, compiler, exact source component and requested theorem stay fixed.
+    common_links = {"record_cid", "cid_scope", "current_review_observation_cid"}
+    for name, link in (("checked_whole_project_observation", "live_result_cid"),
+                       ("modal_whole_norm_request_observation", "checked_whole_project_cid")):
+        omitted = common_links | {link}
+        selected = _wire({key: value for key, value in retained[name].items() if key not in omitted})
+        observed = _wire({key: value for key, value in current[name].items() if key not in omitted})
+        _need(selected == observed, "retained modal kernel replay differs from the current signed component")
+    prior = retained["current_review_observation"]
+    fresh = current["current_review_observation"]
+    _need(retained["fixture_only"] is current["fixture_only"]
+          and prior["reviews_sha256"] == fresh["reviews_sha256"]
+          and _time(prior["at_time_utc"]) <= _time(fresh["at_time_utc"]),
+          "retained modal kernel replay requires the same signed reviews without time rollback")
+
+
+def _prepare_managed_modal_replay(preparer, selection, request, originals, *, source_request_pin=None):
+    _need(type(selection) is dict and set(selection) == {
+        "projection", "stdout_raw", "stderr_raw", "expected_kernel_request_sha256", "request_inputs",
+    } and type(selection["request_inputs"]) is dict, "exact retained modal kernel replay selection required")
+    inputs = dict(expected_kernel_request_sha256=selection["expected_kernel_request_sha256"],
+                  **selection["request_inputs"])
+    if source_request_pin is not None:
+        _need(inputs.get("expected_request_sha256") == source_request_pin,
+              "retained modal kernel replay source request pin differs")
+    args = (selection["projection"], request, originals, selection["stdout_raw"], selection["stderr_raw"])
+    return preparer.prepare_retained_source_bound_modal_kernel_replay_v2(*args, **inputs), args, inputs
+
+
+def _managed_modal_replay_bounds(bounds, manifest):
+    from ..ir_core.protocols import ExecutionBounds
+
+    body = ExecutionBounds.from_dict(manifest["bounds"])
+    return ExecutionBounds(
+        timeout_ms=min(bounds.timeout_ms, body.timeout_ms),
+        max_memory_bytes=min(bounds.max_memory_bytes, body.max_memory_bytes),
+        max_output_bytes=min(bounds.max_output_bytes, body.max_output_bytes),
+        max_steps=body.max_steps)
+
+
+def _managed_modal_probe_input(request, originals, request_pin, receipt_pin, packet_pin):
+    return _wire({
+        "schema": "physical-type-probe-caller-input/v1",
+        "request": request.to_dict(), "request_sha256": request_pin, "original_files": dict(originals),
+        "retained_receipt_sha256": receipt_pin, "retained_packet_sha256": packet_pin,
+    }, MAX_INPUT_BYTES)
+
+
+def load_retained_modal_probe_input_v1(raw, *, expected_sha256):
+    """Read a pinned V7 probe input within the managed writer's envelope."""
+    _pin(expected_sha256, "retained modal probe input")
+    _need(type(raw) is bytes and 0 < len(raw) <= MAX_INPUT_BYTES, "bounded retained modal probe input required")
+    _need(_sha(raw) == expected_sha256, "retained modal probe input differs from expected SHA256")
+    return _parse(raw, MAX_INPUT_BYTES)
+
+
+__all__ += ["load_retained_modal_probe_input_v1"]
+
+
+def _managed_modal_replay_receipt_fields(state, inputs, observation_raw):
+    return {
+        "source_probe_preparation_sha256": state["source_probe_preparation_sha256"],
+        "kernel_request_sha256": state["request_sha256"],
+        "kernel_statement_sha256": state["kernel_statement_sha256"],
+        "kernel_request_bounds": state["bounds"],
+        "retained_observer_report_sha256": inputs["expected_observer_report_sha256"],
+        "retained_type_capture_sha256": state["retained_type_capture_sha256"],
+        "kernel_replay_passed": observation_raw is not None,
+        "kernel_replay_observation_sha256": _sha(observation_raw) if observation_raw is not None else None,
+    }
+
+
 def build_source_bound_physical_modal_type_capture_native_v2(
         handle, packet_files, realization, preservation, graph, admission, *review_args,
         modal_planned_request, expected_modal_request_sha256, expected_preparation_sha256,
-        parent_lease, output_directory, timeout_seconds=60, cancellation=None, **review_inputs):
+        parent_lease, output_directory, timeout_seconds=60, cancellation=None, kernel_replay=None, **review_inputs):
     """Build the regenerated V7 probe under an existing same-process reservation.
 
     Reopen the original live component before and after the separate Lake run.
     The caller owns the parent reservation. The shared admitted tool runner owns
     the validation child and process cleanup. A capture remains engineering
     evidence with zero proof, legal and training authority.
+
+    An optional kernel_replay selects the complete augmented preparation using
+    a projection, retained stdout/stderr, an independent kernel request pin and
+    the existing request planner inputs. The report then requires a fresh body
+    recheck in addition to the original type capture.
     """
     from . import corpus_contracts as contracts
     from . import legal_release_coordinator_v1 as release
@@ -1288,21 +1379,27 @@ def build_source_bound_physical_modal_type_capture_native_v2(
     report = observe()
     report_raw = _wire(report)
     originals = realization.files
-    prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
-        modal_planned_request, originals, expected_request_sha256=expected_modal_request_sha256)
+    bounds = modal_planned_request.bounds
+    capture_preparation_sha256 = expected_preparation_sha256
+    replay_args, replay_inputs = (), {}
+    if kernel_replay is None:
+        prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
+            modal_planned_request, originals, expected_request_sha256=expected_modal_request_sha256)
+    else:
+        prepared, replay_args, replay_inputs = _prepare_managed_modal_replay(
+            preparer, kernel_replay, modal_planned_request, originals, source_request_pin=expected_modal_request_sha256)
+        _check_managed_modal_replay_origin(replay_inputs, report)
+        manifest = prepared.to_dict()
+        capture_preparation_sha256 = manifest["source_probe_preparation_sha256"]
+        bounds = _managed_modal_replay_bounds(bounds, manifest)
     _need(preparer.preparation_sha256(prepared) == expected_preparation_sha256,
           "independent physical modal preparation pin differs")
     state = prepared.to_dict()
     whole = report["checked_whole_project_observation"]
     binaries = whole["compiler_binary_sha256"]
     lake = _physical_modal_probe_lake(binaries, native)
-    probe_input_raw = _wire({
-        "schema": "physical-type-probe-caller-input/v1",
-        "request": modal_planned_request.to_dict(), "request_sha256": expected_modal_request_sha256,
-        "original_files": dict(originals), "retained_receipt_sha256": whole["retained_receipt_sha256"],
-        "retained_packet_sha256": whole["retained_packet_sha256"],
-    }, MAX_INPUT_BYTES)
-    bounds = modal_planned_request.bounds
+    probe_input_raw = _managed_modal_probe_input(modal_planned_request, originals, expected_modal_request_sha256,
+        whole["retained_receipt_sha256"], whole["retained_packet_sha256"])
     wall = min(timeout_seconds, bounds.timeout_ms / 1000)
     files = {name: body.encode("utf-8") for name, body in prepared.files}
     compiled_paths = tuple(".lake/build/lib/lean/" + module.replace(".", "/") + ".olean"
@@ -1318,8 +1415,15 @@ def build_source_bound_physical_modal_type_capture_native_v2(
     def file_pins(contents):
         return {name: {"bytes": len(raw), "sha256": _sha(raw)} for name, raw in contents.items()}
 
-    def persist(run=None, capture=None, *, refusal):
+    def persist(run=None, capture=None, replay_observation=None, *, refusal):
         logs = {"observer-report.json": report_raw, "probe-input.json": probe_input_raw}
+        schema, replay_receipt = _MANAGED_MODAL_CAPTURE_SCHEMA, {}
+        if replay_args:
+            schema = _MANAGED_MODAL_KERNEL_REPLAY_SCHEMA
+            observation_raw = _wire(replay_observation) if replay_observation is not None else None
+            if observation_raw is not None:
+                logs["kernel-replay-observation.json"] = observation_raw
+            replay_receipt = _managed_modal_replay_receipt_fields(state, replay_inputs, observation_raw)
         artifacts, executed, omitted = {}, {}, {}
         if run is not None:
             logs.update({"stdout.txt": run.stdout.encode("utf-8"), "stderr.txt": run.stderr.encode("utf-8"),
@@ -1335,7 +1439,8 @@ def build_source_bound_physical_modal_type_capture_native_v2(
         lifecycle = run.native_lifecycle if run is not None else None
         resources = run.resource_observation if run is not None else None
         receipt = contracts.seal_record({
-            "schema": _MANAGED_MODAL_CAPTURE_SCHEMA,
+            "schema": schema,
+            **replay_receipt,
             "planned_request_sha256": expected_modal_request_sha256,
             "probe_preparation_sha256": expected_preparation_sha256,
             "observer_report_sha256": _sha(report_raw),
@@ -1374,29 +1479,38 @@ def build_source_bound_physical_modal_type_capture_native_v2(
         raise
 
     _need(type(run) is process.ToolRunResult, "exact admitted bounded Lake result required")
-    capture, refusal = None, None
+    capture, replay_observation, refusal = None, None, None
     try:
         _physical_modal_probe_result(run, invocation, native, process, bounds)
         _need(native._binary_recheck(binaries), "physical modal compiler pair changed during build")
         check_parent()
         _need(_wire(observe()) == report_raw, "original signed component changed during the modal probe")
         stdout, stderr = run.stdout.encode("utf-8"), run.stderr.encode("utf-8")
+        stdout_pin, stderr_pin = _sha(stdout), _sha(stderr)
+        observed = None
+        if replay_args:
+            observed = read_retained_source_bound_modal_kernel_replay_v2(
+                *replay_args, stdout, stderr,
+                expected_replay_preparation_sha256=expected_preparation_sha256,
+                expected_report_stdout_sha256=stdout_pin, expected_report_stderr_sha256=stderr_pin,
+                **replay_inputs)
         captured = read_retained_source_bound_modal_type_capture_v2(
             modal_planned_request, originals, stdout, stderr, observer_report_raw=report_raw,
             expected_observer_report_sha256=_sha(report_raw),
             expected_request_sha256=expected_modal_request_sha256,
             expected_retained_receipt_sha256=whole["retained_receipt_sha256"],
             expected_retained_packet_sha256=whole["retained_packet_sha256"],
-            expected_preparation_sha256=expected_preparation_sha256,
-            expected_stdout_sha256=_sha(stdout), expected_stderr_sha256=_sha(stderr))
+            expected_preparation_sha256=capture_preparation_sha256,
+            expected_stdout_sha256=stdout_pin, expected_stderr_sha256=stderr_pin)
         check_parent()
         _need(not process._is_cancelled(cancellation) and native._binary_recheck(binaries)
               and _sha(Path(__file__).read_bytes()) == _SELF_PIN,
               "physical modal source, cancellation or compiler custody changed before retention")
         capture = captured["type_capture"]
+        replay_observation = observed
     except (KeyError, OSError, TypeError, ValueError, ResourceSchedulerError) as error:
         refusal = str(error)[:2048]
-    return persist(run, capture, refusal=refusal)
+    return persist(run, capture, replay_observation, refusal=refusal)
 
 
 __all__ += ["build_source_bound_physical_modal_type_capture_native_v2"]
@@ -1482,12 +1596,17 @@ def _managed_modal_packet_inventory(directory_fd, groups, expected_names, transp
 
 def validate_retained_managed_modal_type_capture_v2(
         directory, planned_request, original_files, *,
-        expected_managed_receipt_sha256, expected_probe_input_sha256, capture_provenance):
+        expected_managed_receipt_sha256, expected_probe_input_sha256, capture_provenance=None,
+        kernel_replay=None, expected_replay_preparation_sha256=None):
     """Bind a replayed V7 projection to one independently pinned managed packet.
 
     Check retained native observations and artifacts offline. The caller's
     expected terminal receipt pin selects the packet. This does not reopen
     leases, recheck the installed runtime, or confer proof authority.
+
+    Body replay uses the same historical inputs as the managed builder and an
+    independent augmented preparation digest. The fresh type and body report
+    must both regenerate from the packet's own diagnostic streams.
     """
     from . import corpus_contracts as contracts
     from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
@@ -1497,15 +1616,32 @@ def validate_retained_managed_modal_type_capture_v2(
 
     _pin(expected_managed_receipt_sha256, "independent managed modal receipt")
     _pin(expected_probe_input_sha256, "independently selected managed probe input")
-    prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
-        planned_request, original_files, expected_request_sha256=capture_provenance["planned_request_sha256"])
-    state = prepared.to_dict()
-    prepared_pin = preparer.preparation_sha256(prepared)
-    _need(prepared_pin == capture_provenance["probe_preparation_sha256"],
-          "managed modal probe preparation differs from the replayed capture")
-
+    schema, fields = _MANAGED_MODAL_CAPTURE_SCHEMA, _MANAGED_MODAL_CAPTURE_FIELDS
+    replay_args, replay_inputs = (), {}
     limits = {"observer-report.json": MAX_RECORD_BYTES, "probe-input.json": MAX_INPUT_BYTES,
               "stdout.txt": MAX_CAPTURE_BYTES, "stderr.txt": MAX_CAPTURE_BYTES, "runner-error.txt": 0}
+    if kernel_replay is None:
+        _need(capture_provenance is not None and expected_replay_preparation_sha256 is None,
+              "independently replayed type capture provenance required")
+        prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
+            planned_request, original_files, expected_request_sha256=capture_provenance["planned_request_sha256"])
+        expected_preparation = capture_provenance["probe_preparation_sha256"]
+    else:
+        _need(capture_provenance is None, "managed body replay derives fresh type capture provenance")
+        _pin(expected_replay_preparation_sha256, "independent managed modal replay preparation")
+        expected_preparation = expected_replay_preparation_sha256
+        prepared, replay_args, replay_inputs = _prepare_managed_modal_replay(
+            preparer, kernel_replay, planned_request, original_files)
+        schema, fields = _MANAGED_MODAL_KERNEL_REPLAY_SCHEMA, _MANAGED_MODAL_REPLAY_FIELDS
+        limits["kernel-replay-observation.json"] = MAX_RECORD_BYTES
+    state = prepared.to_dict()
+    prepared_pin = preparer.preparation_sha256(prepared)
+    _need(prepared_pin == expected_preparation,
+          "managed modal probe preparation differs from the replayed capture")
+
+    bounds = planned_request.bounds
+    if replay_args:
+        bounds = _managed_modal_replay_bounds(bounds, state)
     groups = {"project", "compiled", "executed-inputs"}
     expected_names = groups | {*limits, "build-receipt.json", "type-checks.json"}
     root = transport._path(directory)
@@ -1514,10 +1650,11 @@ def validate_retained_managed_modal_type_capture_v2(
     try:
         transport._check_directories(root, dir_fd)
         root_stat = transport._stable_stat(os.fstat(dir_fd))
+        inventory = _managed_modal_packet_inventory(dir_fd, groups, expected_names, transport)
         receipt_raw = _read_managed_modal_member(dir_fd, "build-receipt.json", MAX_RECORD_BYTES, transport)
         receipt = contracts.validate_record(
             contracts.load_record_bytes(receipt_raw, expected_sha256=expected_managed_receipt_sha256),
-            schema=_MANAGED_MODAL_CAPTURE_SCHEMA, fields=_MANAGED_MODAL_CAPTURE_FIELDS)
+            schema=schema, fields=fields)
         _need(receipt["capture_passed"] is True and type(receipt["returncode"]) is int
               and receipt["returncode"] == 0 and receipt["refusal"] is None and receipt["omitted_output_groups"] == {}
               and receipt["proof_receipt_issued"] is False and receipt["authority"] == AUTHORITY
@@ -1525,6 +1662,51 @@ def validate_retained_managed_modal_type_capture_v2(
               and all(type(receipt[field]) is int and receipt[field] == 0
                       for field in ("training_mask", "evaluation_gold_mask")),
               "successful managed modal capture receipt with zero authority required")
+        evidence = {name: _read_managed_modal_member(dir_fd, name, bound, transport)
+                    for name, bound in limits.items()}
+        _need(_wire(receipt["evidence_files"]) == _wire({
+            name: {"bytes": len(raw), "sha256": _sha(raw)} for name, raw in evidence.items()}),
+              "managed modal evidence file pins differ")
+        _need(_sha(evidence["probe-input.json"]) == expected_probe_input_sha256
+              and receipt["probe_input_fits_release_cli"] is (
+                  len(evidence["probe-input.json"]) <= contracts.MAX_RECORD_BYTES),
+              "independently selected managed probe input differs")
+        type_raw = _read_managed_modal_member(dir_fd, "type-checks.json", MAX_RECORD_BYTES, transport)
+        observer = contracts.load_record_bytes(evidence["observer-report.json"],
+            expected_sha256=receipt["evidence_files"]["observer-report.json"]["sha256"])
+        replay_result = {}
+        if replay_args:
+            stdout, stderr = evidence["stdout.txt"], evidence["stderr.txt"]
+            receipt_pin = replay_inputs["expected_retained_receipt_sha256"]
+            packet_pin = replay_inputs["expected_retained_packet_sha256"]
+            _need(evidence["probe-input.json"] == _managed_modal_probe_input(
+                planned_request, original_files, state["source_request_sha256"], receipt_pin, packet_pin),
+                "managed replay probe input differs from the original selected request")
+            fresh = read_retained_source_bound_modal_type_capture_v2(
+                planned_request, original_files, stdout, stderr, observer_report_raw=evidence["observer-report.json"],
+                expected_observer_report_sha256=receipt["observer_report_sha256"],
+                expected_request_sha256=state["source_request_sha256"],
+                expected_retained_receipt_sha256=receipt_pin, expected_retained_packet_sha256=packet_pin,
+                expected_preparation_sha256=state["source_probe_preparation_sha256"],
+                expected_stdout_sha256=_sha(stdout), expected_stderr_sha256=_sha(stderr))
+            capture_provenance = fresh["provenance"]
+            _check_managed_modal_replay_origin(replay_inputs, observer)
+            observation = read_retained_source_bound_modal_kernel_replay_v2(
+                *replay_args, stdout, stderr, expected_replay_preparation_sha256=prepared_pin,
+                expected_report_stdout_sha256=_sha(stdout), expected_report_stderr_sha256=_sha(stderr),
+                **replay_inputs)
+            observation_raw = evidence["kernel-replay-observation.json"]
+            _need(observation_raw == _wire(observation),
+                  "managed kernel replay observation differs from the exact replayed observation")
+            replay_identities = _managed_modal_replay_receipt_fields(state, replay_inputs, observation_raw)
+            _need(type_raw == fresh["type_capture"]
+                  and _wire({key: receipt[key] for key in replay_identities}) == _wire(replay_identities),
+                  "managed kernel replay receipt or type differs from the selected body check")
+            replay_result = {key: replay_identities[key] for key in (
+                "kernel_request_sha256", "kernel_replay_passed", "kernel_replay_observation_sha256",
+            )}
+            replay_result["probe_preparation_sha256"] = prepared_pin
+
         identities = {
             "planned_request_sha256": capture_provenance["planned_request_sha256"],
             "probe_preparation_sha256": prepared_pin,
@@ -1537,29 +1719,15 @@ def validate_retained_managed_modal_type_capture_v2(
         _need(all(receipt[key] == value for key, value in identities.items())
               and receipt["fixture_only"] is capture_provenance["fixture_only"],
               "managed capture receipt identities differ from the selected modal claim")
-
-        inventory = _managed_modal_packet_inventory(dir_fd, groups, expected_names, transport)
-        evidence = {name: _read_managed_modal_member(dir_fd, name, bound, transport)
-                    for name, bound in limits.items()}
-        _need(_wire(receipt["evidence_files"]) == _wire({
-            name: {"bytes": len(raw), "sha256": _sha(raw)} for name, raw in evidence.items()}),
-              "managed modal evidence file pins differ")
-        _need(_sha(evidence["probe-input.json"]) == expected_probe_input_sha256
-              and receipt["probe_input_fits_release_cli"] is (
-                  len(evidence["probe-input.json"]) <= contracts.MAX_RECORD_BYTES),
-              "independently selected managed probe input differs")
         for name, pin_field in (("observer-report.json", "observer_report_sha256"),
                                 ("stdout.txt", "probe_stdout_sha256"), ("stderr.txt", "probe_stderr_sha256")):
             _need(_sha(evidence[name]) == capture_provenance[pin_field],
                   "managed modal evidence file pins differ from the replayed capture")
         _need(not _lean_error_diagnostics(evidence["stdout.txt"].decode("utf-8"), evidence["stderr.txt"].decode("utf-8")),
               "Lean error contradicts the retained managed success")
-        type_raw = _read_managed_modal_member(dir_fd, "type-checks.json", MAX_RECORD_BYTES, transport)
         _need(_sha(type_raw) == receipt["type_capture_sha256"] == capture_provenance["type_capture_sha256"],
               "managed sidecar differs from the exact replayed type capture")
 
-        observer = contracts.load_record_bytes(evidence["observer-report.json"],
-                                              expected_sha256=receipt["observer_report_sha256"])
         binaries = receipt["binary_sha256"]
         names = packets._binary_map(binaries)
         _need(binaries == observer["checked_whole_project_observation"]["compiler_binary_sha256"]
@@ -1588,7 +1756,7 @@ def validate_retained_managed_modal_type_capture_v2(
             "managed compiled artifact closure differs")
         returned_bytes = (sum(map(len, executed.values())) + sum(map(len, compiled.values()))
                           + len(evidence["stdout.txt"]) + len(evidence["stderr.txt"]))
-        _check_managed_modal_resources(receipt["resource_observation"], planned_request.bounds,
+        _check_managed_modal_resources(receipt["resource_observation"], bounds,
                                        returned_bytes, len(executed) + len(compiled))
         _need(all(transport._file_group_stats_match(name, snapshot, parent_fd=dir_fd) for name, snapshot in (
             ("project", project_stats), ("executed-inputs", executed_stats), ("compiled", compiled_stats),
@@ -1601,6 +1769,7 @@ def validate_retained_managed_modal_type_capture_v2(
         os.close(dir_fd)
 
     return {
+        **replay_result,
         "receipt_sha256": expected_managed_receipt_sha256, "receipt_cid": receipt["record_cid"],
         "type_capture_sha256": receipt["type_capture_sha256"],
         "compiled_artifact_count": len(compiled), "executed_source_count": len(executed),
@@ -1610,3 +1779,90 @@ def validate_retained_managed_modal_type_capture_v2(
 
 
 __all__ += ["validate_retained_managed_modal_type_capture_v2"]
+
+
+def read_retained_source_bound_modal_kernel_replay_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, report_stdout, report_stderr, *,
+        expected_kernel_request_sha256, expected_replay_preparation_sha256, expected_report_stdout_sha256,
+        expected_report_stderr_sha256, **request_inputs):
+    """Read a request-bound modal body-recheck report produced by a Lake build.
+
+    The original streams pin the selected type capture. The replay report
+    independently reproduces that capture and supplies one raw heartbeat
+    interval. These bytes cannot authenticate execution or issue a theorem receipt.
+    """
+    from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
+    from ..backends.kernel.lean import _lean_error_diagnostics
+
+    _pin(expected_kernel_request_sha256, "planned modal kernel request")
+    _pin(expected_replay_preparation_sha256, "modal body replay preparation")
+    _pin(expected_report_stdout_sha256, "modal body replay standard output")
+    _pin(expected_report_stderr_sha256, "modal body replay standard error")
+    _need(type(report_stdout) is bytes and 0 < len(report_stdout) <= MAX_CAPTURE_BYTES
+          and type(report_stderr) is bytes and len(report_stderr) <= MAX_CAPTURE_BYTES
+          and _sha(report_stdout) == expected_report_stdout_sha256
+          and _sha(report_stderr) == expected_report_stderr_sha256,
+          "exact pinned bounded modal kernel replay log bytes required")
+
+    replay = preparer.prepare_retained_source_bound_modal_kernel_replay_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw,
+        expected_kernel_request_sha256=expected_kernel_request_sha256, **request_inputs)
+    _need(preparer.preparation_sha256(replay) == expected_replay_preparation_sha256,
+          "independent modal kernel replay preparation pin differs")
+    manifest = replay.to_dict()
+    bounds = manifest["bounds"]
+    _need(len(report_stdout) + len(report_stderr) <= bounds["max_output_bytes"],
+          "modal kernel replay streams exceed requested limits")
+
+    try:
+        report_text = report_stdout.decode("utf-8"), report_stderr.decode("utf-8")
+    except UnicodeError as error:
+        raise ValueError("modal kernel replay logs require exact UTF-8") from error
+    _need(not _lean_error_diagnostics(*report_text), "Lean error or malformed modal kernel replay diagnostic")
+
+    marker = b"MODAL_KERNEL_REPLAY"
+    lines = report_stdout.split(b"\n")
+    candidates = [line.removesuffix(b"\r") for line in lines[:-1] if marker in line]
+    _need(len(candidates) == 1 and marker not in lines[-1] and marker not in report_stderr,
+          "one complete modal kernel replay observation on stdout required")
+    path = manifest["probe_module"].replace(".", "/") + ".lean"
+    location = f"{path}:{manifest['replay_report_line']}:0: ".encode("ascii")
+    match = re.fullmatch(
+        rb"info: (?:\./)*" + re.escape(location) + marker + b":" + expected_kernel_request_sha256.encode("ascii")
+        + rb":(0|[1-9][0-9]{0,18}):(0|[1-9][0-9]{0,18})",
+        candidates[0],
+    )
+    _need(match is not None, "exact request-bound modal kernel replay observation required")
+    start, end = int(match[1]), int(match[2])
+    _need(start < end < 2**63, "positive bounded raw modal heartbeat interval required")
+    _need(end - start <= bounds["max_steps"], "modal kernel replay steps exceed requested limits")
+
+    base = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
+        planned_request, original_files, expected_request_sha256=manifest["source_request_sha256"])
+    capture = read_planned_physical_whole_norm_type_capture_v2(
+        base, report_stdout, report_stderr, expected_preparation_sha256=manifest["source_probe_preparation_sha256"],
+        expected_stdout_sha256=expected_report_stdout_sha256, expected_stderr_sha256=expected_report_stderr_sha256)
+    capture_pin = _sha(capture)
+    _need(capture_pin == manifest["retained_type_capture_sha256"],
+          "fresh modal type capture differs from retained physical type evidence")
+    _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN, "modal kernel replay reader changed")
+    return {
+        "schema": "legal-corpus-source-bound-physical-modal-kernel-replay-observation/v1",
+        "profile": manifest["profile"], "fixture_only": manifest["fixture_only"],
+        "request_sha256": expected_kernel_request_sha256, "preparation_sha256": expected_replay_preparation_sha256,
+        "source_request_sha256": manifest["source_request_sha256"],
+        "source_probe_preparation_sha256": manifest["source_probe_preparation_sha256"],
+        "theorem": manifest["original_theorem"], "alias": manifest["alias_theorem"],
+        "kernel_statement_sha256": manifest["kernel_statement_sha256"],
+        "type_capture_sha256": capture_pin, "replay_source_sha256": manifest["replay_source_sha256"],
+        "stdout_sha256": expected_report_stdout_sha256, "stderr_sha256": expected_report_stderr_sha256,
+        "step_scope": "Lean.Kernel.Environment.addDeclCore and theorem readback",
+        "step_unit": "raw allocation heartbeats", "start": start, "end": end, "steps": end - start,
+        "peak_memory_bytes": None, "dispatch_qualified": False, "execution_profile_qualified": False,
+        "native_execution_authenticated": False, "fresh_native_execution_performed": False,
+        "proof_usable": False, "proof_receipt_issued": False,
+        "training_mask": 0, "evaluation_gold_mask": 0, "authority": dict(AUTHORITY),
+    }
+
+
+__all__ += ["read_retained_source_bound_modal_kernel_replay_v2"]

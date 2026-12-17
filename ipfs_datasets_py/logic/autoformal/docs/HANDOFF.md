@@ -200,6 +200,16 @@ review time. Supplying independent bounds also prepares the exact
 two-premise request. The signed fictional path uses authored type
 observations. A valid request leaves proof pending and both masks zero.
 
+### Reopen the managed modal body check under the selected request
+
+LIR-14 and LIR-21. The [managed replay reader](guides/legal_corpus_definition_use_native_v2.md#reopen-a-managed-check-of-the-selected-theorem-body)
+rebuilds the selected project and compares the fresh type and body
+observations with the request. The signed fictional CLI fixture reopens
+its pinned packet, including a probe larger than one MiB. It exercises
+the software path with authored Lake output. A live check still needs
+the original caller's reservation, selected source inputs and bounded
+runner. Independent proof issuance and statutory review remain pending.
+
 ### Verify a managed modal type capture offline
 
 LIR-14 and LIR-21. The original admitted caller can retain a V7 type

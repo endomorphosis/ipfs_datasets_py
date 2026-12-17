@@ -153,6 +153,39 @@ the checked declaration and both quantified premises. It commits to
 the closure attachment. Planning performs no dispatch. The caller
 receives no proof receipt, release decision or training permission.
 
+## Reopen a managed check of the selected theorem body
+
+Use `prepare_retained_source_bound_modal_kernel_replay_v2` to rebuild
+the exact project from the selected projection and original evidence.
+The generated check compares the imported type and universe parameters
+with the pinned statement. It submits the original theorem body to
+the kernel under a fresh name in a private environment. The reader
+also requires the corresponding diagnostics and the axiom report.
+
+Only a caller with an existing live reservation may pass `kernel_replay`
+to `build_source_bound_physical_modal_type_capture_native_v2`. The caller
+supplies the original inputs and request digest. The resource limits
+remain those of the selected request and admitted runner.
+
+For offline replay, add all three options below to the same
+`validate-closure` selection with pinned kernel request bounds.
+
+- `--managed-kernel-replay DIRECTORY` selects the retained packet.
+- `--managed-kernel-receipt-sha256 SHA` pins its terminal receipt.
+- `--managed-kernel-preparation-sha256 SHA` pins the rebuilt project.
+
+Keep the retained request output outside the packet. The reader
+rechecks the inputs, observed tool and resource identities, output
+streams, cleanup and final file inventory. It returns the inspection
+result separately from the closure attachment. A missing or changed
+member invalidates the replay. The larger bound for the complete probe
+input applies only to that role. Existing handoff and stream limits
+still apply.
+
+The signed fictional CLI fixture exercises this path with authored
+Lake observations. The replay grants no statutory judgment, proof
+receipt or eligibility to train or evaluate.
+
 ## CLI4 physical-R controls preserve native and corpus gates — 2026-11-15
 
 The explicit CLI4 profile uses exactly 15 physical-R bodies, one real backends namespace metadata record, original Source42 mapping and the unchanged source-exact importer. Guarded real-parent imports, memory-only pregrant evidence, strict actual child frames and request/plan/profile/guard/PID-birth health joins retain legacy refusals and resource authority.

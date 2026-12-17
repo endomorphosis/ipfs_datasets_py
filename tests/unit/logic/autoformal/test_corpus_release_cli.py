@@ -3952,6 +3952,48 @@ def test_modal_kernel_request_cli_requires_exact_bounds_and_v7_closure(tmp_path,
     assert not Path(missing).exists() and path.read_bytes() == raw
 
 
+@pytest.mark.parametrize(("selection", "reason"), [
+    ("missing-directory", "must be supplied together"),
+    ("missing-receipt", "must be supplied together"),
+    ("missing-preparation", "must be supplied together"),
+    ("missing-bounds", "requires independently pinned kernel request bounds"),
+    ("legacy-profile", "requires a pinned V7 modal handoff"),
+    ("invalid-receipt", "managed kernel replay receipt SHA256"),
+    ("invalid-preparation", "managed kernel replay preparation SHA256"),
+    ("output-inside-packet", "outside the managed kernel replay packet"),
+])
+def test_managed_kernel_replay_cli_requires_closed_selection(tmp_path, capsys, selection, reason):
+    from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    missing = str(tmp_path / "must-not-open")
+    packet = tmp_path / "managed-kernel-replay"
+    args = ["validate-closure", "--profile", cli._WHOLE_NORM_V4_PROFILE, "--request", missing,
+            "--request-sha256", "0" * 64, "--saved", missing, "--saved-sha256", "1" * 64]
+    if selection != "legacy-profile":
+        args += ["--retained-type-profile", cli._RETAINED_MODAL_V7_PROFILE]
+    raw = canonical_dag_json_bytes(ExecutionBounds().to_dict())
+    bounds = tmp_path / "bounds.json"
+    bounds.write_bytes(raw)
+    if selection != "missing-bounds":
+        args += ["--kernel-request-bounds", str(bounds), "--kernel-request-bounds-sha256",
+                 hashlib.sha256(raw).hexdigest()]
+    if selection != "missing-directory":
+        args += ["--managed-kernel-replay", str(packet)]
+    if selection != "missing-receipt":
+        args += ["--managed-kernel-receipt-sha256", "wrong" if selection == "invalid-receipt" else "2" * 64]
+    if selection != "missing-preparation":
+        args += ["--managed-kernel-preparation-sha256", "wrong" if selection == "invalid-preparation" else "3" * 64]
+    if selection == "output-inside-packet":
+        args += ["--retain-physical-request", str(packet / "output.json")]
+    assert cli.main(args) == 1
+    refused = json.loads(capsys.readouterr().out)
+    assert reason in refused["error"], refused
+    assert not {"closure", "retained_type_eligibility", "planned_kernel_request",
+                "planned_kernel_request_sha256", "managed_kernel_replay_packet"} & refused.keys()
+    assert not packet.exists() and not Path(missing).exists() and bounds.read_bytes() == raw
+
+
 def _source_bound_modal_closure_args(packet, directory, *, revoke=None):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
     from ipfs_datasets_py.logic.autoformal import legal_graph_review, legal_release_coordinator_v1 as release
@@ -4080,9 +4122,17 @@ def test_source_bound_physical_closure_refuses_valid_foreign_modal_handoff(
     assert "closure" not in refused and "retained_type_eligibility" not in refused
 
 
-@pytest.mark.parametrize("revoke", [None, "source"])
+@pytest.mark.parametrize(("revoke", "managed"), [
+    (None, False),
+    (None, True),
+    ("source", True),
+], ids=["plan", "managed-replay", "revoked-source"])
 def test_source_bound_physical_closure_plans_exact_retained_kernel_request(
-        source_bound_physical_modal_retained_handoff, tmp_path, capsys, revoke):
+        source_bound_physical_modal_retained_handoff, tmp_path, capsys, monkeypatch, revoke, managed):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_preservation_elaboration_native_v2 as elaboration,
+        legal_corpus_definition_use_preservation_kernel_requests_v2 as kernels,
+    )
     from ipfs_datasets_py.logic.ir_core.claims import IRClaim
     from ipfs_datasets_py.logic.ir_core.protocols import BackendRequest, ExecutionBounds, QueryKind
     from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
@@ -4093,15 +4143,48 @@ def test_source_bound_physical_closure_plans_exact_retained_kernel_request(
     raw = canonical_dag_json_bytes(bounds.to_dict())
     bounds_path = tmp_path / "planned-bounds.json"
     bounds_path.write_bytes(raw)
-    status = cli.main([*args, *_modal_handoff_args(selection), "--kernel-request-bounds", str(bounds_path),
-                       "--kernel-request-bounds-sha256", hashlib.sha256(raw).hexdigest()])
+    args += [*_modal_handoff_args(selection), "--kernel-request-bounds", str(bounds_path),
+             "--kernel-request-bounds-sha256", hashlib.sha256(raw).hexdigest()]
+    packet = str(tmp_path / "managed-kernel-replay")
+    receipt_pin, replay_preparation_pin = "a" * 64, "b" * 64
+    input_pin = args[args.index("--probe-input-sha256") + 1]
+    saved_bytes = selection["saved_path"].read_bytes()
+    called = []
+
+    def validate_packet(directory, request, sources, *, expected_managed_receipt_sha256,
+                        expected_probe_input_sha256, kernel_replay, expected_replay_preparation_sha256):
+        assert directory == packet and expected_managed_receipt_sha256 == receipt_pin
+        assert expected_probe_input_sha256 == input_pin
+        assert expected_replay_preparation_sha256 == replay_preparation_pin
+        assert request == selection["planned_request"]
+        caller_input = json.loads(Path(args[args.index("--probe-input") + 1]).read_bytes())
+        assert sources == tuple(sorted(caller_input["original_files"].items()))
+        assert set(kernel_replay) == {"projection", "stdout_raw", "stderr_raw", "expected_kernel_request_sha256",
+                                      "request_inputs"}
+        assert kernel_replay["projection"].to_dict() == selection["handoff"]["kernel_claim_projection"]
+        for stream in ("stdout", "stderr"):
+            assert kernel_replay[stream + "_raw"] == Path(args[args.index("--" + stream) + 1]).read_bytes()
+        prepared = kernels.prepare_retained_source_bound_modal_kernel_request_v2(
+            kernel_replay["projection"], request, sources, kernel_replay["stdout_raw"], kernel_replay["stderr_raw"],
+            **kernel_replay["request_inputs"])
+        assert prepared.digest == kernel_replay["expected_kernel_request_sha256"]
+        matched = {"receipt_sha256": receipt_pin, "kernel_request_sha256": prepared.digest}
+        called.append(matched)
+        return matched
+
+    monkeypatch.setattr(elaboration, "validate_retained_managed_modal_type_capture_v2", validate_packet)
+    if managed:
+        args += ["--managed-kernel-replay", packet, "--managed-kernel-receipt-sha256", receipt_pin,
+                 "--managed-kernel-preparation-sha256", replay_preparation_pin]
+    status = cli.main(args)
     captured = capsys.readouterr()
     assert captured.err == ""
     result = json.loads(captured.out)
     if revoke:
         assert status == 1 and "current source binding trust veto: current_trust_principal_revoked" in result["error"]
         assert not {"closure", "retained_type_eligibility", "planned_kernel_request",
-                    "planned_kernel_request_sha256"} & result.keys()
+                    "planned_kernel_request_sha256", "managed_kernel_replay_packet"} & result.keys()
+        assert not called
         return
 
     assert status == 0, result
@@ -4130,7 +4213,188 @@ def test_source_bound_physical_closure_plans_exact_retained_kernel_request(
     assert payload["quantified_hypothesis_count"] == 2 and payload["premises_remain_quantified"] is True
     assert payload["dispatch_qualified"] is payload["execution_profile_qualified"] is False
     assert all(value is False for value in payload["authority"].values())
-    assert hashlib.sha256(selection["saved_path"].read_bytes()).hexdigest() == selection["saved_sha256"]
+    if managed:
+        matched, = called
+        assert result["managed_kernel_replay_packet"] == matched
+        assert matched["kernel_request_sha256"] == request.digest
+    else:
+        assert not called and "managed_kernel_replay_packet" not in result
+    assert not Path(packet).exists() and selection["saved_path"].read_bytes() == saved_bytes
+
+
+def _managed_signed_modal_observation(report, current_review):
+    from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
+
+    def reseal(record, **updates):
+        return seal_record({**{key: value for key, value in record.items() if key not in {"record_cid", "cid_scope"}},
+                            **updates})
+
+    prior_review = report["current_review_observation"]
+    prior_compiled = report["checked_whole_project_observation"]
+    review = reseal(prior_review, **{key: value for key, value in current_review.items()
+                                     if key not in {"schema", "record_cid", "cid_scope", "request_sha256"}})
+    compiled = reseal(prior_compiled, current_review_observation_cid=review["record_cid"])
+    modal = reseal(report["modal_whole_norm_request_observation"], current_review_observation_cid=review["record_cid"],
+                   checked_whole_project_cid=compiled["record_cid"])
+    replacements = {prior_review["record_cid"]: review["record_cid"],
+                    prior_compiled["record_cid"]: compiled["record_cid"]}
+    declared = report["declared_qualification"]
+    dimensions = {name: dict(row, evidence_cids=[replacements.get(cid, cid) for cid in row["evidence_cids"]])
+                  for name, row in declared["dimensions"].items()}
+    declared = reseal(declared, dimensions=dimensions)
+    return dict(report, checked_whole_project_observation=compiled, current_review_observation=review,
+                modal_whole_norm_request_observation=modal, declared_qualification=declared,
+                declared_eligibility=qualification.derive_eligibility(
+                    declared, artifact_cid=declared["artifact_cid"], profile=declared["profile"]))
+
+
+def test_source_bound_physical_closure_reopens_a_managed_kernel_replay(
+        source_bound_physical_modal_packet, tmp_path, capsys, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_preservation_elaboration_native_v2 as managed,
+        legal_corpus_definition_use_preservation_elaboration_v2 as elaboration,
+        legal_release_coordinator_v1 as release,
+    )
+    from ipfs_datasets_py.logic.backends import process
+    from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+    from tests.unit.logic.autoformal import test_legal_corpus_definition_use_preservation_elaboration_v2 as fixture
+
+    if not sys.platform.startswith("linux"):
+        pytest.skip("authored managed replay fixture uses Linux process observation")
+    packet = source_bound_physical_modal_packet
+    handoff_dir = tmp_path / "signed-handoff"
+    handoff_dir.mkdir()
+    binaries = fixture._authored_managed_modal_compilers(tmp_path)
+    selected = _source_bound_physical_modal_retained_handoff(packet, handoff_dir, compiler_binary_sha256=binaries)
+    source_request = selected["planned_request"]
+    realization = selected["realization"]
+    bounds = ExecutionBounds(timeout_ms=12_000, max_steps=100, max_memory_bytes=256 * 1024**2)
+    bounds_path = tmp_path / "kernel-bounds.json"
+    bounds_raw = canonical_dag_json_bytes(bounds.to_dict())
+    bounds_path.write_bytes(bounds_raw)
+    args = [*_source_bound_modal_closure_args(packet, tmp_path), *_modal_handoff_args(selected),
+            "--kernel-request-bounds", str(bounds_path), "--kernel-request-bounds-sha256",
+            hashlib.sha256(bounds_raw).hexdigest()]
+
+    planned = []
+    plan = cli._plan_retained_modal_kernel_request
+
+    def remember_plan(*args, **kwargs):
+        result = plan(*args, **kwargs)
+        planned.append(result)
+        return result
+
+    with monkeypatch.context() as selection:
+        selection.setattr(cli, "_plan_retained_modal_kernel_request", remember_plan)
+        status = cli.main(args)
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    first = json.loads(captured.out)
+    assert status == 0, first
+    (body_request, replay), = planned
+    assert body_request.digest == first["planned_kernel_request_sha256"]
+    preparation = elaboration.prepare_retained_source_bound_modal_kernel_replay_v2(
+        replay["projection"], source_request, realization.files, replay["stdout_raw"], replay["stderr_raw"],
+        expected_kernel_request_sha256=body_request.digest, **replay["request_inputs"])
+    manifest = preparation.to_dict()
+    preparation_pin = elaboration.preparation_sha256(preparation)
+    live_report = _managed_signed_modal_observation(
+        selected["observer_report"], first["closure"]["current_review_observation"])
+
+    handle = object()
+    events = []
+    original_packet = selected["original_packet"]
+    operands = selected["realization_inputs"]
+    expected_sources = {name: source.encode() for name, source in preparation.files}
+    artifact_paths = {".lake/build/lib/lean/" + module.replace(".", "/") + ".olean"
+                      for module in manifest["expected_modules"]}
+    scheduler = fixture._authored_managed_modal_scheduler(tmp_path / "signed-modal-resource.json")
+    parent = scheduler.acquire("orchestration", cpu_slots=1, memory_mb=768, child_process_slots=2, timeout=0)
+
+    def observe(opened_handle, opened_packet, opened_realization, *scope, **options):
+        assert (opened_handle, opened_packet, opened_realization, scope) == (
+            handle, original_packet, realization, operands)
+        assert options["modal_planned_request"] == source_request
+        assert options["expected_modal_request_sha256"] == source_request.digest
+        events.append("observe")
+        return live_report
+
+    def run(_runner, invocation, *, cancellation):
+        assert invocation.argv == (str(tmp_path / "lake"), "--offline", "--no-cache", "build", "legal")
+        assert invocation.owned_process_observation and not cancellation.is_set()
+        assert invocation.input_files == expected_sources
+        assert set(invocation.output_paths) == set(expected_sources) | artifact_paths
+        child, = [row for row in scheduler.active_leases() if row["parent_lease_id"] == parent.lease_id]
+        assert child["owner_pid"] == os.getpid() and child["child_process_slots"] == 2
+        assert invocation.limits.resident_memory_bytes == bounds.max_memory_bytes
+        events.append("compile-fixture")
+        stdout = "ℹ Fresh authored build\n" + replay["stdout_raw"].decode()
+        stdout += (f"info: {manifest['probe_module']}.lean:{manifest['replay_report_line']}:0: "
+                   f"MODAL_KERNEL_REPLAY:{body_request.digest}:123:223\n")
+        lifetime = fixture._authored_managed_modal_lifecycle()
+        outputs = {**expected_sources, **{name: b"authored compiled replay artifact" for name in artifact_paths}}
+        return process.ToolRunResult(
+            process.BOUNDED_TOOL_RUNNER_VERSION, process.ToolRuntime.NATIVE, invocation.argv,
+            0, stdout, "", 0.01, outputs, pid=lifetime.leader.pid, native_lifecycle=lifetime,
+            resource_observation=process._tool_resource_observation(invocation.limits, dispatched=True, returncode=0))
+
+    archive = tmp_path / "managed-kernel-replay"
+    try:
+        with monkeypatch.context() as authored:
+            authored.setattr(release, "observe_reviewed_source_bound_native_component_v1", observe)
+            authored.setattr(process.BoundedToolRunner, "run", run)
+            built = managed.build_source_bound_physical_modal_type_capture_native_v2(
+                handle, original_packet, realization, *operands,
+                modal_planned_request=source_request, expected_modal_request_sha256=source_request.digest,
+                expected_preparation_sha256=preparation_pin, parent_lease=parent, output_directory=archive,
+                kernel_replay=replay)
+            assert built["capture_passed"] is built["kernel_replay_passed"] is True, built["refusal"]
+            assert [row["lease_id"] for row in scheduler.active_leases()] == [parent.lease_id]
+    finally:
+        parent.release()
+    assert not scheduler.active_leases()
+
+    receipt_raw = (archive / "build-receipt.json").read_bytes()
+    receipt_pin = hashlib.sha256(receipt_raw).hexdigest()
+    assert hashlib.sha256((archive / "probe-input.json").read_bytes()).hexdigest() == (
+        args[args.index("--probe-input-sha256") + 1])
+    status = cli.main([*args, "--managed-kernel-replay", str(archive),
+                       "--managed-kernel-receipt-sha256", receipt_pin,
+                       "--managed-kernel-preparation-sha256", preparation_pin])
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    result = json.loads(captured.out)
+    assert status == 0, result
+    assert (archive / "build-receipt.json").read_bytes() == receipt_raw
+    assert events == ["observe", "compile-fixture", "observe"]
+
+    closure = result["closure"]
+    assert closure == first["closure"]
+    assert result["retained_type_eligibility"] == first["retained_type_eligibility"]
+    assert result["planned_kernel_request_sha256"] == body_request.digest
+    assert result["managed_kernel_replay_packet"]["receipt_sha256"] == receipt_pin
+    observed = json.loads((archive / "kernel-replay-observation.json").read_bytes())
+    assert observed["theorem"] == body_request.declaration_id == source_request.declaration_id
+    assert (observed["start"], observed["end"], observed["steps"]) == (123, 223, 100)
+    assert result["managed_kernel_replay_packet"]["kernel_replay_observation_sha256"] == (
+        built["kernel_replay_observation_sha256"])
+
+    control = packet["control"]
+    uses = control["graph"]["definition_use_records"]
+    assert len({row["record_cid"] for row in uses}) == len(uses) == 2
+    use_ids = {row["use_unit_id"] for row in uses}
+    authored_units = control["kwargs"]["preparation_inputs"]["declaration"]["units"]
+    expected_occurrences = {unit["unit_id"]: unit["occurrence"]["record_cid"]
+                            for unit in authored_units if unit["unit_id"] in use_ids}
+    assert len(set(expected_occurrences.values())) == len(use_ids) == 2
+    assert {unit["unit_id"]: unit["source_occurrence_cid"] for unit in closure["unit_preservation_bindings"]
+            if unit["kind"] == "norm"} == expected_occurrences
+    handoff = result["retained_type_eligibility"]["handoff"]
+    assert handoff["unit_id"] in use_ids and len(handoff["kernel_claim_projection"]["claims"]) == 1
+    assert closure["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert closure["training_mask"] == closure["evaluation_gold_mask"] == 0
+    assert closure["release_ready"] is closure["admitted"] is closure["proof_verified"] is handoff["proof_usable"] is False
 
 
 def _assert_source_bound_physical_v4_cli_replay(packet, tmp_path, capsys, selection, expected_error):
@@ -7641,6 +7905,11 @@ def test_prepare_physical_span_crosswalk_v4_refuses_inexact_selection(
 
 @pytest.fixture(scope="module")
 def source_bound_physical_modal_retained_handoff(source_bound_physical_modal_packet, tmp_path_factory):
+    return _source_bound_physical_modal_retained_handoff(
+        source_bound_physical_modal_packet, tmp_path_factory.mktemp("physical-modal-retained"))
+
+
+def _source_bound_physical_modal_retained_handoff(packet, directory, *, compiler_binary_sha256=None):
     """Save an authored capture over the real signed fictional physical component."""
     from ipfs_datasets_py.logic.autoformal import (
         corpus_qualification as qualification,
@@ -7653,7 +7922,6 @@ def source_bound_physical_modal_retained_handoff(source_bound_physical_modal_pac
     from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
     from tests.unit.logic.autoformal import test_legal_corpus_definition_use_preservation_kernel_claims_v2 as types
 
-    packet = source_bound_physical_modal_packet
     control = packet["control"]
     profile = shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE
     operands, options = source_bound_physical_realization_inputs(packet, definition_application_profile=profile)
@@ -7770,7 +8038,9 @@ def source_bound_physical_modal_retained_handoff(source_bound_physical_modal_pac
         "compiled_artifacts": [item for item in inventory if item["path"] in artifact_bytes],
         "executed_source_sha256": manifest["file_sha256"], "ordered_unit_ids": list(units),
         "obligations": [{"declaration": name, "axiom_dependencies": []} for name in manifest["preservation_obligations"]],
-        "compiler_binary_sha256": {"lean": hashlib.sha256(b"authored compiler").hexdigest()},
+        "compiler_binary_sha256": (
+            compiler_binary_sha256 if compiler_binary_sha256 is not None
+            else {"lean": hashlib.sha256(b"authored compiler").hexdigest()}),
         "current_review_observation_cid": review["record_cid"], "live_result_cid": opening["record_cid"],
         "checked_under_explicit_hypotheses": True, "source_definition_premise_required": True,
         "proof_receipt_issued": False, "proof_authority": False,
@@ -7796,7 +8066,6 @@ def source_bound_physical_modal_retained_handoff(source_bound_physical_modal_pac
               "checked_whole_project_observation": compiled, "native_opening": opening,
               "declared_qualification": declared, "declared_eligibility": qualification.derive_eligibility(declared, **scope),
               "fixture_only": True, "release_ready": False, "admitted": False, "Lean_admitted": False, **masks}
-    directory = tmp_path_factory.mktemp("physical-modal-retained")
     case = {"request": request, "files": realization.files, "stdout": stdout, "stderr": b""}
     _, _, _, argv = _write_retained_type_eligibility_cli_files(directory / "evidence", case,
         canonical_dag_json_bytes(report), {"expected_retained_receipt_sha256": receipts["retained_receipt_sha256"],
@@ -7811,7 +8080,9 @@ def source_bound_physical_modal_retained_handoff(source_bound_physical_modal_pac
     raw = destination.read_bytes()
     assert saved["artifact"]["sha256"] == hashlib.sha256(raw).hexdigest()
     return {"packet": packet, "planned_request": request, "observer_report": report, "replay_args": argv[1:],
-            "saved_path": destination, "saved_sha256": saved["artifact"]["sha256"], "handoff": json.loads(raw)}
+            "saved_path": destination, "saved_sha256": saved["artifact"]["sha256"], "handoff": json.loads(raw),
+            "realization": realization, "realization_inputs": operands,
+            "original_packet": tuple(sorted(evidence_files.items()))}
 
 
 def _retained_modal_claim_cli_files(directory, *, mixed):
@@ -7911,3 +8182,117 @@ def test_retained_type_cli_refuses_cross_profile_evidence(tmp_path, capsys, moda
     rc, refused = _retained_type_eligibility_cli_call([*argv, "--output", str(destination)], capsys)
     assert rc == 1 and "different reviewed graph" in refused["error"]
     assert not destination.exists()
+
+
+def _large_retained_modal_claim_cli_files(directory):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_elaboration_native_v2 as native
+    from tests.unit.logic.autoformal import (
+        test_legal_corpus_definition_use_preservation_elaboration_v2 as evidence,
+        test_legal_corpus_definition_use_preservation_kernel_claims_v2 as claims,
+    )
+
+    previous, _, _ = claims._modal_projection_input(mixed=False)
+    large_sources = dict(previous["files"])
+    module = "LegalRelationalAstPreservation.lean"
+    comment = "-- Fictional support module padding.\n"
+    large_sources[module] += comment * (corpus_contracts.MAX_RECORD_BYTES // len(comment))
+    files = tuple(sorted(large_sources.items()))
+
+    def repin(request, _, context, physical):
+        original = previous["request"]
+        payload = original.to_dict()["payload"]
+        context.update(payload["context"])
+        payload["project"]["files"] = [
+            {"path": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+            for name, text in files
+            for raw in (text.encode("utf-8"),)
+        ]
+        return replace(request, payload=payload, declaration_id=original.declaration_id), files
+
+    capture, *_ = claims._physical_fol_capture_fixture(modal=True)
+    case = evidence._retained_modal_type_case("fol-kernel-claim", plan_transform=repin, capture_types=capture)
+    request = case["request"]
+    context = request.to_dict()["payload"]["context"]
+    raw_report = canonical_dag_json_bytes(case["modal_report"])
+    options = {**case["options"], "expected_graph_sha256": context["graph_sha256"],
+               "expected_unit_id": context["unit"]["unit_id"]}
+    _, _, _, argv = _write_retained_type_eligibility_cli_files(directory, case, raw_report, options)
+    probe = (directory / "probe-input.data").read_bytes()
+    assert probe == native._managed_modal_probe_input(
+        request, files, request.digest, options["expected_retained_receipt_sha256"],
+        options["expected_retained_packet_sha256"])
+    assert corpus_contracts.MAX_RECORD_BYTES < len(probe) <= native.MAX_INPUT_BYTES
+    return request, [*argv, "--profile", "source-bound-physical-modal-v7"]
+
+
+def test_retained_modal_claim_cli_saves_and_reloads_large_pinned_probe(tmp_path, capsys):
+    directory = tmp_path / "large-probe"
+    request, argv = _large_retained_modal_claim_cli_files(directory)
+    destination = directory / "modal-claim.json"
+    rc, saved = _retained_type_eligibility_cli_call([*argv, "--output", str(destination)], capsys)
+    assert rc == 0, saved
+    assert saved["status"] == "success" and saved["validation_scope"] == "retained-v7-modal-claim-local-replay"
+    raw = destination.read_bytes()
+    handoff = json.loads(raw)
+    assert handoff["kernel_claim_projection"]["checked_capture_provenance"]["planned_request_sha256"] == request.digest
+    assert hashlib.sha256(raw).hexdigest() == saved["artifact"]["sha256"]
+    rc, reloaded = _retained_type_eligibility_cli_call(
+        [*argv, "--saved", str(destination), "--saved-sha256", saved["artifact"]["sha256"]], capsys)
+    assert rc == 0 and reloaded == {**saved, "mode": "reload"}
+    assert destination.read_bytes() == raw
+
+
+@pytest.mark.parametrize(("damage", "error"), [("wrong-sha", "sha256"), ("duplicate-key", "duplicate")])
+def test_retained_modal_claim_cli_refuses_invalid_large_probe(tmp_path, capsys, damage, error):
+    directory = tmp_path / "large-probe"
+    _, argv = _large_retained_modal_claim_cli_files(directory)
+    probe = directory / "probe-input.data"
+    pin = argv.index("--probe-input-sha256") + 1
+    if damage == "wrong-sha":
+        argv[pin] = "0" * 64
+    else:
+        raw = probe.read_bytes()
+        assert raw.startswith(b"{")
+        raw = b'{"schema":"physical-type-probe-caller-input/v1",' + raw[1:]
+        probe.write_bytes(raw)
+        argv[pin] = hashlib.sha256(raw).hexdigest()
+    destination = directory / "must-not-exist.json"
+    rc, refused = _retained_type_eligibility_cli_call([*argv, "--output", str(destination)], capsys)
+    assert rc == 1 and error in refused["error"].lower(), refused
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("role", ["v4-probe-input", "checked-report", "saved", "stdout", "stderr"])
+def test_retained_type_cli_preserves_other_role_byte_bounds(tmp_path, capsys, role):
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_elaboration_native_v2 as native
+
+    directory = tmp_path / "selection"
+    if role == "v4-probe-input":
+        _, _, _, argv = _retained_type_eligibility_cli_files(directory, "one")
+        role = "probe-input"
+    else:
+        _, _, _, argv = _retained_modal_claim_cli_files(directory, mixed=False)
+    destination = directory / "handoff.json"
+    limit = native.MAX_CAPTURE_BYTES if role in {"stdout", "stderr"} else corpus_contracts.MAX_RECORD_BYTES
+    if role == "saved":
+        rc, produced = _retained_type_eligibility_cli_call([*argv, "--output", str(destination)], capsys)
+        assert rc == 0, produced
+        damaged = destination.read_bytes().ljust(limit + 1, b" ")
+        destination.write_bytes(damaged)
+        argv += ["--saved", str(destination), "--saved-sha256", hashlib.sha256(damaged).hexdigest()]
+    else:
+        member = directory / (role + ".data")
+        damaged = member.read_bytes().ljust(limit + 1, b" ")
+        member.write_bytes(damaged)
+        argv[argv.index("--" + role + "-sha256") + 1] = hashlib.sha256(damaged).hexdigest()
+        argv += ["--output", str(destination)]
+    rc, refused = _retained_type_eligibility_cli_call(argv, capsys)
+    assert rc == 1 and "snapshot must be a bounded regular file" in refused["error"], refused
+    if role == "saved":
+        assert destination.read_bytes() == damaged
+    else:
+        assert not destination.exists()
