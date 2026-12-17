@@ -7684,3 +7684,11 @@ types such as Boolean and integer remain distinct.
 Sixteen adversarial cases reproduced the earlier approval with perfect
 explicit scores and inconsistent raw evidence. The semantic metrics,
 objective balancer and external benchmark suites passed 526 local cases.
+
+### Recheck the primary graph manifest before returning success
+
+The writer and validator now recheck the pinned manifest through the
+guarded directory after replay and payload verification. The writer
+preserves a changed manifest if closing verification fails. Three
+regressions reproduced the old acceptance of an edit or replacement.
+The graph export and reconstruction suites passed 110 local tests.

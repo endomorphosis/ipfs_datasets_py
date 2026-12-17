@@ -734,3 +734,48 @@ def test_independent_validation_rejects_missing_added_dropped_or_retargeted_inpu
         validate(output, result, selection, root, trusted)
     if damage == "extra":
         assert (output / "foreign.txt").read_bytes() == b"must remain untouched"
+
+
+def test_validation_refuses_manifest_drift_during_replay(tmp_path, monkeypatch):
+    selection, root, trusted, output, result = export_case(tmp_path)
+    manifest_path = output / "manifest.json"
+    original = manifest_path.read_bytes()
+    changed = original[:-1] + b" "
+    compare_originals = exports._compare_originals
+
+    def compare_then_change_manifest(*args, **kwargs):
+        compare_originals(*args, **kwargs)
+        manifest_path.write_bytes(changed)
+
+    monkeypatch.setattr(exports, "_compare_originals", compare_then_change_manifest)
+    with pytest.raises(exports.PrimaryGraphExportError, match="manifest changed"):
+        validate(output, result, selection, root, trusted)
+    assert manifest_path.read_bytes() == changed
+
+
+@pytest.mark.parametrize("replace_manifest", [False, True])
+def test_export_refuses_manifest_drift_without_removing_changed_file(tmp_path, monkeypatch, replace_manifest):
+    selection, root, trusted = graph_case(tmp_path)
+    output = tmp_path / "export"
+    manifest_path = output / "manifest.json"
+    check_files = exports._check_files
+    changed = None
+
+    def check_then_change_manifest(directory, manifest, limits, profile, *, manifest_present):
+        nonlocal changed
+        check_files(directory, manifest, limits, profile, manifest_present=manifest_present)
+        if manifest_present:
+            original = manifest_path.read_bytes()
+            changed = original[:-1] + b" "
+            if replace_manifest:
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(changed)
+                replacement.replace(manifest_path)
+            else:
+                manifest_path.write_bytes(changed)
+
+    monkeypatch.setattr(exports, "_check_files", check_then_change_manifest)
+    with pytest.raises(exports.PrimaryGraphExportError, match="manifest changed"):
+        exports.export_primary_graph(selection, root, output, **trusted)
+    assert changed is not None
+    assert manifest_path.read_bytes() == changed
