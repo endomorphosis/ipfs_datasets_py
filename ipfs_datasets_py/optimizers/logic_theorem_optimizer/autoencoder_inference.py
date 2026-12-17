@@ -505,6 +505,15 @@ def _require_reviewed_checkpoint_heldout_isolation(*, history, query_rows, query
     inputs._reviewed_history(joined, manifest, (), inputs._reviewed_copy(split_config), history, splits)
 
 
+def _require_bound_source_replay_shape(value, message):
+    from ...logic.autoformal import corpus_source_bindings
+
+    try:
+        corpus_source_bindings._bound_component_trust_selection(value)
+    except ValueError as error:
+        raise ValueError(message) from error
+
+
 def _source_bound_evaluation_commitment(request, current=_NO_CURRENT_SOURCE_BOUND_INPUTS):
     """Compose the existing typed digests, with the four roles kept distinct."""
     from . import legal_span_consumer_binding as consumer
@@ -519,11 +528,11 @@ def _source_bound_evaluation_commitment(request, current=_NO_CURRENT_SOURCE_BOUN
         query_source = current["query_bound_component_inputs"]
         checkpoint_admission = current["checkpoint_admission"]
         checkpoint_source = current["checkpoint_bound_component_inputs"]
-        if (set(query_source) != {"report", "expected_report_sha256", "preparation_inputs"}
-                or checkpoint_admission.keys() != checkpoint_source.keys()
+        if (checkpoint_admission.keys() != checkpoint_source.keys()
                 or any(type(value) is not dict for component in (checkpoint_admission, checkpoint_source)
                        for value in component.values())):
             raise ValueError("source-bound query and checkpoint input roles differ")
+        _require_bound_source_replay_shape(query_source, "source-bound query and checkpoint input roles differ")
         for role, raw in current.items():
             if consumer.reviewed_admission_inputs_sha256(raw) != expected[role]:
                 raise ValueError("current source-bound evaluation input differs: " + role)
@@ -537,9 +546,10 @@ def _train_source_evaluation_commitment(context, current=_NO_CURRENT_SOURCE_BOUN
         from .legal_span_consumer_binding import reviewed_admission_inputs_sha256
 
         if (type(current) is not dict or set(current) != {"admission_inputs", "bound_component_inputs"}
-                or any(type(value) is not dict or not value for value in current.values())
-                or set(current["bound_component_inputs"]) != {"report", "expected_report_sha256", "preparation_inputs"}):
+                or any(type(value) is not dict or not value for value in current.values())):
             raise ValueError("closed original TRAIN review and source replay required")
+        _require_bound_source_replay_shape(current["bound_component_inputs"],
+                                           "closed original TRAIN review and source replay required")
         for role, value in current.items():
             if reviewed_admission_inputs_sha256(value) != commitments[role + "_sha256"]:
                 raise ValueError("current original TRAIN source replay differs: " + role)
@@ -1545,9 +1555,9 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
             training_source_registry.bind_transport(transport)
             bound = inputs._reviewed_restore_bound_component_inputs(transport,
                 lambda reference: inputs._reviewed_read(training_source_registry, reference))
-            if (type(admission) is not dict or not admission or type(bound) is not dict
-                    or set(bound) != {"report", "expected_report_sha256", "preparation_inputs"}):
+            if type(admission) is not dict or not admission:
                 raise ValueError("closed original TRAIN review and source replay required")
+            _require_bound_source_replay_shape(bound, "closed original TRAIN review and source replay required")
             # The typed source restore independently checks the commitment against the hydrated bytes.
             if transport["bound_component_inputs_sha256"] != context["bound_component_inputs_sha256"]:
                 raise ValueError("current original TRAIN source replay differs: bound_component_inputs")
