@@ -1006,6 +1006,24 @@ roster exception, false isolation diagnostics, and valid matching-roster
 controls. The original causal-ablation fixtures still run on isolated clones.
 No additional optimizer, serving or statutory qualification follows.
 
+The causal proof-feedback comparison now captures one committed generalizable
+state before running any arms. Every arm starts from that private baseline
+and its detached target caches. The causal report records the starting state
+identity, and its ID binds the ordered canonical sample input digests. Source
+normalization still detects cross-cohort overlap. It does not substitute for
+the exact input checks, which also detect changed text bytes, typed targets
+and embeddings. Repeated IDs within one cohort are refused before measurement.
+Use the existing repeat count for repeated comparisons.
+
+Eleven new controls reproduced ambiguous IDs, inconsistent starting states
+or undetected input changes on the previous implementation. All 225 local
+trainer and causal-ablation software cases passed after correction, including
+the prior 214. Two separate runs of the default Python evaluator produced
+identical blocked reports across all four arms on one authored holdout row.
+That smoke check selected no formal targets or provers and applies no
+production update. Independent statutory and held-out model evaluation
+remain pending.
+
 ## Work-catalog navigation: separate source and software scopes — 2026-11-16
 
 The existing [work-catalog navigator](../work_catalog.py) and its [owning tests](../../../../tests/unit/logic/autoformal/test_autoformal_work_catalog.py) preserve the same owner/evidence index. Static API checks recognize the explicit local-factory return and module tuple export used by the Native live APIs; nested declarations and `__all__` strings alone supply no export binding. `component(id)` and `--component ID` now return nine detached ownership/API/evidence fields. Callers needing notes, historical profiles or unknown supplementary keys must select `component(id, full=True)` or `--component ID --full`; that view preserves the entire original record. Existing list/section access and task `--full` behavior remain unchanged.

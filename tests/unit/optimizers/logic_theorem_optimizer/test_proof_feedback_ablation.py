@@ -374,3 +374,159 @@ def test_ablation_refuses_unmatched_typed_feedback_before_cloning(monkeypatch):
         with pytest.raises(ValueError, match="requires a matched typed control"):
             run_proof_feedback_ablation(None, (), (), proof_feedback=[offered],
                 expected_versions=versions)
+
+
+@pytest.mark.parametrize("partition", ["training", "heldout"])
+@pytest.mark.parametrize("same_input", [True, False])
+def test_causal_ablation_rejects_repeated_sample_ids_before_measuring(partition, same_input):
+    train, holdout = _samples()
+    chosen = train if partition == "training" else holdout
+    repeated = chosen if same_input else replace(
+        build_us_code_sample(
+            title=chosen.title, section=chosen.section, text="The board shall issue a permit."
+        ),
+        sample_id=chosen.sample_id,
+    )
+    train_rows = [train, repeated] if partition == "training" else [train]
+    holdout_rows = [holdout, repeated] if partition == "heldout" else [holdout]
+    measured = []
+
+    def observe(*args):
+        measured.append(args[2])
+        return _evaluator(*args)
+
+    with pytest.raises(ValueError, match=f"duplicate sample ID in {partition} cohort"):
+        run_proof_feedback_ablation(
+            AdaptiveModalAutoencoder(), train_rows, holdout_rows, metric_evaluator=observe,
+        )
+    assert measured == []
+
+
+def test_causal_ablation_uses_one_committed_state_for_all_arms():
+    train, holdout = _samples()
+    live = AdaptiveModalAutoencoder()
+    live.state.legal_ir_view_logits["deontic.ir"] = 0.25
+    live._legal_ir_view_target_cache["baseline-probe"] = {"deontic.ir": 0.25}
+    expected_identity = live.state.generalizable_copy().state_identity()
+    observed = []
+
+    def change_live_after_first_arm(clone, samples, arm, repeat):
+        observed.append((
+            clone.state.legal_ir_view_logits["deontic.ir"],
+            clone._legal_ir_view_target_cache["baseline-probe"]["deontic.ir"],
+        ))
+        if len(observed) == 1:
+            with live.state.transaction(label="fixture concurrent update"):
+                live.state.legal_ir_view_logits["deontic.ir"] = 0.75
+            live._legal_ir_view_target_cache["baseline-probe"]["deontic.ir"] = 0.75
+        clone.state.legal_ir_view_logits["deontic.ir"] = 0.5
+        clone._legal_ir_view_target_cache["baseline-probe"]["deontic.ir"] = 0.5
+        return _evaluator(clone, samples, arm, repeat)
+
+    before = run_proof_feedback_ablation(
+        live, [train], [holdout], metric_evaluator=change_live_after_first_arm,
+    )
+    assert observed == [(0.25, 0.25)] * (2 * len(PROOF_FEEDBACK_ABLATION_ARMS))
+    assert live.state.legal_ir_view_logits["deontic.ir"] == 0.75
+    assert live._legal_ir_view_target_cache["baseline-probe"]["deontic.ir"] == 0.75
+    assert before.baseline_state_sha256 == expected_identity
+    assert before.to_dict()["baseline_state_sha256"] == expected_identity
+    after = run_proof_feedback_ablation(live, [train], [holdout], metric_evaluator=_evaluator)
+    assert after.baseline_state_sha256 != before.baseline_state_sha256
+    assert after.ablation_id != before.ablation_id
+
+
+def test_causal_ablation_refuses_a_live_uncommitted_writer():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder_state_transaction import (
+        StateTransactionConflictError,
+    )
+
+    train, holdout = _samples()
+    live = AdaptiveModalAutoencoder()
+    before = live.state.to_json()
+    transaction = live.state.transaction(label="fixture incomplete update").begin()
+    measured = []
+
+    def observe(*args):
+        measured.append(args[2])
+        return _evaluator(*args)
+
+    try:
+        live.state.legal_ir_view_logits["deontic.ir"] = 0.25
+        with pytest.raises(StateTransactionConflictError, match="active writer"):
+            run_proof_feedback_ablation(live, [train], [holdout], metric_evaluator=observe)
+        assert transaction.active
+        assert measured == []
+    finally:
+        transaction.discard()
+    assert live.state.to_json() == before
+
+
+@pytest.mark.parametrize("changed_field", ["text", "modal_ir", "embedding_vector"])
+def test_causal_ablation_refuses_changed_exact_inputs_between_arms(changed_field):
+    train, holdout = _samples()
+    offered = holdout.to_dict()
+    observed = []
+    replacement = {
+        "text": holdout.text.upper(),
+        "modal_ir": train.modal_ir.to_dict(),
+        "embedding_vector": [alt + 0.125 for alt in holdout.embedding_vector],
+    }[changed_field]
+
+    def substitute(clone, samples, arm, repeat):
+        observed.append(arm)
+        result = _evaluator(clone, samples, arm, repeat)
+        samples[0][changed_field] = replacement
+        return result
+
+    with pytest.raises(ValueError, match="ablation sample inputs changed"):
+        run_proof_feedback_ablation(
+            AdaptiveModalAutoencoder(), [train], [offered], metric_evaluator=substitute,
+        )
+    assert observed == [NO_FEEDBACK_ARM]
+
+
+def test_causal_ablation_report_id_binds_exact_holdout_target_and_input():
+    train, holdout = _samples()
+    cfg = ProofFeedbackAblationConfig(holdout_id="same-reviewed-source")
+    owner = AdaptiveModalAutoencoder()
+
+    def measure(sample):
+        return run_proof_feedback_ablation(
+            owner, [train], [sample], config=cfg, metric_evaluator=_evaluator,
+        )
+
+    original = measure(holdout)
+    edited = measure(replace(holdout, embedding_vector=[*holdout.embedding_vector, 0.25]))
+    assert original.holdout_id == edited.holdout_id == "same-reviewed-source"
+    assert original.heldout_sample_ids == edited.heldout_sample_ids == (holdout.sample_id,)
+    assert original.ablation_id != edited.ablation_id
+
+
+def test_causal_ablation_rolls_back_a_mutation_during_baseline_capture(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import proof_feedback_ablation
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder_state_transaction import (
+        StateTransactionConflictError,
+    )
+
+    train, holdout = _samples()
+    live = AdaptiveModalAutoencoder()
+    before = live.state.to_json()
+    original_clone = proof_feedback_ablation._clone_autoencoder
+    evaluated = []
+
+    def change_during_copy(model, **kwargs):
+        if model is live:
+            live.state.legal_ir_view_logits["deontic.ir"] = 0.75
+        return original_clone(model, **kwargs)
+
+    def observe(*args):
+        evaluated.append(args[2])
+        return _evaluator(*args)
+
+    monkeypatch.setattr(proof_feedback_ablation, "_clone_autoencoder", change_during_copy)
+    with pytest.raises(StateTransactionConflictError, match="baseline changed during capture"):
+        run_proof_feedback_ablation(live, [train], [holdout], metric_evaluator=observe)
+    assert evaluated == []
+    assert live.state.to_json() == before
+    assert live.state._active_state_transaction is None
