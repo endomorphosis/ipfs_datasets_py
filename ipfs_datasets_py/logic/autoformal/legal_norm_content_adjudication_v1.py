@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import unicodedata
 from pathlib import Path
 
 from . import legal_norm_content_responses_v1 as content
@@ -436,8 +437,12 @@ def assess_norm_content_adjudication_v1(typed_assessment, subject, source_regist
         detached["expected_adjudication_registry_sha256"], detached["expected_adjudication_policy_sha256"],
         detached["expected_adjudication_reviews_sha256"], detached["evidence_artifacts"])
     typed = _context(detached)
+    retained_evidence = detached["response_inputs"]["evidence_artifacts"]
+    current_evidence = detached["evidence_artifacts"]
+    # Apply current observations for shared evidence IDs only to the freshness replay.
     current_inputs = dict(detached["response_inputs"], at_time_utc=detached["at_time_utc"],
-        observed_artifact_sha256s=detached["observed_artifact_sha256s"], observed_pins=detached["observed_pins"])
+        observed_artifact_sha256s=detached["observed_artifact_sha256s"], observed_pins=detached["observed_pins"],
+        evidence_artifacts={key: current_evidence.get(key, raw) for key, raw in retained_evidence.items()})
     current = content.assess_norm_content_responses_v1(detached["subject"], detached["source_registry"],
         detached["source_policy"], detached["source_reviews"], detached["manifest"], **current_inputs)
     report = _assess_prepared(typed, current, detached["subject"], detached["source_registry"],
@@ -488,10 +493,28 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
     content.TEMPLATE_SCHEMA,
     content.PARENT_TEMPLATE_SCHEMA,
     content.MIXED_PARENT_TEMPLATE_SCHEMA,
+    content.PARENT_RESPONSE_SCHEMA,
+    content.PARENT_COLLECTION_SCHEMA,
+    content.PARENT_COLLECTION_VARIANT_SCHEMA,
+    content.PARENT_COLLECTION_PENDING_SCHEMA,
+    content.PARENT_EVIDENCE_SCHEMA,
+    content.PARENT_POPULATION_SCHEMA,
+    "legal-mixed-parent-norm-content-response/v1",
+    "legal-mixed-parent-norm-content-collection/v1",
+    "legal-mixed-parent-norm-content-answer-variant/v1",
+    "legal-mixed-parent-norm-content-pending-question/v1",
+    "legal-mixed-parent-norm-response-evidence/v1",
+    "legal-mixed-parent-norm-response-population/v1",
     TEMPLATE_SCHEMA,
     "legal-norm-definition-applicability-template/v1",
+    REVIEWED_DECLARATION_SCHEMA,
+    "legal-reviewed-mixed-sort-norm-declaration/v3",
+    REVIEWED_SUBJECT_SCHEMA,
+    "legal-reviewed-mixed-sort-norm-subject/v3",
     "legal-reviewed-norm-preparation/v2",
     "legal-reviewed-mixed-sort-norm-preparation/v3",
+    "legal-bound-norm-component-preparation/v1",
+    "legal-bound-norm-component-preparation/v2",
     "legal-corpus-source-review-blank-response-guide/v1",
     "legal-source-sampling-review-blank-guide/v1",
     "legal-corpus-legacy-source-response-template/v1",
@@ -505,31 +528,46 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
 })
 
 
-def _is_review_draft(raw):
-    """Classify bounded attachments without changing the bytes covered by signatures."""
-    # Keep every schema key, including duplicates. A reference to a draft
-    # inside an independent process record does not make that record a draft.
-    draft = object()
+def _is_review_input(raw, excluded_hashes):
+    """Identify whole review inputs without changing the bytes covered by signatures."""
+    root_draft = False
 
     def identify(pairs):
-        if any(key == "schema" and type(value) is str and value in _REVIEW_DRAFT_SCHEMAS
-               for key, value in pairs):
-            return draft
-        return None
+        # The final object hook for a top-level object sees its own members,
+        # including duplicate schema keys. A nested citation is not a draft.
+        nonlocal root_draft
+        root_draft = any(key == "schema" and type(value) is str and value in _REVIEW_DRAFT_SCHEMAS
+                         for key, value in pairs)
+        return dict(pairs)
 
     try:
-        return json.loads(raw, object_pairs_hook=identify, parse_int=lambda _: None) is draft
+        # Only bounded integers can occur in the signed inputs. Avoid converting
+        # arbitrary precision literals when inspecting opaque evidence.
+        document = json.loads(raw, object_pairs_hook=identify,
+                              parse_int=lambda text: int(text) if len(text) <= 20 else object())
+        if type(document) is dict and root_draft:
+            return True
+        # Also catch re-encoded copies of the precise subject projections,
+        # including schema-less lists. Do not inspect fragments of a report.
+        return (type(document) in (dict, list)
+                and norm_content_adjudication_sha256(document) in excluded_hashes)
     except json.JSONDecodeError as error:
-        # The JSON decoder handles UTF-8/16/32 and their byte order marks.
         return not error.doc.strip()
     except (ValueError, RecursionError):
-        # Non-JSON evidence may be opaque. Its existing identity checks still apply.
+        # A separate process record need not use the subject's JSON profile.
         return False
 
 
-def _nonprocess_document_ids(evidence, excluded_ids):
+def _review_input_hashes(prepared):
+    subject = prepared["subject"]
+    return {norm_content_adjudication_sha256(subject), norm_content_adjudication_sha256(prepared["units"]),
+            norm_content_adjudication_sha256(prepared["producer_pins"]),
+            subject["ast_sha256"], subject["source_binding_sha256"], subject["context_packet_sha256"]}
+
+
+def _nonprocess_document_ids(evidence, excluded_ids, excluded_hashes):
     return {artifact_id for artifact_id, raw in evidence.items()
-            if artifact_id not in excluded_ids and _is_review_draft(raw)}
+            if artifact_id not in excluded_ids and _is_review_input(raw, excluded_hashes)}
 
 
 def _reviewed_owners():
@@ -538,10 +576,12 @@ def _reviewed_owners():
 
 
 def _reviewed_pins():
+    from . import legal_parent_text_views
+
     source, contracts, relational, dependencies = _reviewed_owners()
     pins = _pins()
     pins.update(relational._owners()[-1])
-    for module in (source, contracts, dependencies):
+    for module in (source, contracts, dependencies, legal_parent_text_views):
         path = Path(module.__file__).resolve()
         pins[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
     # Source record CIDs and signature verification have their own owners.
@@ -610,6 +650,13 @@ class _ReviewedSourceUseTracker:
         self.logical_norm_intervals = []
 
     def add(self, unit, version, occurrence):
+        # Never trim a signed identity. Padding must neither bypass the fixture
+        # prefix check nor make a repackaged provision a distinct legal use.
+        for field in ("source_id", "release_id", "edition", "provision_id"):
+            value = version[field]
+            _need(value == value.strip() and all(
+                unicodedata.category(char) not in ("Cc", "Cf") for char in (value[0], value[-1])
+            ), f"unpadded source identity required for {field}")
         raw_sha = version["raw_artifact"]["sha256"]
         view_sha = version["extracted_view"]["sha256"]
         start, end = occurrence["start_char"], occurrence["end_char"]
@@ -644,6 +691,70 @@ class _ReviewedSourceUseTracker:
             self.logical_norm_intervals.append((logical_parent, start, end))
 
 
+def _reviewed_occurrence(source, unit, inputs):
+    _keys(inputs, {"raw_bytes", "extracted_text"}, "complete original source bytes and view")
+    version = unit["source_version"]
+    _need(type(inputs["raw_bytes"]) is bytes, "original raw source bytes required")
+    text = inputs["extracted_text"]
+    parent = source.validate_source_version(version,
+        expected_raw_sha256=version["raw_artifact"]["sha256"], raw_bytes=inputs["raw_bytes"],
+        extracted_text=text, expected_extracted_sha256=version["extracted_view"]["sha256"])
+    occurrence = source._occurrence_shape(unit["occurrence"])
+    return parent, source._bind_occurrence_to_parent(occurrence, parent, text)
+
+
+def _reviewed_source_coverage(source, parent, text, occurrence, coverage, paths):
+    """Check typed coordinates inside the occurrence already bound to source bytes."""
+    from .legal_parent_text_views import _byte_positions
+
+    _need(type(coverage) is list and len(coverage) == len(paths), "complete typed-node source correspondence required")
+    start, end = occurrence["start_char"], occurrence["end_char"]
+    relative_ranges = []
+    for row, path in zip(coverage, paths, strict=True):
+        _keys(row, {"typed_path", "start_char", "end_char", "start_utf8", "end_utf8"}, "typed-node correspondence")
+        _need(row["typed_path"] == path, "complete ordered typed-node population differs")
+        lo, hi = row["start_char"], row["end_char"]
+        _need(all(type(row[key]) is int for key in ("start_char", "end_char", "start_utf8", "end_utf8")),
+              "exact integer source coordinates required")
+        _need(start <= lo < hi <= end, "typed-node correspondence leaves the reviewed occurrence")
+        relative_ranges.append((lo - start, hi - start))
+
+    positions = (position for bounds in relative_ranges for position in bounds)
+    offsets = _byte_positions(occurrence["span_text"], positions)
+    byte_start, byte_end = occurrence["start_utf8"], occurrence["end_utf8"]
+    start_digits = len(str(start)) + len(str(byte_start))
+    for row, (lo, hi) in zip(coverage, relative_ranges, strict=True):
+        row_start, row_end = byte_start + offsets[lo], byte_start + offsets[hi]
+        _need(row["start_utf8"] == row_start and row["end_utf8"] == row_end,
+              "source occurrence selectors do not bind the exact extracted text")
+        if lo:
+            # End offsets, text and aliases cannot grow. The two start
+            # fields can grow across decimal boundaries. Keep the original
+            # record cap if the removed text may not cover that growth.
+            removed_bytes = row_start - byte_start + byte_end - row_end
+            added_digits = len(str(row["start_char"])) + len(str(row_start)) - start_digits
+            if added_digits > removed_bytes:
+                source._build_occurrence_for_validated_parent(parent, extracted_text=text,
+                    start_char=row["start_char"], end_char=row["end_char"],
+                    start_utf8=row_start, end_utf8=row_end)
+
+    frontier = 0
+    for lo, hi in sorted(relative_ranges):
+        _need(lo <= frontier, "reviewed source coverage has a gap")
+        frontier = max(frontier, hi)
+    _need(frontier == end - start, "reviewed source coverage is incomplete")
+
+
+def _require_legacy_modal_bool(expression):
+    """Check the original result sort before qualifying a legacy modal projection."""
+    from ..syntax_core import ast
+
+    root = ast.LogicNode.from_dict(expression["root"])
+    _need(all(node.sort == ast.BOOL_SORT for node in root.walk()
+              if node.kind is ast.NodeKind.EXTENSION and node.extension.payload_schema == "legacy.deontic/v1"),
+          "unsupported result sort. A legacy modal result must be exact Bool")
+
+
 def _reviewed_units(body, source_inputs, relational_inputs):
     source, _, relational, _ = _reviewed_owners()
     units = body["units"]
@@ -667,14 +778,7 @@ def _reviewed_units(body, source_inputs, relational_inputs):
         _need(type(parents) is list and len(parents) == len(set(parents)) and all(
             type(key) is str and key in ids and key != identity for key in parents), "explicit distinct parent unit references required")
         inputs = source_inputs[identity]
-        _keys(inputs, {"raw_bytes", "extracted_text"}, "complete original source bytes and view")
-        version = unit["source_version"]
-        raw_sha, view_sha = version["raw_artifact"]["sha256"], version["extracted_view"]["sha256"]
-        _need(type(inputs["raw_bytes"]) is bytes, "original raw source bytes required")
-        source.validate_source_version(version, expected_raw_sha256=raw_sha, raw_bytes=inputs["raw_bytes"],
-            extracted_text=inputs["extracted_text"], expected_extracted_sha256=view_sha)
-        occurrence = source.validate_source_occurrence(unit["occurrence"], source_version=version,
-            expected_raw_sha256=raw_sha, extracted_text=inputs["extracted_text"], expected_extracted_sha256=view_sha)
+        version, occurrence = _reviewed_occurrence(source, unit, inputs)
         source_uses.add(unit, version, occurrence)
         if body["provenance_kind"] == "statutory":
             _need(not any(str(version[key]).startswith("fixture:") for key in ("source_id", "release_id", "provision_id")),
@@ -683,28 +787,11 @@ def _reviewed_units(body, source_inputs, relational_inputs):
         _keys(ir_inputs, {"request_raw", "report", "expected_report_sha256"}, "complete relational replay inputs")
         report = relational.validate_relational_norm_v1(ir_inputs["report"], ir_inputs["request_raw"],
             expected_request_sha256=unit["relational_request_sha256"], expected_report_sha256=ir_inputs["expected_report_sha256"])
+        _require_legacy_modal_bool(report["typed_expression"])
         _need(unit["kind"] != "norm" or report["counts"]["modal_nodes"] > 0,
               "reviewed normative use must retain an O/P/F modality")
-        coverage = unit["coverage"]
         paths = [row["typed_path"] for row in report["structural_mapping"]]
-        _need(type(coverage) is list and len(coverage) == len(paths), "complete typed-node source correspondence required")
-        intervals = []
-        for row, path in zip(coverage, paths, strict=True):
-            _keys(row, {"typed_path", "start_char", "end_char", "start_utf8", "end_utf8"}, "typed-node correspondence")
-            _need(row["typed_path"] == path, "complete ordered typed-node population differs")
-            _need(all(type(row[key]) is int for key in ("start_char", "end_char", "start_utf8", "end_utf8")),
-                  "exact integer source coordinates required")
-            _need(occurrence["start_char"] <= row["start_char"] < row["end_char"] <= occurrence["end_char"],
-                  "typed-node correspondence leaves the reviewed occurrence")
-            source.build_source_occurrence(version, expected_raw_sha256=raw_sha,
-                extracted_text=inputs["extracted_text"], expected_extracted_sha256=view_sha,
-                **{key: row[key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")})
-            intervals.append((row["start_char"], row["end_char"]))
-        frontier = occurrence["start_char"]
-        for start, end in sorted(intervals):
-            _need(start <= frontier, "reviewed source coverage has a gap")
-            frontier = max(frontier, end)
-        _need(frontier == occurrence["end_char"], "reviewed source coverage is incomplete")
+        _reviewed_source_coverage(source, version, inputs["extracted_text"], occurrence, unit["coverage"], paths)
         for field, pin in (("source_artifact_id", norm_content_adjudication_sha256(version)),
                            ("ir_artifact_id", unit["relational_request_sha256"])):
             artifact = unit[field]
@@ -1029,7 +1116,8 @@ def assess_reviewed_norm_admission_v2(preparation, registry, policy, reviews, *,
     excluded_hashes.update(ref["dependency_sha256"] for ref in body["cross_references"])
     excluded_hashes.update(auth.digest(claim) for claim in detached["reviews"])
     # Drafts can remain in signed context alongside independent process evidence.
-    excluded_ids.update(_nonprocess_document_ids(evidence, excluded_ids))
+    excluded_hashes.update(_review_input_hashes(prepared))
+    excluded_ids.update(_nonprocess_document_ids(evidence, excluded_ids, excluded_hashes))
     for claim in detached["reviews"]:
         key = keys.get(claim["key_id"])
         if any(claim["principal_id"] == actor["principal_id"] or claim["signer_did"] == actor["signer_did"]
@@ -1297,6 +1385,7 @@ def _validate_complete_norm_candidate_shape(candidate, *, known_source_binding, 
     try:
         fragment = prepare(request_raw,
             expected_request_sha256=hashlib.sha256(request_raw).hexdigest())
+        _require_legacy_modal_bool(fragment["typed_expression"])
     except ValueError as error:
         message = str(error)
         if "unsupported" in message or message.startswith("only ") and message.endswith(" supported"):
