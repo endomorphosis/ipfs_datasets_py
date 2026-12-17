@@ -1,5 +1,24 @@
 # Current handoff
 
+## Pinned U.S. Code retrieval
+
+The [local retrieval path](guides/uscode_source_coordinates.md#query-the-published-index)
+reads the direct Parquet layout of `justicedao/ipfs_uscode`. Use it before
+building any derived corpus. The retained `us/pl/119/102` snapshot has
+62,931 occurrences and 59,520 distinct section identifiers. It has 26
+resolved and 13 unresolved citation edges. A missing edge cannot establish
+the absence of a legal dependency.
+
+The latest engineering check for this path is
+`ipfs-uscode-release-reuse-20261217` in the work catalog. Independent
+rescoring matched 420 ranked positions across an unrestricted search and
+a train-only search. A 145-span exploratory train-split sample produced
+435 ground Lean definitions and 145 conditional bridge checks. The
+independent source parser agreed with zero complete model representations.
+No legal meaning was approved. Retain the disagreement report, inspect
+argument and qualifier loss, and resolve duplicated text across partitions
+before treating any result as evidence of semantic generalization.
+
 ## Checked nested definitions on a fictional source component
 
 LIR-09, LIR-14 and LIR-21. The existing source-bound V2 realization

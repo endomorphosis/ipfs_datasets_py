@@ -1,5 +1,15 @@
 # Operations and evidence ownership
 
+## Reuse ipfs_uscode offline
+
+Follow the [published index guide](guides/uscode_source_coordinates.md#query-the-published-index).
+Use `--retrieve-only` with a new output file for each request. With a pinned
+local root and no explicit cache, concurrent readers validate the publisher's
+files in place. Keep the release immutable while it is in use. Put outputs
+and per-job logs in the existing workspace outside the release. Preserve
+every `entry_cid` when a section number resolves to several texts.
+The search result has no review, proof or training authority.
+
 ## Unattended provider policy-stop handling
 
 Use the existing `agent-turn-recovery --inputs frontier.json --observation owner-turn.json --output checkpoint.json` command as the saved-turn failure hook of the existing supervisor. Copy the original structured error without dropping `codexErrorInfo`. The exact value `"cyberPolicy"` establishes a review hold even when the message is absent, null or localized; legacy policy selectors and the known refusal message remain supported.

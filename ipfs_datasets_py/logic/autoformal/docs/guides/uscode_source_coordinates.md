@@ -1,5 +1,91 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Query the published index
+
+Use [justicedao/ipfs_uscode at 91ca1838](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9).
+Its manifest declares `us/pl/119/102`. Every result belongs to this source
+snapshot. A conclusion about a different edition needs a separate check.
+The same manifest digest occurs at `5700d4d428fe014148fcfd5bcd9ba3dd48a501c5`.
+Keep the revision used for the request even when the content matches.
+
+Run the existing command from the datasets checkout with the project
+dependencies, including PyArrow, available. Set `USCODE_ROOT` to an
+immutable directory containing `manifest.json`, `data/` and `indexes/`
+as regular files and directories. Use materialized files in place of Hub
+symlinks. The manifest is 852,161 bytes with SHA-256
+`0c6c05582fda19f36c75b166c5c1afecdab156241ce73728f564802b52eacac6`.
+The complete offline index comprises 1,818 Parquet files. The client checks
+the requested files against the trusted manifest as it reads them.
+
+```bash
+export HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+export IPFS_DATASETS_PY_MINIMAL_IMPORTS=1 IPFS_DATASETS_PY_LAZY_INSTALL_ERGOAI=0
+REV=91ca1838853ac82d7a12dd4ab47d9686f47667f9
+CLI=scripts/ops/legal_ir/run_uscode_on_sparse_graphrag.py
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --legal-id usc:us:44:104 --with-graph --retrieve-only "$OUT/section.json"
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --query 'born alive person' --top-k 5 --retrieve-only "$OUT/ranked.json"
+```
+
+Use an existing private output directory `OUT`. Each output path must be
+new. Retrieval alone never queues work or compiles the text. A local root
+without `--graphrag-cache` needs no writable resolver cache. Omitting the root
+selects the Hub transport and may require network access. The recognized
+pins select the direct layout automatically. Unrecognized releases do not
+inherit those pins.
+
+* Repeat `--legal-id` for exact lookup. Check `missing` and `occurrences`.
+  In this release `usc:us:44:104` has two different texts. Preserve the
+  returned order, legal ID, entry CID, exact text digest, shard and row.
+* Text queries use the published BM25 postings. The client visits every
+  intersecting term range, including terms split across shard boundaries.
+  With `--query-receipt RECEIPT SHA256 QUERY_FILE` the exact saved GTE-small
+  query must match the requested text, model profile and release.
+  Cosine ranks use the published 384-dimensional vectors. Reciprocal rank
+  fusion combines the two rankings. Reuse requires no live model inference.
+* For a search restricted to training sources, add
+  `--train-split INVENTORY INVENTORY_SHA256 PARTITIONS PARTITIONS_SHA256`.
+  The client verifies the inventory and partitions before using training
+  entries for document statistics, ranks and context. Shared physical
+  shards may still contain other splits. This filter alone cannot ensure
+  isolation of repeated clauses, dependency groups or teacher inputs.
+* `--with-graph` adds the published one-hop relationships. The
+  `cited_documents` mapping contains occurrences of resolved citation targets
+  separately from the ranked hits. Check pending targets and external
+  definitions explicitly. Of the 178,691 edges in this release, only 39
+  are direct citations. Most edges describe structure or provenance.
+
+For exact source coordinates, pass the unchanged results and release ID to
+the existing inventory. Keep the complete retrieval response to bind each
+input ordinal to its publisher occurrence.
+
+```python
+from ipfs_datasets_py.logic.autoformal.uscode_ingest import (
+    retrieve_uscode_sections, inventory_uscode_source_coordinates,
+)
+import os
+
+page = retrieve_uscode_sections(
+    ["usc:us:44:104"], repo_id="justicedao/ipfs_uscode",
+    revision="91ca1838853ac82d7a12dd4ab47d9686f47667f9",
+    release_root=os.environ["USCODE_ROOT"], with_graph=True,
+)
+assert page["occurrences"]["usc:us:44:104"] == 2
+source_map = inventory_uscode_source_coordinates(
+    page["results"], query="usc:us:44:104", release_id=page["release_id"],
+)
+```
+
+The optional `legal_source_family_bridge.read_ground_lean_rule` inverse
+accepts the exact emitted ground body and a content-addressed symbol
+dictionary. Its supported fragments are deontic FOL, ground non-temporal
+TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
+supplies roles and modality. Reconstructing that IR cannot validate the
+source interpretation or recover every word of the original statute.
+
+## Validate exact source coordinates
+
 `logic.autoformal.uscode_ingest` owns the new, explicitly selected coordinate inventory and its replay validator. Historical `inventory_uscode_documents` output and span identity recipes stay unchanged. This is a source mapping contract; it does not change sentence boundaries or qualify an interpretation.
 
 ```python

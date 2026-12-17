@@ -1,5 +1,11 @@
 # Legal autoformalization
 
+## Query the existing U.S. Code index
+
+Use the [pinned ipfs_uscode release](docs/guides/uscode_source_coordinates.md#query-the-published-index)
+for exact sections, lexical or hybrid ranking and one-hop citation evidence.
+Keep each returned occurrence until its source and scope have been reviewed.
+
 ## Current Lean verifier profile
 
 New proof receipts and cache reuse require `lean-kernel-verification/v7`.
