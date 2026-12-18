@@ -5139,9 +5139,20 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
                          ("source_contexts_artifact", contexts), ("exposure_artifact", admissions["exposure_records"])):
         request[field] = fixture.put(field + ".json", worker._json_bytes(value))
 
+    checkpoint_decodes = []
+    original_restore = inputs._reviewed_restore_bound_component_inputs
+
+    def count_checkpoint_decode(transport, read):
+        if transport["bound_component_inputs_sha256"] == fixture.spec.expected_bound_component_inputs_sha256:
+            checkpoint_decodes.append(transport["bound_component_inputs_sha256"])
+        return original_restore(transport, read)
+
+    monkeypatch.setattr(inputs, "_reviewed_restore_bound_component_inputs", count_checkpoint_decode)
+
     class OriginalOwnerClient:
         def __init__(self):
             self.acknowledged = []
+            self.admission_allowed = True
 
         def execution_guard(self):
             pass
@@ -5151,7 +5162,7 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
             actual = consumer.reviewed_admission_inputs_sha256(root)
             assert offered == actual != request["admission_inputs_sha256"]
             self.acknowledged.append(offered)
-            return actual
+            return actual if self.admission_allowed else "0" * 64
 
         def asset_policy_guard(self, policy):
             inference._check_source_bound_asset_policy(request, fixture.spec, policy)
@@ -5167,7 +5178,31 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
                            max_model_bytes, runtime_profile):
         assert spec == fixture.spec
         assert current_admission_provider() == live["checkpoint_admission"]
+        observed = current_bound_component_inputs_provider()
+        assert observed == live["checkpoint_bound_component_inputs"]
+        observed[training_id]["preparation_inputs"]["raw"] = b"mutation of detached input"
         assert current_bound_component_inputs_provider() == live["checkpoint_bound_component_inputs"]
+        client.admission_allowed = False
+        try:
+            with pytest.raises(ValueError, match="current source-bound evaluation commitment differs"):
+                current_bound_component_inputs_provider()
+        finally:
+            client.admission_allowed = True
+
+        checkpoint_source = request["source_bound_replay"]["checkpoint_bound_component_transport_artifact"]
+        transport_path = Path(checkpoint_source["path"])
+        transport = worker._parse_json(transport_path.read_bytes())
+        leaf, = (item["artifact"] for item in transport["byte_leaves"] if item["kind"] == "artifact_bytes")
+        for path in (transport_path, Path(leaf["path"])):
+            raw = path.read_bytes()
+            try:
+                path.write_bytes(bytes((raw[0] ^ 1,)) + raw[1:])
+                with pytest.raises(worker.TrainingJobValidationError, match="reviewed decoder artifact changed"):
+                    current_bound_component_inputs_provider()
+            finally:
+                path.write_bytes(raw)
+        assert current_bound_component_inputs_provider() == live["checkpoint_bound_component_inputs"]
+        assert checkpoint_decodes == [fixture.spec.expected_bound_component_inputs_sha256]
         assert worker._parse_json(inputs._reviewed_read(registry, asdict(spec.stage_artifact))) == fixture.stage_document
         assert inputs._reviewed_read(registry, fixture.stage_child) == b"{}"
         references = list(map(asdict, (recipe_artifact, model_config_artifact, spec.tokenizer_artifact,
