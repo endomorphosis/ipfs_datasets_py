@@ -9664,6 +9664,17 @@ against the pinned corpus. Historical V1 reports retain their cross-branch
 consistency scope. Ninety-two local software checks passed using prepared
 fixtures and the selected successor modules.
 
+The V2 decoder comparison readback also checks the ordered evaluation sources
+and the exact vectors committed in the prepared inputs. It compares projected
+vectors for all four branches, including branches with the residual disabled,
+and raw vectors for the saved latent baseline. This check covers the challenge,
+heldout, regression, tuning and dataset-transfer panels. Historical reports
+retain their original verification scope. Ten regression controls reproduced
+stale vector acceptance. An eleventh showed reordered sources reaching sealed
+reference access. The corrected local evaluator, producer and preparation suites
+passed 103 authored software cases. Matched pretrained comparisons and
+independently reviewed statutory labels remain pending.
+
 The legacy semantic comparison now counts every reported obligation
 occurrence, including unconditional rules. It omits identifiers and
 nonsemantic metadata from obligation scores. The promotion decision ID binds

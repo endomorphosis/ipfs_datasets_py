@@ -174,8 +174,12 @@ tolerance or completeness yields a new decision identity.
 The [saved comparison](../../../../scripts/ops/legal_ir/summarize_legal_decoder_comparison.py)
 compares ordered projected input digests across hybrid arms and seeds
 for the challenge, held-out, regression, tuning and transfer panels.
-This includes normal readings with a disabled latent residual. Standalone
-baselines and deliberate challenge interventions keep their own checks.
+For V2 the ordered source IDs and text must also agree with the
+prepared inputs on every panel. The projected vector digests must
+match those inputs even with the latent residual disabled. The existing
+latent baseline uses the raw vector digests. Challenge interventions
+keep their own checks. The result records this coverage separately
+in `prepared_evaluation_inputs_verified`.
 Matching projected inputs establishes a comparison condition. It gives
 no credit for source fidelity or learned performance.
 
