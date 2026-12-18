@@ -2008,3 +2008,174 @@ def test_partial_actor_substitution_cannot_receive_a_recompilation_receipt():
     assert not gate.admitted
     assert gate.status is OperationStatus.ABSTAINED and gate.receipt is None
     assert gate.declared_loss == ("partially_compiled_semantics",)
+
+
+@pytest.mark.parametrize(("tail", "cue"), [
+    ("Records need not be retained.", "need not"),
+    ("The custodian is under no obligation to retain records.", "is under no obligation to"),
+    ("A copy is mandatory.", "is mandatory"),
+    ("Filing is required.", "is required"),
+    ("It is the duty of the clerk to retain records.", "It is the duty of"),
+    ("The clerk ought to retain records.", "ought to"),
+    ("Should the clerk retain records?", "Should"),
+])
+def test_unrepresented_directive_is_visible_after_a_supported_rule(tail, cue):
+    source = "Résumé. The agency must file notice. " + tail
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    partial = compiler.compile(_request(source, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "agency", "file", "notice"),)
+    for result, disposition in (
+        (strict, UnsupportedDisposition.ABSTAIN),
+        (partial, UnsupportedDisposition.EXPLICIT_PARTIAL),
+    ):
+        issue, = result.unsupported_semantics
+        assert issue.code == "source.unrepresented_deontic_operator"
+        assert issue.disposition is disposition
+        assert issue.source_cid == _request(source).source_cid
+        assert source[issue.start:issue.end] == cue
+
+
+def test_operator_coverage_does_not_use_an_unrelated_coarse_sentence_span():
+    source = "The agency must file notice; the clerk need not retain record."
+    result = TypedDeonticCanonicalCompiler().compile(_request(source))
+    assert result.status is OperationStatus.ABSTAINED and result.canonical_ir is None
+    lost = [issue for issue in result.unsupported_semantics
+            if issue.code == "source.unrepresented_deontic_operator"]
+    assert [source[issue.start:issue.end] for issue in lost] == ["need not"]
+
+
+def test_unparsed_modal_only_source_abstains_with_an_exact_source_range():
+    source = "Records need not be retained."
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, allow_explicit_partial=True))
+    assert result.status is OperationStatus.ABSTAINED and result.canonical_ir is None
+    issue, = result.unsupported_semantics
+    assert issue.code == "source.unrepresented_deontic_operator"
+    assert source[issue.start:issue.end] == "need not"
+
+
+@pytest.mark.parametrize("quote", [
+    'The closing directive reads "The clerk must retain record."',
+    '“The clerk must retain record.”',
+])
+@pytest.mark.parametrize("first", [True, False], ids=("quote-first", "quote-last"))
+def test_quoted_operator_does_not_create_a_direct_rule(quote, first):
+    direct = "The agency must file notice."
+    source = f"{quote} {direct}" if first else f"{direct} {quote}"
+    vocabulary = _vocabulary(actors=("agency", "clerk"), actions=("file", "retain"),
+                             objects=("notice", "record"))
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED and strict.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "agency", "file", "notice"),)
+    issue, = partial.unsupported_semantics
+    assert issue.code == "source.quoted_deontic_operator"
+    start = source.index("must", source.index("clerk"))
+    assert (issue.start, issue.end) == (start, start + len("must"))
+    assert partial.source_map[0].source_cid == issue.source_cid
+
+
+@pytest.mark.parametrize(("source", "conditions"), [
+    ('The agency must file notice. The word "should" appears in the table.', ()),
+    ("The agency must file notice. This appendix lists forms.", ()),
+    ("The agency must file notice if the clerk is required to retain record.",
+     ("the clerk is required to retain record",)),
+])
+def test_modal_coverage_handles_ordinary_context_and_owned_condition(source, conditions):
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=_vocabulary(qualifiers=conditions)),
+    )
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (
+        CanonicalRule("O", "agency", "file", "notice", conditions=conditions),
+    )
+    assert not result.unsupported_semantics
+
+
+def test_uncovered_modal_keeps_explicit_partial_recompilation_out_of_admission():
+    from ipfs_datasets_py.logic.bridge.recompilation import evaluate_semantic_recompilation_gate
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_canonical_pipeline import (
+        compile_canonical_pipeline,
+    )
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTrip
+
+    request = _request(
+        "The agency must file notice. Records need not be retained.", allow_explicit_partial=True,
+    )
+    pipeline = compile_canonical_pipeline(request)
+    assert pipeline.result.canonical_ir.rules == (CanonicalRule("O", "agency", "file", "notice"),)
+    assert [row["code"] for row in pipeline.stage("elaboration").unsupported] == [
+        "source.unrepresented_deontic_operator",
+    ]
+    cycle = CanonicalSemanticRoundTrip().run(request)
+    assert cycle.status is OperationStatus.SUCCESS
+    assert cycle.l1_result.canonical_ir == cycle.l2_result.canonical_ir
+    checked = evaluate_semantic_recompilation_gate(cycle)
+    assert not checked.admitted and checked.receipt is None
+    assert checked.declared_loss == ("partially_compiled_semantics",)
+
+
+def test_operator_offsets_extend_to_exact_source_after_whitespace_folding():
+    represented = "Company A shall submit backup report on  or\tafter January 1, 2030"
+    source = represented + ". Records need not be retained."
+    request = _request(
+        source, allow_explicit_partial=True,
+        vocabulary=_vocabulary(qualifiers=("on_or_after_january_1_2030",)),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(request)
+    assert result.status is OperationStatus.SUCCESS
+    mapped = result.source_map[0]
+    assert source[mapped.start:mapped.end] == represented
+    issue, = result.unsupported_semantics
+    assert issue.code == "source.unrepresented_deontic_operator"
+    assert source[issue.start:issue.end] == "need not"
+
+
+@pytest.mark.parametrize("source", [
+    "The agency must  file notice.\r\nThe clerk  shall retain record.",
+    "The agency must file notice. The clerk  shall retain record.",
+    "The agency must file notice.\r\n\r\nThe clerk must retain record.",
+])
+def test_operator_alignment_keeps_later_norm_after_parser_normalization(source):
+    vocabulary = _vocabulary(actors=("agency", "clerk"), actions=("file", "retain"),
+                             objects=("notice", "record"))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert not result.unsupported_semantics
+    assert len(result.canonical_ir.rules) == 2
+    span, = [item for item in result.source_map if item.field_path == "/rules/1/modality"]
+    assert source[span.start:span.end].endswith("retain record")
+    assert span.start == source.index("The clerk")
+
+
+def test_operator_alignment_keeps_parser_protected_citation_surface():
+    text = "This appendix lists forms. The  U.S. agency must file notice."
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(text, vocabulary=_vocabulary(actors=("us_agency",))),
+    )
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "us_agency", "file", "notice"),)
+    assert not result.unsupported_semantics
+    span, = [item for item in result.source_map if item.field_path == "/rules/0/modality"]
+    assert text[span.start:span.end] == "The  U.S. agency must file notice"
+
+
+def test_operator_alignment_retains_distinct_repeated_raw_occurrences():
+    first = "The agency must file notice."
+    repeated = "The clerk must  retain record."
+    source = f"{first} {repeated} {repeated}"
+    vocabulary = _vocabulary(actors=("agency", "clerk"), actions=("file", "retain"),
+                             objects=("notice", "record"))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert len(result.canonical_ir.rules) == 3
+    starts = [
+        item.start for item in result.source_map
+        if item.field_path.endswith("/modality") and source[item.start:item.end].startswith("The clerk")
+    ]
+    assert starts == [source.index(repeated), source.rindex(repeated)]

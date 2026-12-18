@@ -8022,6 +8022,17 @@ entity data are still required before signing a real release crosswalk.
 [Retained documentary bundle](https://github.com/endomorphosis/lift_coding/tree/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank)
 
 
+The additive 2024 documentary bank covers all six retained occurrences.
+It binds physical rows 34, 35, 36, 1525, and 1570 in the original
+1,649-span report. Row 36 supplies the previously separate §101(b)(3)
+source, and the earlier rows match their retained bytes. The unsigned
+crosswalk SHA-256 is
+`0e049a79ff92e342e77a433525c6952ea2595eb833afd944e900c6f3fd94db0b`.
+All six requests await independent signed source and context review,
+including the governing interpretation and directed definition-use
+links. Training and evaluation masks are zero.
+
+
 ### Prepare the physical span crosswalk before review signatures
 
 `prepare_physical_span_crosswalk_v4` takes an explicitly selected,
@@ -11003,3 +11014,19 @@ A supplied decompiler alias with a non-text value now conflicts with the
 valid reconstructed text, including falsy values such as zero and false.
 Missing, null and empty-text aliases retain their existing behavior.
 Blocked predictions remain in the evaluation denominator.
+
+### Retain unrepresented source operators
+
+The flat compiler reports recognized deontic cues without a parsed
+operator or qualifier. It withholds rules derived from a quoted modal
+and exposes the original character range in strict and partial results.
+The parser maps normalized whitespace and protected abbreviations back
+to the original source, including repeated sentences and CRLF lines.
+
+### Recheck preserved proof and checkpoint evidence
+
+A bound proof-cache record rechecks its content envelope after replay
+before returning the record to its caller. A reviewed checkpoint
+reporting zero optimizer steps must match the verified seeded weights.
+Qualification exercised local proof-cache fixtures and reviewed
+retrieval fixtures with fictional signatures.

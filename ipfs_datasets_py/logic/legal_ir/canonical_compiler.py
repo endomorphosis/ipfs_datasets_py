@@ -77,7 +77,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-and-direction/v22"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-and-direction/v23"
 """Preserve literal counts and refuse unsupported condition direction."""
 
 
@@ -886,8 +886,9 @@ class _ProjectedRule:
 class _UnsupportedProjection:
     code: str
     message: str
-    norm: object
-    norm_index: int
+    norm: object | None
+    norm_index: int | None
+    source_span: tuple[int, int] | None = None
 
 
 def _project_legal_norms(
@@ -1234,6 +1235,20 @@ def project_legal_norms(
     return CanonicalRoundTripIR(tuple(item.rule for item in projected))
 
 
+def _source_offset_map(source: str, start: int, end: int, view: str) -> Sequence[int] | None:
+    """Verify that a parser view belongs to its original source interval."""
+    if start + len(view) <= end and source.startswith(view, start):
+        return range(start, start + len(view) + 1)
+
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _normalized_legal_source_view
+
+    normalized, boundaries = _normalized_legal_source_view(source[start:end])
+    if normalized.strip(" .") != view:
+        return None
+    left = len(normalized) - len(normalized.lstrip(" ."))
+    return [start + position for position in boundaries[left:left + len(view) + 1]]
+
+
 def _span_for_norm(norm: object, source_text: str) -> tuple[int, int]:
     """Return one valid global source span for a typed deontic record."""
 
@@ -1257,6 +1272,75 @@ def _span_for_norm(norm: object, source_text: str) -> tuple[int, int]:
         if found >= 0:
             return found, found + len(excerpt)
     return 0, len(source_text)
+
+
+def _project_source_legal_norms(
+    norms: Sequence[object], vocabulary: CanonicalAtomVocabulary, source: str,
+) -> tuple[tuple[_ProjectedRule, ...], tuple[_UnsupportedProjection, ...]]:
+    """Bind source operator observations before returning complete projection."""
+    from .canonical_source_guards import _local_span, _quoted_mask, unrepresented_deontic_operator_spans
+
+    quoted = _quoted_mask(source)
+    quoted_norms: dict[int, tuple[int, int]] = {}
+    owned = []
+    for index, norm in enumerate(norms):
+        data = _norm_data(norm)
+        record_span = _local_span(data.get("source_span"), len(source))
+        local_source = data.get("source_text")
+        if record_span is None or not isinstance(local_source, str) or not local_source:
+            continue
+        begin, finish = record_span
+        offsets = _source_offset_map(source, begin, finish, local_source)
+        if offsets is None:
+            offset = source.find(local_source, begin, finish)
+            if offset < 0 or source.find(local_source, offset + 1, finish) >= 0:
+                continue
+            offsets = range(offset, offset + len(local_source) + 1)
+        field_spans = data.get("field_spans")
+        modal = _local_span(field_spans.get("modal"), len(local_source)) if isinstance(field_spans, Mapping) else None
+        if modal is not None:
+            start, end = offsets[modal[0]], offsets[modal[1]]
+            if any(quoted[start:end]):
+                quoted_norms[index] = (start, end)
+                continue
+            owned.append((start, end))
+        for field in ("conditions", "exceptions", "temporal_constraints", "overrides", "procedure"):
+            for item in _many_values(data.get(field)):
+                if not isinstance(item, Mapping):
+                    continue
+                span = _local_span(item.get("clause_span") or item.get("span"), len(local_source))
+                if span is not None:
+                    owned.append((offsets[span[0]], offsets[span[1]]))
+
+    projected, existing = _project_legal_norms(norms, vocabulary)
+    observations = [
+        _UnsupportedProjection(
+            code="source.quoted_deontic_operator",
+            message="A quoted modal requires independent attribution before it can supply a direct rule.",
+            norm=norms[index], norm_index=index, source_span=span,
+        )
+        for index, span in quoted_norms.items()
+    ]
+    unrepresented = unrepresented_deontic_operator_spans(source, owned_spans=owned)
+    if unrepresented is None:
+        observations.append(_UnsupportedProjection(
+            code="source.operator_coverage_overflow",
+            message="Unrepresented operator observations exceed the source diagnostic bound.",
+            norm=None, norm_index=None, source_span=(0, len(source)),
+        ))
+    else:
+        observations.extend(
+            _UnsupportedProjection(
+                code="source.unrepresented_deontic_operator",
+                message="The selected source operator has no bound parsed modal or qualifier.",
+                norm=None, norm_index=None, source_span=span,
+            )
+            for span in unrepresented
+        )
+    return (
+        tuple(item for item in projected if item.norm_index not in quoted_norms),
+        tuple(item for item in existing if item.norm_index not in quoted_norms) + tuple(observations),
+    )
 
 
 def _source_map(
@@ -1289,17 +1373,18 @@ def _unsupported_semantics(
     disposition = (
         UnsupportedDisposition.EXPLICIT_PARTIAL if partial else UnsupportedDisposition.ABSTAIN
     )
-    return tuple(
-        UnsupportedSemantic(
+    issues = []
+    for record in records:
+        start, end = record.source_span or _span_for_norm(record.norm, request.source_text)
+        issues.append(UnsupportedSemantic(
             code=record.code,
             message=record.message,
             disposition=disposition,
             source_cid=request.source_cid,
-            start=_span_for_norm(record.norm, request.source_text)[0],
-            end=_span_for_norm(record.norm, request.source_text)[1],
-        )
-        for record in records
-    )
+            start=start,
+            end=end,
+        ))
+    return tuple(issues)
 
 
 def _base_provenance(
@@ -1534,31 +1619,10 @@ class TypedDeonticCanonicalCompiler:
             )
 
         elements = list(getattr(output, "parser_elements", ()) or ())
-        if not elements:
-            message = (
-                "The selected typed deontic component returned no parser "
-                "elements; arbitrary text was not coerced into an obligation."
-            )
-            return _failure(
-                request,
-                code=CanonicalErrorCode.EMPTY_OUTPUT,
-                message=message,
-                terminal_stage="typed_deontic_conversion",
-                diagnostics=(
-                    _diagnostic(
-                        "compiler.empty_l1",
-                        message,
-                        DiagnosticSeverity.ERROR,
-                        request,
-                    ),
-                ),
-            )
-
         try:
             norms = [legal_norm_type.from_parser_element(element) for element in elements]
-            projected, unsupported_records = _project_legal_norms(
-                norms,
-                request.atom_vocabulary,
+            projected, unsupported_records = _project_source_legal_norms(
+                norms, request.atom_vocabulary, request.source_text,
             )
         except Exception as exc:
             message = (
@@ -1581,27 +1645,49 @@ class TypedDeonticCanonicalCompiler:
                 ),
             )
 
+        if not elements and not unsupported_records:
+            message = (
+                "The selected typed deontic component returned no parser "
+                "elements; arbitrary text was not coerced into an obligation."
+            )
+            return _failure(
+                request,
+                code=CanonicalErrorCode.EMPTY_OUTPUT,
+                message=message,
+                terminal_stage="typed_deontic_conversion",
+                diagnostics=(
+                    _diagnostic(
+                        "compiler.empty_l1",
+                        message,
+                        DiagnosticSeverity.ERROR,
+                        request,
+                    ),
+                ),
+            )
+
         if unsupported_records and (not request.allow_explicit_partial or not projected):
             unsupported = _unsupported_semantics(
                 unsupported_records,
                 request,
                 partial=False,
             )
-            affected_norm_count = len({record.norm_index for record in unsupported_records})
-            message = (
-                f"{len(unsupported)} unsupported semantic issue(s) affect "
-                f"{affected_norm_count} typed deontic record(s); the compiler "
-                "abstained."
-            )
+            affected_norm_count = len({
+                record.norm_index for record in unsupported_records if record.norm_index is not None
+            })
+            unrepresented_count = sum(record.norm_index is None for record in unsupported_records)
+            message = f"The compiler abstained on {len(unsupported)} unsupported semantic issue(s)."
+            details = {
+                "unsupported_semantic_count": len(unsupported),
+                "affected_norm_count": affected_norm_count,
+            }
+            if unrepresented_count:
+                details["unrepresented_source_issue_count"] = unrepresented_count
             return _failure(
                 request,
                 code=CanonicalErrorCode.UNSUPPORTED_SEMANTICS,
                 message=message,
                 terminal_stage="canonical_projection",
-                details={
-                    "unsupported_semantic_count": len(unsupported),
-                    "affected_norm_count": affected_norm_count,
-                },
+                details=details,
                 diagnostics=tuple(
                     _diagnostic(
                         item.code,

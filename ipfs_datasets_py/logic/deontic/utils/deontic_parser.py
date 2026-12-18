@@ -10,7 +10,7 @@ import hashlib
 from datetime import date
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from ipfs_datasets_py.logic.deontic.ir import (
     ACTION_UPPER_BOUND_TIME_PATTERN,
@@ -1481,18 +1481,66 @@ def _build_enumerated_child_element(
     return _finalize_element(child)
 
 
+_LEGAL_SENTENCE_NORMALIZATION = re.compile(r"U\.S\.C\.|U\.S\.|Pub\.\s+L\.|Sec\.|\s+")
+_LEGAL_WHITESPACE = re.compile(r"\s+")
+
+
+def _normalized_legal_source_view(
+    source: str, *, protect_abbreviations: bool = True,
+) -> tuple[str, Sequence[int]]:
+    """Return the parser view and a map of its boundaries to source offsets."""
+    pattern = _LEGAL_SENTENCE_NORMALIZATION if protect_abbreviations else _LEGAL_WHITESPACE
+    parts = []
+    boundaries = [0]
+    previous = 0
+    for match in pattern.finditer(source):
+        surface = match.group()
+        if surface == " ":
+            continue
+        first, last = match.span()
+        parts.append(source[previous:first])
+        boundaries.extend(range(previous + 1, first + 1))
+        if surface.isspace():
+            parts.append(" ")
+            boundaries.append(last)
+        else:
+            # The parser's abbreviation spelling omits periods. A collapsed
+            # whitespace run and each omitted period stay in the raw span.
+            in_space = False
+            for position in range(first, last):
+                char = source[position]
+                if char == "." or (char.isspace() and in_space):
+                    boundaries[-1] = position + 1
+                else:
+                    parts.append(" " if char.isspace() else char)
+                    boundaries.append(position + 1)
+                in_space = char.isspace()
+        previous = last
+    if previous == 0:
+        return source, range(len(source) + 1)
+    parts.append(source[previous:])
+    boundaries.extend(range(previous + 1, len(source) + 1))
+    return "".join(parts), boundaries
+
+
+def _legal_sentence_spans(text: str) -> List[tuple[str, int, int]]:
+    view, boundaries = _normalized_legal_source_view(text)
+    sentences = []
+    start = 0
+    stops = [(match.start(), match.end()) for match in _SENTENCE_SPLIT_RE.finditer(view)]
+    stops.append((len(view), len(view)))
+    for end, next_start in stops:
+        fragment = view[start:end]
+        sentence = fragment.strip(" .")
+        if sentence:
+            offset = start + len(fragment) - len(fragment.lstrip(" ."))
+            sentences.append((sentence, boundaries[offset], boundaries[offset + len(sentence)]))
+        start = next_start
+    return sentences
+
+
 def _split_legal_sentences(text: str) -> List[str]:
-    normalized = re.sub(r"\s+", " ", str(text or "")).strip()
-    if not normalized:
-        return []
-    # Avoid splitting common legal abbreviations such as U.S.C. and Pub. L.
-    protected = (
-        normalized.replace("U.S.C.", "USC")
-        .replace("U.S.", "US")
-        .replace("Pub. L.", "Pub L")
-        .replace("Sec.", "Sec")
-    )
-    return [part.strip(" .") for part in _SENTENCE_SPLIT_RE.split(protected) if part.strip(" .")]
+    return [sentence for sentence, _, _ in _legal_sentence_spans(text)]
 
 
 def segment_legal_text(text: str) -> List[Dict[str, Any]]:
@@ -1507,9 +1555,10 @@ def segment_legal_text(text: str) -> List[Dict[str, Any]]:
     hierarchy_details: List[Dict[str, Any]] = []
     cursor = 0
 
-    for raw_line in source.splitlines() or [source]:
+    for raw_with_end in source.splitlines(keepends=True) or [source]:
         line_start = cursor
-        cursor += len(raw_line) + 1
+        cursor += len(raw_with_end)
+        raw_line = raw_with_end.splitlines()[0] if raw_with_end else ""
         line = raw_line.strip()
         if not line:
             continue
@@ -1585,11 +1634,7 @@ def segment_legal_text(text: str) -> List[Dict[str, Any]]:
                 ],
             ]
             segment_section_context = dict(section_context)
-            for sentence in _split_legal_sentences(segment_text):
-                sentence_offset = segment_text.find(sentence)
-                if sentence_offset < 0:
-                    sentence_offset = 0
-                sentence_start = absolute_start + sentence_offset
+            for sentence, sentence_start, sentence_end in _legal_sentence_spans(segment_text):
                 citation_context = _citation_context_from_sentence(sentence)
                 if citation_context:
                     segment_section_context = {
@@ -1601,7 +1646,7 @@ def segment_legal_text(text: str) -> List[Dict[str, Any]]:
                 segments.append(
                     {
                         "text": sentence,
-                        "span": [sentence_start, sentence_start + len(sentence)],
+                        "span": [absolute_start + sentence_start, absolute_start + sentence_end],
                         "section_context": dict(segment_section_context),
                         "hierarchy_path": segment_hierarchy,
                         "hierarchy_details": segment_hierarchy_details,
@@ -1609,11 +1654,11 @@ def segment_legal_text(text: str) -> List[Dict[str, Any]]:
                 )
 
     if not segments:
-        normalized = re.sub(r"\s+", " ", source).strip()
+        view, boundaries = _normalized_legal_source_view(source, protect_abbreviations=False)
         return [
             {
-                "text": normalized,
-                "span": [0, len(normalized)],
+                "text": view.strip(),
+                "span": [boundaries[len(view) - len(view.lstrip())], boundaries[len(view.rstrip())]],
                 "section_context": {},
                 "hierarchy_path": [],
                 "hierarchy_details": [],

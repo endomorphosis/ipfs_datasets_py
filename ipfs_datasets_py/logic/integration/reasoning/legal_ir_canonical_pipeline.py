@@ -27,7 +27,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_compiler import (
     TYPED_DEONTIC_COMPILER_CONFIG_CID,
     TypedDeonticCanonicalCompiler,
     _load_deontic_components,
-    _project_legal_norms,
+    _project_source_legal_norms,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     CANONICAL_ROUNDTRIP_IR_INTERFACE,
@@ -445,9 +445,8 @@ def compile_canonical_pipeline(request: CompilerRequest) -> CompilerPipelineResu
     stages.append(parse_stage)
 
     if norms:
-        projected, unsupported_records = _project_legal_norms(
-            norms,
-            request.atom_vocabulary,
+        projected, unsupported_records = _project_source_legal_norms(
+            norms, request.atom_vocabulary, request.source_text,
         )
         elaboration = _stage_record(
             "elaboration",
