@@ -9582,3 +9582,20 @@ Component identities in the manifest come from the checked graph. Changes
 to the caller's pin list after graph validation cannot alter them. Rebuild
 fresh review evidence with the current producer hashes. Existing reviewed
 records keep their original provenance and eligibility limits.
+
+### Avoid redundant work in parent occurrence replay
+
+Parent report reads check the exact canonical JSON byte size without
+re-encoding the decoded object. The cache occurrence and sentence
+owners each still replay the independently pinned parent text views and
+physical source rows. The adapter compares the offered collection with
+the canonical bytes produced by a single complete regeneration. Raw
+and canonical report pins, ordered record seals, limits, and producer
+checks still apply.
+
+All 276 parent occurrence, alignment, cache occurrence, and sentence
+candidate tests passed. In three alternating runs of the same authored
+Parquet fixture, median CPU time for eight complete replays fell from
+1.50 to 1.34 seconds. All 69 projected records were byte-identical across
+the two implementations. Each root manifest records its own producer
+identity. The timing covers this fixture's parent replay.
