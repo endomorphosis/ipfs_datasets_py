@@ -9824,6 +9824,10 @@ The total counts retained UTF-8 streams and the `executed-inputs/` readbacks.
 The regenerated `project/` copy, retained probe and observer inputs, and
 original native pipe lengths are outside that measurement.
 
+The release CLI checks the selected graph CID when preparing the handoff
+and when attaching it to the replayed graph. It passes the exact capture
+and request pins to the body replay under the capture reader's own contract.
+
 The generic result and receipt protocol reserves the existing prospective
 kernel wire identities. Changing or omitting the qualification flags
 cannot confer theorem or disproof authority on requests with those

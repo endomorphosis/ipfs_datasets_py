@@ -266,11 +266,12 @@ def _replay_retained_type_eligibility(args, *, profile, expected_graph_cid=None,
         saved = _read_regular_file(args.saved, maximum_bytes=limit)
         if hashlib.sha256(saved).hexdigest() != args.saved_sha256:
             raise CLIError("saved handoff differs from expected SHA256")
+    handoff_selection = {}
     if profile == _RETAINED_MODAL_V7_PROFILE:
         prepare = prepare_retained_source_bound_modal_claim_handoff_v7
         report_pin = {"expected_observer_report_sha256": args.checked_report_sha256,
-                      "expected_request_sha256": probe["request_sha256"],
-                      "expected_graph_cid": expected_graph_cid}
+                      "expected_request_sha256": probe["request_sha256"]}
+        handoff_selection["expected_graph_cid"] = expected_graph_cid
     else:
         prepare = qualify_retained_physical_type_capture_v4
         report_pin = {"expected_checked_release_report_sha256": args.checked_report_sha256}
@@ -287,7 +288,7 @@ def _replay_retained_type_eligibility(args, *, profile, expected_graph_cid=None,
         expected_stdout_sha256=args.stdout_sha256, expected_stderr_sha256=args.stderr_sha256,
         **report_pin)
     handoff = prepare(report_raw, *capture_inputs, expected_graph_sha256=args.graph_sha256,
-                      expected_unit_id=args.unit_id, **capture_pins)
+                      expected_unit_id=args.unit_id, **capture_pins, **handoff_selection)
     if managed_capture is not None:
         matched = elaboration.validate_retained_managed_modal_type_capture_v2(
             managed_capture, request, original_files, expected_managed_receipt_sha256=managed_pin,
