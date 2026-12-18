@@ -1,5 +1,41 @@
 # Training and experiment history
 
+## Learn quoted-rule actions one clause at a time
+
+The factored decoder uses the pinned source's written cue, three
+clause spans, participant mention positions and an opaque quotation
+marker. The existing CPU GRU predicts all four action fragments.
+The stitcher keeps each raw fragment and accepts a combined frame
+only when the fragments end at the exact required boundaries.
+The existing action validator checks the combined output against
+the source before typed lowering.
+
+Both 7,143-parameter models began from identical weights and trained
+for 240 Adam updates of eight components. The two cases in the
+smaller arm that failed the round trip had the right predicates
+and exchanged ordered arguments.
+
+| Training rows | Exact TRAIN rules | Exact challenge fragments | Exact challenge rules checked in Lean | Typed round-trip loss |
+| --- | ---: | ---: | ---: | ---: |
+| 8 authored | 8 / 8 | 30 / 32 | 6 / 8 | 0.25 |
+| 48 combined | 48 / 48 | 32 / 32 | 8 / 8 | 0.00 |
+
+Targets were opened after the raw model output froze. The eight
+independent challenge sources contain new full predicate combinations
+with components from the known inventory. Each accepted request was
+compiled and reconstructed from Lean artifacts with the original
+source withheld from the inverse. The six identical requests shared
+builds across arms. This produces eight distinct builds and eight
+compiled readbacks.
+
+This single-seed comparison used supervised token loss and an
+engineering grammar. Its two arms have the same number of component
+exposures, with 6,718 and 6,762 target tokens respectively. These
+results leave statutory accuracy, new lexical-pattern transfer, and
+proof-reward learning unmeasured. The original HOLDOUT stayed sealed.
+
+[Closed factored training and installed Lean qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/quoted-compositional-learning-A31m1gF6/factored/CLOSED-factored-local-model-qualification.json) · [Per-case evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/quoted-compositional-learning-A31m1gF6/factored/scored-factored-v01/CLOSED-quoted-compositional-learning.json)
+
 ## Test whether wider coverage improves quoted-rule decoding
 
 Both 8,295-parameter CPU GRUs used hidden width 16, the same initial

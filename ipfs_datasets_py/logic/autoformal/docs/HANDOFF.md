@@ -168,7 +168,17 @@ model output before Lean.
 The owning cohort passed 166 cases with the installed Lean tests
 enabled. The old and new source owners generated exactly the same
 requests and grounding for all 56 selected fictional sources.
-A factorized model has yet to be fit with the new surface input.
+A 7,143-parameter CPU GRU using those inputs generated the written
+cue and the three clause fragments separately. On eight independently
+authored fictional rules with unseen complete combinations, the
+8-row fit matched six and the 48-row fit matched all eight. Lean
+checked the exact requests that passed the action validator. The
+compiled-only reconstructions matched every accepted authored target. The 8-row
+model's two rejected generations swapped ordered participant roles.
+The same closed lexical inventory supported both training and
+evaluation. The result leaves statutory meaning and admission open.
+
+[Factored fitness, model checkpoints, and Lean receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/quoted-compositional-learning-A31m1gF6/factored/CLOSED-factored-local-model-qualification.json)
 
 [Surface-only contract tests and exact legacy retention](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/quoted-compositional-learning-A31m1gF6/CLOSED-quoted-surface-inspection.json)
 
