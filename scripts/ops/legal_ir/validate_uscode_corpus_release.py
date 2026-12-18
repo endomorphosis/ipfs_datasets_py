@@ -91,6 +91,7 @@ def _parser():
                           default=_WHOLE_NORM_V4_PROFILE)
     for flag in _RETAINED_REPLAY_FLAGS:
         retained.add_argument("--" + flag, required=True)
+    retained.add_argument("--graph-cid", metavar="CID")
     destination = retained.add_mutually_exclusive_group(required=True)
     destination.add_argument("--output")
     destination.add_argument("--saved")
@@ -218,7 +219,7 @@ def _write_new_handoff(path, raw, *, maximum_bytes):
                 _remove_owned_file(directory_fd, stage, inode)
 
 
-def _replay_retained_type_eligibility(args, *, profile):
+def _replay_retained_type_eligibility(args, *, profile, expected_graph_cid=None, report_raw=None):
     from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_elaboration_native_v2 as elaboration
     from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
@@ -265,15 +266,18 @@ def _replay_retained_type_eligibility(args, *, profile):
         saved = _read_regular_file(args.saved, maximum_bytes=limit)
         if hashlib.sha256(saved).hexdigest() != args.saved_sha256:
             raise CLIError("saved handoff differs from expected SHA256")
+    handoff_selection = {}
     if profile == _RETAINED_MODAL_V7_PROFILE:
         prepare = prepare_retained_source_bound_modal_claim_handoff_v7
         report_pin = {"expected_observer_report_sha256": args.checked_report_sha256,
                       "expected_request_sha256": probe["request_sha256"]}
+        handoff_selection["expected_graph_cid"] = expected_graph_cid
     else:
         prepare = qualify_retained_physical_type_capture_v4
         report_pin = {"expected_checked_release_report_sha256": args.checked_report_sha256}
     original_files = tuple(sorted(probe["original_files"].items()))
-    report_raw = _read_regular_file(args.checked_report, maximum_bytes=limit)
+    if report_raw is None:
+        report_raw = _read_regular_file(args.checked_report, maximum_bytes=limit)
     capture_inputs = (request, original_files,
         _read_regular_file(args.stdout, maximum_bytes=elaboration.MAX_CAPTURE_BYTES),
         _read_regular_file(args.stderr, maximum_bytes=elaboration.MAX_CAPTURE_BYTES))
@@ -284,7 +288,7 @@ def _replay_retained_type_eligibility(args, *, profile):
         expected_stdout_sha256=args.stdout_sha256, expected_stderr_sha256=args.stderr_sha256,
         **report_pin)
     handoff = prepare(report_raw, *capture_inputs, expected_graph_sha256=args.graph_sha256,
-                      expected_unit_id=args.unit_id, **capture_pins)
+                      expected_unit_id=args.unit_id, **capture_pins, **handoff_selection)
     if managed_capture is not None:
         matched = elaboration.validate_retained_managed_modal_type_capture_v2(
             managed_capture, request, original_files, expected_managed_receipt_sha256=managed_pin,
@@ -303,7 +307,10 @@ def _replay_retained_type_eligibility(args, *, profile):
 def _retained_type_eligibility(args):
     from ipfs_datasets_py.logic.autoformal.corpus_contracts import MAX_RECORD_BYTES
 
-    handoff, content, _ = _replay_retained_type_eligibility(args, profile=args.profile)
+    if args.profile != _RETAINED_MODAL_V7_PROFILE and args.graph_cid is not None:
+        raise CLIError("--graph-cid requires the V7 modal profile")
+    handoff, content, _ = _replay_retained_type_eligibility(
+        args, profile=args.profile, expected_graph_cid=args.graph_cid)
     if args.output is not None:
         _write_new_handoff(args.output, content, maximum_bytes=MAX_RECORD_BYTES)
     if args.profile == _RETAINED_MODAL_V7_PROFILE:
@@ -375,12 +382,19 @@ def _retained_type_for_closure(args, *, current_review, bound_component_inputs):
     if args.retained_type_profile == _RETAINED_MODAL_V7_PROFILE:
         if current_review is None or bound_component_inputs is None:
             raise CLIError("saved V7 modal claim requires independently selected current review and bound component inputs")
-        handoff, _, replay = _replay_retained_type_eligibility(args, profile=_RETAINED_MODAL_V7_PROFILE)
-        # The replay has already verified the selected observer bytes, seals
-        # and joins. Carry these same bytes into closure matching.
-        observer = json.loads(replay[0])
-        if observer["checked_whole_project_observation"]["physical_request_sha256"] != args.request_sha256:
+        from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+
+        report_raw = _read_regular_file(args.checked_report, maximum_bytes=contracts.MAX_RECORD_BYTES)
+        observer = contracts.load_record_bytes(report_raw, expected_sha256=args.checked_report_sha256)
+        compiled = observer.get("checked_whole_project_observation")
+        if type(compiled) is not dict or compiled.get("physical_request_sha256") != args.request_sha256:
             raise CLIError("saved V7 modal claim belongs to a different physical release request")
+        declaration = observer.get("declared_qualification")
+        graph_cid = declaration.get("artifact_cid") if type(declaration) is dict else None
+        # Treat this CID as an offer. The physical closure checks it against
+        # the independently replayed graph before attaching the handoff.
+        handoff, _, replay = _replay_retained_type_eligibility(
+            args, profile=_RETAINED_MODAL_V7_PROFILE, expected_graph_cid=graph_cid, report_raw=report_raw)
         return handoff, observer, replay
     handoff, _, _ = _replay_retained_type_eligibility(args, profile=_WHOLE_NORM_V4_PROFILE)
     evidence = handoff["declared_eligibility_evidence"]
@@ -556,6 +570,7 @@ def main(argv=None):
                     f"retained-type-eligibility {_RETAINED_REPLAY_USAGE} "
                     "(--output PATH | --saved PATH --saved-sha256 SHA)",
                     f"retained-type-eligibility --profile {_RETAINED_MODAL_V7_PROFILE} {_RETAINED_REPLAY_USAGE} "
+                    "--graph-cid CID "
                     "[--managed-capture DIRECTORY --managed-receipt-sha256 SHA] "
                     "(--output PATH | --saved PATH --saved-sha256 SHA)",
                 ]
@@ -623,6 +638,9 @@ def main(argv=None):
                 retained_handoff, retained_observer, retained_replay = _retained_type_for_closure(
                     args, current_review=current_review,
                     bound_component_inputs=eligibility_options.get("bound_component_inputs"))
+                if retained_observer is not None:
+                    eligibility_options["expected_retained_modal_graph"] = (
+                        retained_handoff["graph_sha256"], retained_handoff["declared_qualification"]["artifact_cid"])
                 if current_review is not None:
                     eligibility_options["current_review"] = current_review
                 if args.include_declared_eligibility or retained_handoff is not None:

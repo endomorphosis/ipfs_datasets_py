@@ -54,6 +54,91 @@ class _Cancellation:
         return self.cancelled or bool(self.ambient_kind) or self.local_deadline_expired
 
 
+def _confirm_native_cleanup(lease: ResourceLease, error: process.OwnedToolCleanupError) -> None:
+    # Keep the reservation charged until the native owner observes cleanup.
+    while True:
+        try:
+            lease.renew()
+        except BaseException:
+            pass
+        try:
+            if error.cleanup_handle.retry_cleanup().cleanup_confirmed is True:
+                return
+        except BaseException:
+            pass
+        try:
+            time.sleep(0.01)
+        except BaseException:
+            pass
+
+
+def _require_native_parent(parent: ResourceLease, memory_mb: int) -> None:
+    if (type(parent) is not ResourceLease or parent.owner_pid != os.getpid()
+            or parent.released or parent.cancelled or parent.cpu_slots < 1
+            or parent.memory_mb < memory_mb or parent.child_process_slots < 2):
+        raise ResourceConfigurationError("live same-process parent lease with sufficient memory and compiler child capacity required")
+
+
+def _require_native_validation_release(
+    lease: ResourceLease, *, request_id: str, acknowledged: bool,
+) -> None:
+    if acknowledged is not True:
+        raise ResourceSchedulerError("native validation child release was not confirmed")
+    # Release acknowledgement can precede reclamation while descendants drain.
+    released = lease._scheduler.inspect_lease(
+        lease.lease_id, expected_request_id=request_id,
+        expected_lane="validation", expected_owner_pid=lease.owner_pid)
+    if released["status"] != "absent" or released["descendant_count"] != 0:
+        raise ResourceSchedulerError("native validation child release is still pending")
+
+
+def _hold_native_validation_child(
+    parent: ResourceLease, *, memory_mb: int, timeout_seconds: float,
+    request_id: str, cancellation: Any | None,
+):
+    """Own one child for a sequence of calls to the exact bounded runner."""
+    from .smt.operation_budget import current_proof_operation
+
+    _require_native_parent(parent, memory_mb)
+    operation = current_proof_operation()
+    signal = _Cancellation(cancellation, operation)
+    deadline = time.monotonic() + timeout_seconds
+    if operation is not None:
+        deadline = min(deadline, operation.deadline)
+    signal.deadline = deadline
+    remaining = deadline - time.monotonic()
+    if remaining <= 0 or signal.is_set():
+        raise LeaseCancelledError("native validation stopped before child admission")
+    lease = parent.acquire_child(lane="validation", cpu_slots=1, memory_mb=memory_mb,
+        child_process_slots=parent.child_process_slots, timeout=remaining,
+        request_id=request_id, cancel_event=signal)
+    combined = lease.combined_cancellation_signal(signal)
+    try:
+        if (lease._scheduler is not parent._scheduler or lease.parent_lease_id != parent.lease_id
+                or lease.owner_pid != os.getpid()):
+            raise ResourceSchedulerError("native validation child differs from the borrowed parent")
+        if combined.is_set():
+            raise LeaseCancelledError("native validation stopped after child admission")
+        # The acquisition budget ends here. The existing per-command limits
+        # and any ambient proof deadline continue through the owned call.
+        signal.deadline = operation.deadline if operation is not None else None
+        yield lease, combined
+        if combined.is_set():
+            raise LeaseCancelledError("native validation stopped before child release")
+    except BaseException as error:
+        if isinstance(error, process.OwnedToolCleanupError):
+            _confirm_native_cleanup(lease, error)
+        try:
+            if lease.release() is not True:
+                error.add_note("Native validation child release request was not acknowledged.")
+        except BaseException as release_error:
+            raise error from release_error
+        raise
+    else:
+        _require_native_validation_release(lease, request_id=request_id, acknowledged=lease.release())
+        _require_native_parent(parent, memory_mb)
+
+
 class ResourceAdmittedToolRunner(BoundedToolRunner):
     """Bounded lifecycle with lazy, default-on shared resource admission.
 
@@ -69,9 +154,10 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
     Memory is the explicit RSS ceiling when supplied, otherwise the explicit
     address-space ceiling. A request with neither is refused. One wall deadline
     covers admission, workspace preparation and execution. Native descendant
-    cleanup completes before the reservation is released. An ambient proof
-    operation tightens the wall deadline and is observed during admission and
-    native execution. Local-only cancellation/timeouts do not revoke a live
+    cleanup completes before the reservation is released. Success from the
+    default Linux native runner requires confirmed reservation reclamation.
+    An ambient proof operation tightens the wall deadline and is observed during
+    admission and native execution. Local-only cancellation/timeouts do not revoke a live
     ambient operation. Cleanup may take additional time after interruption.
     """
 
@@ -258,11 +344,11 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return refused("deadline exhausted before admission", timed_out=True)
+            request_id = "native-prover:" + request.runtime.value
             try:
                 lease = owner.acquire("validation", cpu_slots=self.cpu_slots, memory_mb=memory_mb,
                     child_process_slots=self.child_process_slots, parent_lease=parent,
-                    timeout=remaining, cancel_event=signal,
-                    request_id="native-prover:" + request.runtime.value)
+                    timeout=remaining, cancel_event=signal, request_id=request_id)
             except LeaseTimeoutError as error:
                 return refused(f"resource admission timed out: {error}", timed_out=True)
             except LeaseCancelledError as error:
@@ -273,7 +359,7 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
                 return refused(f"resource admission failed: {type(error).__name__}: {error}")
             native_cleanup_error = None
             try:
-                with lease:
+                try:
                     combined = lease.combined_cancellation_signal(signal)
                     timed_out, cancelled = self._stop_flags(signal, deadline, combined)
                     if timed_out or cancelled:
@@ -302,23 +388,8 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
                                     # custody, including interruption of a cleanup retry.
                                     # The actual handle retains process/workspace evidence;
                                     # only its fresh complete confirmation permits release.
-                                    while True:
-                                        try:
-                                            lease.renew()
-                                        except BaseException:
-                                            pass
-                                        confirmed = False
-                                        try:
-                                            observation = error.cleanup_handle.retry_cleanup()
-                                            confirmed = observation.cleanup_confirmed is True
-                                        except BaseException:
-                                            pass
-                                        if confirmed:
-                                            raise
-                                        try:
-                                            time.sleep(0.01)
-                                        except BaseException:
-                                            pass
+                                    _confirm_native_cleanup(lease, error)
+                                    raise
                             else:
                                 result = super().run(bounded, cancellation=combined)
                     result = self._observe_resource_admission(result, request, operation is not None, deadline)
@@ -329,6 +400,8 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
                         # absolute local deadline expires in the same interval.
                         signal.cancelled = True
                     result = self._mark_stopped(result, signal, deadline, combined)
+                finally:
+                    release_acknowledged = lease.release()
             except BaseException as release_error:
                 if native_cleanup_error is not None and release_error is not native_cleanup_error:
                     # Cleanup is confirmed, but lease release itself may fail.
@@ -338,6 +411,9 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
             # A released lease deliberately polls as cancelled. Never consult
             # that lease signal here; only captured caller/ambient state remains.
             result = self._mark_stopped(result, signal, deadline)
+            if owned_native and result.ok:
+                _require_native_validation_release(lease, request_id=request_id, acknowledged=release_acknowledged)
+                result = self._mark_stopped(result, signal, deadline)
             return replace(result, elapsed_seconds=max(result.elapsed_seconds, time.monotonic() - started))
         finally:
             self._signal.reset(signal_token)
