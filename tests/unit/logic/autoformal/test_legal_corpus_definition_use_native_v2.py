@@ -6764,6 +6764,82 @@ def _check_reviewed_physical_native_plan_and_live_handle(
     return closed, whole
 
 
+@pytest.mark.parametrize("change", [
+    "none", "official", "signed", "missing", "duplicate", "swapped", "suite_error",
+])
+def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, change):
+    """Exercise only the workflow's offline collector with fictional bytes."""
+    import textwrap
+    import xml.etree.ElementTree as ET
+
+    workflow = Path(__file__).resolve().parents[4] / ".github/workflows/legal-v2-reasoner-ci.yml"
+    _, section = workflow.read_text(encoding="utf-8").split("<<'PHYSICAL_REPLAY_JUNIT'\n")
+    collector = textwrap.dedent(section.split("\n        PHYSICAL_REPLAY_JUNIT\n")[0])
+    cases = ["official", "signed"]
+    payloads = {}
+    for label, directory in zip(cases, ["original-request-bound-physical-build",
+                                        "actual-source-bound-realization"], strict=True):
+        source = "physical" if label == "official" else "source-bound"
+        theorems = [f"fixture_{i}" for i in range(30)]
+        receipt = {
+            "schema": f"legal-reviewed-{source}-definition-realization-native-build/v2",
+            "instance_identity_profile": "reviewed-source-use/v1",
+            "definition_application_profile": "whole-norm-definition-expansion/v1",
+            "backend_executed": True, "build_passed": True, "workspace_cleaned": True,
+            "returncode": 0, "toolchain": "leanprover/lean4:v4.34.1",
+            "binaries_unchanged": True, "axiom_observations_passed": True,
+            "compiled_modules": [f"Fixture{i}" for i in range(10)],
+            "definition_application_obligations": theorems[:4],
+            "conditional_theorems": theorems, "theorem_axiom_dependencies": {t: [] for t in theorems},
+            "authority": {"proof": False}, "admitted": False, "Lean_admitted": False,
+            "elapsed_seconds": 5.0,
+        }
+        payloads[label] = canonical(receipt)
+        output = tmp_path / "physical-native-replay-cases" / label / directory
+        output.mkdir(parents=True)
+        if label == change:
+            receipt["elapsed_seconds"] += 1.0
+        (output / "build-receipt.json").write_bytes(canonical(receipt))
+
+    xml = ET.Element("testsuites")
+    suite = ET.SubElement(xml, "testsuite", tests="2", failures="0", errors="0", skipped="0")
+    if change == "suite_error":
+        suite.set("errors", "1")
+    for index, label in enumerate(cases):
+        case = ET.SubElement(suite, "testcase", name=label,
+                             classname="tests.unit.logic.autoformal.test_legal_corpus_definition_use_native_v2")
+        props = ET.SubElement(case, "properties")
+        pin = sha(payloads[cases[1 - index] if change == "swapped" else label])
+        if change != "missing" or index == 0:
+            ET.SubElement(props, "property", name="physical_build_receipt_sha256", value=pin)
+        if change == "duplicate" and index == 1:
+            ET.SubElement(props, "property", name="physical_build_receipt_sha256", value=pin)
+    ET.ElementTree(xml).write(tmp_path / "physical-native-replay-junit.xml", encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", "-c", collector, *cases], cwd=tmp_path,
+        env={"PHYSICAL_REPLAY_SHARD": "3"}, capture_output=True, text=True, timeout=20, check=False,
+    )
+    official = tmp_path / "physical-native-replay-build-receipt.json"
+    signed = tmp_path / "physical-native-direct-signed-build-receipt.json"
+    if change == "none":
+        assert result.returncode == 0, result.stderr
+        assert official.read_bytes() == payloads["official"]
+        assert signed.read_bytes() == payloads["signed"]
+    else:
+        assert result.returncode == 1, result.stderr
+        assert ("each selected installed Lean" if change == "suite_error" else "checked build receipt") in result.stderr
+        assert not official.exists() and not signed.exists()
+
+
+@pytest.fixture
+def record_physical_build(request):
+    """Bind the checked in-memory receipt to this test, before the separate archive step."""
+    def record(digest):
+        request.node.user_properties.append(("physical_build_receipt_sha256", digest))
+
+    return record
+
+
 @pytest.fixture(scope="module")
 def reviewed_legacy_physical_native_live_case_v2(
         bound_norm_installed_lake, reviewed_physical_realization_native_control_v2, tmp_path_factory):
@@ -6775,15 +6851,16 @@ def reviewed_legacy_physical_native_live_case_v2(
 
 def test_reviewed_physical_native_binds_planned_request_to_original_live_handle(
         bound_norm_installed_lake, reviewed_physical_realization_native_control_v2,
-        reviewed_legacy_physical_native_live_case_v2):
+        reviewed_legacy_physical_native_live_case_v2, record_physical_build):
     _check_reviewed_physical_native_plan_and_live_handle(
         reviewed_physical_realization_native_control_v2, reviewed_legacy_physical_native_live_case_v2,
         compare_selected_release=True)
+    record_physical_build(reviewed_legacy_physical_native_live_case_v2["pins"]["expected_receipt_sha256"])
 
 
 @pytest.mark.parametrize("changed", ("review-policy", "compiled-artifact"))
 def test_reviewed_physical_native_refuses_changed_release_pins(
-        reviewed_legacy_physical_native_live_case_v2, changed):
+        reviewed_legacy_physical_native_live_case_v2, changed, record_physical_build):
     live_case = reviewed_legacy_physical_native_live_case_v2
     observe_release = live_case["observe_release"]
     if changed == "review-policy":
@@ -6799,6 +6876,7 @@ def test_reviewed_physical_native_refuses_changed_release_pins(
         assert wrong_pins[path] != live_case["compiled_pins"][path]
         with pytest.raises(ValueError, match="whole-project compiled artifact differs from the independent pin"):
             observe_release(whole_project_artifact_sha256s=wrong_pins)
+    record_physical_build(live_case["pins"]["expected_receipt_sha256"])
 
 
 @pytest.fixture(scope="module")
@@ -6813,7 +6891,8 @@ def reviewed_official_dual_view_realization_native_control_v2(bound_norm_install
 
 
 def test_reviewed_official_dual_view_installed_native_checks_both_definition_uses(
-        bound_norm_installed_lake, reviewed_official_dual_view_realization_native_control_v2, tmp_path):
+        bound_norm_installed_lake, reviewed_official_dual_view_realization_native_control_v2, tmp_path,
+        record_physical_build):
     material, control = reviewed_official_dual_view_realization_native_control_v2
     manifest = control["preparation"].to_dict()
     admission = control["admission"]
@@ -6857,6 +6936,7 @@ def test_reviewed_official_dual_view_installed_native_checks_both_definition_use
                 if row["binding"]["kind"] == "whole_norm_definition_expansion"]
     assert [row["binding"]["unit_id"] for row in bindings] == [row["unit_id"] for row in uses]
     assert {row["theorem"] for row in bindings} <= {row["declaration"] for row in whole["obligations"]}
+    record_physical_build(opened["planned_whole_norm_observation"]["retained_receipt_sha256"])
 
 
 def test_physical_whole_project_output_accounting_seals_exact_utf8_and_packet_bytes():
@@ -8187,7 +8267,7 @@ def test_modal_source_bound_retained_packet_requires_explicit_profile_and_preser
 
 
 def test_modal_source_bound_installed_lean_checks_unused_expanded_role(
-        bound_norm_installed_lake, tmp_path):
+        bound_norm_installed_lake, tmp_path, record_physical_build):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from tests.unit.logic.autoformal.test_legal_corpus_shared_lake import _reviewed_source_bound_modal_case
 
@@ -8244,6 +8324,10 @@ def test_modal_source_bound_installed_lean_checks_unused_expanded_role(
         assert refusal.output_files[module] == files[module].encode()
         diagnostics = refusal.stdout + "\n" + refusal.stderr
         assert f"{module}:{proof_line}:" in diagnostics and "rfl" in diagnostics
+    baseline = native.reviewed_source_bound_definition_realization_receipt_bytes_v2(
+        receipt, instance_identity_profile=options["instance_identity_profile"],
+        definition_application_profile=options["definition_application_profile"])
+    record_physical_build(sha(baseline))
 
 
 def test_source_bound_nested_receipt_refuses_resigned_governing_correction(
@@ -8491,7 +8575,7 @@ def test_reviewed_source_bound_native_installed_preserves_history_through_retain
 
 
 def test_direct_official_source_bound_native_installed_preserves_signed_meaning(
-        bound_norm_installed_lake, tmp_path_factory, tmp_path):
+        bound_norm_installed_lake, tmp_path_factory, tmp_path, record_physical_build):
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as official
 
     saved = official.v2_saved.__wrapped__(tmp_path_factory)
@@ -8507,21 +8591,25 @@ def test_direct_official_source_bound_native_installed_preserves_signed_meaning(
     assert len(manifest["expected_modules"]) == 10
     assert len(manifest["preservation_obligations"]) == 30
     assert len(manifest["definition_application_obligations"]) == 4
-    _assert_source_bound_component_replay(
+    digest = _assert_source_bound_component_replay(
         bound_norm_installed_lake, case, tmp_path,
         retain_compiled_archive=os.environ.get("IPFS_DATASETS_RETAIN_DIRECT_OFFICIAL_COMPILED_ARCHIVE") == "1")
+    record_physical_build(digest)
 
 
-def test_source_bound_nested_installed_lean_checks_all40_with_current_review(bound_norm_installed_lake, tmp_path):
+def test_source_bound_nested_installed_lean_checks_all40_with_current_review(
+        bound_norm_installed_lake, tmp_path, record_physical_build):
     case = _source_bound_realization_case(tmp_path, nested=True)
     manifest = case[0][0].to_dict()
     assert len(manifest["expected_modules"]) == 11
     assert len(manifest["preservation_obligations"]) == 40
     assert len(manifest["definition_application_obligations"]) == 6
-    _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path)
+    digest = _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path)
+    record_physical_build(digest)
 
 
-def test_source_bound_corrected_nested_installed_lean_checks_current_review(bound_norm_installed_lake, tmp_path):
+def test_source_bound_corrected_nested_installed_lean_checks_current_review(
+        bound_norm_installed_lake, tmp_path, record_physical_build):
     """Check the revised project and its fixture label at the final observation boundary."""
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
 
@@ -8568,10 +8656,12 @@ def test_source_bound_corrected_nested_installed_lean_checks_current_review(boun
             monitor.free_tool_id(tool)
             admission["fixture_only"] = True
 
-    _assert_source_bound_component_replay(bound_norm_installed_lake, corrected, tmp_path, observe=observe)
+    digest = _assert_source_bound_component_replay(bound_norm_installed_lake, corrected, tmp_path, observe=observe)
+    record_physical_build(digest)
 
 
-def test_source_bound_nested_installed_lean_rechecks_governing_dependency(bound_norm_installed_lake, tmp_path):
+def test_source_bound_nested_installed_lean_rechecks_governing_dependency(
+        bound_norm_installed_lake, tmp_path, record_physical_build):
     """A genuine old project can be opened only under consistent review observations."""
     from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as dependencies
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -8608,7 +8698,8 @@ def test_source_bound_nested_installed_lean_rechecks_governing_dependency(bound_
         return release.observe_reviewed_source_bound_native_component_v1(
             handle, packet, *operands, current_review=current_review, **kwargs)
 
-    _assert_source_bound_component_replay(bound_norm_installed_lake, original, tmp_path, observe=observe)
+    digest = _assert_source_bound_component_replay(bound_norm_installed_lake, original, tmp_path, observe=observe)
+    record_physical_build(digest)
 
 
 def _assert_source_bound_component_replay(
@@ -8699,6 +8790,7 @@ def _assert_source_bound_component_replay(
             expected_graph_sha256=options["expected_graph_sha256"], artifact_cid=record["artifact_cid"])
         _write_checked_compiled_archive(
             tmp_path / "checked-source-bound-compiled.zip", packet, whole["compiled_artifacts"])
+    return live["retained_receipt_sha256"]
 
 
 def _write_checked_source_bound_graph(path, graph, *, expected_graph_sha256, artifact_cid):

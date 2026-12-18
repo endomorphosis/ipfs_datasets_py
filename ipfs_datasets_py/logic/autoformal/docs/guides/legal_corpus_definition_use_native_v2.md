@@ -1,5 +1,22 @@
 # Conditional native execution for V2 definition use
 
+## Verify the physical replay archive
+
+Each passing physical replay test records the SHA-256 of its checked
+build receipt as the JUnit property `physical_build_receipt_sha256`.
+For the paired official and direct signed cases, each test records its
+own digest. The modal case records the successful baseline before its
+negative diagnostics can be confused with a build.
+
+The [local CI check](../../../../../.github/workflows/legal-v2-reasoner-ci.yml)
+requires the selected tests in order, one matching digest per test and
+the expected named conditional theorems with empty axiom lists. It
+checks the complete pair before writing either receipt for export.
+Keep the JUnit file alongside the exact receipts. An older report
+without these properties retains its original evidence scope and cannot
+qualify a new export. The check trusts the original test report. It
+does not authenticate a rewritten report or grant proof authority.
+
 ## Signed physical applications inside a permission
 
 Use the [signed physical V4 component](legal_corpus_graph_exchange.md#physical-graph-and-law-identity)

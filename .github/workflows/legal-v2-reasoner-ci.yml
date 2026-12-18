@@ -1266,37 +1266,53 @@ jobs:
           "${replay_nodes[@]}" \
           --basetemp=physical-native-replay-cases -q --tb=short --junitxml=physical-native-replay-junit.xml
         python - "${replay_tests[@]}" <<'PHYSICAL_REPLAY_JUNIT'
+        import hashlib
         import json
         import os
         from pathlib import Path
         import sys
         import xml.etree.ElementTree as ET
 
-        cases = list(ET.parse("physical-native-replay-junit.xml").getroot().iter("testcase"))
-        expected = [("test_legal_corpus_definition_use_native_v2", name) for name in sys.argv[1:]]
-        observed = [(case.get("classname", "").rsplit(".", 1)[-1], case.get("name")) for case in cases]
-        if observed != expected or any(
-                child.tag in {"failure", "error", "skipped"} for case in cases for child in case):
+        root = ET.parse("physical-native-replay-junit.xml").getroot()
+        cases = list(root.iter("testcase"))
+        shard = os.environ["PHYSICAL_REPLAY_SHARD"]
+        expected = [("tests.unit.logic.autoformal.test_legal_corpus_definition_use_native_v2", name)
+                    for name in sys.argv[1:]]
+        observed = [(case.get("classname"), case.get("name")) for case in cases]
+        if (len(expected) != (2 if shard == "3" else 1) or observed != expected
+                or any(node.tag in {"failure", "error", "skipped"} for node in root.iter())
+                or any(node.get(field, "0") != "0" for node in root.iter()
+                       if node.tag in {"testsuite", "testsuites"} for field in ("failures", "errors", "skipped"))):
             raise SystemExit("expected each selected installed Lean replay case to pass exactly once")
 
-        def read_receipt(directory, theorem_count):
+        def read_receipt(case, directory, theorem_count):
             receipts = [
                 path for path in Path("physical-native-replay-cases").glob(f"*/{directory}/build-receipt.json")
                 if path.resolve() == path.absolute()
             ]
             if len(receipts) != 1:
                 raise SystemExit(f"expected one retained physical replay build receipt in {directory}")
-            raw = receipts[0].read_bytes()
+            # This file is reopened after pytest exits. Keep only the bytes checked by this case.
+            pins = case.findall("./properties/property[@name='physical_build_receipt_sha256']")
+            with receipts[0].open("rb") as stream:
+                raw = stream.read(1024**2 + 1)
+            if (not 0 < len(raw) <= 1024**2 or len(pins) != 1
+                    or pins[0].get("value") != hashlib.sha256(raw).hexdigest()):
+                raise SystemExit(f"expected the checked build receipt for {case.get('name')}")
             receipt = json.loads(raw)
             axiom_lists = receipt["theorem_axiom_dependencies"]
             if (receipt["backend_executed"] is not True or receipt["build_passed"] is not True
-                    or receipt["returncode"] != 0 or receipt["workspace_cleaned"] is not True
+                    or type(receipt["returncode"]) is not int or receipt["returncode"] != 0
+                    or receipt["workspace_cleaned"] is not True or receipt["binaries_unchanged"] is not True
+                    or receipt["toolchain"] != "leanprover/lean4:v4.34.1"
+                    or receipt["axiom_observations_passed"] is not True
+                    or len(receipt["conditional_theorems"]) != theorem_count
+                    or set(axiom_lists) != set(receipt["conditional_theorems"])
                     or len(axiom_lists) != theorem_count
                     or any(axioms != [] for axioms in axiom_lists.values())):
                 raise SystemExit(f"expected the full native build with empty axiom dependencies in {directory}")
             return raw, receipt
 
-        shard = os.environ["PHYSICAL_REPLAY_SHARD"]
         nested = shard in {"4", "5", "6"}
         modal = shard == "7"
         directory = "original-request-bound-physical-build"
@@ -1304,7 +1320,7 @@ jobs:
             directory = "actual-source-bound-realization"
         elif modal:
             directory = "actual-modal-baseline"
-        raw, receipt = read_receipt(directory, 40 if nested else 30)
+        raw, receipt = read_receipt(cases[0], directory, 40 if nested else 30)
         if nested and (receipt["definition_application_profile"] != "nested-whole-norm-definition-expansion/v1"
                        or len(receipt["compiled_modules"]) != 11
                        or len(receipt["definition_application_obligations"]) != 6):
@@ -1317,7 +1333,7 @@ jobs:
         if shard == "3":
             if receipt["schema"] != "legal-reviewed-physical-definition-realization-native-build/v2":
                 raise SystemExit("expected the official dual-view physical build receipt")
-            signed_raw, signed_receipt = read_receipt("actual-source-bound-realization", 30)
+            signed_raw, signed_receipt = read_receipt(cases[1], "actual-source-bound-realization", 30)
             if (signed_receipt["schema"] != "legal-reviewed-source-bound-definition-realization-native-build/v2"
                     or signed_receipt["definition_application_profile"] != "whole-norm-definition-expansion/v1"
                     or signed_receipt["instance_identity_profile"] != "reviewed-source-use/v1"

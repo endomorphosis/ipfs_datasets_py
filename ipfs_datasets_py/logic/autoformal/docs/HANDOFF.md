@@ -9616,6 +9616,22 @@ and swapped receipts, nonempty axiom reports and unsuccessful JUnit cases.
 These results cover the installed local toolchain and fictional fixtures.
 The real Title 10 component still awaits independent signed reviews.
 
+### Keep each physical replay receipt with its own test
+
+For LIR-14 and LIR-22, checking only names, counts and empty axiom
+lists allowed a different receipt to be collected after a test passed.
+All eight physical replay shards now compare retained bytes with the
+receipt digest recorded by each selected case, including both results
+from the paired shard. The test selection, Lean version and execution
+limits are unchanged.
+
+The local collector refused 22 previously accepted changes to a saved
+fictional build pair, including a renamed theorem and a changed
+toolchain. With an independently annotated copy of the earlier JUnit
+report, both original files exported byte for byte. The unmodified
+historical report has no digest properties and stays archived as it
+was. This offline check adds no fresh Lean run or statutory decision.
+
 ### Report reviewed training recall on separating anchors
 
 The existing semantic evaluator can replay separating-anchor Recall@1
