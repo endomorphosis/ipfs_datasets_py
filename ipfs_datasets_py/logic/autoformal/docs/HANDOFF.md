@@ -1,5 +1,22 @@
 # Current handoff
 
+## Observe the linked §6914a label without resolving its applicability
+
+The quoted-source owner now preserves the written external-law scope,
+treatment phrase, `only if` cue, display phrase and exact adjacent
+label from the retained 281-byte passage. The observer checks the
+pinned original coordinates and text hashes of both distinct, adjacent
+source occurrences. Character and UTF-8 offsets point into the original
+text, with quoted text kept separate from operative cues.
+
+The existing compiler abstains on this passage. The new surface
+record leaves applicability and modality unresolved and carries no
+typed request, proof, training eligibility or independent review.
+All 96 selected tests passed, including 17 new cases and the existing
+strict source-linkage and decoder controls.
+
+[Original- and linked-surface readbacks and qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/linked-6914a-source-features-zdvfAoKx/CLOSED-linked-6914a-source-feature-qualification.json)
+
 ## Evaluate source-token models without an external encoder
 
 The compiled String scorer now accepts an independently pinned

@@ -169,6 +169,21 @@ observation can include an unknown predicate phrase. It supplies no
 typed request or ordered argument roles. Apply the existing full-frame
 validator to the model's raw combined output before Lean.
 
+#### Inspect a pinned chapeau and adjacent quoted label
+
+`inspect_linked_label_surface_v1` takes the original concatenated bytes
+of two adjacent OLRC selections and the independently pinned custody
+record. The record supplies the source-version and distinct occurrence
+identities. The observer checks text hashes, direct chapeau/level
+selectors, and adjacency in original XML, character and byte
+coordinates. Its returned ranges are relative to the supplied slice.
+
+The bounded label shape retains the written external-law scope,
+treatment, qualifier cue, label introduction, display phrase and
+literal byte range. These observations supply no applicability
+decision or formal rule. Unsupported shapes and invalid custody stay
+visible separately.
+
 #### Validate decoder actions for this construction
 
 The numerical decoder can emit

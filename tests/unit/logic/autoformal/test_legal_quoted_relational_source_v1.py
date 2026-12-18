@@ -194,3 +194,137 @@ def test_surface_requires_independent_byte_pin():
     raw = SOURCE.encode()
     with pytest.raises(ValueError, match="independent SHA"):
         owner.inspect_quoted_relational_surface_v1(raw, expected_source_sha256=sha(raw + b" "))
+
+
+CHAPEAU = (
+    "For purposes of any provision of law which requires the labeling of commodities, "
+    "lubricating oil shall be treated as lawfully labeled only if it bears the following "
+    "statement, prominently displayed:"
+)
+LABEL = "“DON’T POLLUTE—CONSERVE RESOURCES; RETURN USED OIL TO COLLECTION CENTERS”.\n"
+SOURCE_VERSION = "baguqeeraie755zmve34ojuvea7owulrpph5xi5fqrldgbrzsiwo2tiesp67q"
+CHAPEAU_OCCURRENCE = "baguqeeraegsysygjrx5cqofm6vli5a5svkynw7kyltmc5kfcgxuvx7agh4ma"
+LABEL_OCCURRENCE = "baguqeerarxhr63blresnvdtk6oh35djzuhnl5ifav4xpsavbbt2jnew3npva"
+
+
+def linked_label_inputs(chapeau=CHAPEAU, label=LABEL):
+    source_raw = (chapeau + label).encode()
+    custody = {"schema": "legal-olrc-uslm-source-review-custody/v1",
+               "documents": [{"source_version_cid": SOURCE_VERSION,
+                              "xml_start_byte": 83705078, "xml_end_byte": 83706709}],
+               "selections": []}
+    char_start, byte_start = 37, 40
+    parts = (("chapeau", chapeau, CHAPEAU_OCCURRENCE, 83705268, 83705522),
+             ("level", label, LABEL_OCCURRENCE, 83705522, 83705714))
+    for element, text, occurrence, xml_start, xml_end in parts:
+        char_end, byte_end = char_start + len(text), byte_start + len(text.encode())
+        custody["selections"].append({
+            "document_index": 0, "source_occurrence_cid": occurrence,
+            "child_path": [{"element": element, "identifier": None, "xml_start_byte": xml_start}],
+            "start_char": char_start, "end_char": char_end,
+            "start_utf8": byte_start, "end_utf8": byte_end,
+            "xml_start_byte": xml_start, "xml_end_byte": xml_end,
+            "text_sha256": sha(text.encode()),
+        })
+        char_start, byte_start = char_end, byte_end
+    return source_raw, custody
+
+
+def observe_linked_label(source_raw, custody):
+    custody_raw = wire(custody)
+    return owner.inspect_linked_label_surface_v1(source_raw, custody_raw,
+        expected_source_sha256=sha(source_raw), expected_custody_sha256=sha(custody_raw))
+
+
+def test_linked_label_observes_two_source_occurrences_and_exact_surface_without_formalizing():
+    source_raw, custody = linked_label_inputs()
+    result = observe_linked_label(source_raw, custody)
+    assert result["status"] == "observed" and result["source_version_cid"] == SOURCE_VERSION
+    assert result["source_sha256"] == "42e4d7a93b2abe86932d42d0914889bcdb3853ad3fbb9dbbfdee47efeabcf750"
+    assert result["regions"] == [
+        {"source_occurrence_cid": CHAPEAU_OCCURRENCE, "element": "chapeau",
+         "characters": [37, 235], "utf8_bytes": [40, 238]},
+        {"source_occurrence_cid": LABEL_OCCURRENCE, "element": "level",
+         "characters": [235, 310], "utf8_bytes": [238, 321]},
+    ]
+    expected = {
+        "external_scope": "For purposes of any provision of law which requires the labeling of commodities",
+        "treatment_clause": "lubricating oil shall be treated as lawfully labeled",
+        "cue": "only if", "label_introduction": "it bears the following statement",
+        "display_phrase": "prominently displayed", "literal_payload": LABEL[1:-3],
+    }
+    assert {key: text_at(source_raw.decode(), value) for key, value in result["surface"].items()} == expected
+    assert result["surface"]["literal_payload"] == {"characters": [199, 270], "utf8_bytes": [201, 276]}
+    for key in ("applicability", "modality", "request_utf8"):
+        assert result[key] is None
+    for key in ("source_semantics_verified", "admitted", "proof_authority",
+                "model_inference_executed", "training_eligible"):
+        assert result[key] is False
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+    assert inspect(source_raw.decode())["reason"] == propose(source_raw.decode())["reason"] == (
+        "unsupported_scoped_conditional")
+
+
+def test_linked_label_cue_in_quote_remains_literal_even_with_unicode_and_punctuation():
+    label = "“ÉCO: only if prominently displayed; shall not”.\n"
+    source_raw, custody = linked_label_inputs(label=label)
+    result = observe_linked_label(source_raw, custody)
+    assert result["status"] == "observed"
+    cue = result["surface"]["cue"]
+    payload = result["surface"]["literal_payload"]
+    assert cue["characters"][1] < payload["characters"][0]
+    assert text_at(source_raw.decode(), cue) == "only if"
+    assert text_at(source_raw.decode(), payload) == label[1:-3]
+
+
+@pytest.mark.parametrize(("chapeau", "label", "reason"), [
+    (CHAPEAU.replace("only if", "whenever"), "“only if”.\n", "unsupported_linked_label_chapeau"),
+    (CHAPEAU.replace("only if", "unless only if"), LABEL, "unsupported_linked_label_chapeau"),
+    (CHAPEAU.replace("displayed:", "displayed."), LABEL, "unsupported_linked_label_chapeau"),
+    (CHAPEAU, LABEL.replace("”", ""), "expected_one_nonempty_linked_quote"),
+    (CHAPEAU, LABEL + "“another quote”.\n", "expected_one_nonempty_linked_quote"),
+    (CHAPEAU, LABEL.replace("POLLUTE", "\x01POLLUTE"), "unsupported_quoted_value"),
+])
+def test_linked_label_refuses_unsupported_cues_or_quote_shape(chapeau, label, reason):
+    result = observe_linked_label(*linked_label_inputs(chapeau, label))
+    assert result["status"] == "abstained" and result["reason"] == reason
+    assert result["surface"] is result["request_utf8"] is None
+
+
+def test_linked_label_requires_independent_source_and_custody_pins():
+    source_raw, custody = linked_label_inputs()
+    custody_raw = wire(custody)
+    with pytest.raises(ValueError, match="independent SHA"):
+        owner.inspect_linked_label_surface_v1(source_raw, custody_raw,
+            expected_source_sha256=sha(source_raw + b" "), expected_custody_sha256=sha(custody_raw))
+    with pytest.raises(ValueError, match="SHA256"):
+        owner.inspect_linked_label_surface_v1(source_raw, custody_raw,
+            expected_source_sha256=sha(source_raw), expected_custody_sha256=sha(custody_raw + b" "))
+    with pytest.raises(ValueError, match="selected occurrence bytes"):
+        observe_linked_label(source_raw.replace(b"RESOURCES", b"MATERIALS"), custody)
+
+
+@pytest.mark.parametrize("damage", ["reversed", "missing", "misanchored", "foreign_document",
+                                   "xml_gap", "char_gap", "byte_gap", "wrong_char_byte_split"])
+def test_linked_label_requires_exact_adjacent_document_selections(damage):
+    source_raw, custody = linked_label_inputs()
+    first, second = custody["selections"]
+    if damage == "reversed":
+        custody["selections"].reverse()
+    elif damage == "missing":
+        custody["selections"].pop()
+    elif damage == "misanchored":
+        second["child_path"][0]["xml_start_byte"] += 1
+    elif damage == "foreign_document":
+        second["document_index"] = 1
+    elif damage == "xml_gap":
+        first["xml_end_byte"] -= 1
+    elif damage == "char_gap":
+        first["end_char"] -= 1
+    elif damage == "byte_gap":
+        first["end_utf8"] -= 1
+    else:
+        first["end_utf8"] += 2
+        second["start_utf8"] += 2
+    with pytest.raises(ValueError, match="linked label|paired selections"):
+        observe_linked_label(source_raw, custody)
