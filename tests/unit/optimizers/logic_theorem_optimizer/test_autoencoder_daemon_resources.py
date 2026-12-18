@@ -1450,6 +1450,47 @@ def test_admission_expired_original_native_end_keeps_cleanup_unknown(setup, monk
     assert scheduler.snapshot()["allocated"]["cpu_slots"] == 0
 
 
+@pytest.mark.parametrize("exit_case", ["normal", "primary_error", "expired_cleanup"])
+def test_entered_reservation_uses_only_original_cleanup_grace(setup, monkeypatch, exit_case):
+    from contextlib import nullcontext
+
+    factory, _, ledger_path, scheduler = setup
+    owner = factory()
+    clock = _host_admission_clock(monkeypatch)
+    primary = RuntimeError("fictional interrupted worker") if exit_case != "normal" else None
+    expect = pytest.raises(RuntimeError) if primary is not None else nullcontext()
+    expired = exit_case == "expired_cleanup"
+    with resources.native_deadlines.resource_admission_deadline(
+            work_deadline_monotonic=110.0, native_deadline_monotonic=120.0):
+        original_scope = resources.native_deadlines.resource_operation_deadline()
+        with expect as caught:
+            with owner:
+                admitted = json.loads(scheduler.state_path.read_bytes())
+                assert len(admitted["leases"]) == 1
+                assert owner.to_dict()["status"] == "active"
+                clock.now = 121.0 if expired else 111.0
+                if primary is not None:
+                    raise primary
+        if primary is not None:
+            assert caught.value is primary
+        assert resources.native_deadlines.resource_operation_deadline() is original_scope
+
+    ledger_row = json.loads(ledger_path.read_bytes())["reservations"][owner.reservation_id]
+    native = json.loads(scheduler.state_path.read_bytes())
+    receipt = owner.to_dict()
+    assert native["next_sequence"] == admitted["next_sequence"]
+    if expired:
+        assert ledger_row["status"] == "active" and native["leases"] == admitted["leases"]
+        assert receipt["cleanup_error"] == "ResourceAdmissionDeadlineError"
+        assert [event["stage"] for event in receipt["cleanup_failure_observations"]] == [
+            "failure_retention", "native_release"]
+    else:
+        assert ledger_row["status"] == "retained" and native["leases"] == {}
+        assert ledger_row["retention_reason"] == ("context_failed" if primary else "explicit_release_required")
+        assert receipt["resource_lease"]["released"] is True and receipt["cleanup_error"] is None
+        assert "cleanup_failure_observations" not in receipt
+
+
 # Failure diagnostics preserve typed facts without exporting exception messages.
 def test_retention_real_lock_timeout_keeps_full_claim_and_typed_observation(setup):
     import fcntl
