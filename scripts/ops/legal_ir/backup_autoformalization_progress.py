@@ -146,13 +146,30 @@ def github_lock(path):
         os.close(fd)
 
 
-def push_selected(worktree, url, commit, ref, current):
+def push_selected(worktree, url, commit, ref, current, child_pins=()):
     """Check the server's actual advertisement and preserve the repository's hook."""
     previous = os.fsdecode(git(worktree, "rev-parse", "--path-format=absolute", "--git-path",
                                "hooks/pre-push", raw=True).stdout.removesuffix(b"\n"))
     # A normal fast-forward alone can succeed if a peer published an
     # intermediate ancestor between our preflight and this connection.
     expected = f"{commit} {commit} {ref} {current or '0' * 40}"
+    # An original hook can run long enough for another child to publish.
+    # Query from the child's repository, including its own URL mappings.
+    checks = []
+    if child_pins:
+        checks.extend([
+            'local_vars=$(git rev-parse --local-env-vars) || exit 1',
+            'unset $local_vars || exit 1',
+            'export GIT_NO_REPLACE_OBJECTS=1',
+        ])
+        for path, url_child, pin in child_pins:
+            command = shlex.join(["git", "-C", path, "ls-remote", "--exit-code", "--refs",
+                                  "--", url_child, MAIN])
+            advertised = shlex.quote(f"{pin}\t{MAIN}")
+            checks.extend([
+                f'child=$({command}) || exit 1',
+                f'[ "$child" = {advertised} ] || exit 1',
+            ])
     with TemporaryDirectory(prefix="legalir-push-") as hooks:
         guard = Path(hooks) / "pre-push"
         guard.write_text(
@@ -162,8 +179,8 @@ def push_selected(worktree, url, commit, ref, current):
             "if IFS= read -r extra; then exit 1; fi\n"
             f"previous={shlex.quote(previous)}\n"
             'if [ -x "$previous" ]; then\n'
-            '    printf "%s\\n" "$update" | "$previous" "$@"\n'
-            'fi\n',
+            '    printf "%s\\n" "$update" | "$previous" "$@" || exit 1\n'
+            'fi\n' + "\n".join(checks) + "\n",
             encoding="utf-8", errors="surrogateescape",
         )
         guard.chmod(0o700)
@@ -211,14 +228,15 @@ def check_children(repository, base, commit, before, after, submodules, reposito
     if before.keys() - after.keys():
         raise Deferred("main candidate removes an existing gitlink")
     if not after:
-        return
+        return ()
     previous = _registry_blob(repository, base)
     current = _registry_blob(repository, commit)
     if before == after and previous == current:
-        return
+        return ()
     # Use only committed bytes. The checkout can belong to a different agent.
     new = _registrations(repository, current)
     old = new if previous == current else _registrations(repository, previous)
+    pins = []
     for path, pin in after.items():
         if before.get(path) == pin and old.get(path) == new.get(path):
             continue
@@ -233,6 +251,8 @@ def check_children(repository, base, commit, before, after, submodules, reposito
                 raise Deferred(f"child registration differs from the configured repository for {path}")
         if remote_tip(child["path"], child["url"], MAIN) != pin:
             raise Deferred(f"publish the exact child main commit first for {path}")
+        pins.append((os.path.abspath(child["path"]), child["url"], pin))
+    return tuple(pins)
 
 
 def github(job, repositories, execute, *, local_ci_only=False):
@@ -248,6 +268,7 @@ def github(job, repositories, execute, *, local_ci_only=False):
     current = remote_tip(worktree, url, ref)
     if current == commit or (ref == MAIN and current and is_ancestor(worktree, commit, current)):
         return {"status": "verified", "remote_ref": ref, "remote_commit": current}
+    child_pins = ()
     if ref == MAIN:
         if current is None or not is_ancestor(worktree, current, commit):
             if (execute and current and _ingest_missing_main_tip(worktree, url, current, known_commit=commit)
@@ -258,7 +279,9 @@ def github(job, repositories, execute, *, local_ci_only=False):
             raise Deferred("the selected base no longer matches main")
         before = gitlinks(worktree, current)
         after = gitlinks(worktree, commit)
-        check_children(worktree, current, commit, before, after, repo.get("submodules", {}), repositories)
+        child_pins = check_children(
+            worktree, current, commit, before, after, repo.get("submodules", {}), repositories,
+        )
     elif current is not None:
         raise Deferred("the immutable backup ref already names a different commit")
     if not execute:
@@ -267,7 +290,7 @@ def github(job, repositories, execute, *, local_ci_only=False):
         message = git(worktree, "show", "--no-notes", "--no-show-signature", "-s", "--format=%B", commit).stdout
         if not any(marker in message for marker in CI_SKIP_MARKERS):
             raise Deferred("selected commit message has no bracketed CI skip marker")
-    push = push_selected(worktree, url, commit, ref, current)
+    push = push_selected(worktree, url, commit, ref, current, child_pins)
     seen = remote_tip(worktree, url, ref)
     if seen != commit:
         if ref != MAIN or not seen or not (

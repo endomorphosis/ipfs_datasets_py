@@ -1,5 +1,16 @@
 # Current handoff
 
+## Recheck child branches before publishing a parent
+
+The [outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
+rechecks changed gitlinks and registrations after the repository's own
+pre-push hook succeeds. Local Git fixtures reproduced parent updates after
+a child moved or disappeared. A rejected update now leaves the request
+available for reconciliation. Restoring the exact missing child allowed
+one successful retry and subsequent receipt replay without another push.
+Existing receipts record Git history inclusion. Always read the current
+tips before preparing a new parent change.
+
 ## Validate LegalIR records with one canonical CID parse
 
 Record validation retains the exact codec, multihash, canonical spelling,

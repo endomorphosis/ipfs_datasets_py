@@ -722,3 +722,101 @@ def test_committed_registration_accepts_same_github_repository(local_publication
     assert app.github(job, repos, execute=False)["status"] == "ready"
     assert observe.call_args_list[-1] == call(child["path"], child["url"], app.MAIN)
     assert local_git(remote, "rev-parse", app.MAIN) == base
+
+
+@pytest.mark.parametrize("selection", ["advance", "registration", "second-link"])
+@pytest.mark.parametrize("hook_change", ["hold", "advance", "remove", "veto"])
+def test_child_branch_after_original_hook(local_publication, selection, hook_change):
+    app, work, remote, base, repos = local_publication
+    child = work.parent / "child's checkout"
+    Path(repos["child"]["path"]).rename(child)
+    child_remote = work.parent / "child.git"
+    # Resolve the configured URL in the child's Git context only.
+    url = "https://github.com/endomorphosis/example"
+    local_git(child, "config", f"url.{child_remote.as_uri()}.insteadOf", url)
+    repos["child"].update(path=str(child), url=url)
+    pin = local_git(child, "rev-parse", "HEAD")
+    if selection != "registration":
+        pin = selected(child)["commit"]
+        local_git(child, "push", url, f"{pin}:{app.MAIN}")
+        local_git(work, "update-index", "--cacheinfo", f"160000,{pin},external/child")
+
+    registry = work / ".gitmodules"
+    registry.write_text(f'[submodule "child"]\npath = external/child\nurl = {url}\n')
+    if selection == "second-link":
+        # An unrelated second link stays current throughout the push.
+        sibling = work.parent / "sibling.git"
+        local_git(work.parent, "clone", "--bare", str(child), sibling.name)
+        repos["sibling"] = {"path": str(sibling), "url": sibling.as_uri()}
+        repos["parent"]["submodules"]["external/sibling"] = "sibling"
+        with registry.open("a") as stream:
+            stream.write(f'[submodule "sibling"]\npath = external/sibling\nurl = {sibling.as_uri()}\n')
+        local_git(work, "update-index", "--add", "--cacheinfo", f"160000,{pin},external/sibling")
+    local_git(work, "add", ".gitmodules")
+    job = selected(work)
+    later = selected(child)["commit"]
+    local_git(child, "push", url, f"{later}:refs/heads/staged")
+    actions = {
+        "hold": "exit 0",
+        "advance": f"git --git-dir=../child.git update-ref {app.MAIN} {later} {pin}",
+        "remove": f"git --git-dir=../child.git update-ref -d {app.MAIN} {pin}",
+        "veto": "exit 1",
+    }
+    hook = work / ".git/hooks/pre-push"
+    hook.write_text('#!/bin/sh\ncat > "$0.input"\n' + actions[hook_change] + "\n")
+    hook.chmod(0o700)
+    assert app.github(job, repos, False)["status"] == "ready"
+    if hook_change == "hold":
+        assert app.github(job, repos, True, local_ci_only=True)["remote_commit"] == job["commit"]
+    else:
+        with pytest.raises(app.Deferred, match="push not verified"):
+            app.github(job, repos, True, local_ci_only=True)
+    assert hook.with_name("pre-push.input").read_text().split() == [
+        job["commit"], job["commit"], app.MAIN, base,
+    ]
+    assert app.remote_tip(child, url, app.MAIN) == {
+        "advance": later, "remove": None,
+    }.get(hook_change, pin)
+    assert local_git(remote, "rev-parse", app.MAIN) == (job["commit"] if hook_change == "hold" else base)
+
+
+def test_missing_child_during_outbox_push_retries_exact_request(local_publication, monkeypatch, tmp_path):
+    app, work, remote, base, repos = local_publication
+    child = Path(repos["child"]["path"])
+    child_remote = tmp_path / "child.git"
+    pin = selected(child)["commit"]
+    local_git(child, "push", child_remote.as_uri(), f"{pin}:{app.MAIN}")
+    local_git(work, "update-index", "--cacheinfo", f"160000,{pin},external/child")
+    job = dict(selected(work), base=base, kind="github")
+    state = tmp_path / "outbox"
+    (state / "ready").mkdir(parents=True)
+    (state / "published").mkdir()
+    (state / "repositories.json").write_text(json.dumps(repos))
+    request = state / "ready/request.json"
+    raw = json.dumps(job).encode()
+    request.write_bytes(raw)
+    receipt = state / "published" / (app.digest(raw) + ".json")
+    lock = tmp_path / "shared"
+    lock.touch()
+    monkeypatch.setattr(sys, "argv", ["backup", "--state", str(state), "--github-lock",
+                                      str(lock), "--execute", "--local-ci-only"])
+    original = app.git
+    attempts = []
+
+    def interrupt(repository, *args, **kwargs):
+        if "push" in args:
+            if not attempts:
+                local_git(child_remote, "update-ref", "-d", app.MAIN, pin)
+            attempts.append(args)
+        return original(repository, *args, **kwargs)
+
+    monkeypatch.setattr(app, "git", interrupt)
+    assert app.main() is True
+    assert not receipt.exists() and request.read_bytes() == raw
+    assert local_git(remote, "rev-parse", app.MAIN) == base
+    assert app.main() is True and len(attempts) == 1
+    local_git(child, "push", child_remote.as_uri(), f"{pin}:{app.MAIN}")
+    assert app.main() is False
+    saved = receipt.read_bytes()
+    assert json.loads(saved)["remote_commit"] == local_git(remote, "rev-parse", app.MAIN) == job["commit"]
+    assert app.main() is False and len(attempts) == 2 and receipt.read_bytes() == saved
