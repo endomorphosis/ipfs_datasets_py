@@ -394,6 +394,11 @@ def release_main(argv: list[str]) -> int:
             selector.add_argument("--" + kind + "-sha256", required=True)
     offline.add_argument("--model", type=Path, required=True)
     offline.add_argument("--model-sha256", required=True)
+    for name in ("refresh", "policy"):
+        offline.add_argument("--" + name, type=Path, help="matched ground " + name + " snapshot")
+        offline.add_argument("--" + name + "-sha256")
+    offline.add_argument("--lake", type=Path, help="opt in to compiling regenerated ground declarations")
+    offline.add_argument("--out", type=Path, help="new native output, requires --lake")
     ingest = commands.add_parser("ingest", help="inventory all USLM titles and appendices")
     ingest.add_argument("--archive", type=Path, required=True)
     ingest.add_argument("--sha256", required=True)
@@ -1248,15 +1253,19 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps(result,sort_keys=True))
                 return 0
         if args.command == "check-snapshot-feedback":
-            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=3900,
-                                        child_process_slots=0, timeout=300):
+            native = args.lake is not None
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN if native else ResourceLane.VALIDATION,
+                                        cpu_slots=2 if native else 1, memory_mb=7900 if native else 3900,
+                                        child_process_slots=2 if native else 0, timeout=300):
                 import torch
                 from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback
                 torch.set_num_threads(1)
                 result = uscode_proof_feedback.replay_snapshot_feedback(args.proof, proof_sha256=args.proof_sha256,
                         coordinates=args.coordinates, coordinates_sha256=args.coordinates_sha256,
                         projections=args.projections, projections_sha256=args.projections_sha256,
-                        model=args.model, model_sha256=args.model_sha256)
+                        model=args.model, model_sha256=args.model_sha256,
+                        refresh=args.refresh, refresh_sha256=args.refresh_sha256, policy=args.policy,
+                        policy_sha256=args.policy_sha256, lake_executable=args.lake, out=args.out)
                 print(json.dumps(result, sort_keys=True))
                 return 0
         if args.command == "check-snapshot-inputs":

@@ -603,20 +603,15 @@ def _policy_record(observations, runtime, evidence_sha256, report_sha256):
     return result
 
 
-def project_predictions(rows, predictions, *, lake_executable, toolchain, out, batch_size=12):
-    """Build all existing source-family adapters for each unchanged matching term.
-
-    A failed attempt stays enrolled. A rejected term has no projections, and a
-    failed module build contributes no compiled projections to that batch.
-    """
+def _projection_rows(rows, predictions, batch_size):
+    """Recover requests from unchanged decoder tokens. Keep every failed slot."""
     from . import legal_source_family_lake as lake
 
     families = lake.bridge.SUPPORTED_FAMILIES
     require(type(batch_size) is int and 1 <= batch_size <= lake.MAX_ROWS//len(families)
             and len(rows) == len(predictions) and len(rows) > 0
             and len({row["id"] for row in rows}) == len(rows), "bad projection roster")
-    out.mkdir(parents=True, exist_ok=False)
-    attempts, enrolled, builds = [], [], []
+    attempts, enrolled = [], []
     for row, prediction in zip(rows, predictions, strict=True):
         require(row["id"] == prediction["id"] and row["sha256"] == prediction["source_sha256"],
                 "wrong source for projection")
@@ -633,6 +628,21 @@ def project_predictions(rows, predictions, *, lake_executable, toolchain, out, b
         else:
             item["reason"] = prediction.get("forward_error", "failed exact source binding")
         attempts.append(item)
+    return attempts, enrolled
+
+
+def project_predictions(rows, predictions, *, lake_executable, toolchain, out, batch_size=12):
+    """Build all existing source-family adapters for each unchanged matching term.
+
+    A failed attempt stays enrolled. A rejected term has no projections, and a
+    failed module build contributes no compiled projections to that batch.
+    """
+    from . import legal_source_family_lake as lake
+
+    families = lake.bridge.SUPPORTED_FAMILIES
+    attempts, enrolled = _projection_rows(rows, predictions, batch_size)
+    out.mkdir(parents=True, exist_ok=False)
+    builds = []
     for i in range(0, len(enrolled), batch_size):
         batch = enrolled[i:i+batch_size]
         requests = [dict(request, family=family) for request in batch for family in families]
@@ -3133,7 +3143,17 @@ def learn_class_strategies(directory,*,manifest_sha256,partitions,parent_report,
 
 def _snapshot_training_rows(base, *, source_entries, cohort, rows):
     """Rebind saved train rows to derived USLM and crosswalk records for read-only replay."""
+    _ground_snapshot_rows(base, source_entries=source_entries, cohort=cohort, splits={"train": rows})
+
+
+def _ground_snapshot_rows(base, *, source_entries, cohort, splits):
+    """Use one pass over derived coordinates. Preserve each parent and split."""
     from ...optimizers.logic_theorem_optimizer import legal_ir_eval_splits
+
+    rows = [row for split in splits for row in splits[split]]
+    require(splits.keys() <= pairs._OPERATIONS.keys()
+            and all(row["split"] == name for name, group in splits.items() for row in group),
+            "changed source occurrence split")
 
     source = pairs.source
     cohort_sha256 = sha(wire(cohort))
@@ -3151,13 +3171,13 @@ def _snapshot_training_rows(base, *, source_entries, cohort, rows):
     links = source.open_crosswalk(roots[1], inventory_sha256=pins["inventory_sha256"],
                                   crosswalk_sha256=pins["crosswalk_sha256"])
     require(links["splits"] == cohort["partitions"], "different recorded partition")
-    parents = {row["link"]["parent"] for row in rows}
+    parents = {row["link"]["parent"]: row["split"] for row in rows}
+    require(all(parents[row["link"]["parent"]] == row["split"] for row in rows), "mixed parent splits")
     with (roots[1]/"parents.jsonl").open("rb") as stream:
         for line in stream:
             item = json.loads(line)
             if item["entry_cid"] in parents:
-                require(item["split"] == "train", "wrong source split")
-                parents.remove(item["entry_cid"])
+                require(item["split"] == parents.pop(item["entry_cid"]), "wrong source split")
     require(not parents, "missing physical parent")
     wanted = {(r["member"], r["block"]) for r in rows}
     remaining = {r["id"]: r for r in rows}
@@ -3176,7 +3196,7 @@ def _snapshot_training_rows(base, *, source_entries, cohort, rows):
             expected, _ = pairs._ground_replay(text, cohort_sha256)
             require(pairs._candidate_gap(ctx, record, part) is None
                     and row["has_neighbor"] is (len(record["parts"]) != 1)
-                    and row["split"] == link["split"] == "train" and link["result"] == "unique_literal"
+                    and row["split"] == link["split"] and link["result"] == "unique_literal"
                     and row["link"] == link and row["range"] == [lo, hi] and row["unit"] == part["unit"]
                     and row["member"] == ctx.member and row["block"] == ctx.row["block"]
                     and row["node"] == ctx.row["node"] and row["section"] == ctx.row["owner"]
@@ -3189,18 +3209,385 @@ def _snapshot_training_rows(base, *, source_entries, cohort, rows):
     require(not remaining, "missing source occurrences")
 
 
+_GROUND_PROFILE = "uslm-ground-verified-forecast/v1"
+
+
+def _ground_join(historical, *, model, proof, coordinates, projections, refresh, archive, policy):
+    """A new verification of the same training forecast does not upgrade any old proof."""
+    _, fresh, data, _ = archive
+    _, header, checkpoint, records = policy
+    original = historical["training"]
+    binding = data["training"]
+    links = {"model": model, "proof": proof, "coordinates": coordinates, "projections": projections}
+    require(data["ground_profile"] == checkpoint["profile"] == _GROUND_PROFILE
+            and data["source_archive_sha256"] == historical["source_archive_sha256"]
+            == checkpoint["source_archive_sha256"]
+            and data["inputs"] == {k: dict(path=k + "/manifest.json", sha256=v) for k, v in links.items()}
+            and data["proof_manifest_sha256"] == checkpoint["proof_manifest_sha256"]
+            == fresh["proof_manifest_sha256"] == proof
+            and data["model_manifest_sha256"] == checkpoint["model_manifest_sha256"] == model
+            and header["feedback_manifest_sha256"] == checkpoint["feedback_manifest_sha256"] == refresh
+            and data["binaries"] == historical["binaries"] and data["toolchain"] == historical["toolchain"]
+            and data["do_not_load"] is True and fresh["release"] == header["release"]
+            and fresh["source_milestone"] == header["source_milestone"], "different ground release parents")
+    changed = ("evidence_sha256", "policy_sha256", "proof_source_revision", "verifier")
+    require(original["cohort_sha256"] == pairs._GROUND_COHORT == data["identity"]["source"]
+            and data["identity"]["development"] == original["model"]
+            and wire(dict(original, **{k: binding[k] for k in changed})) == wire(binding)
+            and wire(binding) == wire(checkpoint["training"])
+            and fresh["proof_feedback_revision"] == binding["proof_source_revision"]
+            and binding["verifier"] == "lean-kernel-verification/v9" == lean.LEAN_KERNEL_VERIFICATION_PROFILE
+            and all(binding[k] != original[k] for k in changed)
+            and original["verifier"] == "lean-kernel-verification/v8", "different training or verifier binding")
+    require(set(data["builds"]) == {"ground"}
+            and data["closure"] == {"compiled/USCodeGround.olean": "ground/USCodeGround.olean"},
+            "unrelated compiled proof evidence")
+    path = "proof-policy-v9-01/policy.json"
+    require(set(records) == {path} and records[path]["sha256"] == binding["policy_sha256"]
+            and records[path]["kind"] == "policy" and records[path]["family"] == "ground"
+            and records[path]["evidence_sha256"] == binding["evidence_sha256"] and not checkpoint["selection"],
+            "different ground policy")
+    return binding, path
+
+
+def _ground_cache_members(root, data, records, summary):
+    """No implicit files, interrupted slots, missing controls or selector-based rewards."""
+    prefix = "feedback-v9-train-02/"
+    members = {name[len(prefix):]: row["sha256"] for name, row in records.items() if name.startswith(prefix)}
+    expected = {"profile.json", "predictions.json", "evidence.json"}
+    require(sha(wire(members)) == data["completed_members_sha256"]
+            and all(k in members for k in expected)
+            and all(not row.get("transformation") for name, row in records.items() if name.startswith(prefix))
+            and summary["producer"] == data["producer_sha256"] and len(summary["slots"]) == data["training"]["slots"],
+            "incomplete verified forecast")
+    for i, digest in enumerate(summary["slots"]):
+        folder = str(i) + "/"
+        require(members.get(folder + "slot.json") == digest, "missing ground proof slot")
+        slot = _pinned(root / prefix / folder / "slot.json", digest, canonical=True)
+        expected.update(folder + key for key in ("slot.json", "modal.json", "duplicate.json", "cache/index.json"))
+        require(set(slot["proofs"]) == set(STRATEGIES), "missing proof recipe")
+        selected = [slot["proofs"][k]["selected"]["cid"] for k in STRATEGIES]
+        key = folder + "cache/index.json"
+        require(key in members and len(set(selected)) == len(STRATEGIES), "different proof CID set")
+        selector = _pinned(root / prefix / key, members[key])
+        digests = set()
+        for cid in selected:
+            path = folder + "cache/records/" + cid + ".json"
+            require(path in members, "unlisted cache record")
+            record = json.loads(pairs.source._snapshot_read(root / prefix, path, records[prefix + path]))
+            digests.add(record["source_digest"])
+            expected.add(path)
+        profile = {PROFILE: selected[-1]}
+        require(len(digests) == 1 and selector == dict(record_cids=sorted(selected), profiles=profile,
+                source_digests={next(iter(digests)): profile}, schema_version=cache.LEGAL_PROOF_INDEX_SCHEMA_VERSION,
+                interface=cache.LEGAL_PROOF_CACHE_INTERFACE), "different proof CID set")
+    require(set(members) == expected, "missing or extra ground cache member")
+
+
+def _ground_heldout(root, records, cohort):
+    """Evaluation rows only. A checkpoint in this release cannot select or train with this table."""
+    result = {}
+    for split, operation in pairs._OPERATIONS.items():
+        if split == "train":
+            continue
+        name = f"pairs-02/{split}.jsonl"
+        raw = pairs.source._snapshot_read(root, name, records[name])
+        rows = [json.loads(line) for line in raw.splitlines()]
+        expected = dict(sha256=sha(raw), rows=len(rows), operation=operation)
+        require(rows and wire(expected) == wire(cohort["files"][split])
+                and all(row["split"] == split for row in rows), "ground evaluation split mismatch")
+        for row in rows:
+            pairs._check_pair_source(row, crosswalk=True, cohort_sha256=pairs._GROUND_COHORT)
+        result[split] = rows
+    return result
+
+
+def _ground_inverse(frame, entry):
+    """Use only the role symbols and the deontic dictionary for the inverse.
+
+    Match the result against the predicted term and complete source occurrence
+    after inversion. Reconstruct the canonical wording, including the force.
+    """
+    from . import legal_source_family_lake as lake
+
+    symbols = {k: v for k, v in frame.items() if k not in ("source", "request")}
+    adapter = lake._regenerate_adapter(entry)
+    terms = lake.recover_shared_ground_terms(symbols, symbol_table=adapter["symbol_table"])
+    require([x["family"] for x in terms] == list(lake.bridge.SUPPORTED_FAMILIES), "missing normative family")
+    expected = {k: v for k, v in entry.items() if k != "family"}
+    candidate = entry["candidate"]
+    for term in terms:
+        ir = lake.bridge.read_ground_lean_rule(**term)
+        rule, = ir.rules
+        request = pairs.request_for_rule(candidate["source_text"], rule, identity=candidate["candidate_id"])
+        require(wire(request) == wire(expected), "ground inverse changed the source occurrence")
+    return dict(terms=sha(wire(terms)), views=sha(wire([pairs.lean_term(rule), pairs.decompile_rule(rule)])))
+
+
+def _ground_library(grouped, toolchain):
+    """Share only the five adapters regenerated from actual model predictions.
+
+    Keep independent namespace scopes for each original compilation unit.
+    Include the content countermodel and require a named observation for
+    every specialization and every helper. No theorem comes from a download.
+    """
+    from . import legal_source_family_lake as lake
+
+    files = {"lakefile.toml": lake._LAKEFILE.replace("LegalSourceFamily", "USCodeGround"),
+             "lean-toolchain": toolchain + "\n"}
+    goals, lines, reports = {}, [], []
+    for key, batches in grouped.items():
+        for n, requests in enumerate(batches):
+            result = lake.prepare_shared_ground_comparison(requests, toolchain=toolchain)
+            lake.validate_shared_ground_comparison(result, requests, toolchain=toolchain)
+            namespace = f"Batch{len(reports):04d}"
+            sub = namespace + ".LegalSourceFamily.Indexed."
+            source = result["lean_source"]
+            claims = [namespace + "." + x["goal"] for x in result["comparisons"]]
+            helpers = [sub + name for name in ("convert", "agreement", "liftAgreement")]
+            require(claims and source.count("#print axioms ") == len(claims)
+                    and len(requests) == 3 * len(claims), "missing ground instance")
+            body = source.replace("#print axioms LegalSourceFamily.",
+                                  "#print axioms " + namespace + ".LegalSourceFamily.")
+            lines.append(f"namespace {namespace}\n{body}end {namespace}\n")
+            lines.extend("#print axioms " + k + "\n" for k in helpers)
+            for name in [*claims, *helpers]:
+                require(name not in goals, "duplicate ground declaration")
+                goals[name] = "USCodeGround.lean"
+            inverse = [_ground_inverse(item["frame"], entry)
+                       for item, entry in zip(result["comparisons"], requests[::3], strict=True)]
+            reports.append(dict(tag=f"{key}-{n:02d}", namespace=namespace, inverse=inverse,
+                                source=result["lean_sha256"], unshared=result["unshared_lean_sha256"]))
+    require(reports, "no shared predictions")
+    files["USCodeGround.lean"] = "".join(lines)
+    return files, goals, reports
+
+
+def _ground_project(requests, tag, historical, read, *, toolchain, binaries):
+    """Reconstruct each historical file. The old module hash is an observation only."""
+    from . import legal_source_family_lake as lake
+
+    prefix = f"projects/{tag}/"
+    preparation = lake.prepare_source_family_legal(requests, toolchain=toolchain)
+    fresh = preparation.to_dict()
+    previous = json.loads(read(prefix + "source-family-manifest.json", historical["historical_source_sha256"]))
+    receipt = json.loads(read(prefix + "source-family-receipt.json", historical["historical_receipt_sha256"]))
+    # Producer paths and adapter hashes include the old machine and producer.
+    # No change to a term, request, source occurrence or emitted file is allowed.
+    legacy = [dict(case, bridge_sha256=digest) for case, digest in zip(
+        fresh["candidates"], historical["historical_adapter_sha256"], strict=True)]
+    require(fresh["all_candidates_supported"] is True
+            and previous == dict(fresh, producer_pins=previous["producer_pins"], candidates=legacy)
+            and previous["file_sha256"] == historical["file_sha256"]
+            and previous["input_sha256"] == historical["input_sha256"]
+            and all(previous[k] == receipt[k] for k in previous.keys() - {"status", "backend_executed"}),
+            "ground family preparation changed")
+    for name, text in preparation.files:
+        require(read(prefix + name) == text.encode(), "different generated adapter")
+    modules = ["LegalSourceFamily.Prelude", *[item["module"] for item in legacy], "LegalSourceFamily"]
+    names = {".lake/build/lib/lean/" + m.replace(".", "/") + ".olean" for m in modules}
+    require(receipt["status"] == historical["status"] == "passed" and receipt["returncode"] == 0
+            and all(receipt[k] is True for k in ("backend_executed", "binary_pins_match", "workspace_cleaned",
+                                                 "build_passed", "manifest_coverage_passed"))
+            and receipt["output_truncated"] is False and not receipt["error"]
+            and receipt["compiled_modules"] == receipt["expected_modules"] == modules
+            and receipt["artifact_sha256"] == historical["artifact_sha256"]
+            and names == set(historical["artifact_sha256"]) and historical["objects_retained"] is False
+            and receipt["binary_sha256"] == binaries and historical["binary_match"] is True
+            and receipt["command"] == ["@lean-bin@/lake", "build", "legal"]
+            and receipt["command_sha256"] == historical["command_sha256"]
+            and all(lake._sha(receipt[k]) == receipt[k + "_sha256"] == historical[k + "_sha256"]
+                    for k in ("stdout", "stderr")), "incomplete historical family build")
+
+
+def _ground_prior_observations(rows, predicted, split, saved, read):
+    """Relate historical v7 outcomes to the prediction. Never deserialize them as v9 rewards."""
+    from collections import Counter
+
+    prefix = "evaluate-frozen-01/" + split + "/"
+    old = json.loads(read(prefix + "predictions.json", saved["files"]["predictions.json"]))
+    require(wire(predicted["rows"]) == wire(old["rows"]) and wire(_summary(old)) == wire(saved["metrics"])
+            and saved["metrics"]["checkpoint_weights_sha256"] == predicted["checkpoint_weights_sha256"],
+            "changed frozen forecast")
+    items = json.loads(read(prefix + "proofs.json", saved["files"]["proofs.json"]))
+    counts = Counter()
+    for i, (item, row, pred) in enumerate(zip(items, rows, predicted["rows"], strict=True)):
+        eligible = _admissible(row, pred)
+        require(item["eligible"] is eligible and item["id"] == row["id"]
+                and item["row_sha256"] == sha(wire(row)) and item["prediction_sha256"] == sha(wire(pred))
+                and set(item["receipts"]) == set(STRATEGIES), "different historical prediction")
+        target = problem(row, pred["term"], cohort_sha256=pairs._GROUND_COHORT)
+        require(target.source_agrees is eligible, "wrong rejected source binding")
+        counts["enrolled"] += 1
+        counts["exact" if eligible else "mismatch"] += 1
+        for recipe, record in item["receipts"].items():
+            outcome = json.loads(read(prefix + f"{i}-{recipe}.json", record["sha256"]))
+            receipt = outcome["receipt"]
+            profile = receipt["toolchain"]["metadata"]["verification_profile"]
+            request = _statement_request(target, recipe)
+            require(profile == "lean-kernel-verification/v7" and receipt["accepted"] is eligible
+                    and receipt["submitted_source"] == request.payload["source"]
+                    and receipt["request_digest"] == outcome["request_digest"] == request.digest
+                    and receipt["expected_proposition"] == target.statement
+                    and record["status"] == ("accepted" if eligible else "rejected")
+                    and outcome["result"]["status"] == ("proved" if eligible else "error"),
+                    "unbound historical receipt")
+            counts["native:" + record["status"]] += 1
+    require(wire(dict(counts)) == wire(saved["proofs"]), "historical count mismatch")
+
+
+def _ground_profiles(archive, model, model_sha256, checkpoints, splits, train_forecast, read):
+    """Reconstruct both archived arms, every miss and the unchanged bridge requests."""
+    from . import legal_source_family_lake as lake
+
+    _, _, data, _ = archive
+    ids = data["identity"]
+    frozen = json.loads(read("evaluate-frozen-01/report.json", ids["evaluation"]))
+    setup = json.loads(read("evaluate-frozen-01/lock.json", frozen["lock_sha256"]))
+    require(all(frozen[k] == v for k, v in setup.items()) and setup["cohort"] == ids["source"]
+            and setup["selection_uses_only"] == ["train", "validation"] and setup["updates"] == 0
+            and setup["splits"] == ["validation", "canary", "holdout"] and setup["released_for_training"] is False,
+            "incorrect frozen selection")
+    families = lake.bridge.SUPPORTED_FAMILIES
+    summary = json.loads(read("ground/forecasts.json"))
+    history = json.loads(read("ground/original.json"))
+    binaries = {"@lean-bin@/" + k: v for k, v in data["binaries"].items()}
+    grouped, metrics, seen = {}, {}, set()
+    for role in ("development", "frozen"):
+        digest = ids[role]
+        checkpoint = checkpoints[digest]
+        require(checkpoint["family"] == "ground" and ids["frozen"] != ids["development"],
+                "missing distinct ground checkpoints")
+        state = pairs.load_snapshot_checkpoint(model, manifest_sha256=model_sha256, checkpoint_sha256=digest)
+        for split in (("train", "validation") if role == "development" else setup["splits"]):
+            label = role + "-" + split
+            if role == "development":
+                prefix = "project-" + split + "-01/"
+                reference = json.loads(read(prefix + "source.json", ids[split]))
+                require(reference["split"] == split and reference["cohort"] == ids["source"],
+                        "wrong development split")
+                projection = reference["projection"]
+            else:
+                prefix = "evaluate-frozen-01/" + split + "/families/"
+                reference = frozen
+                projection = frozen["results"][split]["files"]["families/projection.json"]
+            rows = splits[split]
+            predicted = train_forecast if split == "train" else pairs._arm_metrics(state, rows)
+            require(predicted["checkpoint_weights_sha256"] == checkpoint["state_sha256"] == reference["weights"]
+                    and checkpoint["local_report_sha256"] == reference.get("parent", reference.get("fitted")),
+                    "wrong historical weights")
+            if role == "frozen":
+                _ground_prior_observations(rows, predicted, split, frozen["results"][split], read)
+            observed = json.loads(read(prefix + "projection.json", projection))
+            attempts, enrolled = _projection_rows(rows, predicted["rows"], batch_size=12)
+            batches = [[dict(item, family=f) for item in enrolled[i:i + 12] for f in families]
+                       for i in range(0, len(enrolled), 12)]
+            grouped[label] = batches
+            tags = []
+            for i, (requests, build) in enumerate(zip(batches, observed["builds"], strict=True)):
+                tag = f"{label}-{i:02d}"
+                require(build == dict(status="passed", passed=True, pairs=len(requests),
+                                      receipt=history[tag]["historical_receipt_sha256"]),
+                        "wrong historical ground batch")
+                _ground_project(requests, tag, history[tag], read, toolchain=data["toolchain"], binaries=binaries)
+                seen.add(tag)
+                tags.append(tag)
+            for item in attempts:
+                item["passed"] = "batch" in item
+            expected = dict(attempts=attempts, builds=observed["builds"], families=list(families), eligible=len(enrolled),
+                            compiled=len(enrolled), enrolled=len(rows), cross_family_equivalence=False,
+                            meaning_selected=False, **pairs._LIMITS)
+            require(wire(expected) == wire(observed), "prediction, rejection or family roster changed")
+            metrics[label] = dict(rows=len(rows), weights=reference["weights"], checkpoint=digest, runs=tags,
+                                  predictions=sha(wire(predicted["rows"])), projection=projection,
+                                  counts=predicted["counts"], nll=predicted["teacher_forced"])
+    require(set(history) == seen and wire(metrics) == wire(summary), "ground projection or model drift")
+    return grouped, metrics
+
+
+def _ground_native_check(library, paths, *, lake_executable, out, parent_index, index, roots):
+    """Opt-in recompilation of locally reconstructed declarations in a fresh workspace."""
+    from . import uscode_definitions as defs
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    lake = custody._canonical(lake_executable)
+    pins = index["binaries"]
+    require(sha(wire(parent_index)) == defs._USLM_PROOF_INDEX and pins == parent_index["binaries"]
+            and index["toolchain"] == parent_index["toolchain"] and lake.name == "lake" and set(pins) == {"lean", "lake"}
+            and all(file_sha(custody._canonical(lake.with_name(k))) == v for k, v in pins.items()),
+            "wrong native ground compiler")
+    out = custody._canonical(out, existing=False)
+    require(not out.exists() and all(Path(p).resolve() not in out.parents for p in roots),
+            "new separate native ground directory required")
+    out.mkdir(mode=0o700)
+    (out / "theorems.json").write_bytes(wire(paths))
+    result = defs._build_files(library, paths, lake_executable=lake, toolchain=index["toolchain"], out=out)
+    (out / "receipt.json").write_bytes(wire(result))
+    obj = result["objects"].get(".lake/build/lib/lean/USCodeGround.olean")
+    require(result["passed"] and obj and result["modules"] == 1 and result["axiom_reports"] == len(paths)
+            and result["binaries"] == {str(lake.with_name(k)): v for k, v in pins.items()},
+            "native ground comparison failed")
+    return dict(receipt_sha256=file_sha(out / "receipt.json"), axiom_reports=len(paths),
+                object_sha256=obj, same_object_bytes=obj == index["builds"]["ground"]["objects"]["ground/USCodeGround.olean"])
+
+
+def _ground_reconstruction(archive, model, model_sha256, checkpoints, splits, forecast, *,
+                           lake_executable, out, parent_index, roots):
+    root, _, data, records = archive
+
+    def read(path, digest=None):
+        require(path in records and (digest is None or _original_member(records, path) == digest),
+                "missing ground projection member or wrong historical digest")
+        return pairs.source._snapshot_read(root, path, records[path])
+
+    grouped, metrics = _ground_profiles(archive, model, model_sha256, checkpoints, splits, forecast, read)
+    library, goals, reports = _ground_library(grouped, data["toolchain"])
+    completed = sum(len(item["inverse"]) for item in reports)
+    count = sum(x["rows"] for x in metrics.values())
+    distinct = sum(len(rows) for rows in splits.values())
+    require(data["slots"] == count and data["distinct"] == distinct
+            and data["shared_validation"] == count - distinct == len(splits["validation"])
+            and data["generated"] == completed and len(goals) == completed + 3 * len(reports)
+            and read("ground/projections.json") == wire(reports)
+            and read("ground/theorems.json") == wire(goals)
+            and all(read("ground/" + k) == v.encode() for k, v in library.items()), "ground comparison drift")
+    result = json.loads(read("ground/receipt.json"))
+    require(result["passed"] is True and result["sources_unchanged"] and result["binary_match"]
+            and result["expected"] == result["axiom_reports"] == len(goals)
+            and result["sources"] == {k: sha(v.encode()) for k, v in library.items()}
+            and result["process_sha256"] == _original_member(records, "ground/process.json")
+            and result["binaries"] == {"@lean-bin@/" + k: v for k, v in data["binaries"].items()}
+            and result["objects"] == {".lake/build/lib/lean/USCodeGround.olean": records["ground/USCodeGround.olean"]["sha256"]},
+            "unbound ground build")
+    native = None
+    if out is not None:
+        native = _ground_native_check(library, goals, lake_executable=lake_executable, out=out,
+                                      parent_index=parent_index, index=data, roots=roots)
+    return dict(predictions=count, distinct=distinct, generated=completed, failed=count - completed,
+                batches=len(reports), archived_axiom_reports=len(goals), inverse_readings=3 * completed,
+                native=native, archived_historical_verifier="lean-kernel-verification/v7",
+                evaluation_used_for_updates=False, profiles=metrics)
+
+
 def replay_snapshot_feedback(proof, *, proof_sha256, model, model_sha256, coordinates,
-                             coordinates_sha256, projections, projections_sha256):
+                             coordinates_sha256, projections, projections_sha256,
+                             refresh=None, refresh_sha256=None, policy=None, policy_sha256=None,
+                             lake_executable=None, out=None):
     """Audit archived predictions and proof policy without the original machine or permission to train.
 
     The source tables are the historical derived export. No original XML or
-    Parquet census, fresh native execution, current reuse or admission is claimed.
+    Parquet census, current reuse or admission is claimed. An optional matched
+    refresh also checks held-out forecasts. Only an explicit native request
+    compiles the locally reconstructed family comparisons.
     """
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
 
     source = pairs.source
-    joined = source.check_snapshot_inputs(proof, proof_sha256=proof_sha256, coordinates=coordinates,
-        coordinates_sha256=coordinates_sha256, projections=projections, projections_sha256=projections_sha256)
+    latest = (refresh, refresh_sha256, policy, policy_sha256)
+    require(all(latest) or all(x is None for x in latest), "supply both refresh and policy with both manifest pins")
+    require((lake_executable is None) == (out is None) and (out is None or refresh is not None),
+            "native ground check requires a refresh, installed Lake and a fresh output directory")
+    roots = (proof, model, coordinates, projections, refresh, policy)
     base, manifest, index, files = source._snapshot_plan(proof, proof_sha256)
     _, header, models, _ = source._snapshot_plan(model, model_sha256)
     binding = index["training"]
@@ -3208,15 +3595,29 @@ def replay_snapshot_feedback(proof, *, proof_sha256, model, model_sha256, coordi
             and header["source_milestone"] == manifest["source_milestone"] == binding["paired_copy_revision"]
             and manifest["proof_feedback_revision"] == binding["proof_source_revision"]
             and binding["split"] == "train" and binding["evaluation_used_for_training"] is False
-            and binding["verifier"] == lean.LEAN_KERNEL_VERIFICATION_PROFILE
             and binding["model"] in models["checkpoints"], "different proof or model profile")
+    updated = None
+    if refresh is not None:
+        updated = _feedback_snapshot(refresh, refresh_sha256, "proof")
+        state = _feedback_snapshot(policy, policy_sha256, "model")
+        binding, path = _ground_join(index, model=model_sha256, proof=proof_sha256, coordinates=coordinates_sha256,
+                                     projections=projections_sha256, refresh=refresh_sha256, archive=updated, policy=state)
+        evidence = updated[0] / "feedback-v9-train-02"
+        held = source._snapshot_read(state[0], path, state[3][path])
+    else:
+        require(binding["verifier"] == lean.LEAN_KERNEL_VERIFICATION_PROFILE,
+                "historical proof profile differs, supply a matched --refresh and --policy with pins")
+        evidence = base / "feedback-v8-train-01"
+        path = "proof-policy-v8-01/policy.json"
+        held = source._snapshot_read(base, path, files[path])
+    joined = source.check_snapshot_inputs(proof, proof_sha256=proof_sha256, coordinates=coordinates,
+        coordinates_sha256=coordinates_sha256, projections=projections, projections_sha256=projections_sha256)
     checkpoint = models["checkpoints"][binding["model"]]
     require(checkpoint["family"] == "ground" and checkpoint["local_report_sha256"] == binding["parent_report_sha256"],
             "different proof parent")
     for name, pin in files.items():
         if name.startswith(("feedback-v8-train-01/", "pairs-02/", "proof-policy-v8-01/")):
             source._snapshot_read(base, name, pin)
-    evidence = base/"feedback-v8-train-01"
     cohort = _pinned(base/"pairs-02/manifest.json", binding["cohort_sha256"])
     data = cohort["files"]["train"]
     require(cohort["schema"] == pairs.SCHEMA and data["operation"] == "training"
@@ -3225,7 +3626,10 @@ def replay_snapshot_feedback(proof, *, proof_sha256, model, model_sha256, coordi
     rows = [json.loads(line) for line in raw.splitlines()]
     require(sha(raw) == data["sha256"] and len(rows) == data["rows"] == binding["slots"],
             "wrong saved training data")
-    _snapshot_training_rows(Path(coordinates), source_entries=index["inputs"], cohort=cohort, rows=rows)
+    splits = {"train": rows}
+    if updated:
+        splits.update(_ground_heldout(updated[0], updated[3], cohort))
+    _ground_snapshot_rows(Path(coordinates), source_entries=index["inputs"], cohort=cohort, splits=splits)
     loaded = pairs.load_snapshot_checkpoint(model, manifest_sha256=model_sha256, checkpoint_sha256=binding["model"])
     require(aligned._sha(aligned._raw(pairs.training_pairs(rows, variant="normalized")))
             == loaded["training"]["training_pairs_sha256"], "weights from another cohort")
@@ -3237,19 +3641,28 @@ def replay_snapshot_feedback(proof, *, proof_sha256, model, model_sha256, coordi
             and summary["parent"] == binding["parent_report_sha256"]
             and summary["weights"] == checkpoint["state_sha256"]
             and summary["executable"] == index["binaries"]["lean"], "different historical feedback")
+    if updated:
+        _ground_cache_members(updated[0], updated[2], updated[3], summary)
     obs, runtime = _replay_slots(evidence, summary, rows, forecast, binding["cohort_sha256"])
-    policy = _policy_record(obs, runtime, binding["evidence_sha256"], binding["parent_report_sha256"])
-    held = source._snapshot_read(base, "proof-policy-v8-01/policy.json", files["proof-policy-v8-01/policy.json"])
+    regenerated = _policy_record(obs, runtime, binding["evidence_sha256"], binding["parent_report_sha256"])
     positive = sum(len(scores) for _, scores, _ in obs)
     negative = sum(len(controls) for _, _, controls in obs)
-    require(held == wire(policy) and sha(held) == binding["policy_sha256"] and
-            policy["updates"] == binding["policy_update_count"] and len(obs) == len(rows)
+    require(held == wire(regenerated) and sha(held) == binding["policy_sha256"] and
+            regenerated["updates"] == binding["policy_update_count"] and len(obs) == len(rows)
             and len(STRATEGIES) == binding["recipes"] and positive == binding["positive"]
             and negative == binding["rejected"], "different policy or reward census")
-    return dict(schema="uslm-archived-feedback-check/v1", inputs=joined, model_sha256=model_sha256,
+    additional = {}
+    if updated:
+        reconstruction = _ground_reconstruction(updated, model, model_sha256, models["checkpoints"], splits, forecast,
+                                                lake_executable=lake_executable, out=out,
+                                                parent_index=index, roots=roots)
+        additional.update(refresh_sha256=refresh_sha256, policy_manifest_sha256=policy_sha256,
+                          evaluation_syntax_assessments=2 * (reconstruction["distinct"] - len(rows)),
+                          verifier=binding["verifier"], ground=reconstruction)
+    return dict(schema="uslm-archived-feedback-check/v1", inputs=joined, model_sha256=model_sha256, **additional,
         checkpoint=binding["model"], policy_sha256=binding["policy_sha256"], training_examples=len(rows),
         counts=forecast["counts"], teacher_forced=forecast["teacher_forced"], checked_recipes=positive,
-        rejected_controls=negative, policy_updates_reproduced=policy["updates"], native_rerun=False,
+        rejected_controls=negative, policy_updates_reproduced=regenerated["updates"], native_rerun=out is not None,
         compiler_recorded=cohort["owners"][pairs.compiler.__name__],
         compiler_replayed=file_sha(Path(pairs.compiler.__file__)), syntax_assessments=2*len(rows),
         proof_reuse_granted=False, training_authority=False, **pairs._LIMITS)
@@ -3612,11 +4025,11 @@ def learn_tree_strategies(directory,*,manifest_sha256,partitions,parent_report,p
     return _learn_outline(data,evidence,evidence_sha256,out,trees=True)
 
 
-def _noun_snapshot(folder,pin,kind):
+def _feedback_snapshot(folder,pin,kind):
     """Recheck the expanded bytes, never run an archived program."""
     source=pairs.source
     base,manifest,index,files=source._snapshot_plan(folder,pin)
-    require(kind in ("model","proof") and manifest["kind"]==kind,"incorrect noun archive role")
+    require(kind in ("model","proof") and manifest["kind"]==kind,"incorrect proof or checkpoint archive role")
     if kind=="proof":
         for name,row in files.items():
             source._snapshot_read(base,name,row)
@@ -3701,10 +4114,10 @@ def replay_noun_snapshots(proof,*,proof_sha256,model,model_sha256,policy,policy_
     import torch
 
     require(torch.get_num_threads()==1,"deterministic CPU replay")
-    base,head,p,files=_noun_snapshot(proof,proof_sha256,"proof")
-    _,_,m,_=_noun_snapshot(model,model_sha256,"model")
-    state,pol,z,pfiles=_noun_snapshot(policy,policy_sha256,"model")
-    library,_,n,nfiles=_noun_snapshot(nominals,nominals_sha256,"proof")
+    base,head,p,files=_feedback_snapshot(proof,proof_sha256,"proof")
+    _,_,m,_=_feedback_snapshot(model,model_sha256,"model")
+    state,pol,z,pfiles=_feedback_snapshot(policy,policy_sha256,"model")
+    library,_,n,nfiles=_feedback_snapshot(nominals,nominals_sha256,"proof")
     require(set(p["builds"])=={"train","evaluation"} and len(n["builds"])==1 and
             p["binaries"]==n["binaries"] and p["proof_manifest_sha256"]==n["proof_manifest_sha256"]==
             defs._USLM_PROOF_SOURCE and z["proof_bundle_sha256"]==proof_sha256
@@ -4043,12 +4456,12 @@ def replay_tree_snapshots(proof, *, proof_sha256, coordinates, coordinates_sha25
     require(torch.get_num_threads()==1,"deterministic CPU replay")
     local=dict(proof=proof,proof_sha256=proof_sha256,coordinates=coordinates,coordinates_sha256=coordinates_sha256)
     sources,root=_tree_archive_sources(local)
-    library,_,i,ifiles=_noun_snapshot(items,items_sha256,"proof")
-    train,_,t,tfiles=_noun_snapshot(training,training_sha256,"proof")
-    base,_,e,files=_noun_snapshot(evaluation,evaluation_sha256,"proof")
-    _,_,m,_=_noun_snapshot(model,model_sha256,"model")
-    _,_,w,_=_noun_snapshot(weights,weights_sha256,"model")
-    state,_,z,pfiles=_noun_snapshot(policy,policy_sha256,"model")
+    library,_,i,ifiles=_feedback_snapshot(items,items_sha256,"proof")
+    train,_,t,tfiles=_feedback_snapshot(training,training_sha256,"proof")
+    base,_,e,files=_feedback_snapshot(evaluation,evaluation_sha256,"proof")
+    _,_,m,_=_feedback_snapshot(model,model_sha256,"model")
+    _,_,w,_=_feedback_snapshot(weights,weights_sha256,"model")
+    state,_,z,pfiles=_feedback_snapshot(policy,policy_sha256,"model")
     cohort=e["cohort_sha256"]
     original=_original_member(ifiles,"items/receipt.json")
     evidence=_original_member(tfiles,"train/receipt.json")

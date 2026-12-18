@@ -1982,3 +1982,138 @@ def test_failed_positive_is_retained_separately_from_rewards(tmp_path):
     assert (tmp_path/("failed-"+backend.digest+".json")).read_bytes() == pr.wire(
         dict(rejected=True, digest=backend.digest))
     assert not (tmp_path/"cache").exists()
+
+
+def _forecasted_reading(r):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_paired_copy import tokenize
+
+    return dict(id=r["id"], source_sha256=r["sha256"], term=r["term"], source_bound=True,
+                encode_exact=True, encode=dict(tokens=tokenize(r["term"]), target_access=False,
+                                               teacher_forcing=False, status="generated", ended=True))
+
+
+@pytest.mark.parametrize("modal", ["shall", "may", "shall not"])
+def test_ground_library_reopens_three_normative_views_and_content_countermodel(modal):
+    from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as lake
+
+    r = row(f"The Office {modal} file the report.")
+    reading = _forecasted_reading(r)
+    attempts, requests = pr._projection_rows([r], [reading], 12)
+    assert attempts[0]["batch"] == 0 and not attempts[0]["passed"]
+    inputs = [dict(requests[0], family=f) for f in lake.bridge.SUPPORTED_FAMILIES]
+    files, goals, blocks = pr._ground_library({"a": [inputs], "b": [inputs]}, "leanprover/lean4:v4.34.1")
+    assert len(goals) == 8 and len(blocks) == 2
+    assert set(goals.values()) == {"USCodeGround.lean"}
+    assert all("#print axioms " + g + "\n" in files["USCodeGround.lean"] for g in goals)
+    assert "∃ j : Interpretation E A, fol r j 0 ∧ ¬ deontic r j 0" in files["USCodeGround.lean"]
+    assert blocks[0]["inverse"] == blocks[1]["inverse"]
+    assert blocks[0]["inverse"][0]["views"] == pr.sha(pr.wire([r["term"], r["normalized"]]))
+    with pytest.raises(ValueError):
+        pr._ground_library({"dropped": [inputs[:2]]}, "leanprover/lean4:v4.34.1")
+    rival = row("The Office may record the report.")
+    changed = pr.pairs.request_for_rule(rival["text"], pr.pairs.parse_lean_term(rival["term"]), identity=rival["id"])
+    frame = lake.prepare_shared_ground_comparison(inputs, toolchain="leanprover/lean4:v4.34.1")["comparisons"][0]["frame"]
+    with pytest.raises(ValueError):
+        pr._ground_inverse(frame, dict(changed, family="deontic_fol"))
+
+
+def test_ground_projection_never_admits_teacher_forcing_or_substitution():
+    source = row()
+    current = _forecasted_reading(source)
+    for flag in ("target_access", "teacher_forcing"):
+        forecast = dict(current, encode={**current["encode"], flag: True})
+        attempts, requests = pr._projection_rows([source], [forecast], 12)
+        assert not requests and len(attempts) == 1 and "batch" not in attempts[0]
+        assert attempts[0]["passed"] is False
+    for change in ({"tokens": ["P"] + current["encode"]["tokens"][1:]}, {"ended": False}):
+        with pytest.raises(ValueError, match="substituted"):
+            pr._projection_rows([source], [dict(current, encode={**current["encode"], **change})], 12)
+
+
+def test_refreshed_proofs_are_bound_to_the_original_arm_cohort_profile_and_policy():
+    original = dict(verifier="lean-kernel-verification/v8", evidence_sha256="1"*64,
+                    proof_source_revision="a"*40, policy_sha256="2"*64,
+                    cohort_sha256=pr.pairs._GROUND_COHORT, split="train", model="3"*64,
+                    evaluation_used_for_training=False, policy_update_count=64)
+    new = dict(original, verifier="lean-kernel-verification/v9", evidence_sha256="4"*64,
+               proof_source_revision="b"*40, policy_sha256="5"*64)
+    historical = dict(training=original, source_archive_sha256="f"*64,
+                      binaries={"lean": "a"*64}, toolchain="leanprover/lean4:v4.34.1")
+    pins = dict(proof="a"*64, coordinates="b"*64, projections="c"*64, model="d"*64)
+    fresh = dict(source_milestone="e"*40, release="x", proof_feedback_revision=new["proof_source_revision"],
+                 proof_manifest_sha256=pins["proof"])
+    linkage = dict(proof_manifest_sha256=pins["proof"], model_manifest_sha256=pins["model"], training=new,
+                   source_archive_sha256=historical["source_archive_sha256"])
+    payload = dict(historical, **linkage, inputs={k: dict(path=k+"/manifest.json", sha256=p) for k, p in pins.items()},
+                   do_not_load=True, ground_profile=pr._GROUND_PROFILE,
+                   identity=dict(source=original["cohort_sha256"], development=original["model"]),
+                   builds={"ground": {}}, closure={"compiled/USCodeGround.olean": "ground/USCodeGround.olean"})
+    refresh = "f"*64
+    head = dict(fresh, feedback_manifest_sha256=refresh)
+    meta = dict(**linkage, feedback_manifest_sha256=refresh, selection={}, profile=pr._GROUND_PROFILE)
+    path = "proof-policy-v9-01/policy.json"
+    checkpoint = dict(sha256=new["policy_sha256"], kind="policy", family="ground",
+                      evidence_sha256=new["evidence_sha256"])
+
+    def check(data=payload, policy=meta, rows=None, **change):
+        return pr._ground_join(historical, **{**pins, "refresh": refresh, **change},
+                               archive=(None, fresh, data, None),
+                               policy=(None, head, policy, {path: checkpoint} if rows is None else rows))
+
+    assert check() == (new, path)
+    for k in (*pins, "refresh"):
+        with pytest.raises(ValueError):
+            check(**{k: "0"*64})
+    for change in [dict(verifier=original["verifier"]), dict(model="6"*64), dict(evaluation_used_for_training=True),
+                   dict(policy_update_count=65), dict(split="holdout"), dict(policy_sha256=original["policy_sha256"])]:
+        forged = {**new, **change}
+        with pytest.raises(ValueError):
+            check(dict(payload, training=forged), dict(meta, training=forged))
+    for rows in [{}, {path: dict(checkpoint, family="noun")}, {path: dict(checkpoint, evidence_sha256="a"*64)}]:
+        with pytest.raises(ValueError):
+            check(rows=rows)
+
+
+def test_ground_incomplete_refresh_or_missing_lake_argument_refuses_before_reading(tmp_path):
+    args = {k: tmp_path for k in ("proof", "model", "coordinates", "projections")}
+    args.update({k+"_sha256": "a"*64 for k in list(args)})
+    for extra in (dict(policy=tmp_path), dict(refresh=tmp_path, refresh_sha256="b"*64),
+                  dict(lake_executable=tmp_path), dict(lake_executable=tmp_path, out=tmp_path/"out")):
+        with pytest.raises(ValueError, match="refresh"):
+            pr.replay_snapshot_feedback(**args, **extra)
+    assert not list(tmp_path.iterdir())
+
+
+def test_ground_completed_roster_excludes_unlisted_proofs_and_bad_cache_index(tmp_path):
+    folder = tmp_path/"feedback-v9-train-02"
+    cids = ["bafkrei" + c*52 for c in ("z", "a")]
+    selected = {k: dict(selected=dict(cid=v)) for k, v in zip(pr.STRATEGIES, cids, strict=True)}
+    profile = {pr.PROFILE: cids[1]}
+    selector = dict(interface=pr.cache.LEGAL_PROOF_CACHE_INTERFACE, schema_version=pr.cache.LEGAL_PROOF_INDEX_SCHEMA_VERSION,
+                    profiles=profile, source_digests={"src": profile}, record_cids=sorted(cids))
+    content = {"0/slot.json": dict(proofs=selected), "0/cache/index.json": selector}
+    content.update({"0/cache/records/" + cid + ".json": dict(source_digest="src") for cid in cids})
+    content.update({k: {} for k in ("profile.json", "predictions.json", "evidence.json", "0/duplicate.json", "0/modal.json")})
+
+    def check(records):
+        members, table = {}, {}
+        for name, value in records.items():
+            payload = pr.wire(value)
+            target = folder/name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload)
+            members[name] = pr.sha(payload)
+            table[folder.name+"/"+name] = dict(sha256=members[name], bytes=len(payload))
+        data = dict(producer_sha256="a"*64, completed_members_sha256=pr.sha(pr.wire(members)), training=dict(slots=1))
+        summary = dict(producer="a"*64, slots=[pr.sha(pr.wire(content["0/slot.json"]))])
+        pr._ground_cache_members(tmp_path, data, table, summary)
+
+    check(content)
+    for name in content:
+        with pytest.raises(ValueError):
+            check({k:v for k,v in content.items() if k != name})
+    for change in [{"0/cache/index.json": dict(selector, record_cids=cids)},
+                   {"0/cache/index.json": dict(selector, profiles={pr.PROFILE: cids[0]})},
+                   {"0/failed.json": {}}]:
+        with pytest.raises(ValueError):
+            check({**content, **change})

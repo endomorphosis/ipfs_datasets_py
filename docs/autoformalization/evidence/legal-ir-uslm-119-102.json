@@ -1,5 +1,637 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "recovery_catalog_v2": {
+    "as_of_utc": "2026-12-18T16:30:02Z",
+    "scope": "USLM 119-102. This run only. Pinned revisions and observed heads have identical file sets and blob identities within each named release. Training, proof and publication authority remain separate.",
+    "checked_releases": 25,
+    "compressed_files_and_metadata": 257,
+    "bytes": 2841249737,
+    "observed_model_head": "b8dc044c0d69e101ca29d12dce637d364fc48e14",
+    "observed_dataset_head": "39d683912880a6ced985f37e9a9b9569f5b3116f",
+    "observations_sha256": "8e96590519efde5d667ab468f42f9caaba4116a8a3ca4daadd22ef9e5e731a17",
+    "original_inventory_sha256": "d9da3267909bbbfc7459099705d3471da9c6fb3a428910201cee939a203e0499",
+    "original_paths": {
+      "lean_sources": 1210,
+      "lean_objects": 771,
+      "frame_logic": 15,
+      "paired_copy": 411,
+      "span_decoder": 2,
+      "policies": 13
+    },
+    "model_repository": {
+      "paired_copy": 411,
+      "span_decoder": 2,
+      "policies": 12,
+      "distinct_checkpoints": 425,
+      "checkpoint_references": 475
+    },
+    "history": {
+      "directory": "history-4d97e347",
+      "restored_sha256": "3fc02657b87d10f80a5928a458f5de2b09c46cfba80b713f73bbc6a742e1f681",
+      "members": 1019,
+      "portable_views": 545,
+      "scope_directories": 112,
+      "paths": 1447,
+      "distinct_originals": 1186,
+      "other_manifests": 5,
+      "local_digest_entries": 1008,
+      "linked_digest_entries": 178,
+      "active": false,
+      "limitation": "Earlier term contexts missed qualifications after locators. Use term-contexts-02. Compiled objects are inert development records."
+    },
+    "releases": {
+      "model": {
+        "a68a8703": {
+          "repository": "Publicus/legal-ir-autoencoder",
+          "repo_type": "model",
+          "directory": "releases/20261218-uslm-119-102-a68a8703",
+          "revision": "7c03b8bedccff1f848d6815d7b145413d5f56943",
+          "manifest_sha256": "c8061d81f9051ee6ba8710ebd0bfc78121e1d00b8f500a7b862a6dcbaa2d6bd6",
+          "files": 19,
+          "bytes": 936393765
+        },
+        "nouns-13a4f0de": {
+          "repository": "Publicus/legal-ir-autoencoder",
+          "repo_type": "model",
+          "directory": "releases/20261218-uslm-119-102-nouns-13a4f0de",
+          "revision": "79882c28de79c6846bb6146f81b389b43c805da6",
+          "manifest_sha256": "02ca561c6695bb37f11fcaab1b228bdbe2247eeac13eee3eefaa5cf831e73c41",
+          "files": 4,
+          "bytes": 2842528
+        },
+        "nouns10-13a4f0de": {
+          "repository": "Publicus/legal-ir-autoencoder",
+          "repo_type": "model",
+          "directory": "releases/20261218-uslm-119-102-nouns10-13a4f0de",
+          "revision": "e34281dccbe4bd5799293364c27a68152990b75f",
+          "manifest_sha256": "7a230bf8bdd7d08cc12be32c16239976a0ef38dd9eae01e1f0c1f7af64e8badf",
+          "files": 4,
+          "bytes": 14106201
+        },
+        "nouns-feedback-fbd8e943": {
+          "repository": "Publicus/legal-ir-autoencoder",
+          "repo_type": "model",
+          "directory": "releases/20261218-uslm-119-102-nouns-feedback-fbd8e943",
+          "revision": "0d95e0a5a4f0da517cb9a97300aadfeab2c973b6",
+          "manifest_sha256": "48eddcf8c488daa7e15b673e13bb78ca2be88fd72c201e1afc988bfd430eac24",
+          "files": 15,
+          "bytes": 18266941
+        },
+        "nouns-resumed-4805ee47": {
+          "repository": "Publicus/legal-ir-autoencoder",
+          "repo_type": "model",
+          "directory": "releases/20261218-uslm-119-102-nouns-resumed-4805ee47",
+          "revision": "af9ac5386905e91befcccfe4d8d4cc28e61cd0c3",
+          "manifest_sha256": "8df4b797e1c63a30ef117509b9806b96e97d261ffce2921ce24b8f1f02508d3e",
+          "files": 7,
+          "bytes": 9073278
+        },
+        "nouns-replica-4805ee47": {
+          "repository": "Publicus/legal-ir-autoencoder",
+          "repo_type": "model",
+          "directory": "releases/20261218-uslm-119-102-nouns-replica-4805ee47",
+          "revision": "5958cb6cc71c5b7baee677def5cb2ba15a1977d0",
+          "manifest_sha256": "d5e2881680bf990280632989a878575cb9a66158435552549512c7f37dcdc5d9",
+          "files": 7,
+          "bytes": 9073282
+        },
+        "noun-evidence-e745a590": {
+          "repository": "Publicus/legal-ir-autoencoder",
+          "repo_type": "model",
+          "directory": "releases/20261218-uslm-119-102-noun-evidence-e745a590",
+          "revision": "b393555ea26b6f6b21d59d1d4fea4eb02332b467",
+          "manifest_sha256": "1bed1aeea33b21452edabc562cbfb176ecb14bee984d0d5c3f37fad5a6637b6b",
+          "files": 4,
+          "bytes": 15340
+        },
+        "trees-81ddf084": {
+          "repository": "Publicus/legal-ir-autoencoder",
+          "repo_type": "model",
+          "directory": "releases/20261218-uslm-119-102-trees-81ddf084",
+          "revision": "2653fadee249da61b5a55be19ef49aee56e7d3e1",
+          "manifest_sha256": "b7481805ff991f6ebe9a3ee7c3f45961b81e1993cad81db4843f254ce08531d2",
+          "files": 10,
+          "bytes": 12108838
+        },
+        "local-trees-cee767c7": {
+          "repository": "Publicus/legal-ir-autoencoder",
+          "repo_type": "model",
+          "directory": "releases/20261218-uslm-119-102-local-trees-cee767c7",
+          "revision": "a8ebf33008b37130d74642178efc0cc07bb06255",
+          "manifest_sha256": "15fe3b9511051bd1aae4047e68c4e6849628025931e51d86707bef9ae25b3e85",
+          "files": 8,
+          "bytes": 37181156
+        },
+        "tree-policy-77436879": {
+          "repository": "Publicus/legal-ir-autoencoder",
+          "repo_type": "model",
+          "directory": "releases/20261218-uslm-119-102-tree-policy-77436879",
+          "revision": "68ced4523f4964e688a87a2acb53a1c42b6e87e8",
+          "manifest_sha256": "6079bf4ce7f6c15d611ba7259c9f32a3a87bed680a738d13b8821df2a977a1b2",
+          "files": 4,
+          "bytes": 17465
+        },
+        "tree-updates-cee767c7": {
+          "repository": "Publicus/legal-ir-autoencoder",
+          "repo_type": "model",
+          "directory": "releases/20261218-uslm-119-102-tree-updates-cee767c7",
+          "revision": "3319e4eefc2826c3a811e97f3b8fed258d736288",
+          "manifest_sha256": "019b6c10d0b579d67189cd1c5afb115bfb2ab553003fed1c2fe5d7800356ae48",
+          "files": 9,
+          "bytes": 55491822
+        },
+        "ground-4d97e347": {
+          "repository": "Publicus/legal-ir-autoencoder",
+          "repo_type": "model",
+          "directory": "releases/20261218-uslm-119-102-ground-4d97e347",
+          "revision": "b8dc044c0d69e101ca29d12dce637d364fc48e14",
+          "manifest_sha256": "8e944aca79bba55cf112fdec6adcf491af860b3a0cd3188bb43acc398c57351d",
+          "files": 4,
+          "bytes": 8328
+        }
+      },
+      "dataset": {
+        "a68a8703": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-a68a8703",
+          "revision": "5de621b61880c18425ccc3ebe0f0dcb264f95cd6",
+          "manifest_sha256": "d1da75007fffeb028daa8832ff283d3f8922eb995de8504ff0b9d70f88cf6495",
+          "files": 20,
+          "bytes": 473764308
+        },
+        "coordinates-a68a8703": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-coordinates-a68a8703",
+          "revision": "5d0dcb443f8e51792d6a1eb73cbb4a7ee7c0b49a",
+          "manifest_sha256": "86b8e113e1f0d6e7302b505627b6a9179868ff4970e8360e1e50d16fed49e325",
+          "files": 64,
+          "bytes": 884872621
+        },
+        "projections-a68a8703": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-projections-a68a8703",
+          "revision": "b8e97fb1832340cc34cad415f2a87a9664888724",
+          "manifest_sha256": "5f2df68c56819bd912cdedf43769999a2a07ea100d8c26fa902ba287414c2cb7",
+          "files": 23,
+          "bytes": 213692217
+        },
+        "rebuild-fddf7f12": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-rebuild-fddf7f12",
+          "revision": "6abfb8cc5990e77918c2021fb71cbdaf29d52faf",
+          "manifest_sha256": "105df1cfdca9b87b2b7ba7245b8f651e1286d8842f3d60c7841242d386f9ea0c",
+          "files": 5,
+          "bytes": 3192528
+        },
+        "nominals-556c1dda": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-nominals-556c1dda",
+          "revision": "d625828b8b74cfa1371bbfd8585815f1b6fec5c9",
+          "manifest_sha256": "0812957d64f360ae39e71945b9eb59717a62f97c20e8b89367f07d30fa177a39",
+          "files": 4,
+          "bytes": 13265774
+        },
+        "nominals2-6dbafac4": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-nominals2-6dbafac4",
+          "revision": "893f86f4bc02f4bb293fdb5a0380c9266601bd96",
+          "manifest_sha256": "d29eb6c8644b5816005dbba1f17722adc10bd9e01a88a53814a2cdc081b0cbff",
+          "files": 4,
+          "bytes": 12548858
+        },
+        "noun-evidence-e745a590": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-noun-evidence-e745a590",
+          "revision": "9e57fd8974ed9dde0989ba271af731c6cf31554b",
+          "manifest_sha256": "c06e5fc8177e6f20831c959aae365f5fec4ac4b8ef599911a476c85f5da2e0fe",
+          "files": 6,
+          "bytes": 1537761
+        },
+        "group-items-25100926": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-group-items-25100926",
+          "revision": "a15166ef148b8e86e0ab4c7eb5def0b099a6d654",
+          "manifest_sha256": "2d8355fb47afd20e3ed584142d9441382e831751095071b400390d1533cf1e73",
+          "files": 4,
+          "bytes": 16085018
+        },
+        "tree-policy-77436879": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-tree-policy-77436879",
+          "revision": "a097e1cf78cc4ed571edac9bd95c141210f7b172",
+          "manifest_sha256": "e927c68ea767db7cfe615a205b8bccd125ff2a674e774f0a24dd7087ac416733",
+          "files": 5,
+          "bytes": 1030101
+        },
+        "tree-evaluation-7f151a7d": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-tree-evaluation-7f151a7d",
+          "revision": "097af01402a0a97b580f3816161f53625456a98c",
+          "manifest_sha256": "9b802b0e104256d8144ba63cafa4654cd20acffb458137e6601fc17758c9471f",
+          "files": 5,
+          "bytes": 2774295
+        },
+        "forces-1d0167a2": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-forces-1d0167a2",
+          "revision": "f7e51582052de84022b57ee3e1ea4ab822c7e529",
+          "manifest_sha256": "a087c096081be08332a16264582f78bd7628e21ad8c11cc80ccd8c535b569de6",
+          "files": 4,
+          "bytes": 6635886
+        },
+        "ground-4d97e347": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-ground-4d97e347",
+          "revision": "07ee0c711c95b19e338a7f2af199f4c3512dd215",
+          "manifest_sha256": "9d819f21cb0305649408a90eee95f1dc8af3b520a2fbf2123a23986018ce6a3d",
+          "files": 8,
+          "bytes": 1962223
+        },
+        "history-4d97e347": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261218-uslm-119-102-history-4d97e347",
+          "revision": "39d683912880a6ced985f37e9a9b9569f5b3116f",
+          "manifest_sha256": "2708a383cb764eec0c32b707c782a19aa83cf1efdb7cd29da4c3c54a83b7c3e6",
+          "files": 10,
+          "bytes": 115309203
+        }
+      }
+    }
+  },
+  "ground_recovery_v9": {
+    "release": "ground-4d97e347",
+    "compiler_replay": "34226e511397576148c6e187f18f886b0b8c7258",
+    "source_milestone": "4d97e3473bfede9462c0ecf47e31894670d3b29d",
+    "proof_restore_sha256": "c65399b1ff99e8492d1b58bfc1f8b63fd7744f0349727a32fd855dea42502170",
+    "model_restore_sha256": "ae1848e142411ca9f0884ce125d1fb5257ffbabf80833f6b564837512fb290ca",
+    "proof_members": 963,
+    "portable_views": 107,
+    "prior_attempt": {
+      "slots_completed": 13,
+      "incomplete_slot_zero_based": 13,
+      "failed_response_retained": false,
+      "files": 82,
+      "eligible": false
+    },
+    "evidence_sha256": "5602ca62aa075e3618861d2bf671c5205e7904ccfef8ca7b0849b1ca3d6876f2",
+    "policy": {
+      "product_before": 0.5,
+      "product_after": 0.8692824323056038,
+      "semantic_updates": 0
+    },
+    "original_native_receipt_sha256": "1a44439f64aa40471eaa96c63c98f2eba487e584e264d7daf89bd3355a495010",
+    "original_reproduction_sha256": "a060327cfc7a5d39333b43b527b9876612fddf479d80dab04c15d4dbc9e699cf",
+    "checked_replay_sha256": "3f384bf697280a798f19345d6b12337e156e15c6d721c763e4b6196978c657b9",
+    "replay": {
+      "admitted": false,
+      "checked_recipes": 152,
+      "checkpoint": "6734d2b840bd65ad0b0d12c4ef452e05f0d726fa0dfefac33f826ac919159957",
+      "compiler_recorded": "a3e22e15cd670cafd4b91f30e004cc00a6b978390cd67e9615c33562920fc7b1",
+      "compiler_replayed": "4d3e1242413411313edb8233de7e795e704598a90a8fc7d094ded6fa4c6ab9ae",
+      "correct_translation_proved": false,
+      "counts": {
+        "action_exact": 76,
+        "actor_exact": 76,
+        "both_exact": 76,
+        "decode_aligned": 843,
+        "decode_ended": 76,
+        "decode_exact": 76,
+        "decode_positions": 843,
+        "encode_aligned": 1222,
+        "encode_ended": 76,
+        "encode_exact": 76,
+        "encode_positions": 1222,
+        "examples": 76,
+        "force_and_full_arguments_bound": 76,
+        "modality_exact": 76,
+        "mode:F": 1,
+        "mode:O": 57,
+        "mode:P": 18,
+        "mode_exact:F": 1,
+        "mode_exact:O": 57,
+        "mode_exact:P": 18,
+        "object_exact": 76,
+        "parseable_lean_terms": 76,
+        "through_lean_exact": 76,
+        "through_prose_exact": 76
+      },
+      "evaluation_syntax_assessments": 28,
+      "formalized": false,
+      "ground": {
+        "archived_axiom_reports": 129,
+        "archived_historical_verifier": "lean-kernel-verification/v7",
+        "batches": 11,
+        "distinct": 90,
+        "evaluation_used_for_updates": false,
+        "failed": 2,
+        "generated": 96,
+        "inverse_readings": 288,
+        "native": {
+          "axiom_reports": 129,
+          "object_sha256": "7c653818eea858abe27fa7c7d0f13f2184befa9f6d22e9b6ae69ad2bec13a9d5",
+          "receipt_sha256": "a2cf9690bd600ad9fe2a4c0d1392ee1e2bcb6fd7ff85b165366babb496b8785e",
+          "same_object_bytes": true
+        },
+        "predictions": 98,
+        "profiles": {
+          "development-train": {
+            "checkpoint": "6734d2b840bd65ad0b0d12c4ef452e05f0d726fa0dfefac33f826ac919159957",
+            "counts": {
+              "action_exact": 76,
+              "actor_exact": 76,
+              "both_exact": 76,
+              "decode_aligned": 843,
+              "decode_ended": 76,
+              "decode_exact": 76,
+              "decode_positions": 843,
+              "encode_aligned": 1222,
+              "encode_ended": 76,
+              "encode_exact": 76,
+              "encode_positions": 1222,
+              "examples": 76,
+              "force_and_full_arguments_bound": 76,
+              "modality_exact": 76,
+              "mode:F": 1,
+              "mode:O": 57,
+              "mode:P": 18,
+              "mode_exact:F": 1,
+              "mode_exact:O": 57,
+              "mode_exact:P": 18,
+              "object_exact": 76,
+              "parseable_lean_terms": 76,
+              "through_lean_exact": 76,
+              "through_prose_exact": 76
+            },
+            "nll": {
+              "decode": {
+                "nats_per_token": 0.07840910168026166,
+                "tokens": 919,
+                "unavailable_target_types_summed_by_example": 0
+              },
+              "encode": {
+                "nats_per_token": 0.050381973147598916,
+                "tokens": 1298,
+                "unavailable_target_types_summed_by_example": 0
+              }
+            },
+            "predictions": "1d1cb3363c04ad3afb28629c83bce1697f4fdac2d67c0d4dd232e25eae84969d",
+            "projection": "2b8f134f37429b66bd3072e18d7ce6960e66ddd005c49b093e5e7e25e4edeb28",
+            "rows": 76,
+            "runs": [
+              "development-train-00",
+              "development-train-01",
+              "development-train-02",
+              "development-train-03",
+              "development-train-04",
+              "development-train-05",
+              "development-train-06"
+            ],
+            "weights": "27db4be9a8c5afd987d6dd65289b8b000c56931443161b0155c041057eb0b50d"
+          },
+          "development-validation": {
+            "checkpoint": "6734d2b840bd65ad0b0d12c4ef452e05f0d726fa0dfefac33f826ac919159957",
+            "counts": {
+              "action_exact": 8,
+              "actor_exact": 8,
+              "both_exact": 7,
+              "decode_aligned": 84,
+              "decode_ended": 8,
+              "decode_exact": 8,
+              "decode_positions": 84,
+              "encode_aligned": 123,
+              "encode_ended": 8,
+              "encode_exact": 7,
+              "encode_positions": 126,
+              "examples": 8,
+              "force_and_full_arguments_bound": 7,
+              "modality_exact": 8,
+              "mode:O": 5,
+              "mode:P": 3,
+              "mode_exact:O": 5,
+              "mode_exact:P": 3,
+              "object_exact": 7,
+              "parseable_lean_terms": 8,
+              "through_lean_exact": 7,
+              "through_prose_exact": 7
+            },
+            "nll": {
+              "decode": {
+                "nats_per_token": 0.07891871780157089,
+                "tokens": 92,
+                "unavailable_target_types_summed_by_example": 0
+              },
+              "encode": {
+                "nats_per_token": 0.05777847394347191,
+                "tokens": 132,
+                "unavailable_target_types_summed_by_example": 0
+              }
+            },
+            "predictions": "b02dae41b2e4e87434b85d2c8639d5673c0d8f10d09aae55d4696ca78ad4ee1f",
+            "projection": "359a766da1c939f48b2dfed71efba5e1e03b576c621cfb17187e74c12ad5792a",
+            "rows": 8,
+            "runs": [
+              "development-validation-00"
+            ],
+            "weights": "27db4be9a8c5afd987d6dd65289b8b000c56931443161b0155c041057eb0b50d"
+          },
+          "frozen-canary": {
+            "checkpoint": "3de1823b043c9e5945797fb134bdf10fdae6a12e475dbeb5010fff360a620549",
+            "counts": {
+              "action_exact": 3,
+              "actor_exact": 3,
+              "both_exact": 2,
+              "decode_aligned": 38,
+              "decode_ended": 3,
+              "decode_exact": 2,
+              "decode_positions": 40,
+              "encode_aligned": 53,
+              "encode_ended": 3,
+              "encode_exact": 2,
+              "encode_positions": 55,
+              "examples": 3,
+              "force_and_full_arguments_bound": 2,
+              "modality_exact": 3,
+              "mode:O": 1,
+              "mode:P": 2,
+              "mode_exact:O": 1,
+              "mode_exact:P": 2,
+              "object_exact": 2,
+              "parseable_lean_terms": 3,
+              "through_lean_exact": 2,
+              "through_prose_exact": 2
+            },
+            "nll": {
+              "decode": {
+                "nats_per_token": 0.45233505964279175,
+                "tokens": 43,
+                "unavailable_target_types_summed_by_example": 0
+              },
+              "encode": {
+                "nats_per_token": 0.3050396740436554,
+                "tokens": 58,
+                "unavailable_target_types_summed_by_example": 0
+              }
+            },
+            "predictions": "b7d1215750b7e4fa75e8dbf247a40647854bf52fa53d9c143889262f966bf011",
+            "projection": "a9c98e759b50fc99a3bdc8658a93bcc77586e4bf7f5067324d07234d02d0c43b",
+            "rows": 3,
+            "runs": [
+              "frozen-canary-00"
+            ],
+            "weights": "4627478dbf566ad85e773e5743bf6597ba841203cddcf0cf3a2c6d699cf43c2c"
+          },
+          "frozen-holdout": {
+            "checkpoint": "3de1823b043c9e5945797fb134bdf10fdae6a12e475dbeb5010fff360a620549",
+            "counts": {
+              "action_exact": 3,
+              "actor_exact": 3,
+              "both_exact": 3,
+              "decode_aligned": 35,
+              "decode_ended": 3,
+              "decode_exact": 3,
+              "decode_positions": 35,
+              "encode_aligned": 50,
+              "encode_ended": 3,
+              "encode_exact": 3,
+              "encode_positions": 50,
+              "examples": 3,
+              "force_and_full_arguments_bound": 3,
+              "modality_exact": 3,
+              "mode:O": 2,
+              "mode:P": 1,
+              "mode_exact:O": 2,
+              "mode_exact:P": 1,
+              "object_exact": 3,
+              "parseable_lean_terms": 3,
+              "through_lean_exact": 3,
+              "through_prose_exact": 3
+            },
+            "nll": {
+              "decode": {
+                "nats_per_token": 0.08299749344587326,
+                "tokens": 38,
+                "unavailable_target_types_summed_by_example": 0
+              },
+              "encode": {
+                "nats_per_token": 0.05585053190588951,
+                "tokens": 53,
+                "unavailable_target_types_summed_by_example": 0
+              }
+            },
+            "predictions": "8454cd52b43cfa7509de5074a05fc7af6e14fb618bfb8124c3c792b27eeb4100",
+            "projection": "d2c0fa1e7a9e0ff69b7867e98d7eb947bf94300a0352fe1edf04a82c0bd47e57",
+            "rows": 3,
+            "runs": [
+              "frozen-holdout-00"
+            ],
+            "weights": "4627478dbf566ad85e773e5743bf6597ba841203cddcf0cf3a2c6d699cf43c2c"
+          },
+          "frozen-validation": {
+            "checkpoint": "3de1823b043c9e5945797fb134bdf10fdae6a12e475dbeb5010fff360a620549",
+            "counts": {
+              "action_exact": 8,
+              "actor_exact": 8,
+              "both_exact": 8,
+              "decode_aligned": 84,
+              "decode_ended": 8,
+              "decode_exact": 8,
+              "decode_positions": 84,
+              "encode_aligned": 124,
+              "encode_ended": 8,
+              "encode_exact": 8,
+              "encode_positions": 124,
+              "examples": 8,
+              "force_and_full_arguments_bound": 8,
+              "modality_exact": 8,
+              "mode:O": 5,
+              "mode:P": 3,
+              "mode_exact:O": 5,
+              "mode_exact:P": 3,
+              "object_exact": 8,
+              "parseable_lean_terms": 8,
+              "through_lean_exact": 8,
+              "through_prose_exact": 8
+            },
+            "nll": {
+              "decode": {
+                "nats_per_token": 0.07069593667984009,
+                "tokens": 92,
+                "unavailable_target_types_summed_by_example": 0
+              },
+              "encode": {
+                "nats_per_token": 0.05041447654366493,
+                "tokens": 132,
+                "unavailable_target_types_summed_by_example": 0
+              }
+            },
+            "predictions": "ff09852f0daae3a67a999e2c360fba761369ff38c2d1eb22969d3208229328ce",
+            "projection": "8c733d1bb5300a0c1fa9588c2dab63cfe27c466db44d32f7641d4edad787a5ce",
+            "rows": 8,
+            "runs": [
+              "frozen-validation-00"
+            ],
+            "weights": "4627478dbf566ad85e773e5743bf6597ba841203cddcf0cf3a2c6d699cf43c2c"
+          }
+        }
+      },
+      "inputs": {
+        "components": 429,
+        "coordinates_sha256": "86b8e113e1f0d6e7302b505627b6a9179868ff4970e8360e1e50d16fed49e325",
+        "current_proof_authority": false,
+        "edition_admitted": false,
+        "formalized": false,
+        "governing_meaning_reviewed": false,
+        "inputs": 42,
+        "portable_views": 63,
+        "projections_sha256": "5f2df68c56819bd912cdedf43769999a2a07ea100d8c26fa902ba287414c2cb7",
+        "proof_sha256": "d1da75007fffeb028daa8832ff283d3f8922eb995de8504ff0b9d70f88cf6495",
+        "schema": "uslm-projection-join/v1",
+        "source_authenticated": false,
+        "training_authority": false
+      },
+      "legal_gold": false,
+      "model_sha256": "c8061d81f9051ee6ba8710ebd0bfc78121e1d00b8f500a7b862a6dcbaa2d6bd6",
+      "native_rerun": true,
+      "policy_manifest_sha256": "8e944aca79bba55cf112fdec6adcf491af860b3a0cd3188bb43acc398c57351d",
+      "policy_sha256": "2afd348bf6957392f5ece1b776d1828b90aeef7e8bc8e214b4c39837e57ecd0c",
+      "policy_updates_reproduced": 64,
+      "proof_reuse_granted": false,
+      "refresh_sha256": "9d819f21cb0305649408a90eee95f1dc8af3b520a2fbf2123a23986018ce6a3d",
+      "rejected_controls": 152,
+      "review_required": false,
+      "schema": "uslm-archived-feedback-check/v1",
+      "source_semantics_verified": false,
+      "syntax_assessments": 152,
+      "teacher_forced": {
+        "decode": {
+          "nats_per_token": 0.07840910168026166,
+          "tokens": 919,
+          "unavailable_target_types_summed_by_example": 0
+        },
+        "encode": {
+          "nats_per_token": 0.050381973147598916,
+          "tokens": 1298,
+          "unavailable_target_types_summed_by_example": 0
+        }
+      },
+      "training_authority": false,
+      "training_examples": 76,
+      "verifier": "lean-kernel-verification/v9"
+    }
+  },
   "group_implications_v1": {
     "action_binding_assumed": false,
     "admitted": false,

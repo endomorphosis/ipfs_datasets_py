@@ -210,18 +210,15 @@ base = Path(os.environ["WORK"])
 pins = json.loads(Path("docs/autoformalization/evidence/legal-ir-uslm-119-102.json").read_bytes())
 cmd = [sys.executable, "-B", "scripts/ops/legal_ir/run_uscode_formal_logic.py", "release"]
 join = [*cmd, "check-snapshot-inputs"]
-audit = [*cmd, "check-snapshot-feedback"]
 for name, row in pins["recovery_v1"]["releases"].items():
     path = base / (name + "-download") / row["directory"]
     digest = row["manifest_sha256"]
     subprocess.run([*cmd, "restore-snapshot", "--snapshot", path,
                     "--manifest-sha256", digest, "--out", base / name], check=True)
     flags = ["--" + name, base / name, "--" + name + "-sha256", digest]
-    audit.extend(flags)
     if name != "model":
         join.extend(flags)
 subprocess.run(join, check=True)
-subprocess.run(audit, check=True)
 PY
 ```
 
@@ -234,14 +231,128 @@ executes downloaded code. The 121,135 observations include multiple builds
 and separate evaluation runs. Keep the 239 corpus objects apart from the
 18 other modules, some of which reuse the same names.
 
-The final command uses PyTorch on CPU and reopens the train split of the
-paired copy model. On the four downloaded releases it matched 76 training
-examples in both directions, replayed 152 positive proof records and 152
-rejected controls, and regenerated the same 64 policy updates, byte for
-byte. The command checks recorded ground readings, their source coordinates
-and the historical checker identity. It gives no new native proof, permission
-to reuse a proof, or authorization to train on a restored source table.
-These training matches do not measure generalization or legal correctness.
+### Replaying ground predictions after the verifier change
+
+The four original snapshots used verification profile v8. A v9 checker
+refuses those rewards. Keep all four parents, then download the separate
+[v9 feedback](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/07ee0c711c95b19e338a7f2af199f4c3512dd215/releases/20261218-uslm-119-102-ground-4d97e347)
+and [proof policy](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/b8dc044c0d69e101ca29d12dce637d364fc48e14/releases/20261218-uslm-119-102-ground-4d97e347).
+Use the same `WORK` and Python environment as above. Each release has its
+own immutable revision even when the directory names coincide.
+
+```bash
+python -B - <<'PY'
+from pathlib import Path
+from huggingface_hub import snapshot_download
+import json, os, subprocess, sys
+base = Path(os.environ["WORK"])
+pins = json.loads(Path("docs/autoformalization/evidence/legal-ir-uslm-119-102.json").read_bytes())
+cmd = [sys.executable, "-B", "scripts/ops/legal_ir/run_uscode_formal_logic.py", "release"]
+for name, kind in [("refresh", "dataset"), ("policy", "model")]:
+    row = pins["recovery_catalog_v2"]["releases"][kind]["ground-4d97e347"]
+    dest = base / (name + "-download")
+    snapshot_download(row["repository"], repo_type=row["repo_type"], revision=row["revision"],
+                      allow_patterns=[row["directory"] + "/*"], local_dir=dest)
+    subprocess.run([*cmd, "restore-snapshot", "--snapshot", dest / row["directory"],
+                    "--manifest-sha256", row["manifest_sha256"], "--out", base / name], check=True)
+PY
+```
+
+Run the following offline with CPU PyTorch. The first command reads
+historical evidence only. Add both arguments in the commented example
+to generate fresh Lean locally. The output directory must be new.
+No downloaded object, recorded command or model code is executed.
+
+```bash
+python -B - <<'PY'
+from pathlib import Path
+import json, os, subprocess, sys
+base = Path(os.environ["WORK"])
+pins = json.loads(Path("docs/autoformalization/evidence/legal-ir-uslm-119-102.json").read_bytes())
+args = [sys.executable, "-B", "scripts/ops/legal_ir/run_uscode_formal_logic.py",
+        "release", "check-snapshot-feedback"]
+rows = dict(pins["recovery_v1"]["releases"])
+for name, kind in [("refresh", "dataset"), ("policy", "model")]:
+    rows[name] = pins["recovery_catalog_v2"]["releases"][kind]["ground-4d97e347"]
+for name, row in rows.items():
+    args.extend(["--" + name, base / name, "--" + name + "-sha256", row["manifest_sha256"]])
+# args.extend(["--lake", Path.home()/".elan/toolchains/leanprover--lean4---v4.34.1/bin/lake",
+#              "--out", base / "ground-rebuild"])
+subprocess.run(args, check=True)
+PY
+```
+
+The original compiler hash occurs in two syntax observations for each
+sentence. For this exact cohort only, recompute both complete parses,
+check the current producer and rederive both archived commitments with
+the recorded file digest. A different diagnostic, vocabulary or rule
+fails the check. The comparison treats the proposed actor, action and
+object as opaque. It gives no evidence for choosing the legal reading.
+
+| Checkpoint and split | Pairs | Text to Lean exact | Lean to normalized text exact | Both exact | Forward loss | Reverse loss |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Development train | 76 | 76 | 76 | 76 | 0.0504 | 0.0784 |
+| Development validation | 8 | 7 | 8 | 7 | 0.0578 | 0.0789 |
+| Frozen validation | 8 | 8 | 8 | 8 | 0.0504 | 0.0707 |
+| Frozen canary | 3 | 2 | 2 | 2 | 0.3050 | 0.4523 |
+| Frozen holdout | 3 | 3 | 3 | 3 | 0.0559 | 0.0830 |
+
+The free decoder uses neither teacher forcing nor a target substitute.
+Losses in the last two columns are teacher-forced nats per token.
+The two models share eight validation occurrences. This gives 90 unique
+examples across 98 forecasts. The three holdout examples are too few for
+a population claim. Both failures stay in their original cohorts.
+The sealed evaluation retains the v7 observations as history only.
+
+All 96 source-bound terms regenerated their three normative adapters.
+The inverse recovers force and argument roles from the Lean bodies and
+the content-addressed dictionary. The full action and source occurrence
+must match. The shared Lean library checks deontic FOL and TDFOL against
+DCEC with a nullary function adapter. The FOL and temporal FOL bodies
+express the action. Each specialization includes a countermodel where
+the action holds and the corresponding norm does not. This statement
+is conditional on the given interpretation and covers only unguarded
+binary terms. The 11 historical projects retain all 343 inputs, including
+310 Lean sources. Their temporary objects have recorded hashes only.
+The fresh library matched the archived object byte for byte. All 96
+specializations and 33 helper declarations had empty axiom reports.
+
+The first v9 training attempt stopped during slot 14. Only 13 slots
+were complete and the failing response was unavailable. Its 82 files
+are preserved separately. The complete second attempt used 76 train
+rows, 152 accepted proofs and 152 rejected alterations. The cold cache
+check selects each record by exact CID, reconstructs its statement and
+recomputes the body-length reward. It reproduces 64 updates exactly.
+The shorter recipe's probability moved from 0.5 to 0.869282. This is a
+choice between proofs of the same statement. No semantic weights or
+acceptance criteria changed. There is no requirement for an independent
+reviewer to record these alternatives.
+
+### Sharing a release between agents
+
+Use `recovery_catalog_v2.releases` in the same evidence file for the
+25 pinned model and dataset releases checked together on 18 December.
+Select by repository type and directory, then verify the manifest pin.
+Two agents can read the same immutable download and write to separate
+restore roots, worktrees and new output directories. Preserve the
+unsuccessful attempts and reserve evaluation rows for reporting.
+A newer release must keep the previous manifest available. Commit
+tested source in Datasets before advancing the Lift gitlink. Use the
+existing `stage-snapshot` outbox for publication. Verify the resulting
+remote revision, redownload all members, and run the applicable checker
+before treating a restore as complete. The periodic services process
+explicitly staged requests. They do not back up arbitrary unsaved edits.
+
+The [history archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/39d683912880a6ced985f37e9a9b9569f5b3116f/releases/20261218-uslm-119-102-history-4d97e347)
+preserves earlier attempts, including 69 axiom observations for the
+superseded `term-contexts-01`. It missed a qualification after a locator.
+Keep using `term-contexts-02` for the later results. The roster in
+`development/roster.json` associates 1,447 paths in 112 directories with
+1,186 distinct original digests. Look up a digest under `stored` for
+a member in this archive or under `remote` for a manifest hash and member
+in one of five earlier archives. A path-normalized view identifies
+original bytes separately. Leave the inert objects out of compiler
+search paths. The history supplies no additional corpus coverage.
 
 To load a single paired or span checkpoint use
 `uscode_roundtrip.load_snapshot_checkpoint(directory, manifest_sha256=pin,

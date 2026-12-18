@@ -720,6 +720,17 @@ a named parent, 14,606 varied in direction by reading or parent.
 The 27 Lean declarations require the stated common context. Keep the
 72 model checks apart from the 101,970 list occurrences.
 
+[Verify the ground cache](guides/uscode_source_coordinates.md#replaying-ground-predictions-after-the-verifier-change)
+with `check-snapshot-feedback --refresh … --policy …` and all six pins.
+The trained length preference replays on 76 train examples only.
+The two model versions share eight validation examples. Of 98 forecasts,
+96 regenerated the five family views. One validation miss and one canary
+miss remain. The optional fresh Lean check produced an identical object
+and 129 empty axiom observations. Keep v7, v8 and the interrupted v9
+observations distinct. Use the
+[shared release inventory](guides/uscode_source_coordinates.md#sharing-a-release-between-agents)
+for retrieval and keep historical objects out of the loader.
+
 [Train the nested outline](guides/uscode_source_coordinates.md#training-the-nested-outline-in-both-directions)
 with `tree-pairs` and `fit-trees`. Compare the recovered operators,
 including mixed connective groups, as well as literal reconstruction.
