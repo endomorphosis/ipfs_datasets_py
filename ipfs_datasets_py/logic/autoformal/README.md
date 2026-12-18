@@ -1,5 +1,8 @@
 # Legal autoformalization
 
+[Check whether a restored response came from the correct passage](docs/guides/uscode_source_coordinates.md#score-the-exact-position-of-a-dated-response)
+with the offline proof companion and identical-word controls.
+
 [Archived spans and entity nodes](docs/guides/uscode_source_coordinates.md#reusing-the-archived-span-and-entity-caches)
 can be navigated from current block and sentence coordinates. This replay
 retains multiple matches and does not use old flags as labels.

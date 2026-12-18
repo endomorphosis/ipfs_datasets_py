@@ -2591,3 +2591,167 @@ def test_dated_screen_never_promotes_fragment_origin_to_whole_occurrence(kind):
         pilot.compare_section_wording_origins(
             {"schema": "legal-uscode-indexed-" + kind + "-wording/v1"},
             terms=[], original_selectors=[], release_id="other", partitions=object())
+
+
+def _dated_origins(tmp_path, monkeypatch, *, whole=False):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    args = _wording_graph(tmp_path, monkeypatch, scenario="dated_action_one" if whole else "dated_action")
+    parts = args["partitions"]
+    # Read the original passages separately. No query or answer provides the targets.
+    page = ingest.retrieve_uscode_sections(
+        ["usc:us:5:552", "usc:us:5:553"], repo_id="justicedao/ipfs_uscode",
+        train_partitions=parts, with_graph=True, revision=args["revision"], release_root=args["release_root"])
+    hosts, targets, parents = {}, {}, {}
+    line = "No later than 90 days after February 29, 2000 , the Registrar shall retain records."
+    for hit in page["results"]:
+        text = hit["text"]
+        if not text.endswith(line):
+            continue
+        node, = page["graph"]["section_nodes"][hit["legal_id"]]
+        report, selectors = ingest.uscode_occurrence_span_selectors(hit)
+        span, = report["spans"]
+        selector, = selectors
+        assert span["source_text"] == text
+        entry = hit["entry_cid"]
+        parents[entry] = dict(entry_cid=entry, input_id="parent-" + entry, source_row_id="row-" + entry,
+                              group_id="group-" + node, split="train")
+        binding = dict(selector=selector, source_row_id="row-" + entry, group_id="group-" + node,
+                       parent_input_id="parent-" + entry, split="train", document_text_sha256=hit["text_sha256"],
+                       char_start=0, char_end=len(text), byte_start=0, byte_end=len(text.encode()),
+                       legal_id=hit["legal_id"])
+        hosts[selector["source_span_id"]] = dict(binding=binding, node=node, document_text=text)
+        targets[node] = dict(selector=selector, section_node_cid=node,
+                             char_start=len(text)-len(line), char_end=len(text))
+    parts.binding_for = parents.__getitem__
+    first, second, absent = [f"sha256:{i:064x}" for i in (4, 5, 77)]
+    original = targets[second]
+    view = _response_view()
+    term = dict(view, day_statement=_day_statement(days=91))
+    terms = [view]*4 + [term, view]
+    nodes = [second, first, absent, second, second, second]
+    expected = [original, original, original, targets.get(first, original), original, dict(original, char_start=1)]
+    answer = pilot.recover_indexed_dated_action_wording(terms, section_node_cids=nodes, **args)
+    return answer, dict(terms=terms, originals=expected, hosts=hosts,
+                        release_id=page["release_id"], partitions=parts)
+
+
+def test_dated_origin_scores_one_exact_interval_after_retrieval(tmp_path, monkeypatch):
+    answer, options = _dated_origins(tmp_path, monkeypatch)
+    frozen = deepcopy((answer, options["hosts"], options["originals"]))
+    result = pilot.compare_dated_action_origins(answer, **options)
+    assert (answer, options["hosts"], options["originals"]) == frozen
+    assert result["answer_sha256"] == pilot._digest(answer)
+    assert result["originals_sha256"] == pilot._digest(options["originals"])
+    assert result["counts"]["global"] == {"withheld": 6}
+    assert result["counts"]["scoped"] == {"same_occurrence": 1, "different_occurrence": 2, "withheld": 3}
+    good, ambiguous, absent, swapped, missing, shifted = result["section_rows"]
+    assert good["position_loss"] == 0 and good["text_exact"] and good["lookup"] == "unique_fragment"
+    assert good["original_sha256"] == good["returned_sha256"]
+    assert ambiguous["lookup"] == "multiple_alignments" and absent["lookup"] == missing["lookup"] == "no_match"
+    assert swapped["text_exact"] and not shifted["text_exact"]
+    assert swapped["status"] == shifted["status"] == "different_occurrence"
+    for i, original in enumerate(options["originals"]):
+        n = original["char_end"] - original["char_start"]
+        assert result["rows"][i]["position_loss"] == n
+        if i:
+            row = result["section_rows"][i]
+            assert row["position_loss"] == n and row["returned_sha256"] != row["original_sha256"]
+    assert not any(result[k] for k in ("formalized", "training_qualified", "legal_authority", "proof_authority",
+                                       "admitted", "source_semantics_verified", "semantic_acceptance"))
+
+
+def test_dated_origin_accepts_whole_and_does_not_hide_global_with_bad_section(tmp_path, monkeypatch):
+    answer, options = _dated_origins(tmp_path, monkeypatch, whole=True)
+    result = pilot.compare_dated_action_origins(answer, **options)
+    assert result["rows"][1]["status"] == result["section_rows"][0]["status"] == "same_occurrence"
+    assert result["section_rows"][0]["lookup"] == "unique_span"
+    assert result["section_rows"][1]["status"] == "withheld"
+    assert result["rows"][5]["status"] == "different_occurrence"
+    assert result["rows"][4]["status"] == "withheld"
+
+
+@pytest.mark.parametrize("change", [
+    "wrong_scope", "authority", "release", "split", "population", "extra_global", "node_order",
+    "query_order", "drop_spelling", "false_zero", "global_count", "terms", "no_host", "host_hash",
+    "host_bytes", "host_chars", "parent", "graph", "node", "selector", "original_node", "original_interval",
+    "relative_utf8", "absolute_utf8", "bool", "float", "relation", "quote", "wrong_text",
+    "outer_selector", "ambiguous_return", "lost_containment", "alias",
+])
+def test_dated_origin_refuses_inconsistent_trace(tmp_path, monkeypatch, change):
+    answer, options = _dated_origins(tmp_path, monkeypatch)
+    row = answer["section_rows"][0]
+    where = row["containment"]
+    original = options["originals"][0]
+    host = options["hosts"][original["selector"]["source_span_id"]]
+    binding = host["binding"]
+    if change == "wrong_scope":
+        answer["schema"] = "legal-uscode-indexed-printed-day-wording/v1"
+    elif change == "authority":
+        answer["training_qualified"] = True
+    elif change == "release":
+        options["release_id"] += "1"
+    elif change == "split":
+        answer["population"]["split"] = "test"
+    elif change == "population":
+        answer["population"]["entry_cids_sha256"] = "b"*64
+    elif change == "extra_global":
+        answer["rows"].append(answer["rows"][0])
+    elif change == "node_order":
+        answer["section_context"]["node_cids_sha256"] = "a"*64
+    elif change == "query_order":
+        row["options"].reverse()
+    elif change == "drop_spelling":
+        row["options"].pop()
+    elif change == "false_zero":
+        row["options"][0]["alignments"] = False
+    elif change == "global_count":
+        answer["rows"][0]["alignments"] += 1
+    elif change == "terms":
+        options["terms"][0] = options["terms"][4]
+    elif change == "no_host":
+        options["hosts"].clear()
+    elif change == "host_hash":
+        host["document_text"] = host["document_text"].replace("É", "È")
+    elif change == "host_bytes":
+        binding["byte_end"] = binding["char_end"]
+    elif change == "host_chars":
+        binding["char_start"] = False
+    elif change == "parent":
+        binding["group_id"] += "x"
+    elif change == "graph":
+        answer["traces"][0]["section_nodes"].clear()
+    elif change == "node":
+        host["node"] = "sha256:" + "f"*64
+    elif change == "selector":
+        where["selector"]["coordinate_report_sha256"] = "3"*64
+    elif change == "original_node":
+        original["section_node_cid"] = "sha256:" + "f"*64
+    elif change == "original_interval":
+        original["char_start"] = True
+    elif change == "relative_utf8":
+        where["relative"]["byte_start"] = where["relative"]["char_start"]
+    elif change == "absolute_utf8":
+        where["document"]["byte_end"] = where["document"]["char_end"]
+    elif change == "bool":
+        row["alignments"] = True
+    elif change == "float":
+        where["document"]["char_start"] = float(where["document"]["char_start"])
+    elif change == "relation":
+        where["relation"] = "whole_span"
+    elif change == "quote":
+        where["quote_sha256"] = "0"*64
+    elif change == "wrong_text":
+        row["text"] += " extra"
+    elif change == "outer_selector":
+        row["selector"] = where["selector"]
+    elif change == "ambiguous_return":
+        answer["rows"][0].update(text=row["text"], containment=where)
+    elif change == "lost_containment":
+        row["containment"] = None
+    elif change == "alias":
+        answer["section_rows"][3] = dict(row, text="copied")
+    else:
+        pytest.fail(change)
+    with pytest.raises(pilot.Refusal):
+        pilot.compare_dated_action_origins(answer, **options)

@@ -1,5 +1,22 @@
 # Current handoff
 
+## Check the physical source of a restored dated response
+
+The [position check](guides/uscode_source_coordinates.md#score-the-exact-position-of-a-dated-response)
+connects the 349 conditional Lean cases to the existing U.S. Code index.
+Each worker can replay all three saved lookup pages offline. All 16
+[companion files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/08d6522ba3f5ca03803a5b77fa25570ade26bfc9/experiments/20261218-ipfs-uscode-dated-origins-v1)
+passed anonymous readback. The replay checked 2,792 global and scoped
+outcomes and six identical-word substitutions. A wrong index digest
+was refused. The substitutions lost 886 characters of location credit
+despite zero wording errors.
+
+The integrated comparison at `123c24c1caa2ac2986e075d30544b488268d8dfb`
+passed 4,682 distinct local tests. The ordinary suite covered 4,263
+and the native suite covered 1,493 with 1,074 in common. This observation
+reuses earlier proof and model outputs. The 928 unresolved questions,
+independent interpretation review and held-out evaluation remain open.
+
 ## Reopen a consistent set of proof records
 
 The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) now
