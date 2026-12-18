@@ -11814,6 +11814,13 @@ Ranked reviewed retrieval applies independently selected formal exclusions
 to the complete packed context. The V3 and V4 preparers refuse a context if
 expanding its governing definitions reintroduces an excluded formal view.
 
+The physical training and held-out evaluation handoffs recheck the
+caller's review, admission, source rows, split and exposure selections
+once physical replay closes. They also recheck the existing consumer
+and split-policy implementation identities. The signed fictional cases
+exercise unchanged inputs and changes observed at the law descriptor
+close. The earlier source, graph, occurrence and dataset pins still apply.
+
 The source-bound Native corpus observer joins the live conditional build to
 the independently selected V4 graph and its verified local corpus rows.
 Each occurrence records its complete typed IR digest and checked
