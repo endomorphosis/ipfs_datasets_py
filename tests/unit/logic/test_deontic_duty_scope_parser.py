@@ -52,6 +52,7 @@ def test_scope_helper_selects_exact_original_clause_slices(separator):
     'The Secretary shall display "notice; the Clerk shall retain records".',
     "The Secretary shall (unless the Clerk objects; the Director concurs) publish notice.",
     "The Secretary shall publish notice and the Clerk shall retain records.",
+    "The Secretary shall publish notice if approval is granted and the Director may grant a waiver; the Clerk shall retain records.",
 ])
 def test_ambiguous_or_unsupported_scope_abstains_without_inventing_ranges(source):
     assert _explicit_duty_scope_ranges(source) == []
@@ -71,6 +72,27 @@ def test_right_hand_leading_qualifier_has_local_source_ownership(prefix, slot, b
     assert [item["raw_text"] for item in getattr(norms[1], slot)] == [body]
     for row in rows:
         assert_local_records(row, [row["condition_details"], row["exception_details"], row["cross_reference_details"]])
+
+
+@pytest.mark.parametrize("connector,slot", [("if", "condition_details"), ("unless", "exception_details")])
+@pytest.mark.parametrize("owner", [0, 1])
+def test_subordinate_modal_in_trailing_qualifier_belongs_to_its_semicolon_duty(connector, slot, owner):
+    body = "the Director may grant a waiver"
+    clauses = ["The Secretary shall publish notice", "the Clerk must retain records"]
+    clauses[owner] += f" {connector} {body}"
+    source = "; ".join(clauses)
+
+    ranges = _explicit_duty_scope_ranges(source)
+    assert [source[start:end] for start, end in ranges] == clauses
+    rows = extract_normative_elements(source + ".")
+    assert [row["subject"] for row in rows] == [["Secretary"], ["Clerk"]]
+    assert [row["modal"] for row in rows] == ["shall", "must"]
+    assert [row["action"] for row in rows] == [["publish notice"], ["retain records"]]
+    assert [row["support_span"] for row in rows] == [list(span) for span in ranges]
+    assert [item["raw_text"] for item in rows[owner][slot]] == [body]
+    assert rows[1 - owner][slot] == []
+    for row in rows:
+        assert_local_records(row, [row["condition_details"], row["exception_details"]])
 
 
 def test_repeated_operative_text_uses_each_dutys_actual_occurrence():

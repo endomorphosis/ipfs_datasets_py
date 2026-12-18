@@ -720,6 +720,11 @@ class LeanKernelOutcome:
             )
         if (self.result.status is ResultStatus.PROVED) != self.receipt.accepted:
             raise LeanKernelError("outcome status does not match receipt acceptance")
+        exceeded = self.result.exceeded_bounds
+        if self.receipt.accepted and exceeded:
+            raise LeanKernelError(
+                "accepted outcome usage exceeds its request bounds: " + ", ".join(exceeded)
+            )
         ceiling = _lean_result_ceiling(self.result.authority, self.result.status)
         if authority_rank(self.result.translation_ceiling) > authority_rank(ceiling):
             raise LeanKernelError("outcome result exceeds the Lean translation ceiling")

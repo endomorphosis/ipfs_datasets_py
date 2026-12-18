@@ -415,3 +415,36 @@ def test_equal_text_from_another_physical_parent_cannot_replace_review_context(f
     case["arguments"]["expected_context_population"] = other["arguments"]["expected_context_population"]
     with pytest.raises(ValueError):
         owner.prepare_parent_definition_review_evidence_v1(**case["arguments"])
+
+
+@pytest.mark.parametrize("stage", ["candidate_replay", "artifact_inventory"])
+def test_parent_context_index_request_substitution_refused(fixtures, case, monkeypatch, stage):
+    args = case["arguments"]
+    prepare = owner.prepare_parent_definition_review_evidence_v1
+    expected = prepare(**args)
+    context_inputs = args["context_inputs"]
+    genuine = context_inputs[0]
+    different = {**genuine, "dependency_requests": fixtures.review.different_dependency_requests()}
+    if stage == "candidate_replay":
+        context_inputs[0] = different
+        with pytest.raises(ValueError, match="context packet failed"):
+            prepare(**args)
+        target, name = owner.adapter, "validate_parent_definition_only_candidate_v1"
+        replacement = genuine
+    else:
+        target, name = owner, "_parent_artifact_inventory"
+        replacement = different
+    operation = getattr(target, name)
+
+    def replace_at_stage(*args, **kwargs):
+        result = operation(*args, **kwargs)
+        context_inputs[0] = replacement
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(target, name, replace_at_stage)
+        with pytest.raises(ValueError, match="context packet failed|context inputs changed"):
+            prepare(**args)
+    assert context_inputs[0] is replacement
+    context_inputs[0] = genuine
+    assert canonical_dag_json_bytes(prepare(**args)) == canonical_dag_json_bytes(expected)

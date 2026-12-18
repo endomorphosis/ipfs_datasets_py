@@ -1874,6 +1874,21 @@ def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
             return []
         heads = [match for match in _EXPLICIT_MODAL_HEAD_RE.finditer(sentence, start, end)
                  if match.start("modal") in top_level]
+        if len(heads) > 1:
+            clause = sentence[start:end]
+            details = extract_condition_details(clause) + extract_exception_details(clause)
+            subordinate_modals = set()
+            for item in details:
+                if start + item["clause_span"][0] < heads[0].end("modal"):
+                    continue
+                body_start, body_end = (start + offset for offset in item["span"])
+                subordinate = _EXPLICIT_MODAL_HEAD_RE.match(sentence, body_start, body_end)
+                # An exact modal starting a trailing qualifier belongs to that
+                # qualifier. A compound candidate may contain another duty.
+                if (subordinate and sentence[subordinate.end():body_end].strip()
+                        and not re.search(r"\b(?:and|or|nor|but)\b", subordinate.group("subject"), re.IGNORECASE)):
+                    subordinate_modals.add(subordinate.span("modal"))
+            heads = [head for head in heads if head.span("modal") not in subordinate_modals]
         if len(heads) != 1:
             return []
         head = heads[0]

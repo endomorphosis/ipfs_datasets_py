@@ -3882,6 +3882,41 @@ def test_lean_outcome_cannot_raise_translation_ceiling():
         replace(outcome, result=elevated)
 
 
+@pytest.mark.parametrize(("usage_field", "bound_field"), [
+    ("elapsed_ms", "timeout_ms"),
+    ("steps", "max_steps"),
+    ("peak_memory_bytes", "max_memory_bytes"),
+    ("output_bytes", "max_output_bytes"),
+])
+def test_lean_outcome_refuses_replayed_accepted_proof_usage_over_bounds(usage_field, bound_field):
+    from dataclasses import replace
+
+    outcome, calls, request = _bound_lean_outcome()
+    assert calls and outcome.receipt.accepted and outcome.result.status is ResultStatus.PROVED
+    assert outcome.result.bounds == request.bounds
+    limit = getattr(request.bounds, bound_field)
+
+    exact = replace(outcome.result, usage=replace(outcome.result.usage, **{usage_field: limit}))
+    assert replace(outcome, result=exact).receipt == outcome.receipt
+
+    exceeded = replace(exact, usage=replace(exact.usage, **{usage_field: limit + 1}))
+    assert exceeded.exceeded_bounds == (bound_field,)
+    with pytest.raises(LeanKernelError, match=f"accepted outcome usage exceeds.*{bound_field}"):
+        replace(outcome, result=exceeded)
+
+
+def test_lean_outcome_retains_reported_overrun_on_a_failed_proof():
+    from dataclasses import replace
+
+    outcome, calls, request = _bound_lean_outcome(stdout="")
+    assert calls and not outcome.receipt.accepted
+    usage = replace(outcome.result.usage, output_bytes=request.bounds.max_output_bytes + 1)
+    replayed = replace(outcome, result=replace(outcome.result, usage=usage))
+    assert replayed.result.exceeded_bounds == ("max_output_bytes",)
+    assert replayed.result.status is outcome.result.status
+    assert replayed.receipt == outcome.receipt
+
+
 @pytest.mark.parametrize("authority, status, error", [
     ("satisfiability", "satisfiable", "outcome result authority"),
     ("theorem", "disproved", "outcome result status"),

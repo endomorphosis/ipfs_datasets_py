@@ -669,3 +669,72 @@ def test_public_input_mutation_fence_rejects_changes_after_genuinely_replayed_co
     monkeypatch.setattr(owner, "_context", mutate)
     with pytest.raises(ValueError, match="changed"):
         assess(owner, case)
+
+
+@pytest.fixture(scope="module")
+def structured_support_data(helper, prepared, signed_endpoints):
+    data = dict(prepared, inputs=signed_endpoints["inputs"],
+                definition_observations=signed_endpoints["definition_observations"])
+    data["companion"] = helper.prepare(data["inputs"])
+    return data
+
+
+def structured_support_case(owner, data, structured_support, *, bom=False):
+    support = json.dumps(structured_support, indent=2, ensure_ascii=True).encode("utf-8") + b"\r\n"
+    if bom:
+        support = b"\xef\xbb\xbf" + support
+    assert sha(support) != owner.norm_definition_applicability_sha256(structured_support)
+    support_id = "fixture:alternate-applicability-support"
+    decisions = choices(owner, data)
+    decisions[0]["evidence_refs"] = [{"artifact_id": support_id, "sha256": sha(support)}]
+    declaration = owner._declaration(data["companion"], data["subject"], data["inputs"],
+                                      decisions, DECLARED)
+    selected = signed_case(owner, data, declaration)
+    selected["evidence_artifacts"][support_id] = support
+    return selected
+
+
+@pytest.mark.parametrize("support_kind", [
+    "companion", "original-assessment", "current-assessment", "signed-claim", "bom-signed-claim",
+    "independent-json",
+])
+def test_pure_support_rejects_reencoded_known_bodies(owner, structured_support_data,
+                                                    signed_endpoints, support_kind):
+    data = structured_support_data
+    endpoint = data["inputs"]["definitions"][0]["review_evidence"]
+    current = signed_endpoints["current"][0]["current_assessment"]
+    assert wire(current) != wire(endpoint["assessment"])
+    claim = endpoint["assessment_inputs"]["reviews"][0]
+    structured_support = {
+        "companion": data["companion"],
+        "original-assessment": endpoint["assessment"],
+        "current-assessment": current,
+        "signed-claim": claim,
+        "bom-signed-claim": claim,
+        "independent-json": {"observations": ["Fictional independent applicability context."]},
+    }[support_kind]
+    case = structured_support_case(owner, data, structured_support, bom=support_kind == "bom-signed-claim")
+    report = assess_pure(owner, case, signed_endpoints["current"])
+    assert_unapplied(report)
+
+    independent = support_kind == "independent-json"
+    assert report["common_body_authenticated_under_selected_trust"] is independent
+    if independent:
+        assert report["common_body_content_status"] == "valid_declared_content"
+        assert report["content_blockers"] == []
+    else:
+        assert report["common_body_content_status"] == "rejected"
+        assert any("aliases source/common bytes" in blocker for blocker in report["content_blockers"])
+
+
+def test_public_support_rejects_reencoded_signed_source_claim(owner, structured_support_data):
+    data = structured_support_data
+    claim = data["inputs"]["definitions"][0]["review_evidence"]["assessment_inputs"]["reviews"][0]
+    report = assess(owner, structured_support_case(owner, data, claim))
+    assert report["counts"]["authenticated_authority_claims"] == 2
+    assert report["current_definition_endpoint_prerequisites_satisfied"] is True
+    assert_unapplied(report)
+    assert report["common_body_content_status"] == "rejected"
+    assert report["common_body_authenticated_under_selected_trust"] is False
+    assert report["partial_declaration_custody_prerequisites_satisfied_under_selected_trust"] is False
+    assert any("aliases source/common bytes" in blocker for blocker in report["content_blockers"])

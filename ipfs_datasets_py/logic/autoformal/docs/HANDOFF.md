@@ -1,5 +1,25 @@
 # Current handoff
 
+## Verify definition reviews and saved decoder inputs
+
+Definition-review replay retains the exact reviewed context and dependency
+request. Applicability requires independent support even when an earlier
+review record is serialized with different formatting.
+
+Decoder build preflight binds saved rows to the original source and frozen
+checkpoint, as well as the prepared-input digest in current comparison plans.
+The historical v1 synthetic archive retains its original schema and evidence
+scope. Offline readback joined 3,024 rows across 14 saved runs.
+
+Typed Lean outcome replay rejects an accepted result whose reported use
+exceeds the requested limits. Semicolon-linked duties retain a trailing
+condition or exception that contains a subordinate modal. Leading qualifiers
+with their own competing modal remain outside this parser correction.
+
+The 1,123 selected local software cases passed. The Lean tests use authored
+compiler output, and decoder readback executed neither inference nor builds.
+Independent Title 10 review and comparative model evidence remain pending.
+
 ## Keep a title and an excluded surname together
 
 The LIR-23 checks cover document segmentation, literal exclusion spans,
