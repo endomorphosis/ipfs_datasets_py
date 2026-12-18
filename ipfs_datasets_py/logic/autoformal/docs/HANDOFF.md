@@ -1,5 +1,58 @@
 # Current handoff
 
+## Keep fixture identities out of statutory admission
+
+The reviewed V2 and V3 profiles now check the identities in the
+[declaration, typed expression and signed reviews](guides/legal_norm_content_adjudication_v1.md#reviewed-statutory-provenance).
+Changing the three physical source IDs and the declared provenance used
+to give a fictional component both training and evaluation credit. Both
+paths now refuse that declaration. A fixture review can still authenticate
+under the supplied test keys while leaving statutory use blocked.
+
+The 34 local controls use synthetic inputs and ephemeral keys. They
+supply no Title 10 review, independent reviewer credentials or proof.
+
+## Bind the signed definition edition in the V12 fixture
+
+The shared fictional reviewed-norm fixture now takes its governing
+edition from the validated definition source before it builds dependency
+commitments or signs reviews. When the fixture supplies its own source,
+the edition is still the original fictional edition. The published
+V2 and V3 admission checks continue to refuse mismatches.
+
+The 136 local software cases include the V2 and V3 edition
+refusals, file-backed V3 source binding, and signed V5 input preparation.
+The original-parent physical V12 replay advanced past fixture setup
+and reached its existing 120-second work deadline. The private
+scheduler drained and the attempt was retained. Complete physical
+V12 decoder qualification remains open.
+
+## Keep the proof binding aligned with the supplied artifact
+
+The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence)
+now reads the caller's evidence before selecting the obligation and receipt.
+Eleven cases reproduced a changed statement or premise list during that
+read, including an edit made while opening the receipt. The builder
+rejects those changes. The cache schema and stored digests stay unchanged.
+These checks use fictional evidence and exercise the offline fixture
+loader. They grant no new proof or statutory authority.
+
+## Recheck physical sources between signed binding replays
+
+Bound-source admission fully replays signed history at opening and after
+current review. In between, complete aligned histories can reopen their
+pinned Parquet parents and replay the original producer receipts. The
+intermediate check retains whole-file digests, FD and path identity,
+detached inputs, and the source review backend identity. Histories with
+unresolved receipts or ambiguous file descriptors use the full replay.
+
+The 23 local cases cover legacy and official inputs, current
+revocation, same-inode byte changes, a missing receipt, and signed V5
+software preparation. On the same fictional V5 fixture, the two runs
+returned identical prepared bytes. The readback run did ten full source
+replays and fresh file checks at all five intermediate boundaries. The full
+replay arm ran fifteen complete replays. Full physical V12 decoder qualification remains open.
+
 ## Recheck child branches before publishing a parent
 
 The [outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
@@ -12010,12 +12063,24 @@ The archive selection stays outside the producer's arguments.
 
 Reviewed retrieval checkpoint loading and saved separating-anchor recall verify each objective cell against its ordered endpoint pair and recorded relationship. Unknown and analogy cells stay outside both masks. The loader also verifies the recorded mask digests and counts. Later eligibility requires fresh reviewed replay.
 
+Saved retention replay compares normalized source text across the enrolled held-out population and the retained TRAIN examples before scoring rich context. The regression cases cover identical text and case or whitespace changes under different example identities.
+
+Saved rich retention replay requires a valid lowercase SHA-256 for the prepared producer records and compares it with the recorded producer call. The original prepared input bytes remain outside this replay.
+
+Reviewed checkpoint restore checks recorded optimizer progress against the same input-consistency rule used by the fitter. Opposite reviewed labels on identical source and formal objective inputs cause refusal when the checkpoint claims training steps. Seed-only diagnostics and consistent fitted checkpoints have passing controls.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
 and split-policy implementation identities. The signed fictional cases
 exercise unchanged inputs and changes observed at the law descriptor
 close. The earlier source, graph, occurrence and dataset pins still apply.
+
+Reviewed norm preparation checks the governing definition's source edition
+against the declaration's selected governing edition. The check uses the
+validated source-version record before preparing the review subject.
+Normative source uses retain their own edition identities for the existing
+cross-edition comparisons.
 
 The source-bound Native corpus observer joins the live conditional build to
 the independently selected V4 graph and its verified local corpus rows.
@@ -12035,6 +12100,13 @@ two-element list containing its path and raw bytes. V4 checks the compiled inven
 and reconstructs the declaration bindings from the executed inputs before joining
 them to the current verified corpus rows. The resulting observation keeps its
 conditional, historical scope. Proof authority and eligibility stay pending.
+
+The mixed-sort reconstruction diagnostics replay both retained §7214
+alternatives through the existing sorted relational validator. Each
+self-comparison matches all 111 typed paths. Both cross-comparisons keep
+the same signature and ordered roles. Their typed structures differ even
+after accounting for binder renaming. Equality operands retain their binder paths separately
+from predicate roles. Both alternatives remain unreviewed.
 
 The installed mixed-sort preservation test swaps two same-sort role labels
 in a separate Lean source witness. The original project closes five checks

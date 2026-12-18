@@ -2380,8 +2380,13 @@ def test_bound_mixed_norm_component_replays_current_source_and_exact_v3_preparat
     assert reviewed["training_mask"] == reviewed["evaluation_gold_mask"] == 0
 
 
-@pytest.mark.parametrize("when", ("after_preparation", "after_current_reviews"))
-def test_bound_mixed_admission_rechecks_file_after_replay(owner, tmp_path, monkeypatch, when):
+@pytest.mark.parametrize(("when", "filename"), [
+    *((when, filename) for when in ("after_preparation", "after_current_reviews")
+      for filename in ("laws.parquet", "artifacts.parquet", "original.json", None)),
+    ("after_preparation", "missing-original.json"),
+])
+def test_bound_mixed_admission_rechecks_file_after_replay(owner, tmp_path, monkeypatch, when, filename):
+    from ipfs_datasets_py.logic import profile_g
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
     from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
 
@@ -2394,9 +2399,11 @@ def test_bound_mixed_admission_rechecks_file_after_replay(owner, tmp_path, monke
                   expected_preparation_sha256=report["norm_preparation_sha256"],
                   preparation_inputs=arguments["norm_preparation_inputs"],
                   at_time_utc=arguments["binding_replay_inputs"]["history_replay_inputs"]["at_time_utc"])
-    file = tmp_path / "laws.parquet"
-    old = file.read_bytes()
-    inode = file.stat().st_ino
+    missing_receipt = filename == "missing-original.json"
+    file = None if filename is None else tmp_path / ("original.json" if missing_receipt else filename)
+    saved = tmp_path / "held-original-receipt.json"
+    old = None if file is None else file.read_bytes()
+    inode = None if file is None else file.stat().st_ino
     calls = []
     target, method = ((admission, "prepare_reviewed_norm_admission_v3") if when == "after_preparation"
                       else (owner, "_require_current_binding_reviews"))
@@ -2405,8 +2412,13 @@ def test_bound_mixed_admission_rechecks_file_after_replay(owner, tmp_path, monke
     def modify(*args, **kwargs):
         value = original(*args, **kwargs)
         calls.append(when)
-        file.write_bytes(old[:-1] + bytes([old[-1] ^ 1]))
-        assert file.stat().st_ino == inode and file.stat().st_size == len(old)
+        if file is None:
+            monkeypatch.setattr(profile_g, "Ed25519PublicKey", None)
+        elif missing_receipt:
+            file.rename(saved)
+        else:
+            file.write_bytes(old[:-1] + bytes([old[-1] ^ 1]))
+            assert file.stat().st_ino == inode and file.stat().st_size == len(old)
         return value
 
     pin = owner.bound_norm_component_inputs_sha256(handoff)
@@ -2415,14 +2427,69 @@ def test_bound_mixed_admission_rechecks_file_after_replay(owner, tmp_path, monke
         with pytest.raises(contracts.CorpusContractError) as caught:
             owner.validate_bound_norm_component_for_admission_v1(handoff, replay, admission_version="v3")
     finally:
-        file.write_bytes(old)
+        if missing_receipt and saved.exists():
+            saved.rename(file)
+        elif file is not None:
+            file.write_bytes(old)
     assert calls == [when] and owner.bound_norm_component_inputs_sha256(handoff) == pin
     causes = []
     error = caught.value
     while error is not None:
         causes.append(str(error))
         error = error.__cause__
-    assert "independent complete parent SHA256 differs" in causes
+    if filename is None:
+        assert any("differs from complete" in cause or "current source binding reviews are not current" in cause
+                   for cause in causes)
+    elif missing_receipt:
+        assert "original source file became unavailable during intermediate source custody" in causes
+    else:
+        message = ("independent complete parent SHA256 differs" if filename == "laws.parquet"
+                   else "independent source file SHA256 differs")
+        assert message in causes
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_bound_mixed_admission_keeps_both_full_source_replays(owner, tmp_path, monkeypatch, available):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    case = _lir02_complete_case(tmp_path, owner, mixed=True)
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare_mixed(owner, arguments)
+    handoff = {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+               "preparation_inputs": arguments}
+    replay = {"preparation": report["norm_preparation"],
+              "expected_preparation_sha256": report["norm_preparation_sha256"],
+              "preparation_inputs": arguments["norm_preparation_inputs"],
+              "at_time_utc": arguments["binding_replay_inputs"]["history_replay_inputs"]["at_time_utc"]}
+    validate = owner.validate_source_bindings
+    current_review = owner._require_current_binding_reviews
+    calls = []
+
+    def observe_replay(*args, **kwargs):
+        calls.append("full source replay")
+        return validate(*args, **kwargs)
+
+    def observe_current_review(*args, **kwargs):
+        calls.append("current review")
+        return current_review(*args, **kwargs)
+
+    monkeypatch.setattr(owner, "validate_source_bindings", observe_replay)
+    monkeypatch.setattr(owner, "_require_current_binding_reviews", observe_current_review)
+    if not available:
+        monkeypatch.setattr(owner, "_recheck_bound_alignment_files", lambda replay: False)
+
+    identity, digest = owner.validate_bound_norm_component_for_admission_v1(handoff, replay, admission_version="v3")
+    assert identity["bound_component_report_sha256"] == handoff["expected_report_sha256"]
+    assert digest == owner.bound_norm_component_inputs_sha256(handoff)
+    assert calls == ["full source replay"] * (1 if available else 2) + ["current review", "full source replay"]
+
+    def forbid_backend():
+        pytest.fail("an invalid bound report reached the optional backend")
+
+    monkeypatch.setattr(owner, "_bound_review_backend_identity", forbid_backend)
+    with pytest.raises(contracts.CorpusContractError, match="bound component report commitment differs"):
+        owner.validate_bound_norm_component_for_admission_v1(
+            {**handoff, "expected_report_sha256": "0" * 64}, replay, admission_version="v3")
 
 
 def test_bound_mixed_norm_component_rechecks_parent_bytes_after_preparation(owner, tmp_path, monkeypatch):

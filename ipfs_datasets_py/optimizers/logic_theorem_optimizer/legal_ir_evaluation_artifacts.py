@@ -2187,6 +2187,10 @@ def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows,
             {key: receipt[key] for key in expected}):
         raise InvalidEvaluationArtifactError("normal retention rich input receipt transport or budget differs")
 
+    records_digest = receipt["prepared_records_sha256"]
+    if type(records_digest) is not str or re.fullmatch(r"[0-9a-f]{64}", records_digest) is None:
+        raise InvalidEvaluationArtifactError("normal retention rich prepared records digest must be SHA-256")
+
     selection, source_rows = _reviewed_retention_source_contexts(
         rows, commitment["source_contexts_sha256"], inputs.REVIEWED_DECODER_SOURCE_PROFILE,
         scope="normal retention rich",
@@ -2310,7 +2314,9 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     same case and says nothing about source fidelity or legal correctness.
     Runtime observations retain the saved producer callback and comparison
     wall clocks. Model compute, monetary cost, and legal acceptance remain
-    unmeasured.
+    unmeasured. Saved rich context must also keep the enrolled heldout
+    source texts separate from the observed TRAIN examples under the
+    split owner's normalized content identity.
     The normal source-producer route also replays its
     observed input commitments: only checkpoint artifacts and their derived
     profile ID may vary. Generic callbacks require the same literal profile.
@@ -2371,6 +2377,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
 
     def capture_rich_training_context(payload, config, heldout, references):
         # This is a saved observation check, not a fresh TRAIN review replay.
+        from .legal_ir_eval_splits import _content_hash as split_source_content_hash
         from .legal_structured_retrieval import (
             AGGREGATE_CONTEXT_V4_PROFILE, _screen_reviewed_heldout_context,
         )
@@ -2486,6 +2493,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                                 "complete governing TRAIN definition missing from saved context")
         require(receipt["retrieved_example_ids"] == sorted(observed_ids),
                 "retention TRAIN example identities differ from their saved commitment")
+        heldout_source_hashes = {split_source_content_hash(row["source_text"]) for row in references}
+        require(heldout_source_hashes.isdisjoint(
+                    split_source_content_hash(example["source_text"]) for example in complete_examples.values()),
+                "retention TRAIN examples share heldout source text")
         try:
             _screen_reviewed_heldout_context(
                 list(retrieval.values()), heldout_evaluation=heldout, reference_rows=references)

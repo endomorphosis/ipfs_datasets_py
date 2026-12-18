@@ -969,6 +969,79 @@ def _bound_component_trust_selection(value):
     return value.get(selection)
 
 
+def _bound_review_backend_identity():
+    from inspect import getattr_static
+    from . import legal_graph_review
+    try:
+        from .. import profile_g
+    except (ImportError, OSError, RuntimeError):
+        return None
+    key_loader = getattr_static(profile_g.Ed25519PublicKey, 'from_public_bytes', None)
+    if key_loader is None:
+        return None
+    operations = (profile_g.Ed25519PublicKey, key_loader, profile_g.verify_ed25519_artifact, profile_g.signing_cid,
+                  profile_g.profile_g_cid, legal_graph_review._verify_signature, legal_graph_review._assess_reviews,
+                  _assess_binding_reviews)
+    return tuple((operation, getattr(getattr(operation, '__func__', operation), '__code__', None))
+                 for operation in operations)
+
+
+def _recheck_bound_alignment_files(history_replay):
+    """Reopen fully replayed aligned sources at the intermediate fence.
+
+    The caller has already validated the complete detached history. An
+    incomplete file population keeps the full replay, including the existing
+    handling of unresolved receipts. The final admission fence independently
+    regenerates the complete history after current review.
+    """
+    from . import legal_parent_parquet_pages as pages
+    from . import legal_producer_lineage as lineage
+
+    documents = [epoch['adjudication_replay_inputs'] for epoch in
+                 (history_replay['genesis_inputs'], *history_replay['revision_steps'])]
+    parents, reports = {}, {}
+    for document in documents:
+        if application._replay_profile(document):
+            return False
+        alignment = document['alignment_replay_inputs']
+        if any(type(item['raw_bytes']) is not bytes for item in alignment['document_inputs']):
+            return False
+        base_inputs = alignment['base_replay_inputs']
+        witnesses = base_inputs['lineage_inputs']['witness_manifest']
+        checked = base_inputs['lineage_report']
+        observations = checked['producer_report_observations']
+        inventories = checked['parent_row_inventories']
+        if (checked['parent_profile'] != 'pagewise_v2' or checked['parent_file_issues']
+                or [item['descriptor'] for item in observations] != witnesses['reports']
+                or any(item['issues'] for item in observations)
+                or len(inventories) != len(witnesses['parents'])
+                or any(item is None or item['descriptor'] != parent['descriptor']
+                       for item, parent in zip(inventories, witnesses['parents'], strict=True))):
+            return False
+        descriptors = [base_inputs['parent_text_views_inputs']['parent_descriptor'],
+                       *(parent['descriptor'] for parent in witnesses['parents'])]
+        for descriptor in descriptors:
+            if parents.setdefault(descriptor['local_path'], descriptor) != descriptor:
+                return False
+        for descriptor in witnesses['reports']:
+            if reports.setdefault(descriptor['local_path'], descriptor) != descriptor:
+                return False
+    if not parents or not reports:
+        return False
+    try:
+        for descriptor in reports.values():
+            report, issues = lineage._load_report(descriptor)
+            if report is None or issues:
+                _fail('original producer report changed during intermediate source custody')
+        for descriptor in parents.values():
+            with pages._opened(descriptor):
+                pass
+    except FileNotFoundError as error:
+        raise contracts.CorpusContractError(
+            'original source file became unavailable during intermediate source custody') from error
+    return True
+
+
 def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admission_inputs, *,
         admission_version, current_source_binding_trust=None):
     """Replay source custody and any pinned current trust supplied for this use.
@@ -1025,9 +1098,32 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         if fingerprint(detached) != commitment:
             _fail('bound component replay inputs changed during validation')
 
+    def check_replayed_source(message):
+        closing = validate_source_bindings(inputs['binding_report'], **replay)
+        if _digest(closing['manifest']) != inputs['expected_binding_manifest_sha256']:
+            _fail(message)
+
+    def check_preparation_source(review_backend):
+        check_detached_source()
+        if (review_backend is not None and review_backend == _bound_review_backend_identity()
+                and _recheck_bound_alignment_files(history_inputs)):
+            if review_backend != _bound_review_backend_identity():
+                _fail('source review backend changed during intermediate source custody')
+        else:
+            check_replayed_source('bound component source, current trust, explicit inputs or preparation owners changed')
+        check_detached_source()
+
     def prepare_from_detached_source(**arguments):
+        if embedded:
+            recheck = check_detached_source
+        else:
+            review_backend = _bound_review_backend_identity()
+
+            def recheck():
+                check_preparation_source(review_backend)
+
         return _prepare_bound_norm_component(**arguments, mixed_sort=admission_version == 'v3',
-            check_detached_source=check_detached_source if embedded else None)
+            check_detached_source=recheck)
 
     try:
         inputs = detached['preparation_inputs']
@@ -1055,12 +1151,10 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     _require_current_binding_reviews(checked, detached['preparation_inputs'], preparation['at_time_utc'],
         trust_observations=trust_observations)
     if not embedded:
-        # Keep both original preparation observations. Downstream trust may
-        # run after them and the same path can then denote different bytes.
+        # Independently regenerate the entire file-backed history after the
+        # current trust decision, even after a successful intermediate readback.
         check_detached_source()
-        closing = validate_source_bindings(inputs['binding_report'], **replay)
-        if _digest(closing['manifest']) != inputs['expected_binding_manifest_sha256']:
-            _fail('source binding changed during current review')
+        check_replayed_source('source binding changed during current review')
     if fingerprint(bound_component_inputs) != commitment:
         _fail('bound component replay inputs changed during validation')
     check_detached_source()

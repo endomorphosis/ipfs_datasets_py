@@ -18,6 +18,11 @@ top-level schema declarations even if a later duplicate key tries to hide
 one. An independent record may reference a draft, and a draft may accompany
 qualifying process evidence.
 
+An authenticated source-binding declaration and its review records establish
+source custody for the selected meaning proposal. Neither those records nor
+the complete source-binding report can supply the separate process evidence
+required for reviewed training or held-out evaluation.
+
 The original attachment bytes still determine each signed digest. Other
 opaque evidence keeps its existing validation rules. Its contents and the
 reviewer's actual independence still require substantive review.
@@ -135,3 +140,26 @@ No actual statutory adjudication or supplied human review is created by publicat
 ## Exact raw-artifact coordinate views
 
 Within one preparation, identical raw_artifact.sha256 requires one extracted_view.sha256 across caller source identities. A different view requires an explicit physical coordinate alignment contract, which this profile does not support; disjoint occurrences in the same view remain supported even under different source_id values, and equal wording does not merge different raw artifacts. The [focused software evidence](../../../../../docs/autoformalization/evidence/legal-ir-reviewed-source-raw-view-identity-20261115.json) records the exact 24-case scope and separate failures; fictional signed review mechanics grant no human/statutory, native proof, training or corpus authority.
+
+## Reviewed statutory provenance
+
+In the complete V2 and mixed V3 profiles, a statutory declaration
+cannot retain explicit fixture identities. Preparation checks the
+component, interpretation, governing context, source actors, units,
+historical aliases, document revisions, typed expression, definition
+evidence and versioned cross references. Assessment also checks the
+selected policy and process, participating reviewers, their keys and
+the evidence they cite. The latter check can block permitted uses
+and both masks even when all signatures authenticate.
+
+The checks recognize the fixture and fictional labels in structured
+IDs and versions, including `fixture:`, `fictional:`, `fictional-` and
+`fictional_` prefixes, plus `did:example:` signer identifiers. They
+leave source text, rationale, predicate names and unrelated registry
+entries alone. Explicit `fictional_fixture` records still exercise
+the complete software path with zero training and evaluation masks.
+
+Removing a marker cannot establish statutory origin or reviewer
+competence. Verify the underlying source, trust roots, legal meaning,
+applicability and permitted use independently. Replay new assessments
+with the current producer pins and retain historical reports as issued.

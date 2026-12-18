@@ -1715,6 +1715,69 @@ def test_direct_official_history_reaches_only_permitted_consumer_uses(direct_off
         assert observed == [rows]
 
 
+@pytest.mark.parametrize(
+    ("attachment", "keep_process_evidence", "operation"),
+    [("manifest", False, "training"), ("group", False, "heldout_evaluation"),
+     ("collection", False, "training"), ("collection", True, "heldout_evaluation")],
+)
+def test_direct_official_consumer_requires_process_evidence_separate_from_source_binding(
+        direct_official_mixed_source_handoff, attachment, keep_process_evidence, operation):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    original, handoff = direct_official_mixed_source_handoff
+    current = fixture.cloned(original)
+    source_binding = handoff["preparation_inputs"]["binding_report"]
+    assert source_binding["manifest"]["counts"]["declared_structured_bindings"] >= 3
+    document = {
+        "manifest": source_binding["manifest"],
+        "group": source_binding["records"][0],
+        "collection": source_binding,
+    }[attachment]
+    artifact_id = "fixture:source-binding-custody"
+    raw = norm._wire(document)
+    reference = {"artifact_id": artifact_id, "sha256": fixture.fixture.sha(raw)}
+    current["evidence"][artifact_id] = raw
+    for claim in current["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            refs = obligation["evidence_refs"]
+            assert refs[0]["artifact_id"] == current["declaration"]["component_id"]
+            assert len(refs) > 1
+            if not keep_process_evidence:
+                del refs[1:]
+            refs.append(deepcopy(reference))
+    fixture.fixture.reviewed_resign_v2(current)
+    fixture.assert_signatures_valid(current)
+
+    _, admission, _, rows, options = reviewed_public_mixed_consumer_case(operation=operation, current=current)
+    assessed = admission.assess_reviewed_norm_admission_v3(**options["admission_inputs"])
+    assert assessed["review_authority"]["authenticated_evidence_count"] == 2
+    assert assessed["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(
+        rows, **options, bound_component_inputs=handoff)
+    receipt = binding.receipt()
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+    observed = []
+    consume = owner.consume_reviewed_source_span_binding_v3
+    validation = dict(reviewed_validation_inputs(options), bound_component_inputs=handoff, consumer=observed.append)
+    if keep_process_evidence:
+        assert receipt["status"] == "ready"
+        consume(binding, rows, **validation)
+        assert observed == [rows]
+    else:
+        assert receipt["status"] == "blocked"
+        assert receipt["permitted_uses"] == []
+        assert {blocker["reason"] for blocker in receipt["blockers"]} == {
+            "semantic_admission_not_eligible", "operation_not_reviewed_permitted",
+        }
+        assert assessed["blockers"] == [
+            "whole_body_and_independent_process_evidence_required_for_each_review_obligation",
+        ]
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="batch is blocked"):
+            consume(binding, rows, **validation)
+        assert observed == []
+
+
 @pytest.mark.parametrize("revoke_during_callback", [False, True], ids=["current-source", "revoked-at-exit"])
 def test_direct_official_heldout_evaluation_replays_source_bound_reviews(
         direct_official_mixed_source_handoff, revoke_during_callback):

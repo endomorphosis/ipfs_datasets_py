@@ -596,7 +596,7 @@ def _restore_reviewed(checkpoint, *, _admission_version=None):
         and checkpoint["schema"] == contract["schema"], "closed reviewed retrieval checkpoint required")
     _require(checkpoint["implementation"] == _reviewed_implementation(version),
              "reviewed retrieval source pins differ")
-    _reviewed_arrays(checkpoint["training_handoff"], _admission_version=version)
+    arrays = _reviewed_arrays(checkpoint["training_handoff"], _admission_version=version)
     _require(checkpoint["training_handoff_sha256"] == checkpoint_digest(checkpoint["training_handoff"]),
              "reviewed training handoff identity differs")
     config = checkpoint["config"]
@@ -615,6 +615,8 @@ def _restore_reviewed(checkpoint, *, _admission_version=None):
     _require(type(progress) is dict and set(progress) == {"optimizer_steps", "optimizer_state_retained"}
              and type(progress["optimizer_steps"]) is int and 0 <= progress["optimizer_steps"] <= 10000
              and progress["optimizer_state_retained"] is False, "invalid reviewed optimizer progress")
+    if progress["optimizer_steps"]:
+        _require_distinguishable_reviewed_inputs(*arrays)
     with torch.device("cpu"):
         model = _model(torch, config)
     _require(checkpoint["initial_model_state_sha256"] == checkpoint_digest(_state(model)),

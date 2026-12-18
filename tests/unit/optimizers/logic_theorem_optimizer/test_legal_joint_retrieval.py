@@ -1212,6 +1212,32 @@ def test_reviewed_fit_refuses_opposite_labels_on_identical_inputs_before_model(m
         retrieval.train_reviewed_retriever_v4(*args, **inputs, steps=1, joint_dimension=8)
 
 
+
+def test_reviewed_restore_rejects_training_claim_on_indistinguishable_opposite_labels(tmp_path):
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
+
+    case = owner.fixtures.reviewed_pair_fixture_v4(cross_relation="incompatible")
+    args, inputs = owner.reviewed_mask_arguments_v2(case)
+    original = retrieval.train_reviewed_retriever_v4(*args, **inputs, steps=0, joint_dimension=8)
+    checkpoint = original["checkpoint"]
+    assert original["report"]["training_executed"] is False
+    assert checkpoint["training_handoff"]["reviewed_pair_labels_authenticated"] is True
+    original_path = tmp_path / "seed-only.json"
+    digest = retrieval.save_checkpoint(checkpoint, original_path)
+    assert retrieval.load_checkpoint(original_path, expected_sha256=digest) == checkpoint
+
+    contradictory = copy.deepcopy(checkpoint)
+    contradictory["progress"]["optimizer_steps"] = 1
+    assert contradictory["training_handoff"] == checkpoint["training_handoff"]
+    # The selected bytes retain the authentic review and seed state while claiming
+    # progress the producer refuses for this exact training handoff.
+    raw = retrieval._raw(contradictory) + b"\n"
+    path = tmp_path / "impossible-progress.json"
+    path.write_bytes(raw)
+    with pytest.raises(ValueError, match="opposite reviewed labels on identical objective inputs"):
+        retrieval.load_checkpoint(path, expected_sha256=hashlib.sha256(raw).hexdigest())
+
+
 def test_reviewed_v4_source_query_preparation_retains_authenticated_context_set():
     """A heldout source query must preserve the real fictional V4 pair domain."""
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner

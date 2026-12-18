@@ -4641,3 +4641,76 @@ def test_reload_preserves_previous_selection_on_failed_record_scan(
     assert cache.cids() == (original.content_cid,)
     assert cache.profiles() == (original.profile,)
     assert cache.get_by_profile(original.profile) == original
+
+
+@pytest.mark.parametrize("read_on", ["context", "claim", "request", "attempt", "result"])
+@pytest.mark.parametrize("change", ["unchanged", "obligation", "receipt-assumptions"])
+def test_proof_binding_reads_caller_evidence_before_decoding_receipt(read_on, change):
+    from collections.abc import Mapping
+
+    artifact, receipt, binding, _ = _bound_fixture()
+    artifact_data = artifact.to_dict()
+    header = receipt.to_dict()
+    fields = {key: deepcopy(binding[key]) for key in ("context", "claim", "request", "attempt", "result")}
+    source = fields[read_on]
+    reads = []
+
+    class ObservedWire(Mapping):
+        def __iter__(self):
+            reads.append(read_on)
+            if change == "obligation":
+                artifact_data["proof_obligations"][0]["statement"] = "False"
+            elif change == "receipt-assumptions":
+                header["assumption_ids"].append("assumption:changed-during-evidence-read")
+            return iter(source)
+
+        def __len__(self):
+            return len(source)
+
+        def __getitem__(self, key):
+            return source[key]
+
+    fields[read_on] = ObservedWire()
+    if change == "unchanged":
+        actual = build_legal_proof_binding(artifact_data, header, **fields)
+        assert stable_digest(actual) == stable_digest(binding)
+    else:
+        with pytest.raises(LegalProofIntegrityError, match="complete evidence chain|does not bind|obligation differs"):
+            build_legal_proof_binding(artifact_data, header, **fields)
+    assert reads == [read_on]
+
+
+@pytest.mark.parametrize("read_on", ["artifact", "receipt"])
+@pytest.mark.parametrize("change", [False, True], ids=["stable", "edit-other-envelope"])
+def test_proof_binding_checks_the_pair_of_caller_envelopes(read_on, change):
+    from collections.abc import Mapping
+
+    artifact, receipt, binding, _ = _bound_fixture()
+    envelopes = {"artifact": artifact.to_dict(), "receipt": receipt.to_dict()}
+    fields = {k: binding[k] for k in ("claim", "request", "attempt", "result", "context")}
+    observed = envelopes[read_on]
+    edits = []
+
+    class PairRead(Mapping):
+        def __iter__(self):
+            if change and not edits:
+                edits.append(read_on)
+                if read_on == "artifact":
+                    envelopes["receipt"]["assumption_ids"].append("assumption:from-artifact")
+                else:
+                    envelopes["artifact"]["proof_obligations"][0]["statement"] = "False"
+            return iter(observed)
+
+        def __len__(self):
+            return len(observed)
+
+        def __getitem__(self, key):
+            return observed[key]
+
+    envelopes[read_on] = PairRead()
+    if change:
+        with pytest.raises(LegalProofIntegrityError, match="complete evidence chain|artifact changed|does not bind"):
+            build_legal_proof_binding(**envelopes, **fields)
+        assert edits == [read_on]
+    else:
+        assert build_legal_proof_binding(**envelopes, **fields) == binding

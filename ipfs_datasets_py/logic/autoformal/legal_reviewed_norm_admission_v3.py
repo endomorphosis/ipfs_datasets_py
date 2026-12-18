@@ -125,9 +125,9 @@ def _reviewed_units(body, source_inputs, relational_inputs):
         occurrence = source._bind_occurrence_to_parent(
             source._occurrence_shape(unit["occurrence"]), parent, extracted_text)
         source_uses.add(unit, version, occurrence)
-        if body["provenance_kind"] == "statutory":
-            _need(not any(str(version[key]).startswith("fixture:") for key in ("source_id", "release_id", "provision_id")),
-                  "fictional source identities cannot be promoted to statutory evidence")
+        if unit["kind"] == "definition":
+            _need(parent["edition"] == body["governing_context"]["governing_edition"],
+                  "governing definition source edition differs from the declared governing edition")
         ir_inputs = relational_inputs[identity]
         _keys(ir_inputs, {"request_raw", "report", "expected_report_sha256"}, "complete relational replay inputs")
         report = _validate_relational(relational, unit["relational_profile"], ir_inputs,
@@ -287,6 +287,7 @@ def _reviewed_body(body, source_inputs, relational_inputs):
         version = ref["version"]
         _need(versions.setdefault(key, version) == version, "conflicting dependency versions")
         artifacts[key] = ref["dependency_sha256"]
+    legacy._require_reviewed_provenance(body, units)
     legacy._reviewed_definition_dependencies(body, units)
     # The artifact manifest can be acyclic even when the reviewed units are not.
     # Match the incremental owner's dependent-to-dependency relation.
@@ -387,6 +388,7 @@ def assess_reviewed_norm_admission_v3(preparation, registry, policy, reviews, *,
         and row["status"] == "authenticated" for row in authority["reviews"])]
     if not _distinct_pair(current, keys):
         blockers.append("independent_review_roles_missing")
+    blockers.extend(legacy._reviewed_identity_blockers(body, detached["policy"], detached["reviews"]))
     body_ref = {"artifact_id": body["component_id"], "sha256": prepared["declaration_sha256"]}
     evidence = detached["evidence_artifacts"]
     if evidence.get(body["component_id"]) != norm._wire(body):

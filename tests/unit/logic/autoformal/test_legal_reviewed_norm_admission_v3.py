@@ -228,6 +228,34 @@ def test_mixed_preparation_refuses_resealed_invalid_typed_utf8_range(sibling, mi
         prepare(sibling, mixed_case)
 
 
+@pytest.mark.parametrize("conflict", ["declaration-edition", "definition-edition"])
+def test_mixed_admission_requires_the_governing_definition_edition(sibling, mixed_case, conflict):
+    declaration = mixed_case["declaration"]
+    other_edition = "fictional-earlier-edition"
+    if conflict == "declaration-edition":
+        declaration["governing_context"]["governing_edition"] = other_edition
+    else:
+        definition = next(unit for unit in declaration["units"] if unit["kind"] == "definition")
+        original = definition["source_version"]
+        source = mixed_case["source_inputs"][definition["unit_id"]]
+        raw_sha256 = original["raw_artifact"]["sha256"]
+        view_sha256 = original["extracted_view"]["sha256"]
+        definition["source_version"] = sources.build_source_version(
+            source_id=original["source_id"], release_id=original["release_id"],
+            edition=other_edition, provision_id=original["provision_id"],
+            **source, expected_raw_sha256=raw_sha256, expected_extracted_sha256=view_sha256,
+            media_type=original["raw_artifact"]["media_type"],
+            extraction_profile=original["extracted_view"]["extraction_profile"],
+            normalization_profile=original["extracted_view"]["normalization_profile"])
+        occurrence = definition["occurrence"]
+        definition["occurrence"] = sources.build_source_occurrence(
+            definition["source_version"], extracted_text=source["extracted_text"],
+            expected_raw_sha256=raw_sha256, expected_extracted_sha256=view_sha256,
+            **{field: occurrence[field] for field in ("start_char", "end_char", "start_utf8", "end_utf8")})
+    with pytest.raises(ValueError, match="governing definition source edition differs from the declared governing edition"):
+        prepare(sibling, mixed_case)
+
+
 def test_full_fictional_definition_object_use_and_mixed_use_replay(sibling, mixed_case, tmp_path):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation_owner
@@ -2236,3 +2264,35 @@ def test_reviewed_v3_reconciles_supplied_source_or_ir_dependency_bytes(
         case, lambda **kwargs: assess(sibling, case, **kwargs),
         artifact_field, observation,
     )
+
+
+def test_reviewed_v3_changing_source_ids_cannot_promote_a_fictional_component(sibling, mixed_case):
+    fixture.relabel_reviewed_fixture_sources(mixed_case)
+    with pytest.raises(ValueError, match="fictional source identities"):
+        mixed_case["preparation"] = prepare(sibling, mixed_case)
+        refresh_signed_reviews(mixed_case, sibling)
+        report = assess(sibling, mixed_case)
+        pytest.fail(f"fixture relabelled with masks {report['training_mask']}/{report['evaluation_gold_mask']}")
+
+
+
+@pytest.mark.parametrize("field", ["occurrence_alias", "node_id", "signature_id", "definition_evidence"])
+def test_reviewed_v3_statutory_label_with_one_fixture_identity(sibling, mixed_case, field):
+    fixture.synthetic_reviewed_ids(mixed_case, field=field)
+    with pytest.raises(ValueError, match="fictional source identities"):
+        prepare(sibling, mixed_case)
+
+
+@pytest.mark.parametrize("field", [None, "review_key_id", "review_evidence"])
+def test_reviewed_v3_statutory_review_identities(sibling, mixed_case, field):
+    fixture.synthetic_reviewed_ids(mixed_case, field=field)
+    mixed_case["preparation"] = prepare(sibling, mixed_case)
+    refresh_signed_reviews(mixed_case, sibling)
+    report = assess(sibling, mixed_case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"]
+    if field is None:
+        assert report["blockers"] == [] and not report["human_identity_and_competence_verified"]
+    else:
+        assert report["blockers"] == ["fictional_identity_promoted_to_statutory_evidence"]
+        assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+        assert report["permitted_uses"] == [] and not report["semantic_use_eligible"]

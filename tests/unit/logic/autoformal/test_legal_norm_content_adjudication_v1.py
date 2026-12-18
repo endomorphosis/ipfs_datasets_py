@@ -926,7 +926,7 @@ def reviewed_norm_fixture_v2(owner, *, fixture_namespace="act-v1", source_texts=
     declaration = {"schema": "legal-reviewed-norm-declaration/v2", "component_id": component_id,
         "provenance_kind": "fictional_fixture", "interpretation_id": instrument_id + "/selected-interpretation",
         "governing_context": {"jurisdiction": "fictional-jurisdiction", "instrument_id": governing_instrument_id or instrument_id,
-            "governing_edition": "fictional-edition-1", "legal_as_of_utc": EVALUATED,
+            "governing_edition": units[0]["source_version"]["edition"], "legal_as_of_utc": EVALUATED,
             "valid_from_utc": REVIEWED_START, "valid_until_utc": REVIEWED_END},
         "units": units, "definition_uses": definition_uses,
         "cross_references": [] if cross_references is None else deepcopy(cross_references),
@@ -1008,6 +1008,15 @@ def reviewed_case_v2(reviewed_base_v2):
 def assess_reviewed_fixture_v2(owner, case, **overrides):
     args, inputs = reviewed_assessment_arguments_v2(owner, case)
     return owner.assess_reviewed_norm_admission_v2(*args, **dict(inputs, **overrides))
+
+
+def test_reviewed_v2_requires_the_governing_definition_edition(owner, reviewed_case_v2):
+    case = reviewed_case_v2
+    case["declaration"]["governing_context"]["governing_edition"] = "fictional-earlier-edition"
+    reviewed_refresh_manifest_v2(case)
+    with pytest.raises(ValueError, match="governing definition source edition differs from the declared governing edition"):
+        owner.prepare_reviewed_norm_admission_v2(
+            case["declaration"], **reviewed_prepare_arguments_v2(case))
 
 
 def test_reviewed_v2_complete_fictional_transition_uses_full_sources_and_typed_ir(owner, reviewed_case_v2):
@@ -2529,3 +2538,159 @@ def test_reviewed_v2_reconciles_supplied_source_or_ir_dependency_bytes(
         case, lambda **kwargs: assess_reviewed_fixture_v2(owner, case, **kwargs),
         artifact_field, observation,
     )
+
+
+def relabel_reviewed_fixture_sources(case, *, alias=None):
+    """Use neutral physical IDs, optionally retaining one explicit alias."""
+    from ipfs_datasets_py.logic.autoformal import corpus_source as sources
+
+    declaration = case["declaration"]
+    declaration["provenance_kind"] = "statutory"
+    marker = [{"alias_id": "fixture:historical", "status": "declared_alias", "reason": "Prior ID"}]
+    for index, unit in enumerate(declaration["units"]):
+        inputs = case["source_inputs"][unit["unit_id"]]
+        raw, text = inputs["raw_bytes"], inputs["extracted_text"]
+        version = sources.build_source_version(
+            source_id=f"example:source-{index}", release_id="example:release",
+            edition=unit["source_version"]["edition"], provision_id=f"example:section-{index}",
+            raw_bytes=raw, expected_raw_sha256=sha(raw), extracted_text=text,
+            expected_extracted_sha256=sha(text.encode()),
+            historical_aliases=marker if index == 1 and alias == "version_alias" else [],
+            extraction_profile="identity/v1", normalization_profile="identity/v1", media_type="text/plain",
+        )
+        occurrence = sources.build_source_occurrence(
+            version, expected_raw_sha256=sha(raw), extracted_text=text,
+            expected_extracted_sha256=sha(text.encode()), start_char=0, end_char=len(text),
+            historical_aliases=marker if index == 1 and alias == "occurrence_alias" else [],
+            start_utf8=0, end_utf8=len(text.encode()),
+        )
+        unit.update(source_version=version, occurrence=occurrence)
+        for use in declaration["definition_uses"]:
+            if use["use_unit_id"] == unit["unit_id"]:
+                use["use_occurrence_cid"] = occurrence["record_cid"]
+
+
+def test_reviewed_v2_changing_source_ids_cannot_promote_a_fictional_component(owner, reviewed_case_v2):
+    relabel_reviewed_fixture_sources(reviewed_case_v2)
+    with pytest.raises(ValueError, match="fictional source identities"):
+        reviewed_refresh_signed_preparation_v2(owner, reviewed_case_v2)
+        report = assess_reviewed_fixture_v2(owner, reviewed_case_v2)
+        pytest.fail(f"fixture relabelled with masks {report['training_mask']}/{report['evaluation_gold_mask']}")
+
+
+
+def synthetic_reviewed_ids(case, *, field=None):
+    """Rebuild the signed-test inputs with just one marked identity, keeping the fictional prose."""
+    from ipfs_datasets_py.logic.autoformal import legal_relational_norm_v1 as relational
+    from ipfs_datasets_py.logic.syntax_core import ast
+
+    def rename(value):
+        if type(value) is dict:
+            return {key: rename(item) for key, item in value.items()}
+        if type(value) is list:
+            return [rename(item) for item in value]
+        if type(value) is str and value.startswith(("fixture:", "fictional-")):
+            return value.replace("fixture:", "example:", 1).replace("fictional-", "example-", 1)
+        return value
+
+    old = case["declaration"]
+    body = case["declaration"] = rename(old)
+    actor = body["source_actors"][0]
+    actor["signer_did"] = "did:localtest:author"
+    for target in [body, actor, body["governing_context"], body["units"][1]]:
+        if field in target:
+            target[field] = "fixture:original"
+    if field == "signer_did":
+        actor["signer_did"] = "did:example:author"
+    if field == "jurisdiction":
+        body["governing_context"]["jurisdiction"] = "fictional-jurisdiction"
+    if field == "definition_evidence":
+        body["definition_uses"][1]["evidence_refs"][0]["artifact_id"] = REVIEWED_PROCESS_ID
+    if field in ("dependency_artifact_id", "version", "cross_evidence"):
+        evidence = deepcopy(body["definition_uses"][0]["evidence_refs"])
+        if field == "cross_evidence":
+            evidence[0]["artifact_id"] = REVIEWED_PROCESS_ID
+        dependency_id = "fixture:dep" if field == "dependency_artifact_id" else "example:dep"
+        body["cross_references"] = [{
+            "from_unit_id": body["units"][1]["unit_id"], "dependency_artifact_id": dependency_id,
+            "version": "fictional-v1" if field == "version" else "example-v1",
+            "dependency_sha256": sha(b"crosswalk"), "evidence_refs": evidence,
+        }]
+        case["evidence"][dependency_id] = b"crosswalk"
+    for bucket in ("source_inputs", "relational_inputs"):
+        case[bucket] = {rename(key): data for key, data in case[bucket].items()}
+    for unit in body["units"]:
+        inputs = case["relational_inputs"][unit["unit_id"]]
+        request = json.loads(inputs["request_raw"])
+        expression = rename(request["expression"])
+        if unit is body["units"][-1]:
+            if field == "node_id":
+                expression["root"]["node_id"] = "fixture:root"
+            if field == "signature_id":
+                expression["signature"]["signature_id"] = "fixture:signature"
+            if field == "expression_id":
+                expression["expression_id"] = "fixture:expression"
+        expression["content_digest"] = ""
+        request["expression"] = ast.TypedExpression.from_dict(expression).to_dict()
+        raw = wire(request)
+        if unit.get("relational_profile") == relational.MIXED_PROFILE:
+            report = relational.prepare_mixed_relational_norm_v1(raw, expected_request_sha256=sha(raw))
+            digest = relational.mixed_relational_norm_report_sha256(report)
+        else:
+            report = relational.prepare_relational_norm_v1(raw, expected_request_sha256=sha(raw))
+            digest = relational.relational_norm_report_sha256(report)
+        assert [row["typed_path"] for row in report["structural_mapping"]] == [
+            row["typed_path"] for row in unit["coverage"]]
+        inputs.update(request_raw=raw, report=report, expected_report_sha256=digest)
+        unit["relational_request_sha256"] = sha(raw)
+    relabel_reviewed_fixture_sources(case, alias=field)
+    registry, policy = case["registry"], case["policy"]
+    case["evidence"].pop(old["component_id"])
+    case["evidence"][rename(REVIEWED_PROCESS_ID)] = case["evidence"][REVIEWED_PROCESS_ID]
+    registry["process_id"] = policy["process_id"] = (
+        "fixture:process" if field == "process_id" else "example:process")
+    if field != "policy_id":
+        policy["policy_id"] = rename(policy["policy_id"])
+    for index, (key, claim, signer) in enumerate(zip(registry["keys"], case["reviews"], case["signers"], strict=True)):
+        key["scope_ids"] = [body["governing_context"]["jurisdiction"]]
+        for name in ("principal_id", "key_id"):
+            if index or field != "review_" + name:
+                key[name] = claim[name] = rename(key[name])
+        if index or field != "review_id":
+            claim["review_id"] = rename(claim["review_id"])
+        if index or field != "review_did":
+            key["signer_did"] = "did:localtest:reviewer-" + str(index)
+            case["signers"][index] = type(signer)(key["signer_did"], signer.private_key)
+        for obligation in claim["context_closure"]["obligations"]:
+            if field != "review_evidence":
+                obligation["evidence_refs"][1]["artifact_id"] = rename(REVIEWED_PROCESS_ID)
+
+
+@pytest.mark.parametrize("field", [
+    "component_id", "principal_id", "signer_did", "jurisdiction", "instrument_id",
+    "document_revision", "source_artifact_id", "ir_artifact_id", "version_alias",
+    "occurrence_alias", "definition_evidence", "expression_id", "signature_id", "node_id",
+    "dependency_artifact_id", "version", "cross_evidence",
+])
+def test_reviewed_v2_statutory_label_with_one_fixture_identity(owner, reviewed_case_v2, field):
+    synthetic_reviewed_ids(reviewed_case_v2, field=field)
+    with pytest.raises(ValueError, match="fictional source identities"):
+        reviewed_refresh_signed_preparation_v2(owner, reviewed_case_v2)
+
+
+@pytest.mark.parametrize("field", [None, "process_id", "policy_id", "review_principal_id",
+                                   "review_key_id", "review_id", "review_did", "review_evidence"])
+def test_reviewed_v2_statutory_review_identities(owner, reviewed_case_v2, field):
+    # Synthetic scope only. No legal evidence, human decisions or production records.
+    synthetic_reviewed_ids(reviewed_case_v2, field=field)
+    reviewed_refresh_signed_preparation_v2(owner, reviewed_case_v2)
+    report = assess_reviewed_fixture_v2(owner, reviewed_case_v2)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"]
+    assert "fictional" in report["units"][0]["source_text"]
+    if field is None:
+        assert report["blockers"] == []
+        assert not report["human_identity_and_competence_verified"]
+    else:
+        assert report["blockers"] == ["fictional_identity_promoted_to_statutory_evidence"]
+        assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+        assert report["permitted_uses"] == [] and not report["semantic_use_eligible"]

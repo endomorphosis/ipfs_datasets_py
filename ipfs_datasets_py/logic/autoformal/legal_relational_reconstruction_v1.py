@@ -19,6 +19,7 @@ import stat
 
 SCHEMA = "legal-relational-reconstruction-comparison/v1"
 PROFILE = "paired-valid-authored-relational-structure-diagnostics/v1"
+MIXED_COMPARISON_PROFILE = "paired-valid-authored-mixed-relational-structure-diagnostics/v1"
 MAX_REQUEST_BYTES = 524288
 MAX_REPORT_BYTES = 8 * 1024 * 1024
 MAX_OUTPUT_BYTES = 4 * 1024 * 1024
@@ -146,7 +147,7 @@ def _pairs(entries):
     return result
 
 
-def _request(raw, expected):
+def _request(raw, expected, *, mixed=False):
     _pin(expected, "request raw bytes")
     _need(type(raw) is bytes and 0 < len(raw) <= MAX_REQUEST_BYTES, "bounded original request bytes required")
     _need(hashlib.sha256(raw).hexdigest() == expected, "independent request transport pin differs")
@@ -157,8 +158,10 @@ def _request(raw, expected):
         raise RelationalReconstructionError("bounded duplicate-free request UTF8 JSON required") from error
     request = _copy(request, MAX_REQUEST_BYTES)
     _wire(request, MAX_REQUEST_BYTES)
-    _need(type(request) is dict and set(request) == _REQUEST_FIELDS
-          and request["schema"] == "legal-relational-norm-request/v1"
+    fields = _REQUEST_FIELDS | {"profile"} if mixed else _REQUEST_FIELDS
+    schema = "legal-mixed-relational-norm-request/v1" if mixed else "legal-relational-norm-request/v1"
+    _need(type(request) is dict and set(request) == fields
+          and request["schema"] == schema
           and request["interpretation_status"] == "authored_unreviewed_declaration"
           and request["source_binding"] is None
           and type(request["expression"]) is dict and type(request["argument_roles"]) is list,
@@ -168,7 +171,7 @@ def _request(raw, expected):
 
 def _preflight(reference_report, candidate_report, reference_request_raw, candidate_request_raw,
                expected_reference_request_sha256, expected_candidate_request_sha256,
-               expected_reference_report_sha256, expected_candidate_report_sha256):
+               expected_reference_report_sha256, expected_candidate_report_sha256, *, mixed=False):
     _pin(expected_reference_report_sha256, "reference full report")
     _pin(expected_candidate_report_sha256, "candidate full report")
     reference = _copy(reference_report, MAX_REPORT_BYTES)
@@ -177,8 +180,8 @@ def _preflight(reference_report, candidate_report, reference_request_raw, candid
     _need(_digest(reference, MAX_REPORT_BYTES) == expected_reference_report_sha256
           and _digest(candidate, MAX_REPORT_BYTES) == expected_candidate_report_sha256,
           "independent complete report pin differs")
-    _request(reference_request_raw, expected_reference_request_sha256)
-    _request(candidate_request_raw, expected_candidate_request_sha256)
+    _request(reference_request_raw, expected_reference_request_sha256, mixed=mixed)
+    _request(candidate_request_raw, expected_candidate_request_sha256, mixed=mixed)
     return reference, candidate
 
 
@@ -284,7 +287,7 @@ def _declared_projection(expression, mapping, signature):
     return result
 
 
-def _features(expression, report):
+def _features(expression, report, *, mixed=False):
     """Flat diagnostic facts; the existing AST owns all syntax and typing."""
     mapping = report["structural_mapping"]
     _need(type(mapping) is list and 0 < len(mapping) <= MAX_FEATURE_ROWS,
@@ -300,12 +303,15 @@ def _features(expression, report):
               "derived typed path order or kind differs from authoritative mapping")
         if kind == "binder":
             _need(original.get("binder_name") == binder_name and original.get("typed_sort") == binder_sort["name"]
-                  and original.get("native_sort") is None, "derived binder differs from authoritative mapping")
+                  and (original["renderer_sort"] == binder_sort["name"] if mixed else original["native_sort"] is None),
+                  "derived binder differs from authoritative mapping")
         else:
             _need(original.get("node_id") == node_id, "derived node ID differs from authoritative mapping")
         row = {key: [] if key in _LIST_FEATURES else None for key in _FEATURE_FIELDS}
-        row.update(kind=kind, node_id=node_id, native_path=original["native_path"],
+        row.update(kind=kind, node_id=node_id, native_path=None if mixed else original["native_path"],
                    modal_ancestry=list(modal_ancestry), connective_ancestry=list(connective_ancestry), **facts)
+        if mixed:
+            row["renderer_path"] = original["renderer_path"]
         if binder_name is not None:
             row.update(binder_name=binder_name, sort=binder_sort)
         result.append({"typed_path": path, "features": row})
@@ -318,10 +324,11 @@ def _features(expression, report):
                      sort=None if node.sort is None else node.sort.to_dict(),
                      modal_ancestry=modal_ancestry, connective_ancestry=connective_ancestry)
         if kind == "variable":
-            _need(node.symbol in bound and argument is not None, "lexically bound predicate argument required")
+            _need(node.symbol in bound and (mixed or argument is not None),
+                  "lexically bound mixed operand required" if mixed else "lexically bound predicate argument required")
             binding = bound[node.symbol]
             row.update(binder_name=node.symbol, binding_quantifier_path=binding["quantifier_path"],
-                       quantifier_kind=binding["quantifier_kind"], **argument)
+                       quantifier_kind=binding["quantifier_kind"], **(argument or {}))
         elif kind == "predicate":
             row.update(predicate_symbol=node.symbol, argument_roles=list(roles[node.symbol]),
                        ordered_child_paths=[path + "/arguments/" + str(index) for index in range(len(node.arguments))])
@@ -363,6 +370,10 @@ def _features(expression, report):
                 visit(child, path + "/arguments/" + str(index), bound, modal_ancestry,
                       (*connective_ancestry, {"typed_path": path, "connective_operator": kind,
                                              "argument_index": index}), depth=depth + 1)
+        elif mixed and kind == "equality":
+            row["ordered_child_paths"] = [path + "/arguments/0", path + "/arguments/1"]
+            for child, child_path in zip(node.arguments, row["ordered_child_paths"], strict=True):
+                visit(child, child_path, bound, modal_ancestry, connective_ancestry, depth=depth + 1)
         else:
             raise RelationalReconstructionError("existing relational fragment has an unsupported feature kind")
 
@@ -372,16 +383,17 @@ def _features(expression, report):
     return result
 
 
-def _ledger(reference, candidate):
+def _ledger(reference, candidate, *, mixed=False):
     ref = {row["typed_path"]: row["features"] for row in reference}
     cand = {row["typed_path"]: row["features"] for row in candidate}
     paths = list(ref) + [path for path in cand if path not in ref]
     _need(len(paths) <= MAX_LEDGER_ROWS, "complete path-union bound exceeded")
     result = []
+    fields = _FEATURE_FIELDS + ("renderer_path",) if mixed else _FEATURE_FIELDS
     for path in paths:
         left, right = ref.get(path), cand.get(path)
         present = left is not None and right is not None
-        differences = [] if not present else [key for key in _FEATURE_FIELDS if key != "node_id" and left[key] != right[key]]
+        differences = [] if not present else [key for key in fields if key != "node_id" and left[key] != right[key]]
         identities = [] if not present or left["node_id"] == right["node_id"] else ["node_id"]
         result.append({"typed_path": path,
                        "presence": "both" if present else "reference_only" if left is not None else "candidate_only",
@@ -414,15 +426,21 @@ def _reference(report, request_raw, request_sha, report_sha, signature, roles, d
 def prepare_relational_reconstruction_comparison_v1(
         reference_report, candidate_report, *, reference_request_raw, candidate_request_raw,
         expected_reference_request_sha256, expected_candidate_request_sha256,
-        expected_reference_report_sha256, expected_candidate_report_sha256):
+        expected_reference_report_sha256, expected_candidate_report_sha256, comparison_profile=PROFILE):
     """Compare two independently replayed valid declarations, never legal truth."""
+    _need(type(comparison_profile) is str and comparison_profile in (PROFILE, MIXED_COMPARISON_PROFILE),
+          "supported explicit relational comparison profile required")
+    mixed = comparison_profile == MIXED_COMPARISON_PROFILE
     reference, candidate = _preflight(reference_report, candidate_report,
         reference_request_raw, candidate_request_raw, expected_reference_request_sha256,
-        expected_candidate_request_sha256, expected_reference_report_sha256, expected_candidate_report_sha256)
+        expected_candidate_request_sha256, expected_reference_report_sha256, expected_candidate_report_sha256,
+        mixed=mixed)
     token = (_digest(reference, MAX_REPORT_BYTES), _digest(candidate, MAX_REPORT_BYTES),
              hashlib.sha256(reference_request_raw).hexdigest(), hashlib.sha256(candidate_request_raw).hexdigest())
     owners = _owners()
     relational, ast, algebra, _, _ = owners
+    validate_relational = (relational.validate_mixed_relational_norm_v1 if mixed
+                           else relational.validate_relational_norm_v1)
     initial_pins = _trusted_pins(owners)
 
     def fence():
@@ -434,11 +452,11 @@ def prepare_relational_reconstruction_comparison_v1(
         return pins
 
     fence()
-    checked_reference = relational.validate_relational_norm_v1(reference, reference_request_raw,
+    checked_reference = validate_relational(reference, reference_request_raw,
         expected_request_sha256=expected_reference_request_sha256,
         expected_report_sha256=expected_reference_report_sha256)
     fence()
-    checked_candidate = relational.validate_relational_norm_v1(candidate, candidate_request_raw,
+    checked_candidate = validate_relational(candidate, candidate_request_raw,
         expected_request_sha256=expected_candidate_request_sha256,
         expected_report_sha256=expected_candidate_report_sha256)
     pins = fence()
@@ -457,15 +475,16 @@ def prepare_relational_reconstruction_comparison_v1(
     left_roles, right_roles = _roles(checked_reference), _roles(checked_candidate)
     left_declared = _declared_projection(left, checked_reference["structural_mapping"], left_signature)
     right_declared = _declared_projection(right, checked_candidate["structural_mapping"], right_signature)
-    left_features, right_features = _features(left, checked_reference), _features(right, checked_candidate)
-    ledger, missing, unexpected = _ledger(left_features, right_features)
+    left_features = _features(left, checked_reference, mixed=mixed)
+    right_features = _features(right, checked_candidate, mixed=mixed)
+    ledger, missing, unexpected = _ledger(left_features, right_features, mixed=mixed)
     family_profile_equal = left.to_dict()["family"] == right.to_dict()["family"] and left.to_dict()["profile"] == right.to_dict()["profile"]
     signature_equal, roles_equal = left_signature == right_signature, left_roles == right_roles
     shared_algebra = algebra.LogicExpressionAlgebra(limits=algebra.AlgebraLimits(max_nodes=4096, max_depth=96))
     alpha_equal = shared_algebra.alpha_equivalent(left.root, right.root)
     fence()
     result = {
-        "schema": SCHEMA, "profile": PROFILE, "status": "unreviewed_valid_relational_pair_compared",
+        "schema": SCHEMA, "profile": comparison_profile, "status": "unreviewed_valid_relational_pair_compared",
         "reference": _reference(checked_reference, reference_request_raw, expected_reference_request_sha256,
             expected_reference_report_sha256, left_signature, left_roles, left_declared),
         "candidate": _reference(checked_candidate, candidate_request_raw, expected_candidate_request_sha256,
@@ -505,7 +524,7 @@ def prepare_relational_reconstruction_comparison_v1(
 def relational_reconstruction_comparison_sha256(report):
     """Hash the complete diagnostic; an internally computed hash grants no trust."""
     _need(type(report) is dict and set(report) == _OUTPUT_FIELDS
-          and report["schema"] == SCHEMA and report["profile"] == PROFILE,
+          and report["schema"] == SCHEMA and report["profile"] in (PROFILE, MIXED_COMPARISON_PROFILE),
           "complete closed relational reconstruction comparison required")
     return _digest(report, MAX_OUTPUT_BYTES)
 

@@ -36,6 +36,7 @@ def _load_fixture():
 
 
 _FIXTURE = _load_fixture()
+mixed_retained_reports = _FIXTURE.mixed_retained_reports
 
 
 def wire(value):
@@ -157,7 +158,7 @@ FEATURE_FIELDS = {
 }
 
 
-def assert_unreviewed(result):
+def assert_unreviewed(result, *, mixed=False):
     assert set(result) == {
         "schema", "profile", "status", "reference", "candidate", "comparisons",
         "signature_diagnostics", "role_diagnostics", "feature_ledger",
@@ -166,7 +167,8 @@ def assert_unreviewed(result):
         "authority", "training_mask", "evaluation_gold_mask", "limitations",
     }
     assert result["schema"] == "legal-relational-reconstruction-comparison/v1"
-    assert result["profile"] == "paired-valid-authored-relational-structure-diagnostics/v1"
+    assert result["profile"] == (owner.MIXED_COMPARISON_PROFILE if mixed
+                                 else "paired-valid-authored-relational-structure-diagnostics/v1")
     assert result["status"] == "unreviewed_valid_relational_pair_compared"
     assert result["valid_input_pair_only"] is True
     assert result["invalid_inputs_refused"] is True
@@ -177,11 +179,12 @@ def assert_unreviewed(result):
     assert type(result["training_mask"]) is int and result["training_mask"] == 0
     assert type(result["evaluation_gold_mask"]) is int and result["evaluation_gold_mask"] == 0
     assert owner.relational_reconstruction_comparison_sha256(result) == digest(result)
+    expected_features = FEATURE_FIELDS | {"renderer_path"} if mixed else FEATURE_FIELDS
     for row in result["feature_ledger"]:
         assert set(row) == {"typed_path", "presence", "reference", "candidate",
                             "declared_features_equal", "declared_differences", "identity_differences"}
         for side in ("reference", "candidate"):
-            assert row[side] is None or set(row[side]) == FEATURE_FIELDS
+            assert row[side] is None or set(row[side]) == expected_features
 
 
 def assert_complete_mapping_union(result, reference, candidate):
@@ -212,6 +215,83 @@ def test_self_pair_retains_complete_authoritative_mapping_and_zero_authority(bas
                and row["identity_differences"] == [] for row in result["feature_ledger"])
     assert validate(result, reference, candidate, left_raw, right_raw) == result
     assert base_request == before
+
+
+@pytest.mark.parametrize(("left", "right"), [(0, 0), (1, 1), (0, 1), (1, 0)])
+def test_retained_mixed_alternatives_replay_the_complete_renderer_and_typed_paths(
+        mixed_retained_reports, left, right):
+    original, comparison = mixed_retained_reports[left], mixed_retained_reports[right]
+    reference, candidate = original["report"], comparison["report"]
+    reference_raw, candidate_raw = original["request_raw"], comparison["request_raw"]
+    options = {"comparison_profile": owner.MIXED_COMPARISON_PROFILE}
+    result = owner.prepare_relational_reconstruction_comparison_v1(
+        reference, candidate, **arguments(reference, candidate, reference_raw, candidate_raw, **options))
+    assert_unreviewed(result, mixed=True)
+    assert_complete_mapping_union(result, reference, candidate)
+    assert result["comparisons"]["family_profile_equal"] is True
+    assert result["comparisons"]["declared_structure_equal"] is (left == right)
+    assert result["comparisons"]["lexical_alpha_structure_equal"] is (left == right)
+    for side, report in (("reference", reference), ("candidate", candidate)):
+        observed = {row["typed_path"]: row[side] for row in result["feature_ledger"] if row[side] is not None}
+        assert len(observed) == len(report["structural_mapping"])
+        for declared in report["structural_mapping"]:
+            row = observed[declared["typed_path"]]
+            assert row["renderer_path"] == declared["renderer_path"]
+            assert row["native_path"] is None
+    assert validate(result, reference, candidate, reference_raw, candidate_raw, **options) == result
+
+
+def test_mixed_diagnostics_distinguish_equality_binding_from_predicate_roles(mixed_retained_reports):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_reconstruction_diagnostics_v1 as diagnostics
+
+    original = mixed_retained_reports[0]
+    reference, reference_raw = original["report"], original["request_raw"]
+    candidate_request = deepcopy(original["request"])
+    equality_path = next(row["typed_path"] for row in reference["structural_mapping"] if row["kind"] == "equality")
+    equality = _FIXTURE._mixed_at(candidate_request["expression"], equality_path)
+    left, right = equality["arguments"]
+    assert left["symbol"] != right["symbol"] and left["sort"] == right["sort"]
+    left["symbol"] = right["symbol"]
+    candidate_raw = wire(_FIXTURE._mixed_reseal_expression(candidate_request))
+    candidate = relational.prepare_mixed_relational_norm_v1(
+        candidate_raw, expected_request_sha256=sha(candidate_raw))
+    options = arguments(reference, candidate, reference_raw, candidate_raw,
+                        comparison_profile=owner.MIXED_COMPARISON_PROFILE)
+    result = diagnostics.prepare_relational_reconstruction_diagnostics_v1(reference, candidate, **options)
+    assert result["profile"] == diagnostics.MIXED_DIAGNOSTICS_PROFILE
+    assert result["comparisons"]["lexical_alpha_structure_equal"] is False
+    assert result["groups"]["predicate_ordered_arguments_roles"]["equal"] is True
+    operands = result["groups"]["ordered_equality_operands"]
+    operand_path = equality_path + "/arguments/0"
+    row = next(item for item in operands["rows"] if item["typed_path"] == operand_path)
+    assert operands["different_paths"] == [operand_path]
+    assert row["different_fields"] == ["binding_quantifier_path"]
+    assert row["reference"]["ordered_child_paths"] == row["candidate"]["ordered_child_paths"] == []
+    assert row["reference"]["sort"] == row["candidate"]["sort"]
+    assert diagnostics.validate_relational_reconstruction_diagnostics_v1(
+        result, reference, candidate, expected_diagnostics_sha256=digest(result), **options) == result
+    operands["equal"] = True
+    with pytest.raises(ValueError, match="diagnostics differ from original-bound regeneration"):
+        diagnostics.validate_relational_reconstruction_diagnostics_v1(
+            result, reference, candidate, expected_diagnostics_sha256=digest(result), **options)
+
+
+def test_mixed_comparison_refuses_cross_profile_inputs_before_loading_owners(
+        mixed_retained_reports, base_fragment, monkeypatch):
+    mixed = mixed_retained_reports[0]
+    legacy, legacy_raw = base_fragment
+    def unexpected_load():
+        pytest.fail("mismatched relational profile reached operation owners")
+
+    monkeypatch.setattr(owner, "_owners", unexpected_load)
+    for profile, ref, raw in (
+        (owner.MIXED_COMPARISON_PROFILE, legacy, legacy_raw),
+        (owner.PROFILE, mixed["report"], mixed["request_raw"]),
+    ):
+        with pytest.raises(ValueError, match="closed authored relational request required"):
+            owner.prepare_relational_reconstruction_comparison_v1(
+                ref, mixed["report"], **arguments(ref, mixed["report"], raw, mixed["request_raw"],
+                comparison_profile=profile))
 
 
 def test_id_only_changes_are_exactly_distinguished_from_declared_and_alpha_structure(base_request):
