@@ -209,6 +209,8 @@ def evaluate(directory, expected_sha256):
     fits = frozen_fits(directory, expected_sha256)
     with (directory / "evaluation-started").open("xb") as stream:
         stream.write(b"heldout becomes exposed; cannot repeat or refit this experiment\n")
+    numerical_fields = ("objective", "families", "projections", "coverage",
+                        "latent", "reconstructed_features")
     results = {}
     for domain in panel.DOMAINS:
         started = time.perf_counter()
@@ -220,6 +222,7 @@ def evaluate(directory, expected_sha256):
         saved, _ = reference._read(next(row["descriptor"] for row in domain_fits if row["backend"] == "reference"))
         initial = _initial_metrics(saved, saved["report"]["initial_parameters_sha256"], training["train"], heldout)
         outcomes = []
+        numerics_by_seed = {}
         audit_inference = audit_training = None
         for fit_row in domain_fits:
             _, _, infer = _backend(fit_row["backend"])
@@ -231,6 +234,10 @@ def evaluate(directory, expected_sha256):
                 raise ValueError("inference changed checkpoint")
             output_path = directory / domain / f"{fit_row['backend']}-{fit_row['seed']}-heldout.json"
             _write(output_path, inference)
+            # Retain exact comparisons of ordered outputs and coverage without
+            # keeping every full inference result in memory for the later join.
+            numerics_by_seed.setdefault(fit_row["seed"], {})[fit_row["backend"]] = {
+                field: _sha(_raw(inference[field])) for field in numerical_fields}
             if fit_row["backend"] == "prepared" and fit_row["seed"] == SEEDS[0]:
                 audit_inference, audit_training = inference, fit_row["report"]
             outcomes.append({"backend": fit_row["backend"], "seed": fit_row["seed"],
@@ -241,9 +248,11 @@ def evaluate(directory, expected_sha256):
                     if loss > initial["families"][f] + 1e-12),
                 "objective_improved_against_initializer": inference["objective"] < initial["objective"] - 1e-12})
         for seed in SEEDS:
-            pair = [row for row in outcomes if row["seed"] == seed]
-            if pair[0]["objective"] != pair[1]["objective"] or pair[0]["families"] != pair[1]["families"]:
-                raise ValueError("heldout numerical parity failed")
+            pair = numerics_by_seed[seed]
+            differs = [field for field in numerical_fields
+                       if pair["reference"][field] != pair["prepared"][field]]
+            if differs:
+                raise ValueError("heldout numerical parity failed: " + ", ".join(differs))
         timings = {name: [row["wall_seconds"] for row in domain_fits if row["backend"] == name]
                    for name in ("reference", "prepared")}
         throughput = {name: statistics.mean(row["row_presentations_per_second"] for row in domain_fits if row["backend"] == name)

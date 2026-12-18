@@ -11529,18 +11529,39 @@ Detail-to-Member inclusion remain explicit premises for the same frame.
 The installed build checked the single theorem with an empty axiom
 report and retained the project, input readback, and compiled modules.
 
+An agent restoring that packet can use
+`validate_counted_relation_preservation_packet_v1` in the existing
+preservation packet reader. Supply the 23 build files and the independent
+receipt, inventory, preparation, request, report, and compiler pins. The
+reader checks the frozen inputs, executed input copies, compiled module
+hashes, and original empty-axiom log. It works from archived bytes and
+records the result as historical evidence. The accompanying JUnit report
+is a separate qualification record.
+
 The physical V4 CLI accepts an independently pinned reviewed graph CID and
 SHA-256. A current signed source-only replay can return the exact ordered
 occurrence-to-row bindings for the verified corpus package without a
 retained Native attachment. The output records the selected review
 observation. The exercised replay uses signed fictional evidence.
 
+The release coordinator can join those rows to a ready V3 training consumer
+at the same review clock. It checks the current signed assessment, source
+component, and occurrence, then records the typed input and corpus row
+hashes. Existing split and exposure checks apply. The signed fictional test
+keeps its training mask at zero. V5 retains its own staging checks.
+
 Proof-feedback V3 requires the candidate to preserve each parent success
 on the same validation case and protected metric before TRAIN exactness
 can influence selection. Archived V1 and V2 selections keep their
-original rules. The held-out report now separates per-case retained,
+original rules. Frozen V3 evaluation compares the fresh validation rows,
+counts, and loss against the authenticated replay before requesting proof
+evaluation or opening reserved splits. The held-out report separates per-case retained,
 lost, gained, and neither counts for each facet and includes a joint
 typed-expression and source-binding match against the frozen panel.
+
+The reconstruction benchmark checks projection metrics, coverage, and
+ordered outputs for each matched reference/prepared pair. It saves both
+outputs when they differ, including when their aggregate losses agree.
 
 The source-conditioned pipeline still needs independent signed statutory
 review for the real Title 10 occurrences. The mathematical proof supplies

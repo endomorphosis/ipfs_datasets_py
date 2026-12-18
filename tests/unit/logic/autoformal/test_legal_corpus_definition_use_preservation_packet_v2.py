@@ -546,7 +546,8 @@ def test_inputs_changed_after_either_genuine_public_replay_are_refused(
 
 
 def test_valid_rejected_review_is_retained_as_rejected_after_packet_readback(base, no_execution):
-    signed = deepcopy(base.data["signed"])
+    original = base.data["signed"]
+    signed = {**original, "reviews": deepcopy(original["reviews"])}
     signed["reviews"][0]["interpretation"]["rationale"] += " unsigned change"
     data = _FIXTURE._FIXTURE.refresh_assessment(signed)
     data["corpus_preparation"] = _FIXTURE.corpus.prepare_definition_use_corpus_v2(**_FIXTURE._FIXTURE.arguments(data))

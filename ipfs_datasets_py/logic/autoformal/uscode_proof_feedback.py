@@ -730,6 +730,11 @@ def train_matched(directory, *, out, epochs=20, seed=1729, **options):
     return report
 
 
+def _require_replayed_selection_metrics(metrics, stored, summary, message):
+    require(metrics["rows"] == stored["rows"] and all(metrics[key] == stored[key] == summary[key]
+            for key in ("counts", "teacher_forced", "checkpoint_weights_sha256")), message)
+
+
 def _select_frozen(directory, *, fitted, fitted_sha256, **options):
     """Replay selection with TRAIN and validation only, before reading reserved examples."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
@@ -785,9 +790,7 @@ def _select_frozen(directory, *, fitted, fitted_sha256, **options):
         for label, rows in (("train", train), ("validation", validation)):
             metrics = pairs._arm_metrics(model, rows)
             stored = _pinned(fitted/(name+"-"+label+".json"), arm[label]["sha256"])
-            require(metrics["rows"] == stored["rows"] and all(metrics[k] == stored[k] == arm[label][k]
-                    for k in ("counts", "teacher_forced", "checkpoint_weights_sha256")),
-                    "selection replay differs")
+            _require_replayed_selection_metrics(metrics, stored, arm[label], "selection replay differs")
             if case_retention and label == "validation":
                 validation_observations[name] = metrics["rows"]
     if case_retention:
@@ -811,10 +814,18 @@ def evaluate_frozen(directory, *, out, fitted, fitted_sha256, lake_executable, t
     started = time.monotonic()
     report, loaded, train, validation = _select_frozen(directory, fitted=fitted, fitted_sha256=fitted_sha256,
                                                        **options)
-    out.mkdir(parents=True, exist_ok=False)
     selected = report["selected"]
+    arm = report["arms"][selected]
+    validation_forecast = None
+    if report["schema"] == _MATCHED_UPDATE_V3:
+        summary = arm["validation"]
+        stored = _pinned(fitted/(selected+"-validation.json"), summary["sha256"])
+        validation_forecast = pairs._arm_metrics(loaded, validation)
+        _require_replayed_selection_metrics(validation_forecast, stored, summary,
+                                            "frozen validation differs from selection")
+    out.mkdir(parents=True, exist_ok=False)
     setup = {"schema": "legal-uslm-locked-evaluation/v1", "fitted": fitted_sha256, "selected": selected,
-             "weights": report["arms"][selected]["weights"], "cohort": report["cohort"], "updates": 0,
+             "weights": arm["weights"], "cohort": report["cohort"], "updates": 0,
              "splits": ["validation", "canary", "holdout"], "recipes": list(STRATEGIES),
              "decoding": "greedy unchanged, both directions and full cycles, maximum 48",
              "selection_uses_only": ["train", "validation"], "released_for_training": False,
@@ -834,7 +845,8 @@ def evaluate_frozen(directory, *, out, fitted, fitted_sha256, lake_executable, t
         rows = validation if split == "validation" else pairs.read_pairs(directory,
                     manifest_sha256=report["cohort"], partitions=options["partitions"], split=split,
                     operation=pairs._OPERATIONS[split])
-        forecast = pairs._arm_metrics(loaded, rows)
+        forecast = (validation_forecast if split == "validation" and validation_forecast is not None
+                    else pairs._arm_metrics(loaded, rows))
         require(forecast["checkpoint_weights_sha256"] == setup["weights"], "changed between splits")
         (folder/"predictions.json").write_bytes(wire(forecast))
         counts = Counter()
