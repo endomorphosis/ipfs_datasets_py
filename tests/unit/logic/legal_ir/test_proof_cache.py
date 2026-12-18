@@ -3250,6 +3250,45 @@ def test_exact_disk_cid_read_verifies_only_the_requested_envelope(tmp_path: Path
         cache.get(unrelated.content_cid)
 
 
+@pytest.mark.parametrize("indexed", (True, False), ids=("indexed", "without-index"))
+def test_cold_exact_disk_read_is_independent_of_other_records(tmp_path: Path, indexed: bool) -> None:
+    repository = tmp_path / "cache"
+    cache = LegalProofCache(root=repository)
+    record, _, receipt, _, context = _bound_record()
+    cache.put(record)
+    unrelated = cache.put(_legal_artifact(), profile="unrelated")
+    requested = repository / "records" / f"{record.content_cid}.json"
+    other = repository / "records" / f"{unrelated.content_cid}.json"
+    index = repository / "index.json"
+    requested_bytes = requested.read_bytes()
+    unrelated_bytes = other.read_bytes()
+    index_bytes = index.read_bytes()
+    if not indexed:
+        index.unlink()
+    other.write_bytes(b"{}")
+
+    with pytest.raises(LegalProofIntegrityError, match=f"{unrelated.content_cid}.json failed validation"):
+        LegalProofCache(root=repository)
+    loaded = LegalProofCache.read_exact(repository, record.content_cid)
+    assert loaded.to_dict() == record.to_dict()
+    assert loaded.theorem_receipt_results(
+        expected_context=context, obligation_id=receipt.obligation_id,
+    ) == (receipt,)
+    assert requested.read_bytes() == requested_bytes
+    assert other.read_bytes() == b"{}"
+
+    requested.write_bytes(b"{}")
+    with pytest.raises(LegalProofIntegrityError, match=f"{record.content_cid}.json failed validation"):
+        LegalProofCache.read_exact(repository, record.content_cid)
+    requested.write_bytes(unrelated_bytes)
+    with pytest.raises(LegalProofIntegrityError, match="CID does not match requested CID"):
+        LegalProofCache.read_exact(repository, record.content_cid)
+    if indexed:
+        assert index.read_bytes() == index_bytes
+    else:
+        assert not index.exists()
+
+
 @pytest.mark.parametrize("record_write_fails", (False, True))
 def test_disk_put_after_clear_preserves_durable_selectors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record_write_fails: bool
@@ -4191,7 +4230,7 @@ def test_policy_callback_cannot_publish_an_edit_to_the_selected_proof(tmp_path, 
         assert LegalProofCache(root=tmp_path).get(record.content_cid).to_dict() == original
 
 
-@pytest.mark.parametrize("boundary", ("cid", "profile", "index"))
+@pytest.mark.parametrize("boundary", ("cid", "cold-exact", "profile", "index"))
 @pytest.mark.parametrize("change", ("replace", "rewrite", "remove", "stable"))
 def test_disk_record_generation_is_checked_before_use(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary: str, change: str
@@ -4229,6 +4268,11 @@ def test_disk_record_generation_is_checked_before_use(
     monkeypatch.setattr(proof_cache, "_decode_disk_json", change_after_read)
     if boundary == "cid":
         select, key = cache.get, record.content_cid
+    elif boundary == "cold-exact":
+        def select(cid):
+            return LegalProofCache.read_exact(tmp_path, cid)
+
+        key = record.content_cid
     elif boundary == "profile":
         select, key = cache.get_by_profile, record.profile
     else:

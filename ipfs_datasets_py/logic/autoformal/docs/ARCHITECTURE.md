@@ -1267,6 +1267,12 @@ receipt publication checks still apply.
 
 ## Checked proof feedback and training updates
 
+Cold USLM proof feedback opens the selected persisted proof by its exact
+CID. It verifies the record and its generation under the cache lock.
+An unrelated damaged member cannot suppress an intact selected proof.
+The existing context, source, obligation and receipt checks still apply.
+Profile and source selection continue to use the verified cache index.
+
 The USLM proof-feedback owner credits a changed Lean term as a checked
 negative only when the typed result and its bound receipt agree on a
 single compiler mismatch. A timeout, exhausted output allowance, or

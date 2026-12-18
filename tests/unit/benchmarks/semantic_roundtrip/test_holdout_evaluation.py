@@ -631,3 +631,71 @@ def test_default_artifact_relative_paths_match_task_contract() -> None:
     assert DEFAULT_RESULTS_DOCS_RELATIVE_PATH.as_posix().endswith(
         "semantic_roundtrip_holdout_results.md"
     )
+
+
+@pytest.fixture
+def authored_case_id_collision():
+    from dataclasses import replace
+
+    from benchmarks.semantic_roundtrip.matrix import load_matrix_cases
+
+    first, second = load_matrix_cases(ROOT / "tests/fixtures/semantic_roundtrip/pilot_cases.json")[:2]
+    conflicting_case = replace(second, case_id=first.case_id)
+    assert conflicting_case.case_cid != first.case_cid
+    return first, second, conflicting_case
+
+
+@pytest.mark.parametrize("consumer", ["paired", "gates"])
+def test_grouped_reducers_refuse_duplicate_case_ids_from_real_score_rows(
+    authored_case_id_collision, consumer
+) -> None:
+    first, second, conflicting_case = authored_case_id_collision
+    baseline = score_cases_for_role((first, second), role="baseline", namespace="authored-base")
+    candidate = score_cases_for_role((first,), role="candidate", namespace="authored-candidate")
+    comparison = {"baseline_arm_id": "baseline", "candidate_arm_id": "candidate",
+                  "bootstrap_samples": 16}
+    # A legitimate absent output stays in the independent scheduled denominator.
+    absent = paired_case_cluster_analysis(baseline, candidate, **comparison)
+    observed = absent["metrics"]["end_to_end"]
+    assert observed["scheduled_case_count"] == 2
+    assert observed["paired_case_count"] == 1
+    assert observed["missing_case_ids"] == [second.case_id]
+
+    other = score_cases_for_role((conflicting_case,), role="candidate", namespace="authored-candidate")
+    rows = candidate["cases"] + other["cases"]
+    assert all(row["evaluation_status"] == "semantic_scored" for row in rows)
+    assert len({row["case_cid"] for row in rows}) == 2
+    duplicated = {**candidate, "cases": rows}
+    with pytest.raises(HoldoutEvaluationError, match="duplicate case ids"):
+        if consumer == "paired":
+            paired_case_cluster_analysis(baseline, duplicated, **comparison)
+        else:
+            evaluate_selection_gates_on_block(duplicated)
+
+
+def test_role_scorer_refuses_duplicate_input_ids_before_invoking_scorer(
+    authored_case_id_collision
+) -> None:
+    first, _, conflicting_case = authored_case_id_collision
+
+    def unexpected_score(_case):
+        pytest.fail("invalid duplicate population reached the scorer")
+
+    with pytest.raises(HoldoutEvaluationError, match="duplicate case ids"):
+        score_cases_for_role((first, conflicting_case), role="candidate",
+                             namespace="authored-duplicates", scorer=unexpected_score)
+
+
+def test_supplied_holdout_duplicate_ids_refuse_before_access(
+    authored_case_id_collision, monkeypatch
+) -> None:
+    from benchmarks.semantic_roundtrip import holdout_evaluation
+
+    first, _, conflicting_case = authored_case_id_collision
+
+    def unexpected_access(*args, **kwargs):
+        pytest.fail("invalid duplicate population reached access handling")
+
+    monkeypatch.setattr(holdout_evaluation, "grant_single_use_access", unexpected_access)
+    with pytest.raises(HoldoutEvaluationError, match="duplicate case ids"):
+        run_one_shot_blind_evaluation(ROOT, blind_cases=(first, conflicting_case))

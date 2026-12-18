@@ -243,7 +243,7 @@ def reload_reward(probe, bootstrap, *, recipe, root, selected):
     require(probe.source_agrees, "source mismatch")
     context = context_for(probe, bootstrap)
     claim, request = _request(probe, recipe, context)
-    record = cache.LegalProofCache(root=root).get(selected["cid"])
+    record = cache.LegalProofCache.read_exact(root, selected["cid"])
     require(record is not None and record.content_cid == selected["cid"]
             and record.schema_version == cache.LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION
             and record.profile == PROFILE and record.jurisdiction == "us"

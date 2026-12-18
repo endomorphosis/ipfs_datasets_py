@@ -36,7 +36,7 @@ import math
 import os
 import tempfile
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Final
@@ -248,6 +248,12 @@ def _nonblank(value: object, path: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise HoldoutEvaluationError(f"{path} must be a nonblank string")
     return value.strip()
+
+
+def _unique_case_ids(case_ids: Iterable[object]) -> tuple[str, ...]:
+    ids = tuple(_nonblank(case_id, "case_id") for case_id in case_ids)
+    _require(len(ids) == len(set(ids)), "duplicate case ids in holdout population")
+    return ids
 
 
 def _mapping(value: object, path: str) -> Mapping[str, Any]:
@@ -468,8 +474,7 @@ def materialize_blind_matrix_cases(
     private = tuple(records) if records is not None else materialize_preregistered_blind_records()
     cases = tuple(private_record_to_matrix_case(item) for item in private)
     _require(cases, "blind population must be nonempty")
-    ids = [case.case_id for case in cases]
-    _require(len(ids) == len(set(ids)), "blind case ids must be unique")
+    _unique_case_ids(case.case_id for case in cases)
     return cases
 
 
@@ -716,9 +721,11 @@ def score_cases_for_role(
 
     role_key = _nonblank(role, "role")
     ns = _nonblank(namespace, "namespace")
+    selected = tuple(cases)
+    _unique_case_ids(case.case_id for case in selected)
     score_fn = scorer or score_deterministic_case
     records: list[dict[str, object]] = []
-    for case in cases:
+    for case in selected:
         if scorer is None:
             raw = score_fn(case, constructor=constructor, realizer=realizer)
         else:
@@ -733,6 +740,7 @@ def score_cases_for_role(
             record.pop(private_key, None)
         records.append(record)
 
+    _unique_case_ids(record.get("case_id") for record in records)
     scored = [
         item
         for item in records
@@ -800,6 +808,7 @@ def score_pilot_non_regression(
     root = Path(repo_root) if repo_root is not None else _repo_root()
     path = root / PILOT_CASES_RELATIVE_PATH
     cases = load_matrix_cases(path)
+    _unique_case_ids(case.case_id for case in cases)
     by_id = {case.case_id: case for case in cases}
     ordered: list[MatrixCase] = []
     for case_id in PILOT_CASE_IDS:
@@ -818,6 +827,7 @@ def score_pilot_non_regression(
             record.pop(private_key, None)
         records.append(record)
 
+    _unique_case_ids(record.get("case_id") for record in records)
     e2e_values = [
         float(_mapping(item.get("losses"), "losses")["end_to_end"])  # type: ignore[index]
         for item in records
@@ -857,15 +867,18 @@ def score_pilot_non_regression(
 # ---------------------------------------------------------------------------
 
 
+def _score_cases_by_id(block: Mapping[str, object]) -> dict[str, Mapping[str, Any]]:
+    cases = [_mapping(item, "case") for item in _array(block.get("cases"), "cases")]
+    ids = _unique_case_ids(case.get("case_id") for case in cases)
+    return dict(zip(ids, cases, strict=True))
+
+
 def _per_case_metric_map(
-    block: Mapping[str, object],
+    cases: Mapping[str, Mapping[str, Any]],
     metric: str,
 ) -> dict[str, float | None]:
-    cases = _array(block.get("cases"), "cases")
     out: dict[str, float | None] = {}
-    for item in cases:
-        case = _mapping(item, "case")
-        case_id = _nonblank(case.get("case_id"), "case_id")
+    for case_id, case in cases.items():
         status = case.get("evaluation_status")
         if (
             status != EVAL_STATUS_SEMANTIC_SCORED
@@ -890,10 +903,12 @@ def paired_case_cluster_analysis(
 ) -> dict[str, object]:
     """Preregistered per-case-first paired bootstrap (candidate − baseline)."""
 
+    base_cases = _score_cases_by_id(baseline_block)
+    candidate_cases = _score_cases_by_id(candidate_block)
     metrics_out: dict[str, object] = {}
     for metric in LOSS_METRICS:
-        base_map = _per_case_metric_map(baseline_block, metric)
-        cand_map = _per_case_metric_map(candidate_block, metric)
+        base_map = _per_case_metric_map(base_cases, metric)
+        cand_map = _per_case_metric_map(candidate_cases, metric)
         case_ids = sorted(set(base_map) | set(cand_map))
         measured: list[tuple[str, float, float]] = []
         missing: list[str] = []
@@ -973,13 +988,11 @@ def evaluate_selection_gates_on_block(
 ) -> dict[str, object]:
     """Evaluate coverage / source-copy / polarity gates on a scored block."""
 
-    cases = _array(block.get("cases"), "cases")
+    cases = _score_cases_by_id(block)
     per_case: dict[str, object] = {}
     all_pass = True
     missing: list[str] = []
-    for item in cases:
-        case = _mapping(item, "case")
-        case_id = _nonblank(case.get("case_id"), "case_id")
+    for case_id, case in cases.items():
         status = case.get("evaluation_status")
         if status != EVAL_STATUS_SEMANTIC_SCORED:
             missing.append(case_id)
@@ -1716,6 +1729,10 @@ def run_one_shot_blind_evaluation(
 ) -> dict[str, object]:
     """Execute the complete one-shot blind holdout evaluation protocol."""
 
+    supplied_cases = tuple(blind_cases) if blind_cases is not None else None
+    if supplied_cases is not None:
+        _unique_case_ids(case.case_id for case in supplied_cases)
+
     root = Path(repo_root) if repo_root is not None else _repo_root()
     root = root.resolve()
 
@@ -1752,7 +1769,7 @@ def run_one_shot_blind_evaluation(
     identity_map = dict(_mapping(access_bundle.get("identities"), "identities"))
     ledger_export = dict(_mapping(access_bundle.get("export"), "export"))
 
-    cases = tuple(blind_cases) if blind_cases is not None else materialize_blind_matrix_cases()
+    cases = supplied_cases if supplied_cases is not None else materialize_blind_matrix_cases()
     # Boundary split retained only in memory for doctrine checks.
     boundary = split_runtime_and_scorer_views(cases)
     _require(

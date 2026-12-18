@@ -130,6 +130,64 @@ def test_only_clean_lean_mismatch_is_a_negative_control(
             assert not pr._check_negative(probe, receipt, "product", outcome.receipt, result=amended)
 
 
+@pytest.mark.parametrize("indexed", (True, False), ids=("indexed", "without-index"))
+def test_cold_reward_checks_only_the_pinned_proof(tmp_path, indexed):
+    import json
+    from ipfs_datasets_py.logic.backends.process import (
+        BOUNDED_TOOL_RUNNER_VERSION, BoundedToolRunner, ToolProbe, ToolRunResult,
+    )
+
+    # Use the actual Lean adapter and receipt parser with fictional output.
+    executable = tmp_path / "lean-identity"
+    executable.write_text("fictional compiler identity\n")
+
+    class Runner(BoundedToolRunner):
+        def probe(self, executable, *, runtime, search_path=None):
+            return ToolProbe(runtime, executable, True, executable)
+
+        def run(self, request, *, cancellation=None, runtime=None):
+            if request.argv[-1] == "--version":
+                stdout = f"Lean (version {pr.TOOLCHAIN})\n"
+            else:
+                name = request.argv[-1]
+                line, command = next(
+                    (line, command) for line, command in enumerate(request.input_files[name].splitlines(), 1)
+                    if command.startswith("#print axioms ")
+                )
+                declaration = command.removeprefix("#print axioms _root_.")
+                stdout = json.dumps({
+                    "severity": "information", "data": f"'{declaration}' does not depend on any axioms",
+                    "fileName": name, "pos": {"line": line, "column": 0},
+                }) + "\n"
+            return ToolRunResult(
+                interface_version=BOUNDED_TOOL_RUNNER_VERSION, runtime=request.runtime,
+                command=request.argv, returncode=0, stdout=stdout,
+                stderr="", elapsed_seconds=0.0, output_files={},
+            )
+
+    backend = pr.lean.LeanKernelBackend(backend_version=pr.TOOLCHAIN,
+                                      executable=str(executable), runner=Runner())
+    r = row()
+    probe = pr.problem(r, r["term"], cohort_sha256="a"*64)
+    bootstrap = pr.check_statement(probe, backend).receipt
+    assert bootstrap.accepted, bootstrap.diagnostics
+    context = pr.context_for(probe, bootstrap)
+    root = tmp_path / "cache"
+    selected = pr._publish_proof(probe, backend, recipe="product", context=context, root=root)
+    unrelated = pr._publish_proof(probe, backend, recipe="directions", context=context, root=root)
+    assert selected["cid"] != unrelated["cid"]
+    if not indexed:
+        (root / "index.json").unlink()
+    positive = pr.reload_reward(probe, bootstrap, recipe="product", root=root, selected=selected)
+    assert positive.score > 0
+    (root / "records" / f"{unrelated['cid']}.json").write_bytes(b"{}")
+    assert pr.reload_reward(probe, bootstrap, recipe="product", root=root, selected=selected) == positive
+    with pytest.raises(pr.cache.LegalProofIntegrityError, match="failed validation"):
+        pr.reload_reward(probe, bootstrap, recipe="directions", root=root, selected=unrelated)
+    with pytest.raises(ValueError, match="wrong or missing cached proof"):
+        pr.reload_reward(probe, bootstrap, recipe="directions", root=root, selected=selected)
+
+
 def test_native_recipe_and_cold_reuse(tmp_path):
     executable = os.environ.get("LEGAL_USLM_TEST_LEAN")
     if not executable:
@@ -149,6 +207,8 @@ def test_native_recipe_and_cold_reuse(tmp_path):
     context = pr.context_for(prob, bootstrap)
     selected = {key: pr._publish_proof(prob, backend, recipe=key, context=context, root=tmp_path)
                 for key in pr.STRATEGIES}
+    # Both checked receipts must reopen even if another cache member is unreadable.
+    (tmp_path / "records" / "unrelated.json").write_text("{}")
 
     def load(probe=prob, recipe="product", ref="product"):
         return pr.reload_reward(probe, bootstrap, recipe=recipe, root=tmp_path, selected=selected[ref])

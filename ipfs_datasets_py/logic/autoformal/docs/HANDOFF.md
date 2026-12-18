@@ -11137,3 +11137,22 @@ diagnostic together before counting a changed term as a Lean rejection.
 Runs that exceed the aggregate deadline or output allowance cannot
 provide a negative training example. The existing proof length reward
 compares checked proof bodies for the same obligation.
+
+### Preserve cold proof replay and grouped holdout denominators
+
+Cold proof feedback reopens only the pinned proof record. A damaged
+sibling no longer prevents replay. The exact read still verifies its
+record identity and disk generation, and the caller still binds the
+source, obligation, assumptions, toolchain and chosen receipt. Index-based
+selection still validates the catalog.
+
+The paired holdout scorer and grouping gates refuse duplicate case IDs
+before reducing rows by case. The one-shot caller checks a supplied roster
+before starting access. Missing measurements still count against the
+scheduled population.
+
+Two installed Lean 4.34.1 cases on the preceding published source replayed
+the official dual-view and direct signed-source fixtures. Each checked 30
+conditional obligations with empty axiom reports in 10 modules. Both
+fixtures retain zero training and evaluation masks and pending proof
+admission. Independent statutory review remains outstanding.

@@ -217,6 +217,29 @@ def _file_generation(info: os.stat_result) -> tuple[int, ...]:
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+@contextmanager
+def _lock_cache_root(root: Path | None, *, exclusive: bool) -> Iterator[None]:
+    if root is None:
+        yield
+    elif fcntl is None:
+        with _FALLBACK_DISK_CACHE_LOCK:
+            yield
+    else:
+        # The directory inode remains stable when index.json is replaced.
+        # Acquiring a read lock also works for a read-only archived cache.
+        descriptor = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+            fcntl.flock(descriptor, mode)
+            yield
+        finally:
+            os.close(descriptor)
+
+
+def _record_filename(content_cid: str) -> str:
+    return content_cid.replace("/", "_") + ".json"
+
+
 def _record_generation(path: Path) -> tuple[int, ...]:
     try:
         info = path.stat()
@@ -1095,21 +1118,8 @@ class LegalProofCache:
 
     @contextmanager
     def _disk_cache_lock(self, *, exclusive: bool) -> Iterator[None]:
-        if self.root is None:
+        with _lock_cache_root(self.root, exclusive=exclusive):
             yield
-        elif fcntl is None:
-            with _FALLBACK_DISK_CACHE_LOCK:
-                yield
-        else:
-            # The directory inode remains stable when index.json is replaced.
-            # Acquiring a read lock also works for a read-only archived cache.
-            descriptor = os.open(self.root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-            try:
-                mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
-                fcntl.flock(descriptor, mode)
-                yield
-            finally:
-                os.close(descriptor)
 
     def _current_disk_index_stamp(self) -> tuple[int, ...] | None:
         path = self._index_path()
@@ -1150,8 +1160,7 @@ class LegalProofCache:
         records_dir = self._records_dir()
         if records_dir is None:
             return None
-        safe = content_cid.replace("/", "_")
-        return records_dir / f"{safe}.json"
+        return records_dir / _record_filename(content_cid)
 
     def _index_record(self, record: LegalProofRecord) -> None:
         self._records[record.content_cid] = record
@@ -1294,6 +1303,33 @@ class LegalProofCache:
         self._shadow_write(record)
         return record
 
+    @classmethod
+    def read_exact(cls, root: Path | str, content_cid: str) -> LegalProofRecord:
+        """Read a persisted record by CID without initializing cache selectors."""
+        root = Path(root)
+        cid = _require_text(content_cid, "content_cid")
+        path = root / "records" / _record_filename(cid)
+        try:
+            with _lock_cache_root(root, exclusive=False):
+                record = cls._read_disk_record(path, cid)
+        except FileNotFoundError:
+            record = None
+        if record is None:
+            raise LegalProofCacheError(f"proof record not found for content_cid={cid!r}")
+        return record
+
+    @classmethod
+    def _read_disk_record(cls, path: Path | None, cid: str) -> LegalProofRecord | None:
+        if path is None or not path.is_file():
+            return None
+        generation = _record_generation(path)
+        record = cls._load_record_file(path, generation)
+        if _record_generation(path) != generation:
+            raise LegalProofIntegrityError("proof record generation changed during lookup")
+        if record.content_cid != cid:
+            raise LegalProofIntegrityError("on-disk proof record CID does not match requested CID")
+        return record
+
     def get(self, content_cid: str) -> LegalProofRecord:
         """Load one proof record by content CID (memory first, then disk)."""
 
@@ -1305,20 +1341,10 @@ class LegalProofCache:
                 return record.verify_integrity()
             # A writer may still roll this payload back if its index write fails.
             with self._disk_cache_lock(exclusive=False):
-                path = self._record_path(cid)
-                if path is None or not path.is_file():
-                    self._misses += 1
-                    raise LegalProofCacheError(
-                        f"proof record not found for content_cid={cid!r}"
-                    )
-                generation = _record_generation(path)
-                record = self._load_record_file(path, generation)
-                if _record_generation(path) != generation:
-                    raise LegalProofIntegrityError("proof record generation changed during lookup")
-            if record.content_cid != cid:
-                raise LegalProofIntegrityError(
-                    "on-disk proof record CID does not match requested CID"
-                )
+                record = self._read_disk_record(self._record_path(cid), cid)
+            if record is None:
+                self._misses += 1
+                raise LegalProofCacheError(f"proof record not found for content_cid={cid!r}")
             # Hydrating an exact CID must not select this revision for a
             # profile or source. A later selector operation reloads disk state.
             self._records[cid] = record
@@ -1737,7 +1763,8 @@ class LegalProofCache:
             "legacy_file_authoritative": False,
         }
 
-    def _load_record_file(self, path: Path, generation: tuple[int, ...]) -> LegalProofRecord:
+    @staticmethod
+    def _load_record_file(path: Path, generation: tuple[int, ...]) -> LegalProofRecord:
         try:
             flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
             descriptor = os.open(path, flags)
