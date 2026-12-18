@@ -182,6 +182,15 @@ Without these inputs `exclusion_basis` is `producer_reported`. Even a
 successful replay establishes consistency only. Review authenticity,
 legal applicability and ranking quality need separate evidence.
 
+Saved numeric rows must supply scores, weights, a 384-dimensional
+context and its digest together. Eligibility replay requires these fields
+on every retrieved row. For lexical, raw and joint ranking, compare tied
+scores in ascending endpoint ID order. The random baseline instead has
+uniform weights. With retained formal vectors, check each context coordinate
+against the weighted TRAIN examples, allowing float32 rounding and
+cancellation. This checks what was recorded. It cannot establish which
+model produced the scores or whether all unselected rows ranked lower.
+
 A canonical round trip can only complete L2 after successful L1 and T1
 results. Each failure must agree with the completed prefix and the first
 unsuccessful result. If the request boundary discarded a response, that

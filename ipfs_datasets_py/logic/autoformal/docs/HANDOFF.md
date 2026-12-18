@@ -1,5 +1,21 @@
 # Current handoff
 
+## Check the selected endpoints and their weighted context
+
+For LIR-20 and LIR-23, reversing a tied lexical ranking changed the first
+candidate from three to eight matching literal fields while leaving the
+eligible set intact. A separately resealed zero vector also passed. The
+saved comparison now checks score order, tie order, weights and the
+context against the selected vectors. Random results keep their seeded
+order and must carry uniform weights. See the [comparison checks](ARCHITECTURE.md#compare-methods-on-the-same-evidence).
+
+Of 32 initial tests, 30 exposed incorrect acceptances. All 32 passed
+within 454 local metric and retrieval cases. A separate offline read of
+the saved raw and lexical pair refused all 18 edits and retained both
+original results. Check the full eligible roster before attributing a
+top result to a particular ranker. No learned quality or legal authority
+follows from these arithmetic checks.
+
 ## Replay the eligible comparison population
 
 For LIR-20 and LIR-23, a new ranking digest alone can still describe the
@@ -306,9 +322,12 @@ and 30 selected structured-context cases. The contracts job uses
 the same pinned fixture dependencies as the consumer job. Hosted
 execution and performance on reviewed statutory data remain open.
 
-Next, replay a retained V3 rich context with fresh governing evidence.
-Check that the consumer rejects the stale binding before invocation,
-then inspect which definition the replacement context exposes.
+The existing V3 rich-context controls have now passed on the current
+consumer. An updated governing observation stops a stale callback before
+dispatch. If it changes during the callback, the consumer withholds the
+result. A freshly bound context supplies both selected uses, the dependent
+definition and its corrected governing definition. These are signed
+fictional inputs. The two ranked use rows themselves were unchanged.
 
 ## Check the evidence behind review, proof and generation
 

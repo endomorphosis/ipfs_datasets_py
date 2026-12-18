@@ -2732,6 +2732,85 @@ def _check_retrieval_observations(producer, retrieved, abstained):
             raise ValueError(f"{key} differs from the complete retrieval row population")
 
 
+def _retained_retrieval_vectors(index, evidence):
+    """Bind the vector order to every TRAIN endpoint before checking a context."""
+    if index is None or (evidence is None and "formal_vectors" not in index):
+        return None
+    from ...logic.formalization.autoencoder import alignment_lane_bundle as lanes
+
+    vectors = index.get("formal_vectors")
+    if (type(vectors) is not list or len(vectors) != len(index["formal_endpoints"])
+            or lanes._digest(vectors) != index.get("formal_vector_sha256")):
+        raise ValueError("ordered formal vectors differ from the reviewed index")
+    if evidence is not None:
+        prep = evidence["preparation"]
+        if (prep.get("formal_vector_sha256") != index["formal_vector_sha256"]
+                or _complete_norm_payload_wire(prep.get("formal_vectors")) != _complete_norm_payload_wire(vectors)):
+            raise ValueError("formal vectors differ from the reviewed preparation")
+    result = {}
+    for endpoint, vector in zip(index["formal_endpoints"], vectors, strict=True):
+        if (type(vector) is not list or len(vector) != 384 or not any(vector)
+                or not all(type(value) is float and abs(value) <= 1e6 for value in vector)
+                or endpoint.get("vector_sha256") != lanes._digest(vector)):
+            raise ValueError("formal vector differs from its TRAIN endpoint")
+        result[endpoint["id"]] = vector
+    return result
+
+
+def _check_retrieved_context(row, mode, vectors, *, required):
+    """Check recorded order and the weighted vector, without invoking a model."""
+    result_fields = ("context_dimension", "context_sha256", "weights", "scores")
+    if row["status"] == "abstained":
+        if row.get("context") is not None or any(field in row for field in result_fields):
+            raise ValueError("abstention carries a selected context or ranked scores")
+        return
+    if not required and not any(field in row for field in (*result_fields, "context")):
+        return  # Earlier structural-only reports can omit the entire observation.
+
+    ids = row["retrieved_ids"]
+    count = len(ids)
+    scores, weights, context = row.get("scores"), row.get("weights"), row.get("context")
+
+    def numbers(values, size):
+        return type(values) is list and len(values) == size and all(type(v) is float for v in values)
+
+    # The detached ordinary JSON check already rejected every nonfinite scalar.
+    if not 1 <= count <= 16 or not numbers(scores, count) or not numbers(weights, count):
+        raise ValueError("complete finite ranked scores and weights required")
+    if (type(row.get("context_dimension")) is not int or row["context_dimension"] != 384
+            or not numbers(context, 384)
+            or hashlib.sha256(_complete_norm_payload_wire(context)).hexdigest() != row.get("context_sha256")):
+        raise ValueError("retrieved context dimension, values or digest differ")
+    if (any(v < 0 or v > 1 for v in weights)
+            or abs(math.fsum(weights) - 1.0) > count * 2**-22):
+        raise ValueError("retrieval weights must form a probability distribution")
+    if mode == "random":
+        if any(abs(v - 1.0 / count) > 2**-24 for v in weights):
+            raise ValueError("random comparison requires uniform weights")
+    else:
+        if mode not in ("joint", "raw", "lexical"):
+            raise ValueError("unknown numeric ranking mode")
+        if mode == "lexical" and any(v < 0 for v in scores):
+            raise ValueError("lexical ranking scores cannot be negative")
+        for i in range(1, count):
+            if (-scores[i - 1], ids[i - 1]) > (-scores[i], ids[i]):
+                raise ValueError("ranked order contradicts scores or endpoint tie order")
+            if weights[i] > weights[i - 1] or (scores[i] == scores[i - 1] and weights[i] != weights[i - 1]):
+                raise ValueError("ranking weights contradict the selected score order")
+    if vectors is None:
+        return
+
+    # Compare the stored float32 mixture with an independent high-precision
+    # sum. Scale the rounding allowance by absolute terms, including when
+    # coordinates of opposite sign nearly cancel. Allow a subnormal flush.
+    selected = [vectors[key] for key in ids]
+    for recorded, column in zip(context, zip(*selected, strict=True), strict=True):
+        terms = [v * weight for v, weight in zip(column, weights, strict=True)]
+        tolerance = (count + 2) * (2**-23 * math.fsum(map(abs, terms)) + 2**-126)
+        if abs(recorded - math.fsum(terms)) > tolerance:
+            raise ValueError("context differs from the weighted selected TRAIN vectors")
+
+
 def _retrieval_split_population(evidence, index):
     """Join the retained V4 preparation to its closed split and dependency artifact."""
     from ...logic.autoformal import legal_graph_dependencies as dependencies
@@ -2883,6 +2962,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     pinned V4 preparation, split and dependency manifests, expected query
     split and query payload as eligibility_evidence to recompute them. This
     checks consistency, without authenticating the original review or run.
+    Recorded scores must agree with rank order and weights. With the
+    retained formal vectors the selected context must match their weighted
+    mixture. The scorer runs neither a model nor a fresh ranking.
     Recorded query identities must agree across methods. A source-only
     abstention needs no vector or split fields.
     Absent exact counterparts have no conditional-match denominator. Unknown
@@ -2993,6 +3075,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         except (KeyError, TypeError, IndexError, AttributeError) as exc:
             raise ValueError("malformed retained V4 retrieval evidence") from exc
 
+    vectors = _retained_retrieval_vectors(index, evidence)
     pair_cases=[dict(case_id='pair:'+str(i)+':'+str(j),reference=ref,candidate=candidate,outcome='complete')
                 for i,ref in enumerate(refs.values()) for j,candidate in enumerate(bank.values())]
     pairs=evaluate_complete_norm_payloads(pair_cases);metric_names=list(pairs['metric_numerators'])
@@ -3112,6 +3195,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                          'ranked producer endpoint differs from committed index endpoint')
             need((status=='abstained' and not chosen) or (status=='retrieved' and len(chosen)==ranking_depth),
                  'fixed ranking depth or explicit abstention required')
+            _check_retrieved_context(row, method, vectors, required=replay)
             abstentions+=int(status=='abstained')
             eligible=set(bank)-set(excluded_ids)
             need(eligible_by_query.setdefault(qid,eligible)==eligible,

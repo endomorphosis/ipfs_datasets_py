@@ -1929,3 +1929,99 @@ def test_reviewed_v4_posthoc_eligibility_replays_profiled_source_and_forbidden_a
         eligibility_evidence=evidence, expected_eligibility_evidence_sha256=retrieval.checkpoint_digest(evidence))
     assert report["eligibility_evidence_replayed"] is True
     assert report["methods"]["raw"]["cases"][0]["eligible_candidate_count"] == row["eligible_rows"]
+
+
+@pytest.mark.parametrize("mode", ["raw", "lexical"])
+@pytest.mark.parametrize("damage", [
+    "original", "reverse-ties", "ascending", "negative-weight", "zero-weights", "weight-bool",
+    "unequal-tie", "omit-scores", "foreign-score", "score-bool", "dimension", "drop-digest",
+    "new-context", "reseal-context", "different-index-vectors", "abstained-with-vector",
+])
+def test_reviewed_v4_posthoc_ranked_context_receipts(reviewed_v4_eligibility_comparison, mode, damage):
+    refs, bank, index, evidence, actual, abstained = copy.deepcopy(reviewed_v4_eligibility_comparison)
+    rank = actual[mode]
+    row, = rank["rows"]
+    assert row["scores"][0] == row["scores"][1]
+    digest = retrieval.checkpoint_digest
+    depth = 2
+    if damage == "reverse-ties":
+        row["retrieved_ids"].reverse()
+        row["retrieved_endpoint_refs"].reverse()
+    elif damage == "ascending":
+        row["scores"] = [0.25, 0.75]
+    elif damage == "negative-weight":
+        row["weights"] = [1.25, -0.25]
+    elif damage == "zero-weights":
+        row["weights"] = [0.0, 0.0]
+    elif damage == "weight-bool":
+        row["weights"] = [True, False]
+    elif damage == "unequal-tie":
+        row["weights"] = [0.75, 0.25]
+    elif damage == "omit-scores":
+        row.pop("scores")
+    elif damage == "foreign-score":
+        row["scores"] = [0.25]
+    elif damage == "score-bool":
+        row["scores"] = [True, False]
+    elif damage == "dimension":
+        row["context_dimension"] = 385
+    elif damage == "drop-digest":
+        row.pop("context_sha256")
+    elif damage in ("new-context", "reseal-context"):
+        row["context"][0] += 0.5
+        if damage == "reseal-context":
+            row["context_sha256"] = digest(row["context"])
+    elif damage == "different-index-vectors":
+        index["formal_vectors"][0][0] += 0.25
+        rank["current_index_handoff_sha256"] = digest(index)
+    elif damage == "abstained-with-vector":
+        rank = abstained["raw"]
+        if mode == "lexical":
+            rank.update(mode=mode, lexical_profile=actual[mode]["lexical_profile"])
+        rank["rows"][0]["context"] = row["context"]
+        depth = 5
+
+    def compare():
+        return _score_v4_fixed_comparison(
+            {mode: rank}, refs, bank, ranking_depth=depth, current_index_handoff=index,
+            expected_current_index_handoff_sha256=digest(index), eligibility_evidence=evidence,
+            expected_eligibility_evidence_sha256=digest(evidence))
+
+    if damage == "original":
+        scored = compare()
+        assert scored["methods"][mode]["retrieved_count"] == 1
+        assert scored["producer_authenticity_verified"] is False
+    else:
+        with pytest.raises(ValueError):
+            compare()
+
+
+@pytest.mark.parametrize("mode", ["raw", "random", "joint"])
+@pytest.mark.parametrize("count", [1, 3, 16])
+def test_posthoc_weighted_context_float32_cancellation_and_random_order(mode, count):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    ids = [f"unit:{i:02d}" for i in range(count)]
+    scores = [float(i / count) for i in reversed(range(count))]
+    if mode == "random":
+        scores.reverse()  # Seeded order need not follow similarity.
+        weights = torch.full((count,), 1 / count, device="cpu", dtype=torch.float32)
+    else:
+        weights = torch.softmax(torch.tensor(scores, dtype=torch.float32, device="cpu") / 0.1, dim=0)
+    vectors = {key: [(-1) ** i * 0.314159265, 1e-20, -1234.56789] * 128 for i, key in enumerate(ids)}
+    matrix = torch.tensor(list(vectors.values()), dtype=torch.float32, device="cpu")
+    context = (matrix * weights[:, None]).sum(dim=0).tolist()
+    row = dict(status="retrieved", retrieved_ids=ids, weights=weights.tolist(), scores=scores,
+               context=context, context_dimension=384, context_sha256=retrieval.checkpoint_digest(context))
+    metrics._check_retrieved_context(row, mode, vectors, required=True)
+    if mode == "random" and count > 1:
+        saved = row["weights"]
+        row["weights"] = [1.0] + [0.0] * (count - 1)
+        with pytest.raises(ValueError, match="uniform"):
+            metrics._check_retrieved_context(row, mode, vectors, required=True)
+        row["weights"] = saved
+    # A fixed absolute tolerance would lose this small, nonzero coordinate.
+    context[1] = 0.0
+    row["context_sha256"] = retrieval.checkpoint_digest(context)
+    with pytest.raises(ValueError, match="weighted selected"):
+        metrics._check_retrieved_context(row, mode, vectors, required=True)
