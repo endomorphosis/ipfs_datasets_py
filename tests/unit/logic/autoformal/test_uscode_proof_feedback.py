@@ -1468,3 +1468,95 @@ def test_recovered_noun_proof_rejects_changed_reader_and_omitted_attempt(tmp_pat
     process("replay.json","9"*64,"checked noun readings\n")
     with pytest.raises(ValueError):
         check(module)
+
+
+def _nested_frame():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as logic
+    p = pr.pairs
+    fields = [[0,1,2,2,1],["Part","List","A","B","C"],["—",":","; or","; and","."],
+              ["and","or","","",""]]
+    plan = logic.nested_contrasts(p._tree_shape(fields))
+    row = dict(id="test",layout="n0",split="train",mixed=True,wording=p._tree_text(fields),term=p.tree_term(fields))
+    return fields, row, {"n0":plan}
+
+
+def test_two_semantic_contrasts_per_training_direction():
+    p = pr.pairs
+    fields,row,frames = _nested_frame()
+    vocab = {t for sample in p._tree_examples([row]) for k in ("source","target") for t in sample[k].split()}
+    choices,certificates,counts = pr._tree_comparisons([row],frames,vocab)
+    assert len(choices)==2 and len(certificates)==1 and counts=={"mixed":1,"used":1,"and":1,"or":1}
+    assert [r["pivot"] for r in certificates[0]["observations"]]==[0,1]
+    for item in certificates[0]["observations"]:
+        assert item["counts"]["00"] and item["counts"]["11"] and item["disagreement"]>0
+        assert item["counts"]["01"]*item["counts"]["10"]==0
+    for example,choice in zip(p._tree_examples([row]),choices,strict=True):
+        assert example["target"]==choice["target"] and choice["reward"]==1
+        assert len({choice["target"],*choice["rejected"]})==3
+    _,table=p._tree_stream(row["wording"],"encode")
+    for i,word in enumerate(("or","and")):
+        forward=p._tree_output(choices[0]["rejected"][i].split(),"encode",table)
+        back=p._tree_output(choices[1]["rejected"][i].split(),"decode",table)
+        assert p.tree_prose(forward)==row["wording"] and back!=row["wording"]
+        assert p.parse_tree_term(forward)[3]==p._tree_controls(p._tree_parts(back))
+        assert p.parse_tree_term(forward)[3][i]==word
+    with pytest.raises(ValueError,match="training trees"):
+        pr._tree_comparisons([dict(row,split="validation")],frames,vocab)
+    with pytest.raises(ValueError,match="no witnessed"):
+        pr._tree_comparisons([row],frames,vocab-{"useconjunction"})
+
+
+@pytest.mark.parametrize("change",["zero","swapped","vacuous","pivot","declaration","wrong-text"])
+def test_nested_feedback_rejects_false_pivots_and_unbound_words(change):
+    fields,row,frames=_nested_frame()
+    trial=frames["n0"]["comparisons"][0]
+    if change=="zero":
+        trial["disagreement"]=0
+    elif change=="swapped":
+        trial["witnesses"]["01"]=trial["witnesses"]["11"]
+    elif change=="vacuous":
+        trial["witnesses"]["00"]=None
+    elif change=="pivot":
+        trial["pivot"]=1
+    elif change=="declaration":
+        trial["surface"]="or"
+    else:
+        row["wording"]+="a"
+    with pytest.raises(ValueError):
+        pr._tree_comparisons([row],frames,set())
+
+
+def test_nested_feedback_cli_uses_outline_inputs(monkeypatch,tmp_path):
+    from contextlib import nullcontext
+    import torch
+    from scripts.ops.legal_ir import run_uscode_formal_logic as cli
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_source_lease as leases
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as scheduler
+
+    called={}
+    monkeypatch.setattr(leases,"source_lease",lambda *a,**kw:nullcontext())
+    monkeypatch.setattr(scheduler,"acquire_resource_lease",lambda *a,**kw:nullcontext())
+    monkeypatch.setattr(torch,"set_num_threads",lambda n:None)
+    monkeypatch.setattr(pr.pairs.source,"reopen_partitions",lambda *a,**kw:(None,"partition-set"))
+
+    class Received(Exception):
+        pass
+
+    def record(directory,**kwargs):
+        called.update(directory=directory,**kwargs)
+        raise Received
+
+    paths=("pairs","proof","coordinates","projections","rebuilt","nominals","items","corpus","lake",
+           "partitions","source-census","parent-report","out")
+    command=["update-trees"]
+    for key in paths:
+        command.extend(["--"+key,str(tmp_path/key)])
+    for key in ("pairs","proof","coordinates","projections","rebuilt","nominals","items","partitions",
+                "source","parent"):
+        command.extend(["--"+key+"-sha256",key])
+    monkeypatch.setattr(pr,"train_tree_updates",record)
+    with pytest.raises(Received):
+        cli.release_main(command)
+    assert called["directory"]==tmp_path/"pairs" and called["partitions"]=="partition-set"
+    for key in ("proof","coordinates","projections","rebuilt","nominals","items"):
+        assert called[key]==tmp_path/key and called[key+"_sha256"]==key

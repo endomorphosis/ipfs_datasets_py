@@ -1607,3 +1607,33 @@ def test_nested_budget_and_outline_are_strict():
         else:
             with pytest.raises(ValueError, match="budget"):
                 p._tree_stream(p.tree_term(fields), "decode")
+
+
+def test_tree_and_noun_recovery_use_separate_profiles():
+    index=_noun_resume_index()
+    for row in index["checkpoints"].values():
+        row["family"]="tree"
+    index["items_receipt_sha256"]=index.pop("nominal_receipt_sha256")
+    index["roster"][1]["schedule"]="mixed"
+    with pytest.raises(ValueError):
+        p._noun_resume_chain(index,"2"*64)
+    assert p._noun_resume_chain(index,"2"*64,family="tree")==index["roster"][:2]
+    index["items_receipt_sha256"]="0"*64
+    with pytest.raises(ValueError):
+        p._noun_resume_chain(index,"2"*64,family="tree")
+    with pytest.raises(ValueError):
+        p._outline_profile("unsupported")
+
+
+def test_nested_recovery_requires_the_original_outline_commitment():
+    cohort=dict(schema=p._TREE_COHORT,files={k:k for k in p._OPERATIONS},partitions={},counts={},
+                decisions="5"*64,observed_sha256="1"*64,source_archive_sha256="2"*64,exposure_titles=[],
+                near_duplicate_threshold=p._NEAR,items_producers={"reader":"3"*64},unit="root",target="indented",
+                meaning_selected=False,independent_review_required=False)
+    expected=p._noun_binding(cohort,family="tree")
+    with pytest.raises(ValueError):
+        p._noun_binding(cohort)
+    # A new local process receipt may rebind to the same semantic population.
+    assert p._noun_binding(dict(cohort,items_sha256="6"*64),family="tree")==expected
+    for key in ("items_producers","decisions","observed_sha256","target","unit","source_archive_sha256"):
+        assert p._noun_binding(dict(cohort,**{key:"different"}),family="tree")!=expected

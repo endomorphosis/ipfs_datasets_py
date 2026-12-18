@@ -540,6 +540,9 @@ among previously unanchored parts still have open predicate meanings.
 [Train the nested outline](guides/uscode_source_coordinates.md#training-the-nested-outline-in-both-directions)
 with `tree-pairs` and `fit-trees`. Compare the recovered operators,
 including mixed connective groups, as well as literal reconstruction.
+[Recheck alternative operators](guides/uscode_source_coordinates.md#learning-from-switched-nested-operators)
+with `update-trees`. Compare matched, checked and midpoint models.
+Use `package-tree-models` and `recover-tree-parent` for exact continuation.
 
 [Reproduce the noun experiments](guides/uscode_source_coordinates.md#replaying-the-four-noun-snapshots-offline)
 with `check-noun-snapshots`. The four public releases reproduced the

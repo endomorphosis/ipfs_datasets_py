@@ -626,7 +626,9 @@
         "tree_prose",
         "prepare_tree_pairs",
         "read_tree_pairs",
-        "train_tree_model"
+        "train_tree_model",
+        "package_tree_models",
+        "recover_tree_parent"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"
@@ -689,7 +691,8 @@
         "train_noun_updates",
         "prove_noun_strategies",
         "learn_noun_strategies",
-        "replay_noun_snapshots"
+        "replay_noun_snapshots",
+        "train_tree_updates"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"

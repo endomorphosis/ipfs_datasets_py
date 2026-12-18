@@ -329,19 +329,28 @@ def release_main(argv: list[str]) -> int:
     offline = commands.add_parser("check-snapshot-feedback", help="reconstruct archived train forecasts and rewards")
     nominals = commands.add_parser("nominals", help="compare noun restrictions in the locally rebuilt corpus")
     trees_in = commands.add_parser("tree-pairs", help="bind indented text and checked nested expressions")
-    trees_in.add_argument("--items",type=Path,required=True)
-    trees_in.add_argument("--items-sha256",required=True)
+    tree_update = commands.add_parser("update-trees", help="contrast switched nested operators in both directions")
+    tree_pack = commands.add_parser("package-tree-models", help="package source-bound nested reconstruction weights")
+    tree_recover = commands.add_parser("recover-tree-parent", help="rebind an exact nested reconstruction checkpoint")
+    tree_supervised = (tree_update, tree_pack, tree_recover)
+    for selector in (trees_in,*tree_supervised):
+        selector.add_argument("--items",type=Path,required=True)
+        selector.add_argument("--items-sha256",required=True)
+    def outline_options():
+        return dict(noun_options(),items=args.items,items_sha256=args.items_sha256)
     items = commands.add_parser("group-items", help="check list items, alternatives and counterexamples")
     items.add_argument("--out", type=Path, required=True)
     nouns = commands.add_parser("noun-pairs", help="join the locally rebuilt noun alternatives to source splits")
     nupdate = commands.add_parser("update-nouns", help="learn from checked counterfactual noun readings")
     npackage=commands.add_parser("package-noun-models", help="replay and seal selected noun fits and feedback arms")
-    npackage.add_argument("--release",required=True)
-    npackage.add_argument("--source-milestone",required=True)
+    for selector in (npackage,tree_pack):
+        selector.add_argument("--release",required=True)
+        selector.add_argument("--source-milestone",required=True)
     nresume=commands.add_parser("recover-noun-parent",help="rebind a supervised checkpoint to verified local inputs")
-    nresume.add_argument("--snapshot",type=Path,required=True)
-    nresume.add_argument("--snapshot-sha256",required=True)
-    nresume.add_argument("--checkpoint-sha256",required=True)
+    for selector in (nresume,tree_recover):
+        selector.add_argument("--snapshot",type=Path,required=True)
+        selector.add_argument("--snapshot-sha256",required=True)
+        selector.add_argument("--checkpoint-sha256",required=True)
     nprove=commands.add_parser("prove-noun-strategies",help="check alternative proofs for noun restrictions")
     nlearn=commands.add_parser("learn-noun-strategies",help="rank alternative proofs from verified training predictions")
     for cmd in (nprove,nlearn):
@@ -350,14 +359,14 @@ def release_main(argv: list[str]) -> int:
     nlearn.add_argument("--evidence",type=Path,required=True)
     nlearn.add_argument("--evidence-sha256",required=True)
     neval=commands.add_parser("evaluate-nouns",help="check frozen noun predictions and local stability in Lean")
-    for selector in (trees_in,items,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--rebuilt", type=Path, required=True)
         selector.add_argument("--rebuilt-sha256", required=True)
         selector.add_argument("--lake", type=Path, required=True)
-    for selector in (trees_in,items,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--nominals", type=Path, required=True)
         selector.add_argument("--nominals-sha256", required=True)
-    for selector in (nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (*tree_supervised,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--pairs",type=Path,required=True)
         selector.add_argument("--pairs-sha256",required=True)
     def noun_options():
@@ -367,7 +376,7 @@ def release_main(argv: list[str]) -> int:
                     rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
                     nominals=args.nominals, nominals_sha256=args.nominals_sha256)
     nominals.add_argument("--out", type=Path, required=True)
-    for selector in (trees_in,items,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
         for kind in ("proof", "coordinates", "projections"):
             selector.add_argument("--" + kind, type=Path, required=True)
             selector.add_argument("--" + kind + "-sha256", required=True)
@@ -614,7 +623,7 @@ def release_main(argv: list[str]) -> int:
         cmd.add_argument("--seed",type=int,default=1729)
     cfit.add_argument("--schedule",choices=("once","uniform","alternatives","length"),default="once")
     gfit.add_argument("--schedule",choices=("once","uniform","polarity","readings","articles","verbs"),default="once")
-    for command in (trees_in, tree_fit, nouns, nfit, nupdate, npackage, nresume,nprove,nlearn,neval, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
+    for command in (trees_in, *tree_supervised, tree_fit, nouns, nfit, nupdate, npackage, nresume,nprove,nlearn,neval, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
                     apairs, afit, aruns, spairs, sfit, sruns):
         command.add_argument("--corpus", type=Path, required=True)
         command.add_argument("--source-census", type=Path, required=True)
@@ -1103,7 +1112,7 @@ def release_main(argv: list[str]) -> int:
                  prepare=True)
     class_update=commands.add_parser("update-classes",help="learn from conditional class conflicts and witnesses")
     class_inputs(class_update)
-    for cmd in (class_update,nupdate):
+    for cmd in (class_update,nupdate,tree_update):
         cmd.add_argument("--parent-report",type=Path,required=True)
         cmd.add_argument("--parent-sha256",required=True)
         cmd.add_argument("--epochs",type=int,default=1)
@@ -1125,7 +1134,7 @@ def release_main(argv: list[str]) -> int:
                              help="all validation.json files in frozen replay order, including the winner")
     class_eval=commands.add_parser("evaluate-classes",help="check frozen class readings and source roles in Lean")
     class_inputs(class_eval)
-    for cmd in (class_eval,npackage,neval):
+    for cmd in (class_eval,npackage,tree_pack,neval):
         cmd.add_argument("--entry",nargs=2,action="append",required=True,metavar=("REPORT","SHA256"))
         cmd.add_argument("--updates",nargs=2,action="append",default=[],metavar=("REPORT","SHA256"))
     for cmd in (class_eval,neval):
@@ -1134,7 +1143,7 @@ def release_main(argv: list[str]) -> int:
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
 
-        if args.command in ("package-noun-models","recover-noun-parent"):
+        if args.command in ("package-noun-models","recover-noun-parent","package-tree-models","recover-tree-parent"):
             from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
             with acquire_resource_lease(ResourceLane.VALIDATION,cpu_slots=1,memory_mb=6100,
                                         child_process_slots=0,timeout=600):
@@ -1142,17 +1151,21 @@ def release_main(argv: list[str]) -> int:
                 torch.set_num_threads(1)
                 _,partitions=uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
                     inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
-                if args.command=="recover-noun-parent":
-                    result=pairs.recover_noun_parent(args.pairs,manifest_sha256=args.pairs_sha256,
+                trees=args.command in ("package-tree-models","recover-tree-parent")
+                params=outline_options() if trees else noun_options()
+                if args.command in ("recover-noun-parent","recover-tree-parent"):
+                    recover=pairs.recover_tree_parent if trees else pairs.recover_noun_parent
+                    result=recover(args.pairs,manifest_sha256=args.pairs_sha256,
                         partitions=partitions,snapshot=args.snapshot,snapshot_sha256=args.snapshot_sha256,
-                        checkpoint_sha256=args.checkpoint_sha256,out=args.out,**noun_options())
+                        checkpoint_sha256=args.checkpoint_sha256,out=args.out,**params)
                     print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),
                                       "entries":len(result["entries"]),"parent":result["entries"][-1]},sort_keys=True))
                     return 0
-                result=pairs.package_noun_models(args.pairs,manifest_sha256=args.pairs_sha256,
+                package=pairs.package_tree_models if trees else pairs.package_noun_models
+                result=package(args.pairs,manifest_sha256=args.pairs_sha256,
                     partitions=partitions,models=[(Path(p),pin) for p,pin in args.entry],
                     updates=[(Path(p),pin) for p,pin in args.updates],release=args.release,
-                    source_milestone=args.source_milestone,out=args.out,**noun_options())
+                    source_milestone=args.source_milestone,out=args.out,**params)
                 print(json.dumps(result,sort_keys=True))
                 return 0
         if args.command == "stage-snapshot":
@@ -1876,7 +1889,7 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"counts":result["counts"],
                     "passed":result["passed"],"axiom_reports":result["axiom_reports"]}))
                 return int(not result["passed"])
-        if args.command in ("update-actions","update-attributions","update-quantities","update-chains","update-classes","update-nouns"):
+        if args.command in ("update-actions","update-attributions","update-quantities","update-chains","update-classes","update-nouns","update-trees"):
             from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
             with acquire_resource_lease(ResourceLane.TRAINER,cpu_slots=1,memory_mb=13500,
                                         child_process_slots=1,timeout=180):
@@ -1884,7 +1897,8 @@ def release_main(argv: list[str]) -> int:
                 torch.set_num_threads(1)
                 _,partitions = uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
                         inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
-                update,options={"update-nouns":(feedback.train_noun_updates,noun_options),
+                update,options={"update-trees":(feedback.train_tree_updates,outline_options),
+                                "update-nouns":(feedback.train_noun_updates,noun_options),
                                 "update-classes":(feedback.train_class_updates,class_options),
                                 "update-chains":(feedback.train_chain_updates,chain_options),
                                 "update-quantities":(feedback.train_quantity_updates,quantity_options),

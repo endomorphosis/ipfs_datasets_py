@@ -2261,14 +2261,18 @@ def _attr_controls(rows,frames,vocab):
     return choices,certs,counts
 
 
-def _witness_data(train,validation,parent,frames,local,*,quantities,chain=False,classes=False,nouns=False):
+def _witness_data(train,validation,parent,frames,local,*,quantities,chain=False,classes=False,nouns=False,trees=False):
     """Share the matched control, per-stage enrollment and trace hashes across decoder tasks."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
 
     def digest(v):
         return feedback.sha(feedback.raw(v))
-    require(sum((chain,quantities,classes,nouns))<=1,"ambiguous feedback profile")
-    if nouns:
+    require(sum((chain,quantities,classes,nouns,trees))<=1,"ambiguous feedback profile")
+    if trees:
+        schema,schedule,examples,compare=pairs._TREE_FIT,pairs._tree_schedule,pairs._tree_examples,_tree_comparisons
+        assumptions=("One free predicate per leaf occurrence at one object. Test a switched root and "
+                     "one inner operator. A changed premise need not change any governing conclusion.")
+    elif nouns:
         schema,schedule,examples,compare=pairs._NOUN_FIT,pairs._noun_schedule,pairs._noun_examples,_noun_controls
         assumptions=("All views select the same nonempty bearers. Keep the outer property fixed. "
                      "A lost or added possible answer differs from opposite truth values.")
@@ -2310,12 +2314,16 @@ def _train_witnesses(directory,*,manifest_sha256,partitions,parent_report,parent
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
 
     started=time.monotonic()
-    require(family in ("chain","quantity","attribution","class","noun"),"unknown witness family")
+    require(family in ("chain","quantity","attribution","class","noun","tree"),"unknown witness family")
     chain=family=="chain"
     quantities=family=="quantity"
     classes=family=="class"
     nouns=family=="noun"
-    if nouns:
+    trees=family=="tree"
+    if trees:
+        spec,read,metrics=pairs._TREE_FIT,pairs.read_tree_pairs,pairs._tree_metrics
+        key,schema="items",_TREE_UPDATE
+    elif nouns:
         spec,read,metrics=pairs._NOUN_FIT,pairs.read_noun_pairs,pairs._noun_metrics
         key,schema="nominals",_NOUN_UPDATE
     elif classes:
@@ -2334,7 +2342,9 @@ def _train_witnesses(directory,*,manifest_sha256,partitions,parent_report,parent
                 split=k,operation=pairs._OPERATIONS[k]) for k in ("train","validation")]
     parent,_=pairs._reopen_copy(parent_report,parent_sha256,manifest_sha256=manifest_sha256,schema=spec)
     require(parent["checkpoint"]["schema"]==aligned.SCHEMA,"choose an aligned continuation")
-    if nouns:
+    if trees:
+        frames=_tree_evidence(directory,manifest_sha256,local,train,valid)
+    elif nouns:
         frames=_noun_evidence(directory,manifest_sha256,local,train,valid)
     elif classes:
         _class_evidence(directory,manifest_sha256,local)
@@ -2348,7 +2358,7 @@ def _train_witnesses(directory,*,manifest_sha256,partitions,parent_report,parent
     else:
         _,objects,_,frames=_attribution_evidence(directory,manifest_sha256,local)
         del objects
-    batch,choices,certs,summary=_witness_data(train,valid,parent,frames,local,quantities=quantities,chain=chain,classes=classes,nouns=nouns)
+    batch,choices,certs,summary=_witness_data(train,valid,parent,frames,local,quantities=quantities,chain=chain,classes=classes,nouns=nouns,trees=trees)
     return _train_paired_updates(batch,choices,summary,valid,parent,started=started,library=local[key],
         evidence_sha256=local[key+"_sha256"],parent_sha256=parent_sha256,manifest_sha256=manifest_sha256,
         epochs=epochs,seed=seed,reward_weight=reward_weight,schema=schema,evaluate=metrics,out=out,certificates=certs)
@@ -2367,14 +2377,14 @@ def train_quantity_updates(directory,**inputs):
     return _train_witnesses(directory,family="quantity",**inputs)
 
 
-def _reopen_witnesses(path,digest,*,frames,local,manifest_sha256,train,validation,parents,quantities,chain=False,classes=False,nouns=False):
+def _reopen_witnesses(path,digest,*,frames,local,manifest_sha256,train,validation,parents,quantities,chain=False,classes=False,nouns=False,trees=False):
     report=_pinned(path,digest)
-    pin=local["nominals_sha256" if nouns else "class_contexts_sha256" if classes else "modal_chains_sha256" if chain else
+    pin=local["items_sha256" if trees else "nominals_sha256" if nouns else "class_contexts_sha256" if classes else "modal_chains_sha256" if chain else
               "quantities_sha256" if quantities else "status_arguments_sha256"]
     require(report["evidence_sha256"]==pin,"changed proof feedback")
     parent=_check_update_design(path,report,manifest_sha256,pin,validation,parents,
-                                _NOUN_UPDATE if nouns else _CLASS_UPDATE if classes else _CHAIN_UPDATE if chain else _QUANTITY_UPDATE if quantities else _ATTR_MATCHED)
-    batch,_,certs,summary=_witness_data(train,validation,parent,frames,local,quantities=quantities,chain=chain,classes=classes,nouns=nouns)
+                                _TREE_UPDATE if trees else _NOUN_UPDATE if nouns else _CLASS_UPDATE if classes else _CHAIN_UPDATE if chain else _QUANTITY_UPDATE if quantities else _ATTR_MATCHED)
+    batch,_,certs,summary=_witness_data(train,validation,parent,frames,local,quantities=quantities,chain=chain,classes=classes,nouns=nouns,trees=trees)
     require(_pinned(path.parent/"certificates.json",summary["certificates_sha256"])==certs,
             "changed contrast witnesses")
     result=_load_update_models(path,report,summary,parent,batch)
@@ -3617,3 +3627,128 @@ def replay_noun_snapshots(proof,*,proof_sha256,model,model_sha256,policy,policy_
         evaluation_occurrences=len(rows),fresh_native_execution=False,training_executed=False,meaning_selected=False,
         original_toolchain_path_verified=False,raw_source_rederived=False,roster_refit=False,
         training_authority=False,proof_authority=False)
+
+
+_TREE_UPDATE = "legal-uslm-nested-update/v1"
+
+
+def _tree_frames(local):
+    """Reproduce each witness and require exact input and output records of the checked Lean reader."""
+    from . import corpus_index as index, uscode_definitions as defs, legal_relational_contrast as contrast
+
+    sources = index._item_archive(local)
+    request, observed = sources["N"]
+    def stream(path):
+        with path.open("rb") as handle:
+            yield from (line for line in handle if line.startswith(b"W\t"))
+    asks, answers, frames = stream(request), stream(observed), {}
+    for key, (shape, _) in index._item_layouts(sources).items():
+        if not key.startswith("n"):
+            continue
+        plan = contrast.nested_contrasts(shape)
+        for item in plan["comparisons"]:
+            states = [k for k,v in item["witnesses"].items() if v]
+            words = [item["witnesses"][k] for k in states]
+            require(next(asks,None)==defs._tsv("W",key,item["pivot"],",".join(words))
+                    and next(answers,None)==defs._tsv("W",key,item["pivot"],*item["counts"].values(),",".join(states)),
+                    "different nested control or Lean result")
+        frames[key] = plan
+    require(frames and next(asks,None) is next(answers,None) is None, "extra nested control")
+    return frames
+
+
+def _tree_evidence(directory, manifest_sha256, local, train, validation):
+    """Reproduce the exclusion ledger without opening the sealed cohort files."""
+    from . import corpus_index as index
+    m = _pinned(directory/"manifest.json", manifest_sha256)
+    parents = {k:v for k,v in local.items() if k.endswith("_sha256") and k!="items_sha256"}
+    require(m["schema"]==pairs._TREE_COHORT and m["parents"]==parents
+            and m["items_sha256"]==local["items_sha256"] and m["independent_review_required"] is False,
+            "different nested control inputs")
+    header,objects,_ = index.local_group_items(**local)
+    del objects
+    require(header["dispatch"]["observed_sha256"]==m["observed_sha256"]
+            and header["source_archive_sha256"]==m["source_archive_sha256"]
+            and header["producers"]==m["items_producers"],"different checked items")
+    pool,pair,_,_=pairs._tree_pool(local)
+    require(len(pool)==len({r["id"] for r in pool})==header["counts"]["groups:N"], "missing nested alternatives")
+    _noun_roster(pool, pair, train, validation, m["decisions"], files=m["files"])
+    frames = _tree_frames(local)
+    require(file_sha(local["items"]/"receipt.json")==local["items_sha256"]
+            and file_sha(directory/"manifest.json")==manifest_sha256, "nested data changed during replay")
+    return frames
+
+
+def _tree_switch(fields, item):
+    """Flip one complete operator in the target, or just its printed endpoint going back."""
+    from . import legal_relational_contrast as contrast
+    levels, stems, endings, operators = fields
+    pos, word, other = item["pivot"], item["surface"], item["alternate"]
+    require(type(pos) is int and 0<=pos<len(levels) and operators[pos]==word and
+            {word,other}=={"and","or"} and pairs._tree_controls(fields)==operators,
+            "wrong switch location")
+    children = pairs._tree_levels(levels)
+    last = children[pos][-1]-1
+    labels, suffixes = operators.copy(), endings.copy()
+    require(suffixes[last].endswith(" "+word), "absent printed operator")
+    suffixes[last] = suffixes[last][:-len(word)] + other
+    labels[pos] = other
+    forward = pairs.tree_term([levels,stems,endings,labels])
+    reverse = pairs._tree_text([levels,stems,suffixes])
+    require(pairs._tree_controls(pairs._tree_parts(reverse))==labels and
+            pairs.tree_prose(forward)==pairs._tree_text(fields), "unbound nested alternative")
+    # Check a nonvacuous distinction as well as common true and common false
+    # cases for the *very same* two trees as the targets being contrasted.
+    shape = pairs._tree_shape(fields)
+    rival = pairs._tree_shape([levels,stems,endings,labels])
+    state = "01" if word=="and" else "10"
+    counts, witnesses = item["counts"], item["witnesses"]
+    require(counts[state[::-1]]==0 and witnesses[state[::-1]] is None and
+            item["disagreement"]==counts[state] and sum(counts.values())==1<<sum(not row for row in children),
+            "invalid nested sensitivity")
+    for bits in ("00",state,"11"):
+        vector = witnesses[bits]
+        require(counts[bits]>0 and vector and
+                contrast._nested_witness(shape,contrast._branch_children(shape),pos,vector)==bits and
+                contrast._nested_witness(rival,contrast._branch_children(rival),pos,vector)==bits[::-1],
+                "vacuous or different nested witness")
+    return (pairs._tree_stream(forward,"decode")[0], pairs._tree_stream(reverse,"encode")[0])
+
+
+def _tree_comparisons(rows, frames, vocab):
+    """Contrast the root and a non-root operator. Keep examples with unavailable rivals in reconstruction."""
+    from collections import Counter
+
+    choices,certs,counts=[],[],Counter()
+    for row in rows:
+        require(row["split"]=="train", "only training trees may generate feedback")
+        fields=pairs.parse_tree_term(row["term"])
+        plan=frames[row["layout"]]
+        require(pairs._tree_shape(fields)==plan["shape"] and pairs._tree_text(fields)==row["wording"]
+                and [t["pivot"] for t in plan["comparisons"]]==[i for i,q in enumerate(fields[-1]) if q],
+                "control layout is unbound")
+        trials=plan["comparisons"]
+        selected=[trials[0],min(trials[1:],key=lambda t:sha(wire([row["id"],t["pivot"]])))]
+        entry=dict(id=row["id"],layout=row["layout"],observations=selected)
+        certs.append(entry)
+        candidates=[_tree_switch(fields,item) for item in selected]
+        if any(set(text.split())-vocab for pair in candidates for text in pair):
+            entry["status"]="unavailable_alphabet"
+            counts[entry["status"]]+=1
+            continue
+        for direction,sample in enumerate(pairs._tree_examples([row])):
+            rejected=[pair[direction] for pair in candidates]
+            require(len({sample["target"],*rejected})==3,"repeated nested reading")
+            choices.append(dict(id=sample["id"],target=sample["target"],rejected=rejected,reward=1.0))
+        entry["status"]="checked"
+        counts["used"]+=1
+        counts["mixed"]+=int(row["mixed"])
+        for trial in selected:
+            counts[trial["surface"]]+=1
+    require(choices and len(choices)==2*counts["used"],"no witnessed nested comparisons")
+    return choices,certs,counts
+
+
+def train_tree_updates(directory, **inputs):
+    """Feedback from checked local truth differences. Independent predicate slots remain assumptions."""
+    return _train_witnesses(directory,family="tree",**inputs)

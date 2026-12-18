@@ -4958,6 +4958,71 @@ predictions. Of the 29 text-preserving forward predictions in fit 03,
 moments, so the two runs at six cumulative epochs differ in schedule
 as well as capacity.
 
+### Learning from switched nested operators
+
+Continue with the `tree_pairs` and `tree_ground` arrays above.
+
+```bash
+fit_tree 04 32 6 1729
+fit_tree 05 32 4 1739 04 uniform
+fit_tree 06 32 4 1739 04 mixed
+"${usc[@]}" update-trees "${tree_pairs[@]}" "${tree_ground[@]}" \
+  --parent-report "$WORK/tree-fit-04/report.json" \
+  --parent-sha256 "$(file_pin "$WORK/tree-fit-04/report.json")" \
+  --epochs 2 --seed 1769 --reward-weight 0.15 --out "$WORK/tree-update-02"
+enrollment=()
+for id in 01 02 03 04 05 06; do
+  result="$WORK/tree-fit-$id/report.json"
+  enrollment+=(--entry "$result" "$(file_pin "$result")")
+done
+result="$WORK/tree-update-02/report.json"
+enrollment+=(--updates "$result" "$(file_pin "$result")")
+"${usc[@]}" package-tree-models "${tree_pairs[@]}" "${tree_ground[@]}" "${enrollment[@]}" \
+  --release "$RELEASE" --source-milestone "$PIN" --out "$WORK/tree-weights"
+```
+
+Use the actual source commit for `PIN`, with a fresh local `RELEASE`
+identifier. The last command prepares a model bundle locally. It checks
+every training stage, vocabulary, local candidate path, proof join,
+controlled update, and validation forecast. Another worker can run
+`restore-snapshot` with a pinned digest and then `recover-tree-parent`
+using the same two arrays plus `--snapshot`, `--snapshot-sha256`,
+`--checkpoint-sha256` and a fresh `--out`. Use a final supervised
+checkpoint hash. The selected ancestry must reconstruct the training
+schedules and validation forecasts before any further fitting. The two
+families use the same archive logic with separate evidence keys.
+
+The update uses the last reconstruction stage. A root swap and a
+deterministically chosen inner swap each require a separating assignment,
+a common true assignment and a common false assignment. Use one free
+Boolean atom per occurrence. The recompiled Lean observations and the
+exact requests have to match all 9,645 interventions in the 2,848 nested
+layouts. A forward rival changes only the operator. A reverse rival
+changes only the printed connector, including one at the end of a
+nested child. The reader keeps 2,396 of 2,400 stage examples, 722 mixed.
+The four with unavailable rival tokens still contribute to reconstruction.
+That yields 9,584 rewarded comparisons over two directions. This is
+self-supervision against a printed connective, with no adjudication of
+the predicates or legal conclusions.
+
+| Validation run | Forward nats/token | Reverse nats/token | Both of 97 | Mixed of 28 | Same words, wrong operator |
+|---|---:|---:|---:|---:|---:|
+| 04 at width 32 | 0.474 | 0.456 | 30 | 0 | 21 |
+| 05 uniform | 0.421 | 0.403 | 32 | 0 | 22 |
+| 06 mixed | 0.424 | 0.399 | 13 | 8 | 41 |
+| Matched from 04 | 0.470 | 0.454 | 30 | 0 | 21 |
+| Reward from 04 | 0.475 | 0.454 | 30 | 0 | 21 |
+| Equal blend | 0.472 | 0.454 | 30 | 0 | 21 |
+
+The reward arm raised training preference from 0.7169 to 0.7425.
+The matched arm reached 0.7177. Neither changed the exact count.
+Mixed repetition improved the mixed stratum at substantial overall
+cost. No arm above reconstructed any of the 12 deeper validation
+groups in both directions. The repeated fits used 8,192 group
+presentations per epoch and the same seed. The feedback comparison
+used two further epochs on the final stage only. These results
+leave all canary and holdout scores unopened.
+
 ### Learning noun alternatives in both directions
 
 Use the pinned `hf` source and split options from the classification

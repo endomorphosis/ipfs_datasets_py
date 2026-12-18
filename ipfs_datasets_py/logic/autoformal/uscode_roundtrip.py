@@ -8307,38 +8307,57 @@ def train_noun_model(directory,*,manifest_sha256,partitions,out,hidden=8,epochs=
         schedule=schedule,schema=_NOUN_FIT,evaluate=_noun_metrics,alphabet_check=manifest_sha256)
 
 
-def _noun_lineup(directory, manifest_sha256, partitions, models, updates, local):
+def _outline_profile(family="noun"):
+    """One packaging and restoration contract, separate grammars, evidence and weights."""
+    from types import SimpleNamespace
+    from . import uscode_proof_feedback as fb
+    require(family in ("noun","tree"),"unknown outline task")
+    if family=="tree":
+        return SimpleNamespace(family=family,fit=_TREE_FIT,update=fb._TREE_UPDATE,cohort=_TREE_COHORT,
+            read=read_tree_pairs,schedule=_tree_schedule,examples=_tree_examples,metrics=_tree_metrics,
+            choices=("once","uniform","mixed"),evidence=fb._tree_evidence,library="items",
+            receipt="items_receipt_sha256",dependencies="items_producers")
+    return SimpleNamespace(family=family,fit=_NOUN_FIT,update=fb._NOUN_UPDATE,cohort=_NOUN_COHORT,
+        read=read_noun_pairs,schedule=_noun_schedule,examples=_noun_examples,metrics=_noun_metrics,
+        choices=("once","uniform","relations"),evidence=fb._noun_evidence,library="nominals",
+        receipt="nominal_receipt_sha256",dependencies="dependencies")
+
+
+def _noun_lineup(directory, manifest_sha256, partitions, models, updates, local, *, family="noun"):
     """Prove participation before evaluation or recovery. Never read the protected split files."""
     import torch
     from . import uscode_proof_feedback as feedback
 
     require(torch.get_num_threads()==1 and models and len(models)+3*len(updates)<=24
             and len({pin for _,pin in [*models,*updates]})==len(models)+len(updates),"bounded noun roster")
+    profile=_outline_profile(family)
     def read(split):
-        return read_noun_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,split=split,
-                               operation=_OPERATIONS[split])
+        return profile.read(directory,manifest_sha256=manifest_sha256,partitions=partitions,split=split,
+                            operation=_OPERATIONS[split])
     train,valid=read("train"),read("validation")
-    frames=feedback._noun_evidence(directory,manifest_sha256,local,train,valid)
-    parents,replays=_fit_roster(models,manifest_sha256,train,valid,scheme={_NOUN_FIT},
-        stages_for=lambda group,schedule,schema:_noun_schedule(group,schedule),
-        tune_for=lambda group,schema:_noun_examples(group))
+    frames=profile.evidence(directory,manifest_sha256,local,train,valid)
+    parents,replays=_fit_roster(models,manifest_sha256,train,valid,scheme={profile.fit},
+        stages_for=lambda group,schedule,schema:profile.schedule(group,schedule),
+        tune_for=lambda group,schema:profile.examples(group))
     require(all(r["alphabet_check"]==manifest_sha256 for r in parents.values()),"different noun alphabet")
     for path,digest in updates:
         matched=feedback._reopen_witnesses(path,digest,frames=frames,local=local,manifest_sha256=manifest_sha256,
-                                           train=train,validation=valid,parents=parents,quantities=False,nouns=True)
+                                           train=train,validation=valid,parents=parents,quantities=False,
+                                           nouns=family=="noun",trees=family=="tree")
         replays.extend((*entry,digest) for entry in matched)
     return read,train,valid,parents,replays
 
 
-def _noun_binding(m):
+def _noun_binding(m,*,family="noun"):
     """Exclude process and path pins which can change on another worker. Retain all content commitments."""
-    require(m["schema"]==_NOUN_COHORT and set(m["files"])==set(_OPERATIONS)
+    profile=_outline_profile(family)
+    require(m["schema"]==profile.cohort and set(m["files"])==set(_OPERATIONS)
             and m["independent_review_required"] is m["meaning_selected"] is False,"different noun population")
     return sha(wire({k:m[k] for k in ("schema","partitions","counts","files","decisions","observed_sha256",
-        "source_archive_sha256","exposure_titles","near_duplicate_threshold","dependencies","target","unit")}))
+        "source_archive_sha256","exposure_titles","near_duplicate_threshold",profile.dependencies,"target","unit")}))
 
 
-def _noun_candidate(folder, desc, name, *, parent, evidence=None):
+def _noun_candidate(folder, desc, name, *, parent, evidence=None, family="noun"):
     """Only read a predeclared direct member. A report cannot nominate an arbitrary host path."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as copy
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
@@ -8351,7 +8370,7 @@ def _noun_candidate(folder, desc, name, *, parent, evidence=None):
     obj=copy._json(raw)
     require(raw==copy._raw(obj),"noncanonical candidate")
     t=obj["training"]
-    fields=dict(kind="paired_copy",family="noun",schema=t["schema"],state_sha256=t["final_state_sha256"],
+    fields=dict(kind="paired_copy",family=_outline_profile(family).family,schema=t["schema"],state_sha256=t["final_state_sha256"],
                 pairs_sha256=t["training_pairs_sha256"])
     if parent:
         fields["parent_sha256"]=parent
@@ -8370,11 +8389,12 @@ def _noun_candidate(folder, desc, name, *, parent, evidence=None):
     return source._snapshot_name(name),raw,fields
 
 
-def _noun_artifact_paths(models,updates):
+def _noun_artifact_paths(models,updates,*,family="noun"):
     """Check location and parent references before opening descriptors with the shared numerical loader."""
     from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
     from . import uscode_proof_feedback as feedback
 
+    profile=_outline_profile(family)
     require(models and len(models)+3*len(updates)<=24, "bounded noun enrollment")
     parents={}
     def read(path,pin):
@@ -8387,7 +8407,7 @@ def _noun_artifact_paths(models,updates):
         return report
     for path,pin in models:
         report=read(path,pin)
-        require(report["schema"]==_NOUN_FIT and 0<len(report["stages"])<=32 and pin not in parents
+        require(report["schema"]==profile.fit and 0<len(report["stages"])<=32 and pin not in parents
                 and report["checkpoint"]==report["stages"][-1]["checkpoint"],"unrecognized noun fit")
         for i,stage in enumerate(report["stages"]):
             expected=custody._canonical(path.parent/f"stage-{i}"/"candidate.json")
@@ -8395,7 +8415,7 @@ def _noun_artifact_paths(models,updates):
         parents[pin]=report["checkpoint"]
     for path,pin in updates:
         report=read(path,pin)
-        require(report["schema"]==feedback._NOUN_UPDATE and set(report["arms"])=={"matched","checked","half"}
+        require(report["schema"]==profile.update and set(report["arms"])=={"matched","checked","half"}
                 and report["parent"] in parents,"incomplete noun update")
         for arm,record in report["arms"].items():
             expected=custody._canonical(path.parent/arm/"candidate.json")
@@ -8447,16 +8467,29 @@ def _noun_feedback_release(t):
 def package_noun_models(directory, *, manifest_sha256, partitions, models, updates=(), out,
                         release, source_milestone, **local):
     """Recheck every requested fit and all its matched arms. Produce a local, deterministic model snapshot."""
+    return _package_outlines("noun",directory,manifest_sha256,partitions,models,updates,out,
+                             release,source_milestone,local)
+
+
+def package_tree_models(directory, *, manifest_sha256, partitions, models, updates=(), out,
+                        release, source_milestone, **local):
+    """Seal only the named, source-bound nested fits and their complete feedback comparisons."""
+    return _package_outlines("tree",directory,manifest_sha256,partitions,models,updates,out,
+                             release,source_milestone,local)
+
+
+def _package_outlines(family,directory,manifest_sha256,partitions,models,updates,out,release,source_milestone,local):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
     from . import uscode_proof_feedback as feedback
 
-    _noun_artifact_paths(models,updates)
-    _,train,valid,parents,replays=_noun_lineup(directory,manifest_sha256,partitions,models,updates,local)
+    profile=_outline_profile(family)
+    _noun_artifact_paths(models,updates,family=family)
+    _,train,valid,parents,replays=_noun_lineup(directory,manifest_sha256,partitions,models,updates,local,family=family)
     m=feedback._pinned(directory/"manifest.json",manifest_sha256)
-    evidence=local["nominals_sha256"]
+    evidence=local[profile.library+"_sha256"]
     groups=_definition_batches(train)
     roster,shards,vocabularies=[],[],{}
-    tune=_noun_examples(valid[:8])
+    tune=profile.examples(valid[:8])
     for i,(path,pin) in enumerate(models):
         row=parents[pin]
         parent=row["parent"]
@@ -8464,14 +8497,14 @@ def package_noun_models(directory, *, manifest_sha256, partitions, models, updat
         vocab=set(vocabularies[parent]) if parent else set()
         previous=row["parent_checkpoint"]["sha256"] if parent else None
         members=[]
-        require(row["schedule"] in ("once","uniform","relations") and re.fullmatch("[0-9a-f]{64}",row["producer"]),
+        require(row["schedule"] in profile.choices and re.fullmatch("[0-9a-f]{64}",row["producer"]),
                 "unrecognized noun schedule or producer")
         for j,stage in enumerate(row["stages"]):
             folder=path.parent/f"stage-{j}"
             desc=stage["checkpoint"]
-            name,raw,meta=_noun_candidate(folder,desc,f"{label}/stage-{j}/candidate.json",parent=previous)
+            name,raw,meta=_noun_candidate(folder,desc,f"{label}/stage-{j}/candidate.json",parent=previous,family=family)
             loaded=aligned._load_parent(desc)
-            batch=_noun_schedule(groups[j],row["schedule"])
+            batch=profile.schedule(groups[j],row["schedule"])
             vocab.update(t for pair in batch for role in ("source","target") for t in pair[role].split())
             _noun_fit_release(loaded,tune,vocab)
             require(loaded["training"]["seed"]==row["seed"]+j,"changed training seed")
@@ -8491,7 +8524,7 @@ def package_noun_models(directory, *, manifest_sha256, partitions, models, updat
         for arm,record in sorted(row["arms"].items()):
             desc=record["checkpoint"]
             name,raw,meta=_noun_candidate(path.parent/arm,desc,f"{label}/{arm}/candidate.json",
-                                         parent=parent["checkpoint"]["sha256"],evidence=evidence)
+                                         parent=parent["checkpoint"]["sha256"],evidence=evidence,family=family)
             _noun_feedback_release(json.loads(raw)["training"])
             members.append((name,raw,dict(meta,hidden_size=parent["hidden"],local_report_sha256=pin,role=arm)))
             pins[arm]=desc["sha256"]
@@ -8500,16 +8533,15 @@ def package_noun_models(directory, *, manifest_sha256, partitions, models, updat
                            comparisons=row["comparisons"],certificates_sha256=row["certificates_sha256"]))
     validation={}
     for path,loaded,report,_ in replays:
-        scores=_fit_replay(path,loaded,report,valid,_noun_metrics)
+        scores=_fit_replay(path,loaded,report,valid,profile.metrics)
         validation[report["checkpoint"]["sha256"]]=_noun_validation_pin(scores)
     require(all(file_sha(path)==digest for path,digest in [*models,*updates])
-            and file_sha(local["nominals"]/"receipt.json")==evidence, "changed model roster")
+            and file_sha(local[profile.library]/"receipt.json")==evidence, "changed model roster")
     header=dict(selection={},roster=roster,validation_sha256=validation,cohort_sha256=manifest_sha256,
-        population_sha256=_noun_binding(m),nominal_receipt_sha256=evidence,
+        population_sha256=_noun_binding(m,family=family),**{profile.receipt:evidence},
         observed_sha256=m["observed_sha256"],source_archive_sha256=m["source_archive_sha256"],
         weights_only=True,canary_read=False,holdout_read=False,meaning_selected=False)
-    return source._write_snapshot_release(out,kind="model",header=header,release=release,
-        source_milestone=source_milestone,shards=shards,description="""# U.S. Code open noun hypotheses
+    description="""# U.S. Code open noun hypotheses
 
 This research snapshot preserves the explicitly enrolled paired-copy fits
 and their matched feedback experiments. No default or legal reading was
@@ -8526,10 +8558,29 @@ Canary and holdout data are excluded from training and model selection.
 
 Source credit goes to the Office of the Law Revision Counsel of the
 United States House of Representatives, USLM 119-102. Preserve the
-applicable notices and all input rights.""")
+applicable notices and all input rights."""
+    if family=="tree":
+        description="""# U.S. Code nested expression hypotheses
+
+This research snapshot contains paired reconstruction models trained on
+indented USLM blocks, with explicit proof-cache comparisons where enrolled.
+Input-local handles carry opaque predicate text. Switching the root or a
+nested operator can change truth under a free assignment. This is a
+diagnostic of expression structure. Legal effects remain unresolved.
+
+Use restore-snapshot and recover-tree-parent with explicit pins. The
+supervised weights can be continued with fresh optimizer moments. Training
+and validation diagnostics are separate from the two sealed cohorts.
+
+Source credit goes to the Office of the Law Revision Counsel of the
+United States House of Representatives, USLM 119-102. Preserve the
+applicable notices and all input rights."""
+    return source._write_snapshot_release(out,kind="model",header=header,release=release,
+        source_milestone=source_milestone,shards=shards,description=description)
 
 
-def _noun_resume_chain(index, checkpoint):
+def _noun_resume_chain(index, checkpoint, *, family="noun"):
+    profile=_outline_profile(family)
     """Choose one complete supervised branch by content. No score- or order-based selection."""
     require(index["canary_read"] is index["holdout_read"] is index["meaning_selected"] is False
             and index["weights_only"] is True and not index["selection"], "unsupported recovery scope")
@@ -8545,7 +8596,7 @@ def _noun_resume_chain(index, checkpoint):
         before=rows[parent]["stages"][-1] if parent else None
         if row["role"]=="fit":
             sequence=row["stages"]
-            require(sequence and row["schedule"] in ("once","uniform","relations"),"incomplete supervised fit")
+            require(sequence and row["schedule"] in profile.choices,"incomplete supervised fit")
             finals[sequence[-1]]=report
             entries=[(k,None) for k in sequence]
             forecasts.add(sequence[-1])
@@ -8556,10 +8607,10 @@ def _noun_resume_chain(index, checkpoint):
             forecasts.update(row["arms"].values())
         for key,arm in entries:
             rec=index["checkpoints"].get(key)
-            require(rec and key not in seen and key==rec["sha256"] and rec["family"]=="noun"
+            require(rec and key not in seen and key==rec["sha256"] and rec["family"]==family
                     and rec["kind"]=="paired_copy" and rec.get("role")==arm and rec["local_report_sha256"]==report
                     and rec.get("parent_sha256")==before and rec.get("evidence_sha256")==
-                    (index["nominal_receipt_sha256"] if arm else None), "inconsistent noun stage lineage")
+                    (index[profile.receipt] if arm else None), "inconsistent noun stage lineage")
             seen.add(key)
             if not arm:
                 before=key
@@ -8579,11 +8630,12 @@ def _noun_validation_pin(forecast):
 
 
 def _recover_noun_fit(base, index, row, batches, valid, *, stage, dest, previous,
-                      manifest_sha256, snapshot_sha256, train_count):
+                      manifest_sha256, snapshot_sha256, train_count, family="noun"):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
 
     stages=[]
-    tune=_noun_examples(valid[:8])
+    profile=_outline_profile(family)
+    tune=profile.examples(valid[:8])
     epochs=seed=width=None
     require(len(batches)==len(row["stages"]), "recovery stage count")
     for i,(key,batch) in enumerate(zip(row["stages"],batches,strict=True)):
@@ -8608,7 +8660,7 @@ def _recover_noun_fit(base, index, row, batches, valid, *, stage, dest, previous
                  loss_last=t["training_loss"][-1])
         source._snapshot_write(stage/f"stage-{i}.json",wire(obs))
         stages.append(obs)
-    design=dict(schema=_NOUN_FIT,manifest_sha256=manifest_sha256,alphabet_check=manifest_sha256,
+    design=dict(schema=profile.fit,manifest_sha256=manifest_sha256,alphabet_check=manifest_sha256,
         hidden=width,seed=seed,epochs_per_stage=epochs,copy_dropout=0.2,schedule=row["schedule"],
         train_readings=train_count,validation_readings=len(valid),training_exposures_per_epoch=sum(map(len,batches))//2,
         inputs=[index["checkpoints"][k]["pairs_sha256"] for k in row["stages"]],tune=t["tuning_pairs_sha256"],
@@ -8619,7 +8671,7 @@ def _recover_noun_fit(base, index, row, batches, valid, *, stage, dest, previous
         training_executed_during_restore=False,optimizer_state_restored=False,validation_used_for_gradients=False,
         canary_read=False,holdout_read=False,meaning_selected=False,provider_calls=0,**_LIMITS)
     source._snapshot_write(stage/"design.json",wire(design))
-    scores=_noun_metrics(loaded,valid)
+    scores=profile.metrics(loaded,valid)
     require(_noun_validation_pin(scores)==index["validation_sha256"][key],"different recovered forecasts")
     source._snapshot_write(stage/"validation.json",wire(scores))
     evaluation={k:v for k,v in scores.items() if k!="predictions"} | {"sha256":sha(wire(scores))}
@@ -8634,6 +8686,18 @@ def _recover_noun_fit(base, index, row, batches, valid, *, stage, dest, previous
 def recover_noun_parent(directory, *, manifest_sha256, partitions, snapshot, snapshot_sha256,
                         checkpoint_sha256, out, **local):
     """Make local derivative reports for a verified supervised lineage. Never resume optimizer moments."""
+    return _recover_outlines("noun",directory,manifest_sha256,partitions,snapshot,snapshot_sha256,
+                             checkpoint_sha256,out,local)
+
+
+def recover_tree_parent(directory, *, manifest_sha256, partitions, snapshot, snapshot_sha256,
+                        checkpoint_sha256, out, **local):
+    """Recheck the local occurrence graph before deriving a resumable nested fit."""
+    return _recover_outlines("tree",directory,manifest_sha256,partitions,snapshot,snapshot_sha256,
+                             checkpoint_sha256,out,local)
+
+
+def _recover_outlines(family,directory,manifest_sha256,partitions,snapshot,snapshot_sha256,checkpoint_sha256,out,local):
     import torch
     from tempfile import TemporaryDirectory
     from . import uscode_proof_feedback as feedback
@@ -8645,29 +8709,31 @@ def recover_noun_parent(directory, *, manifest_sha256, partitions, snapshot, sna
     require(not dest.exists(),"new recovery directory required")
     base,header,index,_=source._snapshot_plan(snapshot,snapshot_sha256)
     require(header["kind"]=="model" and "roster" in index, "expected enrolled model snapshot")
-    chain=_noun_resume_chain(index,checkpoint_sha256)
+    profile=_outline_profile(family)
+    chain=_noun_resume_chain(index,checkpoint_sha256,family=family)
     cohort=feedback._pinned(directory/"manifest.json",manifest_sha256)
-    require(index["population_sha256"]==_noun_binding(cohort)
+    require(index["population_sha256"]==_noun_binding(cohort,family=family)
             and index["observed_sha256"]==cohort["observed_sha256"]
             and index["source_archive_sha256"]==cohort["source_archive_sha256"], "changed local noun content")
-    train,valid=[read_noun_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+    train,valid=[profile.read(directory,manifest_sha256=manifest_sha256,partitions=partitions,
                     split=k,operation=_OPERATIONS[k]) for k in ("train","validation")]
-    feedback._noun_evidence(directory,manifest_sha256,local,train,valid)
+    profile.evidence(directory,manifest_sha256,local,train,valid)
     batches=_definition_batches(train)
     entries=[]
-    with TemporaryDirectory(prefix=".uslm-noun-recovery-",dir=parent) as tmp:
+    with TemporaryDirectory(prefix=f".uslm-{family}-recovery-",dir=parent) as tmp:
         stage=Path(tmp)/"verified"
         stage.mkdir(mode=0o700)
         for i,row in enumerate(chain):
             name=f"fit-{i:02}"
-            entries.append(_recover_noun_fit(base,index,row,[_noun_schedule(b,row["schedule"]) for b in batches],
+            entries.append(_recover_noun_fit(base,index,row,[profile.schedule(b,row["schedule"]) for b in batches],
                 valid,stage=stage/name,dest=dest/name,previous=entries[-1] if entries else None,
-                manifest_sha256=manifest_sha256,snapshot_sha256=snapshot_sha256,train_count=len(train)))
+                manifest_sha256=manifest_sha256,snapshot_sha256=snapshot_sha256,train_count=len(train),family=family))
         require(file_sha(directory/"manifest.json")==manifest_sha256 and file_sha(base/"manifest.json")==snapshot_sha256
-                and file_sha(local["nominals"]/"receipt.json")==local["nominals_sha256"], "changed noun resume inputs")
-        receipt=dict(schema="legal-uslm-recovered-noun-fits/v1",snapshot=snapshot_sha256,
+                and file_sha(local[profile.library]/"receipt.json")==local[profile.library+"_sha256"],
+                "changed recovery inputs")
+        receipt=dict(schema=f"legal-uslm-recovered-{family}-fits/v1",snapshot=snapshot_sha256,
             checkpoint=checkpoint_sha256,original_cohort=index["cohort_sha256"],local_cohort=manifest_sha256,
-            original_nominals=index["nominal_receipt_sha256"],local_nominals=local["nominals_sha256"],
+            **{"original_"+profile.library:index[profile.receipt],"local_"+profile.library:local[profile.library+"_sha256"]},
             population_sha256=index["population_sha256"],entries=entries,training_executed=False,
             optimizer_state_restored=False,meaning_selected=False,canary_read=False,holdout_read=False,**_LIMITS)
         source._snapshot_write(stage/"receipt.json",wire(receipt))
@@ -9189,21 +9255,15 @@ def _tree_rows(local, opt):
     require(not groups, "nested title without crosswalk")
 
 
-def prepare_tree_pairs(*, items, items_sha256, partitions, out, **local):
-    """Bind the nested-only population to the checked occurrence index and original splits."""
-    from . import corpus_index as index, uscode_definitions as defs
-    header, modules, _ = index.local_group_items(items=items, items_sha256=items_sha256, **local)
-    del modules
+def _tree_pool(local):
+    """Build precisely the inputs used by both exclusion sealing and replay."""
     _, _, ix, table = source._snapshot_plan(local["proof"], local["proof_sha256"])
     opt = {}
     for key in ("inventory", "crosswalk", "bodies"):
         record = ix["inputs"][key]
         opt[key] = (local["proof"] if key == "bodies" else local["coordinates"]) / Path(record["path"]).parent
         opt[key+"_sha256"] = table[record["path"]]["sha256"] if key == "bodies" else record["sha256"]
-    cross = source.open_crosswalk(opt["crosswalk"], inventory_sha256=opt["inventory_sha256"],
-                                  crosswalk_sha256=opt["crosswalk_sha256"])
-    require(cross["splits"] == partitions.verification_summary(), "foreign list partitions")
-    counts, groups, examples, pool = Counter(), defaultdict(list), {}, []
+    counts, examples, pool = Counter(), {}, []
 
     def pair(item, direction):
         key = item["id"], direction
@@ -9217,6 +9277,19 @@ def prepare_tree_pairs(*, items, items_sha256, partitions, out, **local):
         else:
             counts["original:"+str(row["split"])] += 1
         pool.append(row)
+    return pool, pair, counts, opt
+
+
+def prepare_tree_pairs(*, items, items_sha256, partitions, out, **local):
+    """Bind the nested-only population to the checked occurrence index and original splits."""
+    from . import corpus_index as index
+    header, modules, _ = index.local_group_items(items=items, items_sha256=items_sha256, **local)
+    del modules
+    pool, pair, counts, opt = _tree_pool(local)
+    cross = source.open_crosswalk(opt["crosswalk"], inventory_sha256=opt["inventory_sha256"],
+                                  crosswalk_sha256=opt["crosswalk_sha256"])
+    require(cross["splits"] == partitions.verification_summary(), "foreign list partitions")
+    groups = defaultdict(list)
     require(len(pool) == len({a["id"] for a in pool}) == header["counts"]["groups:N"] and
             file_sha(items/"receipt.json") == items_sha256, "incomplete checked nested grouping")
     files = _save_modal_pairs(out, partitions, pool, counts, groups, pair, exposure=_NOUN_EXPOSURE)
