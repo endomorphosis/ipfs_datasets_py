@@ -40,6 +40,11 @@ their independently selected `expected_document_population_sha256`,
 independent full official preparation-manifest hash. This argument set excludes
 paired replay arguments. Both profiles support the existing lower-only limits.
 
+The saved official XML delivery CLI decodes the review inputs, source
+custody and retained preparation as UTF-8 JSON. Duplicate object members
+in any of those files cause refusal before packet delivery, including when
+an independent digest matches the supplied bytes.
+
 Official packets retain the full extracted view of each supplied document and
 the original version, raw-input and extracted-view pins. Each unit retains the
 exact character and UTF-8 quotation, original context declaration, original
