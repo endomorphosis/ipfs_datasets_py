@@ -1,5 +1,22 @@
 # Current handoff
 
+## Keep installed String checks in the existing native CI gate
+
+The pinned Lean 4.34.1 preservation job already selected the two
+String-literal preservation and readback tests. Its exact JUnit
+roster omitted both, yielding 21 expected cases for 23 selected.
+The gate now includes those two and explicitly selects the compiled
+prediction/artifact swap test. The current exact collection and the
+gate both contain 24 cases. The managed Lean lease regression also
+runs in the existing proof and storage contracts lane.
+
+The four managed lease cases and the three installed String cases
+passed locally using the workflow's pytest configuration. The
+three String build receipts have explicit artifact locations in the
+same workflow. The hosted matrix has yet to run these changes.
+
+[Exact workflow selection and local checks](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/CLOSED-existing-native-CI-selection-reconciliation.json)
+
 ## Bind managed Lean dispatch to the checked resource permit
 
 The Lean backend now uses the same CPU and child-process slot snapshot

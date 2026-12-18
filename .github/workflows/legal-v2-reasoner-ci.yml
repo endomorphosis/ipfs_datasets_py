@@ -540,6 +540,7 @@ jobs:
       run: |
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/integration/logic/backends/test_kernel_backends.py \
+          tests/unit/logic/backends/test_resource_admission.py::test_managed_lean_binds_compiler_workers_to_actual_lease \
           tests/unit/logic/legal_ir/test_proof_cache.py \
           tests/unit/logic/ir_core/test_claims_protocols.py \
           tests/unit/logic/ir_core/test_canonical_pointer_reuse.py \
@@ -1176,7 +1177,7 @@ jobs:
         esac
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" "${tests[@]}" \
           -q --tb=short --junitxml=legal-reviewed-admission-junit.xml
-    - name: Run actual unary, relational, counted and whole-norm preservation
+    - name: Run installed Lean preservation and compiled String fidelity
       env:
         PYTHONPATH: ${{ github.workspace }}
       run: |
@@ -1184,6 +1185,7 @@ jobs:
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/unit/logic/autoformal/test_legal_native_ast_preservation_native.py \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_whole_norm_definition_application_installed_lean_checks_all30_and_original_models \
+          tests/unit/logic/autoformal/test_legal_compiled_string_evaluation_v1.py::test_installed_lean_compiled_source_fidelity_refuses_donor_swap \
           -k installed_lean --basetemp=native-preservation-cases \
           -v --tb=short --junitxml=native-preservation-junit.xml
         python - <<'WHOLE_NORM_JUNIT'
@@ -1209,6 +1211,8 @@ jobs:
             "test_installed_lean_threshold_preservation[5-None]",
             "test_installed_lean_threshold_preservation[10-counted-nat-expanded-capacity/v1]",
             "test_installed_lean_threshold_preservation[13-counted-nat-expanded-capacity/v1]",
+            "test_installed_lean_string_literal_relational_preservation",
+            "test_installed_lean_string_literal_compiled_readback",
         }
         whole_norm = "test_whole_norm_definition_application_installed_lean_checks_all30_and_original_models"
         expected = {
@@ -1216,13 +1220,15 @@ jobs:
         } | {
             ("test_legal_corpus_definition_use_native_v2", f"{whole_norm}[{profile}]")
             for profile in ("default", "source-use")
+        } | {
+            ("test_legal_compiled_string_evaluation_v1", "test_installed_lean_compiled_source_fidelity_refuses_donor_swap")
         }
         cases = list(ET.parse("native-preservation-junit.xml").getroot().iter("testcase"))
         observed = {(case.get("classname", "").rsplit(".", 1)[-1], case.get("name")) for case in cases}
         outcomes = ("failure", "error", "skipped")
         if (len(cases) != len(expected) or observed != expected
                 or any(child.tag in outcomes for case in cases for child in case)):
-            raise SystemExit("expected all selected installed Lean preservation and whole-norm cases to pass exactly once")
+            raise SystemExit("expected all selected installed Lean preservation and fidelity cases to pass exactly once")
         WHOLE_NORM_JUNIT
       if: ${{ matrix.group == 'native' }}
     - name: Run one installed Lean physical replay control
@@ -1318,6 +1324,10 @@ jobs:
           native-preservation-cases/**/installed-threshold-*/**
           native-preservation-cases/**/installed-mixed-*/**
           native-preservation-cases/**/actual-whole-norm-definition-application/**
+          native-preservation-cases/**/actual-string-literal-preservation/build-receipt.json
+          native-preservation-cases/**/readback-build/build-receipt.json
+          native-preservation-cases/**/exact/build-receipt.json
+          native-preservation-cases/**/changed/build-receipt.json
     - name: Retain bounded validation shard evidence
       if: ${{ always() && (matrix.group == 'cpu' || matrix.group == 'parent') }}
       uses: actions/upload-artifact@v4
