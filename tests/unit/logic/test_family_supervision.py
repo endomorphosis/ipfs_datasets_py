@@ -72,11 +72,19 @@ def test_agreement_and_a_successful_lake_build_do_not_open_a_goal():
 
 
 def test_a_temporal_duty_is_tdfol_and_an_abstention_keeps_a_stitch_fixture():
-    from ipfs_datasets_py.logic.autoformal.family_supervision import lake_build_projection, stitch_symbol
+    from ipfs_datasets_py.logic.autoformal.family_supervision import stitch_symbol
 
-    temporal = project_span_families(
+    unanchored = project_span_families(
         "The officer shall retain records until Monday.",
         "officer-until",
+    )
+    assert unanchored["compiler_status"] == "abstain"
+    assert unanchored["selected_families"] == ["tdfol", "frame_logic"]
+    assert unanchored["admitted"] is False
+
+    temporal = project_span_families(
+        "The officer shall retain records within 30 days after filing.",
+        "officer-window",
     )
     assert temporal["compiler_status"] == "compiled"
     assert temporal["selected_families"] == ["tdfol"]
@@ -104,6 +112,12 @@ def test_a_temporal_duty_is_tdfol_and_an_abstention_keeps_a_stitch_fixture():
     assert fragment["families"]["frame_logic"]["present"] is True
     assert fragment["admitted"] is False
     assert fragment["formalized"] is False
+
+
+def test_fragment_stitch_fixture_builds_in_lake():
+    from ipfs_datasets_py.logic.autoformal.family_supervision import lake_build_projection
+
+    fragment = project_span_families("5, 1990, 104 Stat.", "stat-scrap")
     lake = lake_build_projection(fragment)
     assert lake["theorem_count"] == 1
     assert lake["lake_ok"] is True
@@ -200,6 +214,56 @@ def test_holdout_scores_and_compiler_replication_use_the_supervisor_schemas():
     assert goals["training_goals"][0]["work_kind"] == "autoencoder_training"
 
 
+def test_a_truncated_autoencoder_output_is_not_a_later_agreement(tmp_path):
+    import json
+
+    from ipfs_datasets_py.logic.autoformal.family_supervision import census_autoencoder_span
+    from ipfs_datasets_py.logic.autoformal.supervisor_router import repair_and_recensus
+
+    duty = "The officer shall retain records."
+    scores = {"cosine_similarity": 0.9, "cross_entropy_loss": 1.0, "reconstruction_loss": 0.1}
+    full = (duty + (" alpha" * 80))[:240] + " until the hearing"
+    row = census_autoencoder_span(duty, "officer-records", full, scores)
+    stored = row["capture"]["autoencoder_output"]
+    assert row["agrees"] is False
+    assert row["reason"] == "strict_roundtrip_failed"
+    assert "until" in stored and len(stored) > 240
+
+    long_same = duty + (" alpha" * 80)
+    same = census_autoencoder_span(duty, "officer-records", long_same, scores)
+    assert same["agrees"] is True
+    assert same["capture"]["autoencoder_output"] == long_same
+
+    decompiler = "def decompile(text):\n    return %r\n" % duty
+    payload = json.dumps({"decompiler": decompiler})
+
+    def generate(prompt, **kwargs):
+        return payload
+
+    repair_row = {
+        "allowed_edit_paths": ["ipfs_datasets_py/logic/legal_ir/canonical_decompiler.py"],
+        "source_span_id": "officer-records",
+        "text": duty,
+    }
+    refused = repair_and_recensus(
+        repair_row,
+        generate=generate,
+        scratch=tmp_path / "full",
+        autoencoder_output=stored,
+    )
+    assert refused["census_rerun"] is True
+    assert refused["agrees_with_autoencoder"] is False
+    assert refused["admitted"] is False and refused["formalized"] is False
+    agreed = repair_and_recensus(
+        repair_row,
+        generate=generate,
+        scratch=tmp_path / "duty",
+        autoencoder_output=duty,
+    )
+    assert agreed["agrees_with_autoencoder"] is True
+    assert agreed["admitted"] is False and agreed["formalized"] is False
+
+
 def test_a_failed_lake_build_opens_a_gap_and_a_missing_lake_does_not():
     span = {"rules": [{"modality": "O", "actor": "officer", "action": "retain"}], "strict_status": "roundtrip_ok"}
     failed = demote_failed_lake([span], {"lake_ok": False, "error": "build_failed", "admitted": False, "formalized": False})
@@ -209,3 +273,13 @@ def test_a_failed_lake_build_opens_a_gap_and_a_missing_lake_does_not():
     untouched = {"rules": [{"modality": "O"}], "strict_status": "roundtrip_ok"}
     assert demote_failed_lake([untouched], {"lake_ok": False, "error": "lake_not_on_path"}) == []
     assert untouched["strict_status"] == "roundtrip_ok"
+
+
+def test_compiled_duration_uses_temporal_family_even_without_a_keyword_anchor():
+    text = "The officer shall retain records within 5 days."
+    projected = project_span_families(text, "officer-days")
+    assert projected["compiler_status"] == "compiled"
+    assert projected["rules"][0]["temporal"] == ["within 5 days"]
+    assert projected["selected_families"] == ["tdfol"]
+    assert projected["families"]["tdfol"]["present"] is True
+    assert projected["admitted"] is False

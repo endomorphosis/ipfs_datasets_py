@@ -975,3 +975,43 @@ def test_invalid_limits_object_cannot_create_database_directory(tmp_path):
     with pytest.raises(SpanCacheError, match="text_limits must be SpanCacheTextLimits"):
         SpanCache(path, text_limits={"max_text_bytes": 64})
     assert not path.parent.exists()
+
+
+@pytest.mark.parametrize("initial", ["fresh", "pending", "claimed", "gap", "unsealed"])
+def test_reopened_indexed_span_status_matches_new_seal(tmp_path: Path, initial: str) -> None:
+    path = tmp_path / "indexed.duckdb"
+    cache = SpanCache(path)
+    row = _agreed()
+    parser = "ipfs_datasets_py/logic/deontic/utils/deontic_parser.py"
+    try:
+        if initial == "gap":
+            cache.apply_census({"rows": [_gap("s1")]})
+        elif initial == "unsealed":
+            cache.apply_census({"rows": [row]}, path_hashes={parser: "one"})
+            cache.unseal_changed({parser: "two"})
+        elif initial in {"claimed", "pending"}:
+            cache.enqueue([row])
+            if initial == "claimed":
+                assert len(cache.claim_batch("agent-1", limit=1)) == 1
+
+        if initial != "fresh":
+            assert cache._db.execute("SELECT status FROM span_cache").fetchone() == (initial,)
+        if initial == "pending":
+            result = cache.apply_census({"rows": [row]}, path_hashes={parser: "two"})
+        else:
+            result = cache.complete_claimed([row], path_hashes={parser: "two"})
+        assert result["sealed"] == 1
+    finally:
+        cache.close()
+
+    reopened = SpanCache(path)
+    try:
+        assert reopened._db.execute(
+            "SELECT status, sealed, source_text, decompiled, reason, coalesce(claim_worker, ''), "
+            "coalesce(claim_token, ''), admitted, formalized FROM span_cache WHERE source_span_id='s1'"
+        ).fetchone() == ("sealed", True, row["text"], row["decompiled"], "", "", "", False, False)
+        assert reopened.pending() == []
+        assert reopened.sealed_rows()[0]["status"] == "sealed"
+        assert reopened.durable_progress_rows()[0]["status"] == "sealed"
+    finally:
+        reopened.close()
