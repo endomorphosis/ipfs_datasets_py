@@ -1,5 +1,20 @@
 # Current handoff
 
+## Keep decoder evidence and Lake observations attached to their spans
+
+In LIR-13, LIR-14 and LIR-23 the census now reads the full measured
+decode after Parquet export. A missing output remains visible. A truncated
+preview alone cannot justify agreement. An ambiguous actor, incomplete
+formula list, missing render or inconsistent build result precludes
+success. Each observation identifies the exact attempted span even when
+other spans compiled to the same fixture text.
+
+The local software suite passed 303 cases, including all 39 controls that
+previously failed across four checks. One installed Lake test was excluded.
+The Lake responses in these tests were supplied fixtures. No model training,
+new proof, review or statutory admission is claimed. Preserve archived
+records and regenerate incomplete observations from the pinned inputs before reuse.
+
 ## Keep reviewed source uses distinct and bind their exact report bytes
 
 LIR-06 and LIR-07. A nested U.S. Code address written entirely in the

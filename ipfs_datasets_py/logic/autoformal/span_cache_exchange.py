@@ -1,4 +1,8 @@
-"""Immutable census and deferred supervisor handoffs. Export is never admission."""
+"""Immutable census and deferred supervisor handoffs. Export is never admission.
+
+The census text is the full decoded string. A 240-character sample is not
+that text, and a truncated flag without the longer string is not agreement.
+"""
 
 from __future__ import annotations
 import hashlib
@@ -214,18 +218,28 @@ def _scores(item):
 
 
 def _autoencoder_text(item):
+    """Read the same complete decoder output before and after Parquet export."""
+    from .span_agreement import measured_decode
+
     repair = item.get("repair") if isinstance(item.get("repair"), Mapping) else {}
-    autoencoder = (
-        repair.get("autoencoder")
-        if isinstance(repair.get("autoencoder"), Mapping)
-        else {}
-    )
-    return str(
-        item.get("autoencoder_text")
-        or item.get("decoded_text")
-        or autoencoder.get("decoded_text")
-        or ""
-    )
+    if "repair_json" in item:
+        stored = _object(item["repair_json"])
+        if "repair" in item and _json(item["repair"]) != item["repair_json"]:
+            raise SpanEvidenceError("serialized and embedded repair disagree")
+        repair = stored
+    autoencoder = repair.get("autoencoder")
+    block = dict(autoencoder) if isinstance(autoencoder, Mapping) else {}
+    explicit = item.get("autoencoder_text")
+    for key in ("decoded_text", "decoded_text_measured", "decoded_truncated"):
+        if key in item:
+            if key in block and (type(block[key]) is not type(item[key]) or block[key] != item[key]):
+                raise SpanEvidenceError("conflicting decoder evidence for " + key)
+            block[key] = item[key]
+    if "decoded_text_measured" not in block and "decoded_truncated" not in block:
+        return str(explicit or item.get("decoded_text") or block.get("decoded_text") or "")
+    if explicit and "decoded_text_measured" not in block:
+        block["decoded_text_measured"] = explicit
+    return measured_decode(block)
 
 
 def _explicit_outputs_v3(item, autoencoder_text):

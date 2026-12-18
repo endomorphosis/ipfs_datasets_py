@@ -75,6 +75,104 @@ def test_consensus_requires_round_trip_formula_cosine_and_cross_entropy() -> Non
     assert summary["admitted"] is False
 
 
+def test_a_decoded_prefix_is_not_round_trip_agreement() -> None:
+    from ipfs_datasets_py.logic.autoformal.repair_report import repair_report
+    from ipfs_datasets_py.logic.autoformal.span_agreement import result_alignment
+    from ipfs_datasets_py.logic.autoformal.span_evidence import _success_repair
+
+    prefix = " ".join(["agency", "shall", "keep", "the", "record", "duty"] * 20)
+    full_decoded = prefix + " " + " ".join(["contradiction"] * 80)
+    formula = {"arguments": ["actor:agency", "scope:record"], "op": "O", "predicate": "duty"}
+    success = _success_repair(
+        {"formulas": [formula]},
+        {"decompiled": prefix, "compiler_status": "compiled", "rule": {}},
+        [formula],
+        [],
+        full_decoded,
+        full_decoded,
+    )
+    assert len(success["autoencoder"]["decoded_text"]) == 240
+    assert success["autoencoder"]["decoded_truncated"] is True
+    assert success["autoencoder"]["decoded_text_measured"] == full_decoded
+    item = {"agrees": True, "compiled": True, "decompiled": prefix, "repair": success}
+    assert result_alignment(item)["cosine_similarity"] < 0.72
+    assert encoding_consensus(item) == "disagree"
+    assert success["admitted"] is False and success["formalized"] is False
+    refused = decide_span(item, lake_ok=True)
+    assert refused["census"]["agree"] is False
+    assert refused["census"]["consensus"] == "disagree"
+    assert refused["census"]["work_kind"] == "compiler_decompiler_edit"
+    assert refused["census"]["train"] is False
+    assert refused["census"]["admitted"] is False
+    assert refused["census"]["formalized"] is False
+    default_lake = decide_span(item)
+    assert default_lake["census"]["agree"] is False
+    assert default_lake["census"]["lake_ok"] is None
+
+    decompiled = " ".join(["Agency must make records available."] * 30)
+    long_match = decompiled
+    matched_formula = [{"op": "O", "predicate": "record_available"}]
+    matched = _success_repair(
+        {"formulas": matched_formula},
+        {"decompiled": decompiled, "compiler_status": "compiled", "rule": {}},
+        matched_formula,
+        [],
+        long_match,
+        long_match,
+    )
+    assert len(matched["autoencoder"]["decoded_text"]) == 240
+    matched_item = {"agrees": True, "compiled": True, "decompiled": decompiled, "repair": matched}
+    assert encoding_consensus(matched_item) == "agree"
+    accepted = decide_span(matched_item, lake_ok=True)
+    assert accepted["census"]["agree"] is True
+    assert accepted["census"]["consensus"] == "agree"
+    assert accepted["census"]["work_kind"] == ""
+    assert accepted["census"]["admitted"] is False
+    assert accepted["census"]["formalized"] is False
+
+    chopped = {
+        "agrees": True,
+        "compiled": True,
+        "decompiled": prefix,
+        "repair": {
+            "autoencoder": {
+                "decoded_text": full_decoded[:240],
+                "decoded_truncated": True,
+                "formulas": [formula],
+            }
+        },
+    }
+    assert encoding_consensus(chopped) == "disagree"
+    assert result_alignment(chopped)["cosine_similarity"] == 0.0
+    chopped_decision = decide_span(chopped, lake_ok=True)
+    assert chopped_decision["census"]["agree"] is False
+    assert chopped_decision["census"]["consensus"] == "disagree"
+    assert chopped_decision["census"]["admitted"] is False
+    unflagged = {
+        "agrees": True,
+        "decompiled": prefix,
+        "repair": {
+            "autoencoder": {
+                "decoded_text": full_decoded[:240],
+                "decoded_text_measured": full_decoded,
+                "formulas": [formula],
+            }
+        },
+    }
+    assert decide_span(unflagged, lake_ok=True)["census"]["agree"] is False
+
+    report = repair_report(
+        compiler={"decompiled": prefix, "compiler_status": "compiled", "fields": [], "rule": {}},
+        autoencoder={"decoded_text": full_decoded, "formulas": [formula], "structural": full_decoded},
+    )
+    assert len(report["autoencoder"]["decoded_text"]) == 240
+    assert len(report["autoencoder"]["structural"]) == 180
+    assert report["autoencoder"]["decoded_text_measured"] == full_decoded
+    assert encoding_consensus(
+        {"agrees": True, "compiled": True, "decompiled": prefix, "repair": report}
+    ) == "disagree"
+
+
 def test_agreement_requires_compiler_codec_and_lake() -> None:
     agreed = decide_span(
         {
@@ -202,6 +300,85 @@ def test_batch_lake_uses_the_injected_check_and_stops_at_the_cap() -> None:
     assert annotated[0]["census"]["lake_ok"] is True
     assert annotated[2]["census"]["lake_ok"] is None
     assert all(item["census"]["admitted"] is False for item in annotated)
+
+
+def test_rejected_batch_renders_every_stored_formula_or_does_not_probe() -> None:
+    calls: list[str] = []
+
+    def check(source: str) -> dict:
+        calls.append(source)
+        return {"admitted": False, "formalized": False, "lake_ok": True}
+
+    duties = [
+        {"arguments": ["actor:agency", f"scope:record{index}"], "op": "O", "predicate": f"duty{index}"}
+        for index in range(5)
+    ]
+    annotated = annotate_compiled_batch(
+        [{
+            "agrees": False,
+            "decompiled": "",
+            "reason": "no_parser_elements",
+            "repair": {"autoencoder": {"decoded_text": "text", "formulas": duties}},
+        }],
+        lake_check=check,
+        lake_limit=4,
+    )
+    assert len(calls) == 1
+    assert all(f"theorem normBoundary{index}" in calls[0] for index in range(5))
+    assert annotated[0]["census"]["lake_ok"] is True
+    assert annotated[0]["census"]["agree"] is False
+    assert annotated[0]["census"]["admitted"] is False
+
+    calls.clear()
+    mixed = list(duties)
+    mixed[1] = {"arguments": [], "op": "penalty", "predicate": "fine"}
+    skipped = annotate_compiled_batch(
+        [{
+            "agrees": False,
+            "decompiled": "",
+            "reason": "no_parser_elements",
+            "repair": {"autoencoder": {"decoded_text": "text", "formulas": mixed}},
+        }],
+        lake_check=check,
+        lake_limit=4,
+    )
+    assert calls == []
+    assert skipped[0]["census"]["lake_ok"] is False
+    assert skipped[0]["census"]["admitted"] is False
+
+    foreign = annotate_compiled_batch(
+        [{
+            "agrees": False,
+            "decompiled": "",
+            "reason": "no_parser_elements",
+            "repair": {
+                "autoencoder": {
+                    "decoded_text": "text",
+                    "formulas": [duties[0], "not-a-formula", duties[1]],
+                }
+            },
+        }],
+        lake_check=check,
+        lake_limit=4,
+    )
+    assert calls == []
+    assert foreign[0]["census"]["lake_ok"] is False
+    assert foreign[0]["census"]["admitted"] is False
+
+    omitted = annotate_compiled_batch(
+        [{
+            "agrees": False,
+            "decompiled": "",
+            "formulas_omitted": 6,
+            "reason": "no_parser_elements",
+            "repair": {"autoencoder": {"decoded_text": "text", "formulas": duties[:1]}},
+        }],
+        lake_check=check,
+        lake_limit=4,
+    )
+    assert calls == []
+    assert omitted[0]["census"]["lake_ok"] is False
+    assert omitted[0]["census"]["admitted"] is False
 
 
 def test_canary_training_stops_when_the_holdout_improves() -> None:

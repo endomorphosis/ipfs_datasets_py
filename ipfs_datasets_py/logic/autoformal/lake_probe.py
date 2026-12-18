@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 
 MAX_SOURCE = 16_384
@@ -155,6 +155,10 @@ def render_logic_batch(rules: Sequence[Mapping[str, Any]]) -> tuple[str, int]:
     cap raises ``LakeProbeError`` instead of returning a prefix.
     """
 
+    return _render_rules(rules, separator="")
+
+
+def _render_rules(rules: Iterable[Mapping[str, Any]], *, separator: str) -> tuple[str, int]:
     pieces: list[str] = []
     count = 0
     size = 0
@@ -167,8 +171,37 @@ def render_logic_batch(rules: Sequence[Mapping[str, Any]]) -> tuple[str, int]:
             piece = render_fixture(fixture, suffix=str(count))
         else:
             raise LakeProbeError("unrenderable_rule")
-        size, count = _take_piece(pieces, size, count, piece)
+        size, count = _take_piece(pieces, size, count, (separator if pieces else "") + piece)
     return "".join(pieces), count
+
+
+def stored_formula_rule(formula: Mapping[str, Any]) -> dict[str, str]:
+    """Use one unambiguous actor and scope for both the repair log and Lake."""
+    if not isinstance(formula, Mapping):
+        return {}
+    arguments = formula.get("arguments", ())
+    if not isinstance(arguments, (list, tuple)) or not all(isinstance(a, str) for a in arguments):
+        return {}
+    actor = [a[6:] for a in arguments if a.startswith("actor:")]
+    scope = [a[6:] for a in arguments if a.startswith("scope:")]
+    action, modality = formula.get("predicate"), formula.get("op")
+    if len(actor) > 1 or len(scope) > 1 or not isinstance(action, str) or not isinstance(modality, str):
+        return {}
+    return {
+        "action": action,
+        "actor": actor[0] if actor else "",
+        "modality": modality,
+        "object": scope[0] if scope else "",
+    }
+
+
+def stored_formula_source(formulas: Sequence[Mapping[str, Any]]) -> str:
+    """Preserve the stored-program separators and refuse any incomplete rendering."""
+    try:
+        source, _ = _render_rules((stored_formula_rule(f) for f in formulas), separator="\n")
+    except LakeProbeError:
+        return ""
+    return source
 
 
 def render_norm_batch(rules: Sequence[Mapping[str, Any]]) -> tuple[str, int]:

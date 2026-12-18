@@ -1,7 +1,8 @@
 """Census a federal span with the codec and the compiler.
 
-Agreement requires a compiler round trip, codec text, and a Lake build of a
-formula. Lake success is not a legal admit. Training starts when cosine
+Census agreement uses the compiler round trip and complete codec text.
+When a Lake check runs, it must cover every stored formula. A build alone
+confers no legal admission. The census flags training when cosine
 similarity is below 0.72, reconstruction loss is above 0.20, or the IR
 compression loss is above 0.50. Family cross-entropy is reported and is not
 a training gate: a uniform prediction over nine families is always ln(9).
@@ -157,6 +158,29 @@ def _formula_measurements(formulas: Sequence[Mapping[str, Any]]) -> list[str]:
     return measurements
 
 
+def measured_decode(autoencoder: Mapping[str, Any]) -> str:
+    """Resolve a full decode only when the preview and truncation flag permit it."""
+
+    sample = autoencoder.get("decoded_text", "")
+    measured = autoencoder.get("decoded_text_measured", sample)
+    truncated = autoencoder.get("decoded_truncated")
+    if not isinstance(sample, str) or not isinstance(measured, str) or not measured.startswith(sample):
+        return ""
+    if "decoded_truncated" in autoencoder and (
+        type(truncated) is not bool or truncated != (len(measured) > len(sample))
+    ):
+        return ""
+    return measured
+
+
+def _omitted_formulas(row: Mapping[str, Any], captured: Mapping[str, Any]) -> bool:
+    for block in (row, captured):
+        omitted = block.get("formulas_omitted", 0)
+        if type(omitted) is not int or omitted != 0:
+            return True
+    return False
+
+
 def result_alignment(row: Mapping[str, Any]) -> dict[str, Any]:
     """Mean cross-entropy of the round-trip text and the formula, divided by the check count."""
 
@@ -164,7 +188,7 @@ def result_alignment(row: Mapping[str, Any]) -> dict[str, Any]:
 
     repair = dict(row.get("repair") or {})
     autoencoder = dict(repair.get("autoencoder") or {})
-    decoded = str(autoencoder.get("decoded_text") or "")
+    decoded = measured_decode(autoencoder)
     decompiled = str(row.get("decompiled") or "")
     formulas = list(autoencoder.get("formulas") or [])
     decoded_tokens = re.findall(r"[a-z0-9]+", decoded.lower())
@@ -219,6 +243,7 @@ def encoding_consensus(row: Mapping[str, Any]) -> str:
     cross_entropy = alignment["cross_entropy_loss"]
     matched = (
         compiler_ok
+        and not _omitted_formulas(row, repair.get("autoencoder") or {})
         and alignment["formula_matches"]
         and float(alignment["cosine_similarity"]) >= MIN_COSINE_SIMILARITY
         and cross_entropy is not None
@@ -257,12 +282,16 @@ def consensus_summary(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def decide_span(row: Mapping[str, Any], *, lake_ok: bool | None = None) -> dict[str, Any]:
-    """Record agreement, a compiler goal, or an autoencoder training trigger."""
+    """Record agreement, a compiler goal, or an autoencoder training trigger.
+
+    For a truncated preview we also require cosine similarity of at least
+    0.72 on the complete decode. Shorter outputs keep the existing limits.
+    """
 
     item = dict(row)
     repair = dict(item.get("repair") or {})
-    decoded = str((repair.get("autoencoder") or {}).get("decoded_text") or item.get("text") or "")
     captured = dict(repair.get("autoencoder") or {})
+    decoded = measured_decode(captured)
     cosine_loss = _loss(item.get("cosine_loss"))
     if cosine_loss is None:
         cosine_loss = _loss(captured.get("cosine_loss"))
@@ -293,9 +322,14 @@ def decide_span(row: Mapping[str, Any], *, lake_ok: bool | None = None) -> dict[
             "view_cross_entropy_loss": view_cross_entropy,
         }
     )
+    if _omitted_formulas(item, captured):
+        lake_ok = False
     train = lake_ok is False or losses_high
     lake_accepts = True if lake_ok is None else lake_ok is True
-    agree = compiler_ok and bool(decoded.strip()) and lake_accepts and not losses_high
+    decoded_ok = bool(decoded.strip())
+    if decoded_ok and len(decoded) > len(captured.get("decoded_text", "")):
+        decoded_ok = float(result_alignment(item)["cosine_similarity"]) >= MIN_COSINE_SIMILARITY
+    agree = compiler_ok and decoded_ok and lake_accepts and not losses_high
     census = {
         "admitted": False,
         "agree": agree,
@@ -449,50 +483,34 @@ def annotate_compiled_batch(
     *,
     lake_check: Callable[[str], Mapping[str, Any]] | None = None,
     lake_limit: int = 4,
+    lake_successes: int = 0,
+    on_lake_result: Callable[[str, str, Mapping[str, Any]], None] | None = None,
 ) -> list[dict[str, Any]]:
-    """Add census fields. Lake runs only for rows the compiler rejected, up to a cap."""
+    """Check rejected rows first and compiled rows separately, preserving row order."""
+    from .lake_probe import check_rendered_source, stored_formula_source
 
-    from .lake_probe import lake_check as default_lake_check
-    from .lake_probe import pattern_from_fixture, pattern_from_rule, render_fixture, render_norm
-
-    check = lake_check or default_lake_check
-    remaining = max(0, int(lake_limit))
-    annotated: list[dict[str, Any]] = []
-    for row in rows:
-        item = dict(row)
-        lake_ok: bool | None = None
-        if item.get("agrees") is not True and remaining > 0:
-            formulas = list(((item.get("repair") or {}).get("autoencoder") or {}).get("formulas") or [])
-            source_parts: list[str] = []
-            saw_formula = False
-            for formula in formulas[:4]:
-                if not isinstance(formula, Mapping):
-                    continue
-                arguments = [str(part) for part in formula.get("arguments") or []]
-                actor = next((part.split(":", 1)[1] for part in arguments if part.startswith("actor:")), "")
-                scope = next((part.split(":", 1)[1] for part in arguments if part.startswith("scope:")), "")
-                rule = {
-                    "action": str(formula.get("predicate") or ""),
-                    "actor": actor,
-                    "modality": str(formula.get("op") or ""),
-                    "object": scope,
-                }
-                duty = pattern_from_rule(rule)
-                fixture = pattern_from_fixture(rule)
-                if duty is not None:
-                    source_parts.append(render_norm(duty, suffix=str(len(source_parts))))
-                    saw_formula = True
-                elif fixture is not None:
-                    source_parts.append(render_fixture(fixture, suffix=str(len(source_parts))))
-                    saw_formula = True
-            if saw_formula:
-                receipt = dict(check("\n".join(source_parts)) or {})
-                lake_ok = receipt.get("lake_ok") is True
-                remaining -= 1
-            else:
-                lake_ok = False
-        annotated.append(decide_span(item, lake_ok=lake_ok))
-    return annotated
+    items = [dict(row) for row in rows]
+    outcomes: list[bool | None] = [None] * len(items)
+    for compiled, limit in ((False, lake_limit), (True, lake_successes)):
+        remaining = max(0, int(limit))
+        for index, item in enumerate(items):
+            if remaining == 0:
+                break
+            if (item.get("agrees") is True) != compiled:
+                continue
+            captured = (item.get("repair") or {}).get("autoencoder") or {}
+            if _omitted_formulas(item, captured):
+                continue
+            source = stored_formula_source(captured.get("formulas") or [])
+            if not source:
+                outcomes[index] = False
+                continue
+            receipt = check_rendered_source(source, check=lake_check)
+            outcomes[index] = receipt["lake_ok"]
+            remaining -= 1
+            if on_lake_result is not None:
+                on_lake_result(str(item.get("source_span_id") or ""), source, receipt)
+    return [decide_span(item, lake_ok=ok) for item, ok in zip(items, outcomes)]
 
 
 def train_until_canary_improves(

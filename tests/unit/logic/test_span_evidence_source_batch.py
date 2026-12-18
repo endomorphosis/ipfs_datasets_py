@@ -299,3 +299,67 @@ def test_cli_source_bypasses_demo_and_retains_observed_commit(cli, tmp_path, mon
         assert receipt["exchange_publication"]["enqueued"] is False
         assert output.with_name("output.ae-compiler-census.parquet").is_file()
         assert output.with_name("output.supervisor-goals.parquet").is_file()
+
+
+def test_source_batch_measured_capture_reports_omitted_formulas_and_full_roles(cli):
+    args = ["actor:agency", "a", "b", "c", "scope:record"]
+    formula = SimpleNamespace(
+        operator=SimpleNamespace(to_dict=lambda: {"symbol": "O"}),
+        predicate=SimpleNamespace(to_dict=lambda: {"name": "file", "arguments": args}),
+    )
+    modal = SimpleNamespace(formulas=[formula] * 7, to_dict=lambda: {"formulas": [1] * 7})
+    encoded = SimpleNamespace(losses={}, modal_ir=modal, decoded_text="A duty", metadata={})
+    codec = SimpleNamespace(encode=lambda *a, **k: encoded)
+    result = cli.measured_codec_capture(codec, "Agency shall file.")
+    assert result["formulas"][0]["arguments"] == args
+    assert result["formulas_omitted"] == 1
+    assert len(result["formulas"]) == 6
+
+
+@pytest.mark.parametrize("compile_source", [True, False])
+def test_same_rendered_program_only_credits_the_attempted_span(cli, compile_source):
+    first, = source_rows()
+    other = {**first, "source_span_id": "second"}
+    rows, report = cli.generate_batch(
+        [first, other], compile_source=compile_source, lake_limit=0, lake_successes=1,
+        capture=capture, compile_one=compile_one, code_identity="fixture",
+        lake_check=lambda _: {"lake_ok": True, "returncode": 0},
+    )
+    check, = report["lake_checks"]
+    assert check["source_span_ids"] == ["source-1"]
+    assert {r["source_span_id"]: r["lake_ok"] for r in rows} == {"source-1": True, "second": None}
+
+
+@pytest.mark.parametrize("result", [
+    {"lake_ok": True, "returncode": 1},
+    {"lake_ok": True, "error": "build_failed"},
+])
+@pytest.mark.parametrize("success", [True, False])
+def test_inconsistent_build_result_refused_in_both_rows_and_receipts(cli, result, success):
+    def compile_result(active, text, span_id):
+        if success:
+            return compile_one(active, text, span_id)
+        return {"compiler_status": "abstained", "reason": "unsupported"}
+
+    rows, report = cli.generate_batch(
+        source_rows(), compile_source=True, lake_limit=1, lake_successes=1,
+        capture=capture, compile_one=compile_result, code_identity="fixture", lake_check=lambda _: result,
+    )
+    assert rows[0]["lake_ok"] is False
+    assert rows[0]["census_agree"] is False
+    assert report["lake_checks"][0]["lake_ok"] is False
+    assert report["lake_checks"][0]["source_span_ids"] == ["source-1"]
+
+
+def test_missing_decoder_output_retains_the_unattempted_compiler_slot(cli):
+    rows, report = cli.generate_batch(
+        source_rows(), compile_source=False, lake_limit=0, lake_successes=0,
+        capture=lambda _: {"decoded_text": "", "formulas": []}, code_identity="fixture",
+        compile_one=lambda *_: pytest.fail("no decoder output"),
+    )
+    observation, = report["compiler_inputs"]
+    assert observation["source_span_id"] == "source-1"
+    assert observation["compiler_status"] == "not_run_missing_decode"
+    assert observation["compiler_input"] is None
+    assert observation["compiler_input_sha256"] is None
+    assert rows[0]["census_agree"] is False
