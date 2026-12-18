@@ -1,5 +1,38 @@
 # Training and experiment history
 
+## Test whether positive proof-prefix supervision improves free generation
+
+Two matched 21,432-parameter local models each took 160 steps from
+the same pristine model and optimizer. Both used the exact checked
+proof bank for ten fictional TRAIN goals, zero reward for rejected
+proofs, and a UTF-8 length discount for accepted proofs. The second
+arm added cross-entropy on the first two bytes of checked positive
+proofs. The control reproduced the prior checked-feedback checkpoint
+and optimizer byte-for-byte.
+
+The added loss reduced teacher-forced positive-prefix cross-entropy
+from 3.270 to 2.816. Greedy two-byte prefix matches on TRAIN fell
+from five of ten to zero. Both arms selected the same ten verified
+TRAIN recipes. The measured expected recipe reward was 0.97286 for
+the control and 0.97308 for the intervention.
+
+On eight independently authored source-and-goal prompts, both
+arms hit the 96-token cap without an end marker in all eight free
+generations. Neither arm's top-ranked recipe passed Lean on this
+panel. The fixed constructive recipe passed four at 113 mean proof
+bytes and all eight independent checker witnesses were axiom-free.
+These results leave completed-proof length for the trained arms
+unmeasured and the prefix-loss variant unpromoted.
+
+The first inference loader rejected the checkpoint configuration.
+Inference with the matching historical loader restored the exact
+trained pairs and froze predictions. The first verifier refused one
+checker-only witness at its existing trust screen. The successor
+witness changed one proof body while preserving all goals and frozen
+predictions. The current Lean backend then verified all eight controls.
+
+[Matched training, frozen predictions and Lean checks](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/matched-early-proof-prefix-eval-C4Az9Ci1/CLOSED-matched-prefix-ce-training-and-fresh-Lean-evaluation.json)
+
 ## Replay four previously deferred clauses with frozen weights
 
 The opt-in copular-state profile lets the existing bounded search produce
