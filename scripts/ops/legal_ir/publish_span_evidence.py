@@ -118,21 +118,12 @@ def read_source_spans(path: Path) -> tuple[list[dict], dict]:
 
 def measured_codec_capture(codec, text: str) -> dict:
     """Same deterministic codec observations, with absent measurements kept null."""
+    from ipfs_datasets_py.logic.autoformal.repair_report import compact_codec_formulas
     from ipfs_datasets_py.logic.modal.ir_symbol_catalog import bluebook_symbols
 
     encoded = codec.encode(text, document_id="source-batch-" + _sha(text.encode())[:16])
     losses = dict(getattr(encoded, "losses", {}) or {})
-    formulas = []
-    for formula in list(getattr(encoded.modal_ir, "formulas", ()) or ())[:6]:
-        operator, predicate = formula.operator.to_dict(), formula.predicate.to_dict()
-        metadata = dict(getattr(formula, "metadata", {}) or {})
-        row = {"arguments": [str(v) for v in predicate.get("arguments") or []][:4],
-               "op": str(operator.get("symbol") or operator.get("name") or ""),
-               "predicate": str(predicate.get("name") or "")}
-        for key, value in (("aliased_from", metadata.get("aliased_from")), ("role", predicate.get("role"))):
-            if value:
-                row[key] = str(value)
-        formulas.append(row)
+    formulas, omitted = compact_codec_formulas(encoded)
     metadata = dict(getattr(encoded, "metadata", {}) or {})
     return {
         "codec_observation": {"spacy_model_name": metadata.get("spacy_model_name"),
@@ -153,7 +144,7 @@ def measured_codec_capture(codec, text: str) -> dict:
         "ir_compression_ratio": losses.get("ir_compression_ratio"),
         "reconstruction_loss": losses.get("text_reconstruction_loss"),
         "view_cross_entropy_loss": losses.get("guidance_legal_ir_view_cross_entropy_loss"),
-        "citations": bluebook_symbols(text)[:6], "formulas": formulas,
+        "citations": bluebook_symbols(text), "formulas": formulas, "formulas_omitted": omitted,
         "decoded_text": " ".join(str(getattr(encoded, "decoded_text", "") or "").split()),
         "structural": " ".join(str((encoded.metadata or {}).get("modal_decompiler_structural_text") or "").split())[:180],
     }
@@ -209,25 +200,39 @@ def generate_batch(spans, *, compile_source: bool, lake_limit: int, lake_success
         started = time.perf_counter()
         result = dict(lake_check(source) or {})
         elapsed = time.perf_counter() - started
+        result["observed_wall_seconds"] = elapsed
+        return result
+
+    def record_lake(span_id, source, result):
         code = result.get("returncode")
         if code is not None and type(code) is not int:
             raise ValueError("Lake returncode must be an integer or null")
         lakes.append({"source": source, "source_sha256": _sha(source.encode()),
-                      "lake_ok": result.get("lake_ok") is True, "wall_seconds": elapsed,
+                      "source_span_ids": [span_id], "lake_ok": result["lake_ok"],
+                      "wall_seconds": result["observed_wall_seconds"],
                       "returncode": code, "log": str(result.get("log") or ""),
                       "error": str(result.get("error") or ""),
                       "scope": "definitional modality/fingerprint boundary only",
                       "admitted": False, "formalized": False})
-        return result
 
     rows = generate_span_evidence(spans, capture=timed_capture, compile_one=compiler, lake_check=lake,
-                                 lake_limit=lake_limit, lake_successes=lake_successes,
+                                 lake_limit=lake_limit, lake_successes=lake_successes, on_lake_result=record_lake,
                                  code_identity=code_identity,
                                  compiler_input_mode="source" if compile_source else "decoded")
     generation_seconds = time.perf_counter() - generation_started
-    if len(rows) != len(spans) or len(inputs) != len(spans) or len(codec_rows) != len(spans):
-        raise ValueError("generation did not cover every requested source span")
     by_id = {row["source_span_id"]: row for row in spans}
+    if len(rows) != len(spans) or len(by_id) != len(spans) or len(codec_rows) != len(spans):
+        raise ValueError("generation did not cover every requested source span")
+    # No decoder output means no compiler call. Keep that source in the denominator.
+    for row in rows:
+        if not compile_source and row["compiler_status"] == "not_run_missing_decode":
+            inputs.append({"source_span_id": row["source_span_id"], "compiler_input": None,
+                           "compiler_input_sha256": None, "compiler_result": None,
+                           "compiler_status": row["compiler_status"], "wall_seconds": None})
+    observed = {row["source_span_id"]: row for row in inputs}
+    if len(inputs) != len(spans) or set(observed) != set(by_id):
+        raise ValueError("generation did not cover every requested source span")
+    inputs = [observed[key] for key in by_id]
     for row in inputs:
         original = by_id[row["source_span_id"]]
         text = str(original.get("source_text") or original.get("text") or "")
@@ -236,16 +241,13 @@ def generate_batch(spans, *, compile_source: bool, lake_limit: int, lake_success
                    source_provenance_json=original.get("source_provenance_json"))
         if compile_source and row["compiler_input"] != text:
             raise ValueError("source compilation changed the original input")
-    # Both existing success and abstention paths render these exact formulas.
-    # Identical Lean programs may correspond to multiple source spans; preserve all.
-    lean_spans = {}
-    for row in rows:
-        lean = _lean_source(json.loads(row["formulas_json"]))
-        if lean:
-            lean_spans.setdefault(_sha(lean.encode()), []).append(row["source_span_id"])
+    # Identical renderings can have different outcomes or no budget for a check.
+    evidence = {row["source_span_id"]: row for row in rows}
     for record in lakes:
-        record["source_span_ids"] = lean_spans.get(record["source_sha256"], [])
-        if not record["source_span_ids"]:
+        span_id, = record["source_span_ids"]
+        row = evidence[span_id]
+        if (_lean_source(json.loads(row["formulas_json"])) != record["source"]
+                or row["lake_ok"] is not record["lake_ok"]):
             raise ValueError("Lake observation has no source span binding")
     return rows, {"compiler_inputs": inputs, "codec_observations": codec_rows, "lake_checks": lakes,
                   "generation_wall_seconds": generation_seconds,

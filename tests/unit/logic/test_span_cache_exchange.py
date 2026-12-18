@@ -81,6 +81,80 @@ def test_agreement_is_census_without_a_repair_goal(tmp_path: Path):
     assert census[0]["formalized"] is False
 
 
+def test_a_truncated_autoencoder_sample_is_not_exchange_agreement():
+    from ipfs_datasets_py.logic.autoformal.span_cache_exchange import exchange_from_compiled
+
+    duty = "The officer shall retain records."
+    full = (duty + (" alpha" * 80))[:240] + " until the hearing"
+    scores = {
+        "cosine_similarity": 0.9,
+        "cross_entropy_loss": 1.0,
+        "reconstruction_loss": 0.1,
+    }
+    row = {
+        "agrees": True,
+        "legal_id": "usc:10:1",
+        "source_span_id": "officer-records",
+        "text": duty,
+        "repair": {
+            "autoencoder": {
+                "decoded_text": full[:240],
+                "decoded_text_measured": full,
+                "decoded_truncated": True,
+            }
+        },
+        **scores,
+    }
+    built = exchange_from_compiled([row], agent_id="compile-test", code_identity="sha256:test")
+    census = built["census_rows"][0]
+    assert census["autoencoder_text"] == full
+    assert "until" in census["autoencoder_text"]
+    assert census["agrees"] is False
+    assert census["reason"] == "strict_roundtrip_failed"
+    assert census["admitted"] is False
+    assert census["formalized"] is False
+    assert built["goal_rows"]
+
+    labeled = {**row, "autoencoder_text": full[:240]}
+    labeled_census = exchange_from_compiled(
+        [labeled], agent_id="compile-test", code_identity="sha256:test"
+    )["census_rows"][0]
+    assert labeled_census["autoencoder_text"] == full
+    assert labeled_census["agrees"] is False
+
+    long_same = duty + (" alpha" * 80)
+    matched = {
+        **row,
+        "repair": {
+            "autoencoder": {
+                "decoded_text": long_same[:240],
+                "decoded_text_measured": long_same,
+                "decoded_truncated": True,
+            }
+        },
+    }
+    agreed = exchange_from_compiled([matched], agent_id="compile-test", code_identity="sha256:test")
+    assert agreed["census_rows"][0]["autoencoder_text"] == long_same
+    assert agreed["census_rows"][0]["agrees"] is None
+    assert agreed["goal_rows"] == []
+    assert agreed["census_rows"][0]["admitted"] is False
+
+    chopped = {
+        **row,
+        "repair": {
+            "autoencoder": {
+                "decoded_text": full[:240],
+                "decoded_truncated": True,
+            }
+        },
+    }
+    refused = exchange_from_compiled([chopped], agent_id="compile-test", code_identity="sha256:test")
+    assert refused["census_rows"][0]["autoencoder_text"] == ""
+    assert refused["census_rows"][0]["agrees"] is False
+    assert refused["census_rows"][0]["admitted"] is False
+    assert refused["census_rows"][0]["formalized"] is False
+
+
 def test_disagreement_uploads_census_and_reloadable_goals(tmp_path: Path):
     uploads: list[str] = []
 
