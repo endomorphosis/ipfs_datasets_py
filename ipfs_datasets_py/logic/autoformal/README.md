@@ -1,5 +1,9 @@
 # Legal autoformalization
 
+[Check repeated wording against source order](docs/guides/uscode_source_coordinates.md#recovering-repeated-wording-in-order)
+when multiple passages have the same text. Keep the original position
+out of the search and compare it separately before scoring.
+
 [Retain a second named role in dated responses](docs/guides/uscode_source_coordinates.md#keeping-both-named-roles)
 when a phrase such as “in consultation with” occurs inside the proposed
 actor. Check the complete actor before comparing projections in Lean.
