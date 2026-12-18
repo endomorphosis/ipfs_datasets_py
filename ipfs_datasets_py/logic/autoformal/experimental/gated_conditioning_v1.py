@@ -40,7 +40,7 @@ SPECS = (
     ("trainer", "logic/formalization/autoencoder/legal_compact_content_training_v2.py",
      "d830570314cd8132a71f9321a4d8b7bd2b4cd51f169febda6e8821516d4e2e10"),
     ("runtime", "logic/formalization/autoencoder/legal_compact_content_trained_runtime_v2.py",
-     "7d707e24890608f43fb7fd208aecd98a6bdddab3875e1c2302a092de1a3a3d60"),
+     "2bd65715bd61f3dd03c5f1b62866df1e9973f611cdb688f3d618f0541da1eec1"),
     ("numerical", "optimizers/logic_theorem_optimizer/modal_latent_formula.py",
      "ec5bdcd752d157c9fc0257a45551cfe9ce7be172af767e8ed769bf1bc8a31d36"),
 )

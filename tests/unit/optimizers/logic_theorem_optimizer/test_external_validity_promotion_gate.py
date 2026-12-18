@@ -470,6 +470,57 @@ def test_external_validity_gate_honors_independently_selected_benchmark_populati
         assert "external_benchmark_scores:selected_population_mismatch" in result.failures
 
 
+@pytest.mark.parametrize("measurement", ("complete", "withheld", "below-threshold"))
+def test_external_validity_gate_uses_observed_family_candidate_metrics(measurement):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
+        DECOMPILER_ROUND_TRIP_PRESERVATION,
+        SEMANTIC_EQUIVALENCE_METRICS,
+        SemanticEquivalenceConfig,
+        semantic_equivalence_promotion_gate,
+    )
+    from tests.unit.optimizers.logic_theorem_optimizer.test_legal_ir_semantic_metrics import (
+        _isomorphic_ir,
+        _reference_ir,
+    )
+
+    candidate = _isomorphic_ir()
+    if measurement == "withheld":
+        candidate.pop("round_trip")
+    elif measurement == "below-threshold":
+        candidate["round_trip"]["recompiled_ir"] = "P(agency, provide_notice)"
+    panel = {"view_family_metrics": {
+        "deontic": {"reference_ir": _reference_ir(), "candidate_ir": candidate},
+    }}
+    report = semantic_equivalence_promotion_gate(panel, panel, config=SemanticEquivalenceConfig(
+        families=("deontic",), require_complete_metrics=False,
+        minimum_scores=dict.fromkeys(SEMANTIC_EQUIVALENCE_METRICS, 0.0),
+    ))
+    assert report["accepted"] is True
+    actual = report["family_results"]["deontic"]["after"]
+    if measurement == "withheld":
+        assert DECOMPILER_ROUND_TRIP_PRESERVATION in actual["missing_metrics"]
+    elif measurement == "below-threshold":
+        assert actual["scores"][DECOMPILER_ROUND_TRIP_PRESERVATION] < 1.0
+
+    evidence = _complete_evidence()
+    domain = evidence["evidence"]["semantic_metrics"]
+    domain.update(report)
+    if measurement == "complete":
+        # The actual observed report supplies the selected metrics itself.
+        domain.pop("scores")
+    decision = external_validity_promotion_gate(evidence)
+    assert decision.accepted is (measurement == "complete"), decision.failures
+    if measurement == "withheld":
+        assert "semantic_metrics:family_evidence_incomplete:deontic" in decision.failures
+    elif measurement == "below-threshold":
+        assert any(
+            failure.startswith(f"semantic_metrics:metric_below_threshold:{DECOMPILER_ROUND_TRIP_PRESERVATION}:")
+            for failure in decision.failures
+        )
+        scores = decision.metrics["evidence_domains"]["semantic_metrics"]["scores"]
+        assert scores[DECOMPILER_ROUND_TRIP_PRESERVATION] == actual["scores"][DECOMPILER_ROUND_TRIP_PRESERVATION]
+
+
 def test_external_validity_gate_does_not_promote_unmeasured_legacy_ir() -> None:
     from dataclasses import replace
 

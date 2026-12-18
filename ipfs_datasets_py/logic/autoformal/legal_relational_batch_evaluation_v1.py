@@ -19,6 +19,7 @@ import stat
 
 SCHEMA = "legal-relational-batch-evaluation/v1"
 PROFILE = "full-selected-authored-relational-output-diagnostics/v1"
+MIXED_PROFILE = "full-selected-authored-mixed-relational-output-diagnostics/v1"
 COMPACT_SCHEMA = "legal-relational-compact-batch-evaluation/v1"
 COMPACT_PROFILE = "full-selected-compact-id-output-diagnostics/v1"
 COMPACT_PREDICTIONS_SCHEMA = "legal-relational-compact-batch-predictions/v1"
@@ -481,7 +482,7 @@ _SELF_SNAPSHOT = _snapshot(_SELF_PATH)
 _SELF_PIN = _SELF_SNAPSHOT[0]
 
 
-def _trusted_sources(owners):
+def _trusted_sources(owners, *, mixed):
     global _OPERATION_SNAPSHOTS
     paths = {_SELF_PATH}
     for module in owners[3]:
@@ -505,7 +506,8 @@ def _trusted_sources(owners):
     # Check their state before the candidate ValueError boundary: an old loaded
     # owner must not turn source drift into an invalid-output observation.
     # No private helper or path named by an offered artifact is used here.
-    for module, cache_name in ((owners[0], "_OWNER_PINS"), (owners[1], "_OPERATION_PINS")):
+    relational_cache = "_MIXED_OWNER_PINS" if mixed else "_OWNER_PINS"
+    for module, cache_name in ((owners[0], relational_cache), (owners[1], "_OPERATION_PINS")):
         _need(module._SELF_PIN == pins[str(Path(module.__file__))],
               "trusted relational owner import anchor differs from current source")
         cached = getattr(module, cache_name)
@@ -785,11 +787,12 @@ def _fraction(matched, total):
 
 
 def prepare_relational_batch_evaluation_v1(population_raw, references_raw, predictions_raw, *,
-        expected_population_sha256, expected_references_sha256, expected_predictions_sha256):
+        expected_population_sha256, expected_references_sha256, expected_predictions_sha256,
+        comparison_profile=None):
     """Account for every expected occurrence and submitted declared observation."""
     return _prepare_batch(population_raw, references_raw, predictions_raw,
         expected_population_sha256=expected_population_sha256, expected_references_sha256=expected_references_sha256,
-        expected_predictions_sha256=expected_predictions_sha256, compact=False)
+        expected_predictions_sha256=expected_predictions_sha256, compact=False, comparison_profile=comparison_profile)
 
 
 def prepare_relational_compact_batch_evaluation_v1(population_raw, references_raw, predictions_raw, *,
@@ -809,8 +812,10 @@ def prepare_relational_content_token_batch_evaluation_v1(population_raw, referen
 
 
 def _prepare_batch(population_raw, references_raw, predictions_raw, *, expected_population_sha256,
-                   expected_references_sha256, expected_predictions_sha256, compact, content=False):
-    _need(not (compact and content), "one explicit generated-output profile required")
+                   expected_references_sha256, expected_predictions_sha256, compact, content=False,
+                   comparison_profile=None):
+    _need(not (compact and content) and (comparison_profile is None or not (compact or content)),
+          "one explicit generated-output profile required")
     population, references, predictions, generation, issues, observations = _preflight(
         population_raw, references_raw, predictions_raw, expected_population_sha256,
         expected_references_sha256, expected_predictions_sha256, compact=compact, content=content)
@@ -819,7 +824,16 @@ def _prepare_batch(population_raw, references_raw, predictions_raw, *, expected_
     tokens = tuple(_digest(value, bound) for value, bound in originals)
     owners = _owners()
     relational, paired, _, _ = owners
-    core_pins, initial = _trusted_sources(owners)
+    _need(comparison_profile is None or (type(comparison_profile) is str
+          and comparison_profile in (paired.PROFILE, paired.MIXED_COMPARISON_PROFILE)),
+          "supported explicit relational comparison profile required")
+    mixed = comparison_profile == paired.MIXED_COMPARISON_PROFILE
+    prepare_relational = (relational.prepare_mixed_relational_norm_v1 if mixed
+                          else relational.prepare_relational_norm_v1)
+    validate_relational = (relational.validate_mixed_relational_norm_v1 if mixed
+                           else relational.validate_relational_norm_v1)
+    pair_options = {"comparison_profile": paired.MIXED_COMPARISON_PROFILE} if mixed else {}
+    core_pins, initial = _trusted_sources(owners, mixed=mixed)
     pins = dict(core_pins)
     compact_modules, compact_initial, compact_pins = None, None, None
     content_modules, content_initial, content_pins = None, None, None
@@ -843,7 +857,7 @@ def _prepare_batch(population_raw, references_raw, predictions_raw, *, expected_
     def fence():
         _need(tuple(_digest(value, bound) for value, bound in originals) == tokens,
               "detached original batch inputs changed")
-        current_pins, snapshots = _trusted_sources(owners)
+        current_pins, snapshots = _trusted_sources(owners, mixed=mixed)
         _need(snapshots == initial and current_pins == core_pins, "trusted operation sources changed during evaluation")
         if compact:
             current_extra, current_extra_snapshots = _compact_sources(compact_modules)
@@ -859,7 +873,7 @@ def _prepare_batch(population_raw, references_raw, predictions_raw, *, expected_
     for reference in references["rows"]:
         if reference["status"] == "available":
             try:
-                checked = relational.validate_relational_norm_v1(reference["report"],
+                checked = validate_relational(reference["report"],
                     reference["request_utf8"].encode("utf-8"), expected_request_sha256=reference["request_sha256"],
                     expected_report_sha256=reference["report_sha256"])
             except ValueError:
@@ -931,8 +945,7 @@ def _prepare_batch(population_raw, references_raw, predictions_raw, *, expected_
                 request_sha = hashlib.sha256(request_raw).hexdigest() if compact or content else prediction["request_sha256"]
                 fence()
                 try:
-                    candidate = relational.prepare_relational_norm_v1(request_raw,
-                        expected_request_sha256=request_sha)
+                    candidate = prepare_relational(request_raw, expected_request_sha256=request_sha)
                 except ValueError:
                     fence()
                     if compact or content:
@@ -941,7 +954,7 @@ def _prepare_batch(population_raw, references_raw, predictions_raw, *, expected_
                 else:
                     fence()
                     candidate_sha = relational.relational_norm_report_sha256(candidate)
-                    validated = relational.validate_relational_norm_v1(candidate, request_raw,
+                    validated = validate_relational(candidate, request_raw,
                         expected_request_sha256=request_sha, expected_report_sha256=candidate_sha)
                     fence()
                     _need(candidate == validated, "candidate public validation changed prepared output")
@@ -954,7 +967,8 @@ def _prepare_batch(population_raw, references_raw, predictions_raw, *, expected_
                             reference_request_raw=reference["request_utf8"].encode("utf-8"), candidate_request_raw=request_raw,
                             expected_reference_request_sha256=reference["request_sha256"],
                             expected_candidate_request_sha256=request_sha,
-                            expected_reference_report_sha256=reference["report_sha256"], expected_candidate_report_sha256=candidate_sha)
+                            expected_reference_report_sha256=reference["report_sha256"],
+                            expected_candidate_report_sha256=candidate_sha, **pair_options)
                         fence()
                         _owned_report(pair, pins)
                         diagnostic = _pair_diagnostic(pair, paired)
@@ -979,7 +993,7 @@ def _prepare_batch(population_raw, references_raw, predictions_raw, *, expected_
     available = sum(row["status"] == "available" for row in references["rows"])
     valid = terminal["compared"] + terminal["valid_without_reference"]
     result = {"schema": CONTENT_SCHEMA if content else COMPACT_SCHEMA if compact else SCHEMA,
-        "profile": CONTENT_PROFILE if content else COMPACT_PROFILE if compact else PROFILE,
+        "profile": CONTENT_PROFILE if content else COMPACT_PROFILE if compact else MIXED_PROFILE if mixed else PROFILE,
         "status": "full_selected_unreviewed_relational_batch_evaluated",
         "inputs": {name: {"sha256": expected, "bytes": len(raw)} for name, raw, expected in (
             ("population", population_raw, expected_population_sha256), ("references", references_raw, expected_references_sha256),
@@ -1000,7 +1014,9 @@ def _prepare_batch(population_raw, references_raw, predictions_raw, *, expected_
         "generation_claims_are_declarations_only": True, "metric_reference_access": True,
         "limitations": [
             "The independently pinned selected population is the denominator; selection, partition and source/context hashes remain unauthenticated caller declarations.",
-            "Current comparison scope is exact tdfol/tdfol_default@1.0.0 with source_binding=null and the existing bounded Object-predicate relational fragment; wider logic families are not qualified.",
+            ("Current comparison scope is exact tdfol/tdfol_default@1.0.0 with source_binding=null, bounded Object, EventFrame and TimeFrame sorts, and same-sort equality in the existing mixed renderer."
+             if mixed else
+             "Current comparison scope is exact tdfol/tdfol_default@1.0.0 with source_binding=null and the existing bounded Object-predicate relational fragment; wider logic families are not qualified."),
             "Available references are replayed authored unreviewed declarations, not reviewed statutory gold; unavailable references remain in the denominator.",
             "All observations retain arrival indices and full canonical row hashes; duplicates never select a favorable candidate and unexpected observations never alter the population denominator.",
             "Generation dimension/checkpoint/encoder/settings fields and no-target flags are declarations only; no model, numerical execution, target-withholding or latent-only inference is authenticated.",
@@ -1054,13 +1070,14 @@ def relational_batch_evaluation_sha256(report):
     """Hash the complete bounded diagnostic; a self-address grants no authority."""
     detached = _copy(report, MAX_OUTPUT_BYTES)
     _need(type(detached) is dict and set(detached) == _OUTPUT_FIELDS
-          and detached["schema"] == SCHEMA and detached["profile"] == PROFILE,
+          and detached["schema"] == SCHEMA and detached["profile"] in (PROFILE, MIXED_PROFILE),
           "complete closed relational batch evaluation required")
     return _digest(detached, MAX_OUTPUT_BYTES)
 
 
 def validate_relational_batch_evaluation_v1(report, population_raw, references_raw, predictions_raw, *,
-        expected_evaluation_sha256, expected_population_sha256, expected_references_sha256, expected_predictions_sha256):
+        expected_evaluation_sha256, expected_population_sha256, expected_references_sha256, expected_predictions_sha256,
+        comparison_profile=None):
     """Require an independent output pin and full original-bound regeneration."""
     _need(_is_sha(expected_evaluation_sha256), "independent complete evaluation SHA256 required")
     offered = _copy(report, MAX_OUTPUT_BYTES)
@@ -1069,7 +1086,7 @@ def validate_relational_batch_evaluation_v1(report, population_raw, references_r
     original = _wire(offered, MAX_OUTPUT_BYTES)
     regenerated = prepare_relational_batch_evaluation_v1(population_raw, references_raw, predictions_raw,
         expected_population_sha256=expected_population_sha256, expected_references_sha256=expected_references_sha256,
-        expected_predictions_sha256=expected_predictions_sha256)
+        expected_predictions_sha256=expected_predictions_sha256, comparison_profile=comparison_profile)
     _need(original == _wire(regenerated, MAX_OUTPUT_BYTES), "evaluation differs from full original-bound regeneration")
     return regenerated
 

@@ -27,9 +27,9 @@ _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SPECS = (
     ('role', 'logic/formalization/autoencoder/legal_compact_content_role_training_v1.py',
-     '81c1b3f06d8115c7226973c19a4b17c05975f3ff2c06260734a1edbc5ba9c2fc'),
+     'f3f7702ae560a1eae0ead14a13a13dea4fcb218b0b2dec382d3b0ce48ffb9955'),
     ('capsule', 'logic/formalization/autoencoder/legal_compact_content_weighted_prepared_training_v1.py',
-     '9b35ed9add41ec24697dfe4309939c1bed0015dd72f23ab9945952ebc1277f3b'),
+     '893f4ea0c2422386aa58cb15f225062deb9740e8d680f4f93eb89c2fb5485cf1'),
 )
 _CATEGORIES = frozenset(('checkpoint_validation', 'runtime_fence', 'restore',
     'tensor_cache_preparation', 'source_input_fence', 'state_cache_fence', 'forward',

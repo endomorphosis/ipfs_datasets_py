@@ -3216,7 +3216,8 @@ def _semantic_metric_failures(
         (LEGAL_IR_SEMANTIC_METRICS_SCHEMA_VERSION,),
     )
     failures.extend(_status_failures("semantic_metrics", packet))
-    values = _semantic_scores(packet)
+    values, incomplete_families = _semantic_scores(packet)
+    failures.extend(f"semantic_metrics:family_evidence_incomplete:{family}" for family in incomplete_families)
     details: dict[str, Any] = {
         "schema_version": _schema_version(packet),
         "scores": dict(sorted(values.items())),
@@ -3839,8 +3840,10 @@ def _status_failures(domain: str, packet: Mapping[str, Any]) -> list[str]:
     return failures
 
 
-def _semantic_scores(packet: Mapping[str, Any]) -> dict[str, float]:
+def _semantic_scores(packet: Mapping[str, Any]) -> tuple[dict[str, float], list[str]]:
+    """Read reported summaries and the observed candidate for each family."""
     result: dict[str, float] = {}
+    incomplete_families: list[str] = []
     containers: list[Mapping[str, Any]] = [packet]
     for key in ("scores", "metric_scores", "minimum_scores"):
         value = packet.get(key)
@@ -3848,17 +3851,35 @@ def _semantic_scores(packet: Mapping[str, Any]) -> dict[str, float]:
             containers.append(value)
     families = packet.get("family_results")
     if isinstance(families, Mapping):
-        for value in families.values():
-            if isinstance(value, Mapping):
-                scores = value.get("scores")
-                if isinstance(scores, Mapping):
-                    containers.append(scores)
+        for family, value in families.items():
+            if not isinstance(value, Mapping):
+                continue
+            scores = value.get("scores")
+            if isinstance(scores, Mapping):
+                containers.append(scores)
+            if "before" not in value and "after" not in value:
+                continue
+            candidate = value.get("after")
+            candidate_scores = candidate.get("scores") if isinstance(candidate, Mapping) else None
+            if (
+                not isinstance(candidate_scores, Mapping)
+                or candidate.get("complete") is not True
+                or candidate.get("missing_metrics") != []
+                or value.get("missing_metrics") != []
+                or any(
+                    type(score) not in (int, float) or not 0 <= score <= 1
+                    for score in (candidate_scores.get(metric) for metric in SEMANTIC_EQUIVALENCE_REQUIRED_METRICS)
+                )
+            ):
+                incomplete_families.append(str(family))
+            else:
+                containers.append(candidate_scores)
     for container in containers:
         for metric in SEMANTIC_EQUIVALENCE_REQUIRED_METRICS:
             number = _finite_float(container.get(metric))
             if number is not None:
                 result[metric] = min(number, result.get(metric, number))
-    return result
+    return result, incomplete_families
 
 
 def _external_domain_schema_versions(domain: str) -> tuple[str, ...]:

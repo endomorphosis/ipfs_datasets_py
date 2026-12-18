@@ -29,7 +29,15 @@ validate_relational_batch_evaluation_v1(
 
 The three inputs are original UTF-8 JSON byte transports with independently supplied raw SHA-256 pins. Validation also requires the full canonical output pin and regenerates the complete result from all three original transports. A stored self-address or resealed edited report cannot replace that replay. The owner raises `RelationalBatchEvaluationError` when the batch cannot be evaluated under its contract.
 
-Output schema: `legal-relational-batch-evaluation/v1`. Profile: `full-selected-authored-relational-output-diagnostics/v1`.
+The output schema is `legal-relational-batch-evaluation/v1`. The default profile is `full-selected-authored-relational-output-diagnostics/v1`.
+
+To evaluate raw authored requests with mixed sorts, pass
+`comparison_profile=legal_relational_reconstruction_v1.MIXED_COMPARISON_PROFILE`
+to both preparation and validation. The resulting profile is
+`full-selected-authored-mixed-relational-output-diagnostics/v1`. Every available
+reference must replay under the selected profile. Candidate requests from another
+profile receive the ordinary `invalid_typed_output` outcome. Compact IDs and
+content-token batches continue to use their existing typed profiles.
 
 ## Three complete input populations
 
@@ -71,7 +79,7 @@ Precedence is missing/duplicate, malformed row, provenance/generation disagreeme
 
 ## Typed comparison and denominators
 
-The evaluator reuses public relational preparation/validation and the existing paired comparator. It introduces no second AST, alpha-equivalence rule or seven-facet reduction. The supported fragment remains exactly `tdfol/tdfol_default` version `1.0.0`, with Bool/Object sorts, ordered bound-variable predicate arguments, explicit nonshadowing binders, supported Boolean connectives and exact O/P/F extensions. The authored request's `source_binding` stays null. Batch source commitments supply separate declared custody metadata; they do not turn this fragment into a statutory interpretation.
+The evaluator reuses public relational preparation, validation and the existing paired comparator. Both authored profiles use `tdfol/tdfol_default` version `1.0.0`, explicit nonshadowing binders, supported Boolean connectives and exact O/P/F extensions. The default profile uses Bool/Object sorts and ordered bound-variable predicate arguments. The mixed profile adds EventFrame and TimeFrame arguments and same-sort equality through the sorted relational owner. The authored request's `source_binding` stays null. Batch source commitments remain caller declarations.
 
 Valid comparable pairs retain all six existing booleans:
 
@@ -87,6 +95,15 @@ Each boolean has two explicitly different denominators. `full_selected_structure
 These are agreement diagnostics against declared references. Conditional agreement alone cannot describe selected-population coverage, independently reviewed legal fidelity or decoder accuracy. Family/signature/role agreement is a structural gate, not a legal correctness verdict.
 
 Each comparable row binds the full canonical pair diagnostic hash, six outcomes, shared/reference-only/candidate-only feature counts and exclusive path lists. The evaluator does not accumulate every complete nested pair report. Original inputs allow independent regeneration of the complete paired diagnostics.
+
+The local mixed-profile regression uses both retained authored §7214 alternatives
+in a ten-occurrence control batch. Two pairs are comparable, three candidates
+validate, and every selected occurrence has a recorded outcome. The identical
+pair shares 111 typed paths. The cross-alternative pair has 192 paths in union,
+including 30 shared paths, and differs under both declared and lexical alpha
+comparison. Each structural agreement rate retains the full denominator of ten.
+The alternatives remain unreviewed and the training and evaluation-gold masks
+remain zero.
 
 ## Bounds and source integrity
 

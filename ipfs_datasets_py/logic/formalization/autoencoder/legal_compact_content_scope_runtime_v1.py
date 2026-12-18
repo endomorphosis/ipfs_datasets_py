@@ -22,7 +22,7 @@ _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SPECS = (
     ("runtime", "logic/formalization/autoencoder/legal_compact_content_weighted_runtime_v1.py",
-     "f7af05e1ab6b245cc4c032e7da073f83e28d4784bcf23f918e4170eb6aa41b2a"),
+     "d4cf1d702d4cd73e260590f80cd68e852c20a120599f4f8d1d37454c76ece3de"),
     ("scope", "logic/formalization/autoencoder/legal_compact_content_scope_filter_v1.py",
      "f2ca3f57d1da91ada0f33717ab682c6b68c1e8d935ca750b84105ac2fde30d9d"),
 )

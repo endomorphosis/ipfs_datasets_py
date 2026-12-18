@@ -12122,6 +12122,19 @@ the same signature and ordered roles. Their typed structures differ even
 after accounting for binder renaming. Equality operands retain their binder paths separately
 from predicate roles. Both alternatives remain unreviewed.
 
+The raw authored batch evaluator now accepts the mixed comparison profile
+explicitly on preparation and validation. Its ten-occurrence control replays
+both retained §7214 alternatives with two comparable pairs and three valid
+typed candidates. Missing, duplicate, malformed, unverified, abstained,
+unsupported and wrong-profile outputs remain in the full denominator.
+The separate comparable-pair denominator stays at two. This batch carries
+zero training and evaluation-gold masks.
+
+The external-validity gate now applies its semantic thresholds to each
+candidate family's saved scores. The local controls cover a complete family
+report without a duplicate aggregate, a withheld family measurement, and a
+below-threshold family score hidden by a perfect aggregate.
+
 The installed mixed-sort preservation test swaps two same-sort role labels
 in a separate Lean source witness. The original project closes five checks
 without axioms. Lean refuses the mutated witness at the typed-value equality.

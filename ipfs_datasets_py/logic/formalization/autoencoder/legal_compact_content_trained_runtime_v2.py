@@ -47,7 +47,7 @@ _SOURCE_SPECS = (
      "976149576bede631115153b60a01951ce25f039c20ef4961f9a579cf3005dd83"),
     ("batch", "ipfs_datasets_py.logic.autoformal.legal_relational_batch_evaluation_v1",
      "logic/autoformal/legal_relational_batch_evaluation_v1.py",
-     "6644fee5fa3797efdf0778056fa204edb26b30dbb337bcd1db95dca196cb4488"),
+     "c5824ab180d1fcb91a9e821d36f21f1c1ff88796f018792ffdd6e3ec9f61425c"),
     (None, None, "optimizers/logic_theorem_optimizer/modal_latent_formula.py",
      "ec5bdcd752d157c9fc0257a45551cfe9ce7be172af767e8ed769bf1bc8a31d36"),
     (None, None, "optimizers/logic_theorem_optimizer/domain_384_autoencoder.py",
