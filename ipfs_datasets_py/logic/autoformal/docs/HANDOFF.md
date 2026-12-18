@@ -1,5 +1,25 @@
 # Current handoff
 
+## Check proof recipes only after compiled source fidelity
+
+The frozen factored decoder had eight source-matching fictional
+requests under the production compiled evaluator. The proof harness
+reopened the independently pinned compiled readbacks and checked
+the exact premise against their ordered binders, relations,
+implication direction and literal. The six earlier candidates with
+compiled but wrong translations still received no proof task.
+
+The existing fitted strategy order, held fixed, selected the
+shorter accepted conditional proof on all eight sources. Lean
+checked both valid alternatives and rejected each exchanged-role
+proof. The verified first choice averaged 131 proof bytes, versus
+314.375 for caller order. The fixed shortest-verified rule matched
+the learned first choice. The originals, conditional premises and
+native receipts remain separate from legal review and training
+authority.
+
+[Compiled premise binding](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/CLOSED-compiled-premise-join.json) · [Retained successful builds with mismatched translations](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/CLOSED-compiled-mistranslation-controls.json) · [Fresh proof verification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/native-proof-transfer-v01/CLOSED-compiled-model-proof-transfer.json)
+
 ## Observe the linked §6914a label without resolving its applicability
 
 The quoted-source owner now preserves the written external-law scope,

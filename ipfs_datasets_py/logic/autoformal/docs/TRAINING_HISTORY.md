@@ -1,5 +1,36 @@
 # Training and experiment history
 
+## Check fixed proof recipes on learned quoted-rule outputs
+
+The existing proof policy remained frozen. Its two original fit
+sources were disjoint from the eight fictional sources selected by
+the production compiled evaluator. Before dispatch, the proof premise
+was checked against the model output's compiled typed value,
+including quantifier order, implication direction, roles and literal
+bytes. Six separate compiled mistranslations were withheld.
+
+Lean 4.34.1 accepted both valid conditional proof recipes for each
+of the eight model outputs. It rejected all eight alternatives
+that swapped the ordered guard arguments. The 16 accepted checks
+reported no axiom dependencies. Each theorem takes the checked
+rule as a premise. The theorem gives either its grounded consequence
+or the corresponding conditional contrapositive.
+
+| Ordering under one attempt, replayed over the same verified candidates | Accepted cases | Mean proof-body UTF-8 bytes |
+| --- | ---: | ---: |
+| Caller order | 8 / 8 | 314.375 |
+| Frozen fitted policy | 8 / 8 | 131 |
+| Fixed shortest verified recipe | 8 / 8 | 131 |
+
+The frozen policy's expected checked reward was 0.63934, compared
+with 0.55073 for uniformly sampling the same three recipes. The
+observed toolchain key matched the key from the original fit.
+All 24 fresh receipts were reopened. Neither the decoder nor the
+policy received an update. This experiment gives no statutory proof
+or source-review credit.
+
+[Exact model-to-proof replay and native receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/native-proof-transfer-v01/CLOSED-compiled-model-proof-transfer.json)
+
 ## Compare frozen flat and factored GRUs on the same rules
 
 The original flat GRU weights were reopened without optimization.
