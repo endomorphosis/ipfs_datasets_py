@@ -1692,3 +1692,27 @@ def test_compact_positive_quantity_uses_only_its_explicit_profile():
     assert compile_relational(text, profile=RELATIONAL_PROSE_PROFILE) is None
     with pytest.raises(ValueError, match="explicit capacity requires"):
         compile_relational(text, profile=_POSITIVE_COUNTED_PROFILE, capacity_profile="unselected")
+
+
+@pytest.mark.parametrize("deadline", [
+    "within 10 days of detection", "within 10 days (the Director excepted)",
+    "within 3 days excluding emergency applications",
+])
+def test_deadline_attachment_does_not_issue_a_default_tdfol_trigger(deadline):
+    source = f"File {deadline}; report within 2 days after notice."
+    result = compile_temporal_deadline(source)
+    normal = compile_temporal_deadline("Report within 2 days after notice.")
+    assert result["constraints"] == normal["constraints"]
+    observation, = result["unresolved_deadline_attachments"]
+    assert set(observation) == {"span"}
+    assert source[slice(*observation["span"])] == deadline
+
+
+@pytest.mark.parametrize("connector", ["after", "from", "before"])
+def test_deadline_attachment_respects_existing_tdfol_directions(connector):
+    source = f"File within 2 days {connector} receipt of notice."
+    result = compile_temporal_deadline(source, provenance_id="original-source")
+    item, = result["constraints"]
+    assert item["relation"] == connector
+    assert item["offset"] == 2 and item["anchor"] == "receipt_of_notice"
+    assert "unresolved_deadline_attachments" not in result

@@ -357,3 +357,91 @@ def test_day_count_convention_does_not_consume_other_restrictions(parser, suffix
     text = f'Clerk shall file “within 2 days (Sundays excepted)” within 10 days{suffix}.'
     assert all(item["temporal_kind"] != "unsupported_day_count_modifier"
                for item in parser.extract_temporal_constraint_details(text))
+
+
+@pytest.mark.parametrize("phrase", [
+    "within 10 days (the Director excepted)",
+    "within 3 weeks excluding restricted records",
+    "within 24 hours (if granted)",
+    "within two business days of filing or service",
+    "within ten days other than for emergencies",
+    "within 10 days, the Director excepted",
+    "within 10 days after receipt (the Director excepted)",
+    "within 10 days (extension allowed) after service",
+    "within 10 days on written request",
+    "within 10 days or 5 days",
+    "within 10 days to the clerk",
+    "within 10 days following receipt",
+    "within 10 days from receipt",
+    "WITHIN\t10\ndays (unless authorized)",
+    "no later than 10 days of receipt",
+    "not later than 2 days after filing, excluding sealed records",
+])
+def test_deadline_attachment_keeps_exact_qualified_observation(parser, phrase):
+    text = f"Préambule. Agency shall file notice {phrase}."
+    observed = parser.extract_temporal_constraint_details(text)
+    detail, = [r for r in observed if r["span"][0] == text.index(phrase)]
+    assert detail["temporal_kind"] == "unsupported_deadline_attachment"
+    assert text[slice(*detail["span"])] == detail["raw_text"] == phrase
+    assert detail["quantity"] is None and not detail["calendar"]
+
+
+def test_deadline_attachment_respects_quotes_and_preserves_nested_ownership(parser):
+    label = '“within 4 days (the Director excepted)”'
+    phrase = "within 2 days of receipt"
+    text = f"Clerk shall file {label} within 3 days unless agency acts {phrase}."
+    observed = parser.extract_temporal_constraint_inventory(text)
+    assert [r["raw_text"] for r in observed["retained"]] == ["within 3 days"]
+    excluded, = observed["excluded"]
+    assert excluded["detail"]["raw_text"] == phrase
+    assert excluded["containers"][0]["kind"] == "exception"
+
+
+@pytest.mark.parametrize("phrase", [
+    "within 10 days", "within 2 weeks after service", "within 3 days unless emergency",
+    "within 10 days except for applications", "within ten days if requested",
+    "within 10 days after receipt, and send a copy", "within 7 hours",
+    "within 10 days (Sundays excepted)", "within 3 business days, excluding weekends",
+])
+def test_deadline_attachment_recognizes_existing_families(parser, phrase):
+    text = f"Agency shall file notice {phrase}."
+    items = parser.extract_temporal_constraint_details(text)
+    assert [r["temporal_kind"] for r in items] == [
+        "unsupported_day_count_modifier" if "weekends" in phrase or "Sundays" in phrase
+        else "within_duration"
+    ]
+
+
+@pytest.mark.parametrize("phrase,event", [
+    ("within 10 days of receipt", "receipt"),
+    ("within two business days of filing", "filing"),
+    ("WITHIN\t3 weeks\nof NOTIFICATION", "notification"),
+    ("within 24 hours of arrival", "arrival"),
+])
+def test_exact_within_event_keeps_lexical_of_without_inventing_direction(parser, phrase, event):
+    text = f"Préambule. Agency shall file notice {phrase} unless emergency."
+    item, = parser.extract_temporal_constraint_details(text)
+    assert item["temporal_kind"] == "within_duration"
+    assert text[slice(*item["span"])] == item["raw_text"] == phrase
+    assert item["value"] == " ".join(phrase.lower().split())
+    assert item["anchor"] == item["anchor_event"] == event
+    assert not item["direction"]
+
+
+def test_deadline_attachment_does_not_turn_a_nominal_label_into_a_deadline(parser):
+    text = "The office shall archive the no later than 10 days guidance."
+    assert parser.extract_temporal_constraint_details(text) == []
+
+
+@pytest.mark.parametrize("phrase", [
+    "within 10 days after filing (the court excepted)",
+    "within 2 weeks of notice, excluding interim applications",
+    "within 2 days of filing (unless extended)",
+])
+def test_deadline_attachment_takes_priority_over_a_shorter_trigger(parser, phrase):
+    text = f"Clerk shall file notice {phrase}."
+    observation, = parser.extract_temporal_constraint_details(text)
+    assert observation["temporal_kind"] == "unsupported_deadline_attachment"
+    assert observation["raw_text"] == phrase
+    assert text[slice(*observation["duration_span"])].startswith("within ")
+    assert observation["attachment_raw_text"] == text[slice(*observation["attachment_span"])]

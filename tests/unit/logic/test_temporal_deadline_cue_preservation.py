@@ -87,3 +87,12 @@ def test_similar_duration_kinds_are_not_relabelled_as_deadlines():
     details += parser.extract_temporal_constraint_details("The agency shall file within 3 days.")
     assert {item["temporal_kind"]: item["value"] for item in details} == {
         "within_duration": "within 3 days", "minimum_duration": "10 days"}
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_deadline_attachment_remains_visible_to_the_session(partial):
+    text = "The clerk shall deliver a notice within 10 days (the Director excepted)."
+    row = autoformal.compile_span(autoformal.AutoformalSession(), text, "scope", allow_partial=partial)
+    assert row["compiler_status"] == "abstain"
+    assert row["fields"] == ["deadline_attachment"]
+    assert not row["decompiled"] and not row["admitted"]

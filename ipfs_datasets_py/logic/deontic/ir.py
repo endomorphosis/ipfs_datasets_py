@@ -9,7 +9,11 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     APPROVAL_NECESSITY_UNRESOLVED,
     DAY_COUNT_MODIFIER_UNREPRESENTED,
-    day_count_modifier_spans,
+    DEADLINE_ATTACHMENT_UNREPRESENTED,
+    DURATION_REASONS,
+    _local_span,
+    unresolved_duration_spans,
+    within_event_spans,
     SUBJECT_EXCEPTION_UNREPRESENTED,
     subject_exception_spans,
     _opaque_quoted_view,
@@ -197,22 +201,48 @@ def verified_day_count_duty_scope(
     return (start, end) if (start, end) in _explicit_duty_scope_ranges(source) else None
 
 
+def duration_blockers(
+    source: object, support_span: object, field_spans: object, temporal: object,
+    warnings: object = (),
+) -> tuple[str, ...]:
+    """Recheck bound duration evidence, including pre-attachment saved norms."""
+    reasons = {r for r in DURATION_REASONS.values()
+               if isinstance(warnings, (list, tuple)) and r in warnings}
+    entries = [t for t in temporal if isinstance(t, Mapping)] if isinstance(temporal, (list, tuple)) else []
+    for item in entries:
+        for kind, reason in DURATION_REASONS.items():
+            if item.get("temporal_kind") == kind:
+                reasons.add(reason)
+    modifiers = unresolved_duration_spans(source)
+    events = set(within_event_spans(source))
+    if isinstance(source, str) and (modifiers or events):
+        scope = verified_day_count_duty_scope(source, support_span, field_spans) or (0, len(source))
+        reasons.update(reason for start, end, reason in modifiers
+                       if start < scope[1] and scope[0] < end)
+        if events:
+            # The parser owns normalized quantities and excludes deadlines
+            # inside condition and exception clauses. Compare every retained
+            # copy at the exact occurrence, not just the last slot.
+            from .utils.deontic_parser import extract_temporal_constraint_details
+
+            for detail in extract_temporal_constraint_details(source):
+                start, end = detail["span"]
+                if (start, end) not in events or not (start < scope[1] and scope[0] < end):
+                    continue
+                current = [t for t in entries if _local_span(t.get("span"), len(source)) == (start, end)]
+                if not current or any(
+                    type(t.get(key)) is not type(value) or t.get(key) != value
+                    for t in current for key, value in detail.items() if key != "span"
+                ):
+                    reasons.add(DEADLINE_ATTACHMENT_UNREPRESENTED)
+                    break
+    return tuple(reason for reason in DURATION_REASONS.values() if reason in reasons)
+
+
 def day_count_modifier_unresolved(
     source: object, support_span: object, field_spans: object, temporal: object,
 ) -> bool:
-    """Keep unsupported calendar conventions blocked even in older saved IR."""
-    if isinstance(temporal, (list, tuple)) and any(
-        isinstance(item, Mapping) and item.get("temporal_kind") == "unsupported_day_count_modifier"
-        for item in temporal
-    ):
-        return True
-    if not isinstance(source, str):
-        return False
-    modifiers = day_count_modifier_spans(source)
-    if not modifiers:
-        return False
-    scope = verified_day_count_duty_scope(source, support_span, field_spans)
-    return scope is None or any(start < scope[1] and scope[0] < end for start, end in modifiers)
+    return DAY_COUNT_MODIFIER_UNREPRESENTED in duration_blockers(source, support_span, field_spans, temporal)
 
 
 def _coerce_text_value(value: Any) -> str:
@@ -3474,17 +3504,16 @@ class LegalNormIR:
         )
 
     @property
-    def has_unresolved_day_count_modifier(self) -> bool:
-        return (
-            DAY_COUNT_MODIFIER_UNREPRESENTED in self.quality.parser_warnings
-            or (
-                self.canonical_modality in {"O", "P", "F"}
-                and day_count_modifier_unresolved(
-                    self.source_text, self.support_span.to_list(), self.field_spans,
-                    self.temporal_constraints,
-                )
-            )
+    def unresolved_duration_blockers(self) -> tuple[str, ...]:
+        source = self.source_text if self.canonical_modality in {"O", "P", "F"} else None
+        return duration_blockers(
+            source, self.support_span.to_list(), self.field_spans,
+            self.temporal_constraints, self.quality.parser_warnings,
         )
+
+    @property
+    def has_unresolved_day_count_modifier(self) -> bool:
+        return DAY_COUNT_MODIFIER_UNREPRESENTED in self.unresolved_duration_blockers
 
     @property
     def has_unresolved_subject_exception(self) -> bool:
@@ -3518,7 +3547,7 @@ class LegalNormIR:
             and not self.has_unresolved_approval_necessity
             and not self.has_unresolved_purpose
             and not self.has_unresolved_subject_exception
-            and not self.has_unresolved_day_count_modifier
+            and not self.unresolved_duration_blockers
         )
 
     @property
@@ -3532,8 +3561,7 @@ class LegalNormIR:
             result.append(PURPOSE_ADJUNCT_UNREPRESENTED)
         if self.has_unresolved_subject_exception and SUBJECT_EXCEPTION_UNREPRESENTED not in result:
             result.append(SUBJECT_EXCEPTION_UNREPRESENTED)
-        if self.has_unresolved_day_count_modifier and DAY_COUNT_MODIFIER_UNREPRESENTED not in result:
-            result.append(DAY_COUNT_MODIFIER_UNREPRESENTED)
+        result.extend(reason for reason in self.unresolved_duration_blockers if reason not in result)
         return result
 
     @property
@@ -3545,7 +3573,7 @@ class LegalNormIR:
             or self.has_unresolved_approval_necessity
             or self.has_unresolved_purpose
             or self.has_unresolved_subject_exception
-            or self.has_unresolved_day_count_modifier
+            or bool(self.unresolved_duration_blockers)
             or parser_warnings_require_decoder_validation(self.quality.parser_warnings)
         )
 

@@ -23,6 +23,7 @@ from .formula_builder import (
 )
 from .ir import (
     DAY_COUNT_MODIFIER_UNREPRESENTED,
+    DEADLINE_ATTACHMENT_UNREPRESENTED,
     LegalNormIR,
     legal_norm_ir_phase8_required_slots,
     legal_norm_ir_slot_provenance,
@@ -43,6 +44,7 @@ def _formula_validation_blockers(record: Mapping[str, Any] | None) -> List[str]:
         if blocker in {
             "formula_calendar_date_unresolved",
             DAY_COUNT_MODIFIER_UNREPRESENTED,
+            DEADLINE_ATTACHMENT_UNREPRESENTED,
             "formula_temporal_scope_unresolved",
             "formula_condition_cap_exceeded",
             "formula_exception_cap_exceeded",

@@ -1565,3 +1565,20 @@ def test_flat_decompiler_refuses_unrepresented_operator(calendar_profile, rule, 
     assert result.error.details["delimiter"] == delimiter
     assert result.text is None and result.text_cid is None and receipt is None
     assert result.request_cid == request.request_cid
+
+
+@pytest.mark.parametrize("atom", [
+    "within_10_days_excluding_applications", "within_10_days_of_filing_or_receipt",
+])
+def test_deadline_attachment_cannot_hide_in_a_controlled_atom(atom):
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import ExplicitQualifierCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", "file", "notice", temporal=(atom,))
+    source = "Clerk must file notice " + atom.replace("_", " ") + "."
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("file",), objects=("notice",), qualifiers=(atom,),
+    )
+    observed = ExplicitQualifierCanonicalCompiler().compile(CompilerRequest(source, "attachment", vocabulary))
+    assert observed.status is OperationStatus.ABSTAINED and observed.canonical_ir is None
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.ABSTAINED and rendered.text is None

@@ -78,7 +78,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-day-count/v32"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment/v33"
 """Preserve quoted cues and bind actor exclusions across abbreviations and line breaks."""
 
 
@@ -953,11 +953,10 @@ def _project_legal_norms(
         APPROVAL_NECESSITY_UNRESOLVED,
         action_upper_bound_is_unrepresented,
         approval_requirement_span,
-        day_count_modifier_unresolved,
+        duration_blockers,
         temporal_boundary_splits_action,
     )
     from .canonical_source_guards import (
-        DAY_COUNT_MODIFIER_UNREPRESENTED,
         SUBJECT_EXCEPTION_UNREPRESENTED,
         drops_alternative_clause,
         has_deemed_predicate,
@@ -982,12 +981,12 @@ def _project_legal_norms(
             source_text, field_spans = data.get("source_text"), data.get("field_spans")
             previous_issue_count = len(unsupported)
             retained = warnings if isinstance(warnings, (list, tuple)) else ()
-            if DAY_COUNT_MODIFIER_UNREPRESENTED in retained or day_count_modifier_unresolved(
-                source_text, data.get("support_span"), field_spans, data.get("temporal_constraints"),
+            for reason in duration_blockers(
+                source_text, data.get("support_span"), field_spans, data.get("temporal_constraints"), retained,
             ):
                 unsupported.append(_UnsupportedProjection(
-                    code=f"typed_deontic.{DAY_COUNT_MODIFIER_UNREPRESENTED}",
-                    message="This day count needs an explicit calendar interpretation.",
+                    code=f"typed_deontic.{reason}",
+                    message=_duration_diagnostic(reason),
                     norm=norm,
                     norm_index=norm_index,
                 ))
@@ -1373,15 +1372,22 @@ def _span_for_norm(norm: object, source_text: str) -> tuple[int, int]:
     return 0, len(source_text)
 
 
+def _duration_diagnostic(reason: str) -> str:
+    from .canonical_source_guards import DAY_COUNT_MODIFIER_UNREPRESENTED
+
+    if reason == DAY_COUNT_MODIFIER_UNREPRESENTED:
+        return "This day count needs an explicit calendar interpretation."
+    return "The deadline and its attached qualification require independent scope resolution."
+
+
 def _project_source_legal_norms(
     norms: Sequence[object], vocabulary: CanonicalAtomVocabulary, source: str,
 ) -> tuple[tuple[_ProjectedRule, ...], tuple[_UnsupportedProjection, ...]]:
     """Bind source operator observations before returning complete projection."""
     from ipfs_datasets_py.logic.deontic.ir import verified_day_count_duty_scope
     from .canonical_source_guards import (
-        DAY_COUNT_MODIFIER_UNREPRESENTED,
         MAX_DIAGNOSTICS,
-        day_count_modifier_spans,
+        unresolved_duration_spans,
         _local_span,
         _quoted_mask,
         subject_exception_spans,
@@ -1398,14 +1404,14 @@ def _project_source_legal_norms(
             norm=None, norm_index=None, source_span=(0, len(source)),
         ),)
     disjunction_ends = [end for _, end in disjunctions]
-    modifier_spans = day_count_modifier_spans(source)
+    modifier_spans = unresolved_duration_spans(source)
     if len(modifier_spans) > MAX_DIAGNOSTICS:
         return (), (_UnsupportedProjection(
             code="source.day_count_modifier_overflow",
-            message="Unresolved day counts exceed the source diagnostic bound.",
+            message="Unresolved durations exceed the source diagnostic bound.",
             norm=None, norm_index=None, source_span=(0, len(source)),
         ),)
-    modifier_ends = [end for _, end in modifier_spans]
+    modifier_ends = [end for _, end, _ in modifier_spans]
     modified_norms: set[int] = set()
     disjunctive_norms: set[int] = set()
     # A wrapped name can start a new parser segment after its exclusion
@@ -1485,11 +1491,11 @@ def _project_source_legal_norms(
     )
     observations.extend(
         _UnsupportedProjection(
-            code=f"typed_deontic.{DAY_COUNT_MODIFIER_UNREPRESENTED}",
-            message="This day count needs an explicit calendar interpretation.",
-            norm=None, norm_index=None, source_span=span,
+            code=f"typed_deontic.{reason}",
+            message=_duration_diagnostic(reason),
+            norm=None, norm_index=None, source_span=(start, end),
         )
-        for span in modifier_spans
+        for start, end, reason in modifier_spans
     )
     unrepresented = unrepresented_deontic_operator_spans(source, owned_spans=owned)
     if unrepresented is None:
@@ -1573,7 +1579,7 @@ def _base_provenance(
         # Deliberate residual hygiene pin of current on-disk adapter bytes
         # (distinct from the historical selection identity above).
         "measured_adapter_raw_cid": MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID,
-        "parser_semantics_revision": "structured_exceptions_and_scoped_day_counts_v9",
+        "parser_semantics_revision": "scoped_day_counts_and_literal_deadline_attachments_v10",
         "atom_projection_revision": ATOM_PROJECTION_REVISION,
         "selection_lineage_is_historical": True,
         "implementation_representative_arm_id": (IMPLEMENTATION_REPRESENTATIVE_ARM_ID),

@@ -1,5 +1,29 @@
 # Current handoff
 
+## Preserve the event in a deadline
+
+LIR-23 now keeps the full phrase “within 10 days of discovery” in
+the typed rule. It leaves the direction open. Dropping only the newly
+recovered time field from each corrected bank, employee and client rule
+reproduces all three historical pilot IDs. The original pilot bytes,
+vocabulary and selected-adapter evidence remain unchanged.
+
+Projection v33 and parser semantics v10 hold the affected duty when the
+scope of an attachment such as “the Director excepted” is unresolved.
+A separate duty with verified offsets can still pass in partial mode.
+The older temporal repair path has no undirected “of” relation. It
+preserves the location for review without creating a default trigger.
+
+On b28148e2 the initial focused run had 68 failures in 93 checks, including
+the version assertion. A wider run caught a false alarm on a guidance
+title, and additional controls caught two supported event directions.
+The reconciled selection passed 1,948 local software cases. No model,
+Lean or statutory review was involved in this change.
+
+Next test compound triggers such as “within 10 days of receipt of
+notice”. Keep the full attachment unresolved until its source boundaries,
+event and relationship to the duty can be verified.
+
 ## Require Lean to check the quoted expected goal
 
 The quoted-identifier CI case now compiles the same theorem against two

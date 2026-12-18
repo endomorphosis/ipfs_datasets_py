@@ -632,3 +632,18 @@ def test_day_count_convention_cannot_supply_an_ordinary_tick_declaration(suffix)
         deadline.prepare_deadline_interpretation(
             receipt, proposal, declaration(inventory, text), source_text=text,
         )
+
+
+@pytest.mark.parametrize("tail", [" (the Director excepted)", ", excluding sealed records"])
+def test_deadline_attachment_cannot_supply_a_bare_tick_declaration(tail):
+    text = TEXT[:-1] + tail + ". " + TEXT
+    receipt, proposal = inputs(text)
+    inventory = requests(receipt, proposal, text)
+    first, second = inventory["requests"]
+    assert first["status"] == "unsupported_surface"
+    assert "unrepresented_deadline_attachment" in first["reason_codes"]
+    assert second["status"] == "awaiting_caller_interpretation"
+    with pytest.raises(ValueError, match="unsupported or excluded"):
+        deadline.prepare_deadline_interpretation(
+            receipt, proposal, declaration(inventory, text), source_text=text,
+        )

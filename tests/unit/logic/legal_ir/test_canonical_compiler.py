@@ -363,7 +363,7 @@ def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
         IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID
     )
     assert provenance["compiler_config_cid"] == (TYPED_DEONTIC_COMPILER_CONFIG_CID)
-    assert provenance["parser_semantics_revision"] == "structured_exceptions_and_scoped_day_counts_v9"
+    assert provenance["parser_semantics_revision"] == "scoped_day_counts_and_literal_deadline_attachments_v10"
     assert provenance["atom_projection_revision"] == ATOM_PROJECTION_REVISION
     assert provenance["selection_lineage_is_historical"] is True
     assert provenance["fallback_used"] is False
@@ -432,29 +432,27 @@ def test_frozen_cases_reproduce_selected_adapter_l1_identity() -> None:
 
         assert actual.status is OperationStatus.SUCCESS, case["id"]
         assert actual.canonical_ir is not None
-        # Four cases retain their historical identities.  The authorized
-        # executive-order improvement adds only the gold-supported deadline;
-        # removing it must reproduce the unchanged historical identity.
-        if case["id"] == "exec_order_1":
-            historical_payload = actual.canonical_ir.to_dict()
-            reporting_rules = [
-                rule for rule in historical_payload["rules"]
-                if rule["actor"] == "government_contractors" and rule["action"] == "report"
-            ]
-            gold_reporting_rules = [
-                rule for rule in case["gold_ir"]["rules"]
-                if rule["actor"] == "government_contractors" and rule["action"] == "report"
-            ]
-            assert len(reporting_rules) == len(gold_reporting_rules) == 1
-            assert gold_reporting_rules[0]["temporal"] == ["within_24_hours"]
-            assert reporting_rules[0] == gold_reporting_rules[0]
-            reporting_rules[0]["temporal"].remove("within_24_hours")
-            assert CanonicalRoundTripIR.from_dict(historical_payload).ir_cid == (
-                selected_l1_cids[case["id"]]
-            )
+        # Require exactly the gold-backed qualifier for each corrected
+        # window. Removing only that field must reproduce the historical
+        # output byte for byte. All other assertions and pins stay fixed.
+        corrected = {
+            "exec_order_1": ("government_contractors", "report", "within_24_hours"),
+            "legal_doc_1": ("banks", "report", "within_30_days_of_detection"),
+            "corp_policy_1": ("employees", "report", "within_10_days_of_discovery"),
+            "construction_contract": ("client", "pay", "within_30_days_of_completion"),
+        }
+        historical_payload = actual.canonical_ir.to_dict()
+        if case["id"] in corrected:
+            actor, action, qualifier = corrected[case["id"]]
+            current, = [r for r in historical_payload["rules"]
+                        if r["actor"] == actor and r["action"] == action]
+            gold, = [r for r in case["gold_ir"]["rules"]
+                     if r["actor"] == actor and r["action"] == action]
+            assert gold["temporal"] == [qualifier]
+            assert current == gold
+            current["temporal"].remove(qualifier)
             assert actual.canonical_ir.ir_cid != selected_l1_cids[case["id"]]
-        else:
-            assert actual.canonical_ir.ir_cid == selected_l1_cids[case["id"]]
+        assert CanonicalRoundTripIR.from_dict(historical_payload).ir_cid == selected_l1_cids[case["id"]]
         assert actual.canonical_ir.ir_cid == cid_for_dag_json(actual.canonical_ir.to_dict())
 
 
@@ -862,6 +860,9 @@ def test_counted_roundtrip_preserves_exact_count_and_separate_time(object_atom, 
     pytest.param("within 10 days after sunrise", "within_10_days_after_sunset", id="anchor"),
     pytest.param("within 10 days after sunrise", "within_10_days", id="omitted-anchor"),
     pytest.param("within 10 days", "after_10_days", id="relation"),
+    pytest.param("within 10 days of detection", "within_10_days", id="missing-event"),
+    pytest.param("within 10 days of filing", "within_10_days_after_filing", id="invented-direction"),
+    pytest.param("within 10 days of filing", "within_10_days_of_service", id="replaced-event"),
 ])
 def test_typed_temporal_window_refuses_similar_wrong_qualifier(source_window, substitute):
     from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import (
@@ -889,6 +890,7 @@ def test_typed_temporal_window_refuses_similar_wrong_qualifier(source_window, su
 @pytest.mark.parametrize("source_window", [
     "within 10 days", "within 10 business days", "within 10 calendar days",
     "within 48 hours", "within 10 days after sunrise",
+    "within 14 days of approval", "within 3 business days of delivery",
 ])
 def test_typed_temporal_window_preserves_independent_round_trip(source_window):
     from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
@@ -2771,3 +2773,110 @@ def test_day_count_convention_overflow_withholds_the_full_request():
     issue, = result.unsupported_semantics
     assert issue.code == "source.day_count_modifier_overflow"
     assert source[issue.start:issue.end] == source
+
+
+@pytest.mark.parametrize("phrase", [
+    "within 10 days (the Director excepted)", "within 10 days excluding sealed records",
+    "within 10 days of filing or approval", "within 10 days before filing",
+    "within 10 days in writing", "within 10 days after receipt (the Director excepted)",
+    "within 10 days, the Director excepted", "within 2 weeks or 3 days",
+])
+@pytest.mark.parametrize("partial", [False, True])
+def test_deadline_attachment_does_not_release_a_weaker_rule(phrase, partial):
+    text = f"Agency shall file notice {phrase}."
+    result = CanonicalCompiler().compile(_request(
+        text, vocabulary=_vocabulary(qualifiers=("within_10_days", "sealed_records")),
+        allow_explicit_partial=partial,
+    ))
+    assert result.canonical_ir is None
+    issue, = [i for i in result.unsupported_semantics
+              if i.code == "typed_deontic.unrepresented_deadline_attachment"]
+    assert text[issue.start:issue.end] == phrase
+
+
+def test_deadline_attachment_withholds_only_affected_obligations_in_partial_mode():
+    phrase = "within 10 days (the Director excepted)"
+    text = f"Agency shall file notice {phrase}. Company A shall submit backup report."
+    result = CanonicalCompiler().compile(_request(text, allow_explicit_partial=True))
+    rule, = result.canonical_ir.rules
+    assert (rule.actor, rule.action, rule.object) == ("company_a", "submit", "backup_report")
+    issue, = result.unsupported_semantics
+    assert text[issue.start:issue.end] == phrase
+
+
+@pytest.mark.parametrize("modal", ["shall", "may", "shall not"])
+def test_deadline_attachment_outweighs_saved_readiness_and_missing_slots(modal):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    text = f"Agency {modal} file notice within 10 days (the Director excepted)."
+    element, = extract_normative_elements(text)
+    norm = LegalNormIR.from_parser_element(element)
+    stale = replace(norm, field_spans={}, temporal_constraints=[], exceptions=[], quality=replace(
+        norm.quality, parser_warnings=[], promotable_to_theorem=True, export_readiness={"blockers": []},
+    ))
+    key = "unrepresented_deadline_attachment"
+    assert key in norm.quality.parser_warnings
+    for candidate in (norm, stale):
+        assert not candidate.proof_ready and candidate.decoder_requires_validation
+        assert key in candidate.blockers
+        formula = build_deontic_formula_record_from_ir(candidate)
+        assert not formula["proof_ready"] and key in formula["blockers"]
+        with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+            project_legal_norms([candidate], _vocabulary())
+
+
+@pytest.mark.parametrize("mutation", [
+    "missing", "direction", "anchor", "span", "raw_text", "quantity", "unit", "calendar", "duplicate",
+])
+def test_exact_within_event_rechecks_legacy_slot_and_export(mutation):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = "Agency shall file notice within 10 days of detection."
+    element, = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(element)
+    vocabulary = _vocabulary(qualifiers=("within_10_days_of_detection", "within_10_days"))
+    rule, = project_legal_norms([norm], vocabulary).rules
+    assert rule.temporal == ("within_10_days_of_detection",)
+    item, = norm.temporal_constraints
+    if mutation == "missing":
+        changed = []
+    elif mutation == "duplicate":
+        changed = [dict(item, direction="after"), item]
+    else:
+        changed = [dict(item)]
+        changed[0][mutation] = {
+            "direction": "after", "anchor": "service", "span": [0, 1],
+            "raw_text": "within 10 days", "quantity": 30, "unit": "year", "calendar": "business",
+        }[mutation]
+    stale = replace(norm, temporal_constraints=changed, quality=replace(
+        norm.quality, parser_warnings=[], promotable_to_theorem=True, export_readiness={"blockers": []},
+    ))
+    assert not stale.proof_ready and stale.decoder_requires_validation
+    assert "unrepresented_deadline_attachment" in stale.blockers
+    assert not build_deontic_formula_record_from_ir(stale)["proof_ready"]
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms([stale], vocabulary)
+
+
+@pytest.mark.parametrize("phrase", [
+    "within 10 days (the Director excepted)", "within 12 hours of filing or receipt",
+])
+def test_deadline_attachment_respects_verified_neighbor(phrase):
+    text = f"The Agency shall submit report; the Clerk shall file notice {phrase}."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("submit", "file"), objects=("report", "notice"),
+        qualifiers=(phrase, "within_10_days"),
+    )
+    result = CanonicalCompiler().compile(_request(text, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "submit", "report"),)
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_deadline_attachment"
+    assert text[issue.start:issue.end] == phrase

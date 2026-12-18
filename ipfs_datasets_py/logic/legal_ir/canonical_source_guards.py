@@ -132,11 +132,12 @@ SPELLED_SMALL_NUMBER = (
 )
 
 DAY_COUNT_MODIFIER_UNREPRESENTED = "unrepresented_day_count_modifier"
+_DURATION_AMOUNT = rf"(?:\d+|a|(?:{SPELLED_SMALL_NUMBER})(?:\s+\(\d+\))?)"
+DURATION_UNIT = r"(?:(?:calendar|business)\s+)?(?:days?|weeks?|months?|years?|hours?)"
 _DAY_COUNT = re.compile(
     r"\b(?:within|(?:not|no)\s+(?:later|more|less)\s+than|for|"
     r"(?:for\s+)?(?:at\s+least|(?:a\s+)?minimum\s+of))\s+"
-    rf"(?:\d+|a|(?:{SPELLED_SMALL_NUMBER})(?:\s+\(\d+\))?)\s+"
-    r"(?:(?:calendar|business)\s+)?(?:days?|weeks?|months?|years?|hours?)\b",
+    rf"{_DURATION_AMOUNT}\s+{DURATION_UNIT}\b",
     re.IGNORECASE,
 )
 _CALENDAR_ITEM = (
@@ -216,6 +217,98 @@ def day_count_modifier_details(source: object) -> list[dict[str, object]]:
 def day_count_modifier_spans(source: object) -> tuple[tuple[int, int], ...]:
     """Locate detailed counting conventions in the original source."""
     return tuple(tuple(item["span"]) for item in day_count_modifier_details(source))
+
+
+DEADLINE_ATTACHMENT_UNREPRESENTED = "unrepresented_deadline_attachment"
+DURATION_REASONS = {
+    "unsupported_day_count_modifier": DAY_COUNT_MODIFIER_UNREPRESENTED,
+    "unsupported_deadline_attachment": DEADLINE_ATTACHMENT_UNREPRESENTED,
+}
+
+# Keep "of" as written. A lexical event is not a decision about which
+# side of that event counts. Longer trigger expressions require review.
+WITHIN_EVENT_PATTERN = (
+    rf"\bwithin\s+((?:[0-9]{{1,9}}|{SPELLED_SMALL_NUMBER})\s+{DURATION_UNIT}\s+of\s+"
+    r"(?!(?:a|an|the|and|or|if|when|for|of|shall|must|may|before|after)\b)"
+    r"(?P<within_event>[^\W\d_]+(?:-[^\W\d_]+)*))"
+    r"(?=\s+(?:unless|except|if|when|where|provided\s+that|subject\s+to)\b|[,.;]|$)"
+)
+_WITHIN_EVENT = re.compile(WITHIN_EVENT_PATTERN, re.IGNORECASE)
+_DEADLINE_QUANTITY = re.compile(
+    rf"\b(?:within|(?:not|no)\s+later\s+than)\s+{_DURATION_AMOUNT}\s+{DURATION_UNIT}\b",
+    re.IGNORECASE,
+)
+_DEADLINE_BOUNDARY = re.compile(
+    r"[.;!?]|(?<=\s)(?:unless|except|without|absent|if|when|where|provided\s+that|subject\s+to)\b",
+    re.IGNORECASE,
+)
+_ATTACHED_RESTRICTION = re.compile(
+    r"\((?!\d+\))|\b(?:excepted|excluded|excluding|exclusive\s+of|other\s+than)\b",
+    re.IGNORECASE,
+)
+
+
+def has_attached_restriction(phrase: str) -> bool:
+    """A subordinate exception cannot be absorbed into an event name."""
+    return bool(_ATTACHED_RESTRICTION.search(phrase))
+
+
+def within_event_spans(source: object) -> tuple[tuple[int, int], ...]:
+    """Find explicit, unquoted event windows at their original offsets."""
+    if not isinstance(source, str) or not _WITHIN_EVENT.search(source):
+        return ()
+    return tuple(match.span() for match in _WITHIN_EVENT.finditer(_opaque_quoted_view(source)))
+
+
+def unresolved_duration_details(source: object) -> list[dict[str, object]]:
+    """Retain counts with an explicit convention or an unsupported attachment.
+
+    Treating 'within ten days (the Director excepted)' as a plain deadline
+    or as an unconditional duty loses information. Keep calendar exclusions
+    distinct from other attachments and keep independent qualifiers separate.
+    """
+    details = [dict(item, temporal_kind="unsupported_day_count_modifier")
+               for item in day_count_modifier_details(source)]
+    if not isinstance(source, str) or not _DEADLINE_QUANTITY.search(source):
+        return details
+    counted = {item["span"][0] for item in details}
+    syntax = _opaque_quoted_view(source)
+    matches = list(_DEADLINE_QUANTITY.finditer(syntax))
+    for i, cue in enumerate(matches):
+        if cue.start() in counted:
+            continue
+        limit = matches[i + 1].start() if i + 1 < len(matches) else len(syntax)
+        stop = _DEADLINE_BOUNDARY.search(syntax, cue.end(), limit)
+        end = stop.start() if stop else limit
+        tail = syntax[cue.end():end].rstrip()
+        if not tail or tail.strip() == ")":
+            continue
+        # A comma can begin another clause. A numeric citation in an
+        # ordinary 'after' anchor is not an exclusion.
+        if not has_attached_restriction(tail):
+            # In "archive the no later than 10 days guidance" the duration
+            # words modify the noun. No closed comparative deadline is present.
+            if (cue.group().lower().startswith("no")
+                    and re.search(r"\b(?:the|an?)\s+$", syntax[max(0, cue.start() - 16):cue.start()], re.I)
+                    and re.fullmatch(r"\s+[^\W\d_]+", tail)):
+                continue
+            if re.match(r"\s*(?:,|after\s+\S)", tail, re.IGNORECASE):
+                continue
+            if _WITHIN_EVENT.match(syntax, cue.start()):
+                continue
+        end = cue.end() + len(tail)
+        details.append({
+            "temporal_kind": "unsupported_deadline_attachment",
+            "span": [cue.start(), end],
+            "duration_span": list(cue.span()),
+            "attachment_span": [end - len(tail.lstrip()), end],
+        })
+    return sorted(details, key=lambda item: item["span"][0])
+
+
+def unresolved_duration_spans(source: object) -> tuple[tuple[int, int, str], ...]:
+    return tuple((*item["span"], DURATION_REASONS[item["temporal_kind"]])
+                 for item in unresolved_duration_details(source))
 
 
 # A class excluded from a regulated actor is not itself that actor. The

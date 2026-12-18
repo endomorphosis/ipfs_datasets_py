@@ -791,6 +791,33 @@ This guard covers explicit lists of weekdays, weekends, holidays
 and some event dates adjacent to a day count or its trigger. It
 does not select a holiday calendar or compute a due date.
 
+## Preserve literal event windows
+
+A deadline can name an event without specifying a direction. For
+“within 30 days of detection”, the parser retains the entire phrase,
+the occurrence offsets and the lexical trigger “detection”. It leaves
+the direction empty. Projection requires an exact vocabulary match and
+the source-withheld rendering retains the preposition. A saved copy
+with a missing or conflicting event, unit or direction cannot establish
+proof readiness. The legacy TDFOL candidate generator records the span
+in `unresolved_deadline_attachments` because it cannot encode this
+relation. It still supports explicit “after”, “before” and “from”.
+
+For an unhandled attachment such as “within 10 days (the Director
+excepted)”, inspect `unsupported_deadline_attachment` in the temporal
+inventory. The duration and attachment have distinct source ranges.
+Flat compilation reports `unrepresented_deadline_attachment` and
+withholds the affected rule. A verified independent duty remains
+available in explicit partial mode. A tick declaration cannot decide
+the scope. Existing qualified calendar counts keep their own reason
+and day and anchor evidence.
+
+This is a bounded English profile. The literal “of” rule accepts a
+single lexical event and determines no legal start instant. Multiple
+events, longer triggers and intervening restrictions require separate
+resolution. Reproducing a time field in controlled text does not verify
+the other parts of the rule.
+
 ## Keep abbreviated names in the same duty
 
 Read “No officer other than Dr. Green shall sign” as one sentence for
