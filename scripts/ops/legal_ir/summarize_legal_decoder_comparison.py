@@ -2,8 +2,10 @@
 """Summarize a completed, frozen decoder comparison as auditable JSON.
 
 References are opened only after verifying the completed comparison and every
-frozen checkpoint. Counts describe authored compositions, without statistical
-independence or statutory semantic qualification claims.
+frozen checkpoint. Current comparisons replay saved decoded tokens with the
+corresponding checkpoint codec. Older records can report descriptive counts
+when token traces are missing. Counts describe authored compositions, without
+statistical independence or statutory semantic qualification claims.
 """
 from __future__ import annotations
 
@@ -194,7 +196,7 @@ def _branch_fitting_commitment(checkpoint, config, anchor):
     return digest(fit)
 
 
-def frozen_run(directory):
+def frozen_run(directory, *, checkpoint_codecs=None):
     """Authenticate completion before any sealed-reference access."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import SCHEMA as HYBRID_CHECKPOINT_SCHEMA
 
@@ -239,6 +241,8 @@ def frozen_run(directory):
                 and type(row["seed"]) is int and config["seed"] == row["seed"]
                 and config.get("latent_enabled") is enabled and config.get("loss_mode") == loss,
                 "frozen checkpoint branch configuration differs: " + name)
+        if checkpoint_codecs is not None:
+            checkpoint_codecs[name] = checkpoint.get("codec")
         if anchor is not None:
             initial = row.get("initial_model_sha256")
             require(type(initial) is str and _SHA256.fullmatch(initial) is not None
@@ -296,7 +300,32 @@ def summarize_rows(rows):
                 {field: dict(counts) for field, counts in qualifiers.items()}}
 
 
-def _generation_rows(report, checkpoint_sha256, control, *, latent_enabled):
+def _validate_saved_token_traces(rows, codec, *, require_decoded_tokens):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec
+
+    for row in rows:
+        require(type(row) is dict, "saved generation row must be an object")
+        decoded = row.get("status") == "decoded"
+        if "generated_token_ids" not in row:
+            require(not decoded or not require_decoded_tokens, "saved generation token trace missing")
+            continue
+        tokens = row["generated_token_ids"]
+        require(type(tokens) is list and 1 <= len(tokens) <= legal_formula_codec.MAX_TARGET_TOKENS
+                and tokens[0] == legal_formula_codec.TARGET_BOS
+                and all(type(token) is int and token >= 0 for token in tokens),
+                "saved generation token trace is malformed or exceeds the codec limit")
+        if decoded:
+            require(codec is not None, "saved generation token trace lacks its checkpoint codec")
+            try:
+                replayed = legal_formula_codec.decode_target(codec, tokens)
+            except legal_formula_codec.CodecError as error:
+                raise ValueError("saved generation token trace does not decode with its checkpoint codec") from error
+            require(replayed == row.get("canonical_ir"),
+                    "saved generation token trace differs from the recorded canonical IR")
+
+
+def _generation_rows(report, checkpoint_sha256, control, *, latent_enabled,
+                     checkpoint_codec=_UNPINNED, require_decoded_tokens=False):
     generation = report["generation"]
     require(generation.get("control") == control
             and generation.get("generation_inputs_contained_references") is False,
@@ -323,6 +352,8 @@ def _generation_rows(report, checkpoint_sha256, control, *, latent_enabled):
         emitted.extend(batch["rows"])
     require(len(rows) == len(emitted) and all(digest(row) == digest(item) for row, item in zip(rows, emitted)),
             "saved generation rows differ from batch receipts")
+    if checkpoint_codec is not _UNPINNED:
+        _validate_saved_token_traces(rows, checkpoint_codec, require_decoded_tokens=require_decoded_tokens)
     return rows
 
 
@@ -339,13 +370,15 @@ def _record_panel_latent_inputs(rows, panel_inputs, panel):
 
 
 def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recorded_metrics, *,
-                          latent_enabled, shared_projected_inputs):
+                          latent_enabled, shared_projected_inputs,
+                          checkpoint_codec, require_decoded_tokens):
     from scripts.ops.legal_ir.compare_legal_decoder_architectures import score
 
     label = name + "/" + panel
     require(type(rows) is list and bool(rows), "complete nonempty frozen panel required: " + label)
     report = read(directory / name / (panel + ".json"))
-    predictions = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled)
+    predictions = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled,
+                                   checkpoint_codec=checkpoint_codec, require_decoded_tokens=require_decoded_tokens)
     replay = score(predictions, rows, rows)
     require(digest(report["metrics"]) == digest(replay), "saved panel measurements differ from replay: " + label)
     metrics = {key: value for key, value in replay.items() if key != "rows"}
@@ -355,10 +388,12 @@ def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recor
 
 
 def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpoint_sha256, control="normal",
-                       latent_enabled=None, expected_latent_digests=None, shared_projected_inputs=None):
+                       latent_enabled=None, expected_latent_digests=None, shared_projected_inputs=None,
+                       checkpoint_codec=_UNPINNED, require_decoded_tokens=False):
     path = directory / name / filename
     report, artifact = _read_artifact(path)
-    predictions = _generation_rows(report, checkpoint_sha256, control, latent_enabled=latent_enabled)
+    predictions = _generation_rows(report, checkpoint_sha256, control, latent_enabled=latent_enabled,
+                                   checkpoint_codec=checkpoint_codec, require_decoded_tokens=require_decoded_tokens)
     recorded = report["metrics"]["rows"]
     require(len(predictions) == len(recorded) == len(challenge), "prediction coverage differs: " + name)
     latent_digests = [] if latent_enabled is not None or name == "existing_latent" else None
@@ -431,10 +466,11 @@ def paired(left, right):
 
 
 def dataset_transfer(directory, name, sources, *, checkpoint_sha256, latent_enabled=None,
-                     shared_projected_inputs=None):
+                     shared_projected_inputs=None, checkpoint_codec=_UNPINNED, require_decoded_tokens=False):
     path = directory / name / "dataset-transfer.json"
     report, artifact = _read_artifact(path)
-    rows = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled)
+    rows = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled,
+                            checkpoint_codec=checkpoint_codec, require_decoded_tokens=require_decoded_tokens)
     require(len(rows) == len(sources), "dataset transfer source coverage differs")
     statuses, reasons = Counter(), Counter()
     for source, prediction in zip(sources, rows):
@@ -456,7 +492,7 @@ def dataset_transfer(directory, name, sources, *, checkpoint_sha256, latent_enab
             "semantic_accuracy": None, "reason": "no independently reviewed statutory references"}
 
 
-def representability(plan, corpus, challenge_targets):
+def representability(plan, corpus, challenge_targets, *, checkpoint_codecs=None):
     """Measure codec ceilings for the exact saved baselines, without decoding."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec as codec_module
 
@@ -470,6 +506,8 @@ def representability(plan, corpus, challenge_targets):
     for name, parent in parents.items():
         codec = parent["codec"]
         codec_module.validate_codec(codec)
+        if checkpoint_codecs is not None:
+            checkpoint_codecs[name] = codec
         panels = {}
         for panel in ("train", "development", "tuning", "heldout", "regression", "challenge"):
             rows, errors, atoms = [], Counter(), Counter()
@@ -519,7 +557,9 @@ def summarize(directory, *, corpus_path=None, target_path=None):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import _latent
 
     directory = Path(directory).resolve()
-    summary, plan, frozen, frozen_inputs = frozen_run(directory)
+    checkpoint_codecs = {}
+    summary, plan, frozen, frozen_inputs = frozen_run(directory, checkpoint_codecs=checkpoint_codecs)
+    require_decoded_tokens = plan.get("schema") == PRODUCER_SCHEMA
     contract = plan.get("latent_contract")
     require(type(contract) is dict and type(contract.get("dimension")) is int
             and contract["dimension"] == 384, "comparison latent width must be 384")
@@ -558,7 +598,7 @@ def summarize(directory, *, corpus_path=None, target_path=None):
         require(source["canonical_target_sha256"] == ref["canonical_target_sha256"]
                 == digest(ref["canonical_ir"]), "reference canonical hash differs")
     targets = {key: row["canonical_ir"] for key, row in refs.items()}
-    codec_audit = representability(plan, corpus, targets)
+    codec_audit = representability(plan, corpus, targets, checkpoint_codecs=checkpoint_codecs)
     checkpoint_pins = {f"{row['arm']}-{row['seed']}": row["checkpoint"]["sha256"] for row in frozen}
     checkpoint_pins.update({name: result["checkpoint_sha256"] for name, result in codec_audit["models"].items()})
     latent_enabled = {
@@ -576,7 +616,8 @@ def summarize(directory, *, corpus_path=None, target_path=None):
         models[name], normal_vectors[name] = _challenge_metrics(
             directory, name, "challenge.json", challenge, targets,
             checkpoint_sha256=checkpoint_pins[name], latent_enabled=latent_enabled[name],
-            shared_projected_inputs=panel_inputs[name])
+            shared_projected_inputs=panel_inputs[name], checkpoint_codec=checkpoint_codecs[name],
+            require_decoded_tokens=require_decoded_tokens)
     other_panels = {}
     for entry in summary["runs"]:
         name = entry["name"]
@@ -584,13 +625,16 @@ def summarize(directory, *, corpus_path=None, target_path=None):
             panel: _replay_visible_panel(directory, name, panel, corpus["splits"][panel],
                                          checkpoint_pins[name], entry["scores"][panel],
                                          latent_enabled=latent_enabled[name],
-                                         shared_projected_inputs=panel_inputs[name])
+                                         shared_projected_inputs=panel_inputs[name],
+                                         checkpoint_codec=checkpoint_codecs[name],
+                                         require_decoded_tokens=require_decoded_tokens)
             for panel in ("heldout", "regression", "tuning")
         }
     transfer = {name: dataset_transfer(directory, name, corpus["splits"]["oov"],
                                        checkpoint_sha256=checkpoint_pins[name],
                                        latent_enabled=latent_enabled[name],
-                                       shared_projected_inputs=panel_inputs[name]) for name in models}
+                                       shared_projected_inputs=panel_inputs[name], checkpoint_codec=checkpoint_codecs[name],
+                                       require_decoded_tokens=require_decoded_tokens) for name in models}
     if prepared_fit is not None:
         for panel, commitments in prepared_fit["evaluation_panels"].items():
             require(digest(projected_inputs[panel]) == commitments["latent_sha256"],
@@ -632,7 +676,8 @@ def summarize(directory, *, corpus_path=None, target_path=None):
             controlled, _ = _challenge_metrics(
                 directory, name, "challenge-" + control + ".json", challenge, targets,
                 checkpoint_sha256=checkpoint_pins[name], control=control, latent_enabled=enabled,
-                expected_latent_digests=expected_vectors[control])
+                expected_latent_digests=expected_vectors[control], checkpoint_codec=checkpoint_codecs[name],
+                require_decoded_tokens=require_decoded_tokens)
             sensitivity[name][control] = {
                 "control_metrics": {k: v for k, v in controlled.items() if k != "rows"},
                 "normal_to_control": paired(models[name], controlled)}
@@ -643,6 +688,7 @@ def summarize(directory, *, corpus_path=None, target_path=None):
         "declared_frozen_fit_commitments_matched": plan.get("schema") in (LEGACY_PRODUCER_SCHEMA, PRODUCER_SCHEMA),
         "prepared_fitting_inputs_verified": prepared_fit is not None,
         "prepared_evaluation_inputs_verified": prepared_fit is not None,
+        "decoded_token_traces_required": require_decoded_tokens,
         "challenge_count": len(challenge), "family_group_count": len({r["family_group"] for r in challenge}),
         "actor_action_group_count": len({r["actor_action_group"] for r in challenge}),
         "training_steps": step_counts, "requested_steps_per_branch": plan["new_steps_per_arm"],

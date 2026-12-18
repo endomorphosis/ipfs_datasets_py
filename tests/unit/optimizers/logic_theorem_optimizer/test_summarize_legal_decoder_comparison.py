@@ -61,7 +61,10 @@ def saved_comparison(tmp_path, request):
     target_file = _write(prepared / "sealed-evaluation-targets.json", {"targets": references})
     source_checkpoint = {"schema": "authored-source-checkpoint", "codec": codec,
                          "config": {"hidden_size": 16}, "progress": {"optimizer_steps": 3}}
-    latent_checkpoint = {"schema": "authored-latent-checkpoint", "codec": codec}
+    latent_training = {**training, "id": "latent-only-vocabulary-example", "source_text": "Archive.",
+                       "canonical_ir": {"rules": [{**target["rules"][0], "action": "archive"}]}}
+    latent_codec = legal_formula_codec.fit_codec([training, latent_training])
+    latent_checkpoint = {"schema": "authored-latent-checkpoint", "codec": latent_codec}
     source_ref = _write(tmp_path / "source-checkpoint.json", source_checkpoint, canonical=True)
     latent_ref = _write(tmp_path / "latent-package.json", {"formula_checkpoint": latent_checkpoint})
     model_pins = {"existing_source": comparison.digest(source_checkpoint),
@@ -121,6 +124,9 @@ def saved_comparison(tmp_path, request):
                     {"name": "existing_latent", "kind": "latent"}])
     def generation(rows, checkpoint_pin, control, *, arm=None, vectors=None):
         batch = {"checkpoint_sha256": checkpoint_pin, "teacher_forcing": False, "target_access": False}
+        checkpoint_codec = latent_codec if checkpoint_pin == model_pins["existing_latent"] else codec
+        rows = [{**row, "generated_token_ids": legal_formula_codec.encode_target(
+            checkpoint_codec, row["canonical_ir"])} if row["status"] == "decoded" else row for row in rows]
         if arm is not None:
             disabled = control == "disabled_latent"
             batch["latent_ablation"] = "disabled" if disabled else "none"
@@ -186,6 +192,7 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     report = comparison.summarize(saved_comparison)
     assert report["prepared_fitting_inputs_verified"] is True
     assert report["prepared_evaluation_inputs_verified"] is True
+    assert report["decoded_token_traces_required"] is True
     assert report["models"]["source_ce-13"]["exact"] == 0
     assert report["models"]["source_facets-13"]["exact"] == 1
     assert report["paired_comparisons"]["loss_source"][0]["exact_gain"] == 1
@@ -194,6 +201,46 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     assert report["dataset_transfer"]["existing_latent"]["semantic_accuracy"] is None
     assert report["latent_sensitivity"]["hybrid_ce-13"]["disabled_latent"]["control_metrics"]["count"] == 2
     assert report["statutory_semantic_accuracy_verified"] is False
+
+
+@pytest.mark.parametrize(("name", "panel", "row_index", "damage"), [
+    ("source_facets-13", "heldout", 0, "bos-only"),
+    ("existing_source", "challenge", 0, "over-limit"),
+    ("existing_latent", "dataset-transfer", 0, "missing"),
+    ("existing_latent", "challenge-zero_latent", 0, "foreign-codec"),
+    ("existing_latent", "regression", 0, "different-candidate"),
+    ("source_ce-13", "heldout", 1, "over-limit"),
+])
+def test_frozen_comparison_refuses_unreplayable_saved_tokens(
+        saved_comparison, name, panel, row_index, damage):
+    path = saved_comparison / name / (panel + ".json")
+    report = _read(path)
+    generation = report["generation"]
+    rows = (generation["rows"], generation["reports"][0]["rows"])
+    for predictions in rows:
+        row = predictions[row_index]
+        if damage == "missing":
+            row.pop("generated_token_ids", None)
+        elif damage == "bos-only":
+            row["generated_token_ids"] = [legal_formula_codec.TARGET_BOS]
+        elif damage == "over-limit":
+            row["generated_token_ids"] = [legal_formula_codec.TARGET_BOS] * (
+                legal_formula_codec.MAX_TARGET_TOKENS + 1)
+        else:
+            plan = _read(saved_comparison / "plan.json")
+            canonical_ir = row["canonical_ir"]
+            if damage == "foreign-codec":
+                codec = _read(Path(plan["source_checkpoint"]["path"]))["codec"]
+            else:
+                checkpoint = _read(Path(plan["latent_package"]["path"]))["formula_checkpoint"]
+                codec = checkpoint["codec"]
+                canonical_ir = {"rules": [{**canonical_ir["rules"][0], "action": "archive"}]}
+            tokens = legal_formula_codec.encode_target(codec, canonical_ir)
+            assert tokens != row["generated_token_ids"]
+            row["generated_token_ids"] = tokens
+    _write(path, report)
+    with pytest.raises(ValueError, match="saved generation token trace"):
+        comparison.summarize(saved_comparison)
 
 
 def test_comparison_rejects_reported_steps_that_disagree_with_saved_checkpoints(saved_comparison):
@@ -237,6 +284,7 @@ def test_legacy_comparison_reports_verified_steps_below_requested_budget(saved_c
     assert report["declared_frozen_fit_commitments_matched"] is True
     assert report["prepared_fitting_inputs_verified"] is False
     assert report["prepared_evaluation_inputs_verified"] is False
+    assert report["decoded_token_traces_required"] is False
 
 
 @pytest.mark.parametrize(("saved_comparison", "message"), [
@@ -495,8 +543,8 @@ def test_comparison_references_the_input_bytes_it_used(saved_comparison, monkeyp
     observed = hashlib.sha256(path.read_bytes()).hexdigest()
     original = comparison.representability
 
-    def move_while_scoring(*args):
-        result = original(*args)
+    def move_while_scoring(*args, **kwargs):
+        result = original(*args, **kwargs)
         replacement = path.with_suffix(".replacement")
         replacement.write_bytes(path.read_bytes() + b"\n")
         replacement.replace(path)
@@ -733,7 +781,16 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
     summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
     _write(summary_path, summary)
 
+    path = saved_comparison / "source_facets-13/challenge.json"
+    legacy_challenge = _read(path)
+    generation = legacy_challenge["generation"]
+    for rows in (generation["rows"], generation["reports"][0]["rows"]):
+        del rows[0]["generated_token_ids"]
+    _write(path, legacy_challenge)
+
     legacy = comparison.summarize(saved_comparison)
+    assert legacy["decoded_token_traces_required"] is False
+    assert legacy["models"]["source_facets-13"]["exact"] == 1
     assert legacy["declared_frozen_fit_commitments_matched"] is False
     assert legacy["prepared_fitting_inputs_verified"] is False
     assert legacy["prepared_evaluation_inputs_verified"] is False

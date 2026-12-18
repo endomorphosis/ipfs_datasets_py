@@ -200,6 +200,18 @@ and transfer rows must omit the canonical target. Transfer rows cannot
 claim a target or training eligibility. An explicit claim that fitting
 read the challenge targets invalidates the comparison.
 
+In a V2 comparison, every decoded prediction needs its generated token
+IDs. Replay uses the codec from that model's pinned checkpoint. The
+trace must start with BOS, fit the 64-token bound, finish at EOS and
+yield the reported canonical IR. Check the same rule for latent controls.
+Rows without a decoded result can omit the trace. If they include it,
+the basic size, integer and BOS checks still apply.
+
+Earlier comparisons can lack traces. The flag `decoded_token_traces_required`
+describes the selected format. Replay checks any decoded traces that
+are present, even when the format makes them optional. Agreement with a
+saved sequence cannot establish that the model actually generated it.
+
 These checks compare saved records. They cannot show what a historical
 training process read or rule out information encoded in source text.
 
