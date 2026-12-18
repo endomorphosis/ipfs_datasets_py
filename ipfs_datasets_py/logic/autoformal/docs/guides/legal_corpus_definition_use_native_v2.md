@@ -27,9 +27,13 @@ For a retained checked corpus, replay rebuilds the preparation digest from
 the manifest and every executed UTF-8 source file. The archived build
 receipt and both linked observations must name that preparation. Replay
 also checks the toolchain, module layout, and ordered preservation and
-definition-application obligations against the manifest. The original
-conditional observation keeps its historical scope and proof authority
-remains pending.
+definition-application obligations against the manifest. Replay reconstructs
+the saved runner result from the execution projection and exact source,
+output, and log bytes. The build receipt must agree with the original
+Lake invocation, successful exit, and completed cleanup. A clean theorem
+report from a failed, timed-out, or differently targeted build is refused.
+The original observation keeps its historical conditional scope and
+proof authority remains pending.
 
 ## Signed physical applications inside a permission
 

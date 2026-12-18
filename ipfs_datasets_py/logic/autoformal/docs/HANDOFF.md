@@ -12156,6 +12156,11 @@ and checks both the case identifier and its content CID. A timed-out
 pilot keeps its terminal record and the mean of completed pilots
 visible while preventing promotion.
 
+The one-shot evaluator checks the ordered source, gold, and provenance
+commitments in the blind seal before scoring. Supplied cases must match
+the complete sealed population, including order and content. Promotion
+uses the sealed case count as its denominator.
+
 ### Preserve proviso scope and bound retained evaluation
 
 The flat compiler now withholds a rule when the typed source marks a
@@ -12273,6 +12278,11 @@ A reviewed incompatible label on the source and formal view of the same currentl
 
 Held-out context checks keep each normalized U.S. Code provision in one split across source editions, releases, and governing instruments. Signed fictional V2 and V3 controls refuse cross-edition overlap before the producer runs and preserve distinct subsection identities.
 
+DuckDB proof-cache lookup and insertion also check the supplemental
+assumption and premise slots in a projected legal proof key. A proof
+remains tied to the assumptions in its original envelope. Existing rows
+with separately changed slots remain stored, and their lookups are withheld.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -12313,8 +12323,11 @@ close or a viewer verifier changes the supplied evidence during replay.
 Retained checked corpus replay recomputes the full preparation digest
 from the manifest and executed files. The compiler toolchain and ordered
 obligations must agree with the original preparation and build receipt.
-The archived signed fictional Lean build still replays all 30 conditional
-declarations. Its proof and corpus admission decisions remain pending.
+Replay reconstructs the saved runner result from its exact compiler inputs,
+outputs, and logs. The receipt must report the same successful Lake command
+and completed cleanup. The archived signed fictional Lean build still
+replays all 30 conditional declarations. Its proof and corpus admission
+decisions remain pending.
 
 The mixed-sort reconstruction diagnostics replay both retained §7214
 alternatives through the existing sorted relational validator. Each

@@ -1789,7 +1789,8 @@ def test_legal_aggregate_requires_coherent_claim_even_with_new_digest(legal_proj
 
 
 @pytest.mark.parametrize("edit", [
-    "unchanged", "swap", "wrong_ir", "wrong_toolchain", "missing_envelope", "envelope",
+    "unchanged", "swap", "wrong_ir", "wrong_toolchain", "wrong_assumptions", "wrong_premises",
+    "missing_envelope", "envelope",
     "envelope_size", "legacy_digest", "without_record_identity", "escalate",
 ])
 def test_legal_shadow_keeps_its_own_source_when_obligation_names_repeat(legal_projection_rows, edit):
@@ -1825,6 +1826,12 @@ def test_legal_shadow_keeps_its_own_source_when_obligation_names_repeat(legal_pr
     elif edit == "wrong_toolchain":
         damaged = replace(first, key=replace(first.key, toolchain_identity_digest="sha256:" + "2" * 64),
                           entry_digest="")
+    elif edit == "wrong_assumptions":
+        key = replace(first.key, assumptions_digest=content_digest(["fictional:other-assumption"]))
+        damaged = replace(first, key=key, entry_digest="")
+    elif edit == "wrong_premises":
+        key = replace(first.key, selected_premise_digests=(content_digest("fictional:other-premise"),))
+        damaged = replace(first, key=key, entry_digest="")
     elif edit == "missing_envelope":
         damaged = replace(first, envelope=None, entry_digest="")
     elif edit == "envelope":

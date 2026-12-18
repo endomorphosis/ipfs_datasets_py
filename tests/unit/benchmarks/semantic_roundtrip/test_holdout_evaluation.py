@@ -525,18 +525,51 @@ def test_one_shot_evaluation_with_synthetic_scorer_writes_public_artifacts(
     assert ledger_doc["path_free"] is True
 
 
+@pytest.mark.parametrize("change", ["subset", "different-source", "reordered"])
+def test_one_shot_evaluation_rejects_populations_outside_the_seal(tmp_path: Path, change: str) -> None:
+    from dataclasses import replace
+
+    cases = materialize_blind_matrix_cases()
+    if change == "subset":
+        changed = cases[:4]
+    elif change == "different-source":
+        first = replace(cases[0], source_text=cases[0].source_text + ".")
+        assert first.case_id == cases[0].case_id and first.case_cid != cases[0].case_cid
+        changed = (first, *cases[1:])
+    else:
+        changed = (cases[1], cases[0], *cases[2:])
+
+    ledger_path = tmp_path / "ledger.jsonl"
+    with pytest.raises(HoldoutEvaluationError, match="blind cases do not match the sealed population"):
+        run_one_shot_blind_evaluation(ROOT, blind_cases=changed, ledger_path=ledger_path)
+
+    if change == "subset":
+        assert not ledger_path.exists()
+
+
+def test_one_shot_evaluation_checks_materialized_cases_against_seal(tmp_path: Path, monkeypatch) -> None:
+    from dataclasses import replace
+
+    from benchmarks.semantic_roundtrip import holdout_evaluation
+
+    records = materialize_preregistered_blind_records()
+    changed = (replace(records[0], source_text=records[0].source_text + "."), *records[1:])
+    monkeypatch.setattr(holdout_evaluation, "materialize_preregistered_blind_records", lambda: changed)
+    with pytest.raises(HoldoutEvaluationError, match="materialized blind population does not match the seal"):
+        run_one_shot_blind_evaluation(ROOT, ledger_path=tmp_path / "ledger.jsonl")
+
+
 def test_one_shot_evaluation_improvement_path(tmp_path: Path) -> None:
     freeze = load_candidate_freeze()
     auth = load_holdout_authorization()
     seal = load_frozen_blind_holdout_seal()
-    cases = materialize_blind_matrix_cases()[:4]
+    cases = materialize_blind_matrix_cases()
 
     call_state = {"n": 0}
 
     def scorer(case, **_kwargs):
         # First pass over cases is baseline (higher loss); second is candidate.
         call_state["n"] += 1
-        # baseline: calls 1..4, candidate: 5..8
         if call_state["n"] <= len(cases):
             return _score_record(case.case_id, forward=0.5, end_to_end=0.5)
         return _score_record(case.case_id, forward=0.0, end_to_end=0.0)
@@ -562,14 +595,16 @@ def test_one_shot_evaluation_improvement_path(tmp_path: Path) -> None:
     assert bundle["decision"]["decision_outcome"] == DECISION_IMPROVEMENT_CONFIRMED
     assert bundle["decision"]["promotion"] is True
     assert bundle["decision"]["improvement_claim"] is True
+    paired = bundle["remeasure"]["baseline_delta_tables"]["holdout_baseline_vs_candidate"]
+    e2e = paired["metrics"]["end_to_end"]
+    assert e2e["scheduled_case_count"] == e2e["paired_case_count"] == seal.case_count
 
 
 @pytest.mark.parametrize("failure", ["timeout", "unsupported", "unsupported_with_eligible_flag"])
 def test_one_shot_evaluation_cannot_promote_on_incomplete_baseline(tmp_path: Path, failure: str) -> None:
     from benchmarks.semantic_roundtrip.holdout_baseline import score_deterministic_case
-    from benchmarks.semantic_roundtrip.matrix import load_matrix_cases
 
-    cases = load_matrix_cases(ROOT / "tests/fixtures/semantic_roundtrip/pilot_cases.json")[:4]
+    cases = materialize_blind_matrix_cases()
     failed_case = cases[-1]
     baseline_calls = len(cases)
 
@@ -607,8 +642,8 @@ def test_one_shot_evaluation_cannot_promote_on_incomplete_baseline(tmp_path: Pat
     report = result["remeasure"]
     paired = report["baseline_delta_tables"]["holdout_baseline_vs_candidate"]
     e2e = paired["metrics"]["end_to_end"]
-    assert e2e["scheduled_case_count"] == 4
-    assert e2e["paired_case_count"] == 3
+    assert e2e["scheduled_case_count"] == len(cases)
+    assert e2e["paired_case_count"] == len(cases) - 1
     assert e2e["missing_case_ids"] == [failed_case.case_id]
     assert e2e["mean_delta"] == e2e["confidence_interval"]["high"] == -0.5
     assert paired["e2e_beats_baseline_ci_high_lt_0"] is False
@@ -616,8 +651,8 @@ def test_one_shot_evaluation_cannot_promote_on_incomplete_baseline(tmp_path: Pat
     status = "runtime_failed" if failure == "timeout" else "unsupported"
     assert report["missingness"]["baseline"]["missing_statuses"] == {status: [failed_case.case_id]}
     baseline = report["holdout_remeasure"]["baseline"]
-    assert baseline["aggregates"]["semantic_scored_count"] == 3
-    assert baseline["aggregates"]["case_count"] == 4
+    assert baseline["aggregates"]["semantic_scored_count"] == len(cases) - 1
+    assert baseline["aggregates"]["case_count"] == len(cases)
 
 
 @pytest.mark.parametrize("timed_out", [False, True], ids=["complete", "one-timeout"])
@@ -694,9 +729,8 @@ def test_score_cases_for_role_attaches_namespace_and_strips_private_keys() -> No
 
 @pytest.mark.parametrize("substitution", ["unscheduled", "swapped"])
 def test_one_shot_evaluation_refuses_same_count_substituted_score_ids(tmp_path: Path, substitution: str) -> None:
-    from benchmarks.semantic_roundtrip.matrix import load_matrix_cases
-
-    first, second = load_matrix_cases(ROOT / "tests/fixtures/semantic_roundtrip/pilot_cases.json")[:2]
+    cases = materialize_blind_matrix_cases()
+    first, second = cases[:2]
     if substitution == "unscheduled":
         replacements = {first.case_id: first.case_id, second.case_id: "fictional-unscheduled-case"}
     else:
@@ -713,7 +747,7 @@ def test_one_shot_evaluation_refuses_same_count_substituted_score_ids(tmp_path: 
     with pytest.raises(HoldoutEvaluationError, match="score record case_id does not match scheduled case"):
         run_one_shot_blind_evaluation(
             ROOT,
-            blind_cases=(first, second),
+            blind_cases=cases,
             ledger_path=tmp_path / "ledger.jsonl",
             scorer=scorer,
             pilot_non_regression={"cases": [], "mean_end_to_end": 0.0, "non_regressed": True},
@@ -727,7 +761,7 @@ def test_render_markdown_includes_decision_table_and_ledger_cid(
     freeze = load_candidate_freeze()
     auth = load_holdout_authorization()
     seal = load_frozen_blind_holdout_seal()
-    cases = materialize_blind_matrix_cases()[:2]
+    cases = materialize_blind_matrix_cases()
     scorer = _synthetic_scorer_factory({case.case_id: 0.0 for case in cases})
     bundle = run_one_shot_blind_evaluation(
         ROOT,

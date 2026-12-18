@@ -106,6 +106,7 @@ from benchmarks.semantic_roundtrip.holdout_protocol import (
     POPULATION_KIND_BLIND_HOLDOUT,
     POPULATION_KIND_PILOT,
     assert_promotion_sample_size_gate,
+    build_private_ordered_manifests,
     load_frozen_blind_holdout_seal,
     materialize_preregistered_blind_records,
     release_blind_manifest,
@@ -1758,6 +1759,11 @@ def run_one_shot_blind_evaluation(
         else load_holdout_authorization(repo_root=root)
     )
     loaded_seal = seal if seal is not None else load_frozen_blind_holdout_seal(repository_root=root)
+    if supplied_cases is not None:
+        _require(
+            len(supplied_cases) == loaded_seal.case_count,
+            "blind cases do not match the sealed population",
+        )
 
     if skip_access_grant:
         _require(access_export is not None, "access_export required when skip_access_grant")
@@ -1780,7 +1786,19 @@ def run_one_shot_blind_evaluation(
     identity_map = dict(_mapping(access_bundle.get("identities"), "identities"))
     ledger_export = dict(_mapping(access_bundle.get("export"), "export"))
 
-    cases = supplied_cases if supplied_cases is not None else materialize_blind_matrix_cases()
+    # The access identity binds these ordered private manifests. Score only
+    # the cases derived from those manifests, including their gold vocabulary.
+    private_records = materialize_preregistered_blind_records()
+    manifests = build_private_ordered_manifests(private_records)
+    _require(
+        len(private_records) == loaded_seal.case_count
+        and manifests["private_bundle_cid"] == loaded_seal.sealed_private_bundle_cid
+        and all(manifests[key] == cid for key, cid in loaded_seal.aggregate_commitments.items()),
+        "materialized blind population does not match the seal",
+    )
+    cases = materialize_blind_matrix_cases(records=private_records)
+    if supplied_cases is not None:
+        _require(supplied_cases == cases, "blind cases do not match the sealed population")
     # Boundary split retained only in memory for doctrine checks.
     boundary = split_runtime_and_scorer_views(cases)
     _require(
@@ -1790,6 +1808,7 @@ def run_one_shot_blind_evaluation(
 
     freeze_cid = _cid(identity_map.get("candidate_freeze_cid"), "candidate_freeze_cid")
     seal_cid = _cid(identity_map.get("seal_cid"), "seal_cid")
+    _require(seal_cid == loaded_seal.seal_cid, "access seal_cid does not match loaded seal")
     baseline_ns = isolated_namespace(BASELINE_ROLE, seal_cid=seal_cid, freeze_cid=freeze_cid)
     candidate_ns = isolated_namespace(CANDIDATE_ROLE, seal_cid=seal_cid, freeze_cid=freeze_cid)
     _require(baseline_ns != candidate_ns, "baseline/candidate namespaces must differ")
@@ -1845,7 +1864,7 @@ def run_one_shot_blind_evaluation(
     evidence_complete = (
         bool(ledger_export.get("successful_access"))
         and _has_complete_pair_coverage(paired_e2e)
-        and paired_e2e["scheduled_case_count"] == len(cases)
+        and paired_e2e["scheduled_case_count"] == loaded_seal.case_count
     )
     decision = decide_holdout_outcome(
         paired=paired,

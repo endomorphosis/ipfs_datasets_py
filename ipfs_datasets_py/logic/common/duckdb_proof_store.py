@@ -1659,6 +1659,10 @@ def _matches_legal_shadow(entry: UnifiedProofEntry, payload: dict[str, Any], sco
     if envelope is None or not envelope.byte_size:
         return False
     key = entry.key
+    # The legal shadow writer binds assumptions in the proof envelope.
+    # Its projected key has no independently supplied assumptions or premises.
+    if key.assumptions_digest != identity_digest(()) or key.selected_premise_digests:
+        return False
     profile = _require_profile(payload["profile"])
     digest = _require_digest(payload["content_digest"], "content_digest")
     cid = cid_v1_from_digest(bytes.fromhex(digest.removeprefix("sha256:")))

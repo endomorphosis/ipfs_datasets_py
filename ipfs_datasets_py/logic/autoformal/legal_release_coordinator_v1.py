@@ -3389,7 +3389,9 @@ def _physical_bound_source_selection(bound_component_inputs, expected_bound_comp
 
 def _read_retained_checked_corpus_occurrences(archive):
     from . import corpus_contracts as contracts, legal_corpus_definition_use_native_v2 as native
+    from . import legal_corpus_definition_use_preservation_packet_v2 as packets
     from . import legal_corpus_shared_lake as lake
+    from ..backends import process
 
     contracts.require_keys(archive, {"occurrences_raw", "expected_occurrences_sha256", "review_raw",
                                    "checked_project_raw", "packet_files"}, "checked corpus archive")
@@ -3499,8 +3501,41 @@ def _read_retained_checked_corpus_occurrences(archive):
                   and len(contents[name]) == receipt["log_bytes"][name] for name in log_paths)
           and contents["runner-error.txt"] == b"",
           "retained checked corpus raw compiler logs or packet roster differ")
+    # Clean theorem reports can precede a failing build. Replay the saved
+    # typed runner and its raw-byte bindings before using those reports.
+    outputs = {**sources, **{name: contents[path] for name, path in expected_artifacts.items()}}
+    invocation, run = native._reviewed_native_execution_from_projection(
+        receipt["reviewed_execution_evidence"], sources=sources, outputs=outputs,
+        logs={name: contents[name] for name in log_paths}, process=process, physical_realization=True)
+    executable = native._reviewed_replay_binary_observations(
+        receipt, checked["compiler_binary_sha256"], toolchain, native._REVIEWED_REPLAY_ACTUAL, packets)
+    command = (executable, "--offline", "--no-cache", "build", "legal")
+    outcome_fields = ("pid", "returncode", "elapsed_seconds", "termination_reason", "timed_out",
+                      "cancelled", "unavailable", "output_truncated", "workspace_limit_exceeded",
+                      "process_tree_terminated", "resource_exhausted", "workspace_cleaned")
+    _need(run.interface_version == process.BOUNDED_TOOL_RUNNER_VERSION
+          and invocation.runtime is run.runtime is process.ToolRuntime.NATIVE
+          and receipt["runtime"] == run.runtime.value
+          and invocation.argv == run.command == command
+          and receipt["command"] == receipt["expected_command"] == list(command)
+          and dict(invocation.environment) == {"ELAN_TOOLCHAIN": toolchain, "LEAN_NUM_THREADS": "1"}
+          and invocation.output_paths == tuple(expected_artifacts) + tuple(sources)
+          and run.ok and not (run.output_truncated or run.workspace_limit_exceeded or run.error)
+          and run.workspace_cleaned and run.native_lifecycle is not None
+          and run.pid == run.native_lifecycle.leader.pid and run.native_lifecycle.cleanup_confirmed
+          and receipt["cleanup_confirmed"] is True
+          and receipt["native_lifecycle"] == run.native_lifecycle.to_dict()
+          and all(type(receipt[name]) is type(getattr(run, name)) and receipt[name] == getattr(run, name)
+                  for name in outcome_fields)
+          and all(receipt[name] is None for name in ("reviewed_execution_projection_error",
+                 "post_run_validation_error", "binary_recheck_error"))
+          and all(receipt[name] is True for name in ("manifest_coverage_passed",
+                 "executed_project_readback_passed", "binaries_unchanged", "post_run_validation_passed"))
+          and receipt["status"] == "conditional_native_checks_passed"
+          and receipt["conditional_kernel_status"] == "checked_under_explicit_hypotheses",
+          "retained checked corpus compiler outcome or invocation differs")
     axioms, errors, passed = native._axiom_observations(
-        contents["stdout.txt"].decode("utf-8"), contents["stderr.txt"].decode("utf-8"), receipt,
+        run.stdout, run.stderr, receipt,
         maximum_theorems=native.MAX_REVIEWED_PRESERVATION_THEOREMS, reviewed=True)
     _need(passed is True and errors == receipt["axiom_observation_errors"] == []
           and len(checked["obligations"]) == len(axioms)

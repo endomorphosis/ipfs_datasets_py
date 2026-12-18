@@ -6610,13 +6610,26 @@ def _retained_archive_changed_metadata(archive, field):
         project["toolchain"] = "leanprover/lean4:v4.99.0"
     elif field == "order":
         project["obligations"].reverse()
-    elif field == "preparation":
+    elif field in {"preparation", "receipt-exit", "result-exit", "result-timeout", "other-command"}:
         packet = dict(archive["packet_files"])
         receipt = json.loads(packet["build-receipt.json"])
         del receipt["record_cid"], receipt["cid_scope"]
-        different = "0" * 64
-        assert receipt["preparation_full_canonical_sha256"] != different
-        receipt["preparation_full_canonical_sha256"] = different
+        execution = receipt["reviewed_execution_evidence"]
+        if field == "preparation":
+            different = "0" * 64
+            assert receipt["preparation_full_canonical_sha256"] != different
+            receipt["preparation_full_canonical_sha256"] = different
+            project["realization_sha256"] = review["realization_sha256"] = different
+        elif field == "receipt-exit":
+            receipt["returncode"] = 1
+        elif field == "result-exit":
+            receipt["returncode"] = execution["result"]["returncode"] = 1
+        elif field == "result-timeout":
+            receipt["timed_out"] = execution["result"]["timed_out"] = True
+        else:
+            command = receipt["command"][:-1] + ["other-target"]
+            receipt["command"] = receipt["expected_command"] = command
+            execution["invocation"]["argv"] = execution["result"]["command"] = command
         receipt_raw = canonical(contracts.seal_record(receipt))
         packet["build-receipt.json"] = receipt_raw
         changed["packet_files"] = tuple(sorted(packet.items()))
@@ -6624,7 +6637,6 @@ def _retained_archive_changed_metadata(archive, field):
         project["retained_packet_sha256"] = native.reviewed_physical_definition_realization_packet_sha256_v2(
             changed["packet_files"], definition_application_profile=receipt["definition_application_profile"],
             source_bound=True)
-        project["realization_sha256"] = review["realization_sha256"] = different
     else:
         raise AssertionError("unknown test metadata field")
 
@@ -6702,6 +6714,8 @@ def _check_retained_corpus_archive(result, packet, options, selection, graph, tm
         ("toolchain", "retained checked corpus manifest differs from the compiler observation"),
         ("order", "retained checked corpus ordered obligations differ"),
         ("preparation", "retained checked corpus preparation commitment differs"),
+        *((field, "retained checked corpus compiler outcome or invocation differs")
+          for field in ("receipt-exit", "result-exit", "result-timeout", "other-command")),
     ):
         with pytest.raises(ValueError, match=reason):
             release._read_retained_checked_corpus_occurrences(_retained_archive_changed_metadata(archive, field))
