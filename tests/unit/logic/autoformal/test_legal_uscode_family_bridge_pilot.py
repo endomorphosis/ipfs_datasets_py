@@ -2289,8 +2289,8 @@ def test_printed_day_action_never_claims_the_verb_is_linked(tmp_path, monkeypatc
     assert result["action_context"]["words_sha256"] == pilot._digest(["submit"])
 
 
-def _clock_prediction(word="Not", obj="records"):
-    timing = word + " later than 90 days after February 29, 2000"
+def _clock_prediction(word="Not", obj="records", literal="February 29, 2000"):
+    timing = word + " later than 90 days after " + literal
     text = "(a) " + timing + " , the Registrar shall retain records."
     src, pred = example(text=text.replace("the Registrar", "The agency"))
     text = text.removesuffix("records.") + obj + "."
@@ -2433,12 +2433,12 @@ def test_dated_action_inverse_counts_whole_phrases_and_wrong_section(tmp_path, m
     assert not answer["section_context"]["original_position_verified"]
 
 
-def _dated_screen_fixture(*, obj="records"):
+def _dated_screen_fixture(*, obj="records", literal="February 29, 2000"):
     from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
     from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as proposer
     from ipfs_datasets_py.logic.autoformal import legal_temporal_occurrence_provenance as occurrence
 
-    source, pred, _ = _clock_prediction(obj=obj)
+    source, pred, _ = _clock_prediction(obj=obj, literal=literal)
     text = source["source_text"]
     document = "📘\n" + text + "\nEnd."
     receipt = occurrence.build_occurrence_receipt(text, source_id=source["id"], document_id="fictional",
@@ -2802,3 +2802,76 @@ def test_printed_list_screen_withholds_other_layouts(obj):
         source, [("c" * 64, pred)], **opts, listed_object=True)
     assert result["request"] is None and result["status"] == "no_supported_response"
     assert result["slots"][0]["status"] == "refused"
+
+
+@pytest.mark.parametrize("literal,obj", [
+    ("May 1, 2024", "the café register"), ("May 31, 2000", "records—\n(A) 🧾; or\n(B) texts"),
+])
+def test_dated_may_screen_uses_regenerated_calendar_only(literal, obj):
+    source, pred, opts = _dated_screen_fixture(obj=obj, literal=literal)
+    frozen = deepcopy((source, pred, opts))
+    text = source["source_text"]
+    pos = text.index("shall")
+    with pytest.raises(pilot.Refusal, match="ambiguous_or_partial"):
+        pilot._validate_literal_cue(text, pos, pos + 5, "O")
+    listed = "\n" in obj
+    bad = deepcopy(pred)
+    bad["span_diagnostics"]["facets"]["temporal"]["char_end"] -= 1
+    result = pilot.select_indexed_printed_day_prediction(
+        source, [("a"*64, bad), ("b"*64, pred)], listed_object=listed, **opts)
+    assert result["status"] == "one_supported_reading" and result["selected_index"] == 1
+    assert result["slots"][0]["status"] == "refused"
+    assert result["request"] == pilot.indexed_printed_day_request_for_prediction(
+        source, pred, "b"*64, day=opts["day"])
+    assert result["request"]["candidate"]["canonical_ir"] == pred["canonical_ir"]
+    assert (source, pred, opts) == frozen
+    assert not any(result[k] for k in ("admitted", "prediction_repaired", "legal_authority", "proof_authority"))
+    report = pilot.gate.prepare_ground_printed_day_comparison(
+        [result["request"]], convention=opts["convention"], toolchain=opts["toolchain"], listed_object=listed)
+    row, = report["comparisons"]
+    assert text[slice(*row["calendar_month_interval"])] == "May"
+    assert row["calendar"]["request_status"] == "excluded"
+
+
+@pytest.mark.parametrize("other", ["may", "may not", "must", "shall", "MAY", "May 3, 2000"])
+def test_dated_may_screen_rejects_other_matches(other):
+    source, pred, opts = _dated_screen_fixture(literal="May 3, 2000", obj="reports concerning " + other)
+    result = pilot.select_indexed_printed_day_prediction(source, [("a"*64, pred)], **opts)
+    assert result["request"] is None and result["status"] == "no_supported_response"
+    assert result["slots"][0]["reason"] == "ambiguous_or_partial_modality_cue"
+
+
+def test_dated_may_requires_a_full_unchanged_date_link():
+    source, pred, opts = _dated_screen_fixture(literal="May 31, 2024")
+    bad = dict(opts["day"], request_sha256="0"*64)
+    for malformed in (bad, {"source_text": source["source_text"], "receipt": bad["receipt"]}):
+        with pytest.raises(ValueError):
+            pilot.indexed_printed_day_request_for_prediction(source, pred, "a"*64, day=malformed)
+    trigger = pred["grounding_diagnostics"]
+    pos = source["source_text"].index("May")
+    trigger.update(trigger=dict(char_start=pos, char_end=pos+3, text="May"),
+                   trigger_span=[pos, pos+3], trigger_text="May")
+    pred["canonical_ir"]["rules"][0]["modality"] = "P"
+    assert pilot.select_indexed_printed_day_prediction(source, [("a"*64, pred)], **opts)["request"] is None
+
+
+def test_dated_may_rejects_shorter_locally_consistent_timing():
+    source, pred, opts = _dated_screen_fixture(literal="May 31, 2024")
+    short = "May 31, 2024"
+    pos = source["source_text"].index(short)
+    pred["canonical_ir"]["rules"][0]["temporal"] = [short]
+    pred["span_diagnostics"]["facets"]["temporal"].update(
+        char_start=pos, char_end=pos + len(short), text=short)
+    with pytest.raises(pilot.Refusal, match="printed_month_timing_occurrence_disagrees"):
+        pilot.indexed_printed_day_request_for_prediction(source, pred, "b" * 64, day=opts["day"])
+
+
+@pytest.mark.parametrize("change", [
+    {"rule_rows": [{}]}, {"rule_rows": None}, {"proposal_receipt": None},
+    {"extra_key": 1}, {"document_text": ""}, {"request_id": None},
+])
+def test_dated_may_rejects_noncanonical_day_inputs(change):
+    source, pred, opts = _dated_screen_fixture(literal="May 31, 2024")
+    with pytest.raises(ValueError):
+        pilot.indexed_printed_day_request_for_prediction(
+            source, pred, "b" * 64, day={**opts["day"], **change})

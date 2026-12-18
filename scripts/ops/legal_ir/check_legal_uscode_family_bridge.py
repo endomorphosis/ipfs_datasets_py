@@ -86,7 +86,7 @@ def _calendar_may(source, start, end):
                              source[:start], re.IGNORECASE))
 
 
-def _validate_literal_cue(source, start, end, modality):
+def _validate_literal_cue(source, start, end, modality, *, printed_month=None):
     """Apply identical surface exclusions to decoded and reconstructed strings."""
     text = source[start:end]
     _require(text.lower() in CUES and CUES[text.lower()] == modality, "unsupported_or_inconsistent_modality_cue")
@@ -94,12 +94,13 @@ def _validate_literal_cue(source, start, end, modality):
         _require(re.match(r"\s+(?:not|never)\b", source[end:], re.IGNORECASE) is None,
                  "cue_has_unmodeled_negation")
     # Do not choose just one cue from several possible rules.
-    matches = list(_CUE_PATTERN.finditer(source))
+    matches = [m for m in _CUE_PATTERN.finditer(source)
+               if m.group() != "May" or m.span() != printed_month]
     _require(len(matches) == 1 and matches[0].span() == (start, end), "ambiguous_or_partial_modality_cue")
     _require(not _calendar_may(source, start, end), "calendar_month_not_modal_permission")
 
 
-def _trigger(source, prediction, modality):
+def _trigger(source, prediction, modality, *, printed_month=None):
     diagnostics = prediction.get("grounding_diagnostics")
     _require(type(diagnostics) is dict and diagnostics.get("trigger_residual_enabled") is True,
              "no_enabled_learned_trigger_diagnostic")
@@ -111,7 +112,7 @@ def _trigger(source, prediction, modality):
     text = source[start:end]
     _require(text == trigger.get("text") and diagnostics.get("trigger_span") == [start, end]
              and diagnostics.get("trigger_text") == text, "trigger_diagnostic_span_disagreement")
-    _validate_literal_cue(source, start, end, modality)
+    _validate_literal_cue(source, start, end, modality, printed_month=printed_month)
     return {"start_char": start, "end_char": end, "source_text": text, "canonical_value": modality}
 
 
@@ -120,7 +121,7 @@ def request_for_prediction(source, prediction, model_name):
     return _bind_prediction(source, prediction, model_name, positions=None)
 
 
-def _candidate_and_occurrence(source, prediction, model_name, *, positions, printed=False):
+def _candidate_and_occurrence(source, prediction, model_name, *, positions, printed_day=None):
     text = source["source_text"]
     _require(hashlib.sha256(text.encode()).hexdigest() == source["source_sha256"] == prediction.get("source_sha256"),
              "source_prediction_hash_disagreement")
@@ -133,7 +134,7 @@ def _candidate_and_occurrence(source, prediction, model_name, *, positions, prin
              "malformed_canonical_rule")
     for facet in ("conditions", "exceptions", "temporal"):
         _require(type(rule[facet]) is list, "malformed_canonical_qualifier_list")
-        if printed and facet == "temporal":
+        if printed_day is not None and facet == "temporal":
             _require(len(rule[facet]) == 1 and type(rule[facet][0]) is str and rule[facet][0].strip(),
                      "one_predicted_printed_timing_literal_required")
         elif positions and facet == positions["field"]:
@@ -149,7 +150,22 @@ def _candidate_and_occurrence(source, prediction, model_name, *, positions, prin
         value = rule[facet][0] if rule[facet] else ""
         binding = predicted_span(text, value, diagnostics.get(facet))
         facets[facet] = [binding] if binding else []
-    facets["modality"] = _trigger(text, prediction, rule["modality"])
+    month = None
+    if printed_day is not None and "May " in rule["temporal"][0]:
+        # The standalone request builder also needs authentic date evidence.
+        # A label or an interval supplied by a decoder cannot exempt any cue.
+        from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+        _, (checked_day,) = gate._printed_day_inputs([printed_day])
+        _require(not checked_day["rule_rows"], "unexpected_printed_month_rule_rows")
+        clock = gate._printed_day_row(checked_day, deadline)
+        month = gate._printed_may_span(clock)
+        if month is not None:
+            timing, = facets["temporal"]
+            _require(clock["time_source"]["source_span"] == {
+                "char_start": timing["start_char"], "char_end": timing["end_char"]
+            }, "printed_month_timing_occurrence_disagrees")
+    facets["modality"] = _trigger(text, prediction, rule["modality"], printed_month=month)
     if positions:
         for key in ("actor", "modality", "action", "object", "guard"):
             binding = facets[positions["field"]][0] if key == "guard" else facets[key]
@@ -182,8 +198,9 @@ def _bind_prediction(source, prediction, model_name, *, positions):
 def indexed_printed_day_request_for_prediction(source, prediction, checkpoint_sha256, *, day):
     """Bind the original evidence to one unchanged candidate for the dated-action comparison.
 
-    This step checks source identity and predicted spans. The preparation
-    function regenerates and validates the date before extracting a response.
+    Check source identity and predicted spans. A possible May month
+    requires the complete printed-date evidence here as well as during
+    preparation. Preserve every other potential modal cue.
     This function neither authenticates the checkpoint nor selects a duty.
     """
     _require(type(checkpoint_sha256) is str and re.fullmatch(r"[0-9a-f]{64}", checkpoint_sha256),
@@ -197,7 +214,7 @@ def indexed_printed_day_request_for_prediction(source, prediction, checkpoint_sh
     _require(type(prediction) is dict and type(prediction.get("span_diagnostics")) is dict,
              "missing_predicted_facet_diagnostics")
     candidate, occurrence = _candidate_and_occurrence(
-        source, prediction, checkpoint_sha256, positions=None, printed=True)
+        source, prediction, checkpoint_sha256, positions=None, printed_day=day)
     return {"day": deepcopy(day), "candidate": candidate, "occurrence_bindings": [occurrence]}
 
 

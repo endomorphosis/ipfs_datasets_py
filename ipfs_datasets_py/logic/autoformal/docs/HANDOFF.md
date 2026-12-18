@@ -1,5 +1,16 @@
 # Current handoff
 
+## Distinguish the printed month from a modal cue
+
+The [source coordinate guide](guides/uscode_source_coordinates.md#checking-may-in-a-printed-date)
+describes the regenerated date evidence and two independent cue checks.
+The matched training replay kept 409 comparisons and added 16. All 16
+required the precise May span. Their two Lean builds reported 51
+case-specific names with empty axiom lists. The 852 unresolved inputs,
+the source owner's original exclusions and the legal interpretation
+remain open. Compare the supplied section against the original position
+before using a recovered quote. Two passages also occur in other sections.
+
 ## Reuse verified V12 transport decodes within one evaluation
 
 V12 holds a bounded, detached decode of the selected query and checkpoint

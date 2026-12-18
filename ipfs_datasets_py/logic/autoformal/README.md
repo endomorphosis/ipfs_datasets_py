@@ -1,5 +1,9 @@
 # Legal autoformalization
 
+[Check May in a printed date](docs/guides/uscode_source_coordinates.md#checking-may-in-a-printed-date)
+when a proposed response also contains a modal verb. Preserve the original
+temporal exclusion and count every cue outside the checked month.
+
 [Compare shorter proofs for dated lists](docs/guides/uscode_source_coordinates.md#measuring-proof-length-for-dated-lists)
 by changing only the proof terms. Reuse the saved proposals and
 regenerate the source evidence in each worker checkout.
