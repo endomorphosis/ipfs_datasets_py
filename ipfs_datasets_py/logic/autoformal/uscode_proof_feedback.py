@@ -3232,6 +3232,9 @@ def _ground_snapshot_rows(base, *, source_entries, cohort, splits):
 
 
 _GROUND_PROFILE = "uslm-ground-verified-forecast/v1"
+# Keep each verifier's training observations and derived policy in separate
+# archives. A v9 refresh cannot attest the exact staged proof under v10.
+_GROUND_REFRESH_DIRECTORY = "feedback-v10-train-01"
 
 
 def _ground_join(historical, *, model, proof, coordinates, projections, refresh, archive, policy):
@@ -3258,13 +3261,13 @@ def _ground_join(historical, *, model, proof, coordinates, projections, refresh,
             and wire(dict(original, **{k: binding[k] for k in changed})) == wire(binding)
             and wire(binding) == wire(checkpoint["training"])
             and fresh["proof_feedback_revision"] == binding["proof_source_revision"]
-            and binding["verifier"] == "lean-kernel-verification/v9" == lean.LEAN_KERNEL_VERIFICATION_PROFILE
+            and binding["verifier"] == "lean-kernel-verification/v10" == lean.LEAN_KERNEL_VERIFICATION_PROFILE
             and all(binding[k] != original[k] for k in changed)
             and original["verifier"] == "lean-kernel-verification/v8", "different training or verifier binding")
     require(set(data["builds"]) == {"ground"}
             and data["closure"] == {"compiled/USCodeGround.olean": "ground/USCodeGround.olean"},
             "unrelated compiled proof evidence")
-    path = "proof-policy-v9-01/policy.json"
+    path = "proof-policy-v10-01/policy.json"
     require(set(records) == {path} and records[path]["sha256"] == binding["policy_sha256"]
             and records[path]["kind"] == "policy" and records[path]["family"] == "ground"
             and records[path]["evidence_sha256"] == binding["evidence_sha256"] and not checkpoint["selection"],
@@ -3274,7 +3277,7 @@ def _ground_join(historical, *, model, proof, coordinates, projections, refresh,
 
 def _ground_cache_members(root, data, records, summary):
     """No implicit files, interrupted slots, missing controls or selector-based rewards."""
-    prefix = "feedback-v9-train-02/"
+    prefix = _GROUND_REFRESH_DIRECTORY + "/"
     members = {name[len(prefix):]: row["sha256"] for name, row in records.items() if name.startswith(prefix)}
     expected = {"profile.json", "predictions.json", "evidence.json"}
     require(sha(wire(members)) == data["completed_members_sha256"]
@@ -3423,7 +3426,7 @@ def _ground_project(requests, tag, historical, read, *, toolchain, binaries):
 
 
 def _ground_prior_observations(rows, predicted, split, saved, read):
-    """Relate historical v7 outcomes to the prediction. Never deserialize them as v9 rewards."""
+    """Relate historical v7 outcomes to the prediction. Never deserialize them as current rewards."""
     from collections import Counter
 
     prefix = "evaluate-frozen-01/" + split + "/"
@@ -3624,7 +3627,7 @@ def replay_snapshot_feedback(proof, *, proof_sha256, model, model_sha256, coordi
         state = _feedback_snapshot(policy, policy_sha256, "model")
         binding, path = _ground_join(index, model=model_sha256, proof=proof_sha256, coordinates=coordinates_sha256,
                                      projections=projections_sha256, refresh=refresh_sha256, archive=updated, policy=state)
-        evidence = updated[0] / "feedback-v9-train-02"
+        evidence = updated[0] / _GROUND_REFRESH_DIRECTORY
         held = source._snapshot_read(state[0], path, state[3][path])
     else:
         require(binding["verifier"] == lean.LEAN_KERNEL_VERIFICATION_PROFILE,

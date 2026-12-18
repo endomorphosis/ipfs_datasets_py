@@ -286,7 +286,14 @@ modal wording from the pinned index. It can also find multiple answers.
 
 ## Current Lean verifier profile
 
-New proof receipts and cache reuse require `lean-kernel-verification/v9`.
+New proof receipts and cache reuse require `lean-kernel-verification/v10`.
+The backend captures the runner and its CPU and child-process slot counts
+before callbacks. Admission reserves those counts even if a cancellation
+check changes the runner settings. A change observed during verification
+prevents acceptance. Before compiling, the backend compares the prepared
+request with one rebuilt from the bound, instrumented module, selected
+executable, original limits and thread settings. Only the rebuilt request
+can run, with the remaining time and output allowance.
 The generic kernel requires one unambiguous Lean version banner before
 compilation and checks the same observation during current receipt replay.
 The backend fixes the approved axioms and imports before observing the
@@ -301,8 +308,8 @@ A successful theorem receipt supports at most independently checkable
 evidence. A caller can retain a lower evidence ceiling.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
-`LeanKernelBackend@1`. Verifier v2 through v8 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v12`.
+`LeanKernelBackend@1`. Verifier v2 through v9 receipts remain readable as
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v13`.
 The claim must cover the sources of the selected obligation and each
 premise it uses. When the artifact also maps one of those subjects to
 source material, check the direct references, spans and parent bindings.

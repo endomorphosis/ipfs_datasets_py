@@ -421,7 +421,7 @@ stores. Either way the worker and coordinator must agree on both.
 For current reuse the authority configuration in the proved result must
 match the digest of the selected context. Validate and compare a single
 snapshot of the dependency revisions. The coverage projection uses
-`bound-v2-coherent-coverage/v12`. For each binding, the claim's reference
+`bound-v2-coherent-coverage/v13`. For each binding, the claim's reference
 IDs must include every source of the selected obligation and of the
 assumptions it cites. An assumption may come from another provision.
 An unused assumption imposes no such requirement. All references must
@@ -1611,7 +1611,14 @@ result. Legal review and the kernel evidence below are separate decisions.
 
 ## Current Lean verifier profile
 
-New proof receipts and cache reuse require `lean-kernel-verification/v9`.
+New proof receipts and cache reuse require `lean-kernel-verification/v10`.
+The backend captures the runner and its CPU and child-process slot counts
+before callbacks. Admission reserves those counts even if a cancellation
+check changes the runner settings. A change observed during verification
+prevents acceptance. Before compiling, the backend compares the prepared
+request with one rebuilt from the bound, instrumented module, selected
+executable, original limits and thread settings. Only the rebuilt request
+can run, with the remaining time and output allowance.
 The generic kernel requires one unambiguous Lean version banner before
 compilation and checks the same observation during current receipt replay.
 The backend fixes the approved axioms and imports before observing the
@@ -1644,8 +1651,13 @@ comparison requires a request and leaves Lean elaboration, permitted
 axioms, execution limits and existing receipt IDs unchanged.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
-`LeanKernelBackend@1`. Verifier v2 through v8 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v12`.
+`LeanKernelBackend@1`. Verifier v2 through v9 receipts remain readable as
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v13`.
+Keep archived CIDs and policy weights intact. To refresh the ground
+forecast from its original v8 inputs, issue fresh checked observations
+under `feedback-v10-train-01/` and derive a new pinned policy at
+`proof-policy-v10-01/policy.json`. A v9 archive remains on its historical
+reader. Renaming its directory cannot supply fresh evidence.
 The claim must cover the sources of the selected obligation and each
 premise it uses. When the artifact also maps one of those subjects to
 source material, check the direct references, spans and parent bindings.

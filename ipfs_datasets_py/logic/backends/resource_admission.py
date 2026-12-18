@@ -290,6 +290,9 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
         from .smt.operation_budget import current_proof_operation
 
         started = time.monotonic()
+        # Cancellation is caller code. Keep this invocation's resource selection
+        # even if a callback configures the runner for a subsequent request.
+        cpu_slots, child_slots = self.cpu_slots, self.child_process_slots
         operation = current_proof_operation()
         if not isinstance(request, ToolRunRequest):
             request = ToolRunRequest(argv=request, runtime=runtime,
@@ -346,8 +349,8 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
                 return refused("deadline exhausted before admission", timed_out=True)
             request_id = "native-prover:" + request.runtime.value
             try:
-                lease = owner.acquire("validation", cpu_slots=self.cpu_slots, memory_mb=memory_mb,
-                    child_process_slots=self.child_process_slots, parent_lease=parent,
+                lease = owner.acquire("validation", cpu_slots=cpu_slots, memory_mb=memory_mb,
+                    child_process_slots=child_slots, parent_lease=parent,
                     timeout=remaining, cancel_event=signal, request_id=request_id)
             except LeaseTimeoutError as error:
                 return refused(f"resource admission timed out: {error}", timed_out=True)

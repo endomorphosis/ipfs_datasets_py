@@ -1,5 +1,29 @@
 # Current handoff
 
+## Bind the compiler input and reservation to each checked Lean request
+
+Keep historical proof caches and their source pins. Current reuse needs
+verifier v10 and aggregate coverage v13. The kernel checks preparation
+against the bound module, exact file set, command, environment and limits.
+The managed runner captures its resource selection before invoking caller
+cancellation code. The proof cache still compares the dependency selection
+again after successful replay. A mismatch at that boundary rejects reuse.
+
+A controlled preparation callback replaced `by trivial` with
+`by exact True.intro` in a fictional theorem of `True`. Installed Lean
+4.34.1 accepted the replacement while the old receipt credited the original.
+The corrected path refuses the changed request before compiler launch.
+Three installed tests also checked the original positive and negative
+cases, disk replay and the two-proof policy example. The later composition
+preserved a peer's independent store check, passed 1,771 local software
+cases and reopened three distinct new checked records. The archive reader
+reopened 79 observations of 40 older records with no current proof credit.
+These checks confer no source, legal or corpus approval.
+
+For a new proof reward, recheck the selected training statement under
+v10, keep the historical checkpoint fixed and verify the resulting cache
+and policy together. No prior trained model or statutory label changed.
+
 ## Verify current decoder roles against their authenticated transports
 
 The V12 child retains each canonically verified transport in its own fixed role provider. The provider opens the immutable descriptor through its internal read-only registry. Every replay still asks the parent for current admission and reopens the pinned descriptor and byte leaves. The producer matches the returned detached roles to their verified values after all four provider calls. The existing canonical digest handles generic providers, missing retention and changed values. Checkpoint restore, signed review and final parent checks still run at their existing boundaries.
