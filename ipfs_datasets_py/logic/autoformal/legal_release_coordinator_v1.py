@@ -3545,21 +3545,68 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
     provenance for V5 staging, which still validates its own inputs.
     """
     from . import corpus_contracts as contracts
+
+    fields, prepared = _prepare_reviewed_corpus_consumer_handoff(
+        request_raw, expected_request_sha256=expected_request_sha256, current_review=current_review,
+        bound_component_inputs=bound_component_inputs,
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
+        expected_reviewed_corpus_graph=expected_reviewed_corpus_graph, operation="training",
+        consumer_binding=training_binding, consumer_rows=training_rows, split_manifest=split_manifest,
+        admission_inputs=admission_inputs, exposure_records=exposure_records)
+    return contracts.seal_record({
+        "schema": "legal-reviewed-corpus-training-handoff/v1", **fields,
+        "training_mask": prepared["training_mask"],
+        "training_executed": False, "proof_authority": False, "corpus_admitted": False,
+    })
+
+
+def prepare_reviewed_corpus_evaluation_handoff_v1(request_raw, *, expected_request_sha256,
+        current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
+        expected_reviewed_corpus_graph, evaluation_binding, evaluation_rows, split_manifest,
+        admission_inputs, exposure_records):
+    """Attach exact physical corpus provenance to a complete heldout component.
+
+    This binds the independently replayed review and frozen split to the
+    physical rows. The existing evaluator owns context validation and scoring.
+    """
+    from . import corpus_contracts as contracts
+
+    fields, prepared = _prepare_reviewed_corpus_consumer_handoff(
+        request_raw, expected_request_sha256=expected_request_sha256, current_review=current_review,
+        bound_component_inputs=bound_component_inputs,
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
+        expected_reviewed_corpus_graph=expected_reviewed_corpus_graph, operation="heldout_evaluation",
+        consumer_binding=evaluation_binding, consumer_rows=evaluation_rows, split_manifest=split_manifest,
+        admission_inputs=admission_inputs, exposure_records=exposure_records)
+    return contracts.seal_record({
+        "schema": "legal-reviewed-corpus-evaluation-handoff/v1", **fields,
+        "heldout_evaluation": prepared["heldout_evaluation"],
+        "reviewed_evaluation_gold_mask": prepared["evaluation_gold_mask"], "training_mask": 0,
+        "evaluation_executed": False, "proof_authority": False, "corpus_admitted": False,
+    })
+
+
+def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_sha256,
+        current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
+        expected_reviewed_corpus_graph, operation, consumer_binding, consumer_rows, split_manifest,
+        admission_inputs, exposure_records):
     from ...optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
+    label = "training" if operation == "training" else "heldout evaluation"
+    clock_label = "training" if operation == "training" else "heldout"
     _need(expected_reviewed_corpus_graph is not None, "independently selected reviewed corpus graph required")
     selection = _physical_v4_current_review_selection(current_review, source_bound=True)
     admitted, admission_inputs_sha256 = consumer._reviewed_snapshot(admission_inputs)
     _need(type(admitted) is dict and admitted.get("at_time_utc") == selection["at_time_utc"],
-          "physical review and training admission evaluation times differ")
+          f"physical review and {clock_label} admission evaluation times differ")
     prepared = consumer.validate_reviewed_source_span_consumer_binding_v3(
-        training_binding, training_rows, split_manifest=split_manifest, admission_inputs=admitted,
+        consumer_binding, consumer_rows, split_manifest=split_manifest, admission_inputs=admitted,
         exposure_records=exposure_records, bound_component_inputs=bound_component_inputs)
-    _need(prepared["status"] == "ready" and prepared["operation"] == "training"
-          and "training" in prepared["permitted_uses"], "ready reviewed training consumer binding required")
+    _need(prepared["status"] == "ready" and prepared["operation"] == operation
+          and operation in prepared["permitted_uses"], f"ready reviewed {label} consumer binding required")
     _need(prepared["admission_inputs_sha256"] == admission_inputs_sha256
           and prepared.get("bound_component_inputs_sha256") == expected_bound_component_inputs_sha256,
-          "training admission inputs or signed source component pin differs")
+          f"{label} admission inputs or signed source component pin differs")
 
     closure = validate_uscode_release_closure_v4(
         request_raw, expected_request_sha256=expected_request_sha256, current_review=selection,
@@ -3569,18 +3616,17 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
     review = closure["current_review_observation"]
     _need(prepared["admission_assessment_sha256"] == review["current_assessment_sha256"]
           and prepared["bound_component_identity"] == review["bound_component_identity"],
-          "physical review and training consumer did not replay the same signed assessment and source component")
+          f"physical review and {label} consumer did not replay the same signed assessment and source component")
 
     corpus_rows = {row["unit_id"]: row for row in closure["verified_corpus_row_bindings"]}
     rows = []
     for record in prepared["rows"]:
         corpus_row = corpus_rows.get(record["unit_id"])
         _need(corpus_row is not None and corpus_row["source_occurrence_cid"] == record["occurrence_cid"],
-              "training row occurrence differs from the verified corpus row")
+              f"{label} row occurrence differs from the verified corpus row")
         rows.append({**{key: record[key] for key in ("id", "source_text_sha256", "canonical_ir_sha256")},
                      "verified_corpus_row": corpus_row})
-    return contracts.seal_record({
-        "schema": "legal-reviewed-corpus-training-handoff/v1",
+    return {
         "request_sha256": closure["request_sha256"],
         "reviewed_corpus_graph": closure["reviewed_corpus_graph"],
         "bound_component_identity": prepared["bound_component_identity"],
@@ -3589,10 +3635,8 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
         "admission_inputs_sha256": admission_inputs_sha256,
         "input_sha256s": prepared["input_sha256s"],
         "provenance_kind": prepared["provenance_kind"],
-        "training_mask": prepared["training_mask"],
         "rows": rows,
-        "training_executed": False, "proof_authority": False, "corpus_admitted": False,
-    })
+    }, prepared
 
 
 def _assess_release_source_bound_current_review(args, kwargs, admission, selection, *,

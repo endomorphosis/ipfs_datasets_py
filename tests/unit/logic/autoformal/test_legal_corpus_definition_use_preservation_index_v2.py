@@ -1250,3 +1250,40 @@ def test_compatibility_index_serialization_is_stable_and_order_sensitive():
     assert owner.lean_compatibility_index_sha256(left) != owner.lean_compatibility_index_sha256(right)
     assert left["report_sha256"] != right["report_sha256"]
 
+
+
+@pytest.mark.parametrize("family", ("fol", "tdfol"))
+@pytest.mark.parametrize("path", ("build-receipt.json", "project/corpus-manifest.json"))
+def test_official_index_rejects_drifted_file_bytes_after_packet_replay(
+        family, path, packets, inputs, monkeypatch, no_execution):
+    genuine = packet_owner.validate_definition_use_preservation_packet_v2
+
+    def drift_after_replay(*args, **kwargs):
+        retained = genuine(*args, **kwargs)
+        assert sha(retained.observation_json.encode("utf-8")) == inputs[family]["expected_packet_observation_sha256"]
+        return replace(retained, files=tuple(
+            (name, raw + b"\n" if name == path else raw)
+            for name, raw in retained.files
+        ))
+
+    monkeypatch.setattr(packet_owner, "validate_definition_use_preservation_packet_v2", drift_after_replay)
+    store = CountingStore()
+    with pytest.raises(ValueError, match="retained packet bytes differ from pinned index observation"):
+        write(store, packets[family], inputs[family])
+    assert store.calls == []
+
+
+@pytest.mark.parametrize("family", ("fol", "tdfol"))
+def test_official_index_consumes_the_pinned_observation_document(
+        family, packets, inputs, monkeypatch, no_execution):
+    expected = prepare(packets[family], inputs[family])
+    original_to_dict = packet_owner.RetainedDefinitionUsePreservationPacket.to_dict
+
+    def drifted_conversion(retained):
+        observation = original_to_dict(retained)
+        return {**observation, "toolchain": "leanprover/lean4:v0.0.1"}
+
+    monkeypatch.setattr(packet_owner.RetainedDefinitionUsePreservationPacket, "to_dict", drifted_conversion)
+    actual = prepare(packets[family], inputs[family])
+    assert actual.entry.key.toolchain_identity_digest == expected.entry.key.toolchain_identity_digest
+    assert actual.projection_json == expected.projection_json
