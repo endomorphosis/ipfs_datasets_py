@@ -84,7 +84,14 @@ def term_from_tokens(tokens):
     return parse_lean_term(text)
 
 
-def _declared(text):
+# This frozen cohort records the compiler file in both syntax receipts.
+# A compiler update must still reproduce both complete assessments. The old
+# owner is a historical commitment, never a selector for executable code.
+_GROUND_COHORT = "34fed36ace6484721a34c1e9793b8a7dac80660c3b8c9821ecb23417e84e2a32"
+_GROUND_COMPILER = "a3e22e15cd670cafd4b91f30e004cc00a6b978390cd67e9615c33562920fc7b1"
+
+
+def _declared(text, *, assessments=None):
     """Hypothesize a vocabulary from exact spans, then ask the *full-input* compiler.
 
     The caller chooses the single leading verb and uninterpreted remainder.
@@ -115,13 +122,19 @@ def _declared(text):
     expected = CanonicalRule(modality, atom("actor"), atom("action"), atom("object"))
     require(syntax["canonical_ir"] == {"rules": [expected.to_dict()]}, "compiler and proposed slots disagree")
     rule = _controlled(CanonicalRule(modality, slots["actor"], slots["action"], slots["object"]))
+    if assessments is not None:
+        assessments.append(syntax)
     return (rule, {k: list(match.span(k)) for k in slots}, sha(wire(syntax))), "complete"
 
 
 def weak_pair(text):
+    return _weak_pair(text, assessments=None)
+
+
+def _weak_pair(text, *, assessments):
     from ..formalization.autoencoder import legal_scope_span_proposal as proposal
 
-    original, status = _declared(text)
+    original, status = _declared(text, assessments=assessments)
     if original is None:
         return None, status
     rule, spans, declared_sha = original
@@ -129,7 +142,7 @@ def weak_pair(text):
     if len(term) > _TERM_LIMIT:
         return None, "term_length"
     normalized = decompile_rule(parse_lean_term(term))
-    reverse, reverse_status = _declared(normalized)
+    reverse, reverse_status = _declared(normalized, assessments=assessments)
     if reverse is None or reverse[0] != rule:
         return None, "normalized_reparse:" + reverse_status
     predicted = {"schema": proposal.PREDICTION_SCHEMA,
@@ -292,7 +305,29 @@ def prepare_cohort(directory, crosswalk, routes, *, inventory_sha256, crosswalk_
     return result
 
 
-def _check_pair_source(row, *, crosswalk=False):
+def _ground_replay(text, cohort_sha256):
+    """Check old syntax commitments with a fresh full-input compile in both directions.
+
+    Return the exact expected archived fields alongside the current proposal.
+    A changed diagnostic, Boolean, rule or vocabulary still changes the digest.
+    New cohorts and standalone examples use the installed producer verbatim.
+    """
+    assessments = []
+    current, status = _weak_pair(text, assessments=assessments)
+    require(status == "complete" and len(assessments) == 2, "changed weak proposal or normalized reparse")
+    if cohort_sha256 != _GROUND_COHORT:
+        return current, current
+    keys = ("declared_syntax_sha256", "normalized_syntax_sha256")
+    owner = file_sha(Path(compiler.__file__))
+    archived = dict(current)
+    for key, syntax in zip(keys, assessments, strict=True):
+        require(syntax["owner_module"] == compiler.__name__ and syntax["owner_sha256"] == owner
+                and current[key] == sha(wire(syntax)), "different current syntax owner")
+        archived[key] = sha(wire(dict(syntax, owner_sha256=_GROUND_COMPILER)))
+    return archived, current
+
+
+def _check_pair_source(row, *, crosswalk=False, cohort_sha256=None):
     """Check the internal geometry of a weak pair. Physical replay still needs the source tables."""
     def interval(name, span):
         require(type(span) is list and len(span) == 2 and all(type(x) is int for x in span)
@@ -328,8 +363,8 @@ def _check_pair_source(row, *, crosswalk=False):
 
         require(row.get("fingerprint") == legal_ir_eval_splits.legal_ir_split_source_fingerprint(
             text, metadata={})[0], "changed source fingerprint")
-    expected, status = weak_pair(text)
-    require(status == "complete" and wire({k: row[k] for k in expected}) == wire(expected),
+    expected, _ = _ground_replay(text, cohort_sha256)
+    require(expected.keys() <= row.keys() and wire({k: row[k] for k in expected}) == wire(expected),
             "changed weak proposal or normalized reparse")
     return expected
 
@@ -350,7 +385,7 @@ def read_pairs(directory, *, manifest_sha256, partitions, split, operation):
     partitions.authorize(operation, sorted({r["link"]["parent"] for r in rows}))
     for row in rows:
         require(row["split"] == split, "changed source partition")
-        _check_pair_source(row, crosswalk="crosswalk_sha256" in report)
+        _check_pair_source(row, crosswalk="crosswalk_sha256" in report, cohort_sha256=manifest_sha256)
     return rows
 
 

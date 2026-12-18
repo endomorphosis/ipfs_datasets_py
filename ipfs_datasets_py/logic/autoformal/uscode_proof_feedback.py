@@ -78,7 +78,7 @@ class GroundProblem:
 
 def problem(row, term, *, cohort_sha256):
     """Rebuild each obligation from the selected literal USLM occurrence."""
-    weak = pairs._check_pair_source(row)
+    weak = pairs._check_pair_source(row, cohort_sha256=cohort_sha256)
     text = row["text"]
     rule = pairs.parse_lean_term(term)
     goal = ground_goal(text, term)
@@ -208,10 +208,18 @@ def _publish_proof(probe, backend, *, recipe, context, root):
     require(probe.source_agrees, "cannot cache a rejected prediction as positive feedback")
     claim, request = _request(probe, recipe, context)
     outcome = backend.run(request)
-    _checked(outcome.receipt, submitted=request.payload["source"], proposition=probe.statement)
-    require(outcome.receipt.toolchain.to_dict() == context["toolchain"]
-            and outcome.receipt.request_digest == request.digest
-            and outcome.result.status.value == "proved", "unexpected proof status or toolchain")
+    try:
+        _checked(outcome.receipt, submitted=request.payload["source"], proposition=probe.statement)
+        require(outcome.receipt.toolchain.to_dict() == context["toolchain"]
+                and outcome.receipt.request_digest == request.digest
+                and outcome.result.status.value == "proved", "unexpected proof status or toolchain")
+    except ValueError:
+        # A failed positive must survive an interrupted harvest. Keep the raw
+        # outcome private, outside the cache and outside reward computation.
+        if root is not None:
+            with (Path(root).parent / ("failed-" + request.digest + ".json")).open("xb") as f:
+                f.write(wire(outcome.to_dict()))
+        raise
     key = probe.row_sha256 + ":" + recipe
     attempt = protocol.BackendAttempt(
         attempt_id="attempt:" + key, request_digest=request.digest, backend_id="lean", backend_version=TOOLCHAIN,
@@ -3128,6 +3136,10 @@ def _snapshot_training_rows(base, *, source_entries, cohort, rows):
     from ...optimizers.logic_theorem_optimizer import legal_ir_eval_splits
 
     source = pairs.source
+    cohort_sha256 = sha(wire(cohort))
+    if cohort_sha256 == pairs._GROUND_COHORT:
+        require(cohort["owners"][pairs.compiler.__name__] == pairs._GROUND_COMPILER,
+                "incorrect archived syntax owner")
     names = ("inventory", "crosswalk", "routes")
     files = [Path(source._snapshot_name(source_entries[k]["path"])) for k in names]
     require(all(len(name.parts) == 2 and name.name == "manifest.json" for name in files)
@@ -3161,7 +3173,7 @@ def _snapshot_training_rows(base, *, source_entries, cohort, rows):
                 continue
             row = remaining.pop(key)
             text = ctx.row["text"][lo:hi]
-            expected, status = pairs.weak_pair(text)
+            expected, _ = pairs._ground_replay(text, cohort_sha256)
             require(pairs._candidate_gap(ctx, record, part) is None
                     and row["has_neighbor"] is (len(record["parts"]) != 1)
                     and row["split"] == link["split"] == "train" and link["result"] == "unique_literal"
@@ -3172,7 +3184,7 @@ def _snapshot_training_rows(base, *, source_entries, cohort, rows):
                     and row["path"] == [n["identifier"] for n in ctx.path]
                     and row["fingerprint"] == part["fingerprint"]
                     == legal_ir_eval_splits.legal_ir_split_source_fingerprint(text, metadata={})[0]
-                    and status == "complete" and all(row[k] == v for k, v in expected.items()),
+                    and expected.keys() <= row.keys() and wire({k: row[k] for k in expected}) == wire(expected),
                     "changed source occurrence or ground term")
     require(not remaining, "missing source occurrences")
 
@@ -3238,6 +3250,8 @@ def replay_snapshot_feedback(proof, *, proof_sha256, model, model_sha256, coordi
         checkpoint=binding["model"], policy_sha256=binding["policy_sha256"], training_examples=len(rows),
         counts=forecast["counts"], teacher_forced=forecast["teacher_forced"], checked_recipes=positive,
         rejected_controls=negative, policy_updates_reproduced=policy["updates"], native_rerun=False,
+        compiler_recorded=cohort["owners"][pairs.compiler.__name__],
+        compiler_replayed=file_sha(Path(pairs.compiler.__file__)), syntax_assessments=2*len(rows),
         proof_reuse_granted=False, training_authority=False, **pairs._LIMITS)
 
 

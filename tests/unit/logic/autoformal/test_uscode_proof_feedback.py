@@ -1932,3 +1932,53 @@ def test_repetition_control_is_always_a_distinct_bounded_problem(actor, verb, ob
     assert positive.source_agrees and not negative.source_agrees
     assert negative.statement != positive.statement
     assert negative.generate(pr.STRATEGIES["product"]) != positive.generate(pr.STRATEGIES["product"])
+
+
+def test_frozen_ground_syntax_binds_both_assessments_and_never_changes_new_proposals(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_source_representability as represent
+
+    sample = _ground_example()
+    p = pr.pairs
+    monkeypatch.setattr(p, "_GROUND_COMPILER", "c"*64)
+    old, current = p._ground_replay(sample["text"], p._GROUND_COHORT)
+    keys = {"declared_syntax_sha256", "normalized_syntax_sha256"}
+    assert {k for k in old if old[k] != current[k]} == keys
+    assert p.weak_pair(sample["text"]) == (current, "complete")
+    archived = {**sample, **old}
+    assert p._check_pair_source(archived, cohort_sha256=p._GROUND_COHORT) == old
+    assert pr.problem(archived, archived["term"], cohort_sha256=p._GROUND_COHORT).source_agrees
+    for key in keys:
+        with pytest.raises(ValueError, match="weak proposal"):
+            p._check_pair_source({**archived, key: current[key]}, cohort_sha256=p._GROUND_COHORT)
+    with pytest.raises(ValueError, match="weak proposal"):
+        p._check_pair_source(archived, cohort_sha256="d"*64)
+    with pytest.raises(ValueError, match="weak proposal"):
+        p._check_pair_source({**archived, "normalized": sample["text"]}, cohort_sha256=p._GROUND_COHORT)
+    saved = represent._compiler_assessment
+    for change in ({"owner_sha256":"1"*64}, {"diagnostics":["shifted"]},
+                   {"caller_vocabulary":{}}, {"complete_source_consumption":False}):
+        for target in (sample["text"], sample["normalized"]):
+            def altered(source, vocab):
+                return saved(source, vocab) | (change if source == target else {})
+            monkeypatch.setattr(represent, "_compiler_assessment", altered)
+            with pytest.raises(ValueError, match="syntax owner|weak proposal"):
+                p._check_pair_source(archived, cohort_sha256=p._GROUND_COHORT)
+
+
+def test_failed_positive_is_retained_separately_from_rewards(tmp_path):
+    from types import SimpleNamespace
+    item = row()
+    probe = pr.problem(item, item["term"], cohort_sha256="a"*64)
+    context = {}
+    class Backend:
+        def run(self, request):
+            self.digest = request.digest
+            return SimpleNamespace(receipt=SimpleNamespace(accepted=False),
+                                   to_dict=lambda: dict(rejected=True, digest=request.digest))
+
+    backend = Backend()
+    with pytest.raises(ValueError, match="native check"):
+        pr._publish_proof(probe, backend, recipe="product", context=context, root=tmp_path/"cache")
+    assert (tmp_path/("failed-"+backend.digest+".json")).read_bytes() == pr.wire(
+        dict(rejected=True, digest=backend.digest))
+    assert not (tmp_path/"cache").exists()
