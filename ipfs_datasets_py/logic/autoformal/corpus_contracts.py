@@ -174,9 +174,11 @@ def validate_record(record, *, schema, fields: Sequence[str]):
     require_keys(checked, {*fields, "schema", "record_cid", "cid_scope"}, schema)
     if checked["schema"] != schema or checked["cid_scope"] != RECORD_CID_SCOPE:
         raise CorpusContractError("record schema or CID scope differs")
-    require_cid(checked["record_cid"], "record_cid", codecs=("dag-json",))
+    parsed = _require_parsed_cid(checked["record_cid"], "record_cid", ("dag-json",))
+    from multiformats import multihash
+
     body = {key: item for key, item in checked.items() if key != "record_cid"}
-    if cid_for_dag_json(body) != checked["record_cid"]:
+    if multihash.digest(canonical_dag_json_bytes(body), "sha2-256") != parsed.digest:
         raise CorpusContractError("record CID differs from payload")
     return checked
 

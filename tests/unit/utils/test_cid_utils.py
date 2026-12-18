@@ -99,6 +99,15 @@ def test_dag_json_canonicalization_does_not_stringify_python_objects() -> None:
     assert canonical_json_bytes({"value": marker})
 
 
+def test_dag_json_rejects_the_first_invalid_item_at_its_nested_location() -> None:
+    payload = {"groups": [{"claims": ["valid", math.nan, object()]}], "other": {1: "bad key"}}
+
+    with pytest.raises(ValueError) as refusal:
+        canonical_dag_json_bytes(payload)
+
+    assert str(refusal.value) == "$.groups[0].claims[1] is not JSON compliant: non-finite number"
+
+
 @pytest.mark.parametrize(
     "value",
     [

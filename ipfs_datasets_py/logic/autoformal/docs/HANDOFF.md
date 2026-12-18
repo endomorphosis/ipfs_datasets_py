@@ -1,5 +1,26 @@
 # Current handoff
 
+## Validate LegalIR records with one canonical CID parse
+
+Record validation retains the exact codec, multihash, canonical spelling,
+payload shape and independently recomputed content digest. It compares
+the registered multihash result with the digest decoded from the CID.
+Strict DAG-JSON validation
+constructs a field path only when reporting an invalid value.
+
+In the local comparison, median CPU for 128 identical retained records
+went from 0.061 to 0.050 seconds.
+The four complete signed-source replays on one fictional fixture
+returned the same source commitment. Their CPU timings were mixed.
+All 221 local cases passed
+across identity, source custody and V5 software preparation, including
+same-inode, same-length mutation checks at both closing boundaries.
+Archived source producer pins bind evidence to their original epoch.
+
+The prior V12 physical timeout remains open. These observations cover
+source replay and canonical identity, with the existing legal and model
+qualification requirements still pending.
+
 ## Distinguish the printed month from a modal cue
 
 The [source coordinate guide](guides/uscode_source_coordinates.md#checking-may-in-a-printed-date)
