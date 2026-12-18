@@ -3330,7 +3330,7 @@ def test_reviewed_source_bound_v5_binds_citation_policy_to_split_history(tmp_pat
 
 
 def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_decoder(tmp_path, monkeypatch):
-    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings, legal_norm_interpretation_review_v1
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path)
@@ -3385,11 +3385,26 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
     admissions = []
     admitted = []
     change_parent_after_reuse = False
+    change_detached_during_review = False
+    active_source = None
+    fingerprints = []
     validate_admission = corpus_source_bindings.validate_bound_norm_component_for_admission_v1
+    fingerprint = legal_norm_interpretation_review_v1._parent_review_fingerprint
 
-    def observe_admission(*args, **kwargs):
+    def observe_fingerprint(value):
+        if active_source is not None and type(value) is dict and value.keys() == active_source.keys():
+            fingerprints[-1].append(value is active_source)
+        return fingerprint(value)
+
+    def observe_admission(source, *args, **kwargs):
+        nonlocal active_source
         admissions.append([])
-        result = validate_admission(*args, **kwargs)
+        fingerprints.append([])
+        active_source = source
+        try:
+            result = validate_admission(source, *args, **kwargs)
+        finally:
+            active_source = None
         admitted.append(result)
         if change_parent_after_reuse and len(admitted) == 2:
             with parent.open("r+b") as handle:
@@ -3404,11 +3419,21 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
 
         def observed(*args, **kwargs):
             admissions[-1].append(name)
-            return check(*args, **kwargs)
+            result = check(*args, **kwargs)
+            if (change_detached_during_review and len(admissions) == 2
+                    and name == "_require_current_binding_reviews"):
+                replay = args[1]["binding_replay_inputs"]["history_replay_inputs"]
+                original_replay = active_source["preparation_inputs"]["binding_replay_inputs"]["history_replay_inputs"]
+                assert replay is not original_replay
+                original_time = replay["at_time_utc"]
+                replay["at_time_utc"] = original_time[:-1] + " "
+                assert original_replay["at_time_utc"] == original_time
+            return result
 
         monkeypatch.setattr(corpus_source_bindings, name, observed)
 
     monkeypatch.setattr(corpus_source_bindings, "validate_bound_norm_component_for_admission_v1", observe_admission)
+    monkeypatch.setattr(legal_norm_interpretation_review_v1, "_parent_review_fingerprint", observe_fingerprint)
     final = "_recheck_final_source_readback"
     checks = ["_recheck_bound_alignment_files", "_require_current_binding_reviews", final]
     full_opening = ["validate_source_bindings", "_build_final_source_readback", *checks]
@@ -3422,6 +3447,7 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
     assert data.registry.stage_calls == before
     assert admissions == [full_opening, *([reused_opening] * 4)]
     first_admission = admitted[0]
+    opening_fingerprints = list(fingerprints)
     assert admitted == [first_admission] * 5
     assert prepared["schema"] == "reviewed-decoder-training-inputs/v5"
     receipt = prepared["receipt"]
@@ -3482,6 +3508,26 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
     assert "independent complete parent SHA256 differs" in causes
     assert parent.read_bytes() == original
     assert data.registry.stage_calls == before
+
+    admissions.clear()
+    admitted.clear()
+    change_parent_after_reuse = False
+    change_detached_during_review = True
+    with pytest.raises(consumer.SourceSpanConsumerBindingError) as detached_refusal:
+        inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+            data.registry, **data.kwargs, current_bound_component_inputs=dict(bound),
+            expected_bound_component_inputs_sha256=bound_sha)
+    assert "bound component replay inputs changed during validation" in str(detached_refusal.value.__cause__)
+    assert admissions == [full_opening, reused_opening[:-1]]
+    assert admitted == [first_admission]
+    assert consumer.reviewed_admission_inputs_sha256(bound) == bound_sha
+    assert parent.read_bytes() == original
+    assert data.registry.stage_calls == before
+
+    # Warm admissions compare against their own detached reference. The independent
+    # fingerprint of the live caller input remains mandatory.
+    assert opening_fingerprints[0].count(True) == 1
+    assert opening_fingerprints[1:] == [[True]] * 4
 
 
 def test_source_bound_v5_successor_keeps_source_trust_through_staging_and_decoder(tmp_path, monkeypatch):

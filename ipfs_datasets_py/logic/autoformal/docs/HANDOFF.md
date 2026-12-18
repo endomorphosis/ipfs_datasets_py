@@ -1,5 +1,14 @@
 # Current handoff
 
+## Reuse the canonical detached source at warm decoder fences
+
+Warm mixed-source V3 admission creates a bounded working copy and verifies its canonical commitment before downstream callbacks can reach it. The original detached tree stays private. Admission compares the working tree at the existing custody checks and uses the original fingerprint when the copy is unavailable or a comparison differs. The live caller input, file readbacks, review decisions, and provider pins keep their existing checks.
+
+A paired three-row V5 software fixture produced identical prepared output. CPU time fell from 12.03 to 11.10 seconds in this pair. Each arm completed ten source readback passes and five current-review checks. The final code passed 12 distinct focused cases across its tested bases, including a mutation confined to the detached working tree and a same-inode, same-size source change.
+
+The original V12 physical fixture reached 193 acknowledged callbacks at the unchanged 120-second work limit. The original child was reaped and the scheduler released its lease. Physical qualification remains open.
+
+
 ## Two modal clauses under one proposed subject
 
 The [source-coordinate guide](guides/uscode_source_coordinates.md#two-clauses-with-a-shared-subject)

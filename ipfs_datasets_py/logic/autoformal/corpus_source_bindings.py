@@ -11,6 +11,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import date
+from math import copysign
 from pathlib import Path
 
 from ipfs_datasets_py.utils import cid_utils
@@ -1511,6 +1512,27 @@ def _source_opening_projection(checked):
             'records': [{key: row[key] for key in fields} for row in checked['records']]}
 
 
+def _same_bound_component_snapshot(current, retained):
+    """Compare against a canonically verified ordinary review snapshot."""
+    kind = type(retained)
+    if type(current) is not kind:
+        return False
+    if kind is dict:
+        if len(current) != len(retained) or any(type(key) is not str for key in current):
+            return False
+        for key, value in retained.items():
+            if key not in current or not _same_bound_component_snapshot(current[key], value):
+                return False
+        return len(current) == len(retained)
+    if kind is list:
+        return len(current) == len(retained) and all(
+            _same_bound_component_snapshot(value, saved)
+            for value, saved in zip(current, retained, strict=True))
+    if kind is float:
+        return current == retained and (current != 0 or copysign(1, current) == copysign(1, retained))
+    return current == retained
+
+
 def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admission_inputs, *,
         admission_version, current_source_binding_trust=None, _opening_reuse=None):
     """Replay source custody and any pinned current trust supplied for this use.
@@ -1547,6 +1569,18 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
                 for key in ('preparation', 'expected_preparation_sha256', 'preparation_inputs', 'at_time_utc')}
 
     detached, commitment = snapshot(bound_component_inputs)
+    reuse = _opening_reuse if type(_opening_reuse) is _BoundSourceOpeningReuse else None
+    reference = None
+    if admission_version == 'v3' and reuse is not None and reuse.get(commitment) is not None:
+        # Keep the initial snapshot private before passing the working tree to
+        # any review or source callback. Immutable leaves can be shared.
+        try:
+            working, canonical_commitment = norm._copy_parent_review_snapshot(detached, reuse._remaining)
+        except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            pass
+        else:
+            if canonical_commitment == commitment:
+                reference, detached = detached, working
     report_sha = detached['expected_report_sha256']
     try:
         contracts.require_sha256(report_sha, 'expected bound component report SHA256')
@@ -1564,6 +1598,12 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         from . import legal_reviewed_norm_admission_v3 as admission
 
     def check_detached_source():
+        if reference is not None and reused_opening is not None:
+            try:
+                if _same_bound_component_snapshot(detached, reference):
+                    return
+            except (ValueError, KeyError, RuntimeError):
+                pass
         if fingerprint(detached) != commitment:
             _fail('bound component replay inputs changed during validation')
 
@@ -1586,7 +1626,6 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     opening_backends = None
     opening_projection = None
     reused_opening = None
-    reuse = _opening_reuse if type(_opening_reuse) is _BoundSourceOpeningReuse else None
 
     def observe_verified_opening(checked_source):
         nonlocal final_plan, opening_projection
