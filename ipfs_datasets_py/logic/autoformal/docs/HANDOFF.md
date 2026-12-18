@@ -2400,6 +2400,18 @@ one detached context readback within the same physical observation.
 This establishes software custody for the selected replay. Statutory
 review and corpus admission have separate requirements.
 
+On a fresh signed fictional fixture, installed Lean 4.34.1 compiled
+ten modules and reported empty axiom dependency lists for all 30
+original obligations. The managed type probe returned zero and its
+receipt verified workspace cleanup. The original pytest harness then
+stopped on an outdated cleanup field name. A separate CLI process
+verified the exact saved receipt and its retained files. The reopened
+handoff keeps proof eligibility pending and both masks at zero.
+
+The public artifact contains the hashes and scoped engineering outcome.
+The detailed replay artifacts remain in the durable local workspace.
+[Managed V7 qualification summary](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/f5899957229d4a2a08adcc8a380898074b9f66cd/experiments/20261218-held-context-managed-v7-ee5fb9b583f5/qualification-summary.json).
+
 ### Preserve the assumptions of a definition inside a permission
 
 LIR-09, LIR-14 and LIR-21. The V4 command, validator and project builder
