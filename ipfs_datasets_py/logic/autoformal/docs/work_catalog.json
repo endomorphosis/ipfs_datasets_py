@@ -701,7 +701,8 @@
         "prove_tree_strategies",
         "learn_tree_strategies",
         "replay_tree_snapshots",
-        "train_reservations"
+        "train_reservations",
+        "replay_reservation_snapshots"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"

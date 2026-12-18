@@ -474,7 +474,9 @@ reviewer to record these alternatives.
 ### Sharing a release between agents
 
 Use `recovery_catalog_v2.releases` in the same evidence file for the
-26 pinned model and dataset releases checked together on 18 December.
+28 pinned model and dataset releases checked together on 18 December.
+The inventory covers 276 files and 446 distinct checkpoints or policies.
+Archived policies and trained tensors have separate restoration checks.
 Select by repository type and directory, then verify the manifest pin.
 Two agents can read the same immutable download and write to separate
 restore roots, worktrees and new output directories. Preserve the
@@ -5428,6 +5430,98 @@ was rejected. The initial coverage checks rejected nominal double
 counting and omission of the zero-block view. Both copy alphabets
 round-tripped every expression deterministically in both directions.
 This pass trains no model and makes no inference accuracy claim.
+
+### Checking recovery of instrument restrictions
+
+The [proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/5343566688984d78143c676ccb254f63e05cdcc9/releases/20261218-uslm-119-102-instrument-00ec5b64)
+and [weights](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/87e6e9cc93582141fa4bc3f5776993c703e25070/releases/20261218-uslm-119-102-instrument-00ec5b64)
+share the fit lock from `00ec5b64e`. See `reservation_fit_v1` in the
+[evidence file](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+for original receipts, directional losses, training attempts and timing.
+The source records are alternative typed readings. Correctness in this
+experiment means agreement with a constructed reference. The 1,915
+expressions were already counted in the preceding section.
+
+`fit-reservations` recomputed the 11,097 historical candidates and
+8,192 training pairs for the width-64 parent. The historical encoder
+fingerprint differs from the current one. Recovery required reproducing
+every old membership, split decision and training pair hash from source.
+The new split also screens the combined population for overlap under
+the literal, run and instrument alphabets. The ledger excludes 96
+unbound, 177 overlapping, 74 exposed-title, 75 input-alias and 90
+redundant rows. Two historical training rows were withheld from
+rehearsal. An old holdout alias stayed outside the new evaluation.
+
+The new spelling protects commas inside an instrument list using only
+the visible input. A copy handle decodes back to the literal. Four
+earlier training pilots used the run alphabet. All had 104/106 new
+validation matches with witness feedback. The first retained only
+190/239 on the previous validation set. Rehearsal restored 216 but
+extra sampling did not fix the two new errors.
+
+The final schedule used 1,204 new training rows and 1,204 earlier
+ones, each in both directions. A supervised continuation ran 76 steps.
+The two next updates used the same pairs, seed and schedule. Only
+the second applied a reward for ranking each witnessed reading above
+two alternatives. The 84 separable training rows supplied 336 comparisons.
+The other 1,120 rows received no contrastive credit. Mean training
+reward changed from 0.95843 to 0.95801 without feedback and to 0.96379
+with feedback. The last comparison interpolated each parameter halfway
+between those two checkpoints.
+
+| Directionally exact pairs | New validation | Previous validation | Previous role errors with preserved text | Canary | Holdout |
+|---|---:|---:|---:|---:|---:|
+| Parent with old spelling | 104/106 | 216/239 | 3 | 37/37 | 54/56 |
+| Parent with instrument spelling | 106/106 | 216/239 | 3 | 37/37 | 54/56 |
+| Supervised | 106/106 | 215/239 | 3 | 37/37 | 54/56 |
+| Matched update | 106/106 | 214/239 | 2 | 37/37 | 54/56 |
+| Witness feedback | 106/106 | 215/239 | 2 | 37/37 | 54/56 |
+| Interpolation | 106/106 | 215/239 | 2 | 37/37 | 54/56 |
+
+Selection required retaining both exact counts and avoiding new
+text-preserving role errors on both validation sets. Only the parent
+qualified. Its new validation losses were 0.007096 nats/token to Lean
+and 0.020009 in reverse. The older spelling gave 0.011518 and 0.027299.
+The frozen choice made 54 forward and 55 reverse exact holdout
+predictions at 0.020895 and 0.041901 nats/token. Zeroing the output
+head or disabling copying gave zero two-way matches on both protected
+sets. No model size change or improvement in holdout matches followed.
+
+Before protected evaluation, Lean checked 53 of 60 training packets
+exact in both directions. Both proof recipes targeted the same goal.
+The 29-byte proof gained probability from 0.5 to 0.80261 against
+the 101-byte version. The policy changed no model weights. The locked
+evaluation checked 91 distinct exact forward terms among 93 enrolled
+occurrences, sharing identical terms between models. No reference
+substitution was used for misses. The two builds produced 322 and 459
+empty axiom reports. Preparation took 382.43 seconds, fitting and
+selection 67.84, policy work 5.88 and evaluation 27.38 on this host.
+
+Restore seven release directories by the following manifest pins under
+`$R`. The five inputs are the original proof, coordinates, projections,
+original model and reservations. The new cache is `training` and
+the new model archive is `weights`. Use the release inventory above
+to locate each. Run from the Datasets repository root.
+
+```bash
+python scripts/ops/legal_ir/run_uscode_formal_logic.py release check-reservation-snapshots \
+  --proof "$R/proof" --proof-sha256 d1da75007fffeb028daa8832ff283d3f8922eb995de8504ff0b9d70f88cf6495 \
+  --coordinates "$R/coordinates" --coordinates-sha256 86b8e113e1f0d6e7302b505627b6a9179868ff4970e8360e1e50d16fed49e325 \
+  --projections "$R/projections" --projections-sha256 5f2df68c56819bd912cdedf43769999a2a07ea100d8c26fa902ba287414c2cb7 \
+  --model "$R/model" --model-sha256 c8061d81f9051ee6ba8710ebd0bfc78121e1d00b8f500a7b862a6dcbaa2d6bd6 \
+  --reservations "$R/reservations" --reservations-sha256 90cc3e01b30854f853ab8d80d48f843df4f82a415463de166ff35b44ebe34010 \
+  --training "$R/training" --training-sha256 22fe6fc6c26895f8f5a9a1e17763516da44b89ad9cfeed2b9f073426bf652033 \
+  --weights "$R/weights" --weights-sha256 99cebd9752bd942d0359cee7dbf43e4e4899290471a7df48a00e23ed6c25a063
+```
+
+This regenerates the training schedule, witnesses, donor and midpoint
+checks, all final free predictions and cycles, historical declaration
+sources, process joins, proof lengths and policy. It uses the recorded
+partition assignments. It neither authorizes training nor executes
+archived objects. Use the original source census and frozen partition
+file with `fit-reservations` for a new experiment. Preserve protected
+splits and use a fresh output directory. The four development pilots
+remain historical records outside the final comparison.
 
 ### Training the nested outline in both directions
 

@@ -25,6 +25,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Replay the restriction decoder](docs/guides/uscode_source_coordinates.md#checking-recovery-of-instrument-restrictions)
+from seven pinned archives. The shared command checks the training
+schedule, generated terms, reverse reconstructions and proof policy
+without updating the weights or executing downloaded objects.
+
 [Reproduce nested expression training and evaluation](docs/guides/uscode_source_coordinates.md#evaluating-nested-reconstructions).
 Use the links for the pinned weights, training proof cache and policy.
 Keep the two operator orderings separate and check every recovered

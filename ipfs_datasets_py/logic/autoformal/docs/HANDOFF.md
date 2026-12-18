@@ -887,6 +887,14 @@ After query overlap the union grows by 1,142 to 456,915 of 771,908.
 Keep unresolved terms, alternate proofs and opposition under specific
 assumptions separate from a finding of inconsistency in law.
 
+[Reproduce the instrument restriction experiment](guides/uscode_source_coordinates.md#checking-recovery-of-instrument-restrictions)
+with `check-reservation-snapshots`. The recovered parent remains the
+selected checkpoint. The reversible comma encoding recovered two
+validation examples. All five arms retained the same two holdout
+misses. Training improved the contrastive reward and lost older
+matches. Keep all five arms and the four earlier pilots. Never count
+the 91 evaluation readbacks as new source coverage.
+
 [Verify the ground cache](guides/uscode_source_coordinates.md#replaying-ground-predictions-after-the-verifier-change)
 with `check-snapshot-feedback --refresh … --policy …` and all six pins.
 The trained length preference replays on 76 train examples only.

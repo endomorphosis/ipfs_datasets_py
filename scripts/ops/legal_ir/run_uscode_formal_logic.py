@@ -330,6 +330,11 @@ def release_main(argv: list[str]) -> int:
     for kind in ("model","policy","proof","items","coordinates","training","weights","evaluation"):
         tree_check.add_argument("--"+kind,type=Path,required=True)
         tree_check.add_argument("--"+kind+"-sha256",required=True)
+    reservation_check=commands.add_parser("check-reservation-snapshots",
+                                            help="replay restored restriction forecasts and proof rewards offline")
+    for key in ("proof","coordinates","projections","model","reservations","training","weights"):
+        reservation_check.add_argument("--"+key,type=Path,required=True)
+        reservation_check.add_argument("--"+key+"-sha256",required=True)
     offline = commands.add_parser("check-snapshot-feedback", help="reconstruct archived train forecasts and rewards")
     nominals = commands.add_parser("nominals", help="compare noun restrictions in the locally rebuilt corpus")
     trees_in = commands.add_parser("tree-pairs", help="bind indented text and checked nested expressions")
@@ -1259,6 +1264,17 @@ def release_main(argv: list[str]) -> int:
                     rebuilt=args.rebuilt, rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
                     source_milestone=args.source_milestone, release=args.release, out=args.out)
                 print(json.dumps(result, sort_keys=True))
+                return 0
+        if args.command=="check-reservation-snapshots":
+            from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+            with acquire_resource_lease(ResourceLane.VALIDATION,cpu_slots=1,memory_mb=4850,
+                                        child_process_slots=0,timeout=600):
+                import torch
+                torch.set_num_threads(1)
+                result=feedback.replay_reservation_snapshots(**{key+suffix:getattr(args,key+suffix)
+                    for key in ("proof","coordinates","projections","model","reservations","training","weights")
+                    for suffix in ("","_sha256")})
+                print(json.dumps(result,sort_keys=True))
                 return 0
         if args.command in ("check-noun-snapshots","check-tree-snapshots"):
             with acquire_resource_lease(ResourceLane.VALIDATION,cpu_slots=1,memory_mb=4450,

@@ -2178,3 +2178,80 @@ def test_reservation_lock_rejects_a_changed_policy_before_protected_inference(tm
     (tmp_path/"policy.json").write_text("{}")
     with pytest.raises(ValueError,match="invalid reservation lock"):
         pr._reservation_evaluate(tmp_path,{},None,None,selection,lock,{"recipe":"reuse"},None)
+
+
+def test_reservation_replay_membership_cannot_authorize_training():
+    fields=_attr_example()
+    body=pr.pairs._attr_prose(fields)
+    sample=dict(id="case",source="case",cluster="cluster",parents=[dict(parent="S",split="train")],
+                split="train",wording=body,sha256=pr.sha(body.encode()),term=pr.pairs.attribution_term(fields))
+    assert pr._reservation_membership([sample],"train")==["S"]
+
+    class Denied:
+        def authorize(self,operation,parents):
+            assert operation==pr.pairs._OPERATIONS["train"] and parents==["S"]
+            raise ValueError("not authorized")
+
+    with pytest.raises(ValueError,match="not authorized"):
+        pr._authorize_reservations([sample],"train",Denied())
+    for mutation in (dict(split="canary"),dict(parents=[]),dict(sha256="f"*64),dict(source="other")):
+        with pytest.raises(ValueError,match="different source"):
+            pr._reservation_membership([dict(sample,**mutation)],"train")
+    with pytest.raises(ValueError,match="different source"):
+        pr._reservation_membership([sample,sample],"train")
+
+
+def test_reservation_archive_matches_fresh_free_sequences_including_misses(monkeypatch):
+    import copy
+
+    prediction=dict(id="occurrence",both_exact=False,encode=dict(target_access=False),
+                    decode=dict(target_access=False),through_prose=dict(value="a different role"))
+    original=dict(seconds=3.0,predictions=[prediction],counts=dict(readings=1,both_exact=0),weights="weights")
+    def compare(stored):
+        summary={k:v for k,v in stored.items() if k!="predictions"}
+        summary["sha256"]=pr.sha(pr.wire(stored))
+        return pr._reservation_replay_score({},[{}],stored,summary)
+
+    monkeypatch.setattr(pr.pairs,"_instrument_metrics",lambda *a,**k:dict(original,seconds=0.25))
+    assert compare(original)==[prediction]
+    for change in (dict(id="other"),dict(both_exact=True),dict(through_prose=dict(value="new")),
+                   dict(encode=dict(target_access=True))):
+        altered=copy.deepcopy(original)
+        altered["predictions"][0].update(change)
+        with pytest.raises(ValueError,match="archived instrument forecasts"):
+            compare(altered)
+    for change in (dict(weights="changed"),dict(seconds=-1.0),dict(extra=0)):
+        with pytest.raises(ValueError,match="archived instrument forecasts"):
+            compare(dict(original,**change))
+    with pytest.raises(ValueError,match="ambiguous"):
+        pr._reservation_replay_score({},[],{}, {},legacy=True,ablation="disable_copy")
+
+
+def test_reservation_archive_zero_ablation_runs_on_copy(monkeypatch):
+    model={"state":"trained"}
+    result=dict(predictions=[dict(encode=dict(target_access=False),decode=dict(target_access=False))],
+                counts=dict(readings=1),seconds=0.0)
+    def run(test,rows,*,ablation):
+        assert test is not model and ablation=="zero_output_head"
+        test["state"]="cleared"
+        return result
+    monkeypatch.setattr(pr.pairs,"_instrument_metrics",run)
+    summary=dict(counts=result["counts"],seconds=0.0,sha256=pr.sha(pr.wire(result)))
+    pr._reservation_replay_score(model,[{}],result,summary,ablation="zero_output_head")
+    assert model["state"]=="trained"
+    with pytest.raises(ValueError,match="archived instrument forecasts"):
+        pr._reservation_replay_score(model,[{}],result,dict(summary,sha256="x"*64),ablation="zero_output_head")
+
+
+def test_reservation_replay_rejects_disjoint_policy_or_missing_control():
+    lock=dict(winner="frozen")
+    record=dict(lock_sha256=pr.sha(pr.wire(lock)),observations={"canary":{},"holdout":{}},**pr._RESERVATION_LIMITS)
+    body=pr.pairs._attr_prose(_attr_example())
+    row=dict(id="test",source="test",parents=[dict(parent="S",split="canary")],cluster="cluster",
+             split="canary",wording=body,sha256=pr.sha(body.encode()),term=pr.pairs.attribution_term(_attr_example()))
+    def evaluate(choice):
+        pr._reservation_replay_evaluation(None,None,None,lambda path:record,{"frozen":{}},{"canary":[row]},choice)
+    with pytest.raises(ValueError,match="different protected enrollment"):
+        evaluate(dict(winner="matched"))
+    with pytest.raises(ValueError,match="missing instrument controls"):
+        evaluate(lock)
