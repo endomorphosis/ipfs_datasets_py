@@ -370,3 +370,88 @@ def test_writer_removes_only_its_manifest_if_final_readback_fails(tmp_path, monk
         exchange.write_graph_bundle(snapshot(), path)
     assert not (path / "manifest.json").exists()
     assert (path / "snapshot.json").exists()
+
+
+def _change_bundle_member(path, damage):
+    original = path.read_bytes()
+    if damage == "equal-replacement":
+        replacement = path.with_name("replacement")
+        replacement.write_bytes(original)
+        replacement.replace(path)
+    else:
+        with path.open("r+b") as stream:
+            stream.write(bytes([original[0] ^ 1]))
+
+
+@pytest.mark.parametrize("member", sorted(exchange.BUNDLE_FILES))
+@pytest.mark.parametrize("damage", ["same-size-write", "equal-replacement"])
+def test_bundle_load_checks_member_generations_after_decoding(tmp_path, monkeypatch, member, damage):
+    path, manifest, _ = bundle(tmp_path)
+    decode = exchange._read_parquet
+
+    def decode_then_change(raw, name, rows):
+        result = decode(raw, name, rows)
+        if name == exchange.EDGES_FILE:
+            _change_bundle_member(path / member, damage)
+        return result
+
+    monkeypatch.setattr(exchange, "_read_parquet", decode_then_change)
+    with pytest.raises(CorpusContractError, match="bundle member generation changed: " + member):
+        read(path, manifest)
+
+
+@pytest.mark.parametrize("damage", ["same-size-write", "equal-replacement"])
+def test_bundle_writer_checks_payload_before_publishing_manifest(tmp_path, monkeypatch, damage):
+    path = tmp_path / "uncommitted"
+    decode = exchange._read_content
+    link = os.link
+    publications = []
+
+    def decode_then_change(*args):
+        result = decode(*args)
+        _change_bundle_member(path / exchange.NODES_FILE, damage)
+        return result
+
+    def observe_link(source, destination, **kwargs):
+        if destination == exchange.MANIFEST_FILE:
+            publications.append(destination)
+        return link(source, destination, **kwargs)
+
+    monkeypatch.setattr(exchange, "_read_content", decode_then_change)
+    monkeypatch.setattr(exchange.os, "link", observe_link)
+    with pytest.raises(CorpusContractError):
+        exchange.write_graph_bundle(snapshot(), path)
+    assert publications == []
+    assert not (path / exchange.MANIFEST_FILE).exists()
+
+
+def test_bundle_writer_refuses_equal_replacement_of_staged_manifest(tmp_path, monkeypatch):
+    path = tmp_path / "changed-stage"
+    write = exchange._write_file
+
+    def write_then_replace(descriptor, name, raw):
+        generation = write(descriptor, name, raw)
+        if name == ".manifest.pending":
+            _change_bundle_member(path / name, "equal-replacement")
+        return generation
+
+    monkeypatch.setattr(exchange, "_write_file", write_then_replace)
+    with pytest.raises(CorpusContractError, match="bundle member generation changed: .manifest.pending"):
+        exchange.write_graph_bundle(snapshot(), path)
+    assert not (path / exchange.MANIFEST_FILE).exists()
+
+
+def test_bundle_writer_cannot_publish_a_substituted_stage(tmp_path, monkeypatch):
+    path = tmp_path / "substituted-stage"
+    link = os.link
+
+    def replace_before_link(source, destination, **kwargs):
+        if destination == exchange.MANIFEST_FILE:
+            _change_bundle_member(path / ".manifest.pending", "equal-replacement")
+        return link(source, destination, **kwargs)
+
+    monkeypatch.setattr(exchange.os, "link", replace_before_link)
+    with pytest.raises(CorpusContractError):
+        exchange.write_graph_bundle(snapshot(), path)
+    assert not (path / exchange.MANIFEST_FILE).exists()
+    assert (path / ".manifest.pending").is_file()
