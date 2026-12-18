@@ -4914,6 +4914,85 @@ readers, leaving 120,671 without either a prior anchor or a whole-item
 link. Retain the empty `usc50A.xml` book. The direct reading count
 remains 352,937 of 771,908. Item links add no direct or legal coverage.
 
+### Which list consequences follow for an item?
+
+Run after `group-items` with the same receipt chain and a fresh destination.
+
+```bash
+"${usc[@]}" group-forces "${ground[@]}" \
+  --nominals "$WORK/nominals" --nominals-sha256 "$(file_pin "$WORK/nominals/receipt.json")" \
+  --items "$WORK/group-items" --items-sha256 "$(file_pin "$WORK/group-items/receipt.json")" \
+  --out "$WORK/forces"
+```
+
+The ordinary modal case treats the group as the entire positive conduct
+of one candidate rule. An item always retains its source position. For
+a shared ideal relation, a duty or permission for A and B implies the
+corresponding duty or permission for A. A prohibition of A and B does
+not by itself prohibit A. If A is sufficient for the group, forbidding
+the group forbids A. The cases for denied permission, no duty and
+permitted omission have the same direction as the prohibition. They
+retain different operators. Interpreting only the output direction
+would lose those distinctions.
+
+* `USCodeForces.perItem` uses the existing trees, relational FOL
+  translation and the projected deontic formula. Both paths to the
+  pointwise result share the underlying necessity and sufficiency
+  lemmas. `needShared` gives a counterexample for arbitrary operators.
+  An opposed active permission and denial clash. An opposed duty and
+  prohibition need a live ideal witness. Separate or inactive contexts
+  need not disagree.
+* `perGate` changes the external applicability condition only. Restricting
+  the triggering event weakens a conditional requirement. An exception
+  reverses this direction. The retained conditional and joint payloads
+  require separate checks.
+* `perDefinition` preserves equivalence, inclusion or exclusion. For
+  exclusion a sufficient item implies **nonmembership** in the head.
+  No rule is inferred from an anonymous or opaque introduction.
+
+In `links.tsv.gz`, join by member, block, lane, base and position to
+`edges.tsv.gz`. The first pair is necessary/sufficient in the positive
+tree. For modal and qualified rows the second pair tests group rule
+implies item rule, then the reverse. For a definition use the signed head, positive for inclusion and
+equivalence and negative for exclusion. The first bit tests whether
+that head implies the item and the second tests the reverse. A zero is a missing implication in this interpretation.
+The external gate may bind a different part of the text. These links
+do not assume distribution, interchangeable bearers, or one governing
+reading. A missing root connector has two rows per reading. A printed
+connector is held fixed.
+
+| Conditioned family | First direction only | Second only | Neither |
+|---|---:|---:|---:|
+| Whole conduct | 134,981 | 42,503 | 5,301 |
+| External gate | 4,370 | 5,999 | 820 |
+| Definition | 19,957 | 14,190 | 5,833 |
+
+`frames.json` records a finite witness for each possible response pair.
+Set every leaf false or true, remove the chosen item, or assert just
+that item. The last bit supplies the conduct for a qualified rule or
+the positive head for a definition. It is unused for a plain modal.
+For exclusion, the first observable in these finite tests is the
+negated head. The first implication always fails for a one-sided
+exclusion. These are controlled countermodels to an implication,
+not real-world contradictions. The Python evaluator and native Lean
+reader agreed for all 72 profiles and 101,970 group occurrences.
+The 27 declarations had empty axiom reports. Building took 0.66 seconds
+and readback 69.14 seconds, excluding verification of parents.
+The first proof probe omitted explicit contexts from two Lean applications
+and failed. The first successful corpus pass used a positive head in a
+disabled direction of exclusion. The second pass uses the signed head
+in both directions and reproduced all observed rows.
+
+The 233,954 candidate links cover 192,891 named item occurrences.
+At least one direction holds on at least one reading for 182,738.
+The other 10,153 have neither. The 159,667 anonymous occurrences
+get no link. For unique parts, use `parts.tsv.gz`. Of 195,464
+otherwise open whole items, 126,801 have at least one named parent.
+Among those, 22,020 have multiple parents and 14,606 vary in direction
+across parents or readings. The latter two sets overlap. Even matching
+directions can describe different rules. No direct reading is added
+to the 352,937 previously counted.
+
 ### Training the nested outline in both directions
 
 The checked item archive is available in

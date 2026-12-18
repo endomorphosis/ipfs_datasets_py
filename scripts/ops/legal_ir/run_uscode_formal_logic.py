@@ -342,7 +342,9 @@ def release_main(argv: list[str]) -> int:
     tree_supervised = (tree_update, tree_pack, tree_recover, tprove, tlearn, teval)
     for selector in tree_supervised:
         selector.add_argument("--adjacent",action="store_true",help="use operator-adjacent nested checkpoints")
-    for selector in (trees_in,*tree_supervised):
+    forces=commands.add_parser("group-forces",help="compare directional consequences of coordinated rules")
+    forces.add_argument("--out",type=Path,required=True)
+    for selector in (trees_in,*tree_supervised,forces):
         selector.add_argument("--items",type=Path,required=True)
         selector.add_argument("--items-sha256",required=True)
     def outline_options():
@@ -369,11 +371,11 @@ def release_main(argv: list[str]) -> int:
         cmd.add_argument("--evidence",type=Path,required=True)
         cmd.add_argument("--evidence-sha256",required=True)
     neval=commands.add_parser("evaluate-nouns",help="check frozen noun predictions and local stability in Lean")
-    for selector in (trees_in,*tree_supervised,items,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,forces,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--rebuilt", type=Path, required=True)
         selector.add_argument("--rebuilt-sha256", required=True)
         selector.add_argument("--lake", type=Path, required=True)
-    for selector in (trees_in,*tree_supervised,items,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,forces,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--nominals", type=Path, required=True)
         selector.add_argument("--nominals-sha256", required=True)
     for selector in (*tree_supervised,nupdate,npackage,nresume,nprove,nlearn,neval):
@@ -386,7 +388,7 @@ def release_main(argv: list[str]) -> int:
                     rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
                     nominals=args.nominals, nominals_sha256=args.nominals_sha256)
     nominals.add_argument("--out", type=Path, required=True)
-    for selector in (trees_in,*tree_supervised,items,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,forces,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
         for kind in ("proof", "coordinates", "projections"):
             selector.add_argument("--" + kind, type=Path, required=True)
             selector.add_argument("--" + kind + "-sha256", required=True)
@@ -1196,11 +1198,15 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"passed": result["passed"], "counts": result["counts"],
                                   "sha256": uslm.file_sha(args.out/"receipt.json")}, sort_keys=True))
                 return 0
-        if args.command == "group-items":
+        if args.command in ("group-items","group-forces"):
             from ipfs_datasets_py.logic.autoformal import corpus_index
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=7200,
                                         child_process_slots=2, timeout=600):
-                result = corpus_index.build_group_items(out=args.out, **noun_options())
+                if args.command=="group-forces":
+                    result=corpus_index.build_group_forces(out=args.out,items=args.items,
+                                                          items_sha256=args.items_sha256,**noun_options())
+                else:
+                    result=corpus_index.build_group_items(out=args.out, **noun_options())
                 print(json.dumps({"passed": result["passed"], "counts": result["counts"],
                                   "sha256": uslm.file_sha(args.out/"receipt.json")}, sort_keys=True))
                 return 0 if result["passed"] else 1

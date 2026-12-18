@@ -442,3 +442,105 @@ def test_receipt_requires_full_counterexample_and_coverage_replay():
     for key, value in changes + [(x, True) for x in ci._ITEM_OPEN]:
         with pytest.raises(ValueError):
             ci._item_recheck({**header, key: value}, generated, names, source, reader)
+
+
+@pytest.mark.parametrize("bits",["10","01","00"])
+def test_force_implications_use_modality_scope_and_countermodels(bits):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+
+    for reading in contrast._MODAL_FORMS:
+        for family,q,answer in (("modal","",bits if reading in ("required","allowed") else bits[::-1]),
+                                ("qualified","condition",bits[::-1]),("qualified","exception",bits)):
+            result=ci._force_case(family,reading,q,bits)
+            assert result["links"]==answer
+            assert {"00","11"}<=result["witnesses"].keys()
+            for bit,witness in enumerate(("10","01")):
+                assert (witness in result["witnesses"])==(answer[bit]=="0")
+    assert ci._force_case("definition","equivalence","",bits)["links"]==bits
+    for sign in ("inclusion","exclusion"):
+        assert ci._force_case("definition",sign,"",bits)["links"]=="0"+bits[-1]
+
+
+def test_force_anonymous_heads_are_not_promoted_and_ambiguity_is_not_resolved():
+    _,_,profiles=ci._force_cases()
+    choices={j:ci._item_cases(*ci._flat_items(2),j) for j in ("and","or")}
+    lead=["id","g1","0,1,2","","modal","PN",""]
+    codes,family,links=ci._force_links(profiles,"f2",choices,"intro",lead)
+    assert family=="modal" and codes.startswith("forbidden,noPermission,allowedOmission|and=")
+    assert links=={k:[("and","10",("01","01","01")),("or","01",("10","10","10"))] for k in (1,2)}
+    # Two alternatives for a missing connector must survive even if they have the same text.
+    assert "|or=" in codes
+    lead[3:]=["and","definition","equivalence",""]
+    assert ci._force_links(profiles,"f2",choices,"group",lead)==("-","group",{})
+    assert ci._force_links(profiles,"n1",choices,"opaque",["id","-","-","or","-","-","-"])==("-","opaque",{})
+    for change in ([3,"if"],[4,"modal"],[5,"open"],[6,"condition"]):
+        i,value=change
+        bad=lead.copy()
+        bad[i]=value
+        with pytest.raises(ValueError):
+            ci._force_links(profiles,"f2",choices,"group",bad)
+    with pytest.raises(ValueError):
+        ci._force_case("modal","allowed","","11")
+
+
+def test_force_rejects_directionally_wrong_rule_and_retains_nested_controls(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+
+    _,_,profiles=ci._force_cases()
+    shape,edges=ci._item_shape("2.1.1.2,0,2.0.1.2,0,0")
+    layout={j:ci._item_cases(shape,edges,j) for j in ("and","or")}
+    lead=["id","g1","1,3,5","and","modal","O",""]
+    _,_,answers=ci._force_links(profiles,"n1",layout,"intro",lead)
+    assert answers=={1:[("and","10",("10",))],3:[("and","00",("00",))],4:[("and","00",("00",))]}
+    monkeypatch.setattr(contrast,"_list_bits",lambda *args:(True,True))
+    with pytest.raises(ValueError,match="vacuous"):
+        ci._force_cases()
+
+
+def test_force_reader_proves_direct_and_derived_paths_without_new_axioms():
+    code,names=ci._force_proofs()
+    for theorem in ("perItem","perGate","perDefinition","liftNecessary","liftSufficient",
+                    "directNecessary","directSufficient","permissionConflict","dutyConflictAt","dutyVacant",
+                    "inactivePair","failedGate","failedSufficient","failedNecessary","headClash","needShared"):
+        assert names["USCodeForces."+theorem]=="USCodeForces.lean"
+    assert len(names)==code.count("#print axioms")
+    assert "→ nameResult d Head → y" in code and "→ y → nameResult d Head" in code
+    assert not any(k in code for k in ("native_decide","sorry","admit"))
+    reader=ci._force_reader()
+    for fn in ("attached shapes parts","auditCase","USCodeForces.casesTable","USCodeItems.layouts",
+               "forceCase","truth f","claimB","gateLinks","links r","readMode"):
+        assert fn in reader
+    table,expected,profiles=ci._force_cases()
+    assert len(profiles)==len(table.splitlines())==len(expected.splitlines())==72
+    files={v:u.sha(table) for v in ci._FORCE_FILES}
+    header=dict(counts={"rows":72},files=files,source_sha256=u.sha(code.encode()),
+        theorems_sha256=u.sha(u.wire(names)),dispatch=dict(rows=72,source_sha256=u.sha(reader.encode()),
+        expected_sha256=u.sha(expected),observed_sha256=u.sha(expected)),**dict.fromkeys(ci._FORCE_OPEN,False))
+    bundle=(files,table,expected,{"rows":72})
+    ci._force_check(header,bundle,code,names,reader)
+    for change in [dict(credited_as_direct=True),dict(force_distributed=True),dict(counts={"rows":71}),
+                   dict(interpretation_selected=True),dict(files={}),dict(theorems_sha256=u.sha(b""))]:
+        with pytest.raises(ValueError):
+            ci._force_check({**header,**change},bundle,code,names,reader)
+
+
+def test_group_forces_cli_requires_pinned_item_reader(tmp_path,monkeypatch):
+    from contextlib import nullcontext
+    from scripts.ops.legal_ir import run_uscode_formal_logic as cli
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_source_lease as leases
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as scheduler
+    monkeypatch.setattr(leases,"source_lease",lambda *a,**kw:nullcontext())
+    monkeypatch.setattr(scheduler,"acquire_resource_lease",lambda *a,**kw:nullcontext())
+    seen={}
+    def fake(**kwargs):
+        seen.update(kwargs)
+        return {"passed":True,"counts":{}}
+    monkeypatch.setattr(ci,"build_group_forces",fake)
+    monkeypatch.setattr(u,"file_sha",lambda p:"sample")
+    args=["group-forces","--lake",str(tmp_path/"lake"),"--out",str(tmp_path/"out")]
+    for k in ("proof","coordinates","projections","rebuilt","nominals","items"):
+        args.extend(["--"+k,str(tmp_path/k),"--"+k+"-sha256",k])
+    with pytest.raises(SystemExit):
+        cli.release_main(args[:-2])
+    assert not seen
+    assert cli.release_main(args)==0 and seen["items"]==tmp_path/"items" and seen["items_sha256"]=="items"

@@ -639,6 +639,12 @@ and unspecified connectors, counterexamples and pivotal assignments.
 Use `parts.tsv.gz` for unique counts. The 195,464 whole-item links
 among previously unanchored parts still have open predicate meanings.
 
+[Check implications under each rule](guides/uscode_source_coordinates.md#which-list-consequences-follow-for-an-item)
+with `group-forces`. Of 126,801 previously unanchored whole items with
+a named parent, 14,606 varied in direction by reading or parent.
+The 27 Lean declarations require the stated common context. Keep the
+72 model checks apart from the 101,970 list occurrences.
+
 [Train the nested outline](guides/uscode_source_coordinates.md#training-the-nested-outline-in-both-directions)
 with `tree-pairs` and `fit-trees`. Compare the recovered operators,
 including mixed connective groups, as well as literal reconstruction.

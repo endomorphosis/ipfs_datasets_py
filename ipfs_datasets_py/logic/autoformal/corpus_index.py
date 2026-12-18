@@ -2589,3 +2589,740 @@ def local_group_items(*, items, items_sha256, **local):
     require(file_sha(directory/"receipt.json") == items_sha256 and _item_producers() == header["producers"],
             "group producer or receipt changed")
     return receipt, objects, exe
+
+
+# Lift the previously checked pointwise implications through the source operator.
+_FORCE_LOGIC = r'''import USCode
+import USCodeItems
+import USCodeMeanings
+import USCodeQualification
+
+namespace USCodeForces
+open USCodeItems USCodeNested USCodeBody USCodeModal LegalRelationalAstPreservation
+set_option autoImplicit false
+
+-- Same bearer, evaluation time and relation at both ends.
+-- The sign refers to the positive action before interpreting omission.
+def positive : Reading → Bool
+  | .required | .allowed => true
+  | .forbidden | .requiredOmission | .allowedOmission | .noPermission | .noDuty => false
+
+def maps (b : Bool) (P Q : Prop) : Prop := if b then P → Q else Q → P
+
+variable {E A : Type} (c : Context E) (i : Nat → Nat → Prop) (e : E) (t : Nat)
+
+def after (p : E → Nat → Prop) : Context E := shared {c with conduct := p} i
+
+def forced (r : Reading) (p : E → Nat → Prop) : Prop :=
+  projected r (after c i p) e t
+
+theorem move (p q : E → Nat → Prop) (step : ∀ x u, p x u → q x u) (r : Reading) :
+    maps (positive r) (forced c i e t r p) (forced c i e t r q) := by
+  cases r
+  · exact fun h x hx u hu => step x u (h x hx u hu)
+  · intro h x hx
+    obtain ⟨u,hu,hp⟩ := h x hx
+    exact ⟨u,hu,step x u hp⟩
+  · exact fun h x hx u hu hp => h x hx u hu (step x u hp)
+  · exact fun h x hx u hu hp => h x hx u hu (step x u hp)
+  · intro h x hx pack
+    obtain ⟨u,hu,hp⟩ := pack
+    exact h x hx ⟨u,hu,step x u hp⟩
+  · intro h x hx
+    obtain ⟨u,hu,hn⟩ := h x hx
+    exact ⟨u,hu,fun hp => hn (step x u hp)⟩
+  · exact fun h x hx allP => h x hx (fun u hu => step x u (allP u hu))
+
+variable (a : Interpretation E A) (names : Nat → String) (tree : Tree) (s : Option Nat) (k : Nat)
+
+def whole (x : E) (u : Nat) : Prop := Expression a x u names tree s
+def leaf (x : E) (u : Nat) : Prop := a.atom (names k) [x] u
+
+theorem liftNecessary (r : Reading) (h : tree.read s (missing k) = false) :
+    maps (positive r) (forced c i e t r (whole a names tree s))
+                       (forced c i e t r (leaf a names k)) :=
+  move c i e t _ _ (fun x u => itemFromGroup a x u names tree s k h) r
+
+theorem liftSufficient (r : Reading) (h : tree.read s (alone k) = true) :
+    maps (positive r) (forced c i e t r (leaf a names k))
+                       (forced c i e t r (whole a names tree s)) :=
+  move c i e t _ _ (fun x u => groupFromItem a x u names tree s k h) r
+
+-- A second route unfolds the translation and applies the same tree lemmas.
+theorem directNecessary (r : Reading) (h : tree.read s (missing k) = false) :
+    maps (positive r) (forced c i e t r (whole a names tree s))
+                       (forced c i e t r (leaf a names k)) :=
+  move c i e t _ _ (fun x u y => need tree s k _ h ((translation names tree s a x u).mp y)) r
+
+theorem directSufficient (r : Reading) (h : tree.read s (alone k) = true) :
+    maps (positive r) (forced c i e t r (leaf a names k))
+                       (forced c i e t r (whole a names tree s)) :=
+  move c i e t _ _ (fun x u y => (translation names tree s a x u).mpr (enough tree s k _ h y)) r
+
+-- For the converse use one active bearer and a nonempty shared ideal.
+def point (P : Prop) : Context Unit :=
+  ⟨fun _ _ => True,fun _ _ => True,fun _ _ => P,fun _ _ => False,fun _ _ => False,fun _ _ => False⟩
+
+def test (r : Reading) (P : Prop) : Prop :=
+  forced (point P) (fun _ _ => True) () 0 r (fun _ _ => P)
+
+theorem separate (r : Reading) {P Q : Prop} (hp : P) (hq : ¬ Q) :
+    ¬ maps (positive r) (test r P) (test r Q) := by
+  cases r
+  · exact fun h => hq (h (fun _ _ _ _ => hp) () ⟨True.intro,True.intro⟩ 0 True.intro)
+  · intro h
+    obtain ⟨_,_,q⟩ := h (fun _ _ => ⟨0,True.intro,hp⟩) () ⟨True.intro,True.intro⟩
+    exact hq q
+  · exact fun h => h (fun _ _ _ _ => hq) () ⟨True.intro,True.intro⟩ 0 True.intro hp
+  · exact fun h => h (fun _ _ _ _ => hq) () ⟨True.intro,True.intro⟩ 0 True.intro hp
+  · exact fun h => h (fun _ _ w => Exists.elim w (fun _ a => hq a.2)) ()
+      ⟨True.intro,True.intro⟩ ⟨0,True.intro,hp⟩
+  · intro h
+    obtain ⟨_,_,n⟩ := h (fun _ _ => ⟨0,True.intro,hq⟩) () ⟨True.intro,True.intro⟩
+    exact n hp
+  · exact fun h => h (fun _ _ y => hq (y 0 True.intro)) () ⟨True.intro,True.intro⟩ (fun _ _ => hp)
+
+theorem failedNecessary (r : Reading) (h : tree.read s (missing k) = true) :
+    ¬ maps (positive r) (test r (tree.meaning s (fun j => missing k j = true)))
+                        (test r (missing k k = true)) :=
+  let pair := counterNeed tree s k h
+  separate r pair.1 (fun y => Bool.noConfusion (pair.2.symm.trans y))
+
+theorem failedSufficient (r : Reading) (h : tree.read s (alone k) = false) :
+    ¬ maps (positive r) (test r (alone k k = true))
+                        (test r (tree.meaning s (fun j => alone k j = true))) :=
+  let pair := counterEnough tree s k h
+  separate r pair.1 pair.2
+
+-- Conditional clashes need a common active case. Duty also needs seriality.
+theorem permissionConflict (x : E) (cat : c.category x t) (ap : c.applies x t)
+    (h : tree.read s (missing k) = false)
+    (yes : forced c i e t .allowed (whole a names tree s))
+    (no : forced c i e t .noPermission (leaf a names k)) : False :=
+  directConflict (c := after c i (leaf a names k)) (e := e) x cat ap (liftNecessary c i e t a names tree s k .allowed h yes) no
+
+theorem dutyConflictAt (x : E) (cat : c.category x t) (ap : c.applies x t)
+    (h : tree.read s (missing k) = false)
+    (yes : forced c i e t .required (whole a names tree s))
+    (no : forced c i e t .forbidden (leaf a names k)) (live : ∃ u, i t u) : False := by
+  obtain ⟨u,hu⟩ := live
+  exact no x ⟨cat,ap⟩ u hu (liftNecessary c i e t a names tree s k .required h yes x ⟨cat,ap⟩ u hu)
+
+theorem dutyVacant (p q : E → Nat → Prop) (empty : ∀ u, ¬ i t u) :
+    forced c i e t .required p ∧ forced c i e t .forbidden q :=
+  ⟨fun _ _ u hu => (empty u hu).elim,fun _ _ u hu => (empty u hu).elim⟩
+
+theorem inactivePair (p q : E → Nat → Prop) (r w : Reading)
+    (off : ∀ x, ¬ (c.category x t ∧ c.applies x t)) :
+    forced c i e t r p ∧ forced c i e t w q :=
+  ⟨inactive (after c i p) e t off r,inactive (after c i q) e t off w⟩
+
+-- Directional definitions use the original Means connective. For exclusion,
+-- the sign of the conclusion changes, never the direction of the arrow.
+variable (x : E) (Head : Prop)
+
+theorem fromHead (rule : USCodeMeanings.Means .equivalence Head (whole a names tree s x t))
+    (h : tree.read s (missing k) = false) : Head → leaf a names k x t :=
+  definitionElim a x t names tree s k rule.mp h
+
+theorem identify (rule : USCodeMeanings.Means .equivalence Head (whole a names tree s x t))
+    (h : tree.read s (alone k) = true) : leaf a names k x t → Head :=
+  definitionIntro a x t names tree s k rule.mpr h
+
+theorem includeHead (rule : USCodeMeanings.Means .inclusion Head (whole a names tree s x t))
+    (h : tree.read s (alone k) = true) : leaf a names k x t → Head :=
+  definitionIntro a x t names tree s k rule h
+
+theorem excludeHead (rule : USCodeMeanings.Means .exclusion Head (whole a names tree s x t))
+    (h : tree.read s (alone k) = true) : leaf a names k x t → ¬ Head :=
+  definitionIntro a x t names tree s k rule h
+
+theorem headClash (add : USCodeMeanings.Means .inclusion Head (whole a names tree s x t))
+    (drop : USCodeMeanings.Means .exclusion Head (whole a names tree s x t))
+    (h : tree.read s (alone k) = true) (yes : leaf a names k x t) : False :=
+  excludeHead t a names tree s k x Head drop h yes
+    (includeHead t a names tree s k x Head add h yes)
+
+-- Only the external gate. The original conditional and joint payload
+-- hypotheses are retained by the source, without these implications.
+open USCodeQualification
+
+def guardPositive : Qualifier → Bool
+  | .condition => false
+  | .exception => true
+
+theorem changeGate (p q : E → Nat → Prop) (step : ∀ y u, p y u → q y u)
+    (g : Qualifier) (r : Reading) :
+    maps (guardPositive g) (expression c p e t g .gate r) (expression c q e t g .gate r) := by
+  cases g
+  · intro h
+    apply (USCodeQualification.projection c p e t .condition .gate r).mpr
+    exact fun y hy => (USCodeQualification.projection c q e t .condition .gate r).mp h y
+      ⟨hy.1,step y t hy.2⟩
+  · intro h
+    apply (USCodeQualification.projection c q e t .exception .gate r).mpr
+    exact fun y hy => (USCodeQualification.projection c p e t .exception .gate r).mp h y
+      ⟨hy.1,fun hp => hy.2 (step y t hp)⟩
+
+theorem necessaryGate (g : Qualifier) (r : Reading) (h : tree.read s (missing k) = false) :
+    maps (guardPositive g) (expression c (whole a names tree s) e t g .gate r)
+      (expression c (leaf a names k) e t g .gate r) :=
+  changeGate c e t _ _ (fun y u => itemFromGroup a y u names tree s k h) g r
+
+theorem sufficientGate (g : Qualifier) (r : Reading) (h : tree.read s (alone k) = true) :
+    maps (guardPositive g) (expression c (leaf a names k) e t g .gate r)
+      (expression c (whole a names tree s) e t g .gate r) :=
+  changeGate c e t _ _ (fun y u => groupFromItem a y u names tree s k h) g r
+
+-- A possible countermodel for a proposed gate implication must
+-- include a failing conclusion. Here the force is always false.
+theorem failedGate (g : Qualifier) {P Q : Prop} (hp : P) (hq : ¬ Q) :
+    ¬ maps (guardPositive g)
+      (eligible g P → False) (eligible g Q → False) := by
+  cases g
+  · exact fun h => h hq hp
+  · exact fun h => h (fun n => n hp) hq
+
+-- For arbitrary deontic operators even a material implication need not lift.
+def reversed : Context Unit :=
+  {point True with obligation := fun p _ => ¬ p 0}
+
+theorem needShared :
+    (∀ x u, (fun (_ : Unit) (_ : Nat) => False) x u → True) ∧
+    projected .required {reversed with conduct := fun _ _ => False} () 0 ∧
+    ¬ projected .required {reversed with conduct := fun _ _ => True} () 0 :=
+  ⟨fun _ _ h => h.elim,fun _ _ h => h,fun h => h () ⟨True.intro,True.intro⟩ True.intro⟩
+
+def signs (b need enough : Bool) : Bool × Bool :=
+  if b then (need,enough) else (enough,need)
+
+def formula (d : USCodeMeanings.Direction) (necessary sufficient : Bool) : Bool × Bool :=
+  match d with
+  | .equivalence => (necessary,sufficient)
+  | .inclusion | .exclusion => (false,sufficient)
+
+theorem outOf (b n y : Bool) (P Q : Prop)
+    (needP : n = true → maps b P Q) (enoughP : y = true → maps b Q P) :
+    ((signs b n y).1 = true → P → Q) ∧ ((signs b n y).2 = true → Q → P) := by
+  cases b
+  · exact ⟨enoughP,needP⟩
+  · exact ⟨needP,enoughP⟩
+
+def links (r : Reading) (n y : Bool) := signs (positive r) n y
+def gateLinks (g : Qualifier) (n y : Bool) := signs (guardPositive g) n y
+
+def necessary := !(tree.read s (missing k))
+def sufficient := tree.read s (alone k)
+
+theorem flipFalse {b : Bool} (h : (!b) = true) : b = false := by
+  cases b
+  · rfl
+  · exact Bool.noConfusion h
+
+theorem perItem (r : Reading) :
+    let answer := links r (necessary tree s k) (sufficient tree s k)
+    let g := forced c i e t r (whole a names tree s)
+    let y := forced c i e t r (leaf a names k)
+    (answer.1 = true → g → y) ∧ (answer.2 = true → y → g) :=
+  outOf _ _ _ _ _ (fun h => liftNecessary c i e t a names tree s k r (flipFalse h))
+      (liftSufficient c i e t a names tree s k r)
+
+theorem perGate (g : Qualifier) (r : Reading) :
+    let answer := gateLinks g (necessary tree s k) (sufficient tree s k)
+    let u := expression c (whole a names tree s) e t g .gate r
+    let v := expression c (leaf a names k) e t g .gate r
+    (answer.1 = true → u → v) ∧ (answer.2 = true → v → u) :=
+  outOf _ _ _ _ _ (fun h => necessaryGate c e t a names tree s k g r (flipFalse h))
+      (sufficientGate c e t a names tree s k g r)
+
+def nameResult (d : USCodeMeanings.Direction) (p : Prop) : Prop :=
+  match d with
+  | .exclusion => ¬ p
+  | .inclusion | .equivalence => p
+
+theorem perDefinition (d : USCodeMeanings.Direction)
+    (rule : USCodeMeanings.Means d Head (whole a names tree s x t)) :
+    let answer := formula d (necessary tree s k) (sufficient tree s k)
+    let y := leaf a names k x t
+    (answer.1 = true → nameResult d Head → y) ∧ (answer.2 = true → y → nameResult d Head) := by
+  cases d
+  · exact ⟨fun h => fromHead t a names tree s k x Head rule (flipFalse h),
+           identify t a names tree s k x Head rule⟩
+  · exact ⟨fun h => Bool.noConfusion h,excludeHead t a names tree s k x Head rule⟩
+  · exact ⟨fun h => Bool.noConfusion h,includeHead t a names tree s k x Head rule⟩
+
+def casesTable : String := include_str "cases.tsv"
+end USCodeForces
+'''
+
+
+_FORCE_SCHEMA = "legal-uslm-group-implications/v1"
+_FORCE_FILES = frozenset(("summary.json","cases.tsv","frames.json","links.tsv.gz","parts.tsv.gz"))
+_FORCE_OPEN = (*_ITEM_OPEN,"legal_meaning_verified","action_binding_assumed","force_distributed",
+               "gate_selected","credited_as_direct","interpretation_selected","training_qualified")
+
+
+def _force_proofs():
+    paths = {"USCodeForces."+name:"USCodeForces.lean" for name in
+             re.findall(r"^theorem (\w+)", _FORCE_LOGIC, re.M)}
+    return _FORCE_LOGIC+"".join("#print axioms "+name+"\n" for name in paths),paths
+
+
+def _force_modes(family,mode,qualifier):
+    from . import legal_relational_contrast as contrast
+    from .uscode_uslm import require
+    if family=="definition":
+        require(mode in ("equivalence","inclusion","exclusion") and not qualifier,"unknown head direction")
+        return (mode,)
+    require(((family=="modal" and not qualifier) or
+             (family=="qualified" and qualifier in ("condition","exception"))) and
+            mode in contrast._CUE_READINGS and contrast._CUE_READINGS[mode], "missing group force")
+    return contrast._CUE_READINGS[mode]
+
+
+def _force_case(family,reading,qualifier,bits):
+    """Exhaustive one-point diagrams. Two bits describe an item in a monotone positive tree.
+
+    Equal valuations of all leaves realize 00 and 11. The only possible
+    other witnesses are realized by deleting this item or asserting it alone.
+    Test *both* directions by evaluating the registered source operator.
+    """
+    from . import legal_relational_contrast as contrast
+    from .uscode_uslm import require
+
+    require(bits in ("10","01","00"),"not a proper item")
+    need,enough=map(int,bits)
+    if family=="definition":
+        require(_force_modes(family,reading,qualifier)==(reading,),"unknown definition")
+        forward,backward=need and reading=="equivalence",enough
+    elif family=="modal":
+        letter,inner,outer=contrast._MODAL_FORMS[reading]
+        require(not qualifier,"modal gate")
+        forward,backward=(enough,need) if ((letter=="F") ^ inner ^ outer) else (need,enough)
+    else:
+        require(family=="qualified" and qualifier in ("condition","exception")
+                and reading in contrast._MODAL_FORMS,"unknown rule")
+        forward,backward=(enough,need) if qualifier=="condition" else (need,enough)
+    witnesses={}
+    for assignment,group,item in (("none",False,False),("all",True,True),
+                                   ("missing",not need,False),("alone",bool(enough),True)):
+        for choice in (False,True):
+            if family=="definition":
+                # `choice` marks the positive head, even in an exclusion.
+                if (group!=choice if reading=="equivalence" else group and choice!=(reading=="inclusion")):
+                    continue
+                source,target=(not choice if reading=="exclusion" else choice),item
+            else:
+                def evaluate(value):
+                    marker=lambda flag:[[0,0]] if flag else []
+                    model={"atoms":{"CategoryMarker":marker(True),"AppliesMarker":marker(True),
+                                    "ConductMarker":marker(choice),"Item0":marker(value)},
+                           "modal":{"O":[2],"F":[1],"P":[2]},"worlds":1}
+                    program=(family,1,"gate" if qualifier else "whole",reading,"and",qualifier)
+                    return contrast._list_bits(model,program,1)[0]
+                source,target=evaluate(group),evaluate(item)
+            state=str(int(source))+str(int(target))
+            witnesses.setdefault(state,[assignment,int(choice)])
+    require({"00","11"}<=witnesses.keys() and ("10" not in witnesses)==bool(forward)
+            and ("01" not in witnesses)==bool(backward), "vacuous or unsound group link")
+    code=f"{int(forward)}{int(backward)}"
+    return dict(family=family,reading=reading,qualifier=qualifier,item=bits,links=code,witnesses=witnesses)
+
+
+def _force_cases():
+    from . import legal_relational_contrast as contrast, uscode_definitions as d
+    table,expected,profiles=bytearray(),bytearray(),{}
+    for family in ("modal","qualified","definition"):
+        for qualifier in (("condition","exception") if family=="qualified" else ("",)):
+            for reading in (("equivalence","inclusion","exclusion") if family=="definition" else contrast._MODAL_FORMS):
+                for bits in ("00","10","01"):
+                    key=(family,reading,qualifier,bits)
+                    row=profiles[key]=_force_case(*key)
+                    w=sorted(row["witnesses"])
+                    table.extend(d._tsv(*key))
+                    expected.extend(d._tsv("C",*key,row["links"],",".join(w),
+                        ",".join(tag+str(choice) for tag,choice in (row["witnesses"][k] for k in w))))
+    return bytes(table),bytes(expected),profiles
+
+
+def _force_links(profiles, layout, offered, method, lead):
+    """Index by the exact occurrence. A group placeholder cannot manufacture a norm."""
+    from .uscode_uslm import require
+    _,label,ids,join,family,mode,qual=lead
+    require(join in ("","and","or") and method in ("intro","group","opaque","description","continuation"),
+            "invalid mapping")
+    if method in ("group","opaque"):
+        require((method=="group" and family=="definition" and mode=="equivalence" and not qual)
+                or (method=="opaque" and label==ids==family==mode==qual=="-"),"spurious anonymous head")
+        return "-",method,{}
+    require((method=="intro" or (method=="description" and family=="definition")
+                or (method=="continuation" and family=="qualified"))
+            and label!="-" and ids!="-" and layout, "unbound force")
+    names=_force_modes(family,mode,qual)
+    options,linked=[],{}
+    for operator in (join,) if join else ("and","or"):
+        values=[]
+        for k,(n,y,_) in offered[operator].items():
+            bits=f"{n}{y}"
+            links=tuple(profiles[family,r,qual,bits]["links"] for r in names)
+            linked.setdefault(k,[]).append((operator,bits,links))
+            values.append(f"{k}:{bits}:{''.join(links)}")
+        options.append(operator+"="+",".join(values))
+    require(linked and all(len(v)==len(options) for v in linked.values()),"incomplete force layout")
+    return "|".join([",".join(names),*options]),family,linked
+
+
+def _force_sweep(local, items, parent, out):
+    import gzip
+    from collections import Counter,defaultdict
+    from itertools import groupby
+    from . import uscode_definitions as d, uscode_uslm as u
+    from .uscode_uslm import file_sha, require, wire
+
+    table,prefix,profiles=_force_cases()
+    expected=bytearray(prefix)
+    (out/"cases.tsv").write_bytes(table)
+    (out/"frames.json").write_bytes(wire(list(profiles.values())))
+    sources=_item_archive(local)
+    layouts=_item_layouts(sources)
+    cases={key:{j:_item_cases(*layout,j) for j in ("and","or")} for key,layout in layouts.items()}
+    streams={lane:groupby(_item_groups(lane,paths,layouts),key=lambda r:r[0]) for lane,paths in sources.items()}
+    counts=Counter(frames=len(profiles))
+    books={}
+    with gzip.open(items/"parts.tsv.gz","rb") as previous, d._gzip_output(out/"parts.tsv.gz") as parts, \
+            d._gzip_output(out/"links.tsv.gz") as links, gzip.open(items/"edges.tsv.gz","rb") as edges:
+        titles=groupby((line.decode().removesuffix("\n").split("\t") for line in previous),key=lambda row:row[0])
+        for member in u.member_names():
+            stats=books[member]=Counter()
+            scope=defaultdict(list)
+            for lane,stream in streams.items():
+                batch=next(stream,None)
+                if batch is None:
+                    continue
+                if batch[0]!=member:
+                    streams[lane]=_prepend_batch(batch,stream)
+                    continue
+                for _,base,key,method,lead,pieces in batch[1]:
+                    value,family,linked=_force_links(profiles,key,cases[key],method,lead)
+                    expected.extend(d._tsv("G",lane,key,method,*lead,value))
+                    stats["groups"]+=1
+                    stats["groups:"+family]+=1
+                    stats["no_connector"]+=not lead[3] and bool(linked)
+                    layout=layouts[key][0]
+                    for j,_piece in enumerate(pieces):
+                        role=_item_position(j,layout)
+                        edge=next(edges,b"").decode().removesuffix("\n").split("\t")
+                        require(len(edge)==17 and edge[:14]==[member,str(base+j),lane,str(base),key,method,*lead[1:],
+                                str(j),role],"wrong force source edge")
+                        if role!="item":
+                            require(j not in linked,"branch treated as leaf")
+                            continue
+                        stats["leaves"]+=1
+                        slot=scope[base+j]
+                        if not linked:
+                            stats["anonymous"]+=1
+                            slot.append(None)
+                            continue
+                        stats["named"]+=1
+                        stats["named:"+family]+=1
+                        names=_force_modes(family,lead[5],lead[6])
+                        seen=set()
+                        for op,bits,answers in linked[j]:
+                            require(bits==edge[14 if op=="and" else 15] and (edge[16]=="-" if not lead[3] else
+                                    edge[16]==bits), "misaligned necessary or sufficient item")
+                            for name,answer in zip(names,answers,strict=True):
+                                seen.add(answer)
+                                stats["trials"]+=1
+                                stats["trial:"+family+":"+answer]+=1
+                                links.write(d._tsv(member,base+j,lane,base,key,j,method,lead[1],lead[2],
+                                    lead[3],op,family,lead[5],name,lead[6],bits,answer))
+                        stats["varying"]+=len(seen)>1
+                        stats["no_lift"]+=seen=={"00"}
+                        stats["any_lift"]+=seen!={"00"}
+                        slot.append((family,seen))
+            title,rows=next(titles,(None,()))
+            if title!=member:
+                require(not scope and not stats["groups"],"missing force book")
+                if title is not None:
+                    titles=_prepend_batch((title,rows),titles)
+                continue
+            for _,number,offset,prior,kind,_,leaves in rows:
+                stats["parts"]+=1
+                stats["prior"]+=int(prior)
+                sites=scope.get(int(number),[])
+                require(len(sites)==int(leaves),"lost item occurrence")
+                active=[s for s in sites if s] if kind=="leaf" else []
+                if active:
+                    families=sorted({k for k,_ in active})
+                    answers=sorted(set().union(*(v for _,v in active)))
+                    status=("one_parent" if len(sites)==1 else "multiple_parents")
+                    stats["linked"]+=1
+                    stats["with_prior" if prior=="1" else "without_prior"]+=1
+                    if prior=="0":
+                        stats["without_prior:"+status]+=1
+                        stats["without_prior:any_lift"]+=answers!=["00"]
+                        stats["without_prior:varying"]+=len(answers)>1
+                        if status=="one_parent":
+                            stats["single:"+families[0]+":"+("varies" if len(answers)>1 else answers[0])]+=1
+                else:
+                    families,answers=[],[]
+                    status="anonymous_only" if kind=="leaf" else kind
+                    stats["unlinked:"+status]+=1
+                parts.write(d._tsv(member,number,offset,prior,status,leaves,len(active),
+                                   ",".join(families),",".join(answers)))
+            counts.update(stats)
+        require(next(titles,None) is next(edges,None) is None and all(next(it,None) is None for it in streams.values()),
+                "unused group observations")
+    counts["rows"]=counts["groups"]+len(profiles)
+    prior=parent["counts"]
+    require(counts["groups"]==prior["groups"] and counts["parts"]==prior["parts"]
+            and counts["prior"]==prior["prior_union"] and counts["leaves"]==prior["positions:item"]
+            and counts["leaves"]==counts["named"]+counts["anonymous"]
+            and counts["named"]==counts["any_lift"]+counts["no_lift"]
+            and counts["linked"]==prior["leaf_with_parent_program"]==counts["without_prior"]+counts["with_prior"]
+            and counts["without_prior"]==prior["open_leaf_with_parent_program"]
+            and counts["linked"]+counts["unlinked:anonymous_only"]==prior["scope:leaf"],
+            "unbalanced force denominators")
+    columns={"links":["member","block","lane","base","layout","position","method","label","program_indices",
+                       "printed","operator","family","mode","reading","qualifier","item_pair","link_pair"],
+             "parts":["member","block","offset","prior","status","leaves","named_leaves","families","link_pairs"]}
+    summary=dict(schema=_FORCE_SCHEMA,books=books,counts=counts,columns=columns,
+        links="One per leaf occurrence, root hypothesis and source reading. A link is a conditional implication.",
+        modal="Whole group and same actor, time, gate and shared ideal relation. No each or some attachment.",
+        qualified="Full external gate only. No internal conditional or joint attachment.",
+        definition="Positive group. No collective substitution. In exclusion the head conclusion is negated.",
+        link_pair=["source to item","item to source"],unchanged_direct=prior["prior_direct"],
+        independent_review_required=False,meaning_selected=False)
+    (out/"summary.json").write_bytes(wire(summary))
+    return {name:file_sha(out/name) for name in _FORCE_FILES},table,bytes(expected),dict(counts)
+
+
+def _force_reader():
+    """Decode the exact roster of parents again from the compiled book and formula tables."""
+    prefix = _item_reader().split("def main : IO Unit")[0]
+    return prefix.replace("import USCodeItems","import USCodeForces") + r'''open USCodeForces USCodeQualification
+
+def directionOf : String → Option USCodeMeanings.Direction
+  | "equivalence" => some .equivalence
+  | "inclusion" => some .inclusion
+  | "exclusion" => some .exclusion
+  | _ => none
+
+def readMode : String → Option Mode
+  | "O" => some .obligation
+  | "P" => some .permission
+  | "ON" => some .negObligationCue
+  | "PN" => some .negPermissionCue
+  | "NMay" | "NAllowed" | "NPermitted" => some .negativeMay
+  | "NShall" => some .negativeShall
+  | "NMust" => some .negativeMust
+  | "NRequired" => some .negativeRequired
+  | _ => none
+
+def qOf : String → Option Qualifier
+  | "condition" => some .condition
+  | "exception" => some .exception
+  | _ => none
+
+def forceCase (family name guardName : String) (need enough : Bool) : Option (Bool × Bool) := do
+  if family == "definition" then
+    guard guardName.isEmpty
+    return USCodeForces.formula (← directionOf name) need enough
+  if family == "qualified" then
+    return gateLinks (← qOf guardName) need enough
+  guard (family == "modal" && guardName.isEmpty)
+  let some r := [Reading.required,.allowed,.forbidden,.requiredOmission,.noDuty,.allowedOmission,.noPermission].find?
+    (fun r => readingName r == name) | none
+  return links r need enough
+
+def bothBits (xs : Bool × Bool) := encodeBit xs.1 ++ encodeBit xs.2
+
+-- Reuse the two-world checked frame, identifying its two worlds here.
+def exampleOutcome (family qual : String) (r : Reading) (group choice : Bool) : Option Bool := do
+  let access : Table := ⟨false,true,false,true⟩
+  let forbid : Table := ⟨true,false,true,false⟩
+  let f : Frame := ⟨true,true,(group,group),(choice,choice),access,access,forbid⟩
+  if family == "qualified" then return truth f (← qOf qual) .gate r
+  guard (family == "modal")
+  return claimB f r (fun _ => actionB r group)
+
+def auditCase (fields : List String) : Option String := do
+  let [family,name,qual,bits] := fields | none
+  let (n,y) ← itemPair bits
+  guard (!(n && y))
+  let decision ← forceCase family name qual n y
+  let mut rows := #[]
+  let mut evidence := #[]
+  for tag in ["00","01","10","11"] do
+    for (which,a,b) in [("none",false,false),("all",true,true),("missing",!n,false),("alone",y,true)] do
+      for x in [false,true] do
+        let mut answer := ""
+        if family == "definition" then
+          let d ← directionOf name
+          let ok := match d with
+            | .equivalence => a == x
+            | .inclusion => !a || x
+            | .exclusion => !a || !x
+          if ok then answer := bothBits (if d == .exclusion then !x else x,b)
+        else
+          let some r := [Reading.required,.allowed,.forbidden,.requiredOmission,.noDuty,.allowedOmission,
+                        .noPermission].find? (fun r => readingName r == name) | none
+          answer := bothBits (← exampleOutcome family qual r a x, ← exampleOutcome family qual r b x)
+        if answer == tag && !rows.contains tag then
+          rows := rows.push tag
+          evidence := evidence.push (which ++ encodeBit x)
+  guard (rows.contains "00" && rows.contains "11" &&
+         decision == (!rows.contains "10", !rows.contains "01"))
+  return String.intercalate "\t" (["C"] ++ fields ++
+       [bothBits decision, String.intercalate "," rows.toList, String.intercalate "," evidence.toList])
+
+def offer (tree : Outline) (family mode qual join : String) : Option String := do
+  if ["opaque","group"].contains family then return "-"
+  let names ← if family == "definition" then some [mode] else do
+    some ((alternatives (← readMode mode)).map readingName)
+  guard (!names.isEmpty)
+  let top ← tree[0]?
+  let root := top.body
+  let mut offers := #[]
+  for j in (if join.isEmpty then ["and","or"] else [join]) do
+    guard (j == "and" || j == "or")
+    let s := if (j == "and") == top.conj then none else some 0
+    let mut list := #[]
+    for item in tree do
+      if !item.kids.isEmpty then continue
+      let k := item.key
+      let n := necessary root s k
+      let y := sufficient root s k
+      guard (!(n && y))
+      let links ← names.mapM (fun name => forceCase family name qual n y)
+      list := list.push (s!"{k}:" ++ bothBits (n,y) ++ ":" ++ String.join (links.map bothBits))
+    offers := offers.push (j ++ "=" ++ String.intercalate "," list.toList)
+  return String.intercalate "," names ++ "|" ++ String.intercalate "|" offers.toList
+
+def main : IO Unit := do
+  let (nested,rows) ← registry
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for line in USCodeForces.casesTable.toSlice.split '\n' do
+      if line.isEmpty then continue
+      let some entry := auditCase (line.toString.splitOn "\t") | throw (IO.userError "invalid case")
+      h.putStrLn entry
+    let mut shapes := nested
+    for raw in USCodeItems.layouts.toSlice.split '\n' do
+      if raw.isEmpty then continue
+      let key := raw.toString
+      if key.startsWith "f" then
+        let some n := (key.drop 1).toString.toNat? | throw (IO.userError "invalid arity")
+        let some body := shallow n | throw (IO.userError "invalid group")
+        shapes := shapes.insert key body
+    let mut groups := rows
+    for book in books do
+      let parts ← book.foldM #[] appendPart
+      for (lane,line) in groups.getD book.member #[] do
+        let some proof := attached shapes parts lane line | throw (IO.userError "different input")
+        let some front := (proof.splitOn "\n").head? | throw (IO.userError "no header")
+        let ["G",_,key,method,_,_,_,join,family,mode,qual] := front.splitOn "\t"
+          | throw (IO.userError "different header")
+        let family := if ["group","opaque"].contains method then method else family
+        let some tree := shapes[key]? | throw (IO.userError "missing shape")
+        let some result := offer tree family mode qual join | throw (IO.userError front)
+        h.putStrLn (front ++ "\t" ++ result)
+      groups := groups.erase book.member
+      IO.println book.member
+    unless groups.isEmpty do throw (IO.userError "extra members")
+'''
+
+
+def _force_producers():
+    import inspect
+    from . import legal_relational_contrast as contrast
+    from .uscode_uslm import sha, wire
+    functions = (_force_proofs,_force_modes,_force_case,_force_cases,_force_links,_force_sweep,
+                 _force_reader,_force_producers,_force_parents,_force_check,build_group_forces,
+                 local_group_forces,contrast._list_bits)
+    return {**_item_producers(), __name__+".forces":sha(wire([_FORCE_SCHEMA,_FORCE_LOGIC,
+            sorted(_FORCE_FILES),_FORCE_OPEN,contrast._MODAL_FORMS,contrast._CUE_READINGS,
+            *[inspect.getsource(f) for f in functions]]))}
+
+
+def _force_parents(local, out=None):
+    from .uscode_uslm import require
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    if out is not None:
+        dest=custody._canonical(out,existing=False)
+        require(not dest.exists() and all(p!=dest and p not in dest.parents for p in
+                (custody._canonical(local[k],directory=True) for k in
+                 ("items","nominals","proof","rebuilt","coordinates","projections"))),
+                "separate implication output required")
+    src,inputs,exe=local_group_items(**local)
+    parent={k:src[k] for k in ("nominals_sha256","proof_sha256","coordinates_sha256","projections_sha256",
+            "source_archive_sha256","rebuilt_sha256","toolchain")}
+    parent.update(items_sha256=local["items_sha256"],observations_sha256=src["dispatch"]["observed_sha256"])
+    return src,parent,inputs,exe,src["binaries"]
+
+
+def _force_check(receipt,generated,code,names,reader):
+    from .uscode_uslm import require,sha,wire
+    files,table,expected,counts=generated
+    read=receipt["dispatch"]
+    require(set(files)==_FORCE_FILES and files==receipt["files"] and sha(table)==files["cases.tsv"]
+            and sha(code.encode())==receipt["source_sha256"] and sha(wire(names))==receipt["theorems_sha256"]
+            and wire(counts)==wire(receipt["counts"]) and counts["rows"]==read["rows"]==expected.count(b"\n")
+            and sha(expected)==read["observed_sha256"]==read["expected_sha256"]
+            and sha(reader.encode())==read["source_sha256"] and all(receipt[k] is False for k in _FORCE_OPEN),
+            "different group links or assigned meaning")
+
+
+def build_group_forces(*, out, **local):
+    """Check which implications survive each reading without selecting any of them."""
+    from . import uscode_definitions as d, uscode_uslm as u
+    producers=_force_producers()
+    src,parent,objects,exe,binaries=_force_parents(local,out)
+    out.mkdir(parents=True,exist_ok=False)
+    code,names=_force_proofs()
+    reader=_force_reader()
+    generated=_force_sweep(local,local["items"],src,out)
+    files,table,expected,counts=generated
+    build=d._import_local({**objects,"cases.tsv":table},code,names,executable=exe,binaries=binaries,
+                          module="USCodeForces",out=out)
+    read=(d._compiled_replay(objects,receipt=build,script_source=reader,expected=expected,out=out,executable=exe)
+          if build["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    u._stage_checked_files(local["items"],src["files"],keep=False)
+    u.require(_force_producers()==producers and u.file_sha(local["items"]/"receipt.json")==local["items_sha256"],
+              "item dependencies changed")
+    receipt={**build,**parent,**d._LIMITS,**dict.fromkeys(_FORCE_OPEN,False),"schema":_FORCE_SCHEMA,
+             "objects":len(objects),"producers":producers,"files":files,"counts":counts,"dispatch":read,
+             "import_passed":build["passed"],"passed":build["passed"] and read["passed"] and read["rows"]==counts["rows"]}
+    if receipt["passed"]:
+        _force_check(receipt,generated,code,names,reader)
+    (out/"receipt.json").write_bytes(u.wire(receipt))
+    return receipt
+
+
+def local_group_forces(*, forces, forces_sha256, **local):
+    """Recover only after rederiving every link, pin and source position on this worker."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from . import uscode_definitions as d
+    from .uscode_uslm import require,file_sha
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    folder=custody._canonical(forces,directory=True)
+    for name in (*_FORCE_FILES,"USCodeForces.lean","USCodeForces.olean","Replay.lean","theorems.json",
+                 "observed.tsv","replay.json","process.json","receipt.json"):
+        custody._canonical(folder/name)
+    result=d._pinned_json(folder/"receipt.json",forces_sha256)
+    require(result["producers"]==_force_producers() and set(result["files"])==_FORCE_FILES
+            and set(result["compiled"])=={"USCodeForces.olean"},"different force producers")
+    src,parent,objects,exe,binaries=_force_parents(local)
+    checked=d._checked_capture(folder,forces_sha256,parent=parent,schema=_FORCE_SCHEMA,module="USCodeForces",
+                               binaries=binaries,inputs=objects)
+    require(checked==result and d._rebuild_process(folder/"process.json",result["process_sha256"],
+            [str(exe),"./USCodeForces.lean","-o","USCodeForces.olean"])==result["native_seconds"]
+            and d._rebuild_process(folder/"replay.json",result["dispatch"]["process_sha256"],
+            [str(exe),"--run","Replay.lean"],reader=True)==result["dispatch"]["seconds"],
+            "different force processes")
+    with TemporaryDirectory(prefix="uslm-check-forces-") as scratch:
+        _force_check(result,_force_sweep(local,local["items"],src,Path(scratch)),*_force_proofs(),_force_reader())
+    require(file_sha(folder/"receipt.json")==forces_sha256 and _force_producers()==result["producers"]
+            and file_sha(local["items"]/"receipt.json")==local["items_sha256"],"group forces changed during replay")
+    return result,objects,exe
