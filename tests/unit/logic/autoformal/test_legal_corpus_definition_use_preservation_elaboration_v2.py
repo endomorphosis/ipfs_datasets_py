@@ -1605,6 +1605,10 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
                 fields["returncode"] = False
             case "truncated":
                 fields["output_truncated"] = True
+            case "wall-budget-exceeded":
+                fields["elapsed_seconds"] = request.limits.timeout_seconds + 1
+            case "wall-observation-nonfinite":
+                fields["elapsed_seconds"] = float("nan")
             case "binary-drift":
                 (tmp_path / "lean").write_bytes(b"\x7fELF changed")
             case "large-ordinary":
@@ -1719,6 +1723,8 @@ def test_managed_physical_modal_capture_uses_original_observer_and_exact_retaine
     ("file-increase", "managed Lake resource limit"),
     ("sampled-peak", "managed Lake resident memory"),
     ("truncated", "successful bounded Lake exit"),
+    ("wall-budget-exceeded", "elapsed time exceeds the selected wall limit"),
+    ("wall-observation-nonfinite", "elapsed time is invalid"),
     ("binary-drift", "compiler"),
     ("over-budget", "output byte ceiling"),
     ("unretainable-artifacts", "output byte ceiling"),

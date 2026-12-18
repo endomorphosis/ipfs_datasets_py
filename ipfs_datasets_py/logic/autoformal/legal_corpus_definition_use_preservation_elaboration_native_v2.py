@@ -1227,6 +1227,13 @@ def _physical_modal_probe_result(run, invocation, native, process, bounds):
     _need(type(resources) is process.ToolResourceObservation and resources.dispatched is True
           and resources.admission_requested_limits == process._tool_resource_limit_envelope(invocation.limits),
           "exact original Lake resource admission observation required")
+    # The admitted runner measures the whole invocation through cleanup.
+    # Keep this live acceptance check separate from retained packet telemetry.
+    elapsed = run.elapsed_seconds
+    _need(type(elapsed) in (int, float) and 0 <= elapsed < math.inf,
+          "managed Lake elapsed time is invalid")
+    _need(elapsed <= invocation.limits.timeout_seconds,
+          "managed Lake elapsed time exceeds the selected wall limit")
     outputs = run.output_files
     _need(set(outputs) == set(invocation.output_paths)
           and all(type(raw) is bytes for raw in outputs.values())

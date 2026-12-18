@@ -9458,3 +9458,10 @@ cache clear. The projected verification key resolves to the same withdrawn
 key, and the coordinator withholds the result without retrying production.
 Catalog queries also report the key withdrawal after the proof row is gone.
 Existing entry-only revocation rows still apply only to their selected digest.
+
+### Check the admitted elapsed time before accepting a V7 capture
+
+The managed V7 capture checks the admitted runner's elapsed time through
+cleanup against the request's wall-clock limit. A nonfinite, negative or
+over-limit duration produces the existing refusal. Retained packet replay
+continues to make only its historical claims about the available evidence.
