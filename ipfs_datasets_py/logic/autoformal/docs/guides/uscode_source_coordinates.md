@@ -2146,6 +2146,75 @@ first sentence solely because both begin at zero. The remaining
 or whole-block evidence, 17,733 in mixed blocks and 149,441 in
 untouched blocks. No previously untouched block was promoted.
 
+## Testing branch assumptions on classifications
+
+```bash
+census=("${predications[@]}" --part-census "$OUT/part-census"
+  --part-census-sha256 "$(file_pin "$OUT/part-census/receipt.json")")
+"${usc[@]}" class-contexts "${census[@]}" --out "$OUT/class-contexts"
+```
+
+The query in each context is whether the proposed individual has
+the first property. Each test condition includes local activation
+and membership of that individual. The four Boolean variables are
+the two tests and two properties. In `arguments.json`, compare
+`separate11` (both tests active and properties free), `exclusive`
+(both active and disjoint properties) and `common11` (both active
+and the same property). For common properties also compare open
+conditions, only the first, only the second, neither, either,
+exactly one and a single premise asserting overlap. These are ten
+hypotheses. They include two ways to introduce both activations,
+with different minimal conflicts. Never use an inconsistent set to
+entail an unrelated property. No premise is retracted automatically.
+
+Look up both occurrence IDs from `opposed.jsonl` in
+`sites.jsonl.gz`. Follow the lead and trailing block IDs in the
+same member. Each carries a digest. The scope resolver checks
+ancestors of the introducing block. The local prefix, path, verb,
+ending, flags, references and assumptions remain separate. Even
+identical surroundings cannot decide common reference, time or
+applicability. An alternative reading with different witnesses can
+still fit despite an incompatible universal pair.
+
+The full inventory on 119-102 contains 21,767 sites. Grouping by
+section and folded subject gives 18,784 groups, including 1,974
+repeated subjects. All 5,295 pairs fit the group budget. There
+are 1,851 unchanged earlier pairs, 1,081 between inventories and
+2,363 entirely from the new part census. The following profile
+counts use 20,846 quantifier combinations. Each row assumes joint
+activation and a common subject class. Different rows measure the
+same pairs.
+
+| Assumption | Some readings incompatible | Every reading incompatible |
+| --- | ---: | ---: |
+| One subject, free properties | 0 | 0 |
+| One subject, identical properties | 350 | 350 |
+| Two subjects, identical properties | 349 | 23 |
+| One subject, disjoint properties | 4,908 | 4,908 |
+| Two subjects, disjoint properties | 4,906 | 94 |
+
+Only seven pairs with opposing signs share exact subject and
+property spelling. All seven have different paths, six different
+lead-ins and one different definition heads. All seven admit an
+existential reading with separate witnesses. None establishes an
+unconditional contradiction. The small file is a subset, not seven
+additional pairs. No change in the 343,370 directly covered parts.
+
+Lean matched 21,767 role bindings and 5,295 pairs, including the
+true and false model counts in each context. The 318 claim references
+use 158 distinct closed statements. Of these 78 call existing proofs.
+All 164 axiom reports, including six general lemmas, were empty.
+The reader rechecks exact spelling and the four-variable calculation.
+The Python join supplies case folding, XML relationships and joins
+to the previous one- and two-object profiles. A separate recount
+reproduced the pair set and all ten model counts.
+
+An early local reader used a reserved field name and failed. A
+full replay also exposed a producer-hash mismatch after extending
+the comparison module. The old and new producer commitments are
+checked against their own files or receipts before comparing every
+other model field. The old receipt is unchanged.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

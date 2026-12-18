@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+Run `class-contexts` after `part-census`. On 119-102 all 21,767 sites
+and 5,295 pairs matched Lean. Seven literal oppositions occur on
+different paths. Under simultaneous activation with a single subject
+and property they conflict. Two subjects allow an existential reading
+for every one. Preserve the assumptions and both paths. No review
+or automatic retraction is involved.
+
 Run `part-census` after `predications`. On USLM 119-102, 343,370 of
 771,908 parts have at least one directly anchored reading. The
 remaining 428,538 are in the part ledger. The 60,126 new hypotheses

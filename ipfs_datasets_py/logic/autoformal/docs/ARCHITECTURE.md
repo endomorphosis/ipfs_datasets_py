@@ -2,6 +2,15 @@
 
 ## Alternative readings and proofs without review
 
+The class context comparison reuses the open-world Boolean checker
+and 78 prior Lean propositions. It varies local activation separately
+from the relation between properties. For each of ten hypotheses
+retain positive and negative arguments with minimal premise sets,
+joint models, minimal conflicts and hypothetical retractions.
+`USCodeClassContexts` checks two derivations under explicit overlap
+assumptions and a witness against a context-free choice. XML paths
+are recorded without assigning them truth values.
+
 Part coverage uses member, block and start within the block. Retain
 both the original block union and the direct observation masks. Reuse
 the modal, class and passive power readers in one native pass over

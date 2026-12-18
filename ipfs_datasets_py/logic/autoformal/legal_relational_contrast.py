@@ -6515,3 +6515,90 @@ def _predication_profiles(comparison):
                     disagreement=(hits["01"]+hits["10"])/len(rows) if live else None)
         profiles[cardinal+"/"+link]=dict(pairs=pairs,cases=rows)
     return profiles
+
+
+def _gated_request(left, right):
+    """One proposed witness. Do not conflate a guard with property identity.
+
+    FirstTest and SecondTest include the membership and local activation
+    of each use. None of these illustrative contexts is a source fact.
+    """
+    require(left in _CATEGORY_KEYS[:2] and right in _CATEGORY_KEYS[:2], "two directions required")
+    raw = attribution_arguments(left, right)
+    cases = {r["context"]: r for r in raw["cases"]}
+    base = cases["facts_open"]["premises"]
+    joint = cases["separate11"]
+    exclusive = dict(joint, context="exclusive", premises={**joint["premises"],
+        "exclusivity": "DisjointClasses(FirstStatus, SecondStatus)"})
+    either = "ClassAssertion(or(FirstTest, SecondTest), item)"
+    disjoint = "DisjointClasses(FirstTest, SecondTest)"
+    def branch(label, **facts):
+        return dict(joint, context=label, premises={**base, **facts})
+    return dict(subject="item", cases=[
+        cases["facts_open"], joint, cases["common11"], exclusive,
+        cases["common10"], cases["common01"], cases["common00"],
+        branch("either", coverage=either),
+        branch("exactly_one", coverage=either, different=disjoint),
+        branch("overlap", overlap="ClassAssertion(and(FirstTest, SecondTest), item)")])
+
+
+def _gated_checks(archive):
+    """Check new hypotheses in the same fragment. Share only identical Lean propositions."""
+    from itertools import product
+    import re
+    cache, proofs, lines, families = {}, {}, [], {}
+    for action in archive.values():
+        for row in action["proofs"]:
+            name = row["target"]
+            require(re.fullmatch(r"USCodePredication\.proof[0-9]+", name), "invalid archived name")
+            require(cache.setdefault(row["statement"], name) == name, "changed proof identity")
+    for left, right in product(_CATEGORY_KEYS[:2], repeat=2):
+        key = left + "/" + right
+        request = _gated_request(left, right)
+        result, _ = prepare_classification_checks(request)
+        previous = archive[key]
+        require(request["cases"][:4] == previous["request"]["cases"] and
+                sha(wire(previous["request"])) == previous["request_sha256"], "changed context premises")
+        views = result["contexts"]
+        opposite = left != right
+        for k, v in views.items():
+            if k in previous["contexts"]:
+                require(wire(v) == wire(previous["contexts"][k]), "changed classification probe")
+            incompatible = (k in ("common11", "overlap") and opposite) or (
+                k == "exclusive" and left == right == "inclusion")
+            require(bool(v["minimal_conflicts"]) == incompatible == (v["joint_models"] == 0),
+                    "unexplained guarded conflict")
+            if k in ("exactly_one", "either"):
+                require(v["joint_consequence"] == ("undetermined" if opposite else
+                        "entailed" if left == "inclusion" else "refuted"),
+                        "unexpected branch entailment")
+        jobs = []
+        for row in result["claims"]:
+            s = row["statement"]
+            if s not in proofs:
+                name = "context" + str(len(proofs))
+                proofs[s] = "USCodeClassContexts." + name
+                lines.append("theorem " + name + " : " + s + " := " + cache.get(s, "by decide"))
+            jobs.append(dict(row, target=proofs[s], prior=cache.get(s)))
+        families[key] = dict(request=request, request_sha256=result["request_sha256"],
+            proofs=jobs, contexts=views, independent_review_required=False, meaning_selected=False,
+            retractions_applied=False, parser=result["parser"], profile=result["profile"])
+    return lines, families
+
+
+def _gated_outcomes(family):
+    """Count true and false witnesses, including rows where neither conclusion follows."""
+    results = []
+    for case in family["request"]["cases"]:
+        view = family["contexts"][case["context"]]
+        t, all_cases = _table(view["classes"])
+        live = all_cases
+        for formula in view["expressions"].values():
+            live &= _evaluate_bits(formula, t, all_cases)
+        q = _evaluate_bits(view["target"], t, all_cases)
+        yes, no = (live & q).bit_count(), (live & ~q).bit_count()
+        require(view["assignment_count"] == 16 and yes+no == view["joint_models"] and
+                bool(yes) == (view["witness"] is not None) and
+                bool(no) == (view["counterexample"] is not None), "open-world witness mismatch")
+        results.append(f"{yes},{no}")
+    return results

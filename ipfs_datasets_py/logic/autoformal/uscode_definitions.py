@@ -10589,6 +10589,18 @@ def build_predications(*,out,**local):
     return result
 
 
+def _check_predication_models(archived, rebuilt, receipt):
+    """Keep the old producer commitment. Compare every other field to the new local replay."""
+    from . import legal_relational_contrast as contrast
+    producer = receipt["producers"][contrast.__name__]
+    require(sha(wire(archived)) == receipt["files"]["models.json"] and
+            re.fullmatch(r"[0-9a-f]{64}",producer) and archived.get("producer_sha256") == producer and
+            rebuilt.get("producer_sha256") == file_sha(Path(contrast.__file__)) and
+            wire({k:v for k,v in archived.items() if k != "producer_sha256"}) ==
+            wire({k:v for k,v in rebuilt.items() if k != "producer_sha256"}),
+            "changed classification model or producer")
+
+
 def local_predications(*,predications,predications_sha256,**local):
     parent,objects,exe=local_modal_chains(**local)
     result=_checked_capture(predications,predications_sha256,parent={**_tree_pins(local),
@@ -10598,10 +10610,12 @@ def local_predications(*,predications,predications_sha256,**local):
     replayed=Counter()
     profiles=_predication_tables(controls,actions,replayed)
     counts=result["counts"]
+    _check_predication_models(_pinned_json(predications/"models.json",result["files"]["models.json"]),
+                              controls,result)
     require(result["source_sha256"]==sha(code.encode()) and result["theorems_sha256"]==sha(wire(checks))
             and result["dispatch"]["source_sha256"]==sha(_predication_readback().encode())
             and all(result["files"][name+".json"]==sha(wire(table)) for name,table in (
-                ("formulas",records),("models",controls),("profiles",profiles),("arguments",actions)))
+                ("formulas",records),("profiles",profiles),("arguments",actions)))
             and all(counts[k]==v for k,v in replayed.items())
             and counts["observed_rows"]==result["dispatch"]["rows"]==counts["hypothesis"]+counts["model_cases"]
             and counts["enrolled"]==counts["open"]+counts["hypothesis"] and counts["hypothesis"]==counts["uses"]
@@ -10997,3 +11011,417 @@ def local_part_census(*,part_census,part_census_sha256,**local):
             and not any(result[k] for k in ("independent_review_required","whole_parse_verified",
                                              "group_implications_admitted")),"different part receipts")
     return result,objects,exe
+
+
+_CLASS_CONTEXT_SCHEMA = "legal-uslm-class-contexts/v1"
+
+
+def _class_context_module(lines):
+    code = r'''import USCode
+import USCodeParts
+namespace USCodeClassContexts
+open USCodeParts USCodePredication
+set_option autoImplicit false
+set_option maxRecDepth 4096
+
+def data : String := include_str "contexts.tsv"
+
+variable {E : Type} {S P : E → Prop} {G H : Prop}
+
+theorem conditionalArguments (a : G → Classifies S P) (b : H → Excludes S P)
+    (live : ∃ x, S x) (cover : G ∨ H) : (G ∧ ¬ H) ∨ (H ∧ ¬ G) :=
+  let disjoint := commonContext a b live
+  cover.elim (fun g => .inl ⟨g, fun h => disjoint ⟨g,h⟩⟩)
+             (fun h => .inr ⟨h, fun g => disjoint ⟨g,h⟩⟩)
+
+theorem conditionalDirect (a : G → Classifies S P) (b : H → Excludes S P)
+    (live : ∃ x, S x) (cover : G ∨ H) : (G ∧ ¬ H) ∨ (H ∧ ¬ G) :=
+  cover.elim (fun g => .inl ⟨g, fun h => directProof a b live ⟨g,h⟩⟩)
+             (fun h => .inr ⟨h, fun g => directProof a b live ⟨g,h⟩⟩)
+
+theorem opposingSome (a : G → SomeIn S P) (b : H → SomeOut S P)
+    (only : ∀ x y, S x → S y → x = y) : ¬ (G ∧ H) :=
+  fun gh => uniqueWitness (a gh.1) (b gh.2) only
+
+theorem opposingMixed (a : G → Classifies S P) (b : H → SomeOut S P) :
+    ¬ (G ∧ H) := fun gh => allAgainstSomeOut (a gh.1) (b gh.2)
+
+theorem opposingReverse (a : G → SomeIn S P) (b : H → Excludes S P) :
+    ¬ (G ∧ H) := fun gh => noneAgainstSomeIn (b gh.2) (a gh.1)
+
+theorem unconditionalChoiceInvalid :
+    ∃ (g h p : Bool → Prop),
+      (∀ i, g i ∨ h i) ∧ (∀ i, g i → p i) ∧ (∀ i, h i → ¬ p i) ∧
+      (∃ i, p i) ∧ (∃ j, ¬ p j) :=
+  ⟨fun i => i = true,fun i => i = false,fun i => i = true,
+    (fun i => match i with | false => .inr rfl | true => .inl rfl),
+    fun _ h => h,fun _ h k => Bool.noConfusion (h.symm.trans k),
+    ⟨true,rfl⟩,⟨false,fun h => Bool.noConfusion h⟩⟩
+
+'''
+    code += "\n".join(lines) + "\n"
+    module = "USCodeClassContexts"
+    paths = {module+"."+name:module+".lean" for name in re.findall(r"^theorem (\w+)", code, re.M)}
+    require(len(paths) == len(lines)+6, "duplicate gated claim")
+    return code+"".join("#print axioms "+name+"\n" for name in paths)+"end "+module+"\n", paths
+
+
+def _class_context_reader():
+    """Re-read the masked occurrences. Pair status comes from the observed interpretations."""
+    # The query is membership in the first property, independently of the
+    # sign of the first statement. Enumerate all four local predicates.
+    return _predication_readback().split("def main :")[0].replace(
+        "import USCodePredication", "import USCodeClassContexts") + r'''
+structure Use where
+  key : String
+  sectionId : Nat
+  node : Nat
+  readings : List String
+  subject : String
+  prop : String
+  pre : String
+  verb : String
+  post : String
+
+def Use.yes (r : Use) : Bool :=
+  r.readings.contains "inclusion" || r.readings.contains "inside"
+
+def Use.direction (r : Use) : String := if r.yes then "inclusion" else "exclusion"
+
+def classUse (member key : String) (p : Part) (fields : List String) :
+    Option (String × Use) := do
+  let obs ← predicationOf member key p fields
+  let cols := obs.splitOn "\t"
+  guard (cols.length == 26)
+  let read ← cols[22]?
+  let subject ← cols[11]?
+  let prop ← cols[17]?
+  let pre ← cols[18]?
+  let verb ← cols[14]?
+  let post ← cols[23]?
+  return (obs, ⟨key, p.owner, p.node, read.splitOn ",", subject, prop, pre, verb, post⟩)
+
+def outcomes (a b : Bool) : List String := Id.run do
+  let mut yes := Array.replicate 10 0
+  let mut no := Array.replicate 10 0
+  for j in [:16] do
+    let g := j.testBit 0
+    let h := j.testBit 1
+    let p := j.testBit 2
+    let q := j.testBit 3
+    if (g && p != a) || (h && q != b) then continue
+    let shared := p == q
+    let joint := g && h
+    let both := joint && shared
+    let contexts := #[shared, joint, both, joint && !(p && q), shared && g && !h, shared && !g && h,
+      shared && !g && !h, shared && (g || h), shared && (g != h), shared && (g && h)]
+    for i in [:10] do
+      if contexts[i]! then
+        if p then yes := yes.set! i (yes[i]!+1)
+        else no := no.set! i (no[i]!+1)
+  return (List.range 10).map fun i => s!"{yes[i]!},{no[i]!}"
+
+def compareUse (x y : Use) : Option String := do
+  guard (x.sectionId == y.sectionId && x.sectionId != 0 && x.key != y.key &&
+    (x.key.splitOn ":").head? == (y.key.splitOn ":").head?)
+  let fields := [x.subject == y.subject, x.prop == y.prop, x.pre == y.pre,
+    x.verb.toLower == y.verb.toLower, x.node == y.node, x.post == y.post]
+  let pairs := x.readings.flatMap fun p => y.readings.map fun q => p ++ "/" ++ q
+  return String.intercalate "\t" (["C", x.key, y.key, x.direction ++ "/" ++ y.direction,
+    String.join (fields.map encodeBit), String.intercalate "," pairs] ++ outcomes x.yes y.yes)
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut requests : Std.HashMap String (List String) := {}
+    let mut pairs := #[]
+    for line in USCodeClassContexts.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      match line.toString.splitOn "\t" with
+      | "S" :: key :: args =>
+        if requests.contains key then throw (IO.userError "duplicate use")
+        requests := requests.insert key args
+      | ["C", x, y] => pairs := pairs.push (x,y)
+      | _ => throw (IO.userError "unknown scope request")
+    let required := requests
+    let mut results : Std.HashMap String Use := {}
+    for book in books do
+      results ← book.foldM results fun acc p _ => do
+        let key := s!"{book.member}:{p.block}:{p.offset}"
+        let some args := required[key]? | return acc
+        let some (raw, obs) := classUse book.member key p args |
+          throw (IO.userError ("unbound " ++ key))
+        h.putStrLn raw
+        return acc.insert key obs
+      IO.println book.member
+    unless results.size == required.size do throw (IO.userError "incomplete occurrence inventory")
+    for (x,y) in pairs do
+      let some a := results[x]? | throw (IO.userError "missing first use")
+      let some b := results[y]? | throw (IO.userError "missing second use")
+      let some answer := compareUse a b | throw (IO.userError "invalid pair")
+      h.putStrLn answer
+'''
+
+
+def _part_compressed(local, source, name):
+    import gzip
+    with (local["part_census"]/name).open("rb") as raw:
+        require(hashlib.file_digest(raw, "sha256").hexdigest() == source.header("part_census")["files"][name],
+                "changed part file")
+        raw.seek(0)
+        with gzip.GzipFile(fileobj=raw) as f:
+            yield from f
+
+
+def _all_class_uses(local, source):
+    """Replay the two disjoint inventories without trusting a display excerpt."""
+    def primary():
+        for row, pin in source.lines("predications", "inventory.jsonl"):
+            if row["status"] == "hypothesis":
+                yield row, pin
+    def additional():
+        for raw in _part_compressed(local, source, "inventory.jsonl.gz"):
+            row = json.loads(raw)
+            if row["family"] == "predications":
+                yield row, sha(raw)
+
+    count = 0
+    for name, it, n in (
+        ("predications", primary, source.header("predications")["counts"]["hypothesis"]),
+        ("part_census", additional, source.header("part_census")["families"]["predications"]["hypothesis"])):
+        end = count + n
+        for row, pin in it():
+            require(row["index"] == count and row["status"] == "hypothesis" and
+                    not any(row[k] for k in _LIMITS) and not row["coreference_verified"],
+                    "class roster mismatch")
+            key, use = _predication_groups(row)
+            before = wire(row)
+            line, answer = _predication_binding(row, count, Counter())
+            require(wire(row) == before and
+                    (name == "predications" or (row["proof_input_sha256"], row["proof_output_sha256"])
+                     == (sha(line), sha(answer))), "different categorical binding")
+            use.update(block=row["block"], owner=row["owner"], offset=row["offset"], path=row["path"],
+                member=row["member"], parent=row["parent"], source_sha256=row["source_sha256"],
+                kind=row["kind"], positions=row["positions"], shielded=row["shielded"],
+                container=row["container"], ending=row["slots"].get("end", {}).get("text",""),
+                text_sha256=sha(row["excerpt"]["text"].encode()), inventory=name, record_sha256=pin,
+                original_sha256=sha(answer), coreference_verified=False, activation="unknown")
+            yield key, use, line, answer
+            count += 1
+        require(count == end, "omitted class use")
+
+
+def _class_environment(ctx, use, attached):
+    """Bind relevant lead-ins and tails to their own nodes. They do not prove applicability."""
+    row = ctx.row
+    path = [v["node"] for v in ctx.path]
+    require((ctx.key+":"+str(use["offset"]), path, row["owner"], row["sha256"]) ==
+            (use["id"], use["path"], use["owner"], use["source_sha256"]) and
+            path[-1] == use["node"] and use["owner"] in path and not row["status_in_path"] and
+            row["container"] == use["container"], "unrelated class context")
+    near = []
+    for n, item in sorted(attached.items()):
+        require(item["node"] in path and item["block"] == n and n != row["block"] and
+                sha(item["text"].encode()) == item["sha256"], "foreign surrounding condition")
+        lead = n < row["block"] and "chapeau" in (item["part"],item["container"])
+        near.append(dict(block=n, node=item["node"], digest=item["sha256"],
+            container=item["container"], part=item["part"], lead=lead, inactive=bool(item["status_in_path"]),
+            definition_head=lead and bool(_CUE.search(item["text"])), flags=item["flags"],
+            references=len(item["links"])))
+    return dict(neighbors=near, scope=_scope(ctx, use["prefix"], attached),
+                links=sha(wire(row["links"])), link_count=len(row["links"]),
+                path_types=[e["type"] for e in ctx.path])
+
+
+def _class_sites(local, source, counts, output):
+    groups, targets = defaultdict(list), defaultdict(list)
+    by_id = {}
+    data, expected = bytearray(), bytearray()
+    for key, use, line, answer in _all_class_uses(local, source):
+        require(use["id"] not in by_id, "repeated class use")
+        by_id[use["id"]] = use
+        groups[key].append(use)
+        targets[use["member"],use["block"]].append((use,line,answer))
+        counts["inventory:"+use["inventory"]] += 1
+    manifest = u.open_inventory(local["inventory"], manifest_sha256=local["inventory_sha256"])
+    for entry in manifest["members"]:
+        member = entry["member"]
+        leads = _context_inputs(local["inventory"], manifest, member)
+        attached = defaultdict(list)
+        for n, rec in leads.items():
+            attached[rec["node"]].append(n)
+        for ctx in u.contexts(local["inventory"],entry):
+            block = ctx.row["block"]
+            items = targets.pop((member,block), ())
+            if not items:
+                continue
+            neighbors = {n:leads[n] for v in ctx.path for n in attached.get(v["node"], ()) if n != block}
+            for use, line, answer in sorted(items, key=lambda it:it[0]["offset"]):
+                use.update(_class_environment(ctx, use, neighbors), **_LIMITS)
+                counts["scope:"+use["scope"]["status"]] += 1
+                counts["inherited_lead"] += any(q["lead"] for q in use["neighbors"])
+                counts["sites"] += 1
+                output.write(wire(use))
+                data.extend(line)
+                expected.extend(answer)
+    require(not targets and counts["sites"] == len(by_id), "missing classification context")
+    counts["subject_groups"] = len(groups)
+    return by_id, groups, data, expected
+
+
+def _class_differences(a, b):
+    def keys(item, test):
+        return {q["block"] for q in item["neighbors"] if q[test]}
+    la, lb = (keys(q, "lead") for q in (a,b))
+    ha, hb = (keys(q, "definition_head") for q in (a,b))
+    require(a["owner"] == b["owner"] and a["member"] == b["member"] and a["id"] != b["id"],
+            "different nomination scope")
+    path = []
+    for x,y in zip(a["path"],b["path"]):
+        if x != y:
+            break
+        path.append(x)
+    require(a["owner"] in path, "different ancestral scope")
+    return dict(common_ancestor=path[-1], sibling_nodes=(a["node"] != b["node"] and
+            a["path"][:-1] == b["path"][:-1]), same_block=a["block"] == b["block"],
+        different_leads=la != lb, shared_leads=sorted(la & lb),
+        first_only_leads=sorted(la-lb), second_only_leads=sorted(lb-la),
+        different_definition_heads=bool(ha and hb and ha != hb),
+        different_neighbors=a["neighbors"] != b["neighbors"],
+        different_references=a["links"] != b["links"], different_determiners=a["determiner"] != b["determiner"],
+        ending_equal=a["ending"] == b["ending"], folded_property_equal=a["property"].casefold()==b["property"].casefold(),
+        scope_statuses=[a["scope"]["status"],b["scope"]["status"]],
+        different_paths=a["path"] != b["path"], time_identity="unknown",
+        joint_activation="unknown", shared_subject="unknown", shared_property="unknown")
+
+
+def _class_measurement(pair, uses, profiles, counts):
+    a, b = (uses[pair[k]] for k in ("first", "second"))
+    delta = _class_differences(a,b)
+    exact = pair["subject_spelling_equal"] and pair["property_spelling_equal"]
+    lexical = pair["common_conflict"] and delta["folded_property_equal"]
+    compatible = [t for t in pair["quantifiers"] if profiles["two/same"]["pairs"][t]["compatible"]]
+    same = pair["common_conflict"] and not compatible
+    require(pair["common_conflict"] == (a["sign"] != b["sign"]) and
+            (not same or all(t not in ("inside/outside","outside/inside") for t in pair["quantifiers"])),
+            "inconsistent common-property measurement")
+    cohort = "prior" if b["inventory"] == "predications" else (
+        "additional" if a["inventory"] == b["inventory"] else "cross")
+    counts["cohort:"+cohort] += 1
+    counts["opposed:"+cohort] += pair["common_conflict"]
+    counts["changed_leads"] += delta["different_leads"]
+    counts["changed_path"] += delta["different_paths"]
+    counts["same_block"] += delta["same_block"]
+    if lexical:
+        counts["literal"] += 1
+        counts["literal_exact"] += exact
+        counts["literal:"+cohort] += 1
+        counts["literal:two_subject_compatible"] += bool(compatible)
+        for k in ("different_leads","different_definition_heads","different_neighbors","different_paths",
+                  "different_references","sibling_nodes","ending_equal","same_block"):
+            counts["literal:"+k] += delta[k]
+    return dict(pair, **delta, cohort=cohort, opposed_same_folded_words=lexical,
+        two_subject_joint_readings_if_same_property=compatible,
+        contexts=pair["profile"], retractions_applied=False, independent_review_required=False,
+        semantics_verified=False)
+
+
+def _class_sweep(local, out):
+    from . import legal_relational_contrast as contrast
+    from math import comb
+    source = _modal_sources(local)
+    archive = source.json("predications","arguments.json")
+    profiles = source.json("predications","profiles.json")
+    models = source.json("predications","models.json")
+    require(wire(contrast._predication_profiles(models)) == wire(profiles), "different witness profiles")
+    lines, families = contrast._gated_checks(archive)
+    results = {k:contrast._gated_outcomes(f) for k,f in families.items()}
+    code, paths = _class_context_module(lines)
+    counts = Counter()
+    proofs = [q for f in families.values() for q in f["proofs"]]
+    counts["claims"] = len(proofs)
+    counts["distinct"] = len({q["target"] for q in proofs})
+    counts["cached_references"] = sum(q["prior"] is not None for q in proofs)
+    counts["cached_statements"] = len({q["prior"] for q in proofs if q["prior"]})
+    prior = {(r["first"], r["second"]): digest for r,digest in source.lines("predications","pairs.jsonl")}
+    with _gzip_output(out/"sites.jsonl.gz") as f:
+        by_id, groups, data, expected = _class_sites(local,source,counts,f)
+    counts["enrolled"] = sum(comb(len(g),2) for g in groups.values())
+    with (_gzip_output(out/"pairs.jsonl.gz") as f, (out/"opposed.jsonl").open("xb") as small):
+        for pair in _predicate_pairs(groups,archive,profiles,counts):
+            x, y = pair["first"], pair["second"]
+            item = _class_measurement(pair,by_id,profiles,counts)
+            if item["cohort"] == "prior":
+                require(prior.pop((x,y),None) == sha(wire(pair)), "changed earlier pair")
+            record = wire(item)
+            f.write(record)
+            if item["opposed_same_folded_words"]:
+                small.write(record)
+            bits = "".join(str(int(item[k])) for k in ("subject_spelling_equal","property_spelling_equal",
+                "prefix_equal","verb_equal","node_equal","ending_equal"))
+            data.extend(_tsv("C",x,y))
+            expected.extend(_tsv("C",x,y,item["profile"],bits,",".join(item["quantifiers"]),
+                                 *results[item["profile"]]))
+    counts["observed_rows"] = expected.count(b"\n")
+    require(not prior and counts["enrolled"] == counts["pairs"]+counts["uncompared_pairs"] and
+            counts["pairs"] == sum(counts["cohort:"+k] for k in ("prior","cross","additional")) and
+            counts["observed_rows"] == counts["sites"]+counts["pairs"] and
+            counts["cohort:prior"] == source.header("predications")["counts"]["pairs"] and
+            counts["literal"] <= counts["possible_shared_conflict"] and
+            counts["literal_exact"] <= counts["same_words_opposed"] and
+            counts["one/same:all_incompatible"] == counts["possible_shared_conflict"] and
+            not counts["one/free:some_incompatible"] and not counts["separate_inconsistency"],
+            "unmatched pair inventory")
+    for name, b in (("contexts.tsv",data),("arguments.json",wire(families)),("counts.json",wire(counts))):
+        (out/name).write_bytes(b)
+    files = {k:file_sha(out/k) for k in ("sites.jsonl.gz","pairs.jsonl.gz","opposed.jsonl",
+                                        "contexts.tsv","arguments.json","counts.json")}
+    return code, paths, files, bytes(data), bytes(expected), counts
+
+
+def build_class_contexts(*, out, **local):
+    """Compare the whole directly bound predication roster, preserving earlier pair identities."""
+    from . import legal_relational_contrast as contrast
+    parent, objects, exe = local_part_census(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    code, paths, files, data, expected, counts = _class_sweep(local,out)
+    build = _import_local({**objects,"contexts.tsv":data}, code, paths, executable=exe,
+                          binaries=parent["binaries"], module="USCodeClassContexts", out=out)
+    replay = (_compiled_replay(objects,receipt=build,script_source=_class_context_reader(),expected=expected,
+                out=out,executable=exe) if build["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result = {"schema":_CLASS_CONTEXT_SCHEMA, **_tree_pins(local), **_LIMITS, **build,
+        "counts":counts, "objects":len(objects), "files":files, "source_archive":parent["source_archive"],
+        "producer":file_sha(Path(__file__)), "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast)},
+        "scope":"One proposed individual. Ten activation and property hypotheses with four Boolean classes. "
+                "Quantifier sensitivity joins the earlier one- and two-individual probes. "
+                "Source paths, neighbors and case-folded nominations are metadata only.",
+        "independent_review_required":False,"joint_activation_verified":False,"coreference_verified":False,
+        "retractions_applied":False, "import_passed":build["passed"], "dispatch":replay,
+        "passed":build["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_class_contexts(*, class_contexts, class_contexts_sha256, **local):
+    """Recheck contextual proof references before using them as model feedback."""
+    from . import legal_relational_contrast as contrast
+    parent, objects, exe = local_part_census(**local)
+    receipt = _checked_capture(class_contexts, class_contexts_sha256, parent={**_tree_pins(local),
+        "source_archive":parent["source_archive"]}, schema=_CLASS_CONTEXT_SCHEMA,
+        module="USCodeClassContexts", binaries=parent["binaries"], inputs=objects)
+    prior = _modal_sources(local)
+    lines, arguments = contrast._gated_checks(prior.json("predications","arguments.json"))
+    code, paths = _class_context_module(lines)
+    counts = receipt["counts"]
+    require(receipt["source_sha256"] == sha(code.encode()) and receipt["theorems_sha256"] == sha(wire(paths))
+            and receipt["dispatch"]["source_sha256"] == sha(_class_context_reader().encode())
+            and receipt["files"]["arguments.json"] == sha(wire(arguments))
+            and receipt["files"]["counts.json"] == sha(wire(counts))
+            and counts["sites"] == prior.header("predications")["counts"]["hypothesis"] +
+                parent["families"]["predications"]["hypothesis"]
+            and counts["sites"]+counts["pairs"] == counts["observed_rows"] == receipt["dispatch"]["rows"]
+            and counts["enrolled"] == counts["pairs"]+counts.get("uncompared_pairs",0)
+            and not any(receipt[k] for k in ("independent_review_required","joint_activation_verified",
+                                             "coreference_verified","retractions_applied")),
+            "different class activation receipt")
+    return receipt, objects, exe

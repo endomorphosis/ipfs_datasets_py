@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+Compare [branch assumptions on classifications](docs/guides/uscode_source_coordinates.md#testing-branch-assumptions-on-classifications)
+with `class-contexts`. This keeps competing proofs, nonvacuous models
+and conditional contradictions without requiring independent review.
+
 Use [the per-part census](docs/guides/uscode_source_coordinates.md#counting-direct-readings-inside-blocks)
 to distinguish source coverage from group membership. The release has
 343,370 parts with a direct observation and 428,538 without one.

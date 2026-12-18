@@ -1402,3 +1402,66 @@ def test_part_census_rejects_a_false_double_count():
     for k in ("parts:new","direct_parts","uses","overlapping_families","after:mixed","parts:untouched"):
         with pytest.raises(ValueError):
             d._check_part_counts(dict(summary,counts={**counts,k:counts.get(k,0)+1}),parent)
+
+
+def test_category_scope_checks_path_and_uses_actual_leads(tmp_path):
+    ctx,meta,_=example(tmp_path,clause="A tomato is a fruit.",trailing="Except as specified.",definition=False)
+    neighbors=d._context_inputs(tmp_path,meta,ctx.member)
+    use=dict(path=[z["node"] for z in ctx.path],member=ctx.member,owner=ctx.row["owner"],
+        node=ctx.row["node"],block=ctx.row["block"],id=ctx.key+":0",offset=0,prefix="",
+        source_sha256=ctx.row["sha256"],container="content",subject="tomato",property="fruit",
+        determiner="a",ending=".")
+    props=d._class_environment(ctx,use,neighbors)
+    assert props["scope"]["status"]=="literal_scope_hypothesis"
+    assert [r["lead"] for r in props["neighbors"]]==[True,False]
+    a={**use,**props}
+    b=dict(a,id="other",node=750,path=a["path"][:-1]+[750],neighbors=[],property="Fruit")
+    compared=d._class_differences(a,b)
+    assert compared["different_leads"] and compared["sibling_nodes"] and compared["folded_property_equal"]
+    assert compared["joint_activation"]==compared["shared_property"]=="unknown"
+    with pytest.raises(ValueError,match="different nomination"):
+        d._class_differences(a,dict(b,member="usc02.xml"))
+    with pytest.raises(ValueError,match="unrelated class"):
+        d._class_environment(ctx,dict(a,path=a["path"][1:]),neighbors)
+    next(iter(neighbors.values()))["text"]="Changed."
+    with pytest.raises(ValueError,match="foreign surrounding"):
+        d._class_environment(ctx,a,neighbors)
+
+
+def test_part_reading_scanner_checks_compressed_bytes(tmp_path):
+    from types import SimpleNamespace
+    path=tmp_path/"test.gz"
+    with d._gzip_output(path) as target:
+        target.write(b"a\nb\n")
+    observed={"files":{path.name:d.file_sha(path)}}
+    src=SimpleNamespace(header=lambda name:observed)
+    read=lambda:list(d._part_compressed(dict(part_census=tmp_path),src,path.name))
+    assert read()==[b"a\n", b"b\n"]
+    path.write_bytes(path.read_bytes()+b" ")
+    with pytest.raises(ValueError,match="changed part file"):
+        read()
+
+
+def test_class_module_exercises_alternative_proofs_and_original_roles():
+    code,paths=d._class_context_module([])
+    assert len(paths)==6 and "commonContext a b live" in code and "directProof a b live" in code
+    assert "uniqueWitness" in code and "allAgainstSomeOut" in code and "noneAgainstSomeIn" in code
+    with pytest.raises(ValueError,match="duplicate gated claim"):
+        d._class_context_module(["theorem opposingSome : True := trivial"])
+    reader=d._class_context_reader()
+    assert "predicationOf member key p fields" in reader and "outcomes x.yes y.yes" in reader
+
+
+def test_predication_replay_checks_both_producers_and_all_observations():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    prior={"producer_sha256":"1"*64,"witnesses":[{"values":[False, True]}]}
+    live=dict(prior,producer_sha256=d.file_sha(Path(c.__file__)))
+    receipt={"producers":{c.__name__:prior["producer_sha256"]},"files":{"models.json":d.sha(d.wire(prior))}}
+    d._check_predication_models(prior,live,receipt)
+    for before, after in [(dict(prior,producer_sha256="2"*64),live), (prior,prior),
+                          (prior,dict(live,unknown=True)), (prior,dict(live,witnesses=[]))]:
+        with pytest.raises(ValueError, match="model or producer"):
+            d._check_predication_models(before,after,receipt)
+    receipt["producers"][c.__name__]="3"*64
+    with pytest.raises(ValueError,match="model or producer"):
+        d._check_predication_models(prior,live,receipt)

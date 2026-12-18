@@ -1075,3 +1075,51 @@ def test_predication_proof_reuse_has_exact_claim_keys_and_no_automatic_exclusion
     cache["inclusion/inclusion/free"]["request_sha256"]="0"*64
     with pytest.raises(ValueError):
         c._predication_checks(cache)
+
+
+@pytest.mark.parametrize("left,right,answers", [
+    ("inclusion","exclusion", ["2,2","1,0","0,0","1,0","1,0","0,1","1,1","1,1","1,1","0,0"]),
+    ("exclusion","inclusion", ["2,2","0,1","0,0","0,1","0,1","1,0","1,1","1,1","1,1","0,0"]),
+    ("inclusion","inclusion", ["4,1","1,0","1,0","0,0","1,0","1,0","1,1","3,0","2,0","1,0"]),
+    ("exclusion","exclusion", ["1,4","0,1","0,1","0,1","0,1","0,1","1,1","0,3","0,2","0,1"]),
+])
+def test_class_activations_keep_unsupported_distinct_from_conflict(left,right,answers):
+    request = c._gated_request(left,right)
+    report, _ = c.prepare_classification_checks(request)
+    assert not report["independent_review_required"] and not report["retractions_applied"]
+    assert c._gated_outcomes(dict(report,request=request)) == answers
+    cases = report["contexts"]
+    assert cases["common00"]["joint_consequence"] == "undetermined"
+    assert all(not cases[k]["minimal_conflicts"] for k in ("exactly_one","either","facts_open"))
+    if left != right:
+        assert cases["exactly_one"]["witness"] and cases["exactly_one"]["counterexample"]
+        assert cases["overlap"]["support"] == "both"
+        assert cases["overlap"]["minimal_conflicts"] == [
+            ["first_rule","meaning_bridge","overlap","second_rule"]]
+        assert len(cases["overlap"]["minimal_retractions"]) == 4
+        assert cases["separate11"]["joint_models"] == 1
+        assert cases["common11"]["joint_models"] == 0
+    cases["exactly_one"]["joint_models"] += 1
+    with pytest.raises(ValueError,match="witness mismatch"):
+        c._gated_outcomes(dict(report,request=request))
+
+
+def test_class_context_cache_rejects_a_substitute_statement_or_unsafe_target():
+    cache = {}
+    for a in ("inclusion","exclusion"):
+        for b in ("inclusion","exclusion"):
+            request = c._gated_request(a,b)
+            request["cases"] = request["cases"][:4]
+            result = c.compare_classifications(request)
+            cache[a+"/"+b] = dict(result,request=request,proofs=[])
+    lines, contexts = c._gated_checks(cache)
+    assert len(lines) == len({r["statement"] for family in contexts.values() for r in family["proofs"]})
+    assert all("by decide" in line for line in lines)
+    a = cache["inclusion/inclusion"]
+    a["proofs"] = [{"statement":"True","target":"USCodePredication.proof1\nnewCommand"}]
+    with pytest.raises(ValueError,match="invalid archived name"):
+        c._gated_checks(cache)
+    a["proofs"] = []
+    a["contexts"]["common11"]["joint_models"] += 1
+    with pytest.raises(ValueError,match="changed classification probe"):
+        c._gated_checks(cache)

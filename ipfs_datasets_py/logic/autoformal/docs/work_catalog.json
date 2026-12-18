@@ -402,7 +402,9 @@
         "build_predications",
         "local_predications",
         "build_part_census",
-        "local_part_census"
+        "local_part_census",
+        "build_class_contexts",
+        "local_class_contexts"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
