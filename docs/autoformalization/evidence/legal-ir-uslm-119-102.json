@@ -1,5 +1,129 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "nested_model_recovery": {
+    "version": {
+      "tag": "tree-public-01",
+      "receipt": "publication-12-trees",
+      "suffix": "trees-81ddf084",
+      "model": "b7481805ff991f6ebe9a3ee7c3f45961b81e1993cad81db4843f254ce08531d2",
+      "fp_model": "96936ce04c2d1f6228f558f654f407a3a8107ac04b13d26b8574b44e3c680778",
+      "rev_model": "2653fadee249da61b5a55be19ef49aee56e7d3e1"
+    },
+    "bytes": 12108838,
+    "files": 10,
+    "states": 15,
+    "feedback_states": 3,
+    "independent_checkout": true,
+    "recovered_reports": [
+      "883b03f727ab5e571c1841091574d9f25058b808b96cdf31a58b5c25e5d7725b",
+      "032513847ea22bf0924d18fa65f46df2bbdb5e70771b23d5c051854aed6f735d"
+    ],
+    "restored_state": "6bce964500c881d75c735e6b5a711ea8b16426ebe5477a2a33d9be60ee781951",
+    "receipt_sha256": "35076c7f262f4e2bc265d79e775c1b5a7fd5969a31c4cb6548153e046b2ca4f5",
+    "reproduced_validation": true,
+    "optimizer_moments_restored": false
+  },
+  "nested_adjacent": {
+    "cohort_sha256": "27d175f25f43e1775306f208f4aed55f22eb0290e269ba5d3c326b9a42c6b2b6",
+    "validation": [
+      {
+        "report_sha256": "d0caf89b2f0fd9c0fcf8c245ac6b0395535f49fae8c7d3ad4a56bb29e4b7a32a",
+        "parameters": 127318,
+        "hidden": 32,
+        "steps": 906,
+        "seed": 1729,
+        "schedule": "once",
+        "epochs_per_stage": 6,
+        "seconds": 115.205,
+        "state": "8586c4fa481d5dc0bad6dbef504b6af090bd46d3b7c6eca3fd60c93d7dddc4dc",
+        "checkpoint_sha256": "4ac11bc44bbc61b13ba51299dbfe246462692218ff0be700fcd680240f1684f9",
+        "parent": null,
+        "loss": {
+          "decode": 0.4683768,
+          "encode": 0.4210063
+        },
+        "counts": {
+          "readings": 97,
+          "parsed": 62,
+          "encode_exact": 61,
+          "decode_exact": 63,
+          "both_exact": 61,
+          "operators_exact": 61,
+          "mixed:both": 14,
+          "deep:both": 0,
+          "through_prose_exact": 61,
+          "through_lean_exact": 61,
+          "preserved_text_wrong_roles": 0
+        }
+      },
+      {
+        "report_sha256": "1cee747d2a01f82a0fc929b70324f71514670123039b3fe240b64e1546081a9f",
+        "parameters": 278038,
+        "hidden": 64,
+        "steps": 906,
+        "seed": 1729,
+        "schedule": "once",
+        "epochs_per_stage": 6,
+        "seconds": 136.574,
+        "state": "29fed635a0db50fa17f8e67f35daedad12cf97f4066ccf8d3b11303aee094f83",
+        "checkpoint_sha256": "e0966eb6c3dedb4fe2a5f043942ee51affdbb5bf4d54caa6a37ff5dc80d19b0d",
+        "parent": null,
+        "loss": {
+          "decode": 0.1878055,
+          "encode": 0.1704974
+        },
+        "counts": {
+          "readings": 97,
+          "parsed": 82,
+          "encode_exact": 82,
+          "decode_exact": 83,
+          "both_exact": 82,
+          "operators_exact": 82,
+          "mixed:both": 22,
+          "deep:both": 6,
+          "through_prose_exact": 82,
+          "through_lean_exact": 82,
+          "preserved_text_wrong_roles": 0
+        }
+      },
+      {
+        "report_sha256": "9fbb900499f699aa0fcf497ce8d55a6b7ff22975daa57e44f1637087f1fa7e50",
+        "parameters": 278038,
+        "hidden": 64,
+        "steps": 604,
+        "seed": 1739,
+        "schedule": "once",
+        "epochs_per_stage": 4,
+        "seconds": 103.35,
+        "state": "89ec20857aef8f0b729fa780717ef98519377052c2a6eda781a056e959000e8f",
+        "checkpoint_sha256": "fe234cce20d5a0a4346fd9deffaa7740f2bde56051faf1eb437c050c51a0b16b",
+        "parent": "1cee747d2a01f82a0fc929b70324f71514670123039b3fe240b64e1546081a9f",
+        "loss": {
+          "decode": 0.1642279,
+          "encode": 0.1482363
+        },
+        "counts": {
+          "readings": 97,
+          "parsed": 86,
+          "encode_exact": 86,
+          "decode_exact": 86,
+          "both_exact": 86,
+          "operators_exact": 86,
+          "mixed:both": 22,
+          "deep:both": 7,
+          "through_prose_exact": 86,
+          "through_lean_exact": 86,
+          "preserved_text_wrong_roles": 0
+        }
+      }
+    ],
+    "factors": [
+      "endpoint operator",
+      "ordinal indentation tokens",
+      "vocabulary size"
+    ],
+    "meaning_selected": false
+  },
   "nested_switches": {
     "conditions": "one independent predicate per leaf occurrence at one object",
     "parent": "27d175f25f43e1775306f208f4aed55f22eb0290e269ba5d3c326b9a42c6b2b6",

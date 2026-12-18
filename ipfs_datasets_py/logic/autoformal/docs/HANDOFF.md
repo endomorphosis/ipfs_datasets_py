@@ -569,6 +569,9 @@ including mixed connective groups, as well as literal reconstruction.
 [Recheck alternative operators](guides/uscode_source_coordinates.md#learning-from-switched-nested-operators)
 with `update-trees`. Compare matched, checked and midpoint models.
 Use `package-tree-models` and `recover-tree-parent` for exact continuation.
+[Restore the first six fits](guides/uscode_source_coordinates.md#continuing-an-exact-nested-checkpoint)
+and keep the [operator-adjacent models](guides/uscode_source_coordinates.md#locating-operators-beside-their-printed-cues)
+separate. Use `--adjacent` at every stage of that lineage.
 
 [Reproduce the noun experiments](guides/uscode_source_coordinates.md#replaying-the-four-noun-snapshots-offline)
 with `check-noun-snapshots`. The four public releases reproduced the

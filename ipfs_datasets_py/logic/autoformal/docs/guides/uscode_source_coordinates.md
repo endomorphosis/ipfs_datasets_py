@@ -5023,6 +5023,64 @@ presentations per epoch and the same seed. The feedback comparison
 used two further epochs on the final stage only. These results
 leave all canary and holdout scores unopened.
 
+### Continuing an exact nested checkpoint
+
+Use the [postorder release](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/2653fadee249da61b5a55be19ef49aee56e7d3e1/releases/20261218-uslm-119-102-trees-81ddf084).
+Restore the directory containing its 10 files using these commands.
+
+```bash
+pin=b7481805ff991f6ebe9a3ee7c3f45961b81e1993cad81db4843f254ce08531d2
+"${usc[@]}" restore-snapshot --snapshot "$DOWNLOADED" --manifest-sha256 "$pin" --out "$WORK/trees-a"
+"${usc[@]}" recover-tree-parent "${tree_pairs[@]}" "${tree_ground[@]}" \
+  --snapshot "$WORK/trees-a" --snapshot-sha256 "$pin" \
+  --checkpoint-sha256 e41ba2fdd1652e60082e02c0cf40e09635ef94ad7fb856ca65a49fd02329642b \
+  --out "$WORK/trees-parent"
+```
+
+A second checkout restored 15 checkpoint members, recovered fits 04 and 05,
+checked the four training stages and reproduced their validation forecasts.
+The other branches stay available by digest. Continue from the recovered
+report path with its local digest. Fitting starts new optimizer moments.
+
+### Locating operators beside their printed cues
+
+Use `--adjacent` for `fit-trees`, `update-trees`, `package-tree-models` and
+`recover-tree-parent` to use this separate family. The encoder still has to
+produce each operator itself. The indents identify the start of the final
+direct child. In the term stream, the operator precedes that child. An
+ordinal suffix distinguishes depth tokens at different positions. Neither
+the number of tokens nor the opaque literal handles change. The larger
+vocabulary affects the parameter count and loss. Both changes were made
+together, so an isolated effect cannot be attributed to either.
+
+```bash
+fit_adjacent () {
+  local dst=$1 width=$2 epochs=$3 seed=$4 parent=${5-}
+  local prior=()
+  if [[ -n "$parent" ]]; then
+    prior=(--parent-report "$WORK/tree-fit-$parent/report.json"
+           --parent-sha256 "$(file_pin "$WORK/tree-fit-$parent/report.json")")
+  fi
+  "${usc[@]}" fit-trees --adjacent "${tree_pairs[@]}" "${prior[@]}" --hidden "$width" \
+    --epochs "$epochs" --seed "$seed" --out "$WORK/tree-fit-$dst"
+}
+fit_adjacent 07 32 6 1729
+fit_adjacent 08 64 6 1729
+fit_adjacent 09 64 4 1739 08
+```
+
+| Fit | Parameters | Forward nats/token | Reverse nats/token | Both of 97 | Mixed of 28 | Deeper of 12 |
+|---|---:|---:|---:|---:|---:|---:|
+| 07 | 127,318 | 0.421 | 0.468 | 61 | 14 | 0 |
+| 08 | 278,038 | 0.170 | 0.188 | 82 | 22 | 6 |
+| 09 | 278,038 | 0.148 | 0.164 | 86 | 22 | 7 |
+
+For comparison, fit 04 used 116,163 parameters and got 30 exact.
+The three adjacent fits had no text-preserving operator mismatches.
+All 11 remaining errors on fit 09 failed to parse. Invalid emissions
+are failures even if a rule-based repair would be easy. The numbers
+above use validation only.
+
 ### Learning noun alternatives in both directions
 
 Use the pinned `hf` source and split options from the classification

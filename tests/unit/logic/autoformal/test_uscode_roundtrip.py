@@ -1637,3 +1637,36 @@ def test_nested_recovery_requires_the_original_outline_commitment():
     assert p._noun_binding(dict(cohort,items_sha256="6"*64),family="tree")==expected
     for key in ("items_producers","decisions","observed_sha256","target","unit","source_archive_sha256"):
         assert p._noun_binding(dict(cohort,**{key:"different"}),family="tree")!=expected
+
+
+def test_nested_adjacent_order_is_reversible_without_deciding_any_operator(monkeypatch):
+    fields=_nested_sample()
+    term=p.tree_term(fields)
+    wording=p.tree_prose(term)
+    assert p._tree_positions(fields[0])==[(4,1),(5,0)]
+    assert p._tree_positions(fields[0],adjacent=True)==[(3,1),(4,0)]
+    monkeypatch.setattr(p,"_tree_controls",lambda *_:pytest.fail("no prose labels"))
+    a,b=p._tree_examples([dict(id="x",wording=wording,term=term)],adjacent=True)
+    assert a["source"]==b["target"] and a["target"]==b["source"] and "use" not in a["source"]
+    tokens=a["target"].split()
+    assert tokens[9]=="usedisjunction" and tokens[13]=="useconjunction"
+    assert [w for w in tokens if w.startswith("level")]==["level0at0","level1at1","level2at2","level2at3","level1at4"]
+    stream,emit=p._tree_codec(True)
+    _,table=stream(wording,"encode")
+    tokens[9]="useconjunction"
+    assert emit(tokens,"encode",table)==term.replace(".disjunction",".conjunction")
+    with pytest.raises(ValueError):
+        emit(["level0at1",*tokens[1:]],"encode",table)
+    with pytest.raises(ValueError):
+        emit(p._tree_stream(term,"decode")[0].split(),"encode",table)
+    with pytest.raises(ValueError):
+        p._tree_output(tokens,"encode",table)
+
+
+def test_adjacent_targets_are_injective_in_the_legacy_alphabet():
+    fields=_nested_sample()
+    row=dict(id="x",term=p.tree_term(fields),wording=p._tree_text(fields))
+    for old,new in zip(p._tree_examples([row]),p._tree_examples([row],adjacent=True),strict=True):
+        for key in ("source","target"):
+            assert len(old[key].split())==len(new[key].split())
+            assert old[key].count("use")==new[key].count("use")

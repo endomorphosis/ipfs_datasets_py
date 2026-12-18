@@ -2269,7 +2269,11 @@ def _witness_data(train,validation,parent,frames,local,*,quantities,chain=False,
         return feedback.sha(feedback.raw(v))
     require(sum((chain,quantities,classes,nouns,trees))<=1,"ambiguous feedback profile")
     if trees:
-        schema,schedule,examples,compare=pairs._TREE_FIT,pairs._tree_schedule,pairs._tree_examples,_tree_comparisons
+        from functools import partial
+        adjacent=parent["schema"]==pairs._TREE_ADJACENT
+        profile=pairs._outline_profile("tree-adjacent" if adjacent else "tree")
+        schema,schedule,examples=profile.fit,profile.schedule,profile.examples
+        compare=partial(_tree_comparisons,adjacent=adjacent)
         assumptions=("One free predicate per leaf occurrence at one object. Test a switched root and "
                      "one inner operator. A changed premise need not change any governing conclusion.")
     elif nouns:
@@ -2314,14 +2318,15 @@ def _train_witnesses(directory,*,manifest_sha256,partitions,parent_report,parent
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
 
     started=time.monotonic()
-    require(family in ("chain","quantity","attribution","class","noun","tree"),"unknown witness family")
+    require(family in ("chain","quantity","attribution","class","noun","tree","tree-adjacent"),"unknown witness family")
     chain=family=="chain"
     quantities=family=="quantity"
     classes=family=="class"
     nouns=family=="noun"
-    trees=family=="tree"
+    trees=family in ("tree","tree-adjacent")
     if trees:
-        spec,read,metrics=pairs._TREE_FIT,pairs.read_tree_pairs,pairs._tree_metrics
+        profile=pairs._outline_profile(family)
+        spec,read,metrics=profile.fit,profile.read,profile.metrics
         key,schema="items",_TREE_UPDATE
     elif nouns:
         spec,read,metrics=pairs._NOUN_FIT,pairs.read_noun_pairs,pairs._noun_metrics
@@ -3679,7 +3684,7 @@ def _tree_evidence(directory, manifest_sha256, local, train, validation):
     return frames
 
 
-def _tree_switch(fields, item):
+def _tree_switch(fields, item, *, adjacent=False):
     """Flip one complete operator in the target, or just its printed endpoint going back."""
     from . import legal_relational_contrast as contrast
     levels, stems, endings, operators = fields
@@ -3712,10 +3717,11 @@ def _tree_switch(fields, item):
                 contrast._nested_witness(shape,contrast._branch_children(shape),pos,vector)==bits and
                 contrast._nested_witness(rival,contrast._branch_children(rival),pos,vector)==bits[::-1],
                 "vacuous or different nested witness")
-    return (pairs._tree_stream(forward,"decode")[0], pairs._tree_stream(reverse,"encode")[0])
+    stream,_=pairs._tree_codec(adjacent)
+    return (stream(forward,"decode")[0],stream(reverse,"encode")[0])
 
 
-def _tree_comparisons(rows, frames, vocab):
+def _tree_comparisons(rows, frames, vocab, *, adjacent=False):
     """Contrast the root and a non-root operator. Keep examples with unavailable rivals in reconstruction."""
     from collections import Counter
 
@@ -3731,12 +3737,12 @@ def _tree_comparisons(rows, frames, vocab):
         selected=[trials[0],min(trials[1:],key=lambda t:sha(wire([row["id"],t["pivot"]])))]
         entry=dict(id=row["id"],layout=row["layout"],observations=selected)
         certs.append(entry)
-        candidates=[_tree_switch(fields,item) for item in selected]
+        candidates=[_tree_switch(fields,item,adjacent=adjacent) for item in selected]
         if any(set(text.split())-vocab for pair in candidates for text in pair):
             entry["status"]="unavailable_alphabet"
             counts[entry["status"]]+=1
             continue
-        for direction,sample in enumerate(pairs._tree_examples([row])):
+        for direction,sample in enumerate(pairs._tree_examples([row],adjacent=adjacent)):
             rejected=[pair[direction] for pair in candidates]
             require(len({sample["target"],*rejected})==3,"repeated nested reading")
             choices.append(dict(id=sample["id"],target=sample["target"],rejected=rejected,reward=1.0))
@@ -3749,6 +3755,7 @@ def _tree_comparisons(rows, frames, vocab):
     return choices,certs,counts
 
 
-def train_tree_updates(directory, **inputs):
+def train_tree_updates(directory, *, adjacent=False, **inputs):
     """Feedback from checked local truth differences. Independent predicate slots remain assumptions."""
-    return _train_witnesses(directory,family="tree",**inputs)
+    require(type(adjacent) is bool,"nested spelling required")
+    return _train_witnesses(directory,family="tree-adjacent" if adjacent else "tree",**inputs)

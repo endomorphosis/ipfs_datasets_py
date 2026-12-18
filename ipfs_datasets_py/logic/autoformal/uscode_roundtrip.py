@@ -1148,6 +1148,8 @@ def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, ep
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
     if alphabet_check is not None:
         settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
+    if schema==_TREE_ADJACENT:
+        settings["slot_policy"]+=" with ordinal indentation and operators beside the printed cue"
     if schema==_TREE_FIT:
         settings["slot_policy"]+=" with visible indentation, punctuation and postorder group operators"
     if schema==_NOUN_FIT:
@@ -8311,10 +8313,14 @@ def _outline_profile(family="noun"):
     """One packaging and restoration contract, separate grammars, evidence and weights."""
     from types import SimpleNamespace
     from . import uscode_proof_feedback as fb
-    require(family in ("noun","tree"),"unknown outline task")
-    if family=="tree":
-        return SimpleNamespace(family=family,fit=_TREE_FIT,update=fb._TREE_UPDATE,cohort=_TREE_COHORT,
-            read=read_tree_pairs,schedule=_tree_schedule,examples=_tree_examples,metrics=_tree_metrics,
+    from functools import partial
+    require(family in ("noun","tree","tree-adjacent"),"unknown outline task")
+    if family in ("tree","tree-adjacent"):
+        adjacent=family=="tree-adjacent"
+        return SimpleNamespace(family=family,fit=_TREE_ADJACENT if adjacent else _TREE_FIT,
+            update=fb._TREE_UPDATE,cohort=_TREE_COHORT,read=read_tree_pairs,
+            schedule=partial(_tree_schedule,adjacent=adjacent), examples=partial(_tree_examples,adjacent=adjacent),
+            metrics=partial(_tree_metrics,adjacent=adjacent),stream=_tree_codec(adjacent)[0],emit=_tree_codec(adjacent)[1],
             choices=("once","uniform","mixed"),evidence=fb._tree_evidence,library="items",
             receipt="items_receipt_sha256",dependencies="items_producers")
     return SimpleNamespace(family=family,fit=_NOUN_FIT,update=fb._NOUN_UPDATE,cohort=_NOUN_COHORT,
@@ -8343,7 +8349,7 @@ def _noun_lineup(directory, manifest_sha256, partitions, models, updates, local,
     for path,digest in updates:
         matched=feedback._reopen_witnesses(path,digest,frames=frames,local=local,manifest_sha256=manifest_sha256,
                                            train=train,validation=valid,parents=parents,quantities=False,
-                                           nouns=family=="noun",trees=family=="tree")
+                                           nouns=family=="noun",trees=family!="noun")
         replays.extend((*entry,digest) for entry in matched)
     return read,train,valid,parents,replays
 
@@ -8472,9 +8478,11 @@ def package_noun_models(directory, *, manifest_sha256, partitions, models, updat
 
 
 def package_tree_models(directory, *, manifest_sha256, partitions, models, updates=(), out,
-                        release, source_milestone, **local):
+                        release, source_milestone, adjacent=False, **local):
     """Seal only the named, source-bound nested fits and their complete feedback comparisons."""
-    return _package_outlines("tree",directory,manifest_sha256,partitions,models,updates,out,
+    require(type(adjacent) is bool,"nested spelling required")
+    family="tree-adjacent" if adjacent else "tree"
+    return _package_outlines(family,directory,manifest_sha256,partitions,models,updates,out,
                              release,source_milestone,local)
 
 
@@ -8559,7 +8567,7 @@ Canary and holdout data are excluded from training and model selection.
 Source credit goes to the Office of the Law Revision Counsel of the
 United States House of Representatives, USLM 119-102. Preserve the
 applicable notices and all input rights."""
-    if family=="tree":
+    if family!="noun":
         description="""# U.S. Code nested expression hypotheses
 
 This research snapshot contains paired reconstruction models trained on
@@ -8575,6 +8583,8 @@ and validation diagnostics are separate from the two sealed cohorts.
 Source credit goes to the Office of the Law Revision Counsel of the
 United States House of Representatives, USLM 119-102. Preserve the
 applicable notices and all input rights."""
+        if family=="tree-adjacent":
+            description+="\n\nThese checkpoints use --adjacent on recovery and continuation."
     return source._write_snapshot_release(out,kind="model",header=header,release=release,
         source_milestone=source_milestone,shards=shards,description=description)
 
@@ -8691,9 +8701,11 @@ def recover_noun_parent(directory, *, manifest_sha256, partitions, snapshot, sna
 
 
 def recover_tree_parent(directory, *, manifest_sha256, partitions, snapshot, snapshot_sha256,
-                        checkpoint_sha256, out, **local):
+                        checkpoint_sha256, out, adjacent=False, **local):
     """Recheck the local occurrence graph before deriving a resumable nested fit."""
-    return _recover_outlines("tree",directory,manifest_sha256,partitions,snapshot,snapshot_sha256,
+    require(type(adjacent) is bool,"nested spelling required")
+    family="tree-adjacent" if adjacent else "tree"
+    return _recover_outlines(family,directory,manifest_sha256,partitions,snapshot,snapshot_sha256,
                              checkpoint_sha256,out,local)
 
 
@@ -9012,6 +9024,7 @@ def evaluate_noun_models(directory,*,manifest_sha256,partitions,models,out,updat
 # predicate variable. No modal inheritance or lexical interpretation here.
 _TREE_COHORT = "legal-uslm-nested-pairs/v1"
 _TREE_FIT = "legal-uslm-nested-copy/v1"
+_TREE_ADJACENT = "legal-uslm-nested-adjacent-copy/v1"
 _TREE_END = {**_LIST_END, " .": "spaceStop", " :": "spaceColon", " -": "spaceHyphen"}
 _TREE_TAIL = re.compile("(?:" + "|".join(map(re.escape, sorted(_TREE_END, key=lambda v: -len(v)))) + r")\Z")
 _TREE_SUFFIX = {value: key for key, value in _TREE_END.items()}
@@ -9126,11 +9139,31 @@ def tree_prose(term):
     return _tree_text(parse_tree_term(term))
 
 
-def _tree_stream(value, direction, *, inputs=None):
+def _tree_positions(levels, *, adjacent=False):
+    """Read only indentation. Pair an emitted operator with one endpoint, without looking at the punctuation."""
+    children = _tree_levels(levels)
+    ends = []
+    if adjacent:
+        for i, slots in enumerate(children):
+            if slots:
+                ends.append((slots[-1],i))
+        require(len({p for p,_ in ends})==len(ends),"overlapping nested endpoints")
+        return sorted(ends)
+    stack = []
+    for k, depth in enumerate([*levels, 0]):
+        while stack and levels[stack[-1]] >= depth:
+            ends.append((k,stack.pop()))
+        if k < len(levels) and children[k]:
+            stack.append(k)
+    return ends
+
+
+def _tree_stream(value, direction, *, inputs=None, adjacent=False):
     """Expose indentation, source punctuation and input-local literal handles only.
 
-    Operators in a term are emitted when their final child closes. No role
-    prediction, ground truth, citation or lookup can enter the prose input.
+    The legacy term order emits operators at the end of a subtree.
+    Adjacent order emits them just before the final direct child. Neither
+    order inserts operators into prose, even when an ending is explicit.
     """
     require(direction in ("encode", "decode"), "bad nested direction")
     decode = direction == "decode"
@@ -9139,22 +9172,23 @@ def _tree_stream(value, direction, *, inputs=None):
         inputs, table = _literal_map(stems, reserved=(), run_handle=True)
     else:
         table = {v:k for k,v in inputs.items()}
-    tokens, stack = [], []
+    tokens = []
+    pending = iter(_tree_positions(levels,adjacent=adjacent) if decode else ())
+    edge, source_slot = next(pending, (None,None))
     for k, depth in enumerate(levels):
-        while stack and levels[stack[-1]] >= depth:
-            slot = stack.pop()
-            tokens.append("use" + _LIST_JOIN[labels[slot]])
-        if decode and labels[k]:
-            stack.append(k)
         require(stems[k] in inputs, "unknown nested literal")
-        tokens.extend(("level" + str(depth), inputs[stems[k]], _TREE_END[tails[k]]))
-    for slot in reversed(stack):
-        tokens.append("use" + _LIST_JOIN[labels[slot]])
-    require(0 < len(tokens) < 192, "nested token budget")
+        position = "level"+str(depth)
+        if adjacent:
+            position += "at"+str(k)
+        tokens.extend((position, inputs[stems[k]], _TREE_END[tails[k]]))
+        while edge==k+1:
+            tokens.append("use" + _LIST_JOIN[labels[source_slot]])
+            edge, source_slot = next(pending,(None,None))
+    require(edge is None and 0 < len(tokens) < 192, "nested token budget")
     return " ".join(tokens), table
 
 
-def _tree_output(tokens, direction, table):
+def _tree_output(tokens, direction, table, *, adjacent=False):
     require(direction in ("encode", "decode") and 0 < len(tokens) < 192, "invalid nested emission")
     levels, stems, tails, supplied = [], [], [], []
     i = 0
@@ -9165,37 +9199,39 @@ def _tree_output(tokens, direction, table):
             supplied.append((len(levels), _TREE_WORDS[word[3:]]))
             i += 1
             continue
-        require(re.fullmatch(r"level(?:0|[1-9][0-9]?)", word) and i+2 < len(tokens)
-                and tokens[i+1] in table and tokens[i+2] in _TREE_SUFFIX, "invalid nested sequence")
-        levels.append(int(word[5:]))
+        suffix = "at"+str(len(levels)) if adjacent else ""
+        m = re.fullmatch(r"level(0|[1-9][0-9]?)"+suffix, word)
+        require(m and i+2 < len(tokens) and tokens[i+1] in table and tokens[i+2] in _TREE_SUFFIX,
+                "invalid nested sequence")
+        levels.append(int(m[1]))
         stems.append(table[tokens[i+1]])
         tails.append(_TREE_SUFFIX[tokens[i+2]])
         i += 3
-    children = _tree_levels(levels)
+    edges = _tree_positions(levels,adjacent=adjacent)
     labels = [""]*len(levels)
     fields = [levels, stems, tails, labels]
     if direction == "encode":
-        remaining = iter(supplied)
-        stack = []
-        for k, depth in enumerate([*levels, 0]):
-            while stack and levels[stack[-1]] >= depth:
-                end, label = next(remaining, (-1, ""))
-                require(end == k, "missing nested operator")
-                labels[stack.pop()] = label
-            if k < len(levels) and children[k]:
-                stack.append(k)
-        require(next(remaining, None) is None, "extra nested operator")
+        require(len(supplied)==len(edges), "wrong nested operator count")
+        for (k,slot),(offset,operator) in zip(edges,supplied,strict=True):
+            require(k==offset,"misplaced nested operator")
+            labels[slot]=operator
         result = tree_term(fields)
     else:
         result = _tree_text(fields)
     reverse, _ = _tree_stream(result, "decode" if direction == "encode" else "encode",
-                              inputs={s:k for k,s in table.items()})
+                              inputs={s:k for k,s in table.items()}, adjacent=adjacent)
     require(reverse.split() == list(tokens), "noncanonical nested stream")
     return result
 
 
-def _tree_pair(row, direction):
-    return _literal_pair(row, direction, _tree_stream, _tree_output)
+def _tree_codec(adjacent):
+    from functools import partial
+    require(type(adjacent) is bool, "unknown nested spelling")
+    return partial(_tree_stream,adjacent=adjacent),partial(_tree_output,adjacent=adjacent)
+
+
+def _tree_pair(row, direction, *, adjacent=False):
+    return _literal_pair(row, direction, *_tree_codec(adjacent))
 
 
 def _tree_row(member, base, key, lead, pieces, shape, material):
@@ -9331,12 +9367,14 @@ def read_tree_pairs(directory, *, manifest_sha256, partitions, split, operation)
     return rows
 
 
-def _tree_examples(rows):
-    return [_tree_pair(row,d) for row in rows for d in ("encode","decode")]
+def _tree_examples(rows,*,adjacent=False):
+    return [_tree_pair(row,d,adjacent=adjacent) for row in rows for d in ("encode","decode")]
 
 
-def _tree_schedule(rows, schedule):
-    return _repeated_pairs(rows, schedule, _tree_examples, "mixed", "mixed", (True, False))
+def _tree_schedule(rows, schedule,*,adjacent=False):
+    def examples(group):
+        return _tree_examples(group,adjacent=adjacent)
+    return _repeated_pairs(rows, schedule, examples, "mixed", "mixed", (True, False))
 
 
 def _tree_strata(row):
@@ -9344,21 +9382,24 @@ def _tree_strata(row):
             "opaque" if row["root_program"][0] == "-" else "headed", row["modes"][0])
 
 
-def _tree_metrics(loaded, rows, *, ablation=None, cycles=True):
+def _tree_metrics(loaded, rows, *, ablation=None, cycles=True, adjacent=False):
+    stream,emit=_tree_codec(adjacent)
     def generate(v,d):
-        return _copy_generate(loaded, v, d, ablation=ablation, stream_for=_tree_stream, emit=_tree_output, maximum=191)
-    return _copy_metrics(loaded, rows, ablation=ablation, cycles=cycles, examples=_tree_examples(rows),
+        return _copy_generate(loaded, v, d, ablation=ablation, stream_for=stream, emit=emit, maximum=191)
+    return _copy_metrics(loaded, rows, ablation=ablation, cycles=cycles, examples=_tree_examples(rows,adjacent=adjacent),
                          generate=generate, parse=parse_tree_term, prose=tree_prose,
                          roles=("depths", "stems", "endings", "operators"), keys=_tree_strata)
 
 
 def train_tree_model(directory, *, manifest_sha256, partitions, out, hidden=8, epochs=1, seed=1729,
-                     parent_report=None, parent_sha256=None, schedule="once"):
+                     parent_report=None, parent_sha256=None, schedule="once", adjacent=False):
     """Train the shared pointer generator on the train split. Evaluate both directions on validation."""
+    from functools import partial
+    require(type(adjacent) is bool, "unknown nested codec")
     train, valid = [read_tree_pairs(directory, manifest_sha256=manifest_sha256, partitions=partitions,
                                     split=k, operation=_OPERATIONS[k]) for k in ("train","validation")]
-    batches = [_tree_schedule(items,schedule) for items in _definition_batches(train)]
-    return _fit_copy(train, valid, batches, _tree_examples(valid), manifest_sha256=manifest_sha256,
+    batches = [_tree_schedule(items,schedule,adjacent=adjacent) for items in _definition_batches(train)]
+    return _fit_copy(train, valid, batches, _tree_examples(valid,adjacent=adjacent), manifest_sha256=manifest_sha256,
                      out=out, hidden=hidden, epochs=epochs, seed=seed, parent_report=parent_report,
-                     parent_sha256=parent_sha256, schedule=schedule, schema=_TREE_FIT,
-                     evaluate=_tree_metrics, alphabet_check=manifest_sha256)
+                     parent_sha256=parent_sha256, schedule=schedule, schema=_TREE_ADJACENT if adjacent else _TREE_FIT,
+                     evaluate=partial(_tree_metrics,adjacent=adjacent), alphabet_check=manifest_sha256)

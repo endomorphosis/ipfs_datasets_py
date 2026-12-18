@@ -333,11 +333,13 @@ def release_main(argv: list[str]) -> int:
     tree_pack = commands.add_parser("package-tree-models", help="package source-bound nested reconstruction weights")
     tree_recover = commands.add_parser("recover-tree-parent", help="rebind an exact nested reconstruction checkpoint")
     tree_supervised = (tree_update, tree_pack, tree_recover)
+    for selector in tree_supervised:
+        selector.add_argument("--adjacent",action="store_true",help="use operator-adjacent nested checkpoints")
     for selector in (trees_in,*tree_supervised):
         selector.add_argument("--items",type=Path,required=True)
         selector.add_argument("--items-sha256",required=True)
     def outline_options():
-        return dict(noun_options(),items=args.items,items_sha256=args.items_sha256)
+        return dict(noun_options(),items=args.items,items_sha256=args.items_sha256,adjacent=args.adjacent)
     items = commands.add_parser("group-items", help="check list items, alternatives and counterexamples")
     items.add_argument("--out", type=Path, required=True)
     nouns = commands.add_parser("noun-pairs", help="join the locally rebuilt noun alternatives to source splits")
@@ -612,6 +614,7 @@ def release_main(argv: list[str]) -> int:
     nfit = commands.add_parser("fit-nouns",help="train the open noun constructor in both directions")
     nfit.add_argument("--schedule",choices=("once","uniform","relations"),default="once")
     tree_fit = commands.add_parser("fit-trees", help="learn both directions of nested group constructors")
+    tree_fit.add_argument("--adjacent", action="store_true", help="emit operators at visible endpoints with indexed levels")
     tree_fit.add_argument("--schedule",choices=("once","uniform","mixed"),default="once")
     for cmd in (tree_fit,cfit,gfit,nfit):
         cmd.add_argument("--pairs",type=Path,required=True)
@@ -1568,6 +1571,7 @@ def release_main(argv: list[str]) -> int:
                          parent_report=args.parent_report, parent_sha256=args.parent_sha256,
                          schedule=args.schedule, **({"alphabet_check": args.alphabet_check,
                          "alphabet_sha256": args.alphabet_sha256} if args.command == "fit-clauses" else
+                         {"adjacent":args.adjacent} if args.command=="fit-trees" else
                          {"packed":args.packed} if args.command=="fit-lists" else
                          {"runs":args.runs,"alphabet_check":args.alphabet_check,
                           "alphabet_sha256":args.alphabet_sha256} if args.command=="fit-attributions" else
