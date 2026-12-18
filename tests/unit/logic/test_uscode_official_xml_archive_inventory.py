@@ -1429,6 +1429,137 @@ def _batch_review_cli(tmp_path, *, physical=False):
     return main, args, output, plan_path, plan
 
 
+def test_measured_plan_partitions_large_occurrence_and_resumes_all_rows(tmp_path, capsys):
+    from copy import deepcopy
+    import shutil
+
+    from ipfs_datasets_py.logic.autoformal import paired_span_census as paired
+
+    text = " ".join(f"The agency shall retain record {index}." for index in range(129))
+    archive = _write_inputs(tmp_path, [("usc01.xml", _document(
+        f'<section identifier="{SECTION_ID}"><content>{text}</content>'
+        '<notes><note>Editorial notes are excluded.</note></notes></section>'
+    ))])
+    measured = inventory_official_xml_archive(**archive, include_physical_span_counts=True)
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text(json.dumps(measured), encoding="utf-8")
+    cli = Path(__file__).resolve().parents[3] / "scripts" / "ops" / "legal_ir" / "census_uscode_sources.py"
+    main = runpy.run_path(str(cli))["main"]
+    plan_args = ["official-xml-review-plan", "--inventory-json", str(inventory),
+                 "--expected-inventory-sha256", sha256(inventory.read_bytes()).hexdigest()]
+    main([*plan_args, "--output-directory", str(tmp_path / "default")])
+    old = json.loads(capsys.readouterr().out)
+    assert old["planned_sections"] == 0 and old["unplanned_sections"] == 1
+    planned = tmp_path / "partitioned"
+    main([*plan_args, "--partition-source-coordinates", "--output-directory", str(planned)])
+    report = json.loads(capsys.readouterr().out)
+    assert report["planned_sections"] == report["partitioned_sections"] == 1
+    assert report["planned_clipped_spans"] == 129 and report["unplanned_sections"] == 0
+
+    plan = planned / "batch-plan.json"
+    output = tmp_path / "review"
+    args = ["official-xml-review", "--release-point", RELEASE_POINT,
+            "--xml-archive", str(archive["xml_archive"]), "--expected-archive-sha256", archive["expected_archive_sha256"],
+            "--prepare-physical-source", "--batch-plan-json", str(plan), "--expected-batch-plan-sha256",
+            sha256(plan.read_bytes()).hexdigest(), "--batches-per-read", "2", "--output-directory", str(output)]
+    main(args)
+    assert json.loads(capsys.readouterr().out)["written_batches"] == 1
+    batch = output / "batch-000001"
+    attempt = batch / "attempt-000001"
+    receipt = batch / "completed.json"
+    prior = receipt.read_bytes()
+    path = attempt / "physical-source-inputs.json"
+    manifest = json.loads(path.read_bytes())
+    assert manifest["schema"] == "legal-olrc-physical-source-parts/v1"
+    assert [item["rows"] for item in manifest["paired_parts"]] == [64, 64, 1]
+    rows = []
+    for item in manifest["paired_parts"]:
+        part = paired.load_paired_census_bundle(attempt / item["manifest"])
+        assert part["goals"] == []
+        assert part["coordinate_transport"]["report_sha256"] == manifest["coordinate_report_sha256"]
+        rows.extend(row["source"]["text"] for row in part["paired_spans"])
+    assert " ".join(rows) == text
+    assert all(manifest[key] is False for key in ("legal_review_completed", "admitted", "formalized", "enqueued"))
+    main(args)
+    assert json.loads(capsys.readouterr().out)["reused_batches"] == 1
+    assert receipt.read_bytes() == prior and not (batch / "attempt-000002").exists()
+
+    wrong_plan = json.loads(plan.read_bytes())
+    wrong_plan["batches"][0]["partitioned_span_count"] += 1
+    wrong_wire = json.dumps(wrong_plan).encode()
+    wrong_path = tmp_path / "wrong-plan.json"
+    wrong_path.write_bytes(wrong_wire)
+    wrong_output = tmp_path / "wrong-count"
+    with pytest.raises(ValueError, match="planned OLRC partition span count differs"):
+        main([*args[:args.index("--batch-plan-json")], "--batch-plan-json", str(wrong_path),
+              "--expected-batch-plan-sha256", sha256(wrong_wire).hexdigest(),
+              "--output-directory", str(wrong_output)])
+    assert not (wrong_output / "batch-000001" / "completed.json").exists()
+
+    def reseal(record, *directories):
+        path.write_text(json.dumps(record), encoding="utf-8")
+        completion = json.loads(prior)
+        for parent in directories:
+            prefix = parent.relative_to(attempt).as_posix() + "/"
+            for relative in list(completion["artifacts"]):
+                if relative.startswith(prefix):
+                    del completion["artifacts"][relative]
+        for artifact in [path, *(item for parent in directories for item in parent.iterdir())]:
+            raw = artifact.read_bytes()
+            completion["artifacts"][artifact.relative_to(attempt).as_posix()] = {
+                "bytes": len(raw), "sha256": sha256(raw).hexdigest(),
+            }
+        receipt.write_text(json.dumps(completion), encoding="utf-8")
+
+    for field, value, error in (
+        ("archive_path", str(tmp_path / "foreign.zip"), "archive and selection custody"),
+        ("bindings", [], "physical bindings differ from selected scope"),
+        ("law", {**manifest["law"], "bytes": manifest["law"]["bytes"] + 1}, "law Parquet differs"),
+    ):
+        reseal({**manifest, field: value})
+        with pytest.raises(ValueError, match=error):
+            main(args)
+
+    mutated = deepcopy(manifest)
+    item = mutated["paired_parts"][0]
+    first = attempt / Path(item["manifest"]).parent
+    original_part = tmp_path / "original-part"
+    first.rename(original_part)
+    bundle = paired.load_paired_census_bundle(original_part / Path(item["manifest"]).name)
+    row = bundle["paired_spans"][0]
+    row["autoencoder"]["formal_outputs"] = [paired._formal({
+        "family": "example", "format": "json", "payload": {"hypothesis": "A"},
+    })]
+    row["comparison"] = paired.compare_formal_outputs(row["autoencoder"], row["compiler"])
+    row["observation_id"] = paired._sha(paired._json({k: v for k, v in row.items() if k != "observation_id"}))
+    coordinates = bundle["source_coordinates"]
+    del bundle["manifest"]
+    paired._attach_source_coordinates(bundle, coordinates["report"], coordinates["report_sha256"],
+                                      coordinates["rows"], paired._Artifacts(paired.MAX_BYTES))
+    written = paired.write_paired_census_bundle(bundle, first)["manifest"]
+    item.update(manifest=Path(written["path"]).relative_to(attempt).as_posix(), sha256=written["sha256"])
+    assert paired.load_paired_census_bundle(written["path"])["paired_spans"][0]["autoencoder"]["formal_outputs"]
+    reseal(mutated, first)
+    with pytest.raises(ValueError, match="evidence beyond its source-only projection"):
+        main(args)
+    shutil.rmtree(first)
+    original_part.rename(first)
+
+    manifest["paired_parts"][0], manifest["paired_parts"][1] = (
+        manifest["paired_parts"][1], manifest["paired_parts"][0])
+    first, second = [attempt / "paired" / f"part-{index:06d}" for index in (1, 2)]
+    temporary = attempt / "paired" / "temporary"
+    first.rename(temporary)
+    second.rename(first)
+    temporary.rename(second)
+    for item, directory in zip(manifest["paired_parts"], (first, second), strict=False):
+        item["manifest"] = (directory / Path(item["manifest"]).name).relative_to(attempt).as_posix()
+    reseal(manifest, first, second)
+    with pytest.raises(ValueError, match="ordered OLRC source part rows"):
+        main(args)
+    assert not (batch / "attempt-000002").exists()
+
+
 def test_review_batch_cli_resumes_after_outputs_without_a_completion_record(tmp_path, monkeypatch, capsys):
     pytest.importorskip("pyarrow")
     main, args, output, plan_path, plan = _batch_review_cli(tmp_path, physical=True)

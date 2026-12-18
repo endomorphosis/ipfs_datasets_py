@@ -38,6 +38,12 @@ to the ordered development and challenge memberships with both authored
 group labels. The comparison checks this commitment before preparing
 projections. Version 1 remains readable for historical inspection.
 
+For new checked-translation feedback fits, version 2 requires each candidate
+to meet the parent checkpoint on development exactness, source binding, and
+both reconstruction cycles before ranking eligible candidates. A gain on
+training examples or one cycle cannot offset a drop on another validation
+facet. Frozen version 1 reports retain their original selection rule.
+
 ## USLM 119-102
 
 [Restore the proof and model snapshots](guides/uscode_source_coordinates.md#restoring-the-us-code-proof-and-model-snapshots)
@@ -50,12 +56,15 @@ to check the recorded theorem set and book views using new local objects.
 Keep the source rebuild separate from rederiving projections in a newer checkout.
 
 Use [original OLRC XML intake](guides/uscode_source_coordinates.md#prepare-source-reviews-from-original-olrc-xml)
-to start source review from the pinned release index and archive. The measured
-plan covers 50,690 of 60,444 main-section occurrences. It retains 9,597
-structural holds and 157 complete sections held by the paired-span bound.
-Two adjacent batches materialized original XML selections and source-only
-Parquet, and the second invocation reopened the first batch before continuing.
-The outputs leave governing edition, legal review, and statutory admission open.
+to start source review from the pinned release index and archive. The
+partitioned plan covers all 50,847 structurally complete main-section
+occurrences on USLM 119-102, including 157 that exceed the single-bundle
+row bound. It retains 9,597 structural holds. The oversized run produced
+650 ordered bundles for 35,926 clipped spans and 3,443 pending source
+review requests. Each oversized batch retains one original occurrence
+and reopens the exact ordered coordinate union before recording
+completion. Governing edition, legal review, and statutory admission
+remain open.
 
 [Term applications](guides/uscode_source_coordinates.md#comparing-definitions-at-actual-uses)
 reopened 469,575 indexed mentions. 392,477 support conditional queries
