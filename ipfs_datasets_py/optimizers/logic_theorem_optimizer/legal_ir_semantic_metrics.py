@@ -2924,6 +2924,42 @@ def _check_lexical_ranking(row, text, eligible, profile, documents):
         raise ValueError("lexical ranking or scores differ from full eligible TRAIN replay")
 
 
+def _retained_random_seed(checkpoint, expected_pin, producer):
+    """Bind the random baseline's seed, without loading weights or a numerical runtime."""
+    from . import legal_joint_retrieval as retrieval
+
+    if (type(producer) is not dict or type(checkpoint) is not dict
+            or checkpoint.get("schema") != retrieval.REVIEWED_V4_SCHEMA
+            or retrieval.checkpoint_digest(checkpoint) != expected_pin
+            or producer.get("checkpoint_sha256") != expected_pin):
+        raise ValueError("random baseline requires its independently pinned V4 checkpoint")
+    history = checkpoint.get("training_handoff")
+    if (type(history) is not dict or history.get("schema") != "alignment-reviewed-train-relation-mask-handoff/v4"
+            or checkpoint.get("training_handoff_sha256") != retrieval.checkpoint_digest(history)
+            or producer.get("historical_training_handoff_sha256") != checkpoint["training_handoff_sha256"]):
+        raise ValueError("random baseline training handoff differs from the selected checkpoint")
+    implementation = checkpoint.get("implementation")
+    if (type(implementation) is not dict
+            or implementation.get("legacy_numerical_owner") != retrieval._implementation()):
+        raise ValueError("random baseline ranking implementation differs from the checkpoint")
+    config = checkpoint.get("config")
+    seed = config.get("seed") if type(config) is dict else None
+    if type(seed) is not int or not 0 <= seed < 2**31:
+        raise ValueError("random baseline requires a bounded integer checkpoint seed")
+    return seed
+
+
+def _check_random_order(row, seed, index_pin, endpoints, eligible):
+    """Recompute the V4 draw over every eligible endpoint in original index order."""
+    from .legal_joint_retrieval import checkpoint_digest
+
+    prefix = [seed, row["id"], row["source_sha256"], index_pin]
+    ordered = sorted((key for key in endpoints if key in eligible),
+                     key=lambda key: checkpoint_digest([*prefix, key]))
+    if ordered[:len(row["retrieved_ids"])] != row["retrieved_ids"]:
+        raise ValueError("random baseline differs from the full eligible seeded order")
+
+
 def _replay_retrieval_eligibility(evidence, index, query_ids, depth):
     """Recompute eligibility from detached source-only inputs before consulting reference scores."""
     from ...logic.formalization.autoencoder import alignment_lane_bundle as lanes
@@ -3114,7 +3150,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         expected_rankings_sha256, expected_reference_rows_sha256, expected_candidate_rows_sha256,
         ranking_depth, cutoffs=(1, 3), current_index_handoff=None,
         expected_current_index_handoff_sha256=None, eligibility_evidence=None,
-        expected_eligibility_evidence_sha256=None):
+        expected_eligibility_evidence_sha256=None,
+        random_order_checkpoint=None, expected_random_order_checkpoint_sha256=None):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -3135,7 +3172,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     retained formal vectors the selected context must match their weighted
     mixture. To reproduce lexical rankings, include both formal_lane and
     expected_formal_lane_bindings in the pinned eligibility evidence.
-    Only this mode re-ranks the full eligible set. No model is executed.
+    For the random draw, supply the historical random_order_checkpoint
+    and its independent content digest alongside eligibility evidence.
+    This checks the selected order, without verifying model weights or
+    recomputing cosine scores. No model is executed.
     Recorded query identities must agree across methods. A source-only
     abstention needs no vector or split fields.
     Absent exact counterparts have no conditional-match denominator. Unknown
@@ -3168,8 +3208,14 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
          'eligibility replay requires the retained V4 index, evidence and independent pins')
     original = [rankings, reference_rows, candidate_rows,
                 cutoffs if type(cutoffs) is list else list(cutoffs), current_index_handoff, eligibility_evidence]
+    replay_random = random_order_checkpoint is not None
+    need(replay_random == (expected_random_order_checkpoint_sha256 is not None)
+         and (not replay_random or (replay and pin(expected_random_order_checkpoint_sha256))),
+         "random order replay requires the selected checkpoint, independent digest and eligibility replay")
+    if replay_random:
+        original.append(random_order_checkpoint)
     frozen = _complete_norm_payload_copy(original)
-    ranked, references, candidates, cutoffs, index, evidence = frozen
+    ranked, references, candidates, cutoffs, index, evidence = frozen[:6]
     need(all(type(k) is int and 1<=k<=ranking_depth for k in cutoffs)
          and cutoffs==sorted(set(cutoffs)), 'explicit increasing integer cutoffs required')
     for value,pinned in zip(frozen[:3],(expected_rankings_sha256,expected_reference_rows_sha256,expected_candidate_rows_sha256),strict=True):
@@ -3249,6 +3295,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         except (KeyError, TypeError, IndexError, AttributeError) as exc:
             raise ValueError("malformed retained V4 retrieval evidence") from exc
 
+    if replay_random:
+        random_seed = _retained_random_seed(
+            frozen[-1], expected_random_order_checkpoint_sha256, ranked.get("random"))
     vectors = _retained_retrieval_vectors(index, evidence)
     pair_cases=[dict(case_id='pair:'+str(i)+':'+str(j),reference=ref,candidate=candidate,outcome='complete')
                 for i,ref in enumerate(refs.values()) for j,candidate in enumerate(bank.values())]
@@ -3374,6 +3423,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             eligible=set(bank)-set(excluded_ids)
             if lexical_inputs is not None and method == "lexical" and status == "retrieved":
                 _check_lexical_ranking(row, text, eligible, *lexical_inputs)
+            if replay_random and method == "random" and status == "retrieved":
+                _check_random_order(row, random_seed, expected_current_index_handoff_sha256,
+                                    indexed_endpoints, eligible)
             need(eligible_by_query.setdefault(qid,eligible)==eligible,
                  'retrieval methods have different eligible candidate populations')
             for metric in metric_names:available[metric]+=int(any(grid[qid][key][metric] for key in eligible))
@@ -3401,6 +3453,11 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     if lexical_inputs is not None:
         need(_lexical_selector_digest() == lexical_inputs[0]["source_sha256"],
              "lexical selector source changed during replay")
+    if replay_random:
+        from . import legal_joint_retrieval as retrieval
+
+        need(frozen[-1]["implementation"]["legacy_numerical_owner"] == retrieval._implementation(),
+             "random ranking implementation changed during replay")
     need(_complete_norm_payload_wire(_complete_norm_payload_copy(original))==_complete_norm_payload_wire(frozen),
          'retrieval comparison input changed during scoring')
     commitments = dict(rankings=expected_rankings_sha256, references=expected_reference_rows_sha256,
@@ -3409,9 +3466,12 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         commitments['current_index_handoff'] = expected_current_index_handoff_sha256
     if replay:
         commitments["eligibility_evidence"] = expected_eligibility_evidence_sha256
+    if replay_random:
+        commitments["random_order_checkpoint"] = expected_random_order_checkpoint_sha256
     return dict(schema='complete-norm-retrieved-example-payload-diagnostics/v1',
         candidate_bank_bound_to_producer_index=has_index, eligibility_evidence_replayed=replay,
         lexical_ranking_replayed=lexical_inputs is not None and methods["lexical"]["retrieved_count"] > 0,
+        random_order_replayed=replay_random and methods["random"]["retrieved_count"] > 0,
         exclusion_basis="retained_source_and_split_replay" if replay else "producer_reported",
         scope='posthoc_literal_structural_and_custody_payload_comparison_only',reference_count=len(refs),
         candidate_view_count=len(bank),unique_candidate_payload_count=len({sha(value) for value in bank.values()}),

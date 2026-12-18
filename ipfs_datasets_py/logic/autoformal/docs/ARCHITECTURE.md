@@ -559,6 +559,20 @@ reported lexical winner and score. Abstentions stay in the denominator.
 Without those two inputs, lexical scores remain producer observations.
 Raw, learned and random rankings never inherit this lexical check.
 
+For the random baseline, supply `random_order_checkpoint` and its
+independent `expected_random_order_checkpoint_sha256` to the same scorer,
+alongside V4 eligibility evidence. The saved checkpoint identifies the
+seed and historical TRAIN handoff. The draw uses the *current* index.
+For each eligible example, reproduce the producer's content digest
+over the seed, query ID, raw source hash, current index hash and example
+ID. Compare the requested prefix of the sorted digests in full.
+
+`random_order_replayed` requires at least one retrieved query and exact
+agreement for every draw. An abstention stays in the denominator. Without
+the checkpoint, the scorer can still check uniform weights and the saved
+context, but it reports no order replay. This check does not restore the
+model, verify cosine scores or authorize use of training examples.
+
 A canonical round trip can only complete L2 after successful L1 and T1
 results. Each failure must agree with the completed prefix and the first
 unsuccessful result. If the request boundary discarded a response, that

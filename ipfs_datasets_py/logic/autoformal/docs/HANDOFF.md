@@ -327,6 +327,19 @@ compete on checked length. Different readings need individual scope, overlap
 and counterexample records. Neither frequency nor proof length settles which
 reading governs a statute.
 
+## Verify the seeded random comparison
+
+For LIR-20 and LIR-23, the [saved ranking comparison](ARCHITECTURE.md#compare-methods-on-the-same-evidence)
+can check the complete random draw using the checkpoint seed. On a
+signed fictional V4 fixture with fixed vectors, all 12 ordered pairs
+from four eligible candidates passed the original checks. Replacing
+the first item could raise the literal field count from three to eight
+without changing the uniform weights. With the checkpoint pin, only
+the original pair passed. Older evidence keeps its observation scope.
+
+The test fixture supplies the ranking configuration and historical
+handoff without restoring weights. This exercise measures reproducibility
+of a baseline. Semantic relevance and learned performance remain open.
 
 ## Reproduce a lexical ranking from the full eligible population
 
