@@ -807,6 +807,7 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs):
     from . import autoencoder_training_worker as worker
     from . import legal_span_consumer_binding as consumer
     from ...logic.autoformal import training_cycle_inputs as inputs
+    from ...logic.autoformal.legal_norm_content_adjudication_v1 import REVIEWED_USES
 
     def read(descriptor):
         return worker._reviewed_decoder_artifact(worker.CheckpointArtifact.from_dict(descriptor),
@@ -941,6 +942,12 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs):
                 or receipt.get("heldout_evaluation") != configuration.get("heldout_evaluation")
                 or configuration.get(role + "_sha256") != worker._digest(inputs._reviewed_wire(receipt))):
             raise ValueError("saved source-bound query admission observation differs from request")
+        permitted = receipt.get("permitted_uses")
+        if (type(permitted) is not list
+                or any(type(use) is not str or use not in REVIEWED_USES for use in permitted)
+                or len(permitted) != len(set(permitted))
+                or "heldout_evaluation" not in permitted):
+            raise ValueError("saved source-bound query requires valid reviewed heldout permission")
     if (configuration.get("profile") != "reviewed-source-span-producer-heldout/v1"
             or configuration.get("input_profile") != {"profile_id": profile_id,
                 "max_source_tokens": request["max_source_tokens"], "max_context_tokens": 1,

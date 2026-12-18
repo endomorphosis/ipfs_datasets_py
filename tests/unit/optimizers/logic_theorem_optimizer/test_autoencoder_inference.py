@@ -5174,6 +5174,36 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
 
     saved = {role: worker._parse_json(Path(reference["path"]).read_bytes())
              for role, reference in cycle["output_artifacts"].items()}
+    admission_roles = ("admission_before", "admission_after")
+    saved_payload = saved["evaluation"]["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    for role in admission_roles:
+        assert saved_payload[role]["permitted_uses"] == case["declaration"]["permitted_uses"]
+    unexpected_acceptances = []
+    cases = {
+        "missing": None,
+        "formalization_only": ["formalization"],
+        "non_list": "heldout_evaluation",
+        "duplicate": ["heldout_evaluation", "heldout_evaluation"],
+        "unknown": ["heldout_evaluation", "unknown"],
+    }
+    for role in admission_roles:
+        for damage, permitted in cases.items():
+            changed = deepcopy(saved)
+            payload = changed["evaluation"]["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+            receipt = payload[role]
+            if damage == "missing":
+                del receipt["permitted_uses"]
+            else:
+                receipt["permitted_uses"] = permitted
+            payload["configuration"][role + "_sha256"] = worker._digest(inputs._reviewed_wire(receipt))
+            try:
+                inference._check_source_bound_evaluation_outputs(cycle, request, changed)
+            except ValueError as error:
+                assert str(error) == "saved source-bound query requires valid reviewed heldout permission"
+            else:
+                unexpected_acceptances.append((role, damage))
+    assert not unexpected_acceptances, unexpected_acceptances
+
     for damage, message in (
             ("unit", "v12 exact raw unit"),
             ("missing_tokens", "v12 exact raw unit"),
