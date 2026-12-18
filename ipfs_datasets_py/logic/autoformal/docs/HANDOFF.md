@@ -1,5 +1,35 @@
 # Current handoff
 
+## Publish sealed progress on a recurring schedule
+
+The user timer `autoformalization-progress-backup.timer` checks the durable
+publication outbox at 00:00, 06:00, 12:00 and 18:00 UTC. A missed calendar run
+can catch up after a reboot. The worker uses the existing GitHub publication
+lock and writes a receipt only after checking the selected remote ref or
+Hugging Face revision. Its first run verified a two-record Lean cache and
+the two optimizer-bearing checkpoints from the fictional quoted-rule fit.
+
+An integration owner can place a sealed JSON request in the outbox's
+`ready` directory by atomic rename. A GitHub request contains
+`kind: "github"`, a configured `repository` key, the full `commit`, and
+`ref: "refs/heads/main"` or a named backup ref under
+`refs/heads/backup/legal-autoformalization/`. Main requires a normal
+fast-forward, and a changed parent gitlink requires the exact child commit
+on the child's main first. Divergence returns a held result and leaves
+the selected commit available for reconciliation.
+
+A Hugging Face request contains `kind: "huggingface"`, `repo_type`,
+`release`, and the existing byte-pinned IR publication `plan`.
+Use a unique release and include its manifest and the exact approved
+artifacts beneath `releases/<release>/`. The established destinations are
+`Publicus/autoformalization-artifacts` for a proof cache and
+`Publicus/legal-ir-autoencoder` for model and optimizer checkpoints.
+Pending agent work stays in its worktree until its owner seals an exact
+commit or artifact bundle. Successful request receipts are retained in
+`published`, keyed by request SHA-256.
+
+[Worker and systemd units](../../../../scripts/ops/legal_ir/) · [Verified publication receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/publication-outbox/published)
+
 ## Delay incremental cache publication until validation closes
 
 Strict parent and reviewed incremental builds retain compiler diagnostics
@@ -11,8 +41,11 @@ records created by that attempt and retains the diagnostic files.
 Nine selected parent and reviewed incremental cases and seven existing
 compatibility cases passed. Both deadline controls now check that the
 cache and receipt are absent when the operation fails to close.
+One installed Lean 4.34.1 FOL case also passed. It checked a cold
+compilation, a warm build with zero compiler calls, an affected build,
+and equality with a clean build.
 
-[Strict incremental JUnit](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-residual-occurrences-Ozphggz8/strict-publication.xml) · [Compatibility JUnit](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-residual-occurrences-Ozphggz8/legacy-publication.xml)
+[Strict incremental JUnit](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-residual-occurrences-Ozphggz8/strict-publication.xml) · [Compatibility JUnit](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-residual-occurrences-Ozphggz8/legacy-publication.xml) · [Installed Lean JUnit](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-residual-occurrences-Ozphggz8/installed-publication.xml)
 
 ## Preserve the linked label in an authored hypothesis
 
