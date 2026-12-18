@@ -1,5 +1,19 @@
 # Current handoff
 
+## Bind reviews, evidence selections, and source identities
+
+Declared corpus qualification and processing records can support a review.
+Signed V2 and V3 reviewers also need independent process evidence to establish
+semantic eligibility. Proof-corpus receipts now bind the original selection
+digest and exact ordered evidence items; re-verification keeps that selection
+identity while recording the verifier's actual consumer context.
+
+Reviewed retrieval compares equivalent nested U.S. Code subsection spellings
+for TRAIN and held-out overlap while preserving the signed identities.
+Canonical decompilation abstains when unquoted timing inside an opaque object
+would reparse as a rule-level qualifier. The local tests use authored fixtures.
+Independent statutory review and approved operator configuration remain open.
+
 ## Show term overflow in the affected sections
 
 The local entity, integrity and Lean unit software tests passed 142 cases.

@@ -270,7 +270,12 @@ def _reviewed_source_identity_fields(declaration, unit):
 def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, training_declaration, *,
         require=_require):
     """Compare signed dependency and source identities independently of split row IDs."""
+    from ...processors.legal_data.uscode_identity import logical_occurrence_provision_id
     from . import legal_span_consumer_binding as bound
+
+    def logical_provision_key(identity):
+        *context, provision_id = identity
+        return (*context, logical_occurrence_provision_id(provision_id))
 
     training_units = training_declaration["units"]
     training_artifacts = dependencies["artifacts"]
@@ -291,8 +296,12 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
     for field, values in source_identities.items():
         require(not values.intersection(unit[field] for unit in group["source_units"]),
                  "heldout and TRAIN share a reviewed source identity")
-    training_provisions = {bound._reviewed_provision_identity(training_declaration, unit) for unit in training_units}
-    require(not training_provisions.intersection(tuple(unit["provision_identity"]) for unit in group["source_units"]),
+    # Normalize only for overlap checks. The signed source identities and
+    # serialized heldout receipt retain their original spellings.
+    training_provisions = {logical_provision_key(bound._reviewed_provision_identity(training_declaration, unit))
+                           for unit in training_units}
+    require(not training_provisions.intersection(
+                logical_provision_key(unit["provision_identity"]) for unit in group["source_units"]),
              "heldout and TRAIN share a reviewed statutory provision identity")
     # Reviewed governing contexts can differ while addressing the same declared
     # legal source. Neither an interpretation/context nor an artifact-revision
@@ -301,7 +310,7 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
     # than caller-supplied split groups or inferred text aliases.
     from ipfs_datasets_py.logic.autoformal import corpus_contracts
     source_fields = ("source_id", "release_id", "edition", "provision_id")
-    training_sources = {tuple(unit["source_version"][key] for key in source_fields)
+    training_sources = {logical_provision_key(unit["source_version"][key] for key in source_fields)
                         for unit in training_units}
     heldout_sources = set()
     for unit in group["source_units"]:
@@ -310,7 +319,7 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
         for key in source_fields:
             corpus_contracts.require_text(identity[key], "reviewed heldout source " + key)
         corpus_contracts.require_sha256(unit.get("source_extracted_sha256"), "reviewed heldout extracted view")
-        heldout_sources.add(tuple(identity[key] for key in source_fields))
+        heldout_sources.add(logical_provision_key(identity[key] for key in source_fields))
     require(not training_sources.intersection(heldout_sources),
              "heldout and TRAIN share a reviewed declared legal source identity")
     # Different raw encodings and nonoverlapping spans can still belong to

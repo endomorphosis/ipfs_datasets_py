@@ -575,6 +575,12 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-olrc-physical-source-inputs/v1",
     "legal-olrc-physical-source-parts/v1",
     "uscode-source-coordinates/v2",
+    # These records describe qualification declarations and derived views.
+    # They may accompany an independent review, but cannot supply its process evidence.
+    "legal-corpus-qualification/v1",
+    "legal-corpus-declared-eligibility/v1",
+    "legal-corpus-legacy-qualification-adapter/v1",
+    "legal-corpus-legacy-processing-observation/v1",
     "legal-corpus-source-review-blank-response-guide/v1",
     "legal-source-sampling-review-blank-guide/v1",
     "legal-corpus-legacy-source-response-template/v1",

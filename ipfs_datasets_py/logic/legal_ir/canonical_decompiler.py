@@ -282,9 +282,10 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
     qualifier. Silently suppressing that qualifier loses round-trip structure.
     """
 
+    rendered_object = _readable_atom(rule.object)
     rendered_prior = " ".join(
         part
-        for part in (_readable_atom(rule.action), _readable_atom(rule.object))
+        for part in (_readable_atom(rule.action), rendered_object)
         if part
     )
     for atom in rule.temporal:
@@ -309,6 +310,7 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
         _TEMPORAL_PATTERNS,
         extract_temporal_constraint_details,
     )
+    from .canonical_source_guards import _quoted_mask
 
     if any(
         kind in {"no_later_than", "not_later_than"}
@@ -321,13 +323,24 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
         )
     # A recognized terminal timing phrase gives the same prose whether
     # embedded in a predicate or supplied as its separate temporal facet.
+    object_start = len(rendered_prior) - len(rendered_object)
+    quoted = _quoted_mask(rendered_prior, include_unclosed=False)
     for timing in extract_temporal_constraint_details(rendered_prior):
-        if timing["span"][1] == len(rendered_prior) and (
+        start, end = timing["span"]
+        if end == len(rendered_prior) and (
             timing["type"] in {"duration", "period"} or timing["temporal_kind"] == "by_numeric_date"
         ):
             raise _UnsupportedQualifierSurface(
                 "temporal", "opaque_temporal_suffix",
                 message="opaque timing suffix requires a separate typed temporal facet",
+            )
+        # A medial duration or "annually" can attach to the action on
+        # reparse. Adjectival periods such as "weekly schedule" stay opaque.
+        if (start >= object_start and (timing["type"] == "duration" or timing["temporal_kind"] == "annually")
+                and not any(quoted[start:end])):
+            raise _UnsupportedQualifierSurface(
+                "temporal", "opaque_object_timing",
+                message="timing inside an opaque object requires a separate typed temporal facet",
             )
     return rule.temporal
 
