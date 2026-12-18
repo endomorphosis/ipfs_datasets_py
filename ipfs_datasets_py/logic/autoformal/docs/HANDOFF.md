@@ -11664,3 +11664,13 @@ byte-accounting step fell from 0.558 to 0.439 seconds per 100 passes.
 The complete authored adapter build and readback measured 0.1334
 versus 0.1322 seconds per pair, with the same canonical bundles.
 The 98 owning tests passed. These measurements cover the adapter.
+
+### Refuse clipped deadline qualifiers on the reverse path
+
+The source-withheld round trip preserves quoted object text and typed
+durations. When parsing cuts an operative action at unquoted `no later
+than` or `not later than`, the existing source guard now requires the
+matching typed deadline. Unresolved and approximate tails refuse the
+clipped rule. Explicit partial mode can keep a neighboring independent
+rule and records the refusal. Three baseline cases lost the deadline;
+the qualified local branch passed 1,132 checks.

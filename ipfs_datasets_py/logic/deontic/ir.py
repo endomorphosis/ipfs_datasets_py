@@ -52,7 +52,10 @@ def extract_purpose_adjunct_details(sentence: str) -> List[Dict[str, Any]]:
 
 
 ACTION_UPPER_BOUND_UNREPRESENTED = "action_upper_bound_unrepresented"
-_ACTION_UPPER_BOUND = re.compile(r"\b(no|not)\s+more\s+than\b", re.IGNORECASE)
+_ACTION_UPPER_BOUND = re.compile(
+    r"\b(?P<negation>no|not)\s+(?P<comparison>more|later)\s+than\b",
+    re.IGNORECASE,
+)
 # Group 1 is the complete duration consumed by the temporal parser. A day
 # prefix in "3 day-shift trainees" must never qualify as a time limit.
 ACTION_UPPER_BOUND_TIME_PATTERN = (
@@ -111,22 +114,23 @@ def action_upper_bound_is_unrepresented(
     source_text: object, field_spans: object, temporal_constraints: object, action_text: object,
 ) -> bool:
     """Hold a truncated action unless the same source limit is a typed deadline."""
-    if not isinstance(source_text, str):
+    if not isinstance(source_text, str) or _ACTION_UPPER_BOUND.search(source_text) is None:
         return False
+    syntax = _opaque_quoted_view(source_text)
     action = _source_action_span(source_text, field_spans)
     bound = None
     if action is not None:
         end = action[1]
         while end < len(source_text) and source_text[end].isspace():
             end += 1
-        bound = _ACTION_UPPER_BOUND.match(source_text, end)
+        bound = _ACTION_UPPER_BOUND.match(syntax, end)
     if bound is None:
         # Earlier records can lack reliable offsets. An adjacent literal
-        # count still blocks promotion, but cannot supply a trusted span.
+        # upper bound still blocks promotion, but cannot supply a trusted span.
         if not isinstance(action_text, str) or not action_text.strip():
             return False
         label = action_text.strip().casefold()
-        for candidate in _ACTION_UPPER_BOUND.finditer(source_text):
+        for candidate in _ACTION_UPPER_BOUND.finditer(syntax):
             end = candidate.start()
             while end and source_text[end - 1].isspace():
                 end -= 1
@@ -144,7 +148,7 @@ def action_upper_bound_is_unrepresented(
         quantity = int(duration["quantity"])
     except ValueError:
         return True
-    kind = bound[1].lower() + "_more_than"
+    kind = f"{bound['negation'].lower()}_{bound['comparison'].lower()}_than"
     for item in temporal_constraints:
         if not isinstance(item, Mapping) or item.get("type") != "deadline" or item.get("temporal_kind") != kind:
             continue
