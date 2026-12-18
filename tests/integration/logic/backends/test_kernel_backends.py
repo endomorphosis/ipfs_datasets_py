@@ -1536,7 +1536,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the verifier-v7 archival fixture: 95b536a8f2b9c3768a030ca7661acd7228024b2ccdb1bf2233fc8527a031ef57
 # Before the v8 aggregate scope and concurrent candidate controls: 7782b857f0798b203f0231214292b73316d40b6c41b9ca1af62c003387b77fea
 # Before the live selector and historical readback controls: 32c08021f49cbbfdb05bc9cc3a67d9553c0d0cff0d95fa664210af49fbb43bb2
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "bab1240d9968c40859d30f6e0a399dbf8909fc20620b4aba1f90a1ebe78cee06"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "966c476193ab1e3810d3e860276cd5376e341be1fcf4969b92c58f0bb5e4db30"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -3257,6 +3257,29 @@ def test_lean_translation_fields_preserve_text_defaults_and_typed_metadata():
         "source_family": "software_verification", "target_family": "lean4", "fidelity": "exact",
         "metadata": {"details": {"count": 1, "enabled": False, "labels": [None]}},
     })
+
+
+@pytest.mark.parametrize(("target_family", "supported"), [
+    ("lean4", True),
+    ("lean", True),
+    ("isabelle", False),
+    ("rocq", False),
+])
+def test_lean_translation_target_family_matches_the_selected_kernel(target_family, supported):
+    from ipfs_datasets_py.logic.backends.kernel.lean import _payload_source
+
+    request = _request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := True.intro\n",
+        expected_declaration="wanted", expected_proposition="True",
+        translation=_translation(target_family),
+    )
+    if not supported:
+        with pytest.raises(LeanKernelError, match="target_family"):
+            _payload_source(request)
+        return
+
+    _, _, translation = _payload_source(request)
+    assert translation.target_family == target_family
 
 
 @pytest.mark.parametrize("translation_fields", (

@@ -2172,6 +2172,38 @@ def test_bound_cache_requires_checked_lean_translation_agreement(
     )
 
 
+@pytest.mark.parametrize(("target_family", "supported"), [
+    ("lean4", True),
+    ("lean", True),
+    ("isabelle", False),
+    ("rocq", False),
+])
+def test_bound_cache_translation_target_family_matches_the_selected_kernel(
+    tmp_path: Path, target_family: str, supported: bool,
+) -> None:
+    from ipfs_datasets_py.logic.backends.kernel.wasm import KernelTranslationBinding
+
+    artifact, original_receipt, original, context = _bound_fixture()
+    claim = IRClaim.from_dict(original["claim"])
+    request = BackendRequest.from_dict(original["request"])
+    translation = KernelTranslationBinding(
+        translation_id="translation:fictional-proof-cache",
+        translation_digest=stable_digest({"fictional_translation": "selected"}),
+        source_family="fictional-source-logic",
+        target_family=target_family,
+        fidelity="conditional",
+    )
+    translation_payload = translation.to_dict()
+    translation_payload.update(translation_payload.pop("metadata"))
+    request = replace(request, payload={**request.payload.to_dict(), "translation": translation_payload})
+    # Replay an existing typed receipt with the same supplied target label.
+    # Agreement of the labels cannot make a foreign kernel the Lean target.
+    kernel = replace(_fictional_kernel_receipt(request), translation=translation)
+    _check_translation_replay(
+        tmp_path, artifact, original_receipt, original, context, claim, request, kernel, agrees=supported,
+    )
+
+
 @pytest.mark.parametrize(("field", "value"), [
     ("translation_id", None),
     ("translation_digest", int("1" * 64)),

@@ -1757,6 +1757,54 @@ def test_except_when_is_not_two_independent_qualifiers() -> None:
     ]
 
 
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_permission_without_complement_cannot_become_unconditional(allow_partial):
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        "Agency may release records without a warrant.",
+        vocabulary=_vocabulary(actors=("agency",), actions=("release",),
+                               objects=("records",), qualifiers=("a_warrant",)),
+        allow_explicit_partial=allow_partial,
+    ))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_permission_complement",
+    ]
+
+
+def test_permission_without_complement_partial_keeps_only_the_independent_rule():
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        "Agency may release records without a warrant; Board must file notice.",
+        vocabulary=_vocabulary(actors=("agency", "board"), actions=("release", "file"),
+                               objects=("records", "notice"), qualifiers=("a_warrant",)),
+        allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == CanonicalRoundTripIR((CanonicalRule("O", "board", "file", "notice"),))
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_permission_complement"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ("Agency may release records unless a warrant.",
+     CanonicalRule("P", "agency", "release", "records", exceptions=("a_warrant",))),
+    ("Agency must not release records without a warrant.",
+     CanonicalRule("F", "agency", "release", "records", exceptions=("a_warrant",))),
+    ('Agency may release a record titled "Without a Warrant".',
+     CanonicalRule("P", "agency", "release", 'a record titled "without a warrant"')),
+])
+def test_permission_complement_guard_keeps_literal_titles_and_supported_waivers(source, expected):
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source,
+        vocabulary=_vocabulary(actors=("agency",), actions=("release",),
+                               objects=(expected.object,), qualifiers=("a_warrant",)),
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == CanonicalRoundTripIR((expected,))
+    assert result.unsupported_semantics == ()
+
+
 @pytest.mark.parametrize("source", [
     "The agency may file notice only when emergency.",
     "The agency may only file notice when emergency.",

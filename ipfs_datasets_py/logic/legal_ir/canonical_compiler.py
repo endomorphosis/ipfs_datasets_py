@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-and-direction/v23"
-"""Preserve literal counts and refuse unsupported condition direction."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-and-direction/v24"
+"""Preserve literal counts and refuse unsupported conditions and permission complements."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -142,6 +142,7 @@ TYPED_DEONTIC_COMPILER_CONFIG_CID: Final = cid_for_dag_json(_CONFIG_PAYLOAD)
 del _CONFIG_PAYLOAD
 
 _TOKEN_RE: Final = re.compile(r"[a-z0-9]+")
+_PERMISSION_WITHOUT_RE: Final = re.compile(r"[\s,]*(?P<marker>without)\s+(?=\S)", re.IGNORECASE)
 _ACTOR_CONNECTIVE_RE: Final = re.compile(r"\b(?:and|or|nor)\b")
 _EXPLICIT_ACTOR_COORDINATION_RE: Final = re.compile(
     r"\b(?:or|nor|both|either|neither|each|respectively)\b|\band\s+(?:the|a|an)\b"
@@ -545,6 +546,19 @@ def _modality_from_text(value: object) -> str:
     if text in {"p", "permission", "permitted"} or "permission" in text:
         return "P"
     return "O"
+
+
+def _has_unrepresented_permission_complement(source: object, field_spans: object) -> bool:
+    """Detect an unquoted 'without' phrase cut from the end of an action."""
+    from .canonical_source_guards import _local_span, _quoted_mask
+
+    if not isinstance(source, str) or not isinstance(field_spans, Mapping):
+        return False
+    action = _local_span(field_spans.get("action"), len(source))
+    if action is None:
+        return False
+    match = _PERMISSION_WITHOUT_RE.match(source, action[1])
+    return match is not None and not _quoted_mask(source)[match.start("marker")]
 
 
 def _norm_data(norm: object) -> Mapping[str, object]:
@@ -957,6 +971,13 @@ def _project_legal_norms(
                 unsupported.append(_UnsupportedProjection(
                     code="typed_deontic.unrepresented_deemed_predicate",
                     message="A deeming clause cannot be represented as an ordinary action under this modal.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
+            if norm_type == "permission" and _has_unrepresented_permission_complement(source_text, field_spans):
+                unsupported.append(_UnsupportedProjection(
+                    code="typed_deontic.unrepresented_permission_complement",
+                    message="The flat permission cannot represent the attached 'without' qualifier.",
                     norm=norm,
                     norm_index=norm_index,
                 ))

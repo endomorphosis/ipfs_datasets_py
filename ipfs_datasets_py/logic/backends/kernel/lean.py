@@ -1588,6 +1588,8 @@ def _payload_source(request: BackendRequest) -> tuple[str, str, KernelTranslatio
             )
             else FrozenMap(),
         )
+        if translation.target_family not in {"lean", "lean4"}:
+            raise LeanKernelError("Lean translation target_family must be lean or lean4")
     return normalized, source_format, translation
 
 

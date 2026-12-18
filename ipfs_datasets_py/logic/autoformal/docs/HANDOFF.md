@@ -1,5 +1,24 @@
 # Current handoff
 
+## Bind Lean translations and preserve permission qualifiers
+
+A Lean request with translation metadata must name a Lean target.
+The shared proof-cache replay uses the same parser, so agreement
+between a request and its receipt cannot assign a Lean proof to a
+different target kernel. Requests without translation metadata
+retain their earlier behavior. The installed fixture loader pins
+the revised proof-cache fixture bytes.
+
+The flat canonical compiler now abstains when an unquoted post-action
+“without” qualifier on a permission would be lost or misrepresented.
+Partial mode can retain independent rules from the same input. The
+v24 projection records this behavior and preserves supported waivers,
+prohibitions, and quoted titles.
+
+The local qualification uses authored compiler and proof-cache
+fixtures. Installed Lean execution has its own qualification record.
+
+
 ## Verify distinct official review requests and decoder outcomes
 
 The official source review intake now uses the reviewed-admission
