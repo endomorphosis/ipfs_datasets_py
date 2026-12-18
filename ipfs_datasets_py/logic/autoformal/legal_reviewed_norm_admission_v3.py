@@ -488,6 +488,14 @@ def validate_reviewed_norm_admission_v3(report, *args, expected_report_sha256, *
     return _reviewed_finish(original, detached, commitment, pins, expected)
 
 
+# The physical release coordinator may load after this owner. Capture the
+# defining function identities before that later import.
+_SOURCE_BOUND_ADMISSION_REPLAY_CODE = tuple((delegate, delegate.__code__) for delegate in (
+    validate_reviewed_norm_admission_v3,
+    assess_reviewed_norm_admission_v3,
+))
+
+
 __all__ = ["prepare_reviewed_norm_admission_v3", "assess_reviewed_norm_admission_v3",
     "validate_reviewed_norm_admission_v3", "REVIEWED_PROFILE", "REVIEWED_DECLARATION_SCHEMA",
     "REVIEWED_SUBJECT_SCHEMA", "REVIEWED_CLAIM_SCHEMA", "REVIEWED_ACTION", "REVIEWED_AUDIENCE", "REVIEWED_SLOTS"]

@@ -1611,6 +1611,15 @@ def validate_reviewed_source_bound_norm_preservation_corpus_v4(preparation, grap
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
 
 
+# The physical release coordinator may load after this owner. Capture the
+# defining function identities before that later import.
+_SOURCE_BOUND_ADMISSION_REPLAY_CODE = tuple((delegate, delegate.__code__) for delegate in (
+    validate_reviewed_source_bound_norm_preservation_corpus_v4,
+    _reviewed_mixed_preservation_operation,
+    _reviewed_mixed_preservation_owners,
+))
+
+
 __all__ += ["REVIEWED_SOURCE_BOUND_PRESERVATION_SCHEMA", "REVIEWED_SOURCE_BOUND_PRESERVATION_PROFILE",
     "REVIEWED_SOURCE_BOUND_SOURCE_USE_PRESERVATION_PROFILE", "prepare_reviewed_source_bound_norm_preservation_corpus_v4",
     "validate_reviewed_source_bound_norm_preservation_corpus_v4"]

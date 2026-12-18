@@ -1028,6 +1028,15 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         receipt_validator = native.validate_reviewed_norm_preservation_native_receipt_v2
     callbacks = (admission_validator, graph_validator, preparation_validator, receipt_validator)
     callback_states = _release_callback_states_v3(callbacks) if reviewed_version in (3, 4) else None
+    replay_admission_with_preservation = False
+    if source_bound:
+        try:
+            _source_bound_admission_replay_fence()
+        except ReleaseCoordinatorError:
+            # Extension or instrumentation delegates retain the standalone check.
+            pass
+        else:
+            replay_admission_with_preservation = True
     def version_fence():
         if reviewed_version in (3, 4):
             _release_v3_policy()
@@ -1041,6 +1050,8 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
                 else native.validate_reviewed_norm_preservation_native_v3,
                 native.validate_reviewed_norm_preservation_native_receipt_v3)
             _release_callback_fence_v3(current, callback_states)
+            if replay_admission_with_preservation:
+                _source_bound_admission_replay_fence()
         if parent_context is not None:
             _release_callback_fence_v3((_release_original_parent_context_v3,
                 _release_original_parent_fence_v3, _release_original_parent_authentication_v3), parent_callback_states)
@@ -1137,31 +1148,50 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     admission = ordinary(component["admission"], "admission")
     if reviewed_version in (3, 4):
         version_fence()
-    admission = admission_validator(admission, *args,
-        expected_report_sha256=pins["admission"], **kwargs)
-    _need(admission["semantic_use_eligible"] is True, "current reviewed admission has unresolved blockers")
-    declaration = kwargs["preparation_inputs"]["declaration"]
-    units = declaration["units"]
+    if replay_admission_with_preservation:
+        # ordinary() already checked the canonical norm bytes. The required
+        # source-bound preservation replay validates this same admission.
+        admission_artifact = materials[component["admission"]]
+        _need(admission_artifact["sha256"] == pins["admission"],
+              "independent reviewed admission report pin differs")
+        admission_raw = admission_artifact["payload"]
+    else:
+        admission = admission_validator(admission, *args,
+            expected_report_sha256=pins["admission"], **kwargs)
+    _need(type(admission) is dict and admission.get("semantic_use_eligible") is True,
+          "current reviewed admission has unresolved blockers")
+    preparation_inputs = kwargs.get("preparation_inputs")
+    _need(type(preparation_inputs) is dict, "complete reviewed preparation inputs required")
+    declaration = preparation_inputs.get("declaration")
+    _need(type(declaration) is dict, "complete reviewed declaration required")
+    units = declaration.get("units")
+    _need(type(units) is list and 1 <= len(units) <= len(materials)
+          and all(type(unit) is dict and type(unit.get("unit_id")) is str for unit in units),
+          "bounded reviewed source unit population required")
+    relational_inputs = preparation_inputs.get("relational_inputs")
+    _need(type(relational_inputs) is dict, "complete reviewed relational inputs required")
     _need(type(request["expected_unit_ids"]) is list
           and [unit["unit_id"] for unit in units] == request["expected_unit_ids"]
           and len(set(request["expected_unit_ids"])) == len(units), "exact complete reviewed unit population required")
     required = set(component.values())
     for unit in units:
-        source_id, ir_id = unit["source_artifact_id"], unit["ir_artifact_id"]
-        _need(source_id != ir_id and source_id not in required and ir_id not in required,
-              "source/IR artifact identities overlap")
+        source_id, ir_id = unit.get("source_artifact_id"), unit.get("ir_artifact_id")
+        _need(type(source_id) is str and type(ir_id) is str and source_id != ir_id
+              and source_id not in required and ir_id not in required, "source/IR artifact identities overlap")
         required.update((source_id, ir_id))
-        _need(payload(source_id, "source_version") == _canonical(unit["source_version"]),
+        _need(payload(source_id, "source_version") == _canonical(unit.get("source_version")),
               "source version/edition/occurrence component link differs")
-        _need(payload(ir_id, "ir") == kwargs["preparation_inputs"]["relational_inputs"][unit["unit_id"]]["request_raw"],
+        relational = relational_inputs.get(unit["unit_id"])
+        _need(type(relational) is dict and payload(ir_id, "ir") == relational.get("request_raw"),
               "complete typed IR artifact link differs")
     dependency = ordinary(component["dependency"], "dependency")
-    _need(dependency == kwargs["preparation_inputs"]["dependency_manifest"], "dependency artifact differs from complete admission replay")
+    _need(dependency == preparation_inputs.get("dependency_manifest"),
+          "dependency artifact differs from complete admission replay")
     dependencies.validate_dependency_manifest(dependency,
-        expected_manifest_sha256=kwargs["preparation_inputs"]["expected_manifest_sha256"])
+        expected_manifest_sha256=preparation_inputs.get("expected_manifest_sha256"))
     invalidation = dependencies.invalidate_dependencies(dependency,
         expected_manifest_sha256=dependency["manifest_sha256"],
-        observed_artifact_sha256s=kwargs["observed_artifact_sha256s"], observed_pins=kwargs["observed_pins"])
+        observed_artifact_sha256s=kwargs.get("observed_artifact_sha256s"), observed_pins=kwargs.get("observed_pins"))
     _need(not dependency["missing_dependencies"] and not dependency["cycles"]
           and not invalidation["stale_artifact_ids"], "complete current acyclic dependencies required")
     graph = ordinary(component["graph"], "graph")
@@ -1186,6 +1216,10 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         expected_admission_sha256=pins["admission"], toolchain=replay["toolchain"], **kwargs,
         **({"instance_identity_profile": selected_profiles["instance_identity_profile"]} if selected_profiles else {}),
         **(_bound_source_options or {}))
+    if replay_admission_with_preservation:
+        version_fence()
+        _need(_canonical(admission) == admission_raw,
+              "reviewed admission changed during source-bound preservation replay")
     join_id = component["source_span_entity_join"]
     if _dual_view_join_id is not None:
         join = _load_dual_view_join(payload(join_id, "source_span_entity_join"), materials[join_id]["sha256"])
@@ -4531,6 +4565,46 @@ from . import legal_parent_parquet_pages as _retained_law_pages
 from . import legal_statutory_context as _review_html_views
 from . import legal_official_document_views as _physical_html_views
 from . import corpus_parent_alignment_adapter as _official_alignment_corpus
+from . import legal_corpus_shared_lake as _source_bound_preservation
+from . import corpus_norm_definition_adapter as _source_bound_graph
+from . import legal_reviewed_norm_admission_v3 as _source_bound_admission
+
+
+def _source_bound_admission_replay_callbacks():
+    from . import corpus_norm_definition_adapter, legal_corpus_shared_lake, legal_reviewed_norm_admission_v3
+
+    _need(corpus_norm_definition_adapter is _source_bound_graph
+          and legal_corpus_shared_lake is _source_bound_preservation
+          and legal_reviewed_norm_admission_v3 is _source_bound_admission
+          and all(_sys.modules.get(module.__name__) is module
+                  for module in (_source_bound_graph, _source_bound_preservation, _source_bound_admission)),
+          "source-bound admission replay module generation changed")
+    return (
+        _source_bound_preservation.validate_reviewed_source_bound_norm_preservation_corpus_v4,
+        _source_bound_preservation._reviewed_mixed_preservation_operation,
+        _source_bound_preservation._reviewed_mixed_preservation_owners,
+        _source_bound_graph.validate_reviewed_source_bound_norm_graph_v4,
+        _source_bound_graph._reviewed_graph_operation,
+        _source_bound_graph._reviewed_graph_owner,
+        _source_bound_admission.validate_reviewed_norm_admission_v3,
+        _source_bound_admission.assess_reviewed_norm_admission_v3,
+    )
+
+
+_SOURCE_BOUND_ADMISSION_REPLAY_CODE = (
+    *_source_bound_preservation._SOURCE_BOUND_ADMISSION_REPLAY_CODE,
+    *_source_bound_graph._SOURCE_BOUND_ADMISSION_REPLAY_CODE,
+    *_source_bound_admission._SOURCE_BOUND_ADMISSION_REPLAY_CODE,
+)
+_SOURCE_BOUND_ADMISSION_REPLAY_STATES = _release_callback_states_v3(
+    tuple(original for original, code in _SOURCE_BOUND_ADMISSION_REPLAY_CODE))
+
+
+def _source_bound_admission_replay_fence():
+    _need(all(original.__code__ is code for original, code in _SOURCE_BOUND_ADMISSION_REPLAY_CODE),
+          "source-bound admission replay defining code changed")
+    _release_callback_fence_v3(_source_bound_admission_replay_callbacks(),
+        _SOURCE_BOUND_ADMISSION_REPLAY_STATES)
 
 _DUAL_VIEW_OWNER_MODULES = (_retained_law_pages, _review_html_views, _physical_html_views,
     _official_alignment_corpus, _official_alignment_corpus.base, _official_alignment_corpus.source)
@@ -4583,6 +4657,7 @@ _JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_g
         "_joined_entity_owner_v1", "_joined_sentence_owner_v1", "_joined_byte_owner_v1",
         "_joined_meta_owner_v1", "_JOIN_RELEASE_OWNER_MODULES_V1", "_DUAL_VIEW_OWNER_MODULES",
         "_DUAL_VIEW_CALLBACK_STATES", "_retained_law_pages", "_review_html_views", "_physical_html_views",
-        "_official_alignment_corpus",
+        "_official_alignment_corpus", "_source_bound_preservation", "_source_bound_graph",
+        "_source_bound_admission", "_SOURCE_BOUND_ADMISSION_REPLAY_CODE", "_SOURCE_BOUND_ADMISSION_REPLAY_STATES",
         "_JOIN_RELEASE_BINDING_HELPER_V1", "_JOIN_RELEASE_REGISTRY_HELPER_V1",
         "_JOIN_RELEASE_REGISTRY_ANCHOR_V1", "_JOIN_RELEASE_EXTERNAL_BINDINGS_V1", '_RELEASE_ORIGINAL_PARENT_ENTRY_CODE_V3', '_RELEASE_ORIGINAL_PARENT_ENTRY_GUARD_V3', '_RELEASE_ORIGINAL_PARENT_ENTRY_NAMES_V3', '_RELEASE_ORIGINAL_PARENT_ENTRY_STATES_V3'))

@@ -1192,6 +1192,15 @@ def validate_reviewed_source_bound_norm_graph_v4(record, admission, *args, expec
     return result
 
 
+# The physical release coordinator may load after this owner. Capture the
+# defining function identities before that later import.
+_SOURCE_BOUND_ADMISSION_REPLAY_CODE = tuple((delegate, delegate.__code__) for delegate in (
+    validate_reviewed_source_bound_norm_graph_v4,
+    _reviewed_graph_operation,
+    _reviewed_graph_owner,
+))
+
+
 __all__ += ["REVIEWED_GRAPH_SCHEMA_V4", "REVIEWED_GRAPH_PROFILE_V4",
     "build_reviewed_source_bound_norm_graph_v4", "validate_reviewed_source_bound_norm_graph_v4"]
 
