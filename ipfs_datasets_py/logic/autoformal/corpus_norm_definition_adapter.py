@@ -1096,6 +1096,16 @@ def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256
     if offered is not None:
         _need(cid_utils.canonical_dag_json_bytes(detached["offered"]) == cid_utils.canonical_dag_json_bytes(result),
               "reviewed graph differs from complete source, IR, review and dependency regeneration")
+    if source_bound:
+        source_inputs = source["preparation_inputs"]
+        replay = source_inputs["binding_replay_inputs"]
+        history = replay["history_replay_inputs"]
+        epochs = (history["genesis_inputs"], *history["revision_steps"])
+        # Detached path strings do not pin their contents through review and
+        # projection. Official epochs carry the original bytes in the snapshot.
+        if any(not corpus_source_bindings.application._replay_profile(epoch["adjudication_replay_inputs"])
+               for epoch in epochs):
+            corpus_source_bindings.validate_source_bindings(source_inputs["binding_report"], **replay)
     _need(owner.norm._parent_review_fingerprint(original) == commitment
           and owner.norm._parent_review_fingerprint(detached) == commitment,
           "reviewed graph inputs changed during projection")

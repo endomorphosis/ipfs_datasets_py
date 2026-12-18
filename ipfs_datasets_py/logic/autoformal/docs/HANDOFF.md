@@ -1,5 +1,23 @@
 # Current handoff
 
+## Preserve fronted modal scope and recheck file-backed graph sources
+
+LIR-23 separates a comma-delimited leading condition or exception from
+the modal that governs the actual duty. The parser keeps the qualifier's
+original offsets and keeps a qualifier after a semicolon with its local
+duty. An ambiguous coordination stays unresolved. Formula export rechecks
+the original modal and qualifier, including for a cached row that reports
+readiness. The flat compiler requires the full qualifier in its vocabulary.
+
+The LIR-02 source-bound V4 graph owner replays file-backed source custody
+after signed admission validation and graph projection. Embedded-byte
+histories keep their existing replay path. The graph remains a candidate.
+
+All 1,805 selected local software cases passed, including 30 fronted-scope
+regressions and four late source-mutation regressions. Fourteen native
+compiler cases were deselected. The signed graph tests use fictional
+fixtures. Independent Title 10 review and decoder evaluation remain open.
+
 ## Verify definition reviews and saved decoder inputs
 
 Definition-review replay retains the exact reviewed context and dependency

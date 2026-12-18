@@ -2630,6 +2630,63 @@ def test_bound_mixed_norm_component_replays_complete_current_v4_graph(
         )
 
 
+@pytest.mark.parametrize("operation", ["build", "validate"])
+@pytest.mark.parametrize("during", ["admission", "projection"])
+def test_bound_v4_graph_rechecks_file_backed_source_at_return(
+        owner, tmp_path, monkeypatch, operation, during):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    case = _lir02_complete_case(tmp_path, owner, mixed=True)
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare_mixed(owner, arguments)
+    handoff = {"report": report, "expected_report_sha256": admission.norm_content_adjudication_sha256(report),
+               "preparation_inputs": arguments}
+    pin = owner.bound_norm_component_inputs_sha256(handoff)
+    args, kwargs = fixture.fixture.reviewed_assessment_arguments_v2(admission, case["case"])
+    reviewed = admission.assess_reviewed_norm_admission_v3(*args, **kwargs)
+    kwargs.update(expected_admission_sha256=admission.norm_content_adjudication_sha256(reviewed),
+                  bound_component_inputs=handoff, expected_bound_component_inputs_sha256=pin)
+    original = graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **kwargs)
+    assert original["counts"]["norms"] == 2
+    assert original["semantic_use_eligible"] is False and original["training_mask"] == 0
+
+    path = tmp_path / "laws.parquet"
+    source_bytes = path.read_bytes()
+    inode = path.stat().st_ino
+    module, name = ((admission, "validate_reviewed_norm_admission_v3") if during == "admission"
+                    else (graphs, "_reviewed_graph_project"))
+    real = getattr(module, name)
+    calls = []
+
+    def change_source_after_operation(*args, **kwargs):
+        result = real(*args, **kwargs)
+        calls.append(during)
+        path.write_bytes(source_bytes[:-1] + bytes([source_bytes[-1] ^ 1]))
+        assert path.stat().st_ino == inode and path.stat().st_size == len(source_bytes)
+        return result
+
+    monkeypatch.setattr(module, name, change_source_after_operation)
+    try:
+        with pytest.raises(contracts.CorpusContractError) as caught:
+            if operation == "build":
+                graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **kwargs)
+            else:
+                graphs.validate_reviewed_source_bound_norm_graph_v4(
+                    original, reviewed, *args, expected_graph_sha256=graphs.norm_definition_graph_sha256(original),
+                    **kwargs)
+    finally:
+        path.write_bytes(source_bytes)
+    assert calls == [during] and owner.bound_norm_component_inputs_sha256(handoff) == pin
+    error = caught.value
+    causes = []
+    while error is not None:
+        causes.append(str(error))
+        error = error.__cause__
+    assert "independent complete parent SHA256 differs" in causes
+
+
 def test_legacy_bound_norm_preparation_is_not_independent_process_evidence(
         owner, lir02_complete_handoff_case):
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission

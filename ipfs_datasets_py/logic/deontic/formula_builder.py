@@ -4873,7 +4873,7 @@ def _explicit_duty_source_core(clause: str) -> tuple[Any, ...] | None:
 
 
 def _explicit_duty_scope_unresolved(norm: LegalNormIR) -> bool:
-    """Validate current evidence for supported semicolon-separated duties.
+    """Validate source evidence for supported explicit duty scopes.
 
     The source boundary recognizer is deliberately narrower than arbitrary
     coordinated clauses. Persisted readiness cannot replace local core spans
@@ -4881,10 +4881,9 @@ def _explicit_duty_scope_unresolved(norm: LegalNormIR) -> bool:
     It compares with a fresh local source parse without modifying supplied IR.
     """
     source = norm.source_text
-    if ";" not in source:
-        return False
     from .utils.deontic_parser import (
         _explicit_duty_scope_ranges,
+        _fronted_modal_duty,
         extract_condition_details,
         extract_cross_reference_details,
         extract_exception_details,
@@ -4893,7 +4892,12 @@ def _explicit_duty_scope_unresolved(norm: LegalNormIR) -> bool:
     )
     scopes = _explicit_duty_scope_ranges(source)
     if not scopes:
-        return False
+        fronted, operative = _fronted_modal_duty(source)
+        if not fronted:
+            return False
+        if operative is None:
+            return True
+        scopes = [(0, len(source))]
 
     def span(value: Any) -> tuple[int, int] | None:
         if (isinstance(value, (list, tuple)) and len(value) == 2

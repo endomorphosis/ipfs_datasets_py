@@ -1529,7 +1529,7 @@ def _base_provenance(
         # Deliberate residual hygiene pin of current on-disk adapter bytes
         # (distinct from the historical selection identity above).
         "measured_adapter_raw_cid": MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID,
-        "parser_semantics_revision": "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_and_dotted_exclusions_v6",
+        "parser_semantics_revision": "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_and_fronted_modal_scope_v7",
         "atom_projection_revision": ATOM_PROJECTION_REVISION,
         "selection_lineage_is_historical": True,
         "implementation_representative_arm_id": (IMPLEMENTATION_REPRESENTATIVE_ARM_ID),

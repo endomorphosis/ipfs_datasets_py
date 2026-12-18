@@ -132,6 +132,32 @@ def test_inline_exception_and_its_inner_modal_stay_with_the_first_actor(body):
     assert norms[1].exceptions == []
 
 
+@pytest.mark.parametrize("cue,facet", [("if", "conditions"), ("unless", "exceptions")])
+@pytest.mark.parametrize("prefix", ["", "The Secretary shall publish the notice; "])
+def test_formula_rechecks_fronted_modal_and_qualifier_ownership(cue, facet, prefix):
+    body = "the Director may close an office"
+    source = f"{prefix}{cue} {body}, the Clerk must file the report."
+    _, norms = checked_rows(source, ["Secretary", "Clerk"] if prefix else ["Clerk"])
+    owner = norms[-1]
+    assert slot_texts(owner, facet) == [body]
+    assert "formula_duty_scope_unresolved" not in build_deontic_formula_record_from_ir(owner)["blockers"]
+
+    for changed in (
+        replace(owner, **{facet: []}),
+        replace(owner, field_spans={
+            **owner.field_spans,
+            "modal": [owner.source_text.index("may"), owner.source_text.index("may") + 3],
+        }),
+    ):
+        cached = replace(changed, quality=replace(
+            changed.quality, parser_warnings=[], promotable_to_theorem=True,
+            export_readiness={"blockers": [], "formula_proof_ready": True},
+        ))
+        result = build_deontic_formula_record_from_ir(cached)
+        assert result["proof_ready"] is False
+        assert "formula_duty_scope_unresolved" in result["blockers"]
+
+
 @pytest.mark.parametrize("body", [
     "except as provided in section 552 unless approval is granted",
     "unless approval is granted, except during an emergency",
