@@ -784,6 +784,7 @@ def test_real_lake_flat_action_phrases_survive_compiled_only_readback(tmp_path):
 
 def test_compiled_flat_prose_replay_separates_colliding_action_and_object(tmp_path, monkeypatch):
     import hashlib
+    import json
     import os
     from shutil import rmtree
 
@@ -843,6 +844,32 @@ def test_compiled_flat_prose_replay_separates_colliding_action_and_object(tmp_pa
     assert report['execution']['equivalence']['axiom_free_theorems'] == [
         'calendarReadback0000_00', 'calendarReadback0000_01',
     ]
+
+    from scripts.ops.legal_ir import summarize_legal_calendar_decoder_outputs as scorer
+
+    def pin(name, value):
+        path = tmp_path / name
+        path.write_text(json.dumps(value), encoding='utf-8')
+        return {'path': str(path), 'sha256': scorer.sha(path)}
+
+    separated = next(rule for rule in row['typed_ir']['rules'] if rule['object'])
+    target = {'rules': [separated, separated]}
+    selected_source = {'id': source['candidate_id'], 'source_text': source['source_text'],
+                       'source_sha256': source['source_sha256']}
+    score = scorer.score_flat_compiled_reference_batch(
+        pin('build.json', receipt), pin('readback.json', report),
+        pin('target.json', {'targets': [{'id': selected_source['id'], 'source_sha256': source['source_sha256'],
+                                         'canonical_ir': target,
+                                         'canonical_target_sha256': scorer.digest(target, ascii=True)}]}),
+        source_panel_ref=pin('panel.json', {'challenge': [selected_source]}),
+        measure_normalized_prose=True, measure_typed_facets=True)
+    comparison, = score['rows']
+    assert comparison['emitted_ir_preserved'] is True
+    assert comparison['exact_authored_reference_match'] is False
+    assert comparison['facet_matches']['action'] is comparison['facet_matches']['object'] is False
+    assert comparison['normalized_prose_token_loss'] == 0.
+    assert comparison['typed_gated_reference_prose_token_loss'] == 1.
+    assert comparison['typed_gated_original_source_token_loss'] == 1.
 
     def change_object(text):
         return reparse(text.replace('"admit" "a claim"', '"admit" "a different claim"'))

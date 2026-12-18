@@ -131,6 +131,14 @@ def test_compiled_equality_alone_does_not_earn_authored_reference_credit(tmp_pat
     assert whole["original_source_prose"]["mean_token_loss"] == pytest.approx((sum(source_loss) + 1.) / 3)
     assert whole["original_source_prose"]["rendered_rows"] == 2
     assert whole["normalized_prose"]["mean_token_loss"] == pytest.approx((1. + 1/7) / 3)
+    assert [row["typed_gated_original_source_token_loss"] for row in whole["rows"]] == pytest.approx(
+        [1., 1., source_loss[1]])
+    assert [row["typed_gated_reference_prose_token_loss"] for row in whole["rows"]] == [1., 1., 0.]
+    gated = whole["typed_reference_gated"]
+    assert gated["rows"] == 3 and gated["inexact_typed_reference_rows"] == 2
+    assert gated["mean_original_source_token_loss"] == pytest.approx((2. + source_loss[1]) / 3)
+    assert gated["mean_reference_prose_token_loss"] == pytest.approx(2/3)
+    assert gated["training_authority"] is False
 
     wrong_source = {**selected[0], "source_text": "Agency may retain records within 1 day."}
     wrong_source["source_sha256"] = hashlib.sha256(wrong_source["source_text"].encode()).hexdigest()
@@ -349,6 +357,8 @@ def test_entire_source_panel_retains_a_zero_build_run_and_checks_source_custody(
     assert result["original_source_prose"]["mean_token_loss"] == 1
     assert result["original_source_prose"]["rendered_rows"] == 0
     assert result["normalized_prose"]["mean_token_loss"] == 1
+    assert result["typed_reference_gated"]["mean_original_source_token_loss"] == 1
+    assert result["typed_reference_gated"]["mean_reference_prose_token_loss"] == 1
     assert result["rows"][0]["original_source_utf8_exact"] is False
     assert result["references_opened_after_readback_verification"] is False
     assert result["source_semantics_verified"] is result["admitted"] is result["proof_authority"] is False

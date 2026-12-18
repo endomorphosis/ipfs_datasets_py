@@ -282,6 +282,10 @@ def score_flat_compiled_reference_batch(
     remain in every selected denominator, with unit prose loss. Both build
     references may be absent to explicitly score a zero-build panel.
     Only checked, emitted-IR-preserving renderings can earn prose credit.
+    The separate typed-reference-gated scores charge unit loss for every
+    row without an exact authored IR match, even if its rendered words
+    match. These scores measure the selected authored comparison and
+    do not grant training eligibility.
     """
     require(type(measure_normalized_prose) is bool, "normalized prose measurement requires a Boolean")
     require(type(measure_typed_facets) is bool, "typed facet measurement requires a Boolean")
@@ -352,6 +356,10 @@ def score_flat_compiled_reference_batch(
             row.update(original_source_prose_status=status, original_source_token_loss=loss,
                        original_source_utf8_exact=source_exact,
                        joint_authored_ir_original_source_utf8_exact=exact and source_exact)
+            row["typed_gated_original_source_token_loss"] = loss if exact else 1.
+            if measure_normalized_prose:
+                row["typed_gated_reference_prose_token_loss"] = (
+                    row["normalized_prose_token_loss"] if exact else 1.)
         results.append(row)
     report = {"schema": "legal-flat-compiled-reference-comparison/v1", "rows": results,
               "totals": {"built": len(candidates), **dict(counts)}, "build": build_ref,
@@ -389,6 +397,16 @@ def score_flat_compiled_reference_batch(
             "joint_authored_ir_original_utf8_exact": sum(
                 row["joint_authored_ir_original_source_utf8_exact"] for row in results),
         }
+        gated = {
+            "rows": len(results), "inexact_typed_reference_rows": len(results) - counts["exact_reference"],
+            "inexact_typed_reference_loss": 1., "training_authority": False,
+            "mean_original_source_token_loss":
+                fsum(row["typed_gated_original_source_token_loss"] for row in results) / len(results),
+        }
+        if measure_normalized_prose:
+            gated["mean_reference_prose_token_loss"] = (
+                fsum(row["typed_gated_reference_prose_token_loss"] for row in results) / len(results))
+        report["typed_reference_gated"] = gated
     return report
 
 

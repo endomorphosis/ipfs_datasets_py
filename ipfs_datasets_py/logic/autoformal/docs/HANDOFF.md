@@ -1,5 +1,26 @@
 # Current handoff
 
+## Gate reconstruction loss on exact authored IR
+
+Two frozen Lean readbacks rendered the same normalized prose as their
+authored references even though they assigned different spans to the
+action and object. The full-panel scorer keeps the descriptive text
+distances and also reports a typed-reference-gated loss. Every row that
+differs from its complete authored IR receives unit loss in that score.
+The scorer retains every selected source in the denominator and issues
+no training authority.
+
+On the unchanged 12-source fictional panel, the frozen checked-reward
+arm's original-source token loss was 0.08653 and its typed-gated loss
+was 0.43019. The frozen first-candidate arm's corresponding scores were
+0.64120 and 0.83333. The saved compiled results were reopened for this
+comparison. Three targeted controls reproduced the missing gate, and
+all 98 cases in the two owning suites passed with installed Lean where
+required.
+
+[Frozen typed-gated comparison](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/typed-gated-compiled-reconstruction-LWzcpJ24/CLOSED-frozen-compiled-panel-typed-gated-rescore.json)
+[Owning tests](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/typed-gated-compiled-reconstruction-LWzcpJ24/green.xml)
+
 ## Recover two official sections around repeated note markers
 
 The USLM selector recognizes a repeated numeric footnote marker when
