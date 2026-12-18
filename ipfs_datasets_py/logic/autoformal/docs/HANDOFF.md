@@ -1,5 +1,19 @@
 # Current handoff
 
+## Rebuild the normal V12 evaluation identity
+
+The parent verifier derives the held-out evaluation configuration and
+cache key from the original request, split, source and exposure records,
+matched checkpoint declarations, and checked generation output. It also
+checks the saved payload digest. Reissuing the outer artifact descriptor
+cannot replace those commitments or attach physical corpus evidence to
+a V12 request that selected no such evidence.
+
+The source-bound fixture uses a signed fictional query and an analytic
+decoder. It exercises five substituted identities. Statutory admission and model quality remain
+separate measurements.
+
+
 ## Replay physical corpus evidence in held-out scoring
 
 The reviewed evaluator can bind a physical V4 handoff to the exact review

@@ -819,6 +819,8 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs):
     import re
     from . import autoencoder_training_worker as worker
     from . import legal_span_consumer_binding as consumer
+    from .legal_ir_evaluation_cache import LegalIREvaluationCacheKey, stable_digest
+    from .legal_ir_semantic_metrics import COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA
     from ...logic.autoformal import training_cycle_inputs as inputs
 
     def read(descriptor):
@@ -924,8 +926,8 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs):
         raise ValueError("saved source-bound evaluation observation differs from generation")
 
     rows = worker._parse_json(read(request["rows_artifact"]))
-    _check_source_bound_checkpoint_history(request, spec, rows,
-        worker._parse_json(read(request["split_manifest_artifact"])))
+    manifest = worker._parse_json(read(request["split_manifest_artifact"]))
+    _check_source_bound_checkpoint_history(request, spec, rows, manifest)
     _check_source_bound_generation_rows(generation, request, rows, commitment["source_contexts_sha256"])
     _reviewed_evaluation_measurement_cases(
         rows, evaluation, generation, request["checkpoint_declarations"], source_only=True)
@@ -943,27 +945,58 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs):
                 "unit_bindings_sha256", "norm_preparation_inputs_sha256", "norm_preparation_sha256", "producer_pins")},
                 "bound_component_report_sha256": query_source.get("expected_report_sha256")}):
         raise ValueError("saved source-bound query identity differs from the pinned source report")
-    for role in ("admission_before", "admission_after"):
-        receipt = payload.get(role)
+    input_sha256s = dict(rows=stable_digest(rows), split_manifest=stable_digest(manifest),
+                        exposure=stable_digest(exposure))
+    before, after = (payload.get(role) for role in ("admission_before", "admission_after"))
+    for receipt in (before, after):
         if (type(receipt) is not dict or receipt.get("schema") != consumer.REVIEWED_V3_SCHEMA
                 or receipt.get("profile") != consumer.REVIEWED_V3_PROFILE or receipt.get("status") != "ready"
                 or receipt.get("operation") != request["operation"] or receipt.get("training_mask") != 0
                 or receipt.get("admission_inputs_sha256") != expected["query_admission"]
                 or receipt.get("bound_component_inputs_sha256") != expected["query_bound_component_inputs"]
                 or receipt.get("bound_component_identity") != identity
-                or receipt.get("heldout_evaluation") != configuration.get("heldout_evaluation")
-                or configuration.get(role + "_sha256") != worker._digest(inputs._reviewed_wire(receipt))):
+                or receipt.get("target_codec") != consumer.REVIEWED_TARGET_CODEC):
             raise ValueError("saved source-bound query admission observation differs from request")
-    if (configuration.get("profile") != "reviewed-source-span-producer-heldout/v1"
-            or configuration.get("input_profile") != {"profile_id": profile_id,
-                "max_source_tokens": request["max_source_tokens"], "max_context_tokens": 1,
-                "max_output_tokens": request["max_output_tokens"]}
-            or payload.get("declared_compiler_identity") != request["compiler_commit"]
+    if (payload.get("declared_compiler_identity") != request["compiler_commit"]
             or last.get("entry_pair_match") is not True or last.get("exit_pair_match") is not True
-            or worker._digest(inputs._reviewed_wire(payload["producer_arguments"])) != last.get("source_arguments_sha256")
-            or configuration.get("permitted_context") != []
-            or configuration.get("retrieved_examples") != {row["id"]: [] for row in rows}):
+            or worker._digest(inputs._reviewed_wire(payload["producer_arguments"])) != last.get("source_arguments_sha256")):
         raise ValueError("saved source-bound heldout evaluation scope differs from the original request")
+
+    # Reconstruct the same identity as the live evaluator from the original
+    # request and the checked observations, never from the offered cache key.
+    expected_configuration = {
+        "profile": "reviewed-source-span-producer-heldout/v1",
+        "admission_identity_sha256": before.get("admission_identity_sha256"),
+        "declaration_sha256": before.get("declaration_sha256"),
+        "input_sha256s": input_sha256s,
+        "operation": request["operation"],
+        "target_codec": consumer.REVIEWED_TARGET_CODEC,
+        "input_profile": {"profile_id": profile_id, "max_source_tokens": request["max_source_tokens"],
+                          "max_context_tokens": 1, "max_output_tokens": request["max_output_tokens"]},
+        "checkpoint_declarations": request["checkpoint_declarations"],
+        "permitted_context": [], "retrieved_examples": {row["id"]: [] for row in rows},
+        "producer_arguments_sha256": stable_digest(payload["producer_arguments"]),
+        "producer_outputs_sha256": stable_digest(payload["producer_outputs"]),
+        "admission_before_sha256": stable_digest(before), "admission_after_sha256": stable_digest(after),
+        "heldout_evaluation": before.get("heldout_evaluation"),
+    }
+    expected_key = LegalIREvaluationCacheKey.for_sample(
+        {"rows": rows}, compiler_commit=request["compiler_commit"],
+        state_hash=stable_digest(request["checkpoint_declarations"]),
+        metric_schema=COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA, configuration=expected_configuration)
+    if (any(type(expected_configuration[field]) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", expected_configuration[field]) is None
+            for field in ("admission_identity_sha256", "declaration_sha256"))
+            or any(stable_digest(receipt.get(field)) != stable_digest(expected_configuration[field])
+                   for receipt in (before, after) for field in ("admission_identity_sha256", "declaration_sha256",
+                                                                "input_sha256s", "heldout_evaluation"))
+            or type(expected_configuration["heldout_evaluation"]) is not dict
+            or stable_digest(payload.get("heldout_evaluation")) != stable_digest(expected_configuration["heldout_evaluation"])
+            or stable_digest(configuration) != stable_digest(expected_configuration)
+            or evaluation.get("key") != expected_key.to_dict()
+            or metadata.get("profile") != expected_configuration["profile"]
+            or metadata.get("content_sha256") != stable_digest(payload)):
+        raise ValueError("saved source-bound evaluation identity differs from the original request and observed output")
 
 
 def _digest_omitted_generation_contract(schema):
