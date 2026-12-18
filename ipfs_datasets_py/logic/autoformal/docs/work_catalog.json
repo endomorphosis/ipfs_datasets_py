@@ -549,7 +549,8 @@
         "ipfs-uscode-isolated-child-review-20261218",
         "ipfs-uscode-conditional-clock-comparison-20261218",
         "ipfs-uscode-printed-days-comparison-20261218",
-        "ipfs-uscode-dated-response-comparison-20261218"
+        "ipfs-uscode-dated-response-comparison-20261218",
+        "ipfs-uscode-dated-training-screen-20261218"
       ],
       "id": "source-coordinates",
       "notes": "Supplied-text coordinate and explicit cache/worker transport owners are implemented; see uscode-source-coordinates for distinct qualification scopes and portable report bytes. Raw physical-row capture/default corpus integration and automatic publication remain open. Newer opt-in raw/paired/context/join transport is separately qualified and committed on431c9c7; see selected_git_delivery. Legacy historical transport flags retain their original observation scope; default adoption/publication and semantic/crosswalk gates remain separate.",
@@ -11255,7 +11256,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-18T03:38:14+00:00",
+  "last_updated_at_utc": "2026-12-18T08:18:04+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41372,6 +41373,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Exploratory training observations across 24 local runs and 5,760 updates. Of 69 Title 42 layouts, 64 met exact agreement and underwent conditional Lean checks. The published graph and a separate read of the indexed passage restored all 64. Five disagreements retained. No unseen performance, legal authority or meaning asserted.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 720,
+      "id": "ipfs-uscode-dated-training-screen-20261218",
+      "observed_bytes": 12245,
+      "observed_sha256": "7c50b5d0aa25a7389dbde169fcb0709591caaafa526b12f273d91d518d33ef9d",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/dated-screen-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Training-only audit of 1,277 dated questions. Width 32 and the literal rule both supported 349, including 64 prior cases. The other 928 remain unresolved. Of 349 conditional comparisons, 343 suffixes uniquely matched a location without section context and all 349 with it. No legal acceptance or model promotion.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

@@ -22,6 +22,16 @@ checks failed. Ordinary and native suites passed 3,710 distinct tests
 after removing 755 shared identities. Keep the original interpretations
 open and the evaluation split sealed.
 
+## Reuse the dated checkpoint and proof releases
+
+[Check each response against its section](guides/uscode_source_coordinates.md#check-a-dated-response-against-its-section).
+The two immutable release manifests cover 24 local runs and 349 conditional
+comparisons. Reverify the original hashes. In the training partition,
+six exact word matches were ambiguous across sections. Preserve the
+928 unresolved cases and the deterministic comparison. The 4,403 distinct
+passing software checks on the candidate do not qualify a model or a legal
+reading. The evaluation split remains sealed.
+
 ## Keep the time field separate from the actor
 
 [Recover a dated response](guides/uscode_source_coordinates.md#recover-a-dated-response)

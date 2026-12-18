@@ -2430,3 +2430,164 @@ def test_dated_action_inverse_counts_whole_phrases_and_wrong_section(tmp_path, m
     assert location["document"]["char_start"] == len("(c) Écologie 📆\n")
     assert location["document"]["byte_start"] == len("(c) Écologie 📆\n".encode())
     assert not answer["section_context"]["original_position_verified"]
+
+
+def _dated_screen_fixture():
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as proposer
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_occurrence_provenance as occurrence
+
+    source, pred, _ = _clock_prediction()
+    text = source["source_text"]
+    document = "📘\n" + text + "\nEnd."
+    receipt = occurrence.build_occurrence_receipt(text, source_id=source["id"], document_id="fictional",
+                                                  document_text=document, clause_start=2)
+    day = dict(receipt=receipt, proposal_receipt=proposer.propose(text), source_text=text,
+               document_text=document, rule_rows=[])
+    q, = deadline.build_deadline_requests(**day)["requests"]
+    day.update(request_id=q["request_id"], request_sha256=q["request_sha256"])
+    pred.update(source_input_conditioned=True, teacher_forcing=False, target_access=False,
+                training_executed=False, sample_memory_used=False, latent_input_enabled=False, qualified=False,
+                admitted=False, formalized=False, roundtrip_ok=False, proof_authority=False,
+                semantic_correctness_verified=False, publication_performed=False, promotion_performed=False)
+    convention = dict(calendar="proleptic_gregorian", epoch="0001-01-01", epoch_ordinal=1, origin="printed_date",
+                      tick="one_civil_day", lower_inclusive=True, upper_inclusive=True, adjustments="none",
+                      response="arbitrary_predicate")
+    return source, pred, dict(day=day, convention=convention, toolchain="leanprover/lean4:v4.34.1")
+
+
+@pytest.mark.parametrize("winning_slot", [0, 1, 2])
+def test_dated_screen_accepts_the_unchanged_minority_response(winning_slot):
+    source, pred, options = _dated_screen_fixture()
+    missing = deepcopy(pred)
+    missing["canonical_ir"]["rules"][0]["temporal"] = []
+    missing["span_diagnostics"]["facets"]["temporal"] = dict(present=False, text=None, char_start=None, char_end=None)
+    proposals = [(c * 64, deepcopy(pred if i == winning_slot else missing)) for i, c in enumerate("abc")]
+    frozen = deepcopy((source, proposals, options))
+    result = pilot.select_indexed_printed_day_prediction(source, proposals, **options)
+    assert frozen == (source, proposals, options)
+    assert result["status"] == "one_supported_reading" and result["selected_index"] == winning_slot
+    winning = proposals[winning_slot][0]
+    request = pilot.indexed_printed_day_request_for_prediction(source, pred, winning, day=options["day"])
+    assert result["request"] == request and result["request"]["candidate"]["canonical_ir"] == pred["canonical_ir"]
+    for i, ((digest, proposed), slot) in enumerate(zip(proposals, result["slots"], strict=True)):
+        assert slot["index"] == i and slot["checkpoint_sha256"] == digest
+        assert slot["prediction_sha256"] == pilot._digest(proposed)
+        if i != winning_slot:
+            assert slot["status"] == "refused" and slot["reason"] == "one_predicted_printed_timing_literal_required"
+            assert slot["reading_sha256"] is None and slot["submission_sha256"] is None
+        else:
+            assert slot["status"] == "supported" and slot["submission_sha256"] == pilot._digest(request)
+    assert all(result[k] is False for k in (
+        "target_access", "prediction_repaired", "legal_authority", "proof_authority", "backend_executed",
+        "admitted", "formalized", "checkpoint_authenticated", "semantic_acceptance", "original_position_verified",
+        "training_qualified"))
+    prepared = pilot.gate.prepare_ground_printed_day_comparison(
+        [result["request"]], convention=options["convention"], toolchain=options["toolchain"])
+    row, = prepared["comparisons"]
+    assert row["checkpoint_label"] == winning and row["calendar"]["date_evidence_sha256"] == result["date_evidence_sha256"]
+    assert row["calendar"]["upper"]["date"] == "2000-05-29"
+    result["request"]["candidate"]["canonical_ir"]["rules"].clear()
+    assert frozen == (source, proposals, options)
+
+
+def test_dated_screen_order_changes_only_checkpoint_and_receipt_for_identical_readings():
+    source, pred, opts = _dated_screen_fixture()
+    proposals = [("f"*64, pred), ("2"*64, dict(pred, detail="Other model"))]
+    a, b = [pilot.select_indexed_printed_day_prediction(source, order, **opts)
+            for order in (proposals, proposals[::-1])]
+    assert a["selected_index"] == b["selected_index"] == 0
+    assert a["input_sha256"] != b["input_sha256"] and a["request"] != b["request"]
+    assert len({s["reading_sha256"] for v in (a, b) for s in v["slots"]}) == 1
+    assert len({s["submission_sha256"] for v in (a, b) for s in v["slots"]}) == 2
+    # No two different surviving readings may be resolved by vote, even 2 to 1.
+    assert pilot._choose_dated_response([{"reading_sha256": d} for d in ("a"*64, None, "b"*64, "a"*64)]) == (
+        "conflicting_responses", None)
+
+
+@pytest.mark.parametrize("field", ["actor", "action", "object", "temporal"])
+def test_dated_screen_withholds_bad_spans_and_keeps_abstentions(field):
+    source, pred, opts = _dated_screen_fixture()
+    pred["span_diagnostics"]["facets"][field]["char_end"] -= 1
+    abstain = dict(pred, status="abstained", canonical_ir=None, reason="source_too_long")
+    x = pilot.select_indexed_printed_day_prediction(source, [("c"*64, pred), ("d"*64, abstain)], **opts)
+    assert x["status"] == "no_supported_response" and x["request"] is None and x["selected_index"] is None
+    assert [s["status"] for s in x["slots"]] == ["refused", "abstained"]
+    assert [s["reason"] for s in x["slots"]] == ["predicted_facet_exact_source_disagreement", "source_too_long"]
+
+
+def test_dated_screen_rejects_a_copied_but_incomplete_clock():
+    source, pred, opts = _dated_screen_fixture()
+    truncated = pred["canonical_ir"]["rules"][0]["temporal"][0][:-1]
+    pred["canonical_ir"]["rules"][0]["temporal"] = [truncated]
+    f = pred["span_diagnostics"]["facets"]["temporal"]
+    f.update(text=truncated, char_end=f["char_end"] - 1)
+    x = pilot.select_indexed_printed_day_prediction(source, [("f"*64, pred)], **opts)
+    assert x["status"] == "no_supported_response" and x["request"] is None
+    assert "complete printed timing qualifier" in x["slots"][0]["reason"]
+
+
+@pytest.mark.parametrize("bad", ["checkpoint", "duplicate", "extra", "size", "shape", "source", "day", "digest",
+                                  "convention", "chain", "mislabel", "abstention", "reason", "missing_witness",
+                                  "nonfinite", "witness_alias", "no_source", "decoded_source"])
+def test_dated_screen_rejects_an_invalid_submission_even_with_a_good_first_row(bad):
+    source, pred, opts = _dated_screen_fixture()
+    second = dict(pred, status="abstained", reason="source_too_long", canonical_ir=None)
+    proposals = [("a"*64, pred), ("b"*64, second)]
+    if bad == "checkpoint":
+        proposals[1] = ("f"*63, second)
+    elif bad == "duplicate":
+        proposals[1] = ("a"*64, second)
+    elif bad == "extra":
+        source["answer"] = "forbidden"
+    elif bad == "size":
+        proposals = [(c*64, pred) for c in "abcdef123"]
+    elif bad == "shape":
+        proposals[1] = ("b"*64, second, 1)
+    elif bad == "source":
+        source["id"] += "-other"
+    elif bad == "day":
+        opts["day"]["document_text"] = "Unrelated document."
+    elif bad == "digest":
+        opts["day"]["request_sha256"] = "f"*64
+    elif bad == "convention":
+        opts["convention"]["lower_inclusive"] = 1
+    elif bad == "chain":
+        opts["toolchain"] = "latest"
+    elif bad == "mislabel":
+        second["checkpoint_sha256"] = "e"*64
+    elif bad == "abstention":
+        second["canonical_ir"] = pred["canonical_ir"]
+    elif bad == "reason":
+        second.pop("reason")
+    elif bad == "missing_witness":
+        second.pop("target_access")
+    elif bad == "nonfinite":
+        second["score"] = float("nan")
+    elif bad == "witness_alias":
+        second["target_access"] = 0
+    elif bad == "no_source":
+        second["source_input_conditioned"] = False
+    else:
+        second["source_sha256"] = "f"*64
+    with pytest.raises(ValueError):
+        pilot.select_indexed_printed_day_prediction(source, proposals, **opts)
+
+
+@pytest.mark.parametrize("flag", [
+    "teacher_forcing", "target_access", "training_executed", "sample_memory_used", "latent_input_enabled",
+    "qualified", "admitted", "formalized", "roundtrip_ok", "proof_authority", "semantic_correctness_verified",
+    "publication_performed", "promotion_performed"])
+def test_dated_screen_refuses_credit_or_supervision_claims(flag):
+    source, pred, opts = _dated_screen_fixture()
+    pred[flag] = True
+    with pytest.raises(pilot.Refusal, match="frozen_source_only_prediction_required"):
+        pilot.select_indexed_printed_day_prediction(source, [("1"*64, pred)], **opts)
+
+
+@pytest.mark.parametrize("kind", ["printed-day", "dated-action"])
+def test_dated_screen_never_promotes_fragment_origin_to_whole_occurrence(kind):
+    with pytest.raises(pilot.Refusal, match="fragment_requires_exact_position_comparison"):
+        pilot.compare_section_wording_origins(
+            {"schema": "legal-uscode-indexed-" + kind + "-wording/v1"},
+            terms=[], original_selectors=[], release_id="other", partitions=object())

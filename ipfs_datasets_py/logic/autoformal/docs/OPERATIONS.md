@@ -22,6 +22,11 @@ training-section lookup with `--with-graph` and `--retrieve-only`.
 Keep the external graph key separate from the corpus entry selector.
 Inspect the pending request before supplying any interpretation.
 
+When [reusing a dated checkpoint or proof](guides/uscode_source_coordinates.md#check-a-dated-response-against-its-section),
+check the producer, model, request, source position and toolchain.
+Preserve all refusals and the original coverage denominator. Keep one
+directory per Lean batch to avoid mixing modules of the same name.
+
 For [dated responses](guides/uscode_source_coordinates.md#recover-a-dated-response),
 preserve the original request, proof file, checkpoint digest and both
 reverse scopes. Restore a heading only from the returned physical

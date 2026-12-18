@@ -201,6 +201,89 @@ def indexed_printed_day_request_for_prediction(source, prediction, checkpoint_sh
     return {"day": deepcopy(day), "candidate": candidate, "occurrence_bindings": [occurrence]}
 
 
+def _choose_dated_response(slots):
+    """Return the earliest survivor only when all survivors share a reading."""
+    eligible = [i for i, s in enumerate(slots) if s["reading_sha256"] is not None]
+    if not eligible:
+        return "no_supported_response", None
+    if len({slots[i]["reading_sha256"] for i in eligible}) != 1:
+        return "conflicting_responses", None
+    return "one_supported_reading", eligible[0]
+
+
+def select_indexed_printed_day_prediction(source, proposals, *, day, convention, toolchain):
+    """Screen frozen source-only predictions before the full comparison.
+
+    Supply one to eight ordered pairs of checkpoint digest and unaltered
+    prediction row. The caller authenticates those pairs and checks physical
+    index membership, partition and provenance separately. There is no input
+    for a reference answer, vote threshold, training score or model rank.
+
+    Recreate the independent date evidence even if every decoder abstains.
+    Keep the first identical reading in caller order. Never splice, repair,
+    choose between conflicting readings or treat missing time as implicit.
+    The returned request still needs preparation and external proof checks.
+    """
+    _require(type(source) is dict and set(source) == {"id", "source_text", "source_sha256"}
+             and all(type(v) is str and v.strip() for v in source.values()), "one_dated_source_required")
+    _require(type(proposals) in (list, tuple) and 1 <= len(proposals) <= 8, "bounded_dated_predictions_required")
+    inputs = [source, proposals, day, convention, toolchain]
+    raw = bridge._wire(inputs, bound=bridge.MAX_REPORT_BYTES)
+    result = gate.prepare_printed_day_comparison([day], convention=convention, toolchain=toolchain)
+    clock, = result["comparisons"]
+    binding = clock["source_binding"]
+    _require(not day["rule_rows"] and day["source_text"] == source["source_text"]
+             and binding["source_id"] == source["id"] and binding["source_text_sha256"] == source["source_sha256"]
+             and hashlib.sha256(source["source_text"].encode()).hexdigest() == source["source_sha256"],
+             "printed_day_source_address_disagrees")
+    seen, slots, requests = set(), [], {}
+    for i, pair in enumerate(proposals):
+        _require(type(pair) in (list, tuple) and len(pair) == 2, "one_checkpoint_and_prediction_required")
+        checkpoint, prediction = pair
+        _require(type(checkpoint) is str and re.fullmatch(r"[a-f0-9]{64}", checkpoint) and checkpoint not in seen,
+                 "distinct_checkpoint_digests_required")
+        seen.add(checkpoint)
+        _require(type(prediction) is dict and prediction.get("source_sha256") == source["source_sha256"]
+                 and prediction.get("status") in ("abstained", "decoded")
+                 and prediction.get("checkpoint_sha256", checkpoint) == checkpoint
+                 and prediction.get("source_input_conditioned") is True
+                 and all(prediction.get(k) is False for k in (
+                     "teacher_forcing", "target_access", "training_executed", "sample_memory_used",
+                     "latent_input_enabled", "qualified", "admitted", "formalized", "roundtrip_ok",
+                     "proof_authority", "semantic_correctness_verified", "publication_performed",
+                     "promotion_performed")), "frozen_source_only_prediction_required")
+        slot = dict(index=i, checkpoint_sha256=checkpoint, prediction_sha256=_digest(prediction),
+                    status=prediction["status"], reason=None, reading_sha256=None, submission_sha256=None)
+        slots.append(slot)
+        if prediction["status"] == "abstained":
+            reason = prediction.get("reason")
+            _require(prediction.get("canonical_ir") is None and type(reason) is str and reason.strip(),
+                     "malformed_decoder_abstention")
+            slot["reason"] = reason
+            continue
+        try:
+            item = indexed_printed_day_request_for_prediction(source, prediction, checkpoint, day=day)
+            # Reuse the exact layout validation used when emitting the Lean comparison.
+            gate._dated_response(item, clock)
+        except ValueError as error:
+            slot.update(status="refused", reason=str(error))
+            continue
+        occurrence, = item["occurrence_bindings"]
+        reading = [day, dict(item["candidate"], candidate_id=""), dict(occurrence, occurrence_id="")]
+        slot.update(status="supported", reading_sha256=_digest(reading), submission_sha256=_digest(item))
+        requests[i] = item
+    status, index = _choose_dated_response(slots)
+    _require(raw == bridge._wire(inputs, bound=bridge.MAX_REPORT_BYTES), "dated_inputs_changed")
+    return dict(schema="legal-uscode-dated-prediction-screen/v1", input_sha256=hashlib.sha256(raw).hexdigest(),
+                source_id=source["id"], source_sha256=source["source_sha256"], request_id=day["request_id"],
+                date_evidence_sha256=clock["date_evidence_sha256"], calendar_input_sha256=result["input_sha256"],
+                toolchain=toolchain, convention=result["convention"], status=status, slots=slots,
+                selected_index=index, request=requests.get(index), target_access=False, prediction_repaired=False,
+                legal_authority=False, proof_authority=False, backend_executed=False, admitted=False,
+                formalized=False, checkpoint_authenticated=False, semantic_acceptance=False,
+                original_position_verified=False, training_qualified=False)
+
+
 def partition_requests(requests):
     """Deterministic bounded batches; no filtering based on a build result."""
     batches, current = [], []
@@ -1090,7 +1173,8 @@ def compare_section_wording_origins(answer, *, terms, original_selectors, releas
     """
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
-    _require(type(answer) is not dict or answer.get("schema") != "legal-uscode-indexed-printed-day-wording/v1",
+    _require(type(answer) is not dict or answer.get("schema") not in (
+                 "legal-uscode-indexed-printed-day-wording/v1", "legal-uscode-indexed-dated-action-wording/v1"),
              "fragment_requires_exact_position_comparison")
     context = answer.get("section_context") if type(answer) is dict else None
     _require(type(context) is dict and context.get("schema") == "legal-uscode-wording-section-context/v1"

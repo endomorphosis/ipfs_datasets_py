@@ -1448,6 +1448,7 @@ def recover_printed_day_lean_terms(declaration):
 
 
 __all__ = ["recover_printed_day_lean_terms", "prepare_printed_day_comparison", "validate_printed_day_comparison",
+           "prepare_ground_printed_day_comparison", "validate_ground_printed_day_comparison",
            "is_deadline_response_anchor", "deadline_response_source",
            "prepare_ground_deadline_comparison", "validate_ground_deadline_comparison",
            "recover_deadline_lean_terms", "prepare_deadline_comparison", "validate_deadline_comparison",

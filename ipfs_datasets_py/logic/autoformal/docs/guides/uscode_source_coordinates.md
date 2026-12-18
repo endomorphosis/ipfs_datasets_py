@@ -1550,6 +1550,53 @@ only the section kept those global matches and lost all five scoped
 matches. The lexical dictionaries, supplied assumptions and previously
 seen passages limit these results to a reconstruction diagnostic.
 
+## Check a dated response against its section
+
+Use the [frozen span checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/a24311ef0e98b1a94a56e5c3a9e0a2c2cfd74a0a/experiments/20261218-ipfs-uscode-dated-v1)
+with the [conditional Lean cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/7c3132867b58f9fc6fe58676fa8a0debe60fb23a/experiments/20261218-ipfs-uscode-dated-v1).
+Each release has an `index.json` with SHA-256 digests. Check those digests
+and the original dataset revision before using an artifact. Match the
+implementation hashes. On a change of producer, compiler, request or
+convention, check the inputs again and regenerate before reuse.
+
+Keep one to eight original source-only predictions in a fixed order.
+Pair each one with its own verified checkpoint digest. Keep the
+independently constructed day request, source occurrence and partition
+evidence. Supply the `source` fields `id`, `source_text` and `source_sha256`.
+
+```python
+from scripts.ops.legal_ir import check_legal_uscode_family_bridge as pilot
+
+result = pilot.select_indexed_printed_day_prediction(
+    source, predictions, day=day, convention=convention,
+    toolchain="leanprover/lean4:v4.34.1",
+)
+request = result["request"]
+```
+
+Keep every slot, including abstentions and refusals. The first supported
+proposal supplies the request only when supported readings agree. An
+unresolved result has no request. Follow the comparison and external
+Lean checks below for any resulting request. Keep the original exclusions
+and do not infer a live legal deadline from the printed date.
+
+In a training-only census of 1,277 questions, at least one of three
+starts supported 346 at width 16 and 349 at width 32. All three width
+32 starts agreed on 323. A literal rule covered the same 349. The 928
+unresolved questions contain 449,702 of the 557,167 source characters.
+The Lean cache includes 64 prior cases and 285 additional ones. Each
+has three conditional declarations. The same five helper names recur
+in every batch.
+
+The words alone uniquely located 343 of the 349 answers. The remaining
+six form three pairs. For instance, 7 USC 1923 and 7 USC 1961 refer
+to different local paragraphs with the same words. Supplying the
+section node from the graph recovered all 349 positions. Swapping
+the paired positions leaves the words unchanged. Score the location
+as wrong even with zero character edits. Count the section as external
+information and charge the separate source read for restored headings.
+This test establishes neither model advantage nor semantic equivalence.
+
 ## Recover a dated response
 
 Keep the day observation, the source and the prediction separate. A

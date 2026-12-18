@@ -12,6 +12,9 @@ while retaining the strict result for the whole section.
 [Inspect a deadline in its indexed passage](docs/guides/uscode_source_coordinates.md#check-a-deadline-against-its-physical-passage)
 and compare different orders of a timing window and an obligation.
 
+[Reuse the dated span checkpoints and conditional Lean cache](docs/guides/uscode_source_coordinates.md#check-a-dated-response-against-its-section)
+and test whether identical words identify the correct section.
+
 [Trace a dated response through Lean and back to the index](docs/guides/uscode_source_coordinates.md#recover-a-dated-response)
 and compare the position of the time qualifier across local models.
 

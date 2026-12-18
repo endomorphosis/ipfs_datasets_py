@@ -1843,3 +1843,9 @@ def test_dated_action_batch_and_calendar_contracts(bad):
         r["day"]["rule_rows"] = [float("nan")]
     with pytest.raises(ValueError):
         gate.prepare_ground_printed_day_comparison(items, **opts)
+
+
+def test_dated_screen_public_ground_entrypoints_include_preparation_and_validation():
+    for name in ("prepare_ground_printed_day_comparison", "validate_ground_printed_day_comparison"):
+        assert name in gate.__all__ and gate.__all__.count(name) == 1
+        assert callable(getattr(gate, name))
