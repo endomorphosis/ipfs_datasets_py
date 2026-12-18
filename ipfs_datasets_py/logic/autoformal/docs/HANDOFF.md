@@ -1,5 +1,20 @@
 # Current handoff
 
+## Recover interrupted publication receipts
+
+The [existing outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
+checks saved evidence before it skips an upload. A truncated file at the
+expected path could previously hide pending work indefinitely. A held
+record now stays in place for inspection while independent requests
+continue. A new save cannot replace an existing receipt or consume
+another writer's pending file.
+
+The local checks use disposable Git repositories and the Hub publisher's
+offline file observations. An independent read of seven Git and six Hub
+receipts accepted all 13 unchanged records and their 134 Hub file entries.
+Saved evidence records the earlier publication. A current remote check
+is still necessary before removing a local copy.
+
 ## Literal counts in the canonical round trip
 
 LIR-07 and LIR-23. Projection v19 preserves a counted direct object

@@ -35,12 +35,28 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def read_request(path):
-    with path.open("rb") as stream:
-        raw = stream.read(MAX_REQUEST_BYTES + 1)
-    if len(raw) > MAX_REQUEST_BYTES:
-        raise ValueError("outbox request exceeds size bound")
+def read_request(path, *, limit=MAX_REQUEST_BYTES):
+    # The state directory is shared by several agents. Never block on a
+    # special file or silently follow a replacement at the final name.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_size > limit:
+            raise Deferred("expected a bounded regular outbox file")
+        raw = stream.read(before.st_size + 1)
+        after = path.lstat()
+        if (not os.path.samestat(before, after) or len(raw) != before.st_size
+                or before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns
+                or before.st_ctime_ns != after.st_ctime_ns):
+            raise Deferred("outbox file changed during read")
     return raw
+
+
+def _unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise Deferred("duplicate outbox JSON key")
+    return result
 
 
 def git(repository, *args, check=True, raw=False):
@@ -193,7 +209,7 @@ def load_hub_publisher():
     return owner
 
 
-def huggingface(job, execute):
+def _hub_plan(job):
     repo_type, plan = job["repo_type"], job["plan"]
     hub_id = HUB_REPOS[repo_type]
     if plan["repository_id"] != hub_id:
@@ -204,7 +220,14 @@ def huggingface(job, execute):
     for operation in plan["operations"]:
         if not operation["path_in_repo"].startswith(f"releases/{release}/"):
             raise ValueError("all files must use the immutable release prefix")
+    return hub_id, release, plan
+
+
+def huggingface(job, execute):
     from huggingface_hub import HfApi
+
+    repo_type = job["repo_type"]
+    hub_id, release, plan = _hub_plan(job)
     owner = load_hub_publisher()
     api = ExistingHubRepository(HfApi(), repo_type)
     if not execute:
@@ -220,14 +243,67 @@ def huggingface(job, execute):
     return {"status": "verified", "repo_id": hub_id, "release": release, "receipt": receipt}
 
 
+def _check_hub_receipt(result, job):
+    repo, release, plan = _hub_plan(job)
+    captured = load_hub_publisher()._capture_plan(plan)
+    saved = result["receipt"]
+    rows = saved["files"]
+    if (result["repo_id"] != repo or result["release"] != release
+            or saved["schema"] != "ir-model-hub-publication-receipt/v1"
+            or saved["repository_id"] != repo or not COMMIT.fullmatch(saved["revision"])
+            or saved["files_verified"] is not True
+            or saved["existing_visibility_preserved"] is not True
+            or saved["manifest_pin"] != captured["manifest_pin"]
+            or not isinstance(rows, list) or len(rows) != len(captured["operations"])):
+        raise Deferred("Hub receipt does not match the release")
+    for row, operation in zip(rows, captured["operations"]):
+        pin = operation["file_pin"]
+        identity = row["remote_identity"]
+        if (row["verified"] is not True or row["path_in_repo"] != operation["path_in_repo"]
+                or row["file_pin"] != pin or type(row["file_pin"]["bytes"]) is not int
+                or row["sha256"] != pin["sha256"] or type(row["bytes"]) is not int
+                or row["bytes"] != pin["bytes"] or type(identity["bytes"]) is not int
+                or identity["bytes"] != pin["bytes"]):
+            raise Deferred("Hub receipt does not match the pinned file")
+        if identity["scheme"] == "lfs-payload-sha256":
+            if identity["sha256"] != pin["sha256"]:
+                raise Deferred("Hub receipt has a different LFS payload")
+        elif identity["scheme"] != "git-blob-sha1" or not COMMIT.fullmatch(identity["blob_id"]):
+            raise Deferred("Hub receipt has no valid remote file identity")
+
+
+def _check_receipt(path, sha, job, repositories):
+    # Replay saved evidence without requiring the original Hub payloads or
+    # contacting either service. A damaged record needs reconciliation.
+    raw = read_request(path, limit=16 * MAX_REQUEST_BYTES)
+    result = json.loads(raw, object_pairs_hook=_unique_object)
+    if result["request_sha256"] != sha or result["status"] != "verified":
+        raise Deferred("outbox receipt does not match the verified request")
+    if job["kind"] == "huggingface":
+        _check_hub_receipt(result, job)
+    elif job["kind"] == "github":
+        remote = result["remote_commit"]
+        if not COMMIT.fullmatch(remote) or result["remote_ref"] != job["ref"]:
+            raise Deferred("Git receipt does not name the selected ref")
+        if remote != job["commit"]:
+            # A main readback can include a subsequent fast-forward.
+            if job["ref"] != MAIN or not is_ancestor(
+                    repositories[job["repository"]]["path"], job["commit"], remote):
+                raise Deferred("Git receipt does not include the selected commit")
+    else:
+        raise Deferred("unknown outbox request type")
+
+
 def save_receipt(path, data):
-    temporary = path.with_suffix(".pending")
-    with temporary.open("w", encoding="utf-8") as stream:
-        json.dump(data, stream, indent=2, sort_keys=True)
-        stream.write("\n")
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(temporary, path)
+    # Install a complete receipt once. Preserve a concurrent writer's evidence.
+    with TemporaryDirectory(dir=path.parent, prefix=".pending-") as directory:
+        temporary = Path(directory) / "receipt"
+        with temporary.open("x", encoding="utf-8") as stream:
+            json.dump(data, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, path)
     fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(fd)
@@ -244,7 +320,7 @@ def main():
                         help="require a bracketed CI skip marker before each GitHub push")
     args = parser.parse_args()
     state = args.state.resolve(strict=True)
-    repositories = json.loads(read_request(state / "repositories.json"))
+    repositories = json.loads(read_request(state / "repositories.json"), object_pairs_hook=_unique_object)
     failures = 0
     with (state / "publication.lock").open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -253,9 +329,10 @@ def main():
                 raw = read_request(request)
                 sha = digest(raw)
                 receipt = state / "published" / (sha + ".json")
-                if receipt.exists():
+                job = json.loads(raw, object_pairs_hook=_unique_object)
+                if receipt.exists() or receipt.is_symlink():
+                    _check_receipt(receipt, sha, job, repositories)
                     continue
-                job = json.loads(raw)
                 if job["kind"] == "github":
                     with github_lock(args.github_lock):
                         result = github(job, repositories, args.execute, local_ci_only=args.local_ci_only)

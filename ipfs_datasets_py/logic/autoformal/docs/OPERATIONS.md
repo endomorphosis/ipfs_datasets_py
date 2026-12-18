@@ -25,6 +25,21 @@ selected commit available in its configured repository until receipt.
   under `refs/heads/backup/legal-autoformalization/` are immutable and
   do not update main.
 
+If a request is held, preserve both the original bytes and its receipt.
+The receipt is keyed by the SHA-256 of the request bytes. Renaming the
+request keeps its identity. Duplicate JSON keys, unreadable records,
+a different ref or commit, and inconsistent Hub file lists need
+reconciliation. A previously observed descendant of the selected commit
+is valid on main if Git can establish the ancestry. A named backup
+requires the exact commit.
+
+To recover, compare the original request with the remote ref or pinned
+Hub revision. Retain any damaged record outside the published directory
+under the existing writer lock before retrying the same request. Review
+the preview first. A complete matching record avoids another network
+operation even if the original Hub files have been archived. This is a
+local consistency check. It cannot establish the current remote state.
+
 For Hugging Face, stage completed model and optimizer files as a model.
 Stage proof caches, Lean translation sources, modules and the matching
 toolchain and verification records as a dataset. Use a distinct release
