@@ -2740,7 +2740,14 @@ def reviewed_definition_realization_fresh_case(control, change):
     return changed
 
 
-@pytest.mark.parametrize("change", ["recursive-body", "quantified-body", "opaque-head"])
+def test_reviewed_definition_realization_refuses_recursive_source_before_admission(
+        reviewed_definition_realization_control):
+    with pytest.raises(ValueError, match="predicate occurs in its own definition"):
+        reviewed_definition_realization_fresh_case(
+            reviewed_definition_realization_control, "recursive-body")
+
+
+@pytest.mark.parametrize("change", ["quantified-body", "opaque-head"])
 def test_reviewed_definition_realization_refuses_fresh_reviewed_unsupported_bodies_or_modal_occurrences(reviewed_definition_realization_control, change):
     changed = reviewed_definition_realization_fresh_case(reviewed_definition_realization_control, change)
     # Unsupported realization must be tested after genuine full V3 admission,
@@ -2787,6 +2794,30 @@ def test_reviewed_definition_realization_explicit_profile_does_not_fall_back(rev
     with pytest.raises(ValueError, match="fixed explicit"):
         reviewed_definition_realization_prepare(control)
     assert reviewed_preservation_validate_fixture_v3(control, control["preparation"]) == control["preparation"]
+
+
+def test_reviewed_definition_realization_only_detaches_at_entry(
+        reviewed_definition_realization_control, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    control = reviewed_definition_realization_control
+    snapshot = norm._snapshot
+    operation = shared._reviewed_definition_realization_operation.__code__
+    copies = []
+
+    def count_realization_copies(*args, **kwargs):
+        caller = sys._getframe(1).f_code
+        if caller is operation or (
+                caller.co_filename == operation.co_filename
+                and caller.co_qualname == operation.co_qualname + ".<locals>.fence"):
+            copies.append(caller.co_name)
+        return snapshot(*args, **kwargs)
+
+    monkeypatch.setattr(norm, "_snapshot", count_realization_copies)
+    prepared = reviewed_definition_realization_prepare(control)
+    assert prepared == control["realization"]
+    assert reviewed_definition_realization_validate(control, prepared) == prepared
+    assert copies == [operation.co_name, operation.co_name]
 
 
 

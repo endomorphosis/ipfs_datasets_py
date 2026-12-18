@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -33,13 +33,20 @@ JOB = {"repository": "root", "commit": COMMIT, "ref": "refs/heads/main"}
 
 def test_divergent_commit_is_held_before_push(monkeypatch):
     app = worker()
-    commands = Mock(return_value=SimpleNamespace(stdout="commit\n"))
+    commands = Mock(side_effect=[
+        SimpleNamespace(stdout="commit\n"),
+        SimpleNamespace(returncode=0, stderr="", stdout=PARENT + " commit\n"),
+    ])
     monkeypatch.setattr(app, "git", commands)
     monkeypatch.setattr(app, "remote_tip", lambda *_: PARENT)
     monkeypatch.setattr(app, "is_ancestor", lambda *_: False)
     with pytest.raises(app.Deferred, match="main needs reconciliation"):
         app.github(JOB, REPOSITORIES, execute=True)
-    commands.assert_called_once_with("/local/root", "cat-file", "-t", COMMIT)
+    assert commands.call_args_list == [
+        call("/local/root", "cat-file", "-t", COMMIT),
+        call("/local/root", "cat-file", "--batch-check=%(objectname) %(objecttype)",
+             input=PARENT + "\n", check=False),
+    ]
 
 
 def test_parent_held_until_child_and_checked_after_push(monkeypatch):
@@ -367,6 +374,130 @@ def _outbox_job(tmp_path, monkeypatch, app, repositories, job):
     monkeypatch.setattr(sys, "argv", ["backup", "--state", str(folder), "--github-lock",
                                       str(lock), "--local-ci-only", "--execute"])
     return folder / "published" / (app.digest(raw) + ".json")
+
+
+@pytest.mark.parametrize("scenario", ["descendant", "divergent", "changed-during-fetch"])
+@pytest.mark.parametrize("partial", [False, True], ids=["full-store", "existing-partial-store"])
+def test_missing_advertised_main_object_is_checked_without_publishing(
+        local_publication, tmp_path, monkeypatch, capsys, scenario, partial):
+    app, work, remote, base, repos = local_publication
+    local_git(remote, "config", "uploadpack.allowFilter", "true")
+    job = dict(selected(work), kind="github", base=base)
+    publisher = tmp_path / "publisher.git"
+    local_git(tmp_path, "clone", "--bare", "--no-local", str(work), str(publisher))
+    local_git(publisher, "config", "remote.origin.url", remote.as_uri())
+    local_git(publisher, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    local_git(publisher, "config", "fetch.prune", "true")
+    if partial:
+        local_git(publisher, "config", "core.repositoryformatversion", "1")
+        local_git(publisher, "config", "remote.origin.promisor", "true")
+        local_git(publisher, "config", "remote.origin.partialclonefilter", "blob:none")
+    local_git(publisher, "update-ref", "refs/remotes/origin/preserved", job["commit"])
+    fetch_head = publisher / "FETCH_HEAD"
+    fetch_head.write_bytes(b"previous fetch evidence\n")
+    repos["parent"]["path"] = str(publisher)
+    assert local_git(publisher, "cat-file", "-t", job["commit"]) == "commit"
+
+    if scenario != "divergent":
+        local_git(work, "push", remote.as_uri(), f"{job['commit']}:{app.MAIN}")
+    peer = tmp_path / "peer"
+    local_git(tmp_path, "clone", remote.as_uri(), str(peer))
+    (peer / "peer-only.dat").write_bytes(b"Only ancestry is needed." * 5000)
+    local_git(peer, "add", "peer-only.dat")
+    advertised = selected(peer, message="peer main")["commit"]
+    peer_blob = local_git(peer, "rev-parse", f"{advertised}:peer-only.dat")
+    local_git(peer, "tag", "peer-tag", advertised)
+    local_git(peer, "push", remote.as_uri(), f"{advertised}:{app.MAIN}", "refs/tags/peer-tag")
+    assert app.git(str(publisher), "cat-file", "-t", advertised, check=False).returncode != 0
+
+    refs_before = local_git(publisher, "for-each-ref", "--format=%(refname) %(objectname)")
+    head_before = (publisher / "HEAD").read_bytes()
+    config_before = (publisher / "config").read_bytes()
+    original_git = app.git
+    effects = []
+    advanced = None
+
+    def observe(repository, *args, **kwargs):
+        nonlocal advanced
+        assert "push" not in args, "this job may verify main but must never publish"
+        if "fetch" in args:
+            effects.append(args)
+            result = original_git(repository, *args, **kwargs)
+            if scenario == "changed-during-fetch":
+                advanced = selected(peer, message="later peer main")["commit"]
+                local_git(peer, "push", remote.as_uri(), f"{advanced}:{app.MAIN}")
+            return result
+        return original_git(repository, *args, **kwargs)
+
+    monkeypatch.setattr(app, "git", observe)
+    with pytest.raises(app.Deferred, match="main needs reconciliation"):
+        app.github(job, repos, execute=False, local_ci_only=True)
+    assert effects == []
+    receipt = _outbox_job(tmp_path, monkeypatch, app, repos, job)
+    held = app.main()
+    output = capsys.readouterr().out
+    assert len(effects) == 1, output
+    assert effects[0][-2:] == ("origin" if partial else remote.as_uri(), advertised)
+    assert ("--filter=blob:none" in effects[0]) == partial
+    assert f"--negotiation-tip={job['commit']}" in effects[0]
+    # Do not ask cat-file for the missing blob: older Git may lazily load it.
+    all_objects = original_git(str(publisher), "cat-file", "--batch-all-objects",
+                               "--batch-check=%(objectname)").stdout.splitlines()
+    assert (peer_blob not in all_objects) == partial
+    assert local_git(publisher, "cat-file", "-t", advertised) == "commit"
+    assert local_git(publisher, "for-each-ref", "--format=%(refname) %(objectname)") == refs_before
+    assert (publisher / "HEAD").read_bytes() == head_before
+    assert (publisher / "config").read_bytes() == config_before
+    assert fetch_head.read_bytes() == b"previous fetch evidence\n"
+    assert local_git(remote, "rev-parse", app.MAIN) == (advanced or advertised)
+
+    if scenario == "descendant":
+        assert held is False
+        raw = receipt.read_bytes()
+        assert json.loads(raw)["remote_commit"] == advertised
+        monkeypatch.setattr(app, "remote_tip", lambda *args: pytest.fail("contacted remote during replay"))
+        assert app.main() is False
+        assert receipt.read_bytes() == raw
+        assert len(effects) == 1
+    else:
+        assert held is True and not receipt.exists()
+        message = "main changed" if scenario == "changed-during-fetch" else "main needs reconciliation"
+        assert message in output
+
+
+def test_post_push_readback_can_include_a_missing_peer_descendant(
+        local_publication, tmp_path, monkeypatch):
+    app, work, remote, base, repos = local_publication
+    job = dict(selected(work), kind="github", base=base)
+    peer = tmp_path / "peer"
+    local_git(tmp_path, "clone", remote.as_uri(), str(peer))
+    receipt = _outbox_job(tmp_path, monkeypatch, app, repos, job)
+    original = app.git
+    operations = []
+    advanced = None
+
+    def observe(repository, *args, **kwargs):
+        nonlocal advanced
+        result = original(repository, *args, **kwargs)
+        if "push" in args:
+            assert result.returncode == 0, result.stderr
+            operations.append("push")
+            local_git(peer, "fetch", "--no-tags", remote.as_uri(), app.MAIN)
+            local_git(peer, "merge", "--ff-only", "FETCH_HEAD")
+            advanced = selected(peer, message="peer after backup")["commit"]
+            local_git(peer, "push", remote.as_uri(), f"{advanced}:{app.MAIN}")
+            with pytest.raises(subprocess.CalledProcessError):
+                local_git(work, "cat-file", "-t", advanced)
+        elif "fetch" in args:
+            assert args[-2:] == (remote.as_uri(), advanced)
+            operations.append("fetch")
+        return result
+
+    monkeypatch.setattr(app, "git", observe)
+    assert app.main() is False
+    assert operations == ["push", "fetch"]
+    assert json.loads(receipt.read_text())["remote_commit"] == advanced
+    assert local_git(remote, "rev-parse", app.MAIN) == advanced
 
 
 @pytest.mark.parametrize("change", [

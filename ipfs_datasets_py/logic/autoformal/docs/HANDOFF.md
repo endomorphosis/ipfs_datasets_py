@@ -11315,3 +11315,12 @@ The existing native kernel policy selector now checks an actual
 unused-`axioms` diagnostic alongside a declaration-bound proof.
 It records the unchanged installed toolchain and the owned compiler
 observation.
+
+### Recheck realization commitments without copying the input again
+
+Reviewed definition-realization still detaches the input at entry.
+Its later checks recompute the same bounded fingerprint in place.
+The signed fixture exercised preparation and validation in the same
+case. Full copies fell from 28 to two across those two operations.
+Late changes to source, inputs, policy and callbacks still fail the
+existing checks. Both physical source replays remain in the operation.

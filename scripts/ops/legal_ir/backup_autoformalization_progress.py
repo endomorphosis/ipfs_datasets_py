@@ -59,11 +59,11 @@ def _unique_object(pairs):
     return result
 
 
-def git(repository, *args, check=True, raw=False):
+def git(repository, *args, check=True, raw=False, input=None):
     return subprocess.run(
         ["git", "--no-optional-locks", "-C", repository, *args],
         capture_output=True, text=not raw, errors=None if raw else "surrogateescape",
-        check=check, timeout=600,
+        check=check, timeout=600, input=input,
         env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
              "GIT_NO_LAZY_FETCH": "1"},
     )
@@ -81,6 +81,39 @@ def remote_tip(repository, url, ref):
 
 def is_ancestor(repository, old, new):
     return git(repository, "merge-base", "--is-ancestor", old, new, check=False).returncode == 0
+
+
+def _ingest_missing_main_tip(repository, url, tip, *, known_commit):
+    """Ingest one advertised commit for ancestry checks under the publisher lock."""
+    existing = git(repository, "cat-file", "--batch-check=%(objectname) %(objecttype)",
+                   input=tip + "\n", check=False)
+    lazy_warning = "warning: lazy fetching disabled; some objects may not be available\n"
+    if (existing.returncode or existing.stdout != f"{tip} missing\n"
+            or existing.stderr not in ("", lazy_warning)):
+        return False
+    config = git(repository, "config", "--local", "--get-regexp",
+                 r"^(core\.repositoryformatversion|remote\.origin\.(url|promisor|partialclonefilter))$",
+                 check=False)
+    partial = config.returncode == 0 and sorted(config.stdout.splitlines()) == sorted((
+        "core.repositoryformatversion 1", f"remote.origin.url {url}",
+        "remote.origin.promisor true", "remote.origin.partialclonefilter blob:none",
+    ))
+    # Passing a filter to a full clone would persist a new promisor config.
+    fetch_source = ("--filter=blob:none", "origin") if partial else (url,)
+    # A source-only refspec preserves refs and FETCH_HEAD. Ignore fetch policy
+    # configured for normal sync, including tracking maps and tag pruning.
+    fetched = git(repository, "-c", "fetch.writeCommitGraph=false", "fetch",
+                  "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+                  "--no-auto-maintenance", "--no-prune", "--no-prune-tags", "--refmap=",
+                  f"--negotiation-tip={known_commit}", *fetch_source, tip, check=False)
+    if fetched.returncode:
+        return False
+    observed = git(repository, "cat-file", "-t", tip, check=False)
+    if observed.returncode or observed.stdout != "commit\n":
+        return False
+    if remote_tip(repository, url, MAIN) != tip:
+        raise Deferred("main changed while checking the advertised GitHub tip")
+    return True
 
 
 def gitlinks(repository, commit):
@@ -154,6 +187,9 @@ def github(job, repositories, execute, *, local_ci_only=False):
         return {"status": "verified", "remote_ref": ref, "remote_commit": current}
     if ref == MAIN:
         if current is None or not is_ancestor(worktree, current, commit):
+            if (execute and current and _ingest_missing_main_tip(worktree, url, current, known_commit=commit)
+                    and is_ancestor(worktree, commit, current)):
+                return {"status": "verified", "remote_ref": ref, "remote_commit": current}
             raise Deferred("main needs reconciliation with the current GitHub tip")
         if "base" in job and job["base"] != current:
             raise Deferred("the selected base no longer matches main")
@@ -177,8 +213,13 @@ def github(job, repositories, execute, *, local_ci_only=False):
             raise Deferred("selected commit message has no bracketed CI skip marker")
     push = push_selected(worktree, url, commit, ref, current)
     seen = remote_tip(worktree, url, ref)
-    if seen != commit and not (ref == MAIN and seen and is_ancestor(worktree, commit, seen)):
-        raise Deferred(f"Git push not verified (exit {push.returncode})")
+    if seen != commit:
+        if ref != MAIN or not seen or not (
+            is_ancestor(worktree, commit, seen)
+            or (_ingest_missing_main_tip(worktree, url, seen, known_commit=commit)
+                and is_ancestor(worktree, commit, seen))
+        ):
+            raise Deferred(f"Git push not verified (exit {push.returncode})")
     return {"status": "verified", "remote_ref": ref, "remote_commit": seen}
 
 
