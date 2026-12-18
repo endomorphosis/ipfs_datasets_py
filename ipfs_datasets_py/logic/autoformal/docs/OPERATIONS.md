@@ -30,8 +30,12 @@ The receipt is keyed by the SHA-256 of the request bytes. Renaming the
 request keeps its identity. Duplicate JSON keys, unreadable records,
 a different ref or commit, and inconsistent Hub file lists need
 reconciliation. A previously observed descendant of the selected commit
-is valid on main if Git can establish the ancestry. A named backup
-requires the exact commit.
+is valid on main if Git can establish the ancestry. During publishing,
+the worker can ingest that exact advertised commit when it is missing
+locally. It rechecks the advertised ref and verifies ancestry before
+recording success. The fetch leaves refs, `FETCH_HEAD` and repository
+configuration unchanged. An existing matching partial clone can
+exclude blob payloads. A named backup requires the exact commit.
 
 To recover, compare the original request with the remote ref or pinned
 Hub revision. Retain any damaged record outside the published directory

@@ -2354,8 +2354,9 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
         tuple(tuple(pair) for pair in detached["preservation"]["files"]))
     baseline_pins = _reviewed_definition_application_pins(owners, definition_application_profile)
     callbacks = _reviewed_definition_realization_callbacks(owners, **callback_options)
+    fingerprint = norm._parent_review_fingerprint
     source_pins = None
-    offered_commitment = None if offered is None else norm._snapshot(_reviewed_preservation_offered(offered))[1]
+    offered_commitment = None if offered is None else fingerprint(_reviewed_preservation_offered(offered))
     authority, false_flags = dict(owners[2].AUTHORITY), dict(owners[2].FALSE_FLAGS)
     if not authority or not false_flags or any(value is not False for value in [*authority.values(), *false_flags.values()]):
         _fail("realization preparation cannot confer authority")
@@ -2369,13 +2370,13 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
                     source_bound=source_bound)
             if _sha(Path(physical_owner.__file__).read_bytes()) != physical_owner_pin:
                 _fail("physical realization evidence owner changed during operation")
-        if (norm._snapshot(original_inputs())[1] != commitment or norm._snapshot(detached)[1] != commitment
+        if (fingerprint(original_inputs()) != commitment or fingerprint(detached) != commitment
                 or _reviewed_definition_application_pins(owners, definition_application_profile) != baseline_pins
                 or (source_pins is not None
                     and _reviewed_bound_preservation_pins(baseline_pins, detached["graph"]) != source_pins)
                 or _reviewed_definition_realization_callbacks(owners, **callback_options) != callbacks
                 or owners[2].AUTHORITY != authority or owners[2].FALSE_FLAGS != false_flags
-                or (offered is not None and norm._snapshot(_reviewed_preservation_offered(offered))[1] != offered_commitment)):
+                or (offered is not None and fingerprint(_reviewed_preservation_offered(offered)) != offered_commitment)):
             _fail("realization inputs, callbacks, policy, preparation or producer changed during operation")
         _reviewed_definition_realization_policy(**identity_options, **callback_options)
     def replay_physical_context():
