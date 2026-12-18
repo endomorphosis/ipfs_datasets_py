@@ -1653,7 +1653,8 @@ class LeanKernelBackend:
     def _observe_native_identity(self, bounds: ExecutionBounds | None = None, *,
                                  cancellation: CancellationSignal | Any | None = None,
                                  deadline: float | None = None,
-                                 observation_usage: dict[str, int] | None = None) -> LeanNativeIdentity:
+                                 observation_usage: dict[str, int] | None = None,
+                                 resource_slots: tuple[int, int] | None = None) -> LeanNativeIdentity:
         if _tool_is_cancelled(cancellation):
             raise LeanKernelError("native identity observation cancelled before version execution")
         if deadline is not None and time.monotonic() >= deadline:
@@ -1679,14 +1680,16 @@ class LeanKernelBackend:
                               max(0.0, deadline - time.monotonic()) if deadline is not None else 10.0)
                 if timeout <= 0:
                     raise LeanKernelError("native identity observation exhausted the request deadline")
+                cpu_slots = resource_slots[0] if resource_slots is not None else None
                 version_request = ToolRunRequest(argv=(path, "--version"), runtime=ToolRuntime.NATIVE,
                     limits=ToolRunLimits(timeout_seconds=timeout, cpu_seconds=timeout,
                         memory_bytes=(max(LEAN_NATIVE_ADDRESS_SPACE_FLOOR_BYTES, budget.max_memory_bytes)
-                                      if self._managed_resource_runner else budget.max_memory_bytes),
-                        resident_memory_bytes=budget.max_memory_bytes if self._managed_resource_runner else None,
+                                      if cpu_slots is not None else budget.max_memory_bytes),
+                        resident_memory_bytes=budget.max_memory_bytes if cpu_slots is not None else None,
                         max_output_bytes=min(65536, budget.max_output_bytes), max_input_bytes=65536,
-                        max_workspace_bytes=131072), environment=self._native_resource_environment())
-                result = self._runner.run(version_request, cancellation=cancellation)
+                        max_workspace_bytes=131072), environment=self._native_resource_environment(cpu_slots))
+                admission = {"expected_admission_slots": resource_slots} if resource_slots is not None else {}
+                result = self._runner.run(version_request, cancellation=cancellation, **admission)
                 if observation_usage is not None:
                     observation_usage["output_bytes"] = len(result.stdout.encode("utf-8")) + len(result.stderr.encode("utf-8"))
                 if not result.ok or result.output_truncated or result.stderr:
@@ -1771,21 +1774,32 @@ class LeanKernelBackend:
         if request.query_kind is not QueryKind.THEOREM_PROOF:
             raise LeanKernelError("Lean kernel backend only answers theorem_proof queries")
 
-    def _native_resource_arguments(self) -> tuple[str, ...]:
-        if not self._managed_resource_runner:
-            return ()
-        return (f"-s{LEAN_NATIVE_THREAD_STACK_KIB}", f"-j{self._runner.cpu_slots}")
+    def _native_resource_slots(self) -> tuple[int, int] | None:
+        if self._managed_resource_runner:
+            return self._runner.cpu_slots, self._runner.child_process_slots
+        return None
 
-    def _native_resource_environment(self) -> dict[str, str]:
-        if not self._managed_resource_runner:
+    @staticmethod
+    def _native_resource_arguments(cpu_slots: int | None) -> tuple[str, ...]:
+        if cpu_slots is None:
+            return ()
+        return (f"-s{LEAN_NATIVE_THREAD_STACK_KIB}", f"-j{cpu_slots}")
+
+    @staticmethod
+    def _native_resource_environment(cpu_slots: int | None) -> dict[str, str]:
+        if cpu_slots is None:
             return {}
-        return {"LEAN_NUM_THREADS": str(self._runner.cpu_slots),
+        return {"LEAN_NUM_THREADS": str(cpu_slots),
                 "LEAN_STACK_SIZE_KB": str(LEAN_NATIVE_THREAD_STACK_KIB),
                 "LEAN_MAIN_USE_THREAD": "0"}
 
     def _tool_request(self, source: str, bounds: ExecutionBounds, *,
                       declaration: str | None = None, expected_proposition: str = "",
-                      executable: str | None = None) -> ToolRunRequest:
+                      executable: str | None = None,
+                      resource_slots: tuple[int, int] | None = None) -> ToolRunRequest:
+        if resource_slots is None:
+            resource_slots = self._native_resource_slots()
+        cpu_slots = resource_slots[0] if resource_slots is not None else None
         instrumented = instrument_lean_source_for_axioms(source,
             declaration or extract_lean_theorem_name(source), expected_proposition=expected_proposition)
         max_workspace_bytes = max(
@@ -1793,7 +1807,7 @@ class LeanKernelBackend:
             len(instrumented.encode("utf-8")) + bounds.max_output_bytes + 1024,
         )
         return ToolRunRequest(
-            argv=(executable or self.executable, *self._native_resource_arguments(),
+            argv=(executable or self.executable, *self._native_resource_arguments(cpu_slots),
                   "--json", "Main.lean"),
             runtime=ToolRuntime.NATIVE,
             limits=ToolRunLimits(
@@ -1804,14 +1818,14 @@ class LeanKernelBackend:
                 # the existing process-tree RSS guard remains sampled, not a
                 # kernel-enforced aggregate memory limit.
                 memory_bytes=(max(LEAN_NATIVE_ADDRESS_SPACE_FLOOR_BYTES, bounds.max_memory_bytes)
-                              if self._managed_resource_runner else bounds.max_memory_bytes),
-                resident_memory_bytes=(bounds.max_memory_bytes if self._managed_resource_runner else None),
+                              if cpu_slots is not None else bounds.max_memory_bytes),
+                resident_memory_bytes=(bounds.max_memory_bytes if cpu_slots is not None else None),
                 max_output_bytes=bounds.max_output_bytes,
                 max_input_bytes=bounds.max_output_bytes,
                 max_workspace_bytes=max_workspace_bytes,
             ),
             input_files={"Main.lean": instrumented},
-            environment=self._native_resource_environment(),
+            environment=self._native_resource_environment(cpu_slots),
         )
 
     def _build_result(
@@ -1878,6 +1892,10 @@ class LeanKernelBackend:
         self._validate_request(request)
         execution_started = time.monotonic()
         request_deadline = execution_started + request.bounds.timeout_ms / 1000
+        # Use the same slots for Lean's settings, toolchain metadata and lease.
+        resource_slots = self._native_resource_slots()
+        cpu_slots = resource_slots[0] if resource_slots is not None else None
+        resource_drift = "Lean managed resource profile changed during the request"
         # One policy governs source screening, native dispatch, the dependency
         # report and the published receipt, even when probes call back into us.
         approved_axioms = _approved_axioms(self.approved_axioms)
@@ -1935,7 +1953,8 @@ class LeanKernelBackend:
         if resolved_plane is CapabilityPlane.NATIVE and capability.native.available and not incomplete:
             try:
                 identity = self._observe_native_identity(request.bounds, cancellation=cancellation,
-                    deadline=request_deadline, observation_usage=native_observation_usage)
+                    deadline=request_deadline, observation_usage=native_observation_usage,
+                    resource_slots=resource_slots)
                 if _tool_is_cancelled(cancellation):
                     raise LeanKernelError("native identity observation cancelled before proof execution")
                 if time.monotonic() >= request_deadline:
@@ -1959,13 +1978,13 @@ class LeanKernelBackend:
                 "verification_profile": LEAN_KERNEL_VERIFICATION_PROFILE,
                 "axiom_policy_digest": policy_digest,
             }
-            if self._managed_resource_runner:
+            if resource_slots is not None:
                 metadata["native_resource_profile"] = {
-                    "cpu_slots": self._runner.cpu_slots,
-                    "child_process_slots": self._runner.child_process_slots,
+                    "cpu_slots": cpu_slots,
+                    "child_process_slots": resource_slots[1],
                     "address_space_bytes": max(LEAN_NATIVE_ADDRESS_SPACE_FLOOR_BYTES, request.bounds.max_memory_bytes),
                     "resident_memory_bytes": request.bounds.max_memory_bytes,
-                    "environment": self._native_resource_environment(),
+                    "environment": self._native_resource_environment(cpu_slots),
                     "resident_memory_enforcement": "sampled_process_tree_rss",
                 }
             toolchain = KernelToolchainBinding(
@@ -1974,7 +1993,7 @@ class LeanKernelBackend:
                 plane=CapabilityPlane.NATIVE,
                 executable=identity.resolved_executable if identity is not None else plane_state.executable or self.executable,
                 version=identity.actual_version if identity is not None else plane_state.version or self.backend_version,
-                command_template=" ".join(("{lean}", *self._native_resource_arguments(),
+                command_template=" ".join(("{lean}", *self._native_resource_arguments(cpu_slots),
                                            "--json", "{source_file}")),
                 metadata=FrozenMap(metadata),
             )
@@ -2037,6 +2056,8 @@ class LeanKernelBackend:
                 capability=capability,
             )
 
+        if resolved_plane is CapabilityPlane.NATIVE and self._native_resource_slots() != resource_slots:
+            return finish_without_compile(ResultStatus.ERROR, resource_drift)
         if not plane_state.available:
             reason = plane_state.reason or f"Lean kernel plane {resolved_plane.value} is unavailable"
             if (_tool_is_cancelled(cancellation)
@@ -2144,7 +2165,8 @@ class LeanKernelBackend:
 
         tool_request = self._tool_request(source, request.bounds,
             declaration=theorem_name, expected_proposition=expected_proposition,
-            executable=identity.resolved_executable if identity is not None else None)
+            executable=identity.resolved_executable if identity is not None else None,
+            resource_slots=resource_slots)
         # Instrumentation and cancellation observation consume the same request budget.
         cancelled_before_compile = _tool_is_cancelled(cancellation)
         require_current_policy()
@@ -2164,7 +2186,8 @@ class LeanKernelBackend:
             timeout_seconds=min(limits.timeout_seconds, remaining_seconds),
             cpu_seconds=min(limits.cpu_seconds or remaining_seconds, remaining_seconds),
             max_output_bytes=remaining_output_bytes))
-        process = self._runner.run(tool_request, cancellation=cancellation, runtime=ToolRuntime.NATIVE)
+        admission = {"expected_admission_slots": resource_slots} if resource_slots is not None else {}
+        process = self._runner.run(tool_request, cancellation=cancellation, runtime=ToolRuntime.NATIVE, **admission)
         usage = _usage_from_process(process)
         if process.command != tool_request.argv:
             accepted, axiom_report = False, None
@@ -2184,6 +2207,11 @@ class LeanKernelBackend:
             identity_unchanged = False
         require_current_policy()
         receipt_bindings["native_identity_checked_after_compile"] = identity_unchanged
+        resource_profile_unchanged = self._native_resource_slots() == resource_slots
+        if not resource_profile_unchanged:
+            accepted = False
+            eval_diagnostics = (resource_drift, *eval_diagnostics)
+            diagnostics.append(resource_drift)
         request_deadline_expired = time.monotonic() >= request_deadline
         usage = replace(usage, elapsed_ms=max(0, round((time.monotonic() - execution_started) * 1000)),
             output_bytes=usage.output_bytes + native_observation_usage.get("output_bytes", 0))
@@ -2279,6 +2307,7 @@ class LeanKernelBackend:
             proof_type_mismatch=(
                 status is ResultStatus.ERROR and bound_obligation and identity_unchanged and bool(guard)
                 and not aggregate_output_exhausted and not _tool_is_cancelled(cancellation)
+                and resource_profile_unchanged and self._native_resource_slots() == resource_slots
                 and process.command == tool_request.argv and process.runtime is tool_request.runtime
                 and _is_lean_proof_type_mismatch(
                     process, source=source, declaration=theorem_name, guard=guard, axiom_line=axiom_line,
@@ -2293,18 +2322,24 @@ class LeanKernelBackend:
         if not deadline_expired and cancellation is not None:
             cancelled = _tool_is_cancelled(cancellation)
             deadline_expired = time.monotonic() >= request_deadline
+        resource_profile_unchanged = self._native_resource_slots() == resource_slots
         if deadline_expired:
             status = ResultStatus.TIMEOUT
             reason = "backend request deadline exhausted during final evidence validation"
         elif cancelled:
             status = ResultStatus.ERROR
             reason = "backend request cancelled during final evidence validation"
+        elif not resource_profile_unchanged:
+            status = ResultStatus.ERROR
+            reason = resource_drift
         else:
             require_current_policy()
             return outcome
 
         diagnostics.append(reason)
-        receipt = replace(receipt, accepted=False, diagnostics=bound_diagnostics(diagnostics))
+        receipt = replace(receipt, accepted=False,
+                          expected_proposition_checked=receipt.expected_proposition_checked and resource_profile_unchanged,
+                          diagnostics=bound_diagnostics(diagnostics))
         usage = replace(
             usage, elapsed_ms=max(
                 usage.elapsed_ms, round((time.monotonic() - execution_started) * 1000)

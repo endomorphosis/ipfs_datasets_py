@@ -4,6 +4,7 @@ Pressure samples are synthetic; these tests neither exhaust host resources nor
 change the user's scheduler. Small real processes exercise cleanup ordering.
 """
 from dataclasses import replace
+import json
 from pathlib import Path
 import sys
 import threading
@@ -490,6 +491,97 @@ def test_managed_lean_native_request_reserves_requested_residency(owner):
                                   ExecutionBounds(max_memory_bytes=128 * MIB))
     assert runner.run(value).ok
     assert_idle(scheduler)
+
+
+@pytest.mark.parametrize("drift", [None, "before_dispatch", "after_acquire", "after_compile"])
+def test_managed_lean_binds_compiler_workers_to_actual_lease(owner, tmp_path, monkeypatch, drift):
+    from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelBackend
+    from ipfs_datasets_py.logic.backends.results import ResultStatus
+    from ipfs_datasets_py.logic.ir_core.protocols import BackendRequest, ExecutionBounds, QueryKind
+
+    scheduler, _, _ = owner
+    executable = tmp_path / "fictional-lean"
+    executable.write_text("recorded by the test executor\n", encoding="utf-8")
+    executable.chmod(0o700)
+    dispatches = []
+
+    def execute(invocation, _signal):
+        if invocation.argv[-1] == "--version":
+            return lifecycle.RawProcessResult(returncode=0, stdout=b"Lean (version 4.34.1)\n")
+        state = scheduler.snapshot()
+        dispatches.append({
+            "argv": invocation.argv, "threads": invocation.environment["LEAN_NUM_THREADS"],
+            "cpu_slots": state["allocated"]["cpu_slots"],
+        })
+        source = (invocation.cwd / "Main.lean").read_text(encoding="utf-8").splitlines()
+        guard = source[-1].removeprefix("#print axioms _root_.")
+        assert guard.startswith("_ipfs_expected_obligation_")
+        if drift == "after_compile":
+            runner.cpu_slots = 1
+        return lifecycle.RawProcessResult(returncode=0, stdout=(json.dumps({
+            "severity": "information", "fileName": "Main.lean",
+            "pos": {"line": len(source), "column": 0},
+            "data": f"'{guard}' does not depend on any axioms",
+        }) + "\n").encode("utf-8"))
+
+    recorder = Recorder(execute)
+    runner = make_runner(tmp_path, owner, recorder, cpu_slots=2)
+    backend = LeanKernelBackend(executable=str(executable), runner=runner)
+    compiler_request_constructed = False
+    original_tool_request = backend._tool_request
+
+    def observe_compiler_request(*args, **kwargs):
+        nonlocal compiler_request_constructed
+        tool_request = original_tool_request(*args, **kwargs)
+        compiler_request_constructed = True
+        return tool_request
+
+    def cancellation():
+        if drift == "before_dispatch" and compiler_request_constructed:
+            runner.cpu_slots = 1
+        return False
+
+    monkeypatch.setattr(backend, "_tool_request", observe_compiler_request)
+    original_acquire = scheduler.acquire
+
+    def acquire(*args, **kwargs):
+        lease = original_acquire(*args, **kwargs)
+        if drift == "after_acquire" and compiler_request_constructed:
+            runner.cpu_slots = 1
+        return lease
+
+    monkeypatch.setattr(scheduler, "acquire", acquire)
+    request = BackendRequest(
+        request_id="request:lean-admission", claim_id="claim:lean-admission",
+        declaration_id="declaration:lean-admission", claim_digest="1" * 64,
+        obligation_id="obligation:lean-admission", obligation_digest="2" * 64,
+        assumption_ids=(),
+        logic_family="lean4", query_kind=QueryKind.THEOREM_PROOF,
+        bounds=ExecutionBounds(timeout_ms=2_000, max_memory_bytes=128 * MIB),
+        payload={"source": "theorem admission_worker : True := by trivial\n",
+                 "expected_declaration": "admission_worker", "expected_proposition": "True"},
+    )
+    outcome = backend.run(request, cancellation=SimpleNamespace(is_set=cancellation))
+
+    assert_idle(scheduler)
+    assert all(not invocation.cwd.exists() for invocation, _ in recorder.calls)
+    assert not (tmp_path / "runs").is_dir() or not list((tmp_path / "runs").iterdir())
+    if drift in ("before_dispatch", "after_acquire"):
+        assert dispatches == [], repr(dispatches)
+    else:
+        assert len(dispatches) == 1
+        invocation = dispatches[0]
+        assert "-j2" in invocation["argv"]
+        assert invocation["threads"] == str(invocation["cpu_slots"]) == "2"
+    if drift is None:
+        assert outcome.result.status is ResultStatus.PROVED
+        assert outcome.receipt.accepted
+        assert outcome.receipt.toolchain.metadata["native_resource_profile"]["cpu_slots"] == 2
+    else:
+        assert outcome.result.status is ResultStatus.ERROR
+        assert not outcome.receipt.accepted
+        assert not outcome.receipt.expected_proposition_checked
+        assert any("resource profile changed" in diagnostic for diagnostic in outcome.receipt.diagnostics)
 
 
 @pytest.mark.parametrize("kind,workers", [("default", 1), ("plain", None), ("admitted", 2)])

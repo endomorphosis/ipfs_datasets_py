@@ -1,5 +1,24 @@
 # Current handoff
 
+## Bind managed Lean dispatch to the checked resource permit
+
+The Lean backend now uses the same CPU and child-process slot snapshot
+for version probes, compiler arguments, thread settings and proof
+metadata. The managed runner checks the selected slots and the actual
+CPU, child and memory lease before dispatch. A profile change that
+invalidates the plan prevents accepted proof and type-mismatch credit.
+
+A deterministic callback previously dispatched two compiler workers
+under a one-CPU lease. After correction all four focused cases passed.
+The separate suites passed 104 admission cases, 562 kernel cases and
+106 selected proof-cache cases. Fourteen opt-in kernel cases were
+skipped. The first kernel attempt had five fixture-path failures.
+Recreating the pinned fixture layout corrected them without a product
+change. The subsequent installed Lean proof-transfer check closed all
+25 leases, including its version probe.
+
+[Managed admission before-and-after qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/lean-managed-permit-drift-jThQErp2/CLOSED-managed-Lean-permit-profile-reconciliation.json) · [Installed Lean and exact resource closure](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/native-proof-transfer-v01/CLOSED-compiled-model-proof-transfer.json)
+
 ## Check proof recipes only after compiled source fidelity
 
 The frozen factored decoder had eight source-matching fictional

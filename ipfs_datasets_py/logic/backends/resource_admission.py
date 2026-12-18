@@ -194,7 +194,9 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
         output_paths: Sequence[str] = (),
         environment: Mapping[str, str] | None = None,
         secrets: Sequence[str] = (),
+        expected_admission_slots: tuple[int, int] | None = None,
     ) -> ToolRunResult:
+        """Bind an optional (CPU slots, child-process slots) plan to the lease."""
         # Import and capture at execution time, never construction or probing.
         from .smt.operation_budget import current_proof_operation
 
@@ -205,6 +207,11 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
                 limits=limits or ToolRunLimits(), stdin=stdin, input_files=input_files or {},
                 output_paths=tuple(output_paths), environment=environment or {}, secrets=tuple(secrets))
         self._validate_request(request)
+        if expected_admission_slots is not None and (
+            type(expected_admission_slots) is not tuple or len(expected_admission_slots) != 2
+            or any(type(value) is not int or value <= 0 for value in expected_admission_slots)
+        ):
+            raise ResourceConfigurationError("expected admission requires exact positive CPU and child-process slots")
         signal = _Cancellation(cancellation, operation)
         deadline = started + request.limits.timeout_seconds
         if operation is not None:
@@ -254,9 +261,13 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return refused("deadline exhausted before admission", timed_out=True)
+            current_slots = (self.cpu_slots, self.child_process_slots)
+            if expected_admission_slots is not None and current_slots != expected_admission_slots:
+                return refused("managed resource profile changed before lease acquisition")
+            cpu_slots, child_process_slots = expected_admission_slots or current_slots
             try:
-                lease = owner.acquire("validation", cpu_slots=self.cpu_slots, memory_mb=memory_mb,
-                    child_process_slots=self.child_process_slots, parent_lease=parent,
+                lease = owner.acquire("validation", cpu_slots=cpu_slots, memory_mb=memory_mb,
+                    child_process_slots=child_process_slots, parent_lease=parent,
                     timeout=remaining, cancel_event=signal,
                     request_id="native-prover:" + request.runtime.value)
             except LeaseTimeoutError as error:
@@ -274,6 +285,12 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
                     timed_out, cancelled = self._stop_flags(signal, deadline, combined)
                     if timed_out or cancelled:
                         result = refused("operation stopped after resource admission")
+                    elif expected_admission_slots is not None and (
+                        (self.cpu_slots, self.child_process_slots) != expected_admission_slots
+                        or (lease.cpu_slots, lease.child_process_slots) != expected_admission_slots
+                        or lease.memory_mb != memory_mb
+                    ):
+                        result = refused("managed resource profile changed before native dispatch")
                     else:
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
