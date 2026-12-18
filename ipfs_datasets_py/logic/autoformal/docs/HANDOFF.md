@@ -9816,6 +9816,14 @@ At one byte over, the writer
 keeps the existing refusal packet with the diagnostics and bounded
 artifact groups. The type and replay sidecars are present only on success.
 
+When the owned runner has both complete pipes and every declared output
+file, the managed receipt also records their byte counts before decoding
+and redaction. Only the counts are retained. Both the retained packet
+and the observed native output plus generated evidence must fit the
+selected ceiling. Replay checks the recorded counts and limits while
+using the retained bytes for its independent packet accounting. A
+historical receipt without the measurement supplies retained accounting.
+
 The release CLI checks the selected graph CID when preparing the handoff
 and when attaching it to the replayed graph. It passes the exact capture
 and request pins to the body replay under the capture reader's own contract.

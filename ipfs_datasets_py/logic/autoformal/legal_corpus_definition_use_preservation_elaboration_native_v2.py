@@ -1236,6 +1236,9 @@ def _physical_modal_probe_result(run, invocation, native, process, bounds):
     _need(type(resources) is process.ToolResourceObservation and resources.dispatched is True
           and resources.admission_requested_limits == process._tool_resource_limit_envelope(invocation.limits),
           "exact original Lake resource admission observation required")
+    _need(run.native_output_observation is None
+          or type(run.native_output_observation) is process.NativeToolOutputObservation,
+          "exact owned Lake native output observation required")
     _check_managed_modal_elapsed(run.elapsed_seconds, invocation.limits.timeout_seconds)
     outputs = run.output_files
     _need(set(outputs) == set(invocation.output_paths)
@@ -1248,10 +1251,20 @@ def _physical_modal_probe_result(run, invocation, native, process, bounds):
     returned_bytes = sum(stream_sizes) + sum(map(len, outputs.values()))
     _need(returned_bytes <= invocation.limits.max_output_bytes,
           "physical modal probe exceeds its selected aggregate output byte ceiling")
-    _check_managed_modal_resources(resources.to_dict(), bounds, returned_bytes, len(outputs))
+    _check_managed_modal_resources(_managed_modal_resource_record(run, process), bounds, returned_bytes, len(outputs))
     _need(not _lean_error_diagnostics(run.stdout, run.stderr),
           "Lean error or malformed diagnostic in the augmented modal probe")
     return returned_bytes
+
+
+def _managed_modal_resource_record(run, process):
+    resources = run.resource_observation if run is not None else None
+    if type(resources) is not process.ToolResourceObservation:
+        return None
+    record = resources.to_dict()
+    if type(run.native_output_observation) is process.NativeToolOutputObservation:
+        record["native_output"] = run.native_output_observation.to_dict()
+    return record
 
 
 def _managed_modal_run_limits(process, bounds, wall, memory, output_files):
@@ -1466,7 +1479,7 @@ def build_source_bound_physical_modal_type_capture_native_v2(
                     omitted[group] = file_pins(contents)
                     contents.clear()
         lifecycle = run.native_lifecycle if run is not None else None
-        resources = run.resource_observation if run is not None else None
+        resources = _managed_modal_resource_record(run, process)
         receipt_fields = {
             "schema": schema,
             **replay_receipt,
@@ -1479,7 +1492,7 @@ def build_source_bound_physical_modal_type_capture_native_v2(
             "command": list(invocation.argv), "binary_sha256": binaries,
             "returncode": run.returncode if run is not None else None,
             "native_lifecycle": lifecycle.to_dict() if type(lifecycle) is process.NativeToolLifecycleObservation else None,
-            "resource_observation": resources.to_dict() if type(resources) is process.ToolResourceObservation else None,
+            "resource_observation": resources,
             "capture_transport": "exact retained UTF-8 from the bounded runner",
             "probe_input_fits_release_cli": len(probe_input_raw) <= contracts.MAX_RECORD_BYTES,
             "evidence_files": file_pins(logs), "omitted_output_groups": omitted,
@@ -1492,16 +1505,23 @@ def build_source_bound_physical_modal_type_capture_native_v2(
         }
         receipt = contracts.seal_record(receipt_fields)
         if replay_observation_raw is not None:
-            retained_bytes = (len(logs["stdout.txt"]) + len(logs["stderr.txt"]) + sum(map(len, artifacts.values()))
-                              + sum(map(len, executed.values())) + len(capture) + len(replay_observation_raw))
-            if retained_bytes + len(_wire(receipt)) > invocation.limits.max_output_bytes:
+            returned_bytes = (len(logs["stdout.txt"]) + len(logs["stderr.txt"])
+                              + sum(map(len, artifacts.values())) + sum(map(len, executed.values())))
+            evidence_bytes = len(capture) + len(replay_observation_raw) + len(_wire(receipt))
+            limit = invocation.limits.max_output_bytes
+            native_output = resources.get("native_output")
+            if returned_bytes + evidence_bytes > limit:
+                refusal = "managed modal kernel replay exceeds its complete retained output byte ceiling"
+            elif native_output is not None and sum(native_output.values()) + evidence_bytes > limit:
+                refusal = "managed modal kernel replay exceeds its complete native output byte ceiling"
+            if refusal is not None:
                 del logs["kernel-replay-observation.json"]
                 del receipt_fields["runner_elapsed_seconds"]
                 receipt_fields.update(
                     _managed_modal_replay_receipt_fields(state, replay_inputs, None),
                     schema=_MANAGED_MODAL_KERNEL_REPLAY_SCHEMA, evidence_files=file_pins(logs),
                     type_capture_sha256=None, capture_passed=False,
-                    refusal="managed modal kernel replay exceeds its complete retained output byte ceiling",
+                    refusal=refusal,
                 )
                 receipt = contracts.seal_record(receipt_fields)
                 capture = None
@@ -1632,6 +1652,13 @@ def _check_managed_modal_resources(resources, bounds, returned_bytes, output_fil
           "managed Lake resident memory samples contradict a successful build")
     _need(returned_bytes <= requested_limits.max_output_bytes,
           "historical managed Lake output envelope differs from the retained files")
+    if "native_output" in resources:
+        native_output = resources["native_output"]
+        _need(type(native_output) is dict and set(native_output) == {"stdout_bytes", "stderr_bytes", "output_file_bytes"}
+              and all(type(value) is int and value >= 0 for value in native_output.values()),
+              "complete managed Lake native output observation required")
+        _need(sum(native_output.values()) <= requested_limits.max_output_bytes,
+              "managed Lake raw native output exceeds its selected output byte ceiling")
 
 
 def _managed_modal_packet_inventory(directory_fd, groups, expected_names, transport):
@@ -1829,6 +1856,9 @@ def validate_retained_managed_modal_type_capture_v2(
             retained_output_bytes += len(type_raw) + len(observation_raw)
         resources = receipt["resource_observation"]
         _check_managed_modal_resources(resources, bounds, retained_output_bytes, len(executed) + len(compiled))
+        native_output = resources.get("native_output")
+        if native_output is not None:
+            replay_result["native_output_observation"] = native_output
         if schema in timed_schemas:
             elapsed = receipt["runner_elapsed_seconds"]
             # The runner includes admission and cleanup. The effective process
@@ -1840,6 +1870,9 @@ def validate_retained_managed_modal_type_capture_v2(
             within_output_limit = total_bytes <= output_limit
             _need(schema != _MANAGED_MODAL_OUTPUT_BOUNDED_REPLAY_SCHEMA or within_output_limit,
                   "retained managed modal replay exceeds its complete retained output byte ceiling")
+            if schema == _MANAGED_MODAL_OUTPUT_BOUNDED_REPLAY_SCHEMA and native_output is not None:
+                _need(sum(native_output.values()) + total_bytes - returned_bytes <= output_limit,
+                      "retained managed modal replay exceeds its complete native output byte ceiling")
             replay_result["retained_output_accounting"] = {
                 "returned_evidence_bytes": returned_bytes,
                 "type_capture_bytes": len(type_raw),

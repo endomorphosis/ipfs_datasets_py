@@ -682,6 +682,46 @@ def test_default_native_admission_returns_actual_lifecycle_before_lease_release(
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="owned native observations require Linux")
+@pytest.mark.parametrize("capture", ["binary_and_redacted", "empty", "truncated", "missing_file"])
+def test_owned_native_admission_measures_complete_output_before_sanitizing(owner, tmp_path, capture):
+    scheduler, _, _ = owner
+    marker = "fictional-redaction-value"
+    if capture == "binary_and_redacted":
+        stdout = b"\xff" + marker.encode()
+        stderr = "é\n".encode()
+        file_content = marker.encode()
+    elif capture == "truncated":
+        stdout, stderr, file_content = b"x" * 64, b"", b""
+    else:
+        stdout, stderr, file_content = b"", b"", b""
+    code = f"import os,pathlib; os.write(1, {stdout!r}); os.write(2, {stderr!r}); "
+    if capture != "missing_file":
+        code += f"pathlib.Path('result.txt').write_bytes({file_content!r})"
+    runner = admission.ResourceAdmittedToolRunner(scheduler=scheduler, workspace_root=tmp_path / "runs")
+    result = runner.run(lifecycle.ToolRunRequest(
+        argv=(sys.executable, "-c", code),
+        output_paths=("result.txt",), secrets=(marker,),
+        limits=lifecycle.ToolRunLimits(memory_bytes=128 * MIB, timeout_seconds=5,
+                                       max_output_bytes=32 if capture == "truncated" else 1024),
+    ))
+    assert result.ok and result.workspace_cleaned and result.native_lifecycle.cleanup_confirmed
+    assert_idle(scheduler)
+    if capture == "truncated":
+        assert result.output_truncated and result.native_output_observation is None
+        return
+    if capture == "missing_file":
+        assert not result.output_files and result.native_output_observation is None
+        return
+    measured = result.native_output_observation
+    assert (measured.stdout_bytes, measured.stderr_bytes, measured.output_file_bytes) == (
+        len(stdout), len(stderr), len(file_content),
+    )
+    if capture == "binary_and_redacted":
+        assert result.stdout == "�<redacted>"
+        assert result.output_files["result.txt"] == b"<redacted>"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="owned native observations require Linux")
 def test_held_native_validation_child_releases_after_owned_cleanup(owner, tmp_path, monkeypatch):
     scheduler, _, _ = owner
     workspace = tmp_path / "runs"

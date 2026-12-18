@@ -1631,7 +1631,8 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
         result = process.ToolRunResult(process.BOUNDED_TOOL_RUNNER_VERSION, process.ToolRuntime.NATIVE,
             request.argv, 0, stdout, stderr, 0.01, outputs, pid=lifetime.leader.pid,
             native_lifecycle=lifetime,
-            resource_observation=process._tool_resource_observation(request.limits, dispatched=True, returncode=0))
+            resource_observation=process._tool_resource_observation(request.limits, dispatched=True, returncode=0),
+            native_output_observation=calls.get("native_output_observation"))
         resources = result.resource_observation
         if calls["damage"] == "resource-signal":
             fields["resource_observation"] = replace(resources, signal_number=9)
@@ -2323,6 +2324,64 @@ def _managed_modal_kernel_packet_inputs(fixture):
         "kernel_replay": replay.selection,
         "expected_replay_preparation_sha256": preparation_pin,
     }, receipt
+
+
+@pytest.mark.parametrize(("headroom", "error"), [
+    (256 * 1024, None),
+    (1, "complete native output byte ceiling"),
+    (-1, "managed Lake raw native output exceeds"),
+], ids=["fits", "with-evidence-over", "raw-one-byte-over"])
+def test_managed_modal_replay_checks_observed_native_output_before_sanitizing(
+        physical_modal_managed_fixture, headroom, error):
+    f = physical_modal_managed_fixture
+    replay = f.select_kernel_replay()
+    limit = replay.request.bounds.max_output_bytes
+    native_output = process.NativeToolOutputObservation(500_000, 7, limit - 500_007 - headroom)
+    f.calls["native_output_observation"] = native_output
+    preparation_pin = owner.preparation_sha256(replay.preparation)
+    receipt = f.build(kernel_replay=replay.selection, expected_preparation_sha256=preparation_pin)
+    assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is (error is None)
+    assert receipt["resource_observation"]["native_output"] == native_output.to_dict()
+    assert f.calls["runner"] == 1 and len(f.scheduler.active_leases()) == 1
+    if error:
+        assert error in receipt["refusal"]
+        assert not (f.output / "type-checks.json").exists()
+        return
+
+    result = elaboration_native.validate_retained_managed_modal_type_capture_v2(
+        f.output, f.case["request"], f.case["files"],
+        expected_managed_receipt_sha256=sha((f.output / "build-receipt.json").read_bytes()),
+        expected_probe_input_sha256=sha((f.output / "probe-input.json").read_bytes()),
+        kernel_replay=replay.selection, expected_replay_preparation_sha256=preparation_pin,
+    )
+    assert result["native_output_observation"] == native_output.to_dict()
+
+
+@pytest.mark.parametrize("change", ("over-budget", "with-evidence-over", "not-integer", "unknown-field"))
+def test_retained_managed_modal_replay_checks_pinned_raw_output_observation(
+        physical_modal_managed_fixture, change):
+    f = physical_modal_managed_fixture
+    f.calls["native_output_observation"] = process.NativeToolOutputObservation(500_000, 7, 250_000)
+    args, options, receipt = _managed_modal_kernel_packet_inputs(f)
+    observation = f.calls["native_output_observation"].to_dict()
+    if change == "over-budget":
+        observation["output_file_bytes"] = 1_048_576
+        error = "managed Lake raw native output exceeds"
+    elif change == "with-evidence-over":
+        observation["output_file_bytes"] = 1_048_576 - 500_008
+        error = "complete native output byte ceiling"
+    elif change == "not-integer":
+        observation["stdout_bytes"] = True
+        error = "complete managed Lake native output observation"
+    else:
+        observation["extra"] = 0
+        error = "complete managed Lake native output observation"
+    receipt["resource_observation"]["native_output"] = observation
+    raw = canonical(seal(receipt))
+    (f.output / "build-receipt.json").write_bytes(raw)
+    options["expected_managed_receipt_sha256"] = sha(raw)
+    with pytest.raises(ValueError, match=error):
+        elaboration_native.validate_retained_managed_modal_type_capture_v2(*args, **options)
 
 
 def test_managed_modal_body_receipt_retains_the_exact_runner_elapsed_seconds(
