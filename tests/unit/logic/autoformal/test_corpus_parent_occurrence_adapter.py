@@ -1019,6 +1019,46 @@ def test_bounded_json_counts_exact_canonical_string_bytes(owner, monkeypatch, te
         owner._plain(value, len(expected) - 1)
 
 
+def test_bounded_json_rechecks_only_one_copy_of_a_repeated_value_per_traversal(
+        owner, monkeypatch):
+    from types import SimpleNamespace
+
+    value = 'same "checked" value\n'
+    document = [value, value, value]
+    raw = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+    scanned = []
+    original = owner._JSON_ASCII_ESCAPE
+
+    def search(item):
+        scanned.append(item)
+        return original.search(item)
+
+    monkeypatch.setattr(owner, "_JSON_ASCII_ESCAPE", SimpleNamespace(
+        search=search, finditer=original.finditer))
+    assert owner._bounded_json_size(document, len(raw)) == len(raw)
+    assert scanned == [value]
+    with pytest.raises(contracts.CorpusContractError, match="byte bound"):
+        owner._bounded_json_size(document, len(raw) - 1)
+    assert scanned == [value, value]
+
+
+@pytest.mark.parametrize("controls", [
+    "".join(chr(code) for code in range(32)),
+    '\b\t\n\f\r"\\',
+])
+def test_bounded_json_counts_long_short_and_unicode_escape_widths(owner, monkeypatch, controls):
+    value = ["safe" * 40 + controls * 400]
+    raw = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("size accounting serialized an over-budget document")
+
+    monkeypatch.setattr(owner.json, "dumps", forbidden)
+    assert owner._bounded_json_size(value, len(raw)) == len(raw)
+    with pytest.raises(contracts.CorpusContractError, match="byte bound"):
+        owner._plain(value, len(raw) - 1)
+
+
 def test_bounded_json_rejects_oversized_key_and_unpaired_surrogate(owner):
     with pytest.raises(contracts.CorpusContractError, match="bounded JSON strings|byte bound"):
         owner._plain({"x" * 4097: None}, 8192)

@@ -11522,3 +11522,18 @@ typed-expression and source-binding match against the frozen panel.
 The source-conditioned pipeline still needs independent signed statutory
 review for the real Title 10 occurrences. The mathematical proof supplies
 only the authored conditional.
+
+### Reuse byte widths for repeated source values
+
+The parent occurrence adapter keeps byte widths for up to 512 short
+values within each bounded JSON traversal. Long ASCII strings count
+common escapes without constructing escaped text. Nodes, depth, key
+limits, UTF-8 validation and the byte limit still apply to each replay.
+The exact test boundary rejects an input one byte over the limit
+before serialization.
+
+On three preserved V7 project inputs, median CPU time for the
+byte-accounting step fell from 0.558 to 0.439 seconds per 100 passes.
+The complete authored adapter build and readback measured 0.1334
+versus 0.1322 seconds per pair, with the same canonical bundles.
+The 98 owning tests passed. These measurements cover the adapter.
