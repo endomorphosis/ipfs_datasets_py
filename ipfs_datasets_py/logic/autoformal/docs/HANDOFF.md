@@ -10540,6 +10540,12 @@ step.
 
 ### Check proof policy fingerprints and failed-reconstruction identity
 
+A proof-route result may contribute proof or trust evidence through its
+literal Boolean flags. Supplied values of other types produce a validation
+diagnostic. Results without these optional flags supply no positive flag
+for the omitted field.
+
+
 When a serialized verification policy supplies its SHA256, loading that
 policy checks the fingerprint against the decoded payload. Older policies
 that omit the fingerprint still use the existing format. Supplied policy
