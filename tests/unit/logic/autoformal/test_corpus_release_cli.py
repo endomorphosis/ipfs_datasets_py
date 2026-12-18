@@ -1332,14 +1332,18 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         files=[dict(path_in_repo=name, bytes=len(body), sha256=hashlib.sha256(body).hexdigest())
                for name, body in metadata.items()])
     source_raw = _physical_wire(source_request)
-    location = material["paired_location"]
-    paired_manifest = Path(location["repository_root"]) / location["manifest_path_in_repo"]
-    paired_raw = paired_manifest.read_bytes()
+    locations = material.get("paired_locations", [material["paired_location"]])
+    paired_bytes = {
+        location["manifest_path_in_repo"]: (
+            Path(location["repository_root"]) / location["manifest_path_in_repo"]).read_bytes()
+        for location in locations
+    }
     paired_request = dict(schema=inventory.REQUEST_SCHEMA_V2, repository_id=inventory.REPOSITORY,
-        revision=location["revision"], selection_scope=inventory.SELECTION_SCOPE,
-        manifests=[dict(path_in_repo=location["manifest_path_in_repo"], bytes=len(paired_raw),
+        revision=locations[0]["revision"], selection_scope=inventory.SELECTION_SCOPE,
+        manifests=[dict(path_in_repo=path, bytes=len(paired_raw),
             sha256=hashlib.sha256(paired_raw).hexdigest(),
-            source_coordinate_report_sha256=material["coordinate_pin"])])
+            source_coordinate_report_sha256=material["coordinate_pin"])
+            for path, paired_raw in paired_bytes.items()])
     info_raw = _physical_wire(dict(partial=False, dataset_info=dict(
         dataset_name="uscode-autoformal-entity-cache", config_name="autoformal_uscode",
         features={name: dict(_type="Value", dtype="bool" if name in entity.BOOLEAN_FIELDS else "string")
@@ -1349,12 +1353,14 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         source_request_sha256=hashlib.sha256(source_raw).hexdigest(),
         paired_inventory_request_sha256=hashlib.sha256(_physical_wire(paired_request)).hexdigest(),
         paired_bundles=[dict(manifest_path_in_repo=location["manifest_path_in_repo"],
-                            repository_root=str(location["repository_root"]))],
+                            repository_root=str(location["repository_root"])) for location in locations],
         legacy_joins={}, entity=dict(repository_id=material["datasets"][2]["repository_id"],
             revision=material["datasets"][2]["revision"], configuration="autoformal_uscode",
             info_sha256=hashlib.sha256(info_raw).hexdigest()))
+    if "coordinate_join_coverage_profile" in material:
+        join_request["coverage_profile"] = material["coordinate_join_coverage_profile"]
     join_args = [_physical_wire(join_request), source_raw, metadata, _physical_wire(paired_request),
-                 {location["manifest_path_in_repo"]: paired_raw}, info_raw]
+                 paired_bytes, info_raw]
     join_kwargs = dict(expected_request_sha256=hashlib.sha256(join_args[0]).hexdigest())
     joined = join.prepare_source_span_entity_join_manifest_v3(*join_args, **join_kwargs)
     def plain(value):
@@ -8145,6 +8151,390 @@ def _physical_span_unit_selection_v4(material):
             start_utf8=selector["utf8_byte_start"], end_utf8=selector["utf8_byte_end"],
             text_sha256=selector["text_sha256"]))
     return rows
+
+
+def _multipart_physical_span_fixture(directory, *, omit_reviewed_span=False):
+    import shutil
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_paired_payload_intake_v1 as payload, paired_span_census as paired, span_cache,
+    )
+
+    material = _mixed_physical_material(directory / "material", official_dual_view=True)
+    report, pin = material["coordinate_report"], material["coordinate_pin"]
+    original = {row["source_coordinate_span_index"]: row for row in material["mapping"]["span_rows"]}
+    assert list(original) == [0, 1, 2, 3]
+    first_unit_id = material["units"][0]["unit_id"]
+    assert [index for index, row in original.items() if first_unit_id in row["unit_ids"]] == [0, 1]
+    # Split the first signed occurrence; the rest retain their original unit boundaries.
+    selections = ((0,), (2, 3) if omit_reviewed_span else (1, 2, 3))
+    locations, span_rows, table_bytes = [], [], {}
+    for ordinal, indices in enumerate(selections):
+        ids = [report["spans"][index]["source_span_id"] for index in indices]
+        rows = span_cache.prepare_source_coordinate_rows(
+            report, expected_report_sha256=pin, selected_span_ids=ids)
+        bundle = paired.build_paired_census(
+            rows, agent_id="fictional-physical-crosswalk", code_identity="authored:physical-source-only",
+            model_identity="not-observed", release_id=report["release_id"], source_only=True,
+            source_coordinate_report=report, expected_source_coordinate_report_sha256=pin)
+        written = paired.write_paired_census_bundle(bundle, directory / f"producer-part-{ordinal}")
+        for role in (*paired.TABLE_NAMES, "manifest"):
+            entry = written[role]
+            path = material["retained"] / entry["path_in_repo"]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(entry["path"], path)
+            raw = path.read_bytes()
+            assert (len(raw), hashlib.sha256(raw).hexdigest()) == (entry["bytes"], entry["sha256"])
+            if role != "manifest":
+                assert entry["path_in_repo"] not in table_bytes
+                table_bytes[entry["path_in_repo"]] = raw
+        location = {**material["paired_location"], "manifest_path_in_repo": written["manifest"]["path_in_repo"],
+                    "expected_manifest_sha256": written["manifest"]["sha256"]}
+        locations.append(location)
+        part = payload.prepare_paired_payload_intake_v2(**location)
+        assert [row["source_coordinate_span_index"] for row in part["rows"]] == list(indices)
+        assert part["counts"]["interpretations"] == 0 and not any(part["authority"].values())
+        table = part["tables"]["paired_spans"]
+        for row in part["rows"]:
+            index = row["source_coordinate_span_index"]
+            identity = dict(repository_id=location["repository_id"], revision=location["revision"],
+                path_in_repo=table["path_in_repo"], file_sha256=table["sha256"], row_ordinal=row["row_ordinal"])
+            span_rows.append({**original[index], "row_sha256": row["row_sha256"],
+                              "physical_identity_sha256": hashlib.sha256(_physical_wire(identity)).hexdigest()})
+    material["paired_locations"] = locations
+    material["mapping"]["span_rows"] = span_rows
+    return material, table_bytes
+
+
+@pytest.mark.parametrize("omit_reviewed_span", [False, True], ids=["complete", "missing-reviewed-span"])
+def test_physical_v4_replays_signed_occurrence_across_source_only_parts(tmp_path, capsys, omit_reviewed_span):
+    import shutil
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_lake_v2 as wire, legal_release_coordinator_v1 as release,
+    )
+
+    workspace = tmp_path / "original"
+    workspace.mkdir()
+    material, table_bytes = _multipart_physical_span_fixture(workspace, omit_reviewed_span=omit_reviewed_span)
+    # The helper verifies real signatures after the fixture's physical mapping is fixed.
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    request, pin = control["physical_request_raw"], control["physical_request_sha256"]
+    if omit_reviewed_span:
+        with pytest.raises(release.ReleaseCoordinatorError, match="uncached span or omitted clause"):
+            release.validate_uscode_release_closure_v4(request, expected_request_sha256=pin)
+        return
+
+    report = release.validate_uscode_release_closure_v4(request, expected_request_sha256=pin)
+    assert_release_v3_byte_authority_only(report)
+    assert report["fixture_only"] is report["local_source_cache_entity_bindings_verified"] is True
+    assert report["independent_reviewed_crosswalk_verified"] is True
+    crosswalk = report["physical_crosswalk"]
+    assert crosswalk["counts"]["paired_cache_rows"] == 4
+    assert [row["source_coordinate_span_index"] for row in crosswalk["span_bindings"]] == [0, 1, 2, 3]
+    first, = [row for row in crosswalk["unit_bindings"] if row["unit_id"] == material["units"][0]["unit_id"]]
+    assert first["source_occurrence_cid"] == material["units"][0]["occurrence"]["record_cid"]
+    assert first["source_coordinate_span_indices"] == [0, 1]
+
+    assert len(table_bytes) == 6
+    shutil.rmtree(workspace)
+    detached = release.validate_uscode_release_closure_v4(request, expected_request_sha256=pin,
+        replay_retained_artifacts=True, retained_paired_cache_files=table_bytes)
+    assert not workspace.exists()
+    assert_release_v3_byte_authority_only(detached)
+    assert detached["original_physical_custody_reestablished"] is False
+    assert detached["physical_crosswalk"] == crosswalk
+
+    retained_request = tmp_path / "multipart-retained.request"
+    retained_request.write_bytes(request)
+    cli_arguments = _portable_v4_closure_arguments(retained_request, pin) + ["--replay-retained-artifacts"]
+    archive = tmp_path / "paired-cache-archive.bin"
+    archive_raw = wire.encode_parent_replay_value_v1(table_bytes)
+    archive.write_bytes(archive_raw)
+    archive_pin = hashlib.sha256(archive_raw).hexdigest()
+    rc, replay = _validate_closure_with_retained_type_cli(cli_arguments + [
+        "--paired-cache-archive", str(archive), "--paired-cache-archive-sha256", archive_pin,
+    ], capsys)
+    assert rc == 0 and replay["status"] == "success", replay
+    assert replay["physical_input_replay"] == "embedded-reviewed-artifacts"
+    assert replay["paired_cache_replay"] == {
+        "archive_sha256": archive_pin, "table_count": 6, "custody": "new-local-replay-files",
+        "original_physical_custody_reestablished": False,
+    }
+    assert_release_v3_byte_authority_only(replay["closure"])
+    assert replay["closure"]["physical_crosswalk"] == crosswalk
+
+    first_table, second_table = [path for path in table_bytes if Path(path).name.startswith("paired_spans-")]
+    swapped = dict(table_bytes)
+    swapped[first_table], swapped[second_table] = swapped[second_table], swapped[first_table]
+    assert swapped.keys() == table_bytes.keys() and len(swapped) == 6 and swapped != table_bytes
+    swapped_archive = tmp_path / "paired-cache-swapped.bin"
+    swapped_raw = wire.encode_parent_replay_value_v1(swapped)
+    swapped_archive.write_bytes(swapped_raw)
+    rc, refusal = _validate_closure_with_retained_type_cli(cli_arguments + [
+        "--paired-cache-archive", str(swapped_archive), "--paired-cache-archive-sha256",
+        hashlib.sha256(swapped_raw).hexdigest(),
+    ], capsys)
+    assert rc == 1 and refusal["status"] == "error", refusal
+    assert "closure" not in refusal and "paired_cache_replay" not in refusal
+    assert "paired" in refusal["error"].lower() and "table" in refusal["error"].lower(), refusal
+    assert retained_request.read_bytes() == request and not workspace.exists()
+
+
+def test_physical_v4_replays_shared_carrier_and_compact_row_commitments(tmp_path):
+    import shutil
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_lake_v2 as wire,
+        legal_paired_payload_intake_v1 as payload,
+        legal_release_coordinator_v1 as release,
+        legal_source_span_entity_join_v1 as joins,
+    )
+
+    workspace = tmp_path / "original"
+    workspace.mkdir()
+    material, table_bytes = _multipart_physical_span_fixture(workspace)
+    material["coordinate_join_coverage_profile"] = "large_original_occurrence/v1"
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    request = control["physical_request"]
+    raw, pin = control["physical_request_raw"], control["physical_request_sha256"]
+    join_artifact = next(row for row in request["artifacts"]
+                         if row["artifact_id"] == request["component"]["source_span_entity_join"])
+    report = json.loads(join_artifact["payload"])
+    assert report["schema"] == joins.SCHEMA_V3
+    assert report["request"]["coverage_profile"] == "large_original_occurrence/v1"
+    assert len(report["paired_bundles"]) == 2
+    for location, bundle in zip(material["paired_locations"], report["paired_bundles"], strict=True):
+        original = payload.prepare_paired_payload_intake_v2(**location)
+        compact = bundle["payload_intake"]
+        assert "rows" not in compact and "source_coordinates" not in compact
+        assert report["source_coordinate_report"] == original["source_coordinates"]
+        assert compact["rows_sha256"] == hashlib.sha256(
+            joins._wire(original["rows"], joins.MAX_REPORT_BYTES)
+        ).hexdigest()
+    physical = release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+    assert_release_v3_byte_authority_only(physical)
+    assert physical["independent_reviewed_crosswalk_verified"] is True
+    expected = material["units"][0]["occurrence"]["record_cid"]
+    binding, = (row for row in physical["physical_crosswalk"]["unit_bindings"]
+                if row["source_occurrence_cid"] == expected)
+    assert binding["source_coordinate_span_indices"] == [0, 1]
+
+    shutil.rmtree(workspace)
+    detached = release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin,
+        replay_retained_artifacts=True, retained_paired_cache_files=table_bytes)
+    assert not workspace.exists()
+    assert_release_v3_byte_authority_only(detached)
+    assert detached["original_physical_custody_reestablished"] is False
+    assert detached["physical_crosswalk"] == physical["physical_crosswalk"]
+
+    report["paired_bundles"][1]["payload_intake"]["rows_sha256"] = "0" * 64
+    changed = _physical_wire(report)
+    join_artifact.update(payload=changed, bytes=len(changed), sha256=hashlib.sha256(changed).hexdigest())
+    resealed = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+    with pytest.raises(ValueError, match="join report differs"):
+        release.validate_uscode_release_closure_v4(resealed,
+            expected_request_sha256=hashlib.sha256(resealed).hexdigest(), replay_retained_artifacts=True,
+            retained_paired_cache_files=table_bytes)
+    assert not workspace.exists()
+
+
+def test_prepare_physical_span_crosswalk_v4_replays_source_only_parts_without_review(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material, _ = _multipart_physical_span_fixture(tmp_path)
+    selection = _physical_span_unit_selection_v4(material)
+    raw = _physical_wire(selection)
+    locations = material["paired_locations"]
+    result = release.prepare_physical_span_crosswalk_v4(raw,
+        expected_unit_selection_sha256=hashlib.sha256(raw).hexdigest(), paired_payload_parts=locations)
+    assert result["span_rows"] == material["mapping"]["span_rows"]
+    assert result["unit_coverage"][0]["source_coordinate_span_indices"] == [0, 1]
+    assert result["source_coordinate_report_sha256"] == material["coordinate_pin"]
+    assert result["paired_manifest_sha256s"] == [location["expected_manifest_sha256"] for location in locations]
+    assert "paired_manifest_sha256" not in result
+    assert result["review_authenticated"] is result["release_ready"] is False
+
+
+def test_prepare_physical_span_crosswalk_v4_refuses_reversed_source_only_parts(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material, _ = _multipart_physical_span_fixture(tmp_path)
+    selection = _physical_wire(_physical_span_unit_selection_v4(material))
+    with pytest.raises(ValueError, match=r"(?i)span.*(?:order|increas)|increas.*span"):
+        release.prepare_physical_span_crosswalk_v4(selection,
+            expected_unit_selection_sha256=hashlib.sha256(selection).hexdigest(),
+            paired_payload_parts=material["paired_locations"][::-1])
+
+
+@pytest.fixture(scope="module")
+def large_original_occurrence_parts(tmp_path_factory):
+    import shutil
+    from ipfs_datasets_py.logic.autoformal import paired_span_census as paired, span_cache, uscode_ingest as ingest
+
+    directory = tmp_path_factory.mktemp("large-original-occurrence")
+    text = " ".join(f"Café clerk must file fictional record {ordinal}." for ordinal in range(641))
+    release_id = "fixture:large-original-occurrence"
+    report = ingest.inventory_uscode_source_coordinates(
+        [{"legal_id": "fixture:large-occurrence", "title": "999", "section": "1", "text": text}],
+        query="fictional-large-original-occurrence", release_id=release_id)
+    assert len(report["spans"]) == 641
+    report_pin = ingest.uscode_source_coordinates_sha256(report)
+    locations = []
+    retained = directory / "retained"
+    for start in range(0, 641, 64):
+        rows = span_cache.prepare_source_coordinate_rows(
+            report, expected_report_sha256=report_pin,
+            selected_span_ids=[item["source_span_id"] for item in report["spans"][start:start + 64]])
+        bundle = paired.build_paired_census(
+            rows, agent_id="fictional-physical-crosswalk", code_identity="authored:physical-source-only",
+            model_identity="not-observed", release_id=release_id, source_only=True,
+            source_coordinate_report=report, expected_source_coordinate_report_sha256=report_pin)
+        written = paired.write_paired_census_bundle(bundle, directory / f"producer-part-{start}")
+        for role, entry in written.items():
+            if role not in (*paired.TABLE_NAMES, "manifest"):
+                continue
+            path = retained / entry["path_in_repo"]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(entry["path"], path)
+        locations.append(dict(repository_root=retained, repository_id=paired.REPOSITORY, revision="b" * 40,
+            manifest_path_in_repo=written["manifest"]["path_in_repo"],
+            expected_manifest_sha256=written["manifest"]["sha256"],
+            expected_source_coordinate_report_sha256=report_pin))
+
+    def occurrence(last_span):
+        end = report["spans"][last_span]["source_char_end"]
+        original = text[:end].encode("utf-8")
+        return dict(unit_id="fixture:large-occurrence", input_document_ordinal=0,
+            start_char=0, end_char=end, start_utf8=0, end_utf8=len(original),
+            text_sha256=hashlib.sha256(original).hexdigest())
+
+    return occurrence(639), occurrence(640), locations, report_pin
+
+
+def test_prepare_physical_span_crosswalk_v4_large_original_occurrence_exact_bound(large_original_occurrence_parts):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    selector, _, all_parts, report_pin = large_original_occurrence_parts
+    parts = all_parts[:-1]
+    raw = _physical_wire([selector])
+    args = dict(expected_unit_selection_sha256=hashlib.sha256(raw).hexdigest(), paired_payload_parts=parts)
+    with pytest.raises(ValueError, match="aggregate bound"):
+        release.prepare_physical_span_crosswalk_v4(raw, **args)
+
+    result = release.prepare_physical_span_crosswalk_v4(raw, **args,
+        coverage_profile="large_original_occurrence/v1")
+    assert result["unit_selection_sha256"] == args["expected_unit_selection_sha256"]
+    assert result["source_coordinate_report_sha256"] == report_pin
+    assert result["paired_manifest_sha256s"] == [part["expected_manifest_sha256"] for part in parts]
+    assert result["review_authenticated"] is result["release_ready"] is False
+    assert [row["source_coordinate_span_index"] for row in result["span_rows"]] == list(range(640))
+    assert {tuple(row["unit_ids"]) for row in result["span_rows"]} == {(selector["unit_id"],)}
+    assert len({row["physical_identity_sha256"] for row in result["span_rows"]}) == 640
+    coverage, = result["unit_coverage"]
+    assert coverage["unit_id"] == selector["unit_id"]
+    assert coverage["source_coordinate_span_indices"] == list(range(640))
+    assert len(coverage["exact_unspanned_whitespace"]) == 639
+    assert {gap["utf8_bytes"] for gap in coverage["exact_unspanned_whitespace"]} == {1}
+
+
+@pytest.mark.parametrize(("mutation", "error"), [
+    ("omit", "uncached span or omitted"),
+    ("swap", "increasing"),
+    ("exceed", "bound"),
+])
+def test_prepare_physical_span_crosswalk_v4_large_original_occurrence_refuses_inexact_parts(
+        large_original_occurrence_parts, mutation, error):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    selector, too_long, all_parts, _ = large_original_occurrence_parts
+    parts = all_parts[:-1]
+    if mutation == "omit":
+        parts.pop(4)
+    elif mutation == "swap":
+        parts[4], parts[5] = parts[5], parts[4]
+    else:
+        selector = too_long
+        parts = all_parts
+    raw = _physical_wire([selector])
+    with pytest.raises(ValueError, match=error):
+        release.prepare_physical_span_crosswalk_v4(raw,
+            expected_unit_selection_sha256=hashlib.sha256(raw).hexdigest(), paired_payload_parts=parts,
+            coverage_profile="large_original_occurrence/v1")
+
+
+def test_prepare_physical_span_crosswalk_v4_large_profile_requires_single_original_occurrence(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material, _ = _multipart_physical_span_fixture(tmp_path)
+    selection = _physical_span_unit_selection_v4(material)
+    assert len(selection) > 1
+    raw = _physical_wire(selection)
+    with pytest.raises(ValueError, match="(?i)(?:one|single).*occurrence"):
+        release.prepare_physical_span_crosswalk_v4(raw,
+            expected_unit_selection_sha256=hashlib.sha256(raw).hexdigest(),
+            paired_payload_parts=material["paired_locations"], coverage_profile="large_original_occurrence/v1")
+
+
+
+def test_large_original_occurrence_join_replays_640_compact_rows(large_original_occurrence_parts):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_entity_index_intake as entity,
+        legal_paired_manifest_inventory_v1 as inventory,
+        legal_source_span_entity_join_v1 as join,
+    )
+    from tests.unit.logic.autoformal.test_legal_source_package_intake_v1 import wire_intake_inputs
+
+    _, _, all_parts, report_pin = large_original_occurrence_parts
+    parts = all_parts[:-1]
+    source_request, metadata = wire_intake_inputs()
+    source_raw = _physical_wire(source_request)
+    locations = [{key: str(part[key]) for key in ("manifest_path_in_repo", "repository_root")} for part in parts]
+    manifests = {row["manifest_path_in_repo"]:
+                 (Path(row["repository_root"]) / row["manifest_path_in_repo"]).read_bytes()
+                 for row in locations}
+    selected = [
+        dict(path_in_repo=path, bytes=len(body), sha256=hashlib.sha256(body).hexdigest(),
+             source_coordinate_report_sha256=report_pin) for path, body in manifests.items()
+    ]
+    inventory_raw = _physical_wire(dict(schema=inventory.REQUEST_SCHEMA_V2, repository_id=inventory.REPOSITORY,
+        revision=parts[0]["revision"], selection_scope=inventory.SELECTION_SCOPE, manifests=selected))
+    info_raw = _physical_wire(dict(partial=False, dataset_info=dict(
+        dataset_name="uscode-autoformal-entity-cache", config_name="autoformal_uscode",
+        features={name: dict(_type="Value", dtype="bool" if name in entity.BOOLEAN_FIELDS else "string")
+                  for name in entity.FIELDS}, splits=dict(train=dict(num_examples=0)))))
+    request = dict(schema=join.REQUEST_SCHEMA_V3, source_request_sha256=hashlib.sha256(source_raw).hexdigest(),
+        paired_inventory_request_sha256=hashlib.sha256(inventory_raw).hexdigest(), paired_bundles=locations,
+        legacy_joins={}, entity=dict(repository_id="justicedao/uscode-autoformal-entity-cache", revision="c" * 40,
+            configuration="autoformal_uscode", info_sha256=hashlib.sha256(info_raw).hexdigest()))
+
+    def arguments():
+        raw = _physical_wire(request)
+        return (raw, source_raw, metadata, inventory_raw, manifests, info_raw), {
+            "expected_request_sha256": hashlib.sha256(raw).hexdigest()}
+
+    args, kwargs = arguments()
+    with pytest.raises(ValueError, match="complete selected physical population exceeds bound"):
+        join.prepare_source_span_entity_join_manifest_v3(*args, **kwargs)
+
+    request["coverage_profile"] = "large_original_occurrence/v1"
+    args, kwargs = arguments()
+    report = join.prepare_source_span_entity_join_manifest_v3(*args, **kwargs)
+    assert report["counts"]["coordinate_occurrence_replayed_rows"] == 640
+    assert [row["source_coordinate_span_index"] for row in report["row_references"]] == list(range(640))
+    assert len({row["physical_identity_sha256"] for row in report["physical_rows"]}) == 640
+    assert join.source_coordinate_carrier_v3(report)["report_sha256"] == report_pin
+    assert all("rows" not in item["payload_intake"] and "source_coordinates" not in item["payload_intake"]
+               for item in report["paired_bundles"])
+    assert not any(report["authority"].values())
+    assert join.validate_source_span_entity_join_manifest_v3(report, *args,
+        expected_report_sha256=join.source_span_entity_join_manifest_sha256(report), **kwargs) == report
+
+
+def test_physical_v4_signed_fixture_refuses_reordered_source_part_report_indices(tmp_path):
+    material, _ = _multipart_physical_span_fixture(tmp_path)
+    # Both exact manifests remain independently pinned and the request and
+    # inventory agree on part order. Only the common report indices go back.
+    material["paired_locations"].reverse()
+    with pytest.raises(ValueError, match=r"(?i)span.*(?:order|increas)|increas.*span"):
+        reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
 
 
 def test_prepare_physical_span_crosswalk_v4_replays_actual_paired_rows_without_review(

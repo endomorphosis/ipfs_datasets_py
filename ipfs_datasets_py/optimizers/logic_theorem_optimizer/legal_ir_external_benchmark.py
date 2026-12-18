@@ -872,7 +872,13 @@ def _family_score(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any],
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
-    return _family_coverage(packet.expected_ir_families, _predicted_families(prediction), packet.acceptable_ambiguity)
+    predicted = _predicted_families(prediction)
+    score, detail, blocks = _family_coverage(
+        packet.expected_ir_families, predicted or (), packet.acceptable_ambiguity
+    )
+    if predicted is None:
+        return 0.0, detail, ("conflicting_predicted_ir_families",)
+    return score, detail, blocks
 
 
 def _family_coverage(
@@ -917,7 +923,8 @@ def _family_coverage(
     )
 
 
-def _predicted_families(prediction: Mapping[str, Any]) -> tuple[str, ...]:
+def _predicted_families(prediction: Mapping[str, Any]) -> tuple[str, ...] | None:
+    predicted = None
     for key in (
         "predicted_ir_families",
         "ir_families",
@@ -926,9 +933,19 @@ def _predicted_families(prediction: Mapping[str, Any]) -> tuple[str, ...]:
         "expected_ir_families",
     ):
         raw = prediction.get(key)
-        if raw:
-            return tuple(dict.fromkeys(_canonical_family(item) for item in _strings(raw)))
-    return ()
+        if not raw:
+            continue
+        try:
+            declared = tuple(dict.fromkeys(_canonical_family(item) for item in _strings(raw)))
+        except LegalIRExternalBenchmarkError:
+            if predicted is None:
+                raise
+            return None
+        if predicted is None:
+            predicted = declared
+        elif set(declared) != set(predicted):
+            return None
+    return predicted or ()
 
 
 def _citation_score(
@@ -1327,7 +1344,7 @@ def external_benchmark_acceptance_consistent(row: Mapping[str, Any]) -> bool:
     try:
         expected = _canonical_families(families.get("expected"))
         predicted = _predicted_families({"predicted_ir_families": families.get("predicted")})
-        if _normalize_ambiguity(ambiguity) != ambiguity:
+        if predicted is None or _normalize_ambiguity(ambiguity) != ambiguity:
             return False
     except (TypeError, ValueError):
         return False

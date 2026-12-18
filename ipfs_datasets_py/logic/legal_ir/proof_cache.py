@@ -755,12 +755,20 @@ class LegalProofRecord:
                     complete_proof_contexts=complete_contexts,
                     source_admission=False, legal_admission=False, corpus_admission=False)
 
-    def verify_integrity(self) -> "LegalProofRecord":
-        """Recompute the full envelope, artifact and all proof bindings."""
-        digest = _sha256_digest(_canonical_bytes(self._identity_payload()))
+    def _checked_envelope(self) -> dict[str, Any]:
+        """Return the detached payload whose digest and CID were just checked."""
+        payload = self._identity_payload()
+        digest = _sha256_digest(_canonical_bytes(payload))
         cid = cid_v1_from_digest(bytes.fromhex(digest.removeprefix("sha256:")))
         if digest != self.content_digest or cid != self.content_cid:
             raise LegalProofIntegrityError("proof record envelope mutated after identity was assigned")
+        payload["content_cid"] = cid
+        payload["content_digest"] = digest
+        return payload
+
+    def verify_integrity(self) -> "LegalProofRecord":
+        """Recompute the full envelope, artifact and all proof bindings."""
+        self._checked_envelope()
         artifact = self.formalization_artifact()
         if artifact.domain != "legal":
             raise LegalProofIntegrityError(
@@ -1172,7 +1180,12 @@ class LegalProofCache:
                     raise LegalProofCacheError(
                         "jurisdiction argument conflicts with the supplied record"
                     )
-                record = artifact.verify_integrity()
+                if self.root is None:
+                    record = artifact.verify_integrity()
+                else:
+                    # Verify the detached bytes that will be committed under
+                    # the CID. The caller still owns the nested artifact data.
+                    record = type(artifact).from_dict(artifact.to_dict())
             else:
                 if profile is None:
                     raise LegalProofCacheError(
@@ -1221,6 +1234,9 @@ class LegalProofCache:
                     if record_path is not None:
                         # The record must survive before a durable index can refer to it.
                         _sync_directory(record_path.parent)
+                    # Nested dictionaries can still change during I/O, including
+                    # on in-memory puts that retain the supplied record.
+                    record._checked_envelope()
                     # DQK-067 leaves mutable JSON untouched after cutover.
                     if legacy_index:
                         self._persist_index(record)
@@ -1242,11 +1258,14 @@ class LegalProofCache:
                     self._disk_selectors_need_reload = True
                     _sync_directory(record_path.parent.parent)
                     try:
-                        self._disk_index_stamp = self._current_disk_index_stamp()
+                        stamp = self._current_disk_index_stamp()
                     except OSError:
-                        pass
-                    else:
-                        self._disk_selectors_need_reload = False
+                        stamp = None
+                    # The index is already committed. Keep its verified file
+                    # and force a reload if the pending object changed.
+                    record._checked_envelope()
+                    self._disk_index_stamp = stamp
+                    self._disk_selectors_need_reload = stamp is None
                 self._index_record(record)
         self._shadow_write(record)
         return record
@@ -1580,7 +1599,9 @@ class LegalProofCache:
         path = self._record_path(record.content_cid)
         if path is None:
             return
-        _atomic_write_json(path, record.to_dict())
+        # A writer can wait on another process after initial verification.
+        # Hash and persist the same copy, including when replacing an existing CID.
+        _atomic_write_json(path, record._checked_envelope())
 
     def _persist_index(self, record: LegalProofRecord | None) -> None:
         path = self._index_path()

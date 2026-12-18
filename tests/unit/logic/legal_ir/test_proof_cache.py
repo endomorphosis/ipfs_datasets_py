@@ -2485,6 +2485,40 @@ def test_interrupted_first_put_does_not_create_a_proof_selection(tmp_path, monke
     assert LegalProofCache(root=tmp_path).get_by_profile(new.profile).to_dict() == new.to_dict()
 
 
+@pytest.mark.parametrize("subclass", (False, True), ids=("base-record", "record-subclass"))
+def test_disk_put_keeps_verified_snapshot_during_caller_mutation(tmp_path, monkeypatch, subclass):
+    class SuppliedRecord(LegalProofRecord):
+        pass
+
+    record, _, receipt, _, context = _bound_record()
+    cache = LegalProofCache(root=tmp_path)
+    cache.put(record)
+    record_path = tmp_path / "records" / f"{record.content_cid}.json"
+    index_path = tmp_path / "index.json"
+    original_bytes = record_path.read_bytes()
+    original_index = index_path.read_bytes()
+
+    record_type = SuppliedRecord if subclass else LegalProofRecord
+    caller_record = record_type.from_dict(record.to_dict())
+    legacy_index_allowed = cache._legacy_index_allowed
+
+    def mutate_caller_before_disk_write():
+        caller_record.artifact["proof_obligations"][0]["statement"] = "False"
+        return legacy_index_allowed()
+
+    monkeypatch.setattr(cache, "_legacy_index_allowed", mutate_caller_before_disk_write)
+    stored = cache.put(caller_record)
+
+    assert caller_record.artifact["proof_obligations"][0]["statement"] == "False"
+    assert record_path.read_bytes() == original_bytes
+    assert index_path.read_bytes() == original_index
+    assert type(stored) is record_type
+    assert stored.to_dict() == record.to_dict()
+    reopened = LegalProofCache(root=tmp_path).get_by_profile(record.profile)
+    assert reopened.content_cid == record.content_cid
+    assert reopened.theorem_receipt_results(expected_context=context) == (receipt,)
+
+
 def test_record_metadata_error_cannot_remove_a_committed_proof(tmp_path, monkeypatch):
     import os
 
@@ -3907,3 +3941,180 @@ def test_offline_rebuild_checks_each_declared_sample_identity_before_put(tmp_pat
     rebuilt = rebuild_offline_from_fixture_dir(directory, root=root)
     assert set(rebuilt.cids()) == {first["content_cid"], record.content_cid}
     assert rebuilt.get(record.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "committed"])
+@pytest.mark.parametrize("change", ["unchanged", "legacy-artifact", "obligation", "receipt"])
+def test_disk_publication_keeps_the_verified_envelope_while_waiting_for_the_lock(
+    tmp_path, monkeypatch, existing, change,
+):
+    from contextlib import contextmanager
+
+    if change == "legacy-artifact":
+        record = LegalProofRecord.build(_legal_artifact(), profile="legacy")
+    else:
+        record, _, _, _, _ = _bound_record()
+    original = record.to_dict()
+    path = tmp_path / "records" / f"{record.content_cid}.json"
+    cache = LegalProofCache(root=tmp_path)
+    if existing:
+        cache.put(LegalProofRecord.from_dict(original))
+        saved = path.read_bytes()
+        prior_index = (tmp_path / "index.json").read_bytes()
+
+    acquire = cache._disk_cache_lock
+    writes = []
+    entered = []
+
+    @contextmanager
+    def after_first_verification(*, exclusive):
+        # Model another caller editing the shallow record while put waits
+        # for a different cache instance to release the directory lock.
+        if exclusive:
+            entered.append(True)
+            if change == "legacy-artifact":
+                record.artifact["metadata"]["new_label"] = "changed"
+            elif change == "obligation":
+                record.artifact["proof_obligations"][0]["statement"] = "False"
+            elif change == "receipt":
+                record.theorem_receipts[0]["assumption_ids"].append("assumption:unverified")
+        with acquire(exclusive=exclusive):
+            yield
+
+    monkeypatch.setattr(cache, "_disk_cache_lock", after_first_verification)
+    monkeypatch.setattr(cache, "_shadow_write", writes.append)
+    selected = cache.put(record)
+    assert selected is not record
+    assert selected.to_dict() == original
+    assert writes == [selected]
+    assert (record.to_dict() == original) == (change == "unchanged")
+    assert entered == [True]
+    if existing:
+        assert path.read_bytes() == saved
+        assert (tmp_path / "index.json").read_bytes() == prior_index
+    for view in (cache, LegalProofCache(root=tmp_path)):
+        assert view.get_by_profile(record.profile).to_dict() == original
+        assert view.get(record.content_cid).to_dict() == original
+
+
+@pytest.mark.parametrize("boundary", ["memory", "new", "replacement"])
+@pytest.mark.parametrize("change", [False, True], ids=["stable", "changed"])
+def test_put_rechecks_pending_receipts_before_selecting_a_proof(tmp_path, monkeypatch, boundary, change):
+    record, _, _, _, _ = _bound_record()
+    original = record.to_dict()
+    cache = LegalProofCache(root=None if boundary == "memory" else tmp_path)
+    if boundary == "replacement":
+        cache.put(LegalProofRecord.from_dict(original))
+    saved = cache._persist_record
+    persisted = []
+    shadow = []
+
+    def after_record_write(selected):
+        saved(selected)
+        persisted.append(selected.content_cid)
+        if change:
+            selected.theorem_receipts[0]["assumption_ids"].append("assumption:changed-before-selection")
+
+    monkeypatch.setattr(cache, "_persist_record", after_record_write)
+    monkeypatch.setattr(cache, "_shadow_write", shadow.append)
+    if change:
+        with pytest.raises(LegalProofIntegrityError, match="envelope mutated"):
+            cache.put(record)
+        assert not shadow
+    else:
+        stored = cache.put(record)
+        assert (stored is record) == (boundary == "memory")
+        assert stored.to_dict() == original
+        assert shadow == [stored]
+    assert persisted == [record.content_cid]
+    caches = [cache]
+    if boundary != "memory":
+        caches.append(LegalProofCache(root=tmp_path))
+    for view in caches:
+        if boundary == "replacement" or not change:
+            assert view.get_by_profile(record.profile).to_dict() == original
+        else:
+            assert view.cids() == ()
+
+
+@pytest.mark.parametrize("change", ["stable", "index", "stamp"])
+def test_completed_index_never_installs_a_late_edit_in_the_warm_cache(
+    tmp_path, monkeypatch, change,
+):
+    record, _, _, _, _ = _bound_record()
+    original = record.to_dict()
+    cache = LegalProofCache(root=tmp_path)
+    prior = cache.put(_legal_artifact(), profile=record.profile)
+    persist_index = cache._persist_index
+    writes = []
+
+    committed = []
+    read_stamp = cache._current_disk_index_stamp
+
+    def during_commit(pending):
+        persist_index(pending)
+        if pending is not None:
+            committed.append(pending)
+            if change == "index":
+                pending.artifact["proof_obligations"][0]["statement"] = "False"
+
+    def during_readback():
+        stamp = read_stamp()
+        if committed and change == "stamp":
+            committed[-1].artifact["proof_obligations"][0]["statement"] = "False"
+        return stamp
+
+    monkeypatch.setattr(cache, "_persist_index", during_commit)
+    monkeypatch.setattr(cache, "_current_disk_index_stamp", during_readback)
+    monkeypatch.setattr(cache, "_shadow_write", writes.append)
+    if change != "stable":
+        with pytest.raises(LegalProofIntegrityError, match="envelope mutated"):
+            cache.put(record)
+        assert not writes
+    else:
+        stored = cache.put(record)
+        assert stored.to_dict() == original
+        assert writes == [stored]
+    # The new selection was already committed. Keep its checked payload,
+    # discard the later edit and allow both readers to recover.
+    for view in (cache, LegalProofCache(root=tmp_path)):
+        assert view.get_by_profile(record.profile).to_dict() == original
+        assert view.get(record.content_cid).to_dict() == original
+        assert view.get(prior.content_cid).to_dict() == prior.to_dict()
+
+
+@pytest.mark.parametrize("disk", [False, True], ids=["memory", "disk"])
+@pytest.mark.parametrize("change", [False, True], ids=["stable", "changed"])
+def test_policy_callback_cannot_publish_an_edit_to_the_selected_proof(tmp_path, disk, change):
+    # Subclasses can retain the instance reconstructed for a disk write.
+    observed = []
+
+    class TrackedRecord(LegalProofRecord):
+        def __post_init__(self):
+            super().__post_init__()
+            observed.append(self)
+
+    class Repository(_ShadowObservation):
+        @property
+        def is_promoted(self):
+            if change:
+                observed[-1].artifact["proof_obligations"][0]["statement"] = "False"
+            return False
+
+    record, _, _, _, _ = _bound_record()
+    original = record.to_dict()
+    cache = LegalProofCache(root=tmp_path if disk else None)
+    cache.put(record)
+    supplied = TrackedRecord.from_dict(original)
+    repository = Repository()
+    cache.bind_shadow_repository(repository)
+    if change:
+        with pytest.raises(LegalProofIntegrityError, match="envelope mutated"):
+            cache.put(supplied)
+        assert not repository.writes
+    else:
+        assert cache.put(supplied).to_dict() == original
+        assert len(repository.writes) == 1
+    assert cache.get_by_profile(record.profile).to_dict() == original
+    if disk:
+        assert LegalProofCache(root=tmp_path).get(record.content_cid).to_dict() == original

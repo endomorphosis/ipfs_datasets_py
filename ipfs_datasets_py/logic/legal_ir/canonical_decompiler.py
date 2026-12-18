@@ -217,7 +217,11 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
             and norms[0].get("action") == [predicate]
         )
 
-    for extract, qualifier in ((extract_condition_details, "condition"), (extract_exception_details, "exception")):
+    conditions = extract_condition_details(sentence)
+    for extract, clauses, qualifier in (
+        (extract_condition_details, conditions, "condition"),
+        (extract_exception_details, extract_exception_details(sentence), "exception"),
+    ):
         # Check the predicate alone as well. A longer clause in the rendered
         # sentence can mask a nested match, including one across two atoms.
         for clause in extract(predicate):
@@ -229,7 +233,7 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
                     facet, kind, message=f"opaque {qualifier} requires a separate typed {qualifier} facet",
                 )
 
-        for clause in extract(sentence):
+        for clause in clauses:
             kind = clause["clause_type"]
             if kind == "without" and literal_without:
                 continue
@@ -251,6 +255,24 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
                         )
                     break
                 start = end + 1
+
+    from .canonical_source_guards import has_deemed_predicate, has_unrepresented_condition_direction
+
+    modal_start = len(actor) + 1
+    field_spans = {
+        "subject": (0, len(actor)),
+        "modal": (modal_start, modal_start + len(surfaces["modality"])),
+    }
+    if has_unrepresented_condition_direction(
+        sentence, support_span=(0, len(sentence)), field_spans=field_spans, conditions=conditions,
+    ):
+        raise _UnsupportedQualifierSurface(
+            "rule", "condition_direction", message="opaque clause changes the flat rule condition",
+        )
+    if has_deemed_predicate(sentence, field_spans=field_spans):
+        raise _UnsupportedQualifierSurface(
+            "action", "deemed", message="a deeming clause cannot be rendered as an ordinary action",
+        )
 
 
 def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:

@@ -6163,6 +6163,7 @@ def test_reviewed_source_only_retention_keeps_returned_all_error_outputs():
     "digest-omitted-expression", "unrelated-digest-omitted-expression", "unrelated-json",
     "annotated-envelope", "annotated-root", "unrelated-annotated-envelope",
     "typed-content-digest", "embedded-digest", "wrong-digest", "unrelated-digest",
+    "shared-quote-annotated-expression", "shared-quote-unrelated-annotation",
 ])
 def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, encoding):
     import json
@@ -6186,7 +6187,10 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
         payload = {"authored_context": [reference["typed_expression"]]}
     elif encoding == "unrelated-json":
         payload = {"authored_context": ["Read independently reviewed TRAIN examples.", 1, True, None]}
-    elif encoding in ("digest-omitted-expression", "unrelated-digest-omitted-expression"):
+    elif encoding == "shared-quote-unrelated-annotation":
+        payload = {"notes": ["Read independently reviewed TRAIN examples."]}
+    elif encoding in ("digest-omitted-expression", "unrelated-digest-omitted-expression",
+                      "shared-quote-annotated-expression"):
         complete = (populations["train"][2]["canonical_ir"]["typed_expression"]
                     if encoding == "unrelated-digest-omitted-expression" else reference["typed_expression"])
         expression = deepcopy(complete)
@@ -6207,6 +6211,9 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
         **({"indent": 2} if encoding == "full-canonical-ir" else {"separators": (",", ":")}))
     if encoding == "annotated-expression":
         text = "Example from the archive.\n" + text + "\nEnd of example."
+    elif encoding in ("shared-quote-annotated-expression", "shared-quote-unrelated-annotation"):
+        annotation = json.dumps("Example from the archive. " + text + " End of example.")
+        text = 'The board wrote "unfinished ' + annotation + " and closed."
     actual_fixture = mixed.fixture.reviewed_norm_fixture_v2
 
     def fixture_with_JSON_source(*args, **kwargs):
@@ -6228,7 +6235,7 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
         return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
 
     if encoding in ("unrelated-json", "unrelated-digest-omitted-expression",
-                    "unrelated-annotated-envelope", "unrelated-digest"):
+                    "unrelated-annotated-envelope", "unrelated-digest", "shared-quote-unrelated-annotation"):
         _, options, _, _, _ = _rich_v3_heldout_case()
         result = _producer_evaluate(options, producer)
         assert len(calls) == 1

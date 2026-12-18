@@ -1,5 +1,19 @@
 # Current handoff
 
+## Keep proof records intact during publication
+
+The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) retains
+the earlier copy on disk writes. A repository callback or a late edit to
+the pending receipt could still change the proof selected under an existing
+content ID. Writes now check the envelope before selection and after disk
+commit. If the commit finished, readers recover the verified generation.
+Keep the native loader pin in sync with the owning cache test file.
+
+The 28 focused software checks include seven reproduced selection errors
+and four failures from the stale fixture pin. All passed after repair.
+These checks use fictional records. Native Lean and managed SQL evidence
+remain separate.
+
 ## Recover interrupted publication receipts
 
 The [existing outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
@@ -69,6 +83,15 @@ review requests. Each oversized batch retains one original occurrence
 and reopens the exact ordered coordinate union before recording
 completion. Governing edition, legal review, and statutory admission
 remain open.
+
+The V4 official dual-view crosswalk can now follow one signed original
+occurrence across multiple paired manifests. The join verifies the
+individual pins, common coordinate report, exact span order, and coverage
+of each reviewed unit. Detached replay uses the same manifest-bound
+tables. The signed fictional fixture passed both paths and refused an
+omitted span, reversed parts, and swapped retained tables. For USLM
+119-102, 52 oversized sections fit the existing complete-roster bounds
+and produced unsigned crosswalks covering 8,917 spans.
 
 [Term applications](guides/uscode_source_coordinates.md#comparing-definitions-at-actual-uses)
 reopened 469,575 indexed mentions. 392,477 support conditional queries
@@ -10521,6 +10544,12 @@ step.
 
 ### Check proof policy fingerprints and failed-reconstruction identity
 
+A proof-route result may contribute proof or trust evidence through its
+literal Boolean flags. Supplied values of other types produce a validation
+diagnostic. Results without these optional flags supply no positive flag
+for the omitted field.
+
+
 When a serialized verification policy supplies its SHA256, loading that
 policy checks the fingerprint against the decoded payload. Older policies
 that omit the fingerprint still use the existing format. Supplied policy
@@ -10742,6 +10771,16 @@ selected ceiling. Replay checks the recorded counts and limits while
 using the retained bytes for its independent packet accounting. A
 historical receipt without the measurement supplies retained accounting.
 
+The managed Lake invocation retains its original output file bytes. The
+builder and offline reader each require the recorded native file-byte
+count to equal the sum of the executed source and compiled artifact
+bytes. Original pipe counts remain separate from the retained UTF-8
+stream lengths.
+
+Filesystem proof-cache writes verify a detached record before committing
+it under its content identity. Later edits to the caller's nested
+artifact data leave the verified bytes committed for that record intact.
+
 The release CLI checks the selected graph CID when preparing the handoff
 and when attaching it to the replayed graph. It passes the exact capture
 and request pins to the body replay under the capture reader's own contract.
@@ -10820,3 +10859,36 @@ The V3 admission owner validates each full source view once per reviewed
 unit and then checks each typed range against that validated parent.
 Signed fictional controls cover overlapping aliases, disjoint passages,
 different subsections and resealed invalid UTF-8 positions.
+
+### Preserve source clause meaning in the flat compiler
+
+The compiler abstains on restricted and concessive clause forms such as
+only when and even if when the flat condition list cannot preserve their
+meaning. Deeming clauses do not become duties to perform the referenced
+act. A direct negative count such as no notice needs a complete literal
+object. The source-withheld realizer also refuses incompatible clause
+surfaces. An independently parsed rule can still appear in an explicit
+partial result.
+
+### Keep reviewed targets out of producer context
+
+The held-out rich retrieval producer refuses a typed target in an
+escaped training annotation even when its opening quote follows an
+unfinished quote in prose. The check uses the existing scan budget.
+
+### Reconcile external benchmark family declarations
+
+The external benchmark compares all nonempty family aliases. A
+contradiction fails that packet and keeps it in the scoring population.
+Equivalent normalized declarations produce the same family result.
+
+
+### Preserve source coverage for large original occurrences
+
+The V3 join request and unsigned crosswalk author accept the explicit
+`large_original_occurrence/v1` profile. The join stores the complete
+coordinate carrier once and commits independently to each replayed
+part's rows. The existing default, custody checks, and 16 MiB report
+bound stay in place. The three previously held 119-102 occurrences
+replayed through unsigned authoring with their original boundaries and
+all 1,206 spans. Their statutory review and admission remain pending.

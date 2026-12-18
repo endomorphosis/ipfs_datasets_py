@@ -68,6 +68,33 @@ def test_fixture_loads_versioned_external_expert_packets() -> None:
     )
 
 
+@pytest.mark.parametrize("alias", ["ir_families", "families", "view_families", "expected_ir_families"])
+@pytest.mark.parametrize("observation", ["equivalent", "empty", "incompatible", "unsupported"])
+def test_external_benchmark_reconciles_simultaneous_family_observations(alias, observation):
+    packet, control = _packets()
+    prediction = _prediction(packet)
+    values = {
+        "equivalent": [" PROVENANCE ", "TEMPORAL", "deontic", "deontic"],
+        "empty": [],
+        "incompatible": list(control.expected_ir_families),
+        "unsupported": ["unrecognized_family"],
+    }
+    baseline = evaluate_external_legal_expert_benchmark([packet, control], [prediction, _prediction(control)])
+    report = evaluate_external_legal_expert_benchmark(
+        [packet, control], [dict(prediction, **{alias: values[observation]}), _prediction(control)]
+    )
+    if observation in {"equivalent", "empty"}:
+        assert report.to_dict() == baseline.to_dict()
+        return
+
+    first, retained = report.packet_results
+    assert not first.accepted
+    assert first.block_reasons == ("conflicting_predicted_ir_families",)
+    assert first.scores["expected_ir_families"] == 0.0
+    assert report.external_validity_score == 0.5
+    assert retained.to_dict() == baseline.packet_results[1].to_dict()
+
+
 def test_external_packets_build_external_test_manifest_and_block_training_use() -> None:
     packets = _packets()
     manifest = external_benchmark_split_manifest(packets)

@@ -480,6 +480,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     opening = re.compile(r'"|\{(?=\s*")|\[(?=\s*(?:[\[{"]|(?:true|false|null|[-+0-9.eE]+)\s*[,\]]))')
     object_start = re.compile(r'\{\s*"\Z')
     quoted_start = re.compile(r'"\s*[\[{\\]')
+    quoted_escape = re.compile(r'["\\\x00-\x1f]')
     digest_literal = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
     reference_initials = set("0123456789abcdefABCDEFSs")
     reference_initials.update(identity[0] for identity in identities if identity)
@@ -523,6 +524,20 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                     offset = nested.start()
                 elif quoted_start.match(text, offset - 1):
                     offset -= 1
+                elif ((hint := quoted_escape.search(text, offset)) is not None and hint.group() == "\\"):
+                    # An annotation can begin with ordinary prose and still
+                    # contain a complete escaped JSON expression. Treat the
+                    # shared quote as its opening delimiter for this check.
+                    try:
+                        annotation, end = decoder.raw_decode(text, offset - 1)
+                    except json.JSONDecodeError:
+                        remaining -= len(text)
+                        _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
+                        continue
+                    remaining -= end - (offset - 1)
+                    _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
+                    bound._preflight(annotation)
+                    screen(annotation, depth + 1)
                 elif offset < len(text) and text[offset] in reference_initials:
                     # A closing prose quote can also open a reference literal.
                     # Probe only its bounded span, keeping the main cursor so

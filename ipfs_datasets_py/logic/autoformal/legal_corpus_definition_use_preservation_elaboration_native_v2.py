@@ -1248,10 +1248,16 @@ def _physical_modal_probe_result(run, invocation, native, process, bounds):
           "exact compiled artifact or executed source closure differs")
     stream_sizes = tuple(len(stream.encode("utf-8")) for stream in (run.stdout, run.stderr))
     _need(max(stream_sizes) <= MAX_CAPTURE_BYTES, "physical modal probe exceeds the log byte ceiling")
-    returned_bytes = sum(stream_sizes) + sum(map(len, outputs.values()))
+    output_file_bytes = sum(map(len, outputs.values()))
+    returned_bytes = sum(stream_sizes) + output_file_bytes
     _need(returned_bytes <= invocation.limits.max_output_bytes,
           "physical modal probe exceeds its selected aggregate output byte ceiling")
     _check_managed_modal_resources(_managed_modal_resource_record(run, process), bounds, returned_bytes, len(outputs))
+    native_output = run.native_output_observation
+    # The managed invocation supplies no secrets or sensitive environment
+    # values, so the runner preserves its original output file bytes.
+    _need(native_output is None or native_output.output_file_bytes == output_file_bytes,
+          "managed Lake native output file bytes differ from the retained files")
     _need(not _lean_error_diagnostics(run.stdout, run.stderr),
           "Lean error or malformed diagnostic in the augmented modal probe")
     return returned_bytes
@@ -1848,8 +1854,8 @@ def validate_retained_managed_modal_type_capture_v2(
         _need(all(compiled.values()) and receipt["compiled_artifact_sha256"] == {
             ".lake/build/lib/lean/" + name: _sha(raw) for name, raw in compiled.items()},
             "managed compiled artifact closure differs")
-        returned_bytes = (sum(map(len, executed.values())) + sum(map(len, compiled.values()))
-                          + len(evidence["stdout.txt"]) + len(evidence["stderr.txt"]))
+        output_file_bytes = sum(map(len, executed.values())) + sum(map(len, compiled.values()))
+        returned_bytes = output_file_bytes + len(evidence["stdout.txt"]) + len(evidence["stderr.txt"])
         retained_output_bytes = returned_bytes
         if replay_args:
             # The live body replay charges both generated sidecars.
@@ -1858,6 +1864,8 @@ def validate_retained_managed_modal_type_capture_v2(
         _check_managed_modal_resources(resources, bounds, retained_output_bytes, len(executed) + len(compiled))
         native_output = resources.get("native_output")
         if native_output is not None:
+            _need(native_output["output_file_bytes"] == output_file_bytes,
+                  "managed Lake native output file bytes differ from the retained files")
             replay_result["native_output_observation"] = native_output
         if schema in timed_schemas:
             elapsed = receipt["runner_elapsed_seconds"]

@@ -4,7 +4,10 @@ from __future__ import annotations
 import hashlib
 
 import pytest
-from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import analyze_canonical_source
+from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+    analyze_canonical_source,
+    has_unrepresented_condition_direction,
+)
 
 
 @pytest.mark.parametrize("text", [
@@ -55,3 +58,21 @@ def test_unicode_character_offsets_remain_exact_with_preceding_non_ascii_text():
     source = "Préface. The clerk told the custodian that they must retain the application."
     diagnostic = analyze_canonical_source(source)["diagnostics"][0]
     assert source[diagnostic["start"]:diagnostic["end"]] == "they"
+
+
+@pytest.mark.parametrize(("text", "actor", "blocked"), [
+    ('Whether or not the title reads "a;b", the agency must file notice.', "the agency", True),
+    ('Whether or not the title reads "a,b", the agency must file notice.', "the agency", True),
+    ("Whether or not emergency, the agency must file notice, the clerk may retain record.",
+     "the agency", True),
+    ("Whether or not emergency, the agency must file notice, the clerk may retain record.",
+     "the clerk", False),
+    ("Whether or not emergency; the clerk may retain record.", "the clerk", False),
+    ('The note reads "a;b"; whether or not emergency, the clerk may retain record.',
+     "the clerk", True),
+])
+def test_fronted_condition_guard_binds_only_the_adjacent_source_span(text, actor, blocked):
+    start = text.index(actor)
+    assert has_unrepresented_condition_direction(
+        text, support_span=(start, len(text)), field_spans={}, conditions=(),
+    ) is blocked

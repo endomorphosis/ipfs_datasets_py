@@ -685,8 +685,36 @@ each keep a single original occurrence and write ordered source-only bundles
 of up to 64 rows. Every bundle references the same full coordinate report for
 that occurrence. The completion check requires every span once, in report
 order, and the original XML review requests remain whole. A source part
-can be examined on its own. Release across parts still needs an independently
-reviewed scope and a release consumer that checks the complete union.
+can be examined on its own.
+
+For unsigned crosswalk authoring, pass the ordered local intake arguments as
+`paired_payload_parts` to `prepare_physical_span_crosswalk_v4`. Each part
+uses its own manifest path and SHA-256, the same repository and revision,
+and the same complete coordinate-report pin. The result lists the original
+coordinate indices and exact covered units. It refuses duplicate, reversed,
+unrelated, or missing rows. The single-manifest argument remains available.
+
+For a reviewed V4 official dual-view closure, select those same manifests
+in the V3 coordinate join and pin the signed crosswalk that binds every
+selected physical row to its overlapping reviewed units. For detached replay,
+supply all three exact manifest-bound tables per part in the existing
+`--paired-cache-archive` value. The default selected population is 256 rows.
+Use `coverage_profile="large_original_occurrence/v1"` with
+`prepare_physical_span_crosswalk_v4` for one original selector whose spans
+cross that limit. Select the same profile in the independently pinned V3
+join request. It permits up to 640 rows across at most 16 manifests, with
+64 rows per part and a 16 MiB join report. The compact report retains one
+shared coordinate carrier and an exact commitment to the replayed payload
+rows of every part. Live and detached validation reconstruct those rows
+from the pinned tables. For a signed population above 256 rows, one
+reviewed occurrence must itself exceed 256. Its reviewed dependencies
+may be present within the aggregate bound.
+
+This profile prepared the three remaining original occurrences in the
+oversized 119-102 batches, covering 1,206 spans at unchanged boundaries.
+Together with the default crosswalks, all 3,443 original review units in
+those batches have unsigned source coverage. Independent statutory review,
+formal validation, and admission remain required.
 
 Each completed batch contains exact XML selections, pending source review
 requests, and an optional source-only paired bundle with scoped byte and

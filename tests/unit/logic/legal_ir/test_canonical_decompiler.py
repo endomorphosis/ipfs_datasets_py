@@ -1438,3 +1438,21 @@ def test_non_suffix_or_unrecognized_timing_remains_in_its_opaque_facet(object_at
     result = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
     assert result.status is OperationStatus.SUCCESS
     assert result.text == "Clerk must retain " + object_atom.replace("_", " ") + "."
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("rule", "delimiter"), [
+    (CanonicalRule("O", "clerk", "file", "notice_as_long_as_emergency"), "condition_direction"),
+    (CanonicalRule("O", "clerk", "file", "notice_irrespective_of_emergency"), "condition_direction"),
+    (CanonicalRule("O", "clerk", "only_file", "notice", conditions=("emergency",)), "condition_direction"),
+    (CanonicalRule("O", "clerk", "be_deemed_to_file", "notice"), "deemed"),
+    (CanonicalRule("O", "whether_or_not_emergency,_clerk", "file", "notice"), "condition_direction"),
+])
+def test_flat_decompiler_refuses_unrepresented_operator(calendar_profile, rule, delimiter):
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details["delimiter"] == delimiter
+    assert result.text is None and result.text_cid is None and receipt is None
+    assert result.request_cid == request.request_cid
