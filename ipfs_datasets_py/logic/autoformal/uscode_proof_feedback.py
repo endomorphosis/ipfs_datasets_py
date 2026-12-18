@@ -3266,10 +3266,14 @@ def _noun_pool(library,header):
     return pool,pair
 
 
-def _noun_roster(pool, pair, train, validation, decisions, *, files=None):
+def _noun_roster(pool, pair, train, validation, decisions, *, files=None, collect=None):
     import hashlib
 
-    remaining = {"train":iter(train), "validation":iter(validation)}
+    if collect is None:
+        remaining = {"train":iter(train), "validation":iter(validation)}
+    else:
+        require(train is validation is None and not collect and files is not None,"invalid cohort recovery")
+        remaining = {}
     digest = hashlib.sha256()
     projected = {k:hashlib.sha256() for k in pairs._OPERATIONS}
     sizes = dict.fromkeys(pairs._OPERATIONS,0)
@@ -3281,13 +3285,15 @@ def _noun_roster(pool, pair, train, validation, decisions, *, files=None):
             raw=wire(row)
             projected[split].update(raw)
             sizes[split]+=1
+            if collect is not None:
+                collect[split].append(row)
             if split in remaining:
                 require(wire(next(remaining[split],None))==raw, "different selected noun observation")
     if files is not None:
         # Check the commitment to every split without opening the held-out files.
         require(files=={k:dict(operation=op,sha256=projected[k].hexdigest(),rows=sizes[k])
                         for k,op in pairs._OPERATIONS.items()}, "different noun split commitments")
-    require(train and validation and all(next(rows,None) is None for rows in remaining.values())
+    require((collect is not None or (train and validation)) and all(next(rows,None) is None for rows in remaining.values())
             and digest.hexdigest()==decisions, "incomplete noun exclusions")
 
 
@@ -3594,7 +3600,7 @@ def _original_member(files,key):
     return row.get("original_sha256",row["sha256"])
 
 
-def _noun_replay_claim(folder,name,index,files,obs,module):
+def _noun_replay_claim(folder,name,index,files,obs,module,*,trees=False):
     """Recreate the declaration text, theorem inventory, user-level readback and its process bindings."""
     program,paths,attempts,expected=module
     key=name+"/"
@@ -3603,7 +3609,9 @@ def _noun_replay_claim(folder,name,index,files,obs,module):
     body=obs["module"]
     read=obs["dispatch"]
     exe=folder/name
-    require(body=="USCodeNounDecoder" and obs["passed"] is obs["import_passed"] is True
+    decoder=pairs._tree_decoder_readback if trees else pairs._noun_decoder_readback
+    confirmation="checked nested expressions\n" if trees else "checked noun readings\n"
+    require(body==("USCodeTreeDecoder" if trees else "USCodeNounDecoder") and obs["passed"] is obs["import_passed"] is True
             and all(obs[k] is False for k in (*pairs._LIMITS,"meaning_selected",
                                               "independent_review_required"))
             and obs["source_match"] is obs["binary_match"] is True and obs["binaries"]==
@@ -3618,7 +3626,7 @@ def _noun_replay_claim(folder,name,index,files,obs,module):
     require(read["passed"] is read["match"] is True and read["rows"]==claim["readbacks"]==
             read["expected"]==expected.count(b"\n")>0
             and read["observed_sha256"]==read["expected_sha256"]==sha(expected)==files[key+"observed.tsv"]["sha256"]
-            and read["source_sha256"]==files[key+"Replay.lean"]["sha256"]==sha(pairs._noun_decoder_readback().encode()),
+            and read["source_sha256"]==files[key+"Replay.lean"]["sha256"]==sha(decoder().encode()),
             "different archived noun replay")
     for filename,digest,seconds in (("process.json",obs["process_sha256"],obs["native_seconds"]),
                                     ("replay.json",read["process_sha256"],read["seconds"])):
@@ -3626,13 +3634,13 @@ def _noun_replay_claim(folder,name,index,files,obs,module):
         require(digest==_original_member(files,key+filename) and p["cleanup_confirmed"] is p["workspace_cleaned"] is True
                 and p["runtime"]=="native" and p["returncode"]==0 and p["elapsed_seconds"]==seconds
                 and p["output_truncated"] is False and not p["error"] and not p["stderr"]
-                and (filename=="process.json" or p["stdout"]=="checked noun readings\n"),
+                and (filename=="process.json" or p["stdout"]==confirmation),
                 "unverified historical process")
 
 
-def _noun_replay_ranking(current,previous,producer):
+def _noun_replay_ranking(current,previous,producer,*,trees=False):
     """Keep caller provenance distinct while checking every option, order, probability and decision."""
-    require(previous["policy"]==current["policy"]==pairs._NOUN_SEARCH
+    require(previous["policy"]==current["policy"]==(pairs._TREE_SEARCH if trees else pairs._NOUN_SEARCH)
             and previous["search_pins"]==current["search_pins"],"different ranking implementation")
     def normalized(result,digest):
         # Drop only the separately validated caller pin from a private copy.
@@ -3713,18 +3721,8 @@ def replay_noun_snapshots(proof,*,proof_sha256,model,model_sha256,policy,policy_
               aligned._sha(aligned._raw(pairs._noun_schedule(group,chain[-1]["schedule"])))
               for key,group in zip(stages,batches,strict=True)), "different archived supervision")
     local=dict(nominals_sha256=original,rebuilt_sha256=src["rebuilt_sha256"])
-    forecasts,code,paths,attempts,expected,design=_noun_predictions(train,loaded,weights,cohort,parent,local)
-    obs=_pinned(base/"train/receipt.json",files["train/receipt.json"]["sha256"])
-    require(obs["design_sha256"]==files["train/design.json"]["sha256"]==sha(wire(design))
-            and all(obs[k]==v for k,v in design.items()) and
-            files["train/predictions.json"]["sha256"]==sha(wire(forecasts)), "different archived training output")
-    _noun_replay_claim(base,"train",p,files,obs,(code,paths,attempts,expected))
-    tool_pin=json.loads(saved)["policy"]["toolchain_hash"]
-    require(type(tool_pin) is str and len(tool_pin)==64 and set(tool_pin)<=set("0123456789abcdef"),
-            "invalid historical binary commitment")
-    rebuilt=_strategy_policy(attempts,proof_pin=evidence,binary_pin=tool_pin,design=design,bodies=pairs._NOUN_BODIES)
-    rebuilt["preferred"]=max(rebuilt["after"],key=rebuilt["after"].get)
-    require(saved==wire(rebuilt) and sha(saved)==held, "historical noun policy changed")
+    rebuilt,obs,attempts=_replay_outline_strategy(base,p,files,train,loaded,weights,cohort,parent,local,
+                                                   evidence,saved,held)
     folder=base/"evaluation"
     # Portable process summaries have new digests. Check their original
     # pins separately, and the digests of the new bytes in _noun_snapshot.
@@ -3735,28 +3733,7 @@ def replay_noun_snapshots(proof,*,proof_sha256,model,model_sha256,policy,policy_
             and result["selected"]==parent and result["selected_arm"] is None
             and result["proof_strategy"]==rebuilt["preferred"] and result["source_archive"]==p["source_archive_sha256"],
             "different archived selection")
-    rows,arms,scores=[],defaultdict(list),{}
-    for split in result["splits"]:
-        data=groups[split]
-        rows.extend(data)
-        claims=result["results"][split]
-        greedy=pairs._noun_metrics(loaded,data)
-        archived=_pinned(folder/(split+".json"),claims["sha256"])
-        require(pairs._noun_validation_pin(archived)==pairs._noun_validation_pin(greedy)
-                and greedy["counts"]==claims["counts"] and greedy["teacher_forced"]==claims["teacher_forced"]
-                and (split!="validation" or pairs._noun_validation_pin(greedy)==m["validation_sha256"][checkpoint]),
-                "different archived greedy forecasts")
-        compared=pairs._compare_nouns(loaded,data)
-        _noun_replay_ranking(compared,_pinned(folder/(split+"-grammar.json"),claims["grammar_sha256"]),result["producer"])
-        scores[split]=dict(rows=len(data),free=greedy["counts"]["both_exact"])
-        arms["greedy"].extend(greedy["predictions"])
-        for key,value in compared["arms"].items():
-            counts=value["counts"]
-            require(dict(counts,compiled=counts["bound"])==claims[key],"different comparison totals")
-            scores[split][key]=counts["both_exact"]
-            arms[key].extend(value["predictions"])
-    module=pairs._noun_module(rows,arms,recipe=result["proof_strategy"])
-    _noun_replay_claim(base,"evaluation",p,files,result,module)
+    rows,scores=_replay_outline_evaluation(base,p,files,groups,loaded,m,checkpoint,result)
     return dict(schema="uslm-noun-archive-check/v1",checkpoint=checkpoint,policy_sha256=held,
         supervised_rows=len(train),proof_attempts=len(attempts),reproduced_updates=rebuilt["updates"],scores=scores,
         proof_axiom_reports=obs["axiom_reports"],evaluation_axiom_reports=result["axiom_reports"],
@@ -3765,14 +3742,67 @@ def replay_noun_snapshots(proof,*,proof_sha256,model,model_sha256,policy,policy_
         training_authority=False,proof_authority=False)
 
 
+def _replay_outline_strategy(base,p,files,train,loaded,weights,cohort,parent,local,evidence,saved,held,*,trees=False):
+    forecasts,code,paths,attempts,expected,design=_noun_predictions(train,loaded,weights,cohort,parent,local,
+        family="tree-adjacent" if trees else "noun")
+    obs=_pinned(base/"train/receipt.json",files["train/receipt.json"]["sha256"])
+    require(obs["design_sha256"]==files["train/design.json"]["sha256"]==sha(wire(design))
+            and all(obs[k]==v for k,v in design.items()) and
+            files["train/predictions.json"]["sha256"]==sha(wire(forecasts)), "different archived training output")
+    _noun_replay_claim(base,"train",p,files,obs,(code,paths,attempts,expected),trees=trees)
+    tool_pin=json.loads(saved)["policy"]["toolchain_hash"]
+    require(type(tool_pin) is str and len(tool_pin)==64 and set(tool_pin)<=set("0123456789abcdef"),
+            "invalid historical binary commitment")
+    rebuilt=_strategy_policy(attempts,proof_pin=evidence,binary_pin=tool_pin,design=design,bodies=
+                             pairs._TREE_BODIES if trees else pairs._NOUN_BODIES)
+    rebuilt["preferred"]=max(rebuilt["after"],key=rebuilt["after"].get)
+    require(saved==wire(rebuilt) and sha(saved)==held, "historical noun policy changed")
+    return rebuilt,obs,attempts
+
+
+def _replay_outline_evaluation(base,p,files,groups,loaded,m,checkpoint,result,*,trees=False):
+    from collections import defaultdict
+    from functools import partial
+
+    folder=base/"evaluation"
+    metrics,compare,emit=pairs._noun_metrics,pairs._compare_nouns,pairs._noun_module
+    if trees:
+        metrics=partial(pairs._tree_metrics,adjacent=True)
+        compare=partial(pairs._compare_trees,adjacent=True)
+        emit=partial(pairs._tree_module,adjacent=True)
+    rows,arms,scores=[],defaultdict(list),{}
+    for split in result["splits"]:
+        data=groups[split]
+        rows.extend(data)
+        claims=result["results"][split]
+        greedy=metrics(loaded,data)
+        archived=_pinned(folder/(split+".json"),claims["sha256"])
+        require(pairs._noun_validation_pin(archived)==pairs._noun_validation_pin(greedy)
+                and greedy["counts"]==claims["counts"] and greedy["teacher_forced"]==claims["teacher_forced"]
+                and (split!="validation" or pairs._noun_validation_pin(greedy)==m["validation_sha256"][checkpoint]),
+                "different archived greedy forecasts")
+        compared=compare(loaded,data)
+        _noun_replay_ranking(compared,_pinned(folder/(split+"-grammar.json"),claims["grammar_sha256"]),result["producer"],trees=trees)
+        scores[split]=dict(rows=len(data),free=greedy["counts"]["both_exact"])
+        arms["greedy"].extend(greedy["predictions"])
+        for key,value in compared["arms"].items():
+            counts=value["counts"]
+            require(dict(counts,compiled=counts["bound"])==claims[key],"different comparison totals")
+            scores[split][key]=counts["both_exact"]
+            arms[key].extend(value["predictions"])
+    module=emit(rows,arms,recipe=result["proof_strategy"])
+    _noun_replay_claim(base,"evaluation",p,files,result,module,trees=trees)
+    return rows,scores
+
+
 _TREE_UPDATE = "legal-uslm-nested-update/v1"
 
 
-def _tree_frames(local):
+def _tree_frames(local, *, archives=None):
     """Reproduce each witness and require exact input and output records of the checked Lean reader."""
     from . import corpus_index as index, uscode_definitions as defs, legal_relational_contrast as contrast
 
-    sources = index._item_archive(local)
+    sources = index._item_archive(local) if archives is None else archives
     request, observed = sources["N"]
     def stream(path):
         with path.open("rb") as handle:
@@ -3813,6 +3843,248 @@ def _tree_evidence(directory, manifest_sha256, local, train, validation):
     require(file_sha(local["items"]/"receipt.json")==local["items_sha256"]
             and file_sha(directory/"manifest.json")==manifest_sha256, "nested data changed during replay")
     return frames
+
+
+def _tree_archive_sources(local):
+    """Use the exact historical observations. No local recompile or loading of stored objects."""
+    from . import corpus_index as index, uscode_definitions as defs, uscode_uslm as source
+
+    base, header, proof, files = source._snapshot_plan(local["proof"], local["proof_sha256"])
+    directory, head, coords, _ = source._snapshot_plan(local["coordinates"], local["coordinates_sha256"])
+    require(header["kind"]=="proof" and head["kind"]=="inputs"
+            and head["component_set"]==coords["component_set"]=="coordinates"
+            and head["proof_manifest_sha256"]==coords["proof_manifest_sha256"]==
+                local["proof_sha256"]==defs._USLM_PROOF_SOURCE
+            and coords["proof_index_sha256"]==header["files"]["index.json"]["sha256"]==
+                sha(wire(proof))==defs._USLM_PROOF_INDEX
+            and coords["inputs"]==proof["inputs"] and head["archive_sha256"]==header["archive_sha256"]
+            and head["source_milestone"]==header["source_milestone"], "unrelated nested source observations")
+    for key in ("inventory","crosswalk","bodies"):
+        record=proof["inputs"][key]
+        root,table=(base,files) if key=="bodies" else (directory,coords["components"])
+        path=Path(record["path"])
+        require(_original_member(table,str(path))==record["sha256"],"different nested source manifest")
+        for name,meta in table.items():
+            if Path(name).parent==path.parent and not name.endswith(".olean"):
+                source._snapshot_read(root,name,meta)
+    sources={}
+    for lane,role,request in index._ITEM_FAMILIES:
+        folder=Path(proof["inputs"][role]["path"]).parent
+        for name in (request,"observed.tsv"):
+            path=str(folder/name)
+            source._snapshot_read(base,path,files[path])
+        sources[lane]=(base/folder/request,base/folder/"observed.tsv")
+    return sources, proof
+
+
+def _tree_archive_groups(local, sources, src, cohort):
+    from collections import defaultdict
+    from . import corpus_index as index
+    require(cohort["exposure_titles"]==sorted(pairs._NOUN_EXPOSURE)
+            and cohort["near_duplicate_threshold"]==pairs._NEAR
+            and cohort["items_producers"]==src["producers"]==index._item_producers()
+            and cohort["parents"]=={k:src[k] for k in ("coordinates_sha256","nominals_sha256",
+                                      "projections_sha256","proof_sha256","rebuilt_sha256")}
+            and src["coordinates_sha256"]==local["coordinates_sha256"]
+            and src["proof_sha256"]==local["proof_sha256"],"different tree cohort parents")
+    pool,pair,_,opt=pairs._tree_pool(local,archives=sources)
+    cross=pairs.source.open_crosswalk(opt["crosswalk"],inventory_sha256=opt["inventory_sha256"],
+                                       crosswalk_sha256=opt["crosswalk_sha256"])
+    require(cross["splits"]==cohort["partitions"] and len(pool)==len({r["id"] for r in pool})==
+            src["counts"]["groups:N"], "incomplete archived tree population")
+    groups=defaultdict(list)
+    _noun_roster(pool,pair,None,None,cohort["decisions"],files=cohort["files"],collect=groups)
+    require(set(groups)==set(pairs._OPERATIONS),"missing archived tree split")
+    return dict(groups)
+
+
+def _check_tree_blend(models, keys, choices_sha256):
+    """Check both donors and reconstruct the exact half step without changing either checkpoint."""
+    import torch
+    left,right,half=(models[k] for k in ("matched","checked","half"))
+    a,b,c=(m["training"] for m in (left,right,half))
+    require(a["update"]==b["update"]=="same_pairs_aligned_expected_pairwise_reward"
+            and a["choices_sha256"]==b["choices_sha256"]==choices_sha256
+            and a["reward_weight"]==0<b["reward_weight"]
+            and all(a[k]==b[k] for k in ("seed","epochs","train_count","choices","learning_rate",
+                "copy_dropout","torch","schedule_sha256","updates","optimizer"))
+            and c["update"]=="matched_weight_interpolation" and c["coefficient"]==0.5
+            and c["control"]==keys["matched"] and c["treatment"]==keys["checked"] and c["updates"]==0
+            and all(t["evaluation_used_for_updates"] is False for t in (a,b,c)), "unmatched tree donors")
+    lhs,rhs,mid=(m["model"].state_dict() for m in (left,right,half))
+    params=dict(left["model"].named_parameters())
+    require(params and lhs.keys()==rhs.keys()==mid.keys(),"inconsistent tree donors")
+    with torch.inference_mode():
+        for key,value in lhs.items():
+            if key in params:
+                value=torch.lerp(value,rhs[key],0.5)
+            else:
+                require(torch.equal(value,rhs[key]),"changed tree buffer")
+            require(torch.equal(value,mid[key]),"different interpolated tree weight")
+
+
+def _tree_archive_updates(samples, train, controls, parent, arms, row):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+    import torch
+    vocabulary=parent["config"]["vocabulary"]
+    choices,certs,counts=_tree_comparisons(train,controls,set(vocabulary),adjacent=True)
+    require(row["certificates_sha256"]==sha(wire(certs)) and row["comparisons"]==2*len(choices)
+            and counts["used"]*2==len(choices),"changed nested interventions")
+    _check_tree_blend(arms,row["arms"],feedback.sha(feedback.raw(choices)))
+    _,encoded=feedback._encode(samples,choices,vocabulary)
+    before=feedback._measure(torch,parent["model"],encoded,vocabulary)
+    for key in ("matched","checked"):
+        saved=arms[key]["training"]
+        require(saved["initial"]==before and saved["final"]==
+                feedback._measure(torch,arms[key]["model"],encoded,vocabulary),
+                "different archived tree rewards")
+    return dict(interventions=len(certs),comparisons=row["comparisons"],eligible=counts["used"],
+                reward_before=before["mean_reward"],reward_matched=arms["matched"]["training"]["final"]["mean_reward"],
+                reward_checked=arms["checked"]["training"]["final"]["mean_reward"],midpoint_exact=True)
+
+
+def _tree_archive_winner(directory, pin, weights, checkpoint, groups, controls, result, ledger):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+    valid=groups["validation"]
+    batches=pairs._definition_batches(groups["train"])
+    cohort=weights["cohort_sha256"]
+    models,updates,notes={},[],[]
+    strata=sorted({k for row in valid for k in pairs._tree_strata(row)})
+    require(result["validation_groups"]==strata and result["loss_breaks_ties"] is True
+            and result["selection_uses_free_generation_only"] is False,"different nested validation rule")
+
+    def load(key):
+        return pairs.load_snapshot_checkpoint(directory,manifest_sha256=pin,checkpoint_sha256=key)
+
+    def score(key,model,arm):
+        record=weights["checkpoints"][key]
+        metrics=pairs._tree_metrics(model,valid,adjacent=True)
+        require(pairs._noun_validation_pin(metrics)==weights["validation_sha256"][key]
+                and metrics["weights"]==record["state_sha256"],"changed tree validation")
+        notes.append(dict(manifest_sha256=cohort,validation_readings=len(valid),weights=metrics["weights"],
+            parameters=sum(t.numel() for t in model["model"].parameters()),arms={"validation":metrics},
+            arm=arm,report=record["local_report_sha256"],checkpoint=key))
+
+    rosters=weights["roster"]
+    for row in rosters:
+        if row["role"]=="fit":
+            digest=row["report_sha256"]
+            models[digest]=row
+            for key,rows in zip(row["stages"],batches,strict=True):
+                examples=pairs._tree_schedule(rows,row["schedule"],adjacent=True)
+                require(feedback.sha(feedback.raw(examples))==weights["checkpoints"][key]["pairs_sha256"],
+                        "different supervised tree schedule")
+            score(key,load(key),None)
+        else:
+            require(row["role"]=="feedback" and row["parent_report_sha256"] in models,
+                    "missing feedback source")
+            ancestor=models[row["parent_report_sha256"]]
+            require(ancestor["stages"][-1]==checkpoint,"different proof and reward parents")
+            samples=pairs._tree_schedule(batches[-1],ancestor["schedule"],adjacent=True)
+            arms={k:load(row["arms"][k]) for k in ("matched","checked","half")}
+            updates.append(_tree_archive_updates(samples,batches[-1],controls,load(checkpoint),arms,row))
+            for arm,model in arms.items():
+                score(row["arms"][arm],model,arm)
+    best=pairs._rank_definition_models(notes,groups=strata)
+    require(updates and best["checkpoint"]==result["selected_checkpoint"]
+            and best["weights"]==result["weights"] and best["arm"]==result["selected_arm"]
+            and best["report"]==result["selected"] and len(notes)==len(ledger),
+            "different restored validation winner")
+    for trial,obs in zip(notes,ledger,strict=True):
+        metrics=trial["arms"]["validation"]
+        require(all(obs[k]==trial[k] for k in ("weights","arm","report"))
+                and obs["selected"] is (trial is best) and obs["counts"]==metrics["counts"]
+                and obs["loss"]==metrics["teacher_forced"],"changed archived validation decision")
+    return load(best["checkpoint"]),updates
+
+
+def replay_tree_snapshots(proof, *, proof_sha256, coordinates, coordinates_sha256, items, items_sha256,
+                          model, model_sha256, training, training_sha256, policy, policy_sha256,
+                          weights, weights_sha256, evaluation, evaluation_sha256):
+    """Rebuild the frozen operator-adjacent experiment from pinned public bundles.
+
+    Only numeric JSON passed to the shared strict loader can supply weights.
+    The restored Lean and process files are checked as data, never executed.
+    """
+    from . import corpus_index as index
+    import torch
+
+    require(torch.get_num_threads()==1,"deterministic CPU replay")
+    local=dict(proof=proof,proof_sha256=proof_sha256,coordinates=coordinates,coordinates_sha256=coordinates_sha256)
+    sources,root=_tree_archive_sources(local)
+    library,_,i,ifiles=_noun_snapshot(items,items_sha256,"proof")
+    train,_,t,tfiles=_noun_snapshot(training,training_sha256,"proof")
+    base,_,e,files=_noun_snapshot(evaluation,evaluation_sha256,"proof")
+    _,_,m,_=_noun_snapshot(model,model_sha256,"model")
+    _,_,w,_=_noun_snapshot(weights,weights_sha256,"model")
+    state,_,z,pfiles=_noun_snapshot(policy,policy_sha256,"model")
+    cohort=e["cohort_sha256"]
+    original=_original_member(ifiles,"items/receipt.json")
+    evidence=_original_member(tfiles,"train/receipt.json")
+    held=t["policy_sha256"]
+    checkpoint=t["checkpoint_sha256"]
+    family="tree-adjacent"
+    require(set(i["builds"])=={"items"} and set(e["builds"])=={"evaluation"} and set(t["builds"])=={"train"}
+            and i["binaries"]==t["binaries"]==e["binaries"]==root["binaries"]
+            and e["evaluation_only"] is e["holdout_read"] is True
+            and i["proof_manifest_sha256"]==e["proof_manifest_sha256"]==t["proof_manifest_sha256"]==proof_sha256
+            and e["coordinates_manifest_sha256"]==coordinates_sha256 and e["training_manifest_sha256"]==training_sha256
+            and e["policy_manifest_sha256"]==policy_sha256 and e["model_manifest_sha256"]==weights_sha256
+            and t["model_manifest_sha256"]==z["model_manifest_sha256"]==model_sha256
+            and z["proof_bundle_sha256"]==training_sha256 and z["evaluation_used_for_updates"] is False
+            and all(a["source_archive_sha256"]==root["source_archive_sha256"] for a in (i,m,w,t,e,z))
+            and all(a["cohort_sha256"]==cohort and a["items_receipt_sha256"]==original for a in (m,w,t,e,z))
+            and all(a["items_manifest_sha256"]==items_sha256 and a["family"]==family and a["policy_sha256"]==held
+                    and a["nominal_receipt_sha256"]==i["nominal_receipt_sha256"]
+                    and a["rebuilt_sha256"]==i["rebuilt_sha256"] for a in (e,t,z)), "unrelated tree archives")
+    src=_pinned(library/"items/receipt.json",ifiles["items/receipt.json"]["sha256"])
+    spec=_pinned(base/"cohort/manifest.json",cohort)
+    require(src["schema"]==index._ITEM_SCHEMA and src["module"]=="USCodeItems"
+            and src["passed"] is src["dispatch"]["passed"] is src["dispatch"]["match"] is True
+            and src["independent_review_required"] is src["whole_parse_verified"] is False
+            and i["builds"]["items"]["receipt_sha256"]==spec["items_sha256"]==original
+            and files["cohort/manifest.json"]["sha256"]==cohort
+            and spec["source_archive_sha256"]==src["source_archive_sha256"]==root["source_archive_sha256"]
+            and src["dispatch"]["observed_sha256"]==ifiles["items/observed.tsv"]["sha256"]==
+                spec["observed_sha256"]==m["observed_sha256"]==w["observed_sha256"]
+            and src["rebuilt_sha256"]==i["rebuilt_sha256"] and src["nominals_sha256"]==i["nominal_receipt_sha256"]
+            and pairs._noun_binding(spec,family=family)==m["population_sha256"]==w["population_sha256"],
+            "unbound tree input receipt")
+    local.update(items_sha256=original,nominals_sha256=src["nominals_sha256"],rebuilt_sha256=src["rebuilt_sha256"])
+    parent=pairs._noun_resume_chain(m,checkpoint,family=family)[-1]["report_sha256"]
+    pairs._noun_resume_chain(w,checkpoint,family=family)
+    require(w["roster"][:len(m["roster"])]==m["roster"]
+            and all(row["role"]=="fit" for row in m["roster"])
+            and all(row["role"]=="feedback" for row in w["roster"][len(m["roster"]):])
+            and all(w[k].get(digest)==record for k in ("checkpoints","validation_sha256")
+                    for digest,record in m[k].items()),"different tree checkpoint lineages")
+    require(z["checkpoint_sha256"]==checkpoint and set(z["checkpoints"])=={held}
+            and z["checkpoints"][held]["kind"]=="policy" and z["checkpoints"][held]["evidence_sha256"]==evidence
+            and tfiles["policy/policy.json"]["sha256"]==held,"different supervised proof parent")
+    key=z["checkpoints"][held]["path"]
+    saved=pairs.source._snapshot_read(state,key,pfiles[key])
+    groups=_tree_archive_groups(local,sources,src,spec)
+    controls=_tree_frames(local,archives=sources)
+    loaded=pairs.load_snapshot_checkpoint(model,manifest_sha256=model_sha256,checkpoint_sha256=checkpoint)
+    rebuilt,obs,attempts=_replay_outline_strategy(train,t,tfiles,groups["train"],loaded,
+        m["checkpoints"][checkpoint]["state_sha256"],cohort,parent,local,evidence,saved,held,trees=True)
+    folder=base/"evaluation"
+    result=pairs._frozen_inputs(folder,files["evaluation/report.json"]["sha256"],cohort,local,
+                                trees=True,portable_files=files)
+    require(result["proof_policy"]==dict(cache=evidence,policy=held,parent=parent,updates=rebuilt["updates"])
+            and result["selected_checkpoint"]==e["checkpoint_sha256"]
+            and result["proof_strategy"]==rebuilt["preferred"] and result["source_archive"]==e["source_archive_sha256"],
+            "different archived tree selection")
+    ledger=_pinned(folder/"replayed.json",result["replayed_sha256"])
+    winner,updates=_tree_archive_winner(weights,weights_sha256,w,checkpoint,groups,controls,result,ledger)
+    rows,scores=_replay_outline_evaluation(base,e,files,groups,winner,w,result["selected_checkpoint"],result,trees=True)
+    return dict(schema="uslm-nested-archive-check/v1",checkpoint=result["selected_checkpoint"],policy_sha256=held,
+        proof_parent=checkpoint,supervised_rows=len(groups["train"]),proof_attempts=len(attempts),updates=updates,
+        layouts=len(controls),reproduced_updates=rebuilt["updates"],scores=scores,validation_models=len(ledger),
+        proof_axiom_reports=obs["axiom_reports"],evaluation_axiom_reports=result["axiom_reports"],
+        evaluation_occurrences=len(rows),fresh_native_execution=False,training_executed=False,meaning_selected=False,
+        original_toolchain_path_verified=False,raw_source_rederived=False,roster_refit=False,
+        training_authority=False,proof_authority=False)
 
 
 def _tree_switch(fields, item, *, adjacent=False):

@@ -5214,6 +5214,49 @@ The rules read the same cues as the deterministic labels and supply
 a control for that reason. None of these scores establishes statutory
 correctness or resolves an ambiguous reference.
 
+### Replaying the nested experiment offline
+
+The [frozen evaluation archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/097af01402a0a97b580f3816161f53625456a98c/releases/20261218-uslm-119-102-tree-evaluation-7f151a7d)
+retains the one unsuccessful validation prediction. The four leading
+models matched the same number of validation examples. Ordinary
+additional training won on the summed losses. No canary or holdout
+examples were used to choose a model. Do not tune on these scores.
+
+| Split | Exact both | Exact mixed | Exact deeper | Forward nats/token | Reverse nats/token | Ranked | Rules |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Validation | 96/97 | 28/28 | 11/12 | 0.024589 | 0.026637 | 97/97 | 97/97 |
+| Canary | 32/32 | 8/8 | 1/1 | 0.010580 | 0.011256 | 32/32 | 32/32 |
+| Holdout | 51/51 | 10/10 | 3/3 | 0.014759 | 0.015818 | 51/51 | 51/51 |
+
+Mixed and deeper groups can overlap. Both free cycles had the same
+exact counts. Lean checked 180 distinct occurrences across all arms,
+including the successful controls at the missed validation site.
+The shared declaration and occurrence proofs yielded 181 empty axiom
+reports. The native build took 6.09 seconds and readback 0.36 seconds
+within the 154.64 second run. The rule control is sufficient to match
+these constructed references. There is no measured advantage for the
+learned model over that control.
+
+Run the [two recovery blocks](#replaying-the-four-noun-snapshots-offline)
+with `export USLM_REPLAY=tree` before the first block. The same code
+downloads and checks the eight pins in `nested_snapshots_v1.sources`.
+Each agent needs a separate destination. The first two inputs are shared
+with the [original proof release](#restoring-the-us-code-proof-and-model-snapshots).
+Use matching expanded inputs directly in `check-tree-snapshots` when
+available. Keep the supervised proof parent, proof policy, update
+roster and post-selection evaluation in separate directories.
+
+The replay reconstructed 12,156 source outlines and the exclusion
+decisions, including 4,801 selected training groups. It checked 2,848
+layouts, 9,584 comparisons, the original reward values, all parameters
+of the half step and all 62 proof-policy updates. It reproduced all
+eight validation forecasts and the selected model's predictions,
+alternate rankings, generated Lean declarations and readback bytes.
+The original compiler observations are historical. No restored Lean
+object runs during replay. This checks the supplied source books and
+coordinates. It does not regenerate the XML, refit a model, recompile
+the proofs or verify which interpretation governs a real case.
+
 ### Learning noun alternatives in both directions
 
 Use the pinned `hf` source and split options from the classification
@@ -5523,14 +5566,16 @@ Run the first block once for network access. Preserve the release notices.
 export IPFS_DATASETS_PY_MINIMAL_IMPORTS=1 IPFS_DATASETS_AUTO_INSTALL=0
 export IPFS_DATASETS_PY_AUTO_INSTALL=0 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 mkdir -p "$PWD/workspace"
-export CHECK="$(mktemp -d "$PWD/workspace/uslm-noun-replay.XXXXXXXX")"
+export USLM_REPLAY="${USLM_REPLAY:-noun}"  # noun or tree
+export CHECK="$(mktemp -d "$PWD/workspace/uslm-outline-replay.XXXXXXXX")"
 python -B - <<'PY'
 import json, os
 from pathlib import Path
 from huggingface_hub import snapshot_download
 root=Path(os.environ["CHECK"])
 record=json.loads(Path("docs/autoformalization/evidence/legal-ir-uslm-119-102.json").read_bytes())
-for name, source in record["noun_snapshots_v1"]["sources"].items():
+entry={"noun":"noun_snapshots_v1","tree":"nested_snapshots_v1"}[os.environ["USLM_REPLAY"]]
+for name, source in record[entry]["sources"].items():
     repository, kind, revision, release, digest=source
     snapshot_download(repository,repo_type=kind,revision=revision,
                       allow_patterns=["releases/"+release+"/*"],local_dir=root/(name+"-download"))
@@ -5544,8 +5589,10 @@ from pathlib import Path
 root=Path(os.environ["CHECK"])
 record=json.loads(Path("docs/autoformalization/evidence/legal-ir-uslm-119-102.json").read_bytes())
 cli=[sys.executable,"-B","scripts/ops/legal_ir/run_uscode_formal_logic.py","release"]
-audit=cli+["check-noun-snapshots"]
-for name, source in record["noun_snapshots_v1"]["sources"].items():
+mode=os.environ["USLM_REPLAY"]
+entry={"noun":"noun_snapshots_v1","tree":"nested_snapshots_v1"}[mode]
+audit=cli+["check-"+mode+"-snapshots"]
+for name, source in record[entry]["sources"].items():
     _, _, _, release, digest=source
     folder=root/(name+"-download")/"releases"/release
     subprocess.run(cli+["restore-snapshot","--snapshot",folder,
@@ -5553,6 +5600,7 @@ for name, source in record["noun_snapshots_v1"]["sources"].items():
     audit.extend(["--"+name,root/name,"--"+name+"-sha256",digest])
 subprocess.run(audit,check=True)
 PY
+unset USLM_REPLAY
 ```
 
 Reusing the four expanded directories needs just the audit command.

@@ -1,5 +1,222 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "nested_snapshots_v1": {
+    "sources": {
+      "proof": [
+        "Publicus/autoformalization-artifacts",
+        "dataset",
+        "5de621b61880c18425ccc3ebe0f0dcb264f95cd6",
+        "20261218-uslm-119-102-a68a8703",
+        "d1da75007fffeb028daa8832ff283d3f8922eb995de8504ff0b9d70f88cf6495"
+      ],
+      "coordinates": [
+        "Publicus/autoformalization-artifacts",
+        "dataset",
+        "5d0dcb443f8e51792d6a1eb73cbb4a7ee7c0b49a",
+        "20261218-uslm-119-102-coordinates-a68a8703",
+        "86b8e113e1f0d6e7302b505627b6a9179868ff4970e8360e1e50d16fed49e325"
+      ],
+      "items": [
+        "Publicus/autoformalization-artifacts",
+        "dataset",
+        "a15166ef148b8e86e0ab4c7eb5def0b099a6d654",
+        "20261218-uslm-119-102-group-items-25100926",
+        "2d8355fb47afd20e3ed584142d9441382e831751095071b400390d1533cf1e73"
+      ],
+      "model": [
+        "Publicus/legal-ir-autoencoder",
+        "model",
+        "a8ebf33008b37130d74642178efc0cc07bb06255",
+        "20261218-uslm-119-102-local-trees-cee767c7",
+        "15fe3b9511051bd1aae4047e68c4e6849628025931e51d86707bef9ae25b3e85"
+      ],
+      "training": [
+        "Publicus/autoformalization-artifacts",
+        "dataset",
+        "a097e1cf78cc4ed571edac9bd95c141210f7b172",
+        "20261218-uslm-119-102-tree-policy-77436879",
+        "e927c68ea767db7cfe615a205b8bccd125ff2a674e774f0a24dd7087ac416733"
+      ],
+      "policy": [
+        "Publicus/legal-ir-autoencoder",
+        "model",
+        "68ced4523f4964e688a87a2acb53a1c42b6e87e8",
+        "20261218-uslm-119-102-tree-policy-77436879",
+        "6079bf4ce7f6c15d611ba7259c9f32a3a87bed680a738d13b8821df2a977a1b2"
+      ],
+      "weights": [
+        "Publicus/legal-ir-autoencoder",
+        "model",
+        "3319e4eefc2826c3a811e97f3b8fed258d736288",
+        "20261218-uslm-119-102-tree-updates-cee767c7",
+        "019b6c10d0b579d67189cd1c5afb115bfb2ab553003fed1c2fe5d7800356ae48"
+      ],
+      "evaluation": [
+        "Publicus/autoformalization-artifacts",
+        "dataset",
+        "097af01402a0a97b580f3816161f53625456a98c",
+        "20261218-uslm-119-102-tree-evaluation-7f151a7d",
+        "9b802b0e104256d8144ba63cafa4654cd20acffb458137e6601fc17758c9471f"
+      ]
+    },
+    "producer": "7f151a7dec17d56cfc5a76bbe972e00ea84ca0ab",
+    "evaluation": {
+      "lock_sha256": "c8ea0259c081de45916909ba896959fa29d50dbca01a3e111f10873e2d4c5d3c",
+      "source_archive": "55c8d19543c4a972a33e33532b592ac3984c83fdcb04de9f5a64ef1f8483d300",
+      "producer": "aa41475908af50c74d38c53cee4d0696d78ade0827c46432504a0f2353bda6b6",
+      "manifest": "27d175f25f43e1775306f208f4aed55f22eb0290e269ba5d3c326b9a42c6b2b6",
+      "proof_policy": {
+        "cache": "8239f371657ec203e48d4abcff71b1b9e8c8bfbe4ffe6dc8f56e72573bf7f90a",
+        "parent": "7eb47aec11231766e211433dfdc38dd93d79389e73781198e13dde3d927faca1",
+        "policy": "5cc97bdf2008f782e2204f173f29cc879f8026c582589b012a8d8b2b26d5591a",
+        "updates": 62
+      },
+      "weights": "4cfe94cc0904225b4dc43a10a46d5e1b71bb5b153b8c63f556870843d5ea8f71",
+      "selected_checkpoint": "55eea3adb04d2401b945ad94d120a65048af3d074aea25c53abac5fa4ec28bd4",
+      "selected": "bc5b79b91fefc9a3fc0b6597a137971f4d568c6b2f10d628cedca7bf60247c64",
+      "selected_arm": "matched",
+      "proof_strategy": "reuse",
+      "expected": 181,
+      "passed": true,
+      "axiom_reports": 181,
+      "native_seconds": 6.092432206030935,
+      "seconds": 154.64078381401487,
+      "splits": [
+        "validation",
+        "canary",
+        "holdout"
+      ],
+      "independent_review_required": false,
+      "meaning_selected": false,
+      "family": "tree-adjacent",
+      "replay_seconds": 0.36242945003323257,
+      "readbacks": 180,
+      "report_sha256": "bd1c826439e34f8b652deef9d0855417c775c2d1b131fd5e5bc7b7e21b628398",
+      "scores": {
+        "canary": {
+          "free": {
+            "both_exact": 32,
+            "encode_exact": 32,
+            "decode_exact": 32,
+            "bound": 32,
+            "readings": 32,
+            "mixed:both": 8,
+            "deep:both": 1,
+            "mixed:n": 8,
+            "deep:n": 1,
+            "preserved_text_wrong_roles": 0,
+            "through_lean_exact": 32,
+            "through_prose_exact": 32,
+            "parsed": 32
+          },
+          "loss": {
+            "decode": 0.011256296187639236,
+            "encode": 0.010579785332083702
+          },
+          "constrained": {
+            "encode_exact": 32,
+            "decode_exact": 32,
+            "both_exact": 32,
+            "compiled": 32
+          },
+          "rules_only": {
+            "encode_exact": 32,
+            "decode_exact": 32,
+            "both_exact": 32,
+            "compiled": 32
+          }
+        },
+        "holdout": {
+          "free": {
+            "both_exact": 51,
+            "encode_exact": 51,
+            "decode_exact": 51,
+            "bound": 51,
+            "readings": 51,
+            "mixed:both": 10,
+            "deep:both": 3,
+            "mixed:n": 10,
+            "deep:n": 3,
+            "preserved_text_wrong_roles": 0,
+            "through_lean_exact": 51,
+            "through_prose_exact": 51,
+            "parsed": 51
+          },
+          "loss": {
+            "decode": 0.015818465066897366,
+            "encode": 0.014759256747488812
+          },
+          "constrained": {
+            "encode_exact": 51,
+            "decode_exact": 51,
+            "both_exact": 51,
+            "compiled": 51
+          },
+          "rules_only": {
+            "encode_exact": 51,
+            "decode_exact": 51,
+            "both_exact": 51,
+            "compiled": 51
+          }
+        },
+        "validation": {
+          "free": {
+            "both_exact": 96,
+            "encode_exact": 96,
+            "decode_exact": 96,
+            "bound": 96,
+            "readings": 97,
+            "mixed:both": 28,
+            "deep:both": 11,
+            "mixed:n": 28,
+            "deep:n": 12,
+            "preserved_text_wrong_roles": 0,
+            "through_lean_exact": 96,
+            "through_prose_exact": 96,
+            "parsed": 96
+          },
+          "loss": {
+            "decode": 0.02663700189254505,
+            "encode": 0.024588728878547364
+          },
+          "constrained": {
+            "encode_exact": 97,
+            "decode_exact": 97,
+            "both_exact": 97,
+            "compiled": 97
+          },
+          "rules_only": {
+            "encode_exact": 97,
+            "decode_exact": 97,
+            "both_exact": 97,
+            "compiled": 97
+          }
+        }
+      }
+    },
+    "review_required": false,
+    "recovered_from_pinned_files": {
+      "family": "tree-adjacent",
+      "layouts": 2848,
+      "supervised_rows": 4801,
+      "validation_models": 8,
+      "proof_parent": "73e12ac921099d73f80572cc852545fe5849f33e4e6ccadb5b014ba6080b8cb6",
+      "interventions": 2400,
+      "eligible": 2396,
+      "comparisons": 9584,
+      "midpoint_exact": true,
+      "reproduced_policy_updates": 62,
+      "reward_before": 0.8051453559147894,
+      "reward_checked": 0.8760246337952717,
+      "reward_matched": 0.8067219786731548,
+      "development_only": true,
+      "training_executed": false,
+      "fresh_native_execution": false,
+      "raw_source_rederived": false,
+      "meaning_selected": false,
+      "stages_verified": "Rebuilt eligibility and targets from saved source books, coordinates and reads. Checked training choices, weights, policy, validation rank, predictions, generated Lean, readbacks and recorded axiom reports. Original fit runtimes and toolchain paths remain historical."
+    }
+  },
   "nested_proof_exports": {
     "tag": "tree-public-03",
     "suffix": "tree-policy-77436879",

@@ -640,6 +640,10 @@ proof for an exact generated tree. They cannot decide a word sense.
 with `evaluate-trees`. The checked update raised the preference for
 training targets. The additional ordinary training arm had the lowest
 summed validation loss among the candidates tied on exactness.
+[Replay all eight published inputs](guides/uscode_source_coordinates.md#replaying-the-nested-experiment-offline)
+with `check-tree-snapshots`. Both free directions matched 96/97 validation,
+32/32 canary and 51/51 holdout outlines. The rule control matched all
+180. These structural labels leave predicates and statutory meaning open.
 
 [Reproduce the noun experiments](guides/uscode_source_coordinates.md#replaying-the-four-noun-snapshots-offline)
 with `check-noun-snapshots`. The four public releases reproduced the

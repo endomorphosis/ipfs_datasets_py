@@ -1788,3 +1788,29 @@ def test_tree_evaluation_cli_preserves_all_parent_and_proof_pins(tmp_path,monkey
     assert called["models"]==[(tmp_path/"original","fit")] and called["adjacent"] is True
     assert called["updates"]==[(tmp_path/"controls","all")] and called["partitions"]=="split"
     assert list(called["proof_policy"])==["old-cache","checksum","policy","pin"]
+
+def test_recovered_tree_archives_need_all_eight_explicit_pins(tmp_path,monkeypatch):
+    from contextlib import nullcontext
+    import torch
+    from scripts.ops.legal_ir import run_uscode_formal_logic as cli
+    from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_source_lease as leases
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as scheduler
+    monkeypatch.setattr(leases,"source_lease",lambda *a,**kw:nullcontext())
+    monkeypatch.setattr(scheduler,"acquire_resource_lease",lambda *a,**kw:nullcontext())
+    monkeypatch.setattr(torch,"set_num_threads",lambda n:None)
+    called={}
+    def receive(**kwargs):
+        called.update(kwargs)
+        return {"ok":True}
+    monkeypatch.setattr(feedback,"replay_tree_snapshots",receive)
+    args=["check-tree-snapshots"]
+    expected={}
+    for key in ("items","model","weights","policy","training","proof","coordinates","evaluation"):
+        args.extend(["--"+key,str(tmp_path/key),"--"+key+"-sha256",key])
+        expected[key]=tmp_path/key
+        expected[key+"_sha256"]=key
+    with pytest.raises(SystemExit):
+        cli.release_main(args[:-2])
+    assert not called
+    assert cli.release_main(args)==0 and called==expected

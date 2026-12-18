@@ -1589,35 +1589,37 @@ def test_noun_population_rejects_rewritten_unopened_split_commitment():
         check()
 
 
-def test_noun_rank_archive_checks_both_callers_and_every_probability():
+@pytest.mark.parametrize("trees",[False,True])
+def test_noun_rank_archive_checks_both_callers_and_every_probability(trees):
     from copy import deepcopy
     def forecast(caller):
         pred={d:dict(search=dict(policy_sha256=caller,reference_index_access=False,
                               log_probabilities=[-1.1,-1.3],winner=0)) for d in ("encode","decode")}
         return dict(arms=dict(constrained={"predictions":[pred]},rules_only={"predictions":[{}]}),
-                    policy=pr.pairs._NOUN_SEARCH,search_pins={"kernel":"a"*64})
+                    policy=pr.pairs._TREE_SEARCH if trees else pr.pairs._NOUN_SEARCH,search_pins={"kernel":"a"*64})
     live=forecast(pr.file_sha(pr.Path(pr.pairs.__file__)))
     saved=forecast("b"*64)
-    pr._noun_replay_ranking(live,saved,"b"*64)
+    pr._noun_replay_ranking(live,saved,"b"*64,trees=trees)
     assert saved==forecast("b"*64)
     for field,value in (("policy_sha256","c"*64),("reference_index_access",True),("winner",1),
                         ("log_probabilities",[-1.2,-1.3])):
         bad=deepcopy(saved)
         bad["arms"]["constrained"]["predictions"][0]["decode"]["search"][field]=value
         with pytest.raises(ValueError):
-            pr._noun_replay_ranking(live,bad,"b"*64)
+            pr._noun_replay_ranking(live,bad,"b"*64,trees=trees)
     bad=deepcopy(saved)
     bad["arms"]["rules_only"]["predictions"].clear()
     with pytest.raises(ValueError):
-        pr._noun_replay_ranking(live,bad,"b"*64)
+        pr._noun_replay_ranking(live,bad,"b"*64,trees=trees)
 
 
-def test_recovered_noun_proof_rejects_changed_reader_and_omitted_attempt(tmp_path):
+@pytest.mark.parametrize("trees",[False,True])
+def test_recovered_noun_proof_rejects_changed_reader_and_omitted_attempt(tmp_path,trees):
     p=pr.pairs
     key="train/"
     base=tmp_path/"train"
     base.mkdir()
-    body="USCodeNounDecoder"
+    body="USCodeTreeDecoder" if trees else "USCodeNounDecoder"
     obs=dict(module=body,passed=True,import_passed=True,source_match=True,binary_match=True,
              binaries={"@lean-bin@/lean":"a"*64},expected=1,axiom_reports=1,
              meaning_selected=False,independent_review_required=False,**p._LIMITS)
@@ -1627,7 +1629,7 @@ def test_recovered_noun_proof_rejects_changed_reader_and_omitted_attempt(tmp_pat
                compiled={body+".olean":"d"*64},attempts_sha256=pr.sha(pr.wire(attempts)),native_seconds=1,
                process_sha256="3"*64,dispatch=dict(passed=True,match=True,rows=1,expected=1,
                   observed_sha256=pr.sha(expected),expected_sha256=pr.sha(expected),seconds=1,
-                  process_sha256="2"*64,source_sha256=pr.sha(p._noun_decoder_readback().encode())))
+                  process_sha256="2"*64,source_sha256=pr.sha((p._tree_decoder_readback() if trees else p._noun_decoder_readback()).encode())))
     claim=dict(axiom_reports=1,readbacks=1,theorems_sha256=obs["theorems_sha256"],receipt_sha256="5"*64)
     index=dict(builds={"train":claim},binaries={"lean":"a"*64})
     files={key+k:dict(sha256=v) for k,v in {body+".lean":obs["source_sha256"],body+".olean":"d"*64,
@@ -1639,9 +1641,9 @@ def test_recovered_noun_proof_rejects_changed_reader_and_omitted_attempt(tmp_pat
         files[key+k]=dict(original_sha256=pin,sha256=pr.sha(raw))
         (base/k).write_bytes(raw)
     process("process.json","3"*64,"")
-    process("replay.json","2"*64,"checked noun readings\n")
+    process("replay.json","2"*64,"checked nested expressions\n" if trees else "checked noun readings\n")
     def check(m):
-        pr._noun_replay_claim(tmp_path,"train",index,files,obs,m)
+        pr._noun_replay_claim(tmp_path,"train",index,files,obs,m,trees=trees)
     check(module)
     for m in ((code,paths,[],expected),(code,paths,attempts,b"changed\n"),("changed",paths,attempts,expected)):
         with pytest.raises(ValueError):
@@ -1649,7 +1651,7 @@ def test_recovered_noun_proof_rejects_changed_reader_and_omitted_attempt(tmp_pat
     process("replay.json","2"*64,"changed\n")
     with pytest.raises(ValueError):
         check(module)
-    process("replay.json","9"*64,"checked noun readings\n")
+    process("replay.json","9"*64,"checked nested expressions\n" if trees else "checked noun readings\n")
     with pytest.raises(ValueError):
         check(module)
 
@@ -1786,3 +1788,35 @@ def test_nested_train_proofs_require_source_layout_and_both_directions(monkeypat
     row["layout"]="changed"
     with pytest.raises(ValueError):
         run()
+
+def test_nested_replay_recomputes_midpoint_and_keeps_both_donors():
+    import torch
+    from copy import deepcopy
+
+    def arm(value,**changes):
+        network=torch.nn.Linear(2,1,bias=False)
+        network.register_buffer("frozen",torch.tensor(2))
+        with torch.no_grad():
+            network.weight.fill_(value)
+        meta=dict(seed=7,epochs=2,choices_sha256="observed",choices=1,learning_rate=.01,train_count=1,
+                  copy_dropout=.1,torch="x",schedule_sha256="0",updates=1,optimizer="fresh_adam",
+                  update="same_pairs_aligned_expected_pairwise_reward",evaluation_used_for_updates=False)
+        return dict(training={**meta,**changes},model=network)
+
+    keys=dict(matched="left",checked="right")
+    arms=dict(matched=arm(-2,reward_weight=0),checked=arm(4,reward_weight=.15),
+              half=arm(1,coefficient=.5,update="matched_weight_interpolation",control="left",treatment="right",updates=0))
+    pr._check_tree_blend(arms,keys,"observed")
+    assert arms["matched"]["model"].weight.tolist()==[[-2.,-2.]]
+    for name,key,value in (("matched","reward_weight",.1),("checked","seed",17),
+                           ("half","treatment","left"),("checked","evaluation_used_for_updates",True)):
+        replica=deepcopy(arms)
+        replica[name]["training"][key]=value
+        with pytest.raises(ValueError):
+            pr._check_tree_blend(replica,keys,"observed")
+    with pytest.raises(ValueError):
+        pr._check_tree_blend(arms,keys,"different")
+    with torch.no_grad():
+        arms["half"]["model"].weight[0,0]=1.01
+    with pytest.raises(ValueError):
+        pr._check_tree_blend(arms,keys,"observed")

@@ -6767,7 +6767,7 @@ def _chain_audit_row(key,text,fields,verdict):
     return data,defs._tsv(key,decision,*content)
 
 
-def _frozen_inputs(evaluation,evaluation_sha256,manifest_sha256,local,*,classes=False,nouns=False,
+def _frozen_inputs(evaluation,evaluation_sha256,manifest_sha256,local,*,classes=False,nouns=False,trees=False,
                    portable_files=None):
     """Reopen only an enrolled and completed evaluation. This does not rerun fitting or inference."""
     from . import uscode_definitions as defs
@@ -6779,13 +6779,18 @@ def _frozen_inputs(evaluation,evaluation_sha256,manifest_sha256,local,*,classes=
     library="class_contexts_sha256" if classes else "modal_chains_sha256"
     policy=_CLASS_SEARCH if classes else _CHAIN_SEARCH
     decoder=_class_decoder_readback if classes else _chain_decoder_readback
-    if nouns:
-        require(not classes,"ambiguous frozen decoder")
+    if nouns or trees:
+        require(not classes and not (nouns and trees),"ambiguous frozen decoder")
         schema,module,library="legal-uslm-noun-evaluation/v1","USCodeNounDecoder","nominals_sha256"
-        policy,decoder=_NOUN_SEARCH,_noun_decoder_readback
-        require(report["proof_strategy"] in _NOUN_BODIES and report["proof_goal_sha256"]==sha(_NOUN_GOAL.encode())
-                and report["proof_body_bytes"]==len(_NOUN_BODIES[report["proof_strategy"]].encode())
-                and report["rebuilt_sha256"]==local["rebuilt_sha256"],"different noun proof claim")
+        policy,decoder,bodies,goal=_NOUN_SEARCH,_noun_decoder_readback,_NOUN_BODIES,_NOUN_GOAL
+        if trees:
+            require(report["family"]=="tree-adjacent" and report["nominals_sha256"]==local["nominals_sha256"],
+                    "different nested model or parent")
+            schema,module,library="legal-uslm-nested-evaluation/v1","USCodeTreeDecoder","items_sha256"
+            policy,decoder,bodies,goal=_TREE_SEARCH,_tree_decoder_readback,_TREE_BODIES,_TREE_GOAL
+        require(report["proof_strategy"] in bodies and report["proof_goal_sha256"]==sha(goal.encode())
+                and report["proof_body_bytes"]==len(bodies[report["proof_strategy"]].encode())
+                and report["rebuilt_sha256"]==local["rebuilt_sha256"],"different outline proof claim")
     require(report["schema"]==schema and report["passed"]
             and report["module"]==module and report["validation_replayed"]
             and report["import_passed"] and report["manifest"]==manifest_sha256
@@ -6813,7 +6818,7 @@ def _frozen_inputs(evaluation,evaluation_sha256,manifest_sha256,local,*,classes=
     process=file_sha(evaluation/"replay.json")
     if portable_files is not None:
         summary=portable_files["evaluation/replay.json"]
-        require(nouns and summary["transformation"]=="process-summary" and summary["sha256"]==process,
+        require((nouns or trees) and summary["transformation"]=="process-summary" and summary["sha256"]==process,
                 "different portable reader summary")
         process=summary["original_sha256"]
     require(check["match"] and check["passed"] and check["rows"]==check["expected"]>0
@@ -9312,12 +9317,12 @@ def _tree_row(member, base, key, lead, pieces, shape, material):
     return row
 
 
-def _tree_rows(local, opt):
+def _tree_rows(local, opt, *, archives=None):
     from itertools import groupby
     from . import corpus_index as index, uscode_definitions as defs
 
     groups = {}
-    sources = index._item_archive(local)
+    sources = index._item_archive(local) if archives is None else archives
     layouts = index._item_layouts(sources)
     for member, rows in groupby(index._item_groups("N", sources["N"], layouts), key=lambda r: r[0]):
         require(member not in groups, "repeated nested title")
@@ -9333,7 +9338,7 @@ def _tree_rows(local, opt):
     require(not groups, "nested title without crosswalk")
 
 
-def _tree_pool(local):
+def _tree_pool(local, *, archives=None):
     """Build precisely the inputs used by both exclusion sealing and replay."""
     _, _, ix, table = source._snapshot_plan(local["proof"], local["proof_sha256"])
     opt = {}
@@ -9349,7 +9354,7 @@ def _tree_pool(local):
             examples[key] = _tree_pair(item, direction)
         return examples[key]
 
-    for row in _tree_rows(local, opt):
+    for row in _tree_rows(local, opt, archives=archives):
         if "unsupported" not in row:
             _screen_modal_pair(row, counts, pair, "nested token budget")
         else:
