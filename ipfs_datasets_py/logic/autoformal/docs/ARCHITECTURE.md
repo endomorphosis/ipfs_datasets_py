@@ -2,6 +2,14 @@
 
 ## Alternative readings and proofs without review
 
+For term applications, use `corpus_index._exact_definition_links` for
+modal actors and in-place references alike. The shared selector retains
+every exact head in each indexed frame. Join these to checked locations
+and direction templates. A potential opposite pair witnesses failure of
+a single shared answer only under the given facts and co-activation.
+A second criterion tests a separate answer per scope. Both criteria
+have native proofs. Neither requires a reviewer or a preferred label.
+
 The local scope pass replays the direct part ledger, binds explicit
 scope operators, then reuses the checked definition directions at
 that address. USLM provides ancestor types. The Lean reader checks

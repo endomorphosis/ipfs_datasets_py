@@ -6,6 +6,12 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Check an indexed use](docs/guides/uscode_source_coordinates.md#comparing-definitions-at-actual-uses)
+to see which definitions agree, which facts make them conflict and
+when a separate meaning per scope removes the conflict. 392,477
+queries have exact source bindings. Term queries can leave whole
+clauses open.
+
 Run [local scope checks](docs/guides/uscode_source_coordinates.md#checking-where-a-definition-could-apply)
 for two proofs of a conditional contradiction, a model with different
 heads and counts under alternative assumptions. This brings direct

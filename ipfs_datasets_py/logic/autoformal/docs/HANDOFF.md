@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+[Term applications](guides/uscode_source_coordinates.md#comparing-definitions-at-actual-uses)
+reopened 469,575 indexed mentions. 392,477 support conditional queries
+and 77,098 remain open. 17,477 have multiple checked candidates.
+A joint head can fail on one assignment and work on another.
+All 20,896 sets have at least one compatible assignment. Check
+`parts.tsv.gz` for term-only coverage. The containing clause may be open.
+
 Use [local scopes](guides/uscode_source_coordinates.md#checking-where-a-definition-could-apply)
 after `class-contexts`. It reached 9,567 additional parts directly.
 633 of 722 pairs had a conflicting assignment under shared activation

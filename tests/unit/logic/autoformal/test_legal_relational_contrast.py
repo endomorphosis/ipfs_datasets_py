@@ -1144,3 +1144,60 @@ def test_activation_tests_conflict_versus_coexistence_and_retains_two_arguments(
     tables["inclusion/exclusion/equal"]["cases"].pop()
     with pytest.raises(ValueError,match="incomplete scope"):
         c._scope_assignments(tables)
+
+
+def _application_controls():
+    _,_,records=_list_code([_list_example("definition",2,k) for k in c._CONTEXT_OPS])
+    return c._scope_assignments(c.definition_contexts(records))
+
+
+def test_competing_occurrences_check_all_clauses_and_both_scope_assumptions():
+    controls=_application_controls()
+    p=((2,0,0,0),(2,0,1,1),(1,1,2,2))
+    cells=c._application_models(p,controls)
+    for mode,r in cells.items():
+        assert r["assignments"]==8 and r["compatible"]==5
+        assert r["counts"]=={"bridge":3,"positive":3,"negative":1,"open":1}
+        # Fix both positive bodies and one negative. Two minimal conflicts and
+        # two minimal ways of allowing a joint head. No premise is withdrawn.
+        assert r["probes"][-1]==([True,True,True],[0,1],[2],"bridge")
+        example=r["examples"]["bridge"]
+        assert not example["common"] and not example["within_scope"]
+        assert example["scoped"]==[[True],[False]]
+        assert example["disable_to_allow_false"]==example["requires_true"]
+    changed=p[:2]+((1,0,2,2),)
+    r=c._application_models(changed,controls)["independent"]
+    assert r["counts"]["same"]==3 and "bridge" not in r["counts"]
+    assert r["examples"]["same"]["within_scope"]
+    code,paths=c._application_proofs()
+    for lemma in ("commonCriterion","scopeCriterion","noJointByCases","noJointByLocation","minimalCore",
+                  "sharedReference","scopeSeparation"):
+        assert "USCodeApplications."+lemma in paths
+    assert code.count("#print axioms ")==len(paths)
+
+
+def test_tying_terminal_truth_and_tying_text_are_distinct_assumptions():
+    controls=_application_controls()
+    same=((0,0,0,0),(0,0,0,0))
+    x=c._application_models(same,controls)
+    assert x["independent"]["counts"]["same"]==2
+    assert x["endpoint"]["counts"]==x["phrase"]["counts"]=={"positive":1,"negative":1}
+    different=((0,0,0,0),(0,0,1,0))
+    x=c._application_models(different,controls)
+    assert x["independent"]["counts"]==x["endpoint"]["counts"]
+    assert x["phrase"]["counts"]=={"positive":1,"negative":1}
+    for malformed in ((),((0,1,0,0),),((0,0,0,0),(1,0,0,1)),((3,0,0,0),),same*7):
+        with pytest.raises(ValueError):
+            c._application_models(malformed,controls)
+
+
+def test_shape_quotients_only_names_and_never_confuses_missing_or_repeated_candidates():
+    a=dict(member="file",sequence=14,terminal="X",scope_key=10,body_key=30,template_index=0,
+        interpretation="equivalence",label_key=3,head={"text":"fruit"})
+    b=dict(a,sequence=20,terminal="Y")
+    c1=dict(a,sequence=22,scope_key=5)
+    assert c._application_pattern([a,b,c1])==((0,0,0,0),(0,0,1,0),(0,1,0,0))
+    for bad in (a,dict(b,terminal=None),dict(b,member="other"),dict(b,template_index=1),
+                dict(b,label_key=4),dict(b,head={"text":"Fruit"})):
+        with pytest.raises(ValueError):
+            c._application_pattern([a,bad])

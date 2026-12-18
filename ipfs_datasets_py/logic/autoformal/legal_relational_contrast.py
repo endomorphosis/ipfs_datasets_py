@@ -6698,3 +6698,209 @@ theorem wordDoesNotActivate :
 '''
     paths={name+"."+k:name+".lean" for k in re.findall(r"^theorem (\w+)",code,re.M)}
     return code+"".join("#print axioms "+k+"\n" for k in paths)+"end "+name+"\n",paths
+
+
+_APPLICATION_SLOTS=("address","clause","head","pattern","role")
+_APPLICATION_MODES=("independent","endpoint","phrase")
+
+
+def _application_pattern(choices):
+    """Quotient by names only. Preserve every direction and three equivalence relations."""
+    scopes,targets,bodies={},{},{}
+    require(choices and len({v["sequence"] for v in choices})==len(choices) and
+            len({(v["member"],v["label_key"],v["head"]["text"]) for v in choices})==1,
+            "different or duplicate use candidates")
+    pattern=[]
+    for v in choices:
+        index=v["template_index"]
+        require(v["terminal"] is not None and v["body_key"] is not None and type(index) is int and
+                0<=index<3 and v["interpretation"]==("equivalence","exclusion","inclusion")[index],
+                "missing use direction or endpoint")
+        pattern.append((index,scopes.setdefault(v["scope_key"],len(scopes)),
+                        targets.setdefault(v["terminal"],len(targets)),bodies.setdefault(v["body_key"],len(bodies))))
+    return tuple(pattern)
+
+
+def _application_models(pattern,controls):
+    """Find all minimal opposite pairs, with every live definition kept in the conjunction.
+
+    One binary query has a joint assignment iff no two clauses require opposite values.
+    No consistency outcome determines which clauses actually apply. Each model fixes
+    the body facts before the head is tested.
+    """
+    from itertools import product
+
+    n=len(pattern)
+    require(0<n<=12 and all(len(row)==4 and all(type(k) is int and k>=0 for k in row)
+            and row[0]<3 for row in pattern),"unsupported occurrence pattern")
+    for col in range(1,4):
+        seen={}
+        for row in pattern:
+            require(seen.setdefault(row[col],len(seen))==row[col],"noncanonical identity")
+    require(len({(op,end,word) for op,_,end,word in pattern})==len({v[2] for v in pattern}),
+            "inconsistent terminal")
+    names=("equivalence","exclusion","inclusion")
+    truth=[]
+    for op,*_ in pattern:
+        k=names[op]
+        active=controls[f"{k}/{k}/equal"]
+        cases={v["first_body"]:v["first_support"] for v in active if v["first_active"] and v["second_active"]}
+        require(set(cases)=={False,True} and all(h in ([True],[False],[False,True]) for h in cases.values()),
+                "empty independent argument")
+        truth.append(cases)
+    scopes=[v[1] for v in pattern]
+    result={}
+    for mode,col in zip(_APPLICATION_MODES,(None,2,3),strict=True):
+        group=list(range(n)) if col is None else [v[col] for v in pattern]
+        cells=Counter()
+        probes=[]
+        example={}
+        for bits in product((False,True),repeat=max(group)+1):
+            facts=[bits[j] for j in group]
+            heads=[truth[i][fact] for i,fact in enumerate(facts)]
+            pos=[i for i,h in enumerate(heads) if False not in h]
+            neg=[i for i,h in enumerate(heads) if True not in h]
+            opposite=[[p,q] for p in pos for q in neg]
+            same=[[p,q] for p,q in opposite if scopes[p]==scopes[q]]
+            # Independent check via intersection, including all noncommittal clauses.
+            options=[v for v in (False,True) if all(v in h for h in heads)]
+            local=[[v for v in (False,True) if all(v in h for j,h in enumerate(heads) if scopes[j]==s)]
+                   for s in range(max(scopes)+1)]
+            require(bool(opposite)==(not options) and bool(same)==(not all(local)),"wrong conflict core")
+            tag="same" if same else "bridge" if opposite else "positive" if pos else "negative" if neg else "open"
+            cells[tag]+=1
+            probes.append((facts,pos,neg,tag))
+            if tag not in example:
+                example[tag]=dict(facts=facts,requires_true=pos,requires_false=neg,opposed=opposite,
+                    within_scope=same,common=options,scoped=local,separate=[h[0] for h in heads],
+                    disable_to_allow_true=neg,disable_to_allow_false=pos)
+        compatible=sum(cells[k] for k in ("open","positive","negative"))
+        require(compatible and compatible+cells["same"]+cells["bridge"]==1<<(max(group)+1),
+                "missing compatible use witness")
+        result[mode]=dict(tied=group,assignments=len(probes),counts=dict(cells),compatible=compatible,
+                          examples=example,probes=probes)
+    return result
+
+
+def _application_proofs():
+    """Uniform proof for finite or infinite families of local binary queries."""
+    import re
+    base="USCodeApplications"
+    source=r'''import USCode
+import USCodeLocalScope
+namespace USCodeApplications
+open LegalRelationalAstPreservation USCodeMeanings
+set_option autoImplicit false
+
+def data : String := include_str "applications.tsv"
+'''+_frame_correspondence(_APPLICATION_SLOTS)+r'''
+theorem useSlots {E A : Type} (i : Interpretation E A) (o a c h p r : String) :
+    frameSlots i o a c h p r ↔
+      (i.frameScalar (i.constant o) "address" = i.constant a) ∧
+      (i.frameScalar (i.constant o) "clause" = i.constant c) ∧
+      (i.frameScalar (i.constant o) "head" = i.constant h) ∧
+      (i.frameScalar (i.constant o) "pattern" = i.constant p) ∧
+      (i.frameScalar (i.constant o) "role" = i.constant r) := Iff.rfl
+
+variable {I S : Type} {Q : I → Bool → Prop} {s : I → S}
+
+def Shared (p : I → Bool → Prop) : Prop := ∃ x, ∀ i, p i x
+def PerScope (p : I → Bool → Prop) (f : I → S) : Prop := ∃ g : S → Bool, ∀ i, p i (g (f i))
+def Oppose (p : I → Bool → Prop) (i j : I) : Prop := ¬ p i false ∧ ¬ p j true
+
+theorem noJointByCases (i j : I) (h : Oppose Q i j) : ¬ Shared Q := by
+  rintro ⟨b,u⟩
+  cases b with
+  | false => exact h.1 (u i)
+  | true => exact h.2 (u j)
+
+theorem commonImpliesLocal (f : I → S) : Shared Q → PerScope Q f :=
+  fun ⟨b,u⟩ => ⟨fun _ => b,u⟩
+
+theorem oppositeLocations (i j : I) (h : Oppose Q i j)
+    (model : PerScope Q s) : s i ≠ s j := by
+  obtain ⟨g,hg⟩ := model
+  intro eq
+  have pos := hg i
+  have neg := hg j
+  rw [← eq] at neg
+  generalize g (s i) = b at pos neg
+  cases b with
+  | false => exact h.1 pos
+  | true => exact h.2 neg
+
+theorem noJointByLocation (i j : I) (h : Oppose Q i j) : ¬ Shared Q :=
+  fun u => oppositeLocations i j h (commonImpliesLocal (fun _ => ()) u) rfl
+
+theorem commonCriterion (ok : ∀ i j, ¬ Oppose Q i j)
+    (yes : Decidable (∀ i, Q i false)) (each : ∀ i b, Decidable (Q i b)) : Shared Q := by
+  cases yes with
+  | isTrue h => exact ⟨false,h⟩
+  | isFalse h =>
+    refine ⟨true,?_⟩
+    intro j
+    cases each j true with
+    | isTrue y => exact y
+    | isFalse blocked =>
+      apply False.elim
+      apply h
+      intro i
+      cases each i false with
+      | isTrue y => exact y
+      | isFalse n => exact (ok i j ⟨n,blocked⟩).elim
+
+theorem scopeCriterion (ok : ∀ i j, s i = s j → ¬ Oppose Q i j)
+    (can : ∀ z, Decidable (∀ i, s i = z → Q i false))
+    (each : ∀ i b, Decidable (Q i b)) : PerScope Q s := by
+  refine ⟨fun z => @ite Bool (∀ i, s i = z → Q i false) (can z) false true,?_⟩
+  intro j
+  dsimp only
+  cases can (s j) with
+  | isTrue h => exact h j rfl
+  | isFalse h =>
+    change Q j true
+    cases each j true with
+    | isTrue p => exact p
+    | isFalse n =>
+      apply False.elim
+      apply h
+      intro i eq
+      cases each i false with
+      | isTrue p => exact p
+      | isFalse m => exact (ok i j eq ⟨m,n⟩).elim
+
+theorem minimalCore (individual : ∀ i, ∃ b, Q i b) (i j : I) (h : Oppose Q i j) :
+    i ≠ j ∧ (∃ b, Q i b) ∧ (∃ b, Q j b) ∧ ¬ ∃ b, Q i b ∧ Q j b := by
+  have impossible : ¬ ∃ b, Q i b ∧ Q j b := by
+    rintro ⟨b,hi,hj⟩
+    cases b with
+    | false => exact h.1 hi
+    | true => exact h.2 hj
+  refine ⟨?_,individual i,individual j,impossible⟩
+  intro eq
+  subst j
+  obtain ⟨b,p⟩ := individual i
+  exact impossible ⟨b,p,p⟩
+
+theorem exactDeletionSet (live : I → Prop) (b : Bool) (each : ∀ i, Decidable (Q i b)) :
+    (∀ i, live i → Q i b) ↔ (∀ i, ¬ Q i b → ¬ live i) := by
+  refine ⟨fun fit i blocked on => blocked (fit i on),?_⟩
+  intro drop i on
+  cases each i with
+  | isTrue h => exact h
+  | isFalse h => exact (drop i h on).elim
+
+theorem sharedReference {G X Y B : Prop} {k : Direction} (r : Conditional G k X B)
+    (same : X ↔ Y) (g : G) : Means k Y B := changeName k same (r g)
+
+theorem jointReading {G X Y B C : Prop} (r : Conditional G .inclusion X B)
+    (q : Conditional G .inclusion Y C) (on : G) (b : B) (c : C) : X ∧ Y :=
+  ⟨r on b,q on c⟩
+
+theorem scopeSeparation :
+    ∃ p : Bool → Bool → Prop, PerScope p id ∧ ¬ Shared p := by
+  refine ⟨fun i b => i = b, ⟨id,fun _ => rfl⟩,?_⟩
+  exact noJointByCases true false ⟨by decide,by decide⟩
+'''
+    names={base+"."+k:base+".lean" for k in re.findall(r"^theorem (\w+)",source,re.M)}
+    return source+"".join("#print axioms "+k+"\n" for k in names)+"end "+base+"\n",names

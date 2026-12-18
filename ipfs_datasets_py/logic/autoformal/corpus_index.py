@@ -438,10 +438,35 @@ def build_uslm_index(inventory, definitions, graphs, *, inventory_sha256, defini
     return summary
 
 
+def _exact_definition_links(literal,mention,block,heads,labels):
+    """Use the single index policy for full expressions and arbitrary in-place uses."""
+    from .uscode_uslm import require,sha
+
+    keys=mention["lookups"]
+    require(literal and mention["span_sha256"]==sha(literal.encode()) and not mention["semantic_resolution"]
+            and keys and len(keys)==len(set(keys)) and all(k in labels for k in keys)
+            and mention["exact_spelling"]==[k for k in keys if literal in labels[k]["spellings"]],
+            "unbound indexed phrase")
+    seen=set()
+    for key in mention["exact_spelling"]:
+        label=labels[key]
+        require(label["lookup_id"]==key and label["member"]==block["member"]
+                and not label["semantic_resolution"],"foreign definition lookup")
+        matched=False
+        for identity in label["definition_ids"]:
+            require(identity in heads and identity not in seen,"missing or repeated definition link")
+            seen.add(identity)
+            h=heads[identity]
+            require(h["frame"]==label["scope"] and h["member"]==block["member"]
+                    and h["scope_status"]=="literal_scope_hypothesis","changed definition frame")
+            if h["head"]["text"]==literal:
+                matched=True
+                yield key,identity,h
+        require(matched,"no exact definition")
+
+
 def _modal_candidates(phrase, block, heads, labels):
     """Keep every same-case, same-range navigation alternative in its own frame."""
-    from .uscode_uslm import require, sha
-
     if not block:
         return []
     offset, surface = phrase[5], phrase[8].rstrip()
@@ -453,22 +478,11 @@ def _modal_candidates(phrase, block, heads, labels):
     for mention in block["mentions"]:
         if mention["range"] != part_range:
             continue
-        require(mention["span_sha256"] == sha(literal.encode()) and not mention["semantic_resolution"]
-                and set(mention["exact_spelling"]) <= set(mention["lookups"]), "unbound modal phrase")
-        for key in mention["exact_spelling"]:
-            label = labels[key]
-            require(label["member"] == block["member"] and literal in label["spellings"]
-                    and not label["semantic_resolution"], "foreign definition lookup")
-            for identity in label["definition_ids"]:
-                h = heads[identity]
-                require(h["frame"] == label["scope"] and h["member"] == block["member"]
-                        and h["scope_status"] == "literal_scope_hypothesis", "changed definition frame")
-                if h["head"]["text"] == literal:
-                    answers.append({"lookup": key, "range": part_range, "definition": identity,
-                                    "frame": h["frame"], "article": article,
-                                    "readings": [r["name"] for r in h["readings"]]})
+        for key,identity,h in _exact_definition_links(literal,mention,block,heads,labels):
+            answers.append({"lookup":key,"range":part_range,"definition":identity,
+                            "frame":h["frame"],"article":article,
+                            "readings":[r["name"] for r in h["readings"]]})
     return answers
-
 
 def _linked_bodies(bodies, body_report, navigation, nav):
     """Merge two ordered occurrence streams once. No case-folded or substring actor selection."""

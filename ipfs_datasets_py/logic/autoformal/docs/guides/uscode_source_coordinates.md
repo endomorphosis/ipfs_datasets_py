@@ -2397,6 +2397,83 @@ See `conflictByUse` and `conflictByIdentity` for two proofs from
 the same premises and `keepBoth` for a countermodel without the
 shared head.
 
+## Comparing definitions at actual uses
+
+```bash
+locations=("${contexts[@]}" --local-scopes "$OUT/local-scopes"
+    --local-scopes-sha256 "$(file_pin "$OUT/local-scopes/receipt.json")")
+"${usc[@]}" term-applications "${locations[@]}" --out "$OUT/term-applications"
+```
+
+This pass reuses the occurrence index and the typed definition library.
+Each use asks which hypotheses permit membership of a hypothetical
+individual. A mention alone supplies no evidence of membership. Earlier
+modal nominations are a subset of the search space and get no extra
+credit here. Exact spelling, an ancestor of the right type, a checked
+scope link and a directed template are all required. Same-block definitions,
+unresolved directions, missing positions and case-only spellings stay
+visible. Cross-references require their own transport assumption. The
+source block, inventory, sense, applicability and body facts have
+different evidence requirements.
+
+Follow a release occurrence through these files.
+
+1. `mentions.tsv.gz` lists every indexed occurrence, with its half-open
+   character range and the candidate set or reason for abstention. Column
+   names are in `summary.json`. Join the missing direction and scope
+   sequences as well as the located ones to the zero-based sequence
+   in the existing `terms.jsonl`.
+2. `sets.jsonl.gz` names the checked anchors of each candidate. Its
+   `profile` is an index into `summary.json`. `frames.flr.gz` carries
+   one F-Logic frame per set and direction. See the definitions ledger
+   for the exact description logic, FOL, TDFOL and deontic FOL bindings.
+3. Each row of `pattern` gives direction (0 equivalence, 1 exclusion,
+   2 inclusion), scope, defining endpoint and body. Identities are
+   numbered by first appearance within the candidate set. Check the
+   three readings of the bodies separately. `independent` assigns one
+   fact per occurrence, `endpoint` ties identical terminal clauses,
+   `phrase` ties identical interned phrases or numbered bodies.
+4. For each assignment assume all named clauses active. In `observed.tsv`
+   a C row gives the truth bits followed by every forced + or − and
+   unconstrained ?. An opposite pair is a minimal conflict for a shared
+   binary head. A `same` case contains one within a scope. A `bridge`
+   case needs a further identification across scopes. The remaining
+   cases permit a shared answer. `examples` records witnesses, minimal
+   opposite pairs and hypothetical deletions for a fixed answer. No
+   deletion is applied. G and U rows verify the candidate sets and
+   exact source use, including byte offsets.
+5. `USCodeApplications` proves this criterion for decidable membership,
+   with separate proofs by cases and by scope. Compiling the statements
+   and replaying the finite checks are separate observations. Neither
+   establishes that a person or use in the text meets any particular rule.
+
+For 119-102 the 469,575 indexed mentions gave 392,477 queries, 20,896
+distinct candidate sets and 62 comparison patterns after source checks.
+4,370 queries retain an unresolved exact alternative and 362,984 carry
+at least one source or representability flag. 77,098 had no query
+(48,415 without a direction, 19,435 case-only, 4,954 in a defining
+block, 3,472 with unsafe boundaries, 812 without a checked location
+and 10 inside a reference). No matching was inferred outside this index.
+
+| Body assumption | Uses admitting conflict | Distinct sets | Uses with an in-scope conflict | Uses with a cross-scope-only case |
+| --- | ---: | ---: | ---: | ---: |
+| Independent | 16,425 | 746 | 10,968 | 6,541 |
+| Shared endpoint | 16,233 | 721 | 10,874 | 6,414 |
+| Shared phrase | 15,392 | 676 | 10,874 | 5,472 |
+
+Of 17,477 uses with competing definitions, 7,102 span several
+scopes. The final columns overlap across different assignments. Every
+set has a compatible assignment in every profile. These are conditional
+witnesses. Do not treat uses of the same set as independent trials.
+Native Lean matched 418,959 rows (5,586 controls, 20,896 sets and
+392,477 uses) and printed 13 empty axiom reports.
+
+The 205,325 parts with a query include 89,701 with no prior direct
+reading. The union reaches 442,638/771,908. 329,270 have neither.
+Direct readings remain at 352,937 because an embedded query leaves
+the containing clause open. Look up the two indicators separately in
+`parts.tsv.gz`.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

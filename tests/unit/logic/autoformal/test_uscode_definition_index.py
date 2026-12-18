@@ -265,3 +265,23 @@ def test_archive_chains_require_one_parent_and_disjoint_order():
     assert not ci._ordered_locations([[b],[a]])
     assert not ci._ordered_locations([[a],[]])
     assert not ci._ordered_locations([])
+
+
+def test_exact_definition_links_reuse_every_same_frame_or_outer_spelling():
+    raw=[item(12,"Fruit"),item(13),item(15,node=3)]
+    heads={t["id"]:dict(t,scope_status="literal_scope_hypothesis") for t in raw}
+    labels={r["lookup_id"]:r for r in ci._scope_entries(raw)}
+    ctx=context("a fruit and FRUIT")
+    block=ci._block_links(ctx,{},ci._matchers(labels.values()),[],"7"*64)
+    exact,other=block["mentions"]
+    def links(mention=exact,word="fruit"):
+        return [i for _,i,_ in ci._exact_definition_links(word,mention,block,heads,labels)]
+    assert links()==[raw[2]["id"],raw[1]["id"]]
+    assert not links(other,"FRUIT")
+    for row in (dict(exact,lookups=exact["lookups"]*2),dict(exact,exact_spelling=[]),
+                dict(exact,semantic_resolution=True),dict(exact,span_sha256="8"*64)):
+        with pytest.raises(ValueError):
+            links(row)
+    labels[exact["lookups"][0]]["definition_ids"]*=2
+    with pytest.raises(ValueError,match="repeated"):
+        links()

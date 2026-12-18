@@ -11162,10 +11162,10 @@ def main : IO Unit := do
 '''
 
 
-def _part_compressed(local, source, name):
+def _part_compressed(local, source, name, *, ledger="part_census"):
     import gzip
-    with (local["part_census"]/name).open("rb") as raw:
-        require(hashlib.file_digest(raw, "sha256").hexdigest() == source.header("part_census")["files"][name],
+    with (local[ledger]/name).open("rb") as raw:
+        require(hashlib.file_digest(raw, "sha256").hexdigest() == source.header(ledger)["files"][name],
                 "changed part file")
         raw.seek(0)
         with gzip.GzipFile(fileobj=raw) as f:
@@ -11970,4 +11970,559 @@ def local_scope_bindings(*,local_scopes,local_scopes_sha256,**local):
             and not any(result[k] for k in ("independent_review_required","implicit_edges_counted",
                                              "source_conflict_asserted","whole_parse_verified")),
             "changed scope evidence")
+    return result,objects,exe
+
+
+_TERM_USE_SCHEMA = "legal-uslm-term-applications/v1"
+
+
+def _application_sources(local,source):
+    """Rejoin the same term, lexical and location ledgers, including every negative result."""
+    from . import corpus_index as index
+    nav=_pinned_json(local["navigation"]/"manifest.json",local["navigation_sha256"])
+    heads,labels,stream=index._linked_bodies(local["bodies"],source.header("bodies"),local["navigation"],nav)
+    terms=list(_meaning_records(local["meanings"],local["meanings_sha256"],local=local))
+    ids={}
+    for t in terms:
+        name=t["id"]
+        h=heads.get(name)
+        require(h is not None and (h["definition_id"],h["frame"],h["head"],h["member"],h["block"],
+                h["scope_status"],h["hypothesis_sha256"])==(name,t["frame"],t["head"],t["member"],
+                t["block"],t["scope"]["status"],t["original_sha256"]),"term index drift")
+        ids[name]=t
+    require(heads.keys()==ids.keys() and nav["definitions_sha256"]==local["definitions_sha256"] and
+            nav["graphs_sha256"]==local["graphs_sha256"],"incompatible index source")
+    roots=defaultdict(set)
+    for raw in _part_compressed(local,source,"links.jsonl.gz",ledger="local_scopes"):
+        edge=json.loads(raw)
+        for v in edge["terms"]:
+            if not v["bound"]:
+                continue
+            seq=v["sequence"]
+            t=terms[seq]
+            require(t["id"]==v["id"] and edge["member"]==t["member"] and t["block"]==edge["block"] and
+                    edge["offset"]==t["part"][0] and edge["target_sha256"]==t["block_sha256"] and
+                    sha(wire(t))==v["term_sha256"] and all(t[k]==v[k] for k in ("frame","terminal","label_key",
+                    "body_key","scope_key","interpretation")) and edge["source"] not in roots[seq],
+                    "changed scope evidence for term")
+            roots[seq].add(edge["source"])
+    counts=source.header("local_scopes")["counts"]
+    require(len(roots)==counts["distinct_bound_terms"] and sum(map(len,roots.values()))==counts["term_bound"],
+            "incomplete use origins")
+    return heads,labels,ids,roots,stream,nav
+
+
+def _application_parts(local,source,stream):
+    """One pass of the book, the occurrence index and the existing direct-part ledger."""
+    inventory=u.open_inventory(local["inventory"],manifest_sha256=local["inventory_sha256"])
+    roster=_part_compressed(local,source,"parts.tsv.gz",ledger="local_scopes")
+    contexts=(ctx for entry in inventory["members"] for ctx in u.contexts(local["inventory"],entry))
+    for ctx,(m,b,text,pieces,block) in zip(contexts,stream,strict=True):
+        r=ctx.row
+        require(m==ctx.member and b==r["block"] and text==r["text"] and
+                (r["node"],r["owner"] or 0,r["char"],r["utf8"])==pieces[0][1:5] and
+                (not block or (block["status_in_path"]==r["status_in_path"] and block["id"]==ctx.key)),
+                "displaced use block")
+        slots=[]
+        before=None
+        prior=new=0
+        for p in pieces:
+            if p[7] not in ("s","f"):
+                continue
+            cells=next(roster,b"").decode().removesuffix("\n").split("\t")
+            require(len(cells)==7 and cells[:3]==[m,str(b),str(p[5])] and
+                    (not before or cells[6]==before) and cells[4] in ("0","1"),"stale scope mask")
+            before=cells[6]
+            mask,site,edges=map(int,cells[3:6])
+            require(0<=mask<1<<len(_DIRECT_SOURCES) and edges>=0,"incorrect scope mask")
+            prior+=bool(mask)
+            new+=bool(site and not mask)
+            slots.append((p,mask|(site<<len(_DIRECT_SOURCES))))
+        status=_part_transition(before or "blank",prior,new,len(slots))
+        yield ctx,block,slots,status
+    require(next(roster,None) is None,"unread scope mask")
+
+
+def _application_candidates(ctx,block,mention,heads,labels,terms,roots):
+    """An exact spelling nominates every source-bound alternative with the same head."""
+    from . import corpus_index as index
+    row=ctx.row
+    text=row["text"]
+    lo,hi=mention["range"]
+    require(block["member"]==ctx.member and block["block"]==row["block"] and
+            block["source_sha256"]==row["sha256"] and type(lo) is type(hi) is int and 0<=lo<hi<=len(text)
+            and mention["utf8"]==[len(text[:lo].encode()),len(text[:hi].encode())],
+            "displaced use coordinates")
+    word=text[lo:hi]
+    path={a["node"]:a["type"] for a in ctx.path}
+    exact=[]
+    gaps=defaultdict(list)
+    for key,identity,_ in index._exact_definition_links(word,mention,block,heads,labels):
+        t=terms[identity]
+        label=labels[key]
+        require(t["member"]==ctx.member and t["head"]["text"]==word and t["frame"]==label["scope"] and
+            t["scope"]["status"]=="literal_scope_hypothesis" and t["scope"]["node"]==label["node"]
+            and path.get(label["node"])==label["node_kind"] and not label["semantic_resolution"],
+            "definition outside use scope")
+        seq=t["sequence"]
+        if not t["terminal"]:
+            gaps["unresolved"].append(seq)
+        elif seq not in roots:
+            gaps["unlocated"].append(seq)
+        else:
+            target=terms[t["terminal"]]
+            require(target["id"]==target["terminal"] and t["body_key"]==target["body_key"] and
+                    t["interpretation"]==target["interpretation"] and t["body_key"] is not None,
+                    "different use endpoint")
+            exact.append(t)
+    exact.sort(key=lambda t:t["sequence"])
+    return exact,dict(gaps)
+
+
+def _application_query(ctx,block,slots,mention,choices,gaps,terms):
+    """A guarded query leaves every competing assignment and missing candidate visible."""
+    row=ctx.row
+    lo,hi=mention["range"]
+    covered=[(p,mask) for p,mask in slots if p[5]<=lo and hi<=p[5]+len("".join(p[8:11]))]
+    require(len(covered)<=1,"overlapping source parts")
+    p,mask=covered[0] if covered else (None,0)
+    if not row["owner"] or row["status_in_path"]:
+        reason="inactive_or_unowned"
+    elif not p:
+        reason="part_boundary"
+    elif not mention["exact_spelling"]:
+        reason="case_only"
+    elif not choices:
+        reason="no_direction" if "unlocated" not in gaps else "no_location"
+    elif p[6] & (8|16|128|256):
+        reason="uncertain_boundary"
+    elif any(lo<ref["range"][1] and hi>ref["range"][0] for ref in block["references"]):
+        reason="inside_reference"
+    elif any(t["member"]==ctx.member and row["block"]==t["block"] for v in choices
+             for t in (v,*(terms[k] for k in v["chain"]))):
+        reason="defining_block"
+    elif len(choices)>12:
+        reason="wide_set"
+    else:
+        reason=None
+    return p,mask,reason
+
+
+def _use_groups(controls,patterns,writer,expected):
+    """Test distinct query shapes once. Store all head answers and minimal cores by term position."""
+    from . import legal_relational_contrast as contrast
+    groups=[]
+    for shape,j in patterns.items():
+        require(j==len(groups),"unstable use profile")
+        ops=",".join(":".join(map(str,row)) for row in shape)
+        writer.extend(_tsv("P",j,ops))
+        profiles=contrast._application_models(shape,controls)
+        for mode,item in profiles.items():
+            for bits,pos,neg,tag in item.pop("probes"):
+                truth="".join(str(int(x)) for x in bits)
+                writer.extend(_tsv("C",j,mode,truth))
+                ar="".join("+" if i in pos else "-" if i in neg else "?" for i in range(len(bits)))
+                expected.extend(_tsv("C",j,mode,truth,ar,tag))
+        groups.append(dict(index=j,pattern=shape,comparisons=profiles))
+    return groups
+
+
+def _application_summary(groups,queries,counts):
+    from . import legal_relational_contrast as contrast
+    for j,group in enumerate(groups):
+        stats=queries[j]
+        group["uses"]=stats["uses"]
+        group["candidate_sets"]=stats["groups"]
+        group["with_remaining_gaps"]=stats["partial"]
+        require(stats["uses"]>=stats["groups"]>0 and stats["partial"]<=stats["uses"],"unused application")
+        for mode in contrast._APPLICATION_MODES:
+            detail=group["comparisons"][mode]
+            rows=detail["counts"]
+            n=detail["assignments"]
+            counts["tests"]+=n
+            same,bridge=rows.get("same",0),rows.get("bridge",0)
+            for key,value in (("conditional",same+bridge),("inside_scope",same),("between_scopes_only",bridge),
+                              ("positive",rows.get("positive")),("negative",rows.get("negative")),
+                              ("undecided",rows.get("open")),("compatible",detail["compatible"])):
+                if value:
+                    counts[mode+":"+key]+=stats["uses"]
+                    counts[mode+":"+key+"_sets"]+=stats["groups"]
+
+
+def _application_sweep(local,out):
+    from . import legal_relational_contrast as contrast
+
+    source=_modal_sources(local)
+    heads,labels,terms,roots,stream,nav=_application_sources(local,source)
+    controls=source.json("local_scopes","summary.json")["controls"]
+    patterns,sets={},{}
+    probes=defaultdict(Counter)
+    observed=bytearray()
+    ledger=bytearray()
+    titles=defaultdict(Counter)
+    used=set()
+    def codes(seq):
+        return ",".join(map(str,seq)) or "-"
+    with (_gzip_output(out/"mentions.tsv.gz") as mentions, _gzip_output(out/"parts.tsv.gz") as roster,
+          _gzip_output(out/"sets.jsonl.gz") as contexts, _gzip_output(out/"frames.flr.gz") as frames):
+        for ctx,block,slots,status in _application_parts(local,source,stream):
+            m,row=ctx.member,ctx.row
+            b=row["block"]
+            tally=titles[m]
+            tally["blocks"]+=1
+            tally["before:"+status]+=1
+            related=Counter()
+            items=block["mentions"] if block else ()
+            tally["term_blocks"]+=bool(items)
+            last=(-1,-1)
+            for mention in items:
+                lo,hi=mention["range"]
+                require((lo,hi)>last,"displaced or repeated term use")
+                last=(lo,hi)
+                xs,gaps=_application_candidates(ctx,block,mention,heads,labels,terms,roots)
+                p,mask,why=_application_query(ctx,block,slots,mention,xs,gaps,terms)
+                ids=tuple(t["sequence"] for t in xs)
+                tally["mentions"]+=1
+                tally["indexed:"+mention["lexical_status"]]+=1
+                tally["resolved_exact_links"]+=len(xs)
+                tally["unresolved_links"]+=len(gaps.get("unresolved",()))
+                tally["unlocated_links"]+=len(gaps.get("unlocated",()))
+                tally["unlocated_mentions"]+="unlocated" in gaps
+                tally["with_partial_scope"]+=bool(xs and gaps)
+                tally["has_direction"]+=bool(xs or "unlocated" in gaps)
+                tally["has_location"]+=bool(xs)
+                k=pid="-"
+                if why:
+                    tally["open"]+=1
+                    tally["gap:"+why]+=1
+                else:
+                    require(xs and p and p[5]<=lo<hi,"empty use")
+                    start=p[5]
+                    tally["queries"]+=1
+                    tally["query_links"]+=len(xs)
+                    tally["competing"]+=len(xs)>1
+                    tally["multi_scope"]+=len({t["scope_key"] for t in xs})>1
+                    tally["partial"]+=bool(gaps)
+                    tally["flagged"]+=bool(p[6])
+                    tally["transport"]+=any(t["chain"] for t in xs)
+                    related[start]+=1
+                    if ids not in sets:
+                        shape=contrast._application_pattern(xs)
+                        pid=patterns.setdefault(shape,len(patterns))
+                        k=len(sets)
+                        sets[ids]=(k,pid)
+                        probes[pid]["groups"]+=1
+                        used.update(ids)
+                        label=xs[0]["label_key"]
+                        descriptors=",".join(f'{t["scope_key"]}:{terms[t["terminal"]]["sequence"]}:'
+                                             f'{t["body_key"]}:{t["template_index"]}' for t in xs)
+                        ledger.extend(_tsv("G",m,k,pid,codes(ids)))
+                        observed.extend(_tsv("G",m,k,pid,label,descriptors))
+                        refs=[]
+                        for j,t in enumerate(xs):
+                            seq=t["sequence"]
+                            fields=dict(address="c"+str(t["scope_key"]),clause="occ"+str(seq),head="h"+str(label),
+                                        pattern="p"+str(pid),role="r"+str(j))
+                            fact,_=contrast._slot_frame(f"use{k}r{j}",fields)
+                            frames.write((fact+"\n").encode())
+                            refs.append(dict(sequence=seq,roots=sorted(roots[seq]),frame_sha256=sha(fact.encode()),
+                                conditional="USCodeApplications.sharedReference",slot=t["slot_values"]))
+                        contexts.write(wire(dict(index=k,member=m,heads=refs,profile=pid,whole_scope_checked=False,
+                            assumptions=["meaning_at_use","scope_activation","same_subject_for_shared_probe",
+                                         "body_assignment","transport_for_references"],**_LIMITS)))
+                    k,pid=sets[ids]
+                    probes[pid]["uses"]+=1
+                    probes[pid]["partial"]+=bool(gaps)
+                    ledger.extend(_tsv("U",m,b,start,lo,hi,k))
+                    observed.extend(_tsv("U",m,b,start,lo,hi,k,row["node"],row["owner"],p[6],
+                        row["char"]+lo,row["utf8"]+mention["utf8"][0],row["utf8"]+mention["utf8"][1],
+                        row["text"][lo:hi]))
+                mentions.write(_tsv(m,b,lo,hi,p[5] if p else "-",mask,why or "query",k,pid,
+                    codes(ids),codes(gaps.get("unresolved",())),codes(gaps.get("unlocated",()))))
+            old=added=0
+            for p,mask in slots:
+                start=p[5]
+                n=related.get(start,0)
+                old+=bool(mask)
+                added+=bool(n and not mask)
+                tally["parts"]+=1
+                tally["query_parts"]+=bool(n)
+                tally["query_part_repeats"]+=max(n-1,0)
+                roster.write(_tsv(m,b,start,mask,n,status))
+            tally["new_query_parts"]+=added
+            tally["prior_direct"]+=old
+            tally["query_blocks"]+=bool(related)
+            tally["new_query_blocks"]+=status=="untouched" and bool(related)
+            tally["union:"+_part_transition(status,old,added,len(slots))]+=1
+    counts=Counter(used_terms=len(used),sets=len(sets),patterns=len(patterns))
+    for title in titles.values():
+        counts.update(title)
+    driver,answer=bytearray(),bytearray()
+    groups=_use_groups(controls,patterns,driver,answer)
+    _application_summary(groups,probes,counts)
+    driver.extend(ledger)
+    answer.extend(observed)
+    counts["rows"]=answer.count(b"\n")
+    counts["direct_or_query"]=counts["prior_direct"]+counts["new_query_parts"]
+    counts["neither"]=counts["parts"]-counts["direct_or_query"]
+    _check_application_counts(counts,source.header("local_scopes")["counts"],nav["counts"])
+    summary=dict(counts=counts,members=titles,profiles=groups,body_modes=list(contrast._APPLICATION_MODES),
+        mask_sources=[*_DIRECT_SOURCES,"local_scopes"],part_columns=["member","block","offset","mask","queries","state"],
+        mention_columns=["member","block","lo","hi","offset","mask","result","set","profile",
+                         "located","direction_open","location_open"],templates=source.json("meanings","formulas.json"),
+        profiles_relative_to="Position in the sequence of candidate definition IDs at that use. All assumed active. "
+            "No claim of legal identity, truth of the defining bodies or closure of missing alternatives.")
+    (out/"summary.json").write_bytes(wire(summary))
+    (out/"applications.tsv").write_bytes(driver)
+    files={k:file_sha(out/k) for k in ("applications.tsv","summary.json","frames.flr.gz","sets.jsonl.gz",
+                                     "mentions.tsv.gz","parts.tsv.gz")}
+    return files,bytes(driver),bytes(answer),counts
+
+
+def _check_application_counts(counts,prior,nav):
+    from . import legal_relational_contrast as contrast
+    c=Counter(counts)
+    states=("untouched","direct","mixed","block_only","blank")
+    require(c["mentions"]==nav["mentions"]==c["open"]+c["queries"] and c["term_blocks"]==nav["term_blocks"]
+            and all(c["indexed:"+k]==nav["mention:"+k] for k in ("resolved","ambiguous","multiple_frames"))
+            and c["blocks"]==prior["blocks"]==sum(c["union:"+s] for s in states)
+            and all(c["before:"+s]==prior["after:"+s] for s in states)
+            and c["before:untouched"]==c["union:untouched"]+c["new_query_blocks"]
+            and c["prior_direct"]==prior["direct_parts"] and c["parts"]==prior["parts"]
+            and c["parts"]==c["direct_or_query"]+c["neither"]
+            and c["direct_or_query"]==c["prior_direct"]+c["new_query_parts"]
+            and c["queries"]==c["query_parts"]+c["query_part_repeats"]
+            and 0<=c["new_query_blocks"]<=c["new_query_parts"]<=c["query_parts"]
+            and c["multi_scope"]<=c["competing"]<=c["queries"]<=c["has_location"]<=c["has_direction"]
+            and c["used_terms"]<=prior["distinct_bound_terms"] and c["query_links"]<=c["resolved_exact_links"]
+            and c["rows"]==c["queries"]+c["sets"]+c["tests"] and 0<c["patterns"]<=c["sets"]<=c["queries"]
+            and all(c[k+":conditional"]<=c["competing"] and c[k+":between_scopes_only"]<=c["multi_scope"]
+                    and c[k+":compatible"]==c["queries"] and c[k+":compatible_sets"]==c["sets"]
+                    for k in contrast._APPLICATION_MODES),"changed term application census")
+
+
+def _application_reader():
+    """One native read of committed term slots, local edges, exact use ranges and all Boolean controls."""
+    reader=_address_reader().split("structure Anchor where",1)[0].replace(
+        "import USCodeLocalScope","import USCodeApplications")
+    return reader+r'''
+abbrev Shape := List (Nat × Nat × Nat × Nat)
+abbrev TermData := Array (String × List String)
+abbrev Scoped := Std.HashMap Nat String
+
+structure Candidates where
+  label : String
+  outside : List Nat
+
+def profileLine (s : String) : Option (Nat × Nat × Nat × Nat) := do
+  let [a,b,c,d] ← (s.splitOn ":").mapM String.toNat? | none
+  guard (a < 3)
+  return (a,b,c,d)
+
+def controlLine (profile : Shape) (j mode truth : String) : Option String := do
+  let facts ← truth.toList.mapM binary
+  guard (facts.length == profile.length && ["independent","endpoint","phrase"].contains mode)
+  let mut pos := []
+  let mut neg := []
+  let mut support := ""
+  let mut ties : List (Nat × Bool) := []
+  for ((index,scope,target,body),value) in profile.zip facts do
+    if mode != "independent" then
+      let key := if mode=="endpoint" then target else body
+      if let some b := ties.lookup key then guard (value == b)
+      ties := (key,value)::ties
+    let formula ← formulas[index]?
+    let yes := evaluate (Point value true) formula 0
+    let no := evaluate (Point value false) formula 0
+    guard (yes || no)
+    if !no then pos := scope :: pos
+    if !yes then neg := scope :: neg
+    support := support ++ (if !no then "+" else if !yes then "-" else "?")
+  let tag := if pos.any (fun n => neg.contains n) then "same"
+             else if !pos.isEmpty && !neg.isEmpty then "bridge"
+             else if !pos.isEmpty then "positive" else if !neg.isEmpty then "negative" else "open"
+  return String.intercalate "\t" ["C",j,mode,truth,support,tag]
+
+def profileKeys (xs : List Nat) : List Nat :=
+  let names := xs.eraseDups
+  xs.map (fun v => names.idxOf v)
+
+def useGroup (m : String) (parts : Array Segment) (terms : TermData) (pid group : String)
+    (located : Scoped) (keys : List Nat) (shape : Shape) : Option (Candidates × String) := do
+  guard (keys.length == shape.length && keys.length > 0 && keys.length ≤ 12)
+  let mut label := ""
+  let mut hid := none
+  let mut descriptions := #[]
+  let mut outside := []
+  let mut actual := #[]
+  let mut last := none
+  for i in keys do
+    if let some n := last then guard (i > n)
+    last := some i
+    guard (located[i]? == some m)
+    let (member,fields) ← terms[i]?
+    guard (member == m)
+    let (item,_) ← inspectTerm parts m i fields
+    let body ← item.body
+    let _ ← validTemplate (opName item.direction) item.direction
+    if let some k := hid then
+      guard (item.spelling == label && item.label == k)
+    else
+      label := item.spelling
+      hid := some item.label
+    for j in i::item.chain do
+      let (region,info) ← terms[j]?
+      if region == m then
+        let b ← info.head?.bind String.toNat?
+        outside := b :: outside
+    let (_,endInfo) ← terms[item.targetId]?
+    let [_b,_hs,_he,_cs,_ce,_bs,_be,_hk,_fk,_ok,tailBody,op,"-"] := endInfo | none
+    guard (tailBody.toNat? == some body && op == opName item.direction)
+    actual := actual.push (item.direction,item.scope,item.targetId,body)
+    descriptions := descriptions.push (String.intercalate ":" [toString item.scope,toString item.targetId,
+                                                 toString body,toString item.direction])
+  let xs := actual.toList
+  guard (xs.map Prod.fst == shape.map Prod.fst)
+  guard (profileKeys (xs.map (·.2.1)) == shape.map (·.2.1))
+  guard (profileKeys (xs.map (·.2.2.1)) == shape.map (·.2.2.1))
+  guard (profileKeys (xs.map (·.2.2.2)) == shape.map (·.2.2.2))
+  let h ← hid
+  let desc := String.intercalate "," descriptions.toList
+  return (⟨label,outside⟩,String.intercalate "\t" ["G",m,group,pid,toString h,desc])
+
+def readUse (m : String) (ps : Std.HashMap (Nat × Nat) Part) (groups : Array Candidates)
+    (base : Nat) (line : List String) : Option String := do
+  let [bn,o,a,b,g] := line | none
+  let [block,start,lo,hi,j] ← line.mapM String.toNat? | none
+  let p ← ps[(block,start)]?
+  guard (p.owner > 0 && p.flags &&& 408 == 0 && base ≤ j)
+  let entry ← groups[j-base]?
+  let text := p.form.source
+  guard (!entry.outside.contains block && start ≤ lo && lo < hi && hi ≤ start+text.length)
+  let word := sliceRole text (lo-start) (hi-start)
+  guard (entry.label == word)
+  let x := p.charPos + (lo-start)
+  let y := p.bytePos + (text.take (lo-start)).utf8ByteSize
+  return String.intercalate "\t" ["U",m,bn,o,a,b,g,toString p.node,toString p.owner,toString p.flags,
+                                  toString x,toString y,toString (y+word.utf8ByteSize),word]
+
+def readLocated : IO Scoped := do
+  let mut result : Scoped := {}
+  for row in USCodeLocalScope.data.toSlice.split '\n' do
+    if let ["T",m,_,_,_,_,_,ids] := row.toString.splitOn "\t" then
+      if ids != "-" then
+        for key in ids.splitOn "," do
+          let some i := key.toNat? | throw (IO.userError "bad term index")
+          result := result.insert i m
+  return result
+
+def main : IO Unit := do
+  let located ← readLocated
+  let mut terms : TermData := #[]
+  for row in USCodeMeanings.data.toSlice.split '\n' do
+    if let "T" :: j :: m :: termFields := row.toString.splitOn "\t" then
+      unless j.toNat? == some terms.size do throw (IO.userError "term ordering")
+      terms := terms.push (m,termFields)
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut shapes : Array Shape := #[]
+    let mut rows : Std.HashMap String (Array String) := {}
+    for line in USCodeApplications.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      let word := line.toString
+      match word.splitOn "\t" with
+      | ["P",pid,desc] =>
+        let some shape := (desc.splitOn ",").mapM profileLine | throw (IO.userError "bad pattern")
+        unless pid.toNat? == some shapes.size do throw (IO.userError "pattern order")
+        shapes := shapes.push shape
+      | ["C",pid,mode,truth] =>
+        let some shape := pid.toNat?.bind (fun j => shapes[j]?) | throw (IO.userError "bad control")
+        let some view := controlLine shape pid mode truth | throw (IO.userError "bad support")
+        h.putStrLn view
+      | _ :: m :: _ => rows := rows.alter m (fun v => some ((v.getD #[]).push word))
+      | _ => throw (IO.userError "bad application input")
+    let mut base := 0
+    for book in books do
+      let m := book.member
+      let inputs := rows.getD m #[]
+      if !inputs.isEmpty then
+        let init : Array Segment × Std.HashMap (Nat × Nat) Part := (#[],{})
+        let (blocks,parts) ← book.foldM init fun (bs,ps) p lf => do
+          let bs ← appendPart bs p lf
+          return (bs,ps.insert (p.block,p.offset) p)
+        let mut groups := #[]
+        for line in inputs do
+          match line.splitOn "\t" with
+          | ["G",_,k,pid,s] =>
+            let some ids := (s.splitOn ",").mapM String.toNat? | throw (IO.userError "invalid references")
+            let some shape := pid.toNat?.bind (fun j => shapes[j]?) | throw (IO.userError "bad group")
+            let some (item,view) := useGroup m blocks terms pid k located ids shape |
+              throw (IO.userError ("incompatible group " ++ m ++ ":" ++ k))
+            unless k.toNat? == some (base+groups.size) do throw (IO.userError "set order")
+            groups := groups.push item
+            h.putStrLn view
+          | "U"::_::args =>
+            let some answer := readUse m parts groups base args | throw (IO.userError ("invalid range " ++ line))
+            h.putStrLn answer
+          | _ => throw (IO.userError "bad application")
+        base := base+groups.size
+      rows := rows.erase m
+      IO.println m
+    unless rows.isEmpty do throw (IO.userError "unknown use member")
+'''
+
+
+def build_term_applications(*,out,**local):
+    """Compare in-place definition uses and query all supported alternatives on the same facts."""
+    from . import legal_relational_contrast as contrast, corpus_index as index
+    parent,objects,exe=local_scope_bindings(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    files,data,expected,counts=_application_sweep(local,out)
+    code,paths=contrast._application_proofs()
+    build=_import_local({**objects,"applications.tsv":data},code,paths,executable=exe,
+                         binaries=parent["binaries"],module="USCodeApplications",out=out)
+    replay=(_compiled_replay(objects,receipt=build,script_source=_application_reader(),expected=expected,
+                 out=out,executable=exe) if build["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={**build,**_tree_pins(local),**_LIMITS,"schema":_TERM_USE_SCHEMA,
+        "counts":counts,"objects":len(objects),"files":files,"source_archive":parent["source_archive"],
+        "producer":file_sha(Path(__file__)),"producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast,index)},
+        "scope":"Each queried occurrence uses conditional definition rules and hypothetical body values. "
+                "No surrounding assertion, complete set of meanings or choice of assignment inferred.",
+        "independent_review_required":False,"credited_as_complete_clause":False,"source_conflict_asserted":False,
+        "whole_parse_verified":False,"import_passed":build["passed"],"dispatch":replay,
+        "passed":build["passed"] and replay["passed"] and replay["rows"]==counts["rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_term_applications(*,applications,applications_sha256,**local):
+    """Reopen the exact in-place bindings, competing memberships and source chain."""
+    from . import legal_relational_contrast as contrast
+    parent,objects,exe=local_scope_bindings(**local)
+    result=_checked_capture(applications,applications_sha256,parent={**_tree_pins(local),
+        "source_archive":parent["source_archive"]},schema=_TERM_USE_SCHEMA,module="USCodeApplications",
+        binaries=parent["binaries"],inputs=objects)
+    src=_modal_sources(local)
+    summary=_pinned_json(applications/"summary.json",result["files"]["summary.json"])
+    nav=_pinned_json(local["navigation"]/"manifest.json",local["navigation_sha256"])
+    code,paths=contrast._application_proofs()
+    counts=result["counts"]
+    _check_application_counts(counts,parent["counts"],nav["counts"])
+    expected,controls=[],src.json("local_scopes","summary.json")["controls"]
+    for i,group in enumerate(summary["profiles"]):
+        profile=contrast._application_models(group["pattern"],controls)
+        for row in profile.values():
+            row.pop("probes")
+        require(group["index"]==i and group["comparisons"]==profile,"different competing term models")
+        expected.append(group["uses"])
+    require(sum(expected)==counts["queries"] and len(expected)==counts["patterns"] and
+            result["source_sha256"]==sha(code.encode()) and result["theorems_sha256"]==sha(wire(paths))
+            and result["dispatch"]["source_sha256"]==sha(_application_reader().encode())
+            and result["dispatch"]["rows"]==counts["rows"] and summary["counts"]==counts
+            and summary["body_modes"]==list(contrast._APPLICATION_MODES)
+            and summary["mask_sources"]==[*_DIRECT_SOURCES,"local_scopes"]
+            and summary["templates"]==src.json("meanings","formulas.json")
+            and not any(result[k] for k in ("independent_review_required","credited_as_complete_clause",
+                                             "source_conflict_asserted","whole_parse_verified")),
+            "changed term applications")
     return result,objects,exe

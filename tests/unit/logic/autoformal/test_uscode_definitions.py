@@ -1552,3 +1552,60 @@ def test_repeated_inline_gate_does_not_launder_block_level_grounding(tmp_path):
                 {op:dict(index=2,program=["definition",0,"collective",op,"",""])},arc)
     assert not joined and edge["terms"][0]["gap"]=="other_location"
     assert "lemma" not in edge["terms"][0]
+
+
+def test_application_requires_scope_link_literal_path_and_live_terminal(tmp_path):
+    ctx,_,_=example(tmp_path,"An étoile is a fruit.",definition=False)
+    r=ctx.row
+    a=r["text"].index("fruit")
+    coords=d._span(r["text"],a,a+5)
+    item=dict(range=[a,a+5],span_sha256=u.sha(b"fruit"),lookups=["key"],
+              exact_spelling=["key"],semantic_resolution=False,utf8=[coords["utf8_start"],coords["utf8_end"]])
+    block=dict(member=ctx.member,block=r["block"],source_sha256=r["sha256"],mentions=[item],references=[])
+    h=dict(head={"text":"fruit"},member=ctx.member,scope_status="literal_scope_hypothesis",frame="f")
+    ids=["one","two","three"]
+    heads={k:h for k in ids}
+    labels={"key":dict(member=ctx.member,lookup_id="key",scope="f",node=r["owner"],node_kind="section",
+            spellings=["fruit"],semantic_resolution=False,definition_ids=ids)}
+    terms={k:dict(h,scope=dict(node=r["owner"],status=h["scope_status"]),sequence=j,
+               interpretation="inclusion",body_key=0,terminal=k if j!=2 else None,id=k,block=1,chain=[])
+           for j,k in enumerate(ids)}
+    def bind(mention=item):
+        return d._application_candidates(ctx,block,mention,heads,labels,terms,{0:{"scope"}})
+    choices,gaps=bind()
+    assert choices==[terms["one"]] and gaps=={"unlocated":[1],"unresolved":[2]}
+    with pytest.raises(ValueError,match="displaced use"):
+        bind(dict(item,utf8=item["range"]))
+    part,_=_scope_example(ctx)
+    def check(p=part,links=block):
+        return d._application_query(ctx,links,[(p,11)],item,choices,gaps,terms)
+    assert check()==(part,11,None)
+    assert check(links=dict(block,references=[dict(range=[a,a+1])]))[-1]=="inside_reference"
+    assert check((*part[:6],256,*part[7:]))[-1]=="uncertain_boundary"
+    assert check((*part[:8],"An étoile"))[-1]=="part_boundary"
+    terms["one"]["block"]=r["block"]
+    assert check()[-1]=="defining_block"
+    labels["key"]["node_kind"]="chapter"
+    with pytest.raises(ValueError,match="outside use"):
+        bind()
+
+
+def test_application_readback_uses_compiled_terms_and_rejects_a_changed_input(tmp_path):
+    import gzip
+    table=tmp_path/"parts.tsv.gz"
+    table.write_bytes(gzip.compress(b"row\n",mtime=0))
+    class Source:
+        def header(self,k):
+            assert k=="local_scopes"
+            return {"files":{"parts.tsv.gz":pin}}
+    pin=u.file_sha(table)
+    def read():
+        return list(d._part_compressed({"local_scopes":tmp_path},Source(),"parts.tsv.gz",ledger="local_scopes"))
+    assert read()==[b"row\n"]
+    table.write_bytes(gzip.compress(b"new\n",mtime=0))
+    with pytest.raises(ValueError,match="changed part"):
+        read()
+    code=d._application_reader()
+    for part in ("inspectTerm","USCodeLocalScope.data","USCodeMeanings.data","USCodeApplications.data",
+                 "evaluate (Point value","located[i]?","entry.label == word","profileKeys","readUse"):
+        assert part in code
