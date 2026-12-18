@@ -187,6 +187,40 @@ def test_controlled_absolute_deadline_cannot_be_changed(entry, literal, conditio
     assert all(not path.endswith(".lean") for path, _ in preparation.files)
 
 
+@pytest.mark.parametrize("entry", ["skeleton", "qualification", "gate"])
+@pytest.mark.parametrize("kept_deadline", [True, False], ids=["date-kept", "date-omitted"])
+@pytest.mark.parametrize("source_text", [
+    pytest.param(_CONTROLLED_ABSOLUTE_NORM[:-1], id="incomplete-temporal-clause"),
+    pytest.param(_CONTROLLED_ABSOLUTE_NORM + ' Additional: "archive the record".', id="unconsumed-clause"),
+])
+def test_malformed_controlled_absolute_source_cannot_fall_back(entry, kept_deadline, source_text):
+    literal = "before 2000-03-01" if kept_deadline else ""
+    row = controlled_absolute_candidate(literal)
+    row["source_text"] = source_text
+    row["source_sha256"] = hashlib.sha256(source_text.encode()).hexdigest()
+    refusal = "controlled absolute calendar source did not parse completely"
+    if entry == "skeleton":
+        with pytest.raises(ValueError, match=refusal):
+            calendar.interpretation_skeleton(row)
+        return
+    if kept_deadline:
+        projection, mapping, _ = previous._mapping(row)
+        skeleton = calendar._interpretation_skeleton(row, projection, mapping, None)
+    else:
+        skeleton = previous.interpretation_skeleton(row)
+    sidecar = _filled_calendar_interpretation(skeleton)
+    if entry == "qualification":
+        with pytest.raises(ValueError, match=refusal):
+            calendar.prepare_canonical_qualified(row, sidecar)
+        return
+    preparation = gate.prepare_qualified_legal([{"candidate": row, "interpretation": sidecar}],
+        toolchain="leanprover/lean4:v4.34.1")
+    manifest = preparation.to_dict()
+    assert manifest["status"] == "blocked"
+    assert manifest["candidates"][0]["reason"] == refusal
+    assert all(not path.endswith(".lean") for path, _ in preparation.files)
+
+
 def test_controlled_absolute_deadline_retains_scope_and_exact_producer_pins():
     row = controlled_absolute_candidate()
     sidecar = interpreted(row)

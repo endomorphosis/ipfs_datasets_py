@@ -1,5 +1,48 @@
 # Current handoff
 
+## Export blank review guides from retained official XML
+
+The source census CLI can recreate a blank review packet from a saved
+OLRC preparation. Select the input, custody and manifest digests
+independently and use a fresh output directory.
+
+```sh
+python scripts/ops/legal_ir/census_uscode_sources.py official-xml-review-packets \
+  --review-directory "$REVIEW_DIR" \
+  --expected-review-inputs-sha256 "$INPUT_SHA256" \
+  --expected-source-custody-sha256 "$CUSTODY_SHA256" \
+  --expected-preparation-manifest-sha256 "$RETAINED_MANIFEST_SHA256" \
+  --output-directory "$PACKET_DIR"
+```
+
+For a new producer revision also provide
+`--expected-retained-preparation-file-sha256` and
+`--expected-current-preparation-manifest-sha256`. The original ordered
+requests must match exactly. The new subjects require their own reviews.
+
+An offline comparison of the retained Title 10 files confirmed five
+unchanged requests, five different subjects and three official documents.
+Preparation manifest
+`1302e396c5b4513159f3553e10ed13db742a73cf27fd6222bd7ed684d3fb53ef`
+matches packet file
+`2aa468803367b8bdaec4f45331877021ef7bb7e088e4427c65aff091a9607ad3`.
+All 45 active answers are blank and 35 questions are deferred. The
+earlier four-group worksheet is a separate record. No governing edition,
+applicability, statutory meaning or independent review has been established.
+
+Quoted absolute calendar clauses must parse completely before lowering.
+When a prediction supplies a proof obligation's required flag, it must
+be the reference Boolean. Legacy ID-only predictions remain supported.
+On the integrated code, 148 calendar, 591 external benchmark, promotion
+and split checks and 12 packet CLI cases passed. The earlier broad packet
+run without a completed report is outside those counts.
+
+The existing pinned Lean matrix adds one physical replay case for unused
+modal roles. Its exact step passed locally on an earlier source revision.
+The current receipt check accepted the retained ten-module build with 30
+empty axiom lists and rejected eight altered inputs. That readback leaves
+fresh installed execution on this revision unmeasured.
+
 ## Verify graph files through publication and reload
 
 The candidate graph reader checks every file again after decoding. The

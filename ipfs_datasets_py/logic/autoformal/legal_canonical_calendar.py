@@ -269,7 +269,7 @@ def _check_quoted_absolute_source(candidate):
     text = candidate.get("source_text")
     offered_absolute = _has_calendar(candidate)
     if (type(text) is not str or len(text) > previous.MAX_SOURCE_BYTES
-            or not text.startswith(("Norm: ", "Definition: ", "Policy: "))
+            or not text.startswith(('Norm: "', 'Definition: "', 'Policy: "'))
             or (" Temporal: " not in text and not offered_absolute)):
         return candidate, None
     try:
@@ -281,7 +281,11 @@ def _check_quoted_absolute_source(candidate):
     typed = _compile_calendar_source(text, quoted_absolute=True)
     from ..legal_ir.extended_contracts import NormV2
 
-    if typed is None or not (offered_absolute or any(
+    if typed is None:
+        # An explicitly quoted controlled span must be consumed completely.
+        # Structural lowering would treat its unparsed clauses as absent.
+        raise ValueError("controlled absolute calendar source did not parse completely")
+    if not (offered_absolute or any(
         type(rule) is NormV2 and any(type(literal) is str and _CALENDAR.fullmatch(literal)
                                      for literal in rule.temporal)
         for rule in typed.statements
