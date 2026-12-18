@@ -48,6 +48,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     contains_named_calendar_date,
     has_named_calendar_date_prefix,
 )
+from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import _opaque_quoted_view
 from ipfs_datasets_py.utils.cid_utils import cid_for_bytes, cid_for_dag_json
 
 
@@ -158,6 +159,7 @@ def _require_unambiguous_qualifier_surface(
         delimiters = (conjunction, opposite, *delimiters)
     if facet in {"action", "object"}:
         delimiters = (*delimiters, "within", "before", "after", "during", "until")
+        surface = _opaque_quoted_view(surface)
     words = surface.casefold().split()
     for delimiter in delimiters:
         if delimiter in words:
@@ -288,8 +290,9 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
         for part in (_readable_atom(rule.action), rendered_object)
         if part
     )
+    syntax = _opaque_quoted_view(rendered_prior)
     for atom in rule.temporal:
-        if _phrase_in_text(rendered_prior, _readable_atom(atom)):
+        if _phrase_in_text(syntax, _readable_atom(atom)):
             raise _UnsupportedQualifierSurface(
                 "temporal", "opaque_predicate_overlap",
                 message="typed temporal facet overlaps an opaque action or object",
@@ -297,7 +300,7 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
     if re.search(
         r"\b(?:at least|(?:a )?minimum of) \d+ (?:(?:business|calendar) )?"
         r"(?:days?|weeks?|months?|years?)\b",
-        rendered_prior,
+        syntax,
         flags=re.IGNORECASE,
     ):
         raise _UnsupportedQualifierSurface(
@@ -314,7 +317,7 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
 
     if any(
         kind in {"no_later_than", "not_later_than"}
-        and re.search(pattern, rendered_prior, flags=re.IGNORECASE)
+        and re.search(pattern, syntax, flags=re.IGNORECASE)
         for _, kind, pattern in _TEMPORAL_PATTERNS
     ):
         raise _UnsupportedQualifierSurface(
@@ -357,7 +360,7 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
 
     if named_calendar_dates:
         for facet in ("actor", "action", "object"):
-            core_atom = _readable_atom(getattr(rule, facet)).casefold().replace(" ", "_")
+            core_atom = _opaque_quoted_view(_readable_atom(getattr(rule, facet))).casefold().replace(" ", "_")
             if contains_named_calendar_date(core_atom):
                 raise _UnsupportedQualifierSurface(
                     facet, "opaque_calendar_date", message="named date requires a separate temporal atom",

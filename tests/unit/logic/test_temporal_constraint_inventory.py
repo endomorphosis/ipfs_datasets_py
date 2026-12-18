@@ -266,3 +266,54 @@ def test_named_calendar_inventory_preserves_complete_relation_and_date(parser, p
     assert detail["temporal_kind"] == kind
     start, end = detail["span"]
     assert detail["raw_text"] == source[start:end] == phrase
+
+
+@pytest.mark.parametrize(
+    ("sentence", "timing", "condition_count", "exception_count"),
+    [
+        pytest.param('Clerk must file notice titled "annually in the registry".',
+                     (), 0, 0, id="quoted-recurrence"),
+        pytest.param("Clerk must file notice titled 'Clerk's schedule for 10 days'.",
+                     (), 0, 0, id="straight-apostrophe"),
+        pytest.param("Clerk must file notice titled ‘Clerk’s schedule for 10 days’.",
+                     (), 0, 0, id="curly-apostrophe"),
+        pytest.param('Clerk must file notice titled "within 3 days after receipt" '
+                     'within 10 days after approval.',
+                     ("within 10 days after approval",), 0, 0, id="separate-deadline"),
+        pytest.param('Clerk must file notice titled "Only if Needed" within 10 days.',
+                     ("within 10 days",), 0, 0, id="condition-word-in-title"),
+        pytest.param('Clerk must file notice titled "Unless Extended" within 10 days.',
+                     ("within 10 days",), 0, 0, id="exception-word-in-title"),
+        pytest.param('Clerk must file notice titled "for 10 days" '
+                     'within 10 days after "notice unless disputed".',
+                     ('within 10 days after "notice unless disputed"',), 0, 0,
+                     id="quoted-deadline-anchor"),
+        pytest.param('Clerk must file notice titled "annually" annually if the board requests it.',
+                     ("annually",), 1, 0, id="matching-real-recurrence-and-condition"),
+        pytest.param('Clerk must file notice within 10 days unless delivery is waived.',
+                     ("within 10 days",), 0, 1, id="real-exception"),
+    ],
+)
+def test_quoted_literals_do_not_supply_temporal_or_clause_cues(
+    parser, sentence, timing, condition_count, exception_count,
+):
+    result = parser.extract_temporal_constraint_inventory(sentence)
+    assert tuple(detail["raw_text"] for detail in result["retained"]) == timing
+    assert result["excluded"] == []
+    assert [row["kind"] for row in result["containers"]] == (
+        ["condition"] * condition_count + ["exception"] * exception_count
+    )
+    for detail, expected in zip(result["retained"], timing):
+        start, end = detail["span"]
+        assert sentence[start:end] == expected
+        assert start == sentence.rfind(expected)
+    assert len(parser.extract_condition_details(sentence)) == condition_count
+    assert len(parser.extract_exception_details(sentence)) == exception_count
+
+
+def test_quoted_title_punctuation_does_not_split_the_owning_sentence(parser):
+    title = 'Clerk must file notice titled "Annual report. Draft annually" within 10 days.'
+    independent = "The board must retain the receipt."
+    assert parser._split_legal_sentences(title + " " + independent) == [
+        title.rstrip("."), independent.rstrip("."),
+    ]

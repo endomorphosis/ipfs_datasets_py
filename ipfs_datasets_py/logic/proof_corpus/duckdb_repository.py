@@ -1075,6 +1075,7 @@ class ProofCorpusDuckDBRepository:
         Attestation identity is content-addressed over the canonical payload.
         The subject envelope CID is projected for join queries; it is not
         rewritten into the payload.
+        Reusing an existing payload CID requires the original subject CID.
         """
 
         payload = dict(as_mapping(attestation, "attestation"))
@@ -1186,6 +1187,7 @@ class ProofCorpusDuckDBRepository:
                     existing.content_digest != record.content_digest
                     or existing.object_kind != record.object_kind
                     or existing.byte_size != record.byte_size
+                    or existing.subject_cid != record.subject_cid
                 ):
                     self._stats["rejections"] += 1
                     self._access_touch(object_cid, rejection=True, now=now)

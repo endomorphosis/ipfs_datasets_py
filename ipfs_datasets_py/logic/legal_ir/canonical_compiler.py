@@ -78,8 +78,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-and-purpose/v26"
-"""Preserve supported modal forms and require purpose clauses in the projected action."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-and-purpose/v27"
+"""Preserve supported modal forms and purpose clauses, with source-bound quoted cues."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -1493,7 +1493,7 @@ def _base_provenance(
         # Deliberate residual hygiene pin of current on-disk adapter bytes
         # (distinct from the historical selection identity above).
         "measured_adapter_raw_cid": MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID,
-        "parser_semantics_revision": "structured_exceptions_numeric_hours_modal_forms_and_purpose_v3",
+        "parser_semantics_revision": "structured_exceptions_numeric_hours_modal_forms_purpose_and_quoted_cues_v4",
         "atom_projection_revision": ATOM_PROJECTION_REVISION,
         "selection_lineage_is_historical": True,
         "implementation_representative_arm_id": (IMPLEMENTATION_REPRESENTATIVE_ARM_ID),

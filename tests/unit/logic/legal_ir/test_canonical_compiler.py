@@ -363,7 +363,7 @@ def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
         IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID
     )
     assert provenance["compiler_config_cid"] == (TYPED_DEONTIC_COMPILER_CONFIG_CID)
-    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_modal_forms_and_purpose_v3"
+    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_modal_forms_purpose_and_quoted_cues_v4"
     assert provenance["atom_projection_revision"] == ATOM_PROJECTION_REVISION
     assert provenance["selection_lineage_is_historical"] is True
     assert provenance["fallback_used"] is False
@@ -2380,3 +2380,53 @@ def test_a_fronted_purpose_and_an_embedded_purpose_are_different_compiler_inputs
     assert issue.code == "typed_deontic.unrepresented_purpose_adjuncts"
     assert issue.source_cid == strict.unsupported_semantics[0].source_cid
     assert partial.canonical_ir.rules[0].object == "the_notice"
+
+
+@pytest.mark.parametrize(("title", "suffix", "temporal"), [
+    pytest.param('"annually in the registry"', "", (), id="quoted-recurrence"),
+    pytest.param("'Clerk's schedule for 10 days'", "", (), id="quoted-duration-apostrophe"),
+    pytest.param('"Only if Needed"', " within 10 days", ("within 10 days",),
+                 id="quoted-condition-with-real-deadline"),
+    pytest.param('"Unless Extended"', " within 10 days", ("within 10 days",),
+                 id="quoted-exception-with-real-deadline"),
+    pytest.param('"Annual report. Draft annually"', " within 10 days", ("within 10 days",),
+                 id="quoted-punctuation-with-real-deadline"),
+])
+def test_quoted_temporal_mentions_do_not_change_the_canonical_rule(title, suffix, temporal):
+    source = f"Clerk must file notice titled {title}{suffix}."
+    object_atom = f"notice titled {title.lower()}"
+    vocabulary = _vocabulary(actors=("clerk",), actions=("file",), objects=(object_atom,),
+                             qualifiers=("annually", "for 10 days", "within 10 days"))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir.rules == (
+        CanonicalRule("O", "clerk", "file", object_atom, temporal=temporal),
+    )
+
+
+@pytest.mark.parametrize("title", [
+    "annually in the registry",
+    "only if needed",
+    "schedules unless updated",
+    "registry within 3 days",
+    "review within 3 days",
+])
+def test_quoted_clause_cues_survive_both_compilation_directions(title):
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTrip
+
+    object_atom = f'notice titled "{title}"'
+    source = f"Clerk must file {object_atom} within 10 days."
+    vocabulary = _vocabulary(actors=("clerk",), actions=("file",), objects=(object_atom,),
+                             qualifiers=("annually", "within 3 days", "within 10 days"))
+    request = _request(source, vocabulary=vocabulary)
+    expected = (CanonicalRule("O", "clerk", "file", object_atom, temporal=("within 10 days",)),)
+
+    result = CanonicalSemanticRoundTrip().run(request)
+    assert result.l1_result.canonical_ir is not None
+    assert result.l1_result.canonical_ir.rules == expected
+    assert result.status is OperationStatus.SUCCESS
+    wire = result.to_dict()
+    assert wire["source_withheld"] and wire["model_call_count"] == 0
+    assert result.l2_result is not None and result.l2_result.canonical_ir is not None
+    assert result.l2_result.canonical_ir.rules == expected

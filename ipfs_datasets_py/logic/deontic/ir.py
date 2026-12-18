@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     APPROVAL_NECESSITY_UNRESOLVED,
+    _opaque_quoted_view,
     approval_requirement_markers,
     _quoted_mask,
 )
@@ -1913,26 +1914,35 @@ def _text_for_absolute_or_relative_span(element: Mapping[str, Any], span: Sequen
     return ""
 
 
+def _qualifier_recovery_source(
+    element: Mapping[str, Any],
+    support_span: "SourceSpan",
+) -> tuple[str, int, str]:
+    """Use the enclosing source to recognize quotes around a clipped support span."""
+    source = str(element.get("text") or element.get("source_text") or "")
+    support = str(element.get("support_text") or "")
+    text = support or source
+    support_values = support_span.to_list()
+    if support and len(support_values) == 2:
+        start, end = support_values
+        if source[start:end] == support:
+            return text, start, _opaque_quoted_view(source)[start:end]
+        return text, start, _opaque_quoted_view(text)
+    return text, 0, _opaque_quoted_view(text)
+
+
 def _condition_records_from_source_text(
     element: Mapping[str, Any],
     support_span: "SourceSpan",
 ) -> List[Dict[str, Any]]:
     """Recover explicit conditional clauses for reduced IR rows."""
 
-    text = str(
-        element.get("support_text") or element.get("text") or element.get("source_text") or ""
-    )
-    if not text:
-        return []
-    base_offset = 0
-    support_values = support_span.to_list()
-    if str(element.get("support_text") or "") == text and len(support_values) == 2:
-        base_offset = support_values[0]
-
+    text, base_offset, syntax = _qualifier_recovery_source(element, support_span)
     records: List[Dict[str, Any]] = []
-    for match in _SOURCE_CONDITION_RE.finditer(text):
+    for match in _SOURCE_CONDITION_RE.finditer(syntax):
         connector = re.sub(r"\s+", " ", match.group("connector").lower()).strip()
-        body = _clean_source_label(match.group("body"))
+        first, last = match.span("body")
+        body = _clean_source_label(text[first:last])
         if not body:
             continue
         # "territory subject to the jurisdiction" is not a proviso.
@@ -1946,7 +1956,7 @@ def _condition_records_from_source_text(
             {
                 "type": "condition",
                 "clause_type": connector,
-                "raw_text": match.group(0).strip(),
+                "raw_text": text[match.start():match.end()].strip(),
                 "normalized_text": body,
                 "span": [base_offset + match.start("body"), base_offset + match.end("body")],
                 "clause_span": [base_offset + match.start(), base_offset + match.end()],
@@ -1962,27 +1972,19 @@ def _exception_records_from_source_text(
 ) -> List[Dict[str, Any]]:
     """Recover explicit unless/except exception clauses for reduced IR rows."""
 
-    text = str(
-        element.get("support_text") or element.get("text") or element.get("source_text") or ""
-    )
-    if not text:
-        return []
-    base_offset = 0
-    support_values = support_span.to_list()
-    if str(element.get("support_text") or "") == text and len(support_values) == 2:
-        base_offset = support_values[0]
-
+    text, base_offset, syntax = _qualifier_recovery_source(element, support_span)
     records: List[Dict[str, Any]] = []
-    for match in _SOURCE_EXCEPTION_RE.finditer(text):
+    for match in _SOURCE_EXCEPTION_RE.finditer(syntax):
         connector = re.sub(r"\s+", " ", match.group("connector").lower()).strip()
-        body = _clean_source_label(match.group("body"))
+        first, last = match.span("body")
+        body = _clean_source_label(text[first:last])
         if not body:
             continue
         records.append(
             {
                 "type": connector,
                 "clause_type": connector,
-                "raw_text": match.group(0).strip(),
+                "raw_text": text[match.start():match.end()].strip(),
                 "normalized_text": body,
                 "span": [base_offset + match.start("body"), base_offset + match.end("body")],
                 "clause_span": [base_offset + match.start(), base_offset + match.end()],
@@ -2573,15 +2575,16 @@ def _same_sentence_slot_scope(
     if not text or support_end <= support_start or support_start >= len(text):
         return support_span
 
+    syntax = _opaque_quoted_view(text)
     sentence_start = 0
     for index in range(min(support_start, len(text) - 1), -1, -1):
-        if text[index] in ".!?\n" and index not in citation_periods:
+        if syntax[index] in ".!?\n" and index not in citation_periods:
             sentence_start = index + 1
             break
 
     sentence_end = len(text)
     for index in range(min(max(support_end, 0), len(text) - 1), len(text)):
-        if text[index] in ".!?\n" and index not in citation_periods:
+        if syntax[index] in ".!?\n" and index not in citation_periods:
             sentence_end = index + 1
             break
 
