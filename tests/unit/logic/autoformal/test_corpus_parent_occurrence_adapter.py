@@ -156,6 +156,42 @@ def test_pretty_raw_bytes_and_full_canonical_report_digest_are_distinct(owner, t
     assert validate(owner, bundle, data) == bundle
 
 
+def test_parent_projection_uses_only_the_two_child_owned_view_replays(owner, tmp_path, monkeypatch):
+    data = case(tmp_path)
+    views = owner._owners()[0]
+    replay = views.validate_parent_text_views
+    calls = []
+
+    def observed(report, selected_rows, **options):
+        calls.append(options["expected_report_sha256"])
+        return replay(report, selected_rows, **options)
+
+    monkeypatch.setattr(views, "validate_parent_text_views", observed)
+    bundle = build(owner, data)
+    view_pin = data["arguments"]["expected_report_pins"]["parent_text_views"]["canonical_sha256"]
+    assert calls == [view_pin, view_pin]
+    calls.clear()
+    assert validate(owner, bundle, data) == bundle
+    assert calls == [view_pin, view_pin]
+
+
+def test_validation_serializes_offered_and_regenerated_parent_collections_once(owner, tmp_path, monkeypatch):
+    data = case(tmp_path)
+    bundle = build(owner, data)
+    encode = owner._plain
+    collection_encodings = 0
+
+    def observed(value, maximum):
+        nonlocal collection_encodings
+        if type(value) is dict and value.keys() == {"manifest", "records"}:
+            collection_encodings += 1
+        return encode(value, maximum)
+
+    monkeypatch.setattr(owner, "_plain", observed)
+    assert validate(owner, bundle, data) == bundle
+    assert collection_encodings == 2
+
+
 @pytest.mark.parametrize(
     "damage",
     [
@@ -961,3 +997,21 @@ def test_bounded_json_rejects_oversized_key_and_unpaired_surrogate(owner):
         owner._plain({"x" * 4097: None}, 8192)
     with pytest.raises(contracts.CorpusContractError, match="valid UTF8 JSON strings"):
         owner._plain(["\ud800"], 8192)
+
+
+def test_report_load_checks_canonical_size_without_encoding_the_object(owner, monkeypatch):
+    value = {"é\n": [[], {}, [None, False, 0.01], "quote\" and slash\\"]}
+    raw = json.dumps(value, indent=2).encode("utf-8")
+    size = len(canonical(value))
+    dumps = owner.json.dumps
+
+    def scalars_only(item, *args, **kwargs):
+        assert type(item) is float, "parsing a report must not serialize the whole object"
+        return dumps(item, *args, **kwargs)
+
+    monkeypatch.setattr(owner.json, "dumps", scalars_only)
+    assert owner._load(raw, size) == value
+    with pytest.raises(contracts.CorpusContractError, match="byte bound exceeded"):
+        owner._load(raw, size - 1)
+    with pytest.raises(contracts.CorpusContractError, match="duplicate original report JSON key"):
+        owner._load(b'{"repeat":1,"repeat":2}', size)

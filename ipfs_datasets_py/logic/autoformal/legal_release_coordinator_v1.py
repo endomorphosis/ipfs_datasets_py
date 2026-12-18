@@ -1309,7 +1309,8 @@ def _retained_law_rows(parent, law_path, law_selection, pages, *, original_law_p
     return {"documents": documents, "witnesses": witnesses}
 
 
-def _official_physical_selector(unit, source, document, expected, selector, review_views, physical_views):
+def _official_physical_selector(unit, source, document, expected, selector, review_views, physical_views,
+        *, prepared_view=None):
     """Authenticate both views before using a signed physical occurrence address."""
     version, occurrence = unit["source_version"], unit["occurrence"]
     source_view, raw, raw_artifact = version["extracted_view"], source["raw_bytes"], version["raw_artifact"]
@@ -1330,30 +1331,41 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
           and raw_artifact["sha256"] == document["raw_html_sha256"]
           and descriptor.get("raw_sha256") == document["raw_html_sha256"],
           "reviewed HTML and retained physical law identity differ")
-    if reviewed_html:
-        reviewed = review_views.extract_document(raw, url=version["source_id"], edition=int(edition),
-                                                 legal_id=document["legal_id"])
-        _need(reviewed["document_text"] == source["extracted_text"]
-              and reviewed["document_text_sha256"] == source_view["sha256"],
-              "original reviewed HTML extraction differs")
-    report = physical_views.prepare_official_document_view(raw, descriptor=descriptor,
-        expected_descriptor_sha256=expected["descriptor_sha256"],
-        expected_raw_sha256=raw_artifact["sha256"], expected_raw_bytes=descriptor["raw_bytes"],
-        limits=expected["limits"])
-    _need(physical_views.document_view_report_sha256(report) == expected["report_sha256"]
-          and report["status"] == "comparison_view_extracted"
-          and report["document"]["document_text"] == document["text"],
-          "pinned full physical HTML view differs from the retained law row")
-    if normalized_official:
-        regenerated, reviewed_text = _official_alignment_corpus._comparison_source_version(raw, descriptor, report)
-        _need(_canonical(regenerated) == _canonical(version), "normalized official source version differs")
-        _need(reviewed_text == source["extracted_text"], "original normalized reviewed HTML extraction differs")
+    extracted_text = source["extracted_text"]
+    view_key = None
+    if prepared_view is not None and type(raw) is bytes and type(extracted_text) is str:
+        # Keep the large immutable values directly and snapshot the bounded metadata.
+        row_metadata = {name: value for name, value in document.items() if name != "text"}
+        view_key = (raw, extracted_text, document["text"], _canonical(row_metadata), _canonical(version),
+                    _canonical(expected), reviewed_html, normalized_official)
+    reused = view_key is not None and bool(prepared_view) and prepared_view[0] == view_key
+    if reused:
+        report = prepared_view[1]
+    else:
+        if reviewed_html:
+            reviewed = review_views.extract_document(raw, url=version["source_id"], edition=int(edition),
+                                                     legal_id=document["legal_id"])
+            _need(reviewed["document_text"] == extracted_text
+                  and reviewed["document_text_sha256"] == source_view["sha256"],
+                  "original reviewed HTML extraction differs")
+        report = physical_views.prepare_official_document_view(raw, descriptor=descriptor,
+            expected_descriptor_sha256=expected["descriptor_sha256"],
+            expected_raw_sha256=raw_artifact["sha256"], expected_raw_bytes=descriptor["raw_bytes"],
+            limits=expected["limits"])
+        _need(physical_views.document_view_report_sha256(report) == expected["report_sha256"]
+              and report["status"] == "comparison_view_extracted"
+              and report["document"]["document_text"] == document["text"],
+              "pinned full physical HTML view differs from the retained law row")
+        if normalized_official:
+            regenerated, reviewed_text = _official_alignment_corpus._comparison_source_version(raw, descriptor, report)
+            _need(_canonical(regenerated) == _canonical(version), "normalized official source version differs")
+            _need(reviewed_text == extracted_text, "original normalized reviewed HTML extraction differs")
     physical_views.occurrence_region_intersections(report, selector)
     _need(selector["text"] == occurrence["span_text"] and selector["text_sha256"] == occurrence["span_sha256"],
           "physical occurrence text differs from the reviewed source occurrence")
     if reviewed_html:
         quotation = occurrence["span_text"]
-        for text, start in ((reviewed["document_text"], occurrence["start_char"]),
+        for text, start in ((extracted_text, occurrence["start_char"]),
                             (document["text"], selector["char_start"])):
             _need(quotation and text.find(quotation) == start and text.find(quotation, start + 1) == -1,
                   "reviewed quotation requires one unambiguous occurrence in each complete HTML view")
@@ -1362,6 +1374,8 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
     if normalized_official:
         _need(all(occurrence[key] == value for key, value in coordinates.items()),
               "normalized reviewed occurrence geometry differs")
+    if view_key is not None and not reused:
+        prepared_view[:] = view_key, report
     return coordinates
 
 
@@ -1893,6 +1907,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             document_use = set()
             unit_lookup, unit_bindings = {}, []
             reviewed_corpus_sources = {}
+            prepared_view, previous_row = [], None
             for unit, selected in zip(declaration["units"], unit_maps, strict=True):
                 unit_fields = {"unit_id", "source_version_cid", "source_occurrence_cid", "document_revision",
                                "input_document_ordinal", "law_row_ordinal"}
@@ -1930,8 +1945,14 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 source_input = unit_inputs[unit["unit_id"]]
                 occurrence = unit["occurrence"]
                 if dual_view:
+                    row = (ordinal, witness["descriptor_sha256"], witness["physical_row_ordinal"],
+                           witness["raw_row_sha256"], witness["raw_text_sha256"])
+                    if row != previous_row:
+                        prepared_view.clear()
+                        previous_row = row
                     physical_occurrence = _official_physical_selector(unit, source_input, document,
-                        official_views[ordinal], selected["physical_selector"], review_views, physical_views)
+                        official_views[ordinal], selected["physical_selector"], review_views, physical_views,
+                        prepared_view=prepared_view)
                 else:
                     view = version["extracted_view"]
                     _need(view["extraction_profile"] == view["normalization_profile"] == "identity/v1"
@@ -1951,6 +1972,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     "source_witness": witness, "start_char": occurrence["start_char"],
                     "end_char": occurrence["end_char"], "start_utf8": occurrence["start_utf8"],
                     "end_utf8": occurrence["end_utf8"]})
+            prepared_view.clear()
             _need(document_use == set(range(len(captured["documents"]))),
                   "selected physical law row omitted from complete reviewed unit population")
             _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources,
@@ -3203,7 +3225,7 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         replay_retained_artifacts=False, retained_paired_cache_files=None,
         whole_project_artifact_sha256s=None, law_viewer_readback=None,
         verify_original_law_viewer_readback=None, bound_component_inputs=None,
-        expected_bound_component_inputs_sha256=None):
+        expected_bound_component_inputs_sha256=None, expected_retained_modal_graph=None):
     """Replay source-only V4 bytes, optionally joining two live observations.
 
     A caller may independently select current trust digests, evaluation time
@@ -3218,6 +3240,9 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     applies any independently selected current source-binding trust veto.
     The existing complete source-bound Native observer handles original
     Native results for these components.
+
+    A retained modal handoff can supply its selected graph SHA256 and record
+    CID as a pair. Both must match the graph replayed under current review.
 
     With current review, checked_native may supply an original V5 handle and
     its exact planned whole-norm request, realization, packet and independent
@@ -3249,6 +3274,15 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(checked_native is None, "source-bound physical replay requires its separate Native observer")
     source_options = _physical_bound_source_selection(
         bound_component_inputs, expected_bound_component_inputs_sha256)
+    if expected_retained_modal_graph is not None:
+        from . import corpus_contracts as contracts
+
+        _need(source_options is not None and current_review is not None
+              and type(expected_retained_modal_graph) is tuple and len(expected_retained_modal_graph) == 2,
+              "a retained modal graph selection requires current source-bound review")
+        graph_sha256, graph_cid = expected_retained_modal_graph
+        contracts.require_sha256(graph_sha256, "selected retained modal graph")
+        contracts.require_cid(graph_cid, "selected reviewed graph CID", codecs=("dag-json",))
     _need((law_viewer_readback is None) == (verify_original_law_viewer_readback is None),
           "law viewer readback requires its separate original-owner verifier")
     if law_viewer_readback is not None:
@@ -3293,6 +3327,9 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         native_selection = None if checked_native is None else _physical_v4_checked_native_selection(checked_native)
 
         def observer(context):
+            if expected_retained_modal_graph is not None:
+                _need((context["pins"]["graph"], context["graph"]["record_cid"]) == expected_retained_modal_graph,
+                      "retained modal eligibility belongs to a different reviewed graph CID or digest")
             review = _observe_physical_v4_current_review(context, selection, source_options=source_options)
             checked = whole_project = None
             if native_selection is not None:
@@ -3785,7 +3822,7 @@ def qualify_retained_physical_type_capture_v4(
 
 def prepare_retained_source_bound_modal_claim_handoff_v7(
         observer_report_raw, planned_request, original_files, stdout_raw, stderr_raw, *,
-        expected_observer_report_sha256, expected_graph_sha256, expected_unit_id,
+        expected_observer_report_sha256, expected_graph_sha256, expected_graph_cid, expected_unit_id,
         expected_request_sha256, expected_retained_receipt_sha256, expected_retained_packet_sha256,
         expected_preparation_sha256, expected_stdout_sha256, expected_stderr_sha256):
     """Replay one independently selected modal claim for durable agent handoff."""
@@ -3794,11 +3831,16 @@ def prepare_retained_source_bound_modal_claim_handoff_v7(
 
     _joined_release_guard()
     contracts.require_sha256(expected_graph_sha256, "selected graph")
+    contracts.require_cid(expected_graph_cid, "selected reviewed graph CID", codecs=("dag-json",))
     contracts.require_text(expected_unit_id, "selected unit ID")
     report = contracts.load_record_bytes(observer_report_raw, expected_sha256=expected_observer_report_sha256)
     compiled = report.get("checked_whole_project_observation")
     _need(type(compiled) is dict and compiled.get("graph_sha256") == expected_graph_sha256,
           "retained modal claim belongs to a different reviewed graph")
+    declaration, eligibility = report.get("declared_qualification"), report.get("declared_eligibility")
+    _need(all(type(record) is dict and record.get("artifact_cid") == expected_graph_cid
+              for record in (declaration, eligibility)),
+          "retained modal eligibility belongs to a different reviewed graph CID")
     projection = claims.prepare_retained_source_bound_modal_kernel_claim_v2(
         planned_request, original_files, stdout_raw, stderr_raw,
         observer_report_raw=observer_report_raw, expected_observer_report_sha256=expected_observer_report_sha256,
@@ -3815,8 +3857,8 @@ def prepare_retained_source_bound_modal_claim_handoff_v7(
         "graph_sha256": expected_graph_sha256, "unit_id": expected_unit_id,
         "kernel_claim_projection": document,
         "kernel_claim_projection_sha256": claims.projection_sha256(projection),
-        "declared_qualification": report["declared_qualification"],
-        "declared_eligibility": report["declared_eligibility"],
+        "declared_qualification": declaration,
+        "declared_eligibility": eligibility,
         "proof_usable": False, "training_mask": 0, "evaluation_gold_mask": 0,
     })
     _joined_release_guard()

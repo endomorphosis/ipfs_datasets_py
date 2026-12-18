@@ -11,6 +11,7 @@ Callers retain their existing owned validation resources throughout execution.
 from __future__ import annotations
 
 import ast
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -52,6 +53,7 @@ MAX_PARENT_SHARED_COMPONENTS = 8
 MAX_PARENT_SHARED_FILES = 52
 MAX_PARENT_SHARED_MODULES = 34
 MAX_PARENT_SHARED_THEOREMS = 24
+_ORIGINAL_NATIVE_MEMORY_BYTES = 2 * 1024**3
 _TOOLCHAIN = re.compile(r"leanprover/lean4:v[0-9]+\.[0-9]+\.[0-9]+\Z")
 _PREPARATION_MODULE = "ipfs_datasets_py.logic.autoformal.legal_corpus_definition_use_lake_v2"
 _PARENT_SHARED_MODULE = "ipfs_datasets_py.logic.autoformal.legal_corpus_shared_lake"
@@ -398,9 +400,9 @@ def _validate_definition_use_native(preparation, assessment_raw, *,
     return checked
 
 
-def _installed_toolchain(lake_executable, toolchain):
+def _installed_toolchain(lake_executable, toolchain, **options):
     """Reuse the existing ELF, sibling compiler and version-probe owner."""
-    return _owners()[2]._installed_toolchain(lake_executable, toolchain)
+    return _owners()[2]._installed_toolchain(lake_executable, toolchain, **options)
 
 
 def _binary_recheck(binaries):
@@ -545,7 +547,8 @@ def _build_validated_native(preparation, validated, *, replay,
         maximum_files=MAX_FILES, maximum_modules=MAX_MODULES,
         maximum_theorems=None, producer_pin_reader=None, receipt_scope=None,
         preparation_document_reader=None, closing_custody_guard=None, execution_observer=None,
-        frozen_authority=None, instance_identity_profile=None, definition_application_profile=None):
+        frozen_authority=None, instance_identity_profile=None, definition_application_profile=None,
+        admitted_original_build=False):
     """One bounded native execution path, with each source profile replayed by its owner."""
     selected_identity = _reviewed_source_use_kwargs(instance_identity_profile)
     selected_application = _reviewed_definition_application_kwargs(definition_application_profile)
@@ -675,7 +678,9 @@ def _build_validated_native(preparation, validated, *, replay,
         theorem_assumptions = manifest["theorem_assumptions"]
     _need(1 <= len(theorems) <= (MAX_THEOREMS if maximum_theorems is None else maximum_theorems),
           "complete bounded conditional theorem population required")
-    executable, binaries, probes = _installed_toolchain(lake_executable, toolchain)
+    probe_options = ({"admitted_probe_memory_bytes": _ORIGINAL_NATIVE_MEMORY_BYTES, "cancellation": cancellation}
+                     if admitted_original_build else {})
+    executable, binaries, probes = _installed_toolchain(lake_executable, toolchain, **probe_options)
     _need(_binary_recheck(binaries), "installed compiler binaries changed during version probes")
     if closing_custody_guard is not None:
         closing_custody_guard("toolchain", dict(binaries=binaries, probes=probes))
@@ -690,7 +695,7 @@ def _build_validated_native(preparation, validated, *, replay,
         environment={"ELAN_TOOLCHAIN": toolchain, "LEAN_NUM_THREADS": "1"},
         limits=process.ToolRunLimits(
             timeout_seconds=timeout_seconds, cpu_seconds=timeout_seconds,
-            resident_memory_bytes=2 * 1024**3, max_output_bytes=64 * 1024**2 if physical_realization else MAX_CAPTURE_BYTES,
+            resident_memory_bytes=_ORIGINAL_NATIVE_MEMORY_BYTES, max_output_bytes=64 * 1024**2 if physical_realization else MAX_CAPTURE_BYTES,
             max_input_bytes=128 * 1024**2 if physical_realization else MAX_PROJECT_BYTES,
             max_workspace_bytes=256 * 1024**2 if physical_realization else 128 * MAX_RECORD_BYTES,
             max_file_bytes=128 * 1024**2 if physical_realization else None,
@@ -2736,7 +2741,7 @@ def _reviewed_replay_binary_observations(receipt, expected, toolchain, observati
               and probe["command"] == [names[name], "--version"]
               and type(probe["returncode"]) is int and probe["returncode"] == 0
               and type(probe["stdout"]) is str and type(probe["stderr"]) is str
-              and _installed_version_matches(probe["stdout"], probe["stderr"], version),
+              and _installed_version_matches(probe["stdout"], probe["stderr"], version, tool=name),
               "retained version probe differs from selected toolchain")
     return names["lake"]
 
@@ -3106,6 +3111,8 @@ def _live_success_guard(owners=None, *, reviewed_version=2):
     global _LIVE_SOURCE_BOUND_REVIEW_BINDINGS
     _need(type(reviewed_version) is int and reviewed_version in (2, 3, 4, 5, 6, 7),
           "explicit closed live guard version required")
+    _need(type(_ORIGINAL_NATIVE_MEMORY_BYTES) is int and _ORIGINAL_NATIVE_MEMORY_BYTES == 2 * 1024**3,
+          "original live native compiler memory envelope changed")
     for name, state in _LIVE_NATIVE_FUNCTIONS:
         _need(_live_callable_matches(globals().get(name), state),
               "live success callable bindings changed: native function " + name)
@@ -3597,7 +3604,7 @@ def _build_verified_reviewed_norm_preservation_native(preparation, graph, admiss
         realization_preservation=None, expected_upstream_preservation_sha256=None,
         physical_request_raw=None, expected_physical_request_sha256=None,
         bound_component_inputs=None, expected_bound_component_inputs_sha256=None,
-        _planned_whole_norm_binding=None, **kwargs):
+        _planned_whole_norm_binding=None, _admitted_original_build=False, **kwargs):
     """Issue an opaque handle after one fresh default native build and replay.
 
     Existing Source/native/storage admission remains with the original caller.
@@ -3609,6 +3616,8 @@ def _build_verified_reviewed_norm_preservation_native(preparation, graph, admiss
           "physical request requires the explicit physical realization live domain")
     _need(reviewed_version in (5, 7) or _planned_whole_norm_binding is None,
           "planned whole-norm request requires the explicit physical realization live domain")
+    _need(not _admitted_original_build or reviewed_version == 7,
+          "admitted original execution requires the source-bound physical realization live domain")
     _need(reviewed_version in (6, 7) or bound_component_inputs is expected_bound_component_inputs_sha256 is None,
           "bound component inputs require the explicit source-bound realization live domain")
     domain_arguments = ({} if reviewed_version not in (4, 5, 6, 7) else {
@@ -3746,7 +3755,8 @@ def _build_verified_reviewed_norm_preservation_native(preparation, graph, admiss
                 lambda owners, manifest: pin_reader(owners, manifest, **receipt_options)),
             preparation_document_reader=_reviewed_preservation_native_document,
             closing_custody_guard=guard, execution_observer=execution, receipt_scope=receipt_scope,
-            frozen_authority=authority_snapshot, **_reviewed_realization_kwargs(instance_identity_profile, definition_application_profile))
+            frozen_authority=authority_snapshot, admitted_original_build=_admitted_original_build,
+            **_reviewed_realization_kwargs(instance_identity_profile, definition_application_profile))
         fence()
         _need(receipt["build_passed"] is True and "projection" in observed
               and _wire(receipt["reviewed_execution_evidence"], MAX_RECEIPT_BYTES) == observed["projection"],
@@ -5883,6 +5893,8 @@ def _bind_live_success_independent_guard_v1():
     original_guard_keywords = tuple(sorted((original_guard.__kwdefaults__ or {}).items()))
     issued_handles = _LIVE_SUCCESS_HANDLES
     issued_handle_class = VerifiedReviewedPreservationNativeSuccess
+    admitted_custody = weakref.WeakKeyDictionary()
+    sdk_bindings = None
 
     def verify_native_functions():
         for name, state in states:
@@ -5911,6 +5923,19 @@ def _bind_live_success_independent_guard_v1():
 
     def guarded(owners=None, *, reviewed_version=2):
         return integrity(owners, reviewed_version=reviewed_version)
+
+    def sdk_owner():
+        nonlocal sdk_bindings
+        from ..backends import resource_admission
+
+        expected = Path(__file__).resolve().parents[1] / "backends/resource_admission.py"
+        _need(Path(resource_admission.__file__).resolve() == expected,
+              "canonical original native SDK admission owner required")
+        if sdk_bindings is None:
+            sdk_bindings = _live_compiled_module_bindings(resource_admission)
+        _need(resource_admission is sdk_bindings[0], "original native SDK admission owner changed")
+        _live_check_module_bindings(sdk_bindings)
+        return resource_admission
 
     def entry_guard(reviewed_version):
         if (globals().get("_live_success_guard") is not guarded
@@ -6259,13 +6284,15 @@ def _bind_live_success_independent_guard_v1():
                 expected_realization_sha256, expected_preservation_sha256, expected_graph_sha256, expected_admission_sha256,
                 toolchain, lake_executable, output_directory, physical_request_raw, expected_physical_request_sha256, timeout_seconds=60, cancellation=None, instance_identity_profile, definition_application_profile,
                 planned_request=None, expected_planned_request_sha256=None, bound_component_inputs=None,
-                expected_bound_component_inputs_sha256=None, **kwargs):
-            """Issue this explicit reviewed domain through the shared original live engine."""
+                expected_bound_component_inputs_sha256=None, parent_lease=None, **kwargs):
+            """Issue through the original engine, optionally borrowing an SDK parent for V7."""
             _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
             reviewed_version = (5 if bound_component_inputs is expected_bound_component_inputs_sha256 is None else 7)
             _need(definition_application_profile != "modal-whole-norm-definition-expansion/v1"
                   or planned_request is expected_planned_request_sha256 is None,
                   "physical modal realization requires a whole-project observation without a planned request")
+            _need(parent_lease is None or reviewed_version == 7,
+                  "parent lease is supported only for the source-bound physical realization")
             _need(type(timeout_seconds) in (int, float) and math.isfinite(timeout_seconds)
                   and 0 < timeout_seconds <= 60, "finite compiler timeout in (0,60] required")
             if (entry_guard.__code__ is not entry_code
@@ -6308,17 +6335,47 @@ def _bind_live_success_independent_guard_v1():
                     _live_check_module_bindings(snapshot)
                 integrity(planning_owners, reviewed_version=reviewed_version)
                 entry_guard(reviewed_version)
-            result = original_build_core(
-                preparation, graph, admission, *args, _live_integrity_state=integrity_state, reviewed_version=reviewed_version,
-                _planned_whole_norm_binding=plan,
-                expected_preservation_sha256=expected_realization_sha256,
-                realization_preservation=preservation, expected_upstream_preservation_sha256=expected_preservation_sha256,
-                physical_request_raw=physical_request_raw, expected_physical_request_sha256=expected_physical_request_sha256,
-                expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
-                toolchain=toolchain, lake_executable=lake_executable, output_directory=output_directory,
-                timeout_seconds=timeout_seconds, cancellation=cancellation, **source_options, **kwargs,
-                **_reviewed_realization_kwargs(instance_identity_profile, definition_application_profile))
+            profiles = _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
+
+            def issue(stop):
+                return original_build_core(
+                    preparation, graph, admission, *args, _live_integrity_state=integrity_state,
+                    reviewed_version=reviewed_version, _planned_whole_norm_binding=plan,
+                    _admitted_original_build=parent_lease is not None,
+                    expected_preservation_sha256=expected_realization_sha256,
+                    realization_preservation=preservation, expected_upstream_preservation_sha256=expected_preservation_sha256,
+                    physical_request_raw=physical_request_raw, expected_physical_request_sha256=expected_physical_request_sha256,
+                    expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
+                    toolchain=toolchain, lake_executable=lake_executable, output_directory=output_directory,
+                    timeout_seconds=timeout_seconds, cancellation=stop, **source_options, **kwargs, **profiles)
+
+            result = None
             try:
+                if parent_lease is None:
+                    result = issue(cancellation)
+                else:
+                    hold_child = contextmanager(sdk_owner()._hold_native_validation_child)
+                    with hold_child(parent_lease, memory_mb=_ORIGINAL_NATIVE_MEMORY_BYTES // 1024**2,
+                            timeout_seconds=timeout_seconds, request_id="legal-v7-original-native",
+                            cancellation=cancellation) as (child, stop):
+                        result = issue(stop)
+                        entry = original_handle_entry(result, reviewed_version=7, **profiles)
+                        packet = entry[2]
+                        projection = entry[4] if plan is None else entry[4][0]
+                        custody = {
+                            "schema": "legal-v7-original-native-sdk-custody/v1",
+                            "parent_lease_id": child.parent_lease_id,
+                            "child_lease_id": child.lease_id, "owner_pid": child.owner_pid,
+                            "cpu_slots": child.cpu_slots, "memory_mb": child.memory_mb,
+                            "child_process_slots": child.child_process_slots,
+                            "original_receipt_sha256": _sha(dict(packet)["build-receipt.json"]),
+                            "original_packet_sha256": reviewed_physical_definition_realization_packet_sha256_v2(
+                                packet, source_bound=True, **profiles),
+                            "original_execution_sha256": _sha(projection),
+                        }
+                    sdk_owner()
+                    custody_wire = _wire({**custody, "child_release_confirmed": True}, MAX_RECORD_BYTES)
+                    admitted_custody[result] = (weakref.ref(parent_lease), entry, custody_wire)
                 if (integrity.__code__ is not integrity_state[1]
                         or integrity.__defaults__ is not integrity_state[2]
                         or set(integrity.__kwdefaults__ or {}) != {key for key, _ in integrity_state[3]}
@@ -6331,8 +6388,30 @@ def _bind_live_success_independent_guard_v1():
             except BaseException:
                 if type(result) is issued_handle_class:
                     issued_handles.pop(result, None)
+                    admitted_custody.pop(result, None)
                 raise
             return result
+
+    def read_reviewed_physical_definition_realization_sdk_custody_v2(
+            handle, *, parent_lease, expected_receipt_sha256, expected_packet_sha256,
+            instance_identity_profile, definition_application_profile):
+        """Read the original build's SDK custody while the same parent is live."""
+        entry_guard(7)
+        profiles = _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
+        entry = original_handle_entry(handle, reviewed_version=7, **profiles)
+        record = admitted_custody.get(handle)
+        _need(record is not None and record[0]() is parent_lease and record[1] is entry,
+              "same original live handle and SDK parent custody required")
+        sdk_owner()._require_native_parent(parent_lease, _ORIGINAL_NATIVE_MEMORY_BYTES // 1024**2)
+        _pin(expected_receipt_sha256, "original SDK custody receipt")
+        _pin(expected_packet_sha256, "original SDK custody packet")
+        custody = _parse(record[2], MAX_RECORD_BYTES)
+        _need(custody["parent_lease_id"] == parent_lease.lease_id
+              and custody["original_receipt_sha256"] == expected_receipt_sha256
+              and custody["original_packet_sha256"] == expected_packet_sha256,
+              "exact original SDK custody receipt and packet required")
+        entry_guard(7)
+        return custody
 
     def load_verified_reviewed_physical_definition_realization_native_v2(handle, packet_files, preparation, preservation, graph, admission, *args,
                 expected_receipt_sha256, expected_packet_sha256, expected_binary_sha256,
@@ -6403,7 +6482,8 @@ def _bind_live_success_independent_guard_v1():
         build_verified_reviewed_source_bound_definition_realization_native_v2=build_verified_reviewed_source_bound_definition_realization_native_v2,
         load_verified_reviewed_source_bound_definition_realization_native_v2=load_verified_reviewed_source_bound_definition_realization_native_v2,
         build_verified_reviewed_physical_definition_realization_native_v2=build_verified_reviewed_physical_definition_realization_native_v2,
-        load_verified_reviewed_physical_definition_realization_native_v2=load_verified_reviewed_physical_definition_realization_native_v2)
+        load_verified_reviewed_physical_definition_realization_native_v2=load_verified_reviewed_physical_definition_realization_native_v2,
+        read_reviewed_physical_definition_realization_sdk_custody_v2=read_reviewed_physical_definition_realization_sdk_custody_v2)
     states = tuple((name, _live_callable_state(value)) for name, value in functions.items())
     return (guarded, entry_guard, integrity, build_verified_reviewed_norm_preservation_native_v2,
             load_verified_reviewed_norm_preservation_native_v2,
@@ -6414,7 +6494,8 @@ def _bind_live_success_independent_guard_v1():
             build_verified_reviewed_source_bound_definition_realization_native_v2,
             load_verified_reviewed_source_bound_definition_realization_native_v2,
             build_verified_reviewed_physical_definition_realization_native_v2,
-            load_verified_reviewed_physical_definition_realization_native_v2, states)
+            load_verified_reviewed_physical_definition_realization_native_v2,
+            read_reviewed_physical_definition_realization_sdk_custody_v2, states)
 
 
 (_live_success_guard, _live_entry_guard, _live_integrity_checker, build_verified_reviewed_norm_preservation_native_v2,
@@ -6424,7 +6505,10 @@ def _bind_live_success_independent_guard_v1():
  build_verified_reviewed_source_bound_definition_realization_native_v2,
  load_verified_reviewed_source_bound_definition_realization_native_v2,
  build_verified_reviewed_physical_definition_realization_native_v2, load_verified_reviewed_physical_definition_realization_native_v2,
+ read_reviewed_physical_definition_realization_sdk_custody_v2,
  _LIVE_NATIVE_FUNCTIONS) = _bind_live_success_independent_guard_v1()
+
+__all__ += ["read_reviewed_physical_definition_realization_sdk_custody_v2"]
 
 __all__ += ["REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_NATIVE_LIVE_SUCCESS_SCHEMA",
     "REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_NATIVE_LIVE_SUCCESS_PROFILE",
