@@ -10815,6 +10815,13 @@ qualified evidence.
 
 ### Reuse source replay work and reopen the signed fixture in a clean CLI
 
+Bounded corpus records now retain the exact values checked during the
+validation walk. A later edit to a caller-owned object cannot replace a
+value that already passed validation. The detached copy preserves
+canonical key order. Records near the byte limit still use exact
+canonical encoding to enforce that limit.
+
+
 Parent occurrence replay checks canonical report bounds and compares the
 offered collection with the exact bytes produced by regeneration. Both
 child owners still verify the pinned physical parent source. In the
