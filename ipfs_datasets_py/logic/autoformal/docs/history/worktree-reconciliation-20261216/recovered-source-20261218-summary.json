@@ -1,0 +1,32 @@
+{
+  "archive_members": 2145,
+  "data_sha256": "853a76ab21cbfc3a80397cc5c6b4e85863c732cbc540ce2e1a5b09aa9506aa46",
+  "first_parent_blob_ids_seen_in_main": 22443,
+  "git_ancestry_added": 4,
+  "inventory_anchor": "a15266a495aa9ffe67439537867a8d76fc9a02b7",
+  "map_bytes": 1409555,
+  "map_sha256": "1bcb949e3ddde13cf4133104d20e8644fb6982d38eb9e28365086964d74378b2",
+  "original_worktree_checkout_records": 143,
+  "outside_commits": 9697,
+  "outside_tips": 7841,
+  "project": "ipfs_datasets_py",
+  "stored_bytes": 22815842,
+  "tip_ancestry_added": 3,
+  "variants": {
+    "exact_patch": 103,
+    "existing_source_archive": 82,
+    "full": 1939,
+    "hugging_face": 4,
+    "retained_locally": 1867,
+    "retained_public_git": 750,
+    "root_template": 103
+  },
+  "worktree_status": {
+    "exact_patch": 1,
+    "existing_source_archive": 82,
+    "full": 12,
+    "main_history": 674,
+    "retained_locally": 3
+  },
+  "worktree_versions": 772
+}
