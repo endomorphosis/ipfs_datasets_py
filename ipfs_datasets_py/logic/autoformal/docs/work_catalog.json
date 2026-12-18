@@ -692,7 +692,9 @@
         "prove_noun_strategies",
         "learn_noun_strategies",
         "replay_noun_snapshots",
-        "train_tree_updates"
+        "train_tree_updates",
+        "prove_tree_strategies",
+        "learn_tree_strategies"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"

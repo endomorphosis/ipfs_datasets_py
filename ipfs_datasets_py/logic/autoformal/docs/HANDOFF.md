@@ -572,6 +572,10 @@ Use `package-tree-models` and `recover-tree-parent` for exact continuation.
 [Restore the first six fits](guides/uscode_source_coordinates.md#continuing-an-exact-nested-checkpoint)
 and keep the [operator-adjacent models](guides/uscode_source_coordinates.md#locating-operators-beside-their-printed-cues)
 separate. Use `--adjacent` at every stage of that lineage.
+[Recover fits 10 and 11](guides/uscode_source_coordinates.md#checking-generated-trees-and-measuring-proof-length)
+from the second release and compare theorem reuse with induction via
+`prove-tree-strategies` and `learn-tree-strategies`. These choose a
+proof for an exact generated tree. They cannot decide a word sense.
 
 [Reproduce the noun experiments](guides/uscode_source_coordinates.md#replaying-the-four-noun-snapshots-offline)
 with `check-noun-snapshots`. The four public releases reproduced the

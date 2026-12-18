@@ -1526,7 +1526,9 @@ def test_nested_feedback_rejects_false_pivots_and_unbound_words(change):
         pr._tree_comparisons([row],frames,set())
 
 
-def test_nested_feedback_cli_uses_outline_inputs(monkeypatch,tmp_path):
+@pytest.mark.parametrize(("verb","name"),[("update-trees","train_tree_updates"),
+    ("prove-tree-strategies","prove_tree_strategies"),("learn-tree-strategies","learn_tree_strategies")])
+def test_nested_feedback_cli_uses_outline_inputs(monkeypatch,tmp_path,verb,name):
     from contextlib import nullcontext
     import torch
     from scripts.ops.legal_ir import run_uscode_formal_logic as cli
@@ -1548,15 +1550,55 @@ def test_nested_feedback_cli_uses_outline_inputs(monkeypatch,tmp_path):
 
     paths=("pairs","proof","coordinates","projections","rebuilt","nominals","items","corpus","lake",
            "partitions","source-census","parent-report","out")
-    command=["update-trees"]
+    command=[verb,"--adjacent"]
+    if verb.startswith("learn-"):
+        command.extend(["--evidence",str(tmp_path/"cache"),"--evidence-sha256","cached"])
     for key in paths:
         command.extend(["--"+key,str(tmp_path/key)])
     for key in ("pairs","proof","coordinates","projections","rebuilt","nominals","items","partitions",
                 "source","parent"):
         command.extend(["--"+key+"-sha256",key])
-    monkeypatch.setattr(pr,"train_tree_updates",record)
+    monkeypatch.setattr(pr,name,record)
     with pytest.raises(Received):
         cli.release_main(command)
+    assert called["adjacent"] is True
+    if verb.startswith("learn-"):
+        assert called["evidence"]==tmp_path/"cache" and called["evidence_sha256"]=="cached"
     assert called["directory"]==tmp_path/"pairs" and called["partitions"]=="partition-set"
     for key in ("proof","coordinates","projections","rebuilt","nominals","items"):
         assert called[key]==tmp_path/key and called[key+"_sha256"]==key
+
+
+def test_nested_train_proofs_require_source_layout_and_both_directions(monkeypatch):
+    p=pr.pairs
+    fields=[[0,1,2,2,1],["Head","Sub","A","B","C"],["—",":","; or","; and","."],["and","or","","",""]]
+    row=dict(id="usc02.xml:17",source="usc02.xml:17",layout="n1",parents=["p"],root_program=["-"],
+             term=p.tree_term(fields),wording=p._tree_text(fields),modes=["and","or"],mixed=True,
+             depth=2,split="train")
+    pred=dict(id=row["id"],row_sha256=pr.sha(pr.wire(row)),source_bound=True,encode_exact=True,decode_exact=True)
+    for d,src,dst in (("encode","wording","term"),("decode","term","wording")):
+        pred[d]=dict(generated=True,ended=True,value=row[dst],tokens=p._tree_pair(row,d,adjacent=True)["target"].split(),
+                     status="generated",target_access=False,input_sha256=pr.sha(row[src].encode()))
+    def metrics(loaded,rows,*,cycles,adjacent):
+        assert rows==[row] and adjacent and not cycles
+        return dict(predictions=[pred])
+    monkeypatch.setattr(p,"_tree_metrics",metrics)
+    def run():
+        return pr._noun_predictions([row],None,"a"*64,"b"*64,"c"*64,
+            dict(items_sha256="d"*64,nominals_sha256="e"*64,rebuilt_sha256="f"*64),family="tree-adjacent")
+    _,_,paths,attempts,expected,design=run()
+    assert design["eligible"]==1 and design["items_sha256"]=="d"*64 and design["family"]=="tree-adjacent"
+    assert not design["independent_review_required"] and not design["meaning_selected"] and expected
+    assert len(paths)==3 and set(attempts[0]["bindings"])=={"reuse","induct"}
+    def rank(actions=attempts):
+        return pr._strategy_policy(actions,proof_pin="8"*64,binary_pin="9"*64,design=design,bodies=p._TREE_BODIES)
+    assert rank()["after"]["reuse"]>0.5
+    with pytest.raises(ValueError):
+        rank([attempts[0],attempts[0]])
+    with pytest.raises(ValueError):
+        pr._noun_sample([dict(row,split="holdout")],trees=True)
+    with pytest.raises(ValueError):
+        pr._nested_family("adjacent")
+    row["layout"]="changed"
+    with pytest.raises(ValueError):
+        run()

@@ -5067,6 +5067,8 @@ fit_adjacent () {
 fit_adjacent 07 32 6 1729
 fit_adjacent 08 64 6 1729
 fit_adjacent 09 64 4 1739 08
+fit_adjacent 10 128 6 1729
+fit_adjacent 11 128 3 1739 10
 ```
 
 | Fit | Parameters | Forward nats/token | Reverse nats/token | Both of 97 | Mixed of 28 | Deeper of 12 |
@@ -5074,12 +5076,71 @@ fit_adjacent 09 64 4 1739 08
 | 07 | 127,318 | 0.421 | 0.468 | 61 | 14 | 0 |
 | 08 | 278,038 | 0.170 | 0.188 | 82 | 22 | 6 |
 | 09 | 278,038 | 0.148 | 0.164 | 86 | 22 | 7 |
+| 10 | 653,206 | 0.033 | 0.036 | 95 | 28 | 10 |
+| 11 | 653,206 | 0.027 | 0.030 | 96 | 28 | 11 |
 
 For comparison, fit 04 used 116,163 parameters and got 30 exact.
-The three adjacent fits had no text-preserving operator mismatches.
+The five adjacent fits had no text-preserving operator mismatches.
 All 11 remaining errors on fit 09 failed to parse. Invalid emissions
 are failures even if a rule-based repair would be easy. The numbers
 above use validation only.
+
+### Checking generated trees and measuring proof length
+
+The [operator-adjacent release](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/a8ebf33008b37130d74642178efc0cc07bb06255/releases/20261218-uslm-119-102-local-trees-cee767c7)
+contains all five fits and their intermediates. All eight files were
+downloaded and checked. A second checkout reproduced the validation
+forecasts of fits 10 and 11 from those files. Fit 11 still failed to
+parse one deeper case. To restore that lineage from a downloaded copy
+set `DOWNLOADED` to the directory containing the manifest and run
+
+```bash
+pin=15fe3b9511051bd1aae4047e68c4e6849628025931e51d86707bef9ae25b3e85
+"${usc[@]}" restore-snapshot --snapshot "$DOWNLOADED" --manifest-sha256 "$pin" --out "$WORK/trees-b"
+"${usc[@]}" recover-tree-parent --adjacent "${tree_pairs[@]}" "${tree_ground[@]}" \
+  --snapshot "$WORK/trees-b" --snapshot-sha256 "$pin" \
+  --checkpoint-sha256 73e12ac921099d73f80572cc852545fe5849f33e4e6ccadb5b014ba6080b8cb6 \
+  --out "$WORK/trees-local"
+```
+
+Use the last recovered report with its local digest, or use the original
+fit as below. Within a comparison keep the same parent report throughout.
+
+```bash
+chosen="$WORK/tree-fit-11/report.json"
+tree_parent=(--adjacent "${tree_pairs[@]}" "${tree_ground[@]}" --parent-report "$chosen"
+  --parent-sha256 "$(file_pin "$chosen")")
+"${usc[@]}" prove-tree-strategies "${tree_parent[@]}" --out "$WORK/tree-strategies"
+tree_check=(--evidence "$WORK/tree-strategies"
+  --evidence-sha256 "$(file_pin "$WORK/tree-strategies/receipt.json")")
+"${usc[@]}" learn-tree-strategies "${tree_parent[@]}" "${tree_check[@]}" --out "$WORK/tree-policy"
+```
+
+The sample alternates training strata in digest order before inference.
+For each two-way exact prediction, Lean reduces a stack parser to a
+concrete source tree. The same statement relates the denotation of
+the relational formula to the tree for every interpretation, time,
+object and optional connective switch. One proof applies the existing
+translation lemma. Another uses structural induction with the shared
+connective lemma. Both must have empty axiom reports. The native reader
+also checks all fields, shape, positive count and nonvacuous extreme
+assignments under independent leaf occurrences.
+
+Two early parsers inherited `propext` through a generated match.
+The split cases pass the existing empty-axiom check. Strengthening
+the proposition to require an actual successful parse excludes
+vacuous implications. Failed attempts carry no reward. The proof
+policy compares submitted UTF-8 body lengths on the same statement
+and imports. A short invocation can reuse an expensive library lemma.
+These sizes measure neither total proof terms nor verification time.
+Predicate meanings and the force of the surrounding provision remain open.
+
+Fit 11 gave 64 exact terms in training and 62 exact reverse predictions
+in the sample. Two incomplete reverse outputs received no reward. All 125
+axiom reports were empty and all 62 native readbacks matched. Compilation
+took 4.96 seconds and readback 0.79 seconds, excluding input verification.
+After 62 comparisons the probability of reuse rose from 0.5 to 0.9011.
+The bodies used 53 bytes for reuse and 190 bytes for induction.
 
 ### Learning noun alternatives in both directions
 

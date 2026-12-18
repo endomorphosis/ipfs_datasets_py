@@ -1,5 +1,58 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "nested_proof_strategies": {
+    "cohort_sha256": "27d175f25f43e1775306f208f4aed55f22eb0290e269ba5d3c326b9a42c6b2b6",
+    "parent_report": "7eb47aec11231766e211433dfdc38dd93d79389e73781198e13dde3d927faca1",
+    "receipt_sha256": "8239f371657ec203e48d4abcff71b1b9e8c8bfbe4ffe6dc8f56e72573bf7f90a",
+    "policy_sha256": "5cc97bdf2008f782e2204f173f29cc879f8026c582589b012a8d8b2b26d5591a",
+    "enrolled": 64,
+    "eligible": 62,
+    "forward_only": 2,
+    "axiom_reports": 125,
+    "rows_read_back": 62,
+    "lean_seconds": 4.957922401838005,
+    "replay_seconds": 0.7932650349102914,
+    "policy_updates": 62,
+    "body_bytes": {
+      "reuse": 53,
+      "induct": 190
+    },
+    "probability_after": {
+      "reuse": 0.9010602329414202,
+      "induct": 0.09893976705857972
+    },
+    "pilot": {
+      "validation_attempts": 4,
+      "rejected_parser_probes": 2,
+      "reason": "propext via generated match",
+      "rewards": 0,
+      "concrete_parse_sha256": "2a2c93ab7c4b685ba36f08ac613aa6f67428212b5c9456e4613f2f440aa9c2c7"
+    },
+    "meaning_selected": false,
+    "independent_review_required": false
+  },
+  "nested_adjacent_recovery": {
+    "version": {
+      "tag": "tree-public-02",
+      "suffix": "local-trees-cee767c7",
+      "model": "15fe3b9511051bd1aae4047e68c4e6849628025931e51d86707bef9ae25b3e85",
+      "receipt": "publication-13-local-trees",
+      "fp_model": "c71a4753d1a7d1568f10a62d8caf75a3b5ca926bd15b6455eed6068f4028caf2",
+      "rev_model": "a8ebf33008b37130d74642178efc0cc07bb06255"
+    },
+    "bytes": 37181156,
+    "files": 8,
+    "states": 10,
+    "independent_checkout": true,
+    "recovered_reports": [
+      "ad64603349373f1949d26aef802664a6cb92edaa2351ea3203749ece438c8bca",
+      "54081045bf64a9d31d06151a4b6f78b8221697a8c77793a7c5c8826a3fb92ddb"
+    ],
+    "restored_state": "01c876308020045be9fc79d0279a9cc3bc317729b1c27377cc54e9007f30bf9b",
+    "receipt_sha256": "8c49a0da832396901582c3cae86da14f83de416f42f56633b423e60513de4bd8",
+    "reproduced_validation": true,
+    "optimizer_moments_restored": false
+  },
   "nested_model_recovery": {
     "version": {
       "tag": "tree-public-01",
@@ -113,6 +166,66 @@
           "deep:both": 7,
           "through_prose_exact": 86,
           "through_lean_exact": 86,
+          "preserved_text_wrong_roles": 0
+        }
+      },
+      {
+        "report_sha256": "eb731c3db2c75a66394f0109efdabe8535bfc55893b3ede39abc84df8bc7eefc",
+        "parameters": 653206,
+        "hidden": 128,
+        "steps": 906,
+        "seed": 1729,
+        "schedule": "once",
+        "epochs_per_stage": 6,
+        "seconds": 212.641,
+        "state": "2e78384a8ada02865f44f73ab6e3072b5c8c8936a34feb4d6a025a5a4117da9e",
+        "checkpoint_sha256": "2666c089e01a33738bc0f54524ea56124aed8374717e237381cd5d1688695385",
+        "parent": null,
+        "loss": {
+          "decode": 0.0363235,
+          "encode": 0.0333456
+        },
+        "counts": {
+          "readings": 97,
+          "parsed": 95,
+          "encode_exact": 95,
+          "decode_exact": 95,
+          "both_exact": 95,
+          "operators_exact": 95,
+          "mixed:both": 28,
+          "deep:both": 10,
+          "through_prose_exact": 95,
+          "through_lean_exact": 95,
+          "preserved_text_wrong_roles": 0
+        }
+      },
+      {
+        "report_sha256": "7eb47aec11231766e211433dfdc38dd93d79389e73781198e13dde3d927faca1",
+        "parameters": 653206,
+        "hidden": 128,
+        "steps": 453,
+        "seed": 1739,
+        "schedule": "once",
+        "epochs_per_stage": 3,
+        "seconds": 121.828,
+        "state": "01c876308020045be9fc79d0279a9cc3bc317729b1c27377cc54e9007f30bf9b",
+        "checkpoint_sha256": "73e12ac921099d73f80572cc852545fe5849f33e4e6ccadb5b014ba6080b8cb6",
+        "parent": "eb731c3db2c75a66394f0109efdabe8535bfc55893b3ede39abc84df8bc7eefc",
+        "loss": {
+          "decode": 0.0295657,
+          "encode": 0.0271399
+        },
+        "counts": {
+          "readings": 97,
+          "parsed": 96,
+          "encode_exact": 96,
+          "decode_exact": 96,
+          "both_exact": 96,
+          "operators_exact": 96,
+          "mixed:both": 28,
+          "deep:both": 11,
+          "through_prose_exact": 96,
+          "through_lean_exact": 96,
           "preserved_text_wrong_roles": 0
         }
       }

@@ -5066,8 +5066,8 @@ def _quantity_module(rows,forecasts,*,strategies=False,recipe="reuse"):
     return _packet_module(rows,forecasts,strategies,recipe,_quantity_stream,_quantity_output,quantity=True)
 
 
-def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,chain=False,classes=False,nouns=False):
-    require(sum((quantity,chain,classes,nouns))<=1,"ambiguous decoder")
+def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,chain=False,classes=False,nouns=False,trees=False):
+    require(sum((quantity,chain,classes,nouns,trees))<=1,"ambiguous decoder")
     decoder="USCodeQuantityDecoder" if quantity else "USCodeAttributionDecoder"
     module=decoder+".lean"
     declare=_quantity_declaration if quantity else _attr_declaration
@@ -5089,12 +5089,17 @@ def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,cha
         module=decoder+".lean"
         paths={decoder+"."+k:module for k in _NOUN_THEOREMS}
         code=[_NOUN_LEAN]
+    if trees:
+        decoder,declare="USCodeTreeDecoder",_tree_declaration
+        module=decoder+".lean"
+        paths={decoder+".correspondence":module}
+        code=[_TREE_LEAN]
     expected=bytearray()
     require(rows and forecasts and all(len(v)==len(rows) for v in forecasts.values())
             and len({r["id"] for r in rows})==len(rows),"invalid packet predictions")
     for j,row in enumerate(rows):
         key=row["id"]
-        require(source._clause_key(key+":0" if quantity else key),"unexpected source identifier")
+        require(source._clause_key(key+":0" if quantity or trees else key),"unexpected source identifier")
         results={name:_replay_pair(row,v[j],stream,output) for name,v in forecasts.items()}
         support=[name for name,(fwd,rev) in results.items() if fwd and (rev or not strategies)]
         names=[]
@@ -5121,6 +5126,8 @@ def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,cha
         wanted=(1+int(strategies))*len(items)+3
     if nouns:
         wanted=(1+int(strategies))*len(items)+len(_NOUN_THEOREMS)
+    if trees:
+        wanted=(1+int(strategies))*len(items)+1
     require(len(paths)==wanted,"lost decoder theorem")
     blocks=[]
     for i in range(0,len(items),32):
@@ -5136,13 +5143,15 @@ def _attr_check(inputs,exe,binaries,code,paths,expected,*,out):
     return _packet_check(inputs,exe,binaries,code,paths,expected,out=out,quantity=False)
 
 
-def _packet_check(inputs,exe,binaries,code,paths,expected,*,out,quantity,chain=False,classes=False,nouns=False):
+def _packet_check(inputs,exe,binaries,code,paths,expected,*,out,quantity,chain=False,classes=False,nouns=False,trees=False):
     from . import uscode_definitions as defs
 
     decoder="USCodeQuantityDecoder" if quantity else "USCodeAttributionDecoder"
     reader=_quantity_decoder_readback if quantity else _attr_readback
     message="checked quantity roles\n" if quantity else "checked attribution roles\n"
-    require(sum((quantity,chain,classes,nouns))<=1,"ambiguous packet")
+    require(sum((quantity,chain,classes,nouns,trees))<=1,"ambiguous packet")
+    if trees:
+        decoder,reader,message="USCodeTreeDecoder",_tree_decoder_readback,"checked nested expressions\n"
     if nouns:
         decoder,reader,message="USCodeNounDecoder",_noun_decoder_readback,"checked noun readings\n"
     if classes:
@@ -9403,3 +9412,154 @@ def train_tree_model(directory, *, manifest_sha256, partitions, out, hidden=8, e
                      out=out, hidden=hidden, epochs=epochs, seed=seed, parent_report=parent_report,
                      parent_sha256=parent_sha256, schedule=schedule, schema=_TREE_ADJACENT if adjacent else _TREE_FIT,
                      evaluate=partial(_tree_metrics,adjacent=adjacent), alphabet_check=manifest_sha256)
+
+
+_TREE_LEAN = r'''import USCode
+import USCodeNested
+
+namespace USCodeTreeDecoder
+open USCodeNested LegalRelationalAstPreservation
+set_option autoImplicit false
+
+inductive Role where
+  | leaf
+  | conjunction
+  | disjunction
+
+abbrev Block := Role × Nat × String × String
+structure Packet where
+  blocks : List Block
+
+def outlineOf (rows : List Block) : Packet := ⟨rows⟩
+
+def Role.word : Role → String
+  | .leaf => ""
+  | .conjunction => "and"
+  | .disjunction => "or"
+
+-- The first direct child becomes the left operand, as in the original
+-- USCodeNested reader. All the joins at one level have the same switch.
+def joinChildren (i depth : Nat) (flag : Bool) (deeper rest : List (Nat × Tree)) :
+    Option (List (Nat × Tree)) :=
+  match deeper with
+  | [] => none
+  | [_] => none
+  | l :: r :: more =>
+      let branch := more.foldl (fun left item => Tree.join i flag left item.2) (.join i flag l.2 r.2)
+      some ((depth, branch) :: rest)
+
+def step (stack : List (Nat × Tree)) (i : Nat) (row : Block) :
+    Option (List (Nat × Tree)) :=
+  let depth := row.2.1
+  let parts := stack.span (fun x => Nat.blt depth x.1)
+  if parts.1.all (fun x => x.1 == depth + 1) then
+    match row.1 with
+    | .leaf => if parts.1.isEmpty then some ((depth, .atom i) :: parts.2) else none
+    | .conjunction => joinChildren i depth true parts.1 parts.2
+    | .disjunction => joinChildren i depth false parts.1 parts.2
+  else none
+
+def Packet.parse (p : Packet) : Option Tree :=
+  let stack := p.blocks.zipIdx.reverse.foldl (fun acc row =>
+    match acc with
+    | none => none
+    | some s => step s row.2 row.1) (some [])
+  match stack with
+  | none => none
+  | some [] => none
+  | some [pair] => if pair.1 == 0 then some pair.2 else none
+  | some (_ :: _ :: _) => none
+
+def Packet.corresponds (p : Packet) (q : Tree) {E A : Type} (label : Nat → String)
+    (s : Option Nat) (i : Interpretation E A) (x : E) (t : Nat) : Prop :=
+  p.parse = some q ∧
+    (relDenote i (q.form label s) (updateEnvironment emptyEnvironment "x" x) t ↔
+     q.meaning s (fun j => i.atom (label j) [x] t))
+
+theorem correspondence (p : Packet) (q : Tree) (h : p.parse = some q)
+    {E A : Type} (label : Nat → String) (s : Option Nat) (i : Interpretation E A) (x : E) (t : Nat) :
+    p.corresponds q label s i x t :=
+  ⟨h, USCodeNested.translation label q s i x t⟩
+
+#print axioms correspondence
+'''
+
+
+_TREE_GOAL = """{E A : Type} (label : Nat → String) (s : Option Nat)
+    (i : Interpretation E A) (x : E) (t : Nat) : emitted.corresponds expectedTree label s i x t"""
+_TREE_BODIES = {
+    "reuse":"correspondence emitted expectedTree rfl label s i x t",
+    "induct":"""by
+  refine ⟨rfl, ?_⟩
+  generalize expectedTree = q
+  induction q with
+  | atom k => exact Iff.rfl
+  | join k b l r hl hr =>
+    exact USCodeNested.reduceCases (op s k b) _ _ _ _ _ hl hr""",
+}
+
+
+def _tree_decoder_readback():
+    return r'''import USCodeTreeDecoder
+open USCodeTreeDecoder USCodeNested
+
+def outlineString : Tree → String
+  | .atom i => "a" ++ toString i
+  | .join i flag l r =>
+      (if flag then "c" else "d") ++ toString i ++ "(" ++ outlineString l ++ "," ++ outlineString r ++ ")"
+
+def observe (p : Packet) : Option (List String) := do
+  let some q := p.parse | none
+  guard (!q.read none (fun _ => false) && q.read none (fun _ => true))
+  let mut fields := [outlineString q, toString q.total, toString (q.positive none)]
+  for (role,depth,stem,ending) in p.blocks do
+    guard (!stem.isEmpty && !ending.isEmpty)
+    fields := fields ++ [role.word,toString depth,stem,ending]
+  return fields
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for block in decoded do
+      for (key,p) in block do
+        let some fields := observe p | throw (IO.userError ("unbound nested reading " ++ key))
+        h.putStrLn (String.intercalate "\t" (key :: fields))
+  IO.println "checked nested expressions"
+'''
+
+
+def _tree_declaration(row,term,*,strategies=False,recipe="reuse"):
+    from . import uscode_definitions as defs, legal_relational_contrast as contrast
+    fields=parse_tree_term(term)
+    require(recipe in _TREE_BODIES and row["term"]==term and fields[-1]==_tree_controls(fields)
+            and row["wording"]==_tree_text(fields),"unbound nested term")
+    shape=_tree_shape(fields)
+    plan=contrast.nested_contrasts(shape)
+    forest,checked={},{}
+    for k,children in contrast._branch_children(shape).items():
+        if not children:
+            forest[k]="a"+str(k)
+            checked[k]=f"(.atom {k})"
+        else:
+            body,tree=forest[children[0]],checked[children[0]]
+            flag="true" if shape[k][1]=="and" else "false"
+            for right in children[1:]:
+                body=("c" if shape[k][1]=="and" else "d")+str(k)+"("+body+","+forest[right]+")"
+                tree=f"(.join {k} {flag} {tree} {checked[right]})"
+            forest[k],checked[k]=body,tree
+    values=[v for block in zip(fields[3],*fields[:3],strict=True) for v in block]
+    expected=defs._tsv(row["id"],forest[0],plan["assignments"],plan["surface_true"],*values)
+    expression=re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+    ns="Local"+sha(wire([row["id"],term]))
+    lines=["namespace "+ns,"def emitted : Packet := "+expression,
+           "def expectedTree : Tree := "+checked[0]]
+    names=[]
+    for name,body in _TREE_BODIES.items():
+        if strategies or name==recipe:
+            names.append(name if strategies else "translation")
+            lines.extend(["theorem "+names[-1]+" "+_TREE_GOAL+" :=\n  "+body,"#print axioms "+names[-1]])
+    lines.append("end "+ns)
+    return "\n".join(lines)+"\n",["USCodeTreeDecoder."+ns+"."+k for k in names],ns,expected
+
+
+def _tree_module(rows,forecasts,*,adjacent=False,strategies=False,recipe="reuse"):
+    return _packet_module(rows,forecasts,strategies,recipe,*_tree_codec(adjacent),quantity=False,trees=True)

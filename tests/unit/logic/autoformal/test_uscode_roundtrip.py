@@ -1670,3 +1670,37 @@ def test_adjacent_targets_are_injective_in_the_legacy_alphabet():
         for key in ("source","target"):
             assert len(old[key].split())==len(new[key].split())
             assert old[key].count("use")==new[key].count("use")
+
+
+@pytest.mark.parametrize("adjacent",[False,True])
+def test_nested_lean_parser_requires_a_concrete_parse_and_a_bound_forward_term(adjacent):
+    fields=_nested_sample()
+    term=p.tree_term(fields)
+    row=dict(id="usc02.xml:13",wording=p._tree_text(fields),term=term)
+    pred=dict(id=row["id"],row_sha256=p.sha(p.wire(row)),source_bound=True,encode_exact=True,decode_exact=True)
+    for d,src,dst in (("encode","wording","term"),("decode","term","wording")):
+        pred[d]=dict(generated=True,ended=True,value=row[dst],tokens=p._tree_pair(row,d,adjacent=adjacent)["target"].split(),
+                     target_access=False,input_sha256=p.sha(row[src].encode()))
+    def emit(obs,strategies=True):
+        return p._tree_module([row],{"train":[obs]},adjacent=adjacent,strategies=strategies)
+    code,paths,attempts,expected=emit(pred)
+    assert len(paths)==3 and code.count(p._TREE_GOAL)==2
+    assert "p.parse = some q ∧" in code and "induction q with" in code
+    assert "expectedTree : Tree := (.join 0 true (.join 1 false (.atom 2) (.atom 3)) (.atom 4))" in code
+    assert expected.decode().split("\t")[:4]==[row["id"],"c0(d1(a2,a3),a4)","8","3"]
+    assert len(attempts[0]["arms"]["train"]["expected_proofs"])==2
+    assert all(key in p._tree_decoder_readback() for key in ("p.parse","outlineString","q.total","q.positive"))
+    with pytest.raises(ValueError):
+        emit(dict(pred,source_bound=False))
+    with pytest.raises(ValueError):
+        emit(dict(pred,encode=dict(pred["encode"],target_access=True)))
+    wrong=term.replace(".disjunction",".conjunction")
+    with pytest.raises(ValueError):
+        p._tree_declaration(dict(row,term=wrong),wrong)
+    failed=dict(pred["decode"],generated=False,ended=False)
+    del failed["value"]
+    broken=dict(pred,decode=failed,decode_exact=False)
+    _,paths,_,empty=emit(broken)
+    assert len(paths)==1 and not empty
+    _,paths,_,forward=emit(broken,False)
+    assert len(paths)==2 and forward==expected

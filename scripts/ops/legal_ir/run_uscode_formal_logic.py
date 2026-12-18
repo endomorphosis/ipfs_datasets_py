@@ -332,7 +332,9 @@ def release_main(argv: list[str]) -> int:
     tree_update = commands.add_parser("update-trees", help="contrast switched nested operators in both directions")
     tree_pack = commands.add_parser("package-tree-models", help="package source-bound nested reconstruction weights")
     tree_recover = commands.add_parser("recover-tree-parent", help="rebind an exact nested reconstruction checkpoint")
-    tree_supervised = (tree_update, tree_pack, tree_recover)
+    tprove=commands.add_parser("prove-tree-strategies",help="check two proofs for generated nested expressions")
+    tlearn=commands.add_parser("learn-tree-strategies",help="learn proof length preferences on verified trees")
+    tree_supervised = (tree_update, tree_pack, tree_recover, tprove, tlearn)
     for selector in tree_supervised:
         selector.add_argument("--adjacent",action="store_true",help="use operator-adjacent nested checkpoints")
     for selector in (trees_in,*tree_supervised):
@@ -355,11 +357,12 @@ def release_main(argv: list[str]) -> int:
         selector.add_argument("--checkpoint-sha256",required=True)
     nprove=commands.add_parser("prove-noun-strategies",help="check alternative proofs for noun restrictions")
     nlearn=commands.add_parser("learn-noun-strategies",help="rank alternative proofs from verified training predictions")
-    for cmd in (nprove,nlearn):
+    for cmd in (nprove,nlearn,tprove,tlearn):
         cmd.add_argument("--parent-report",type=Path,required=True)
         cmd.add_argument("--parent-sha256",required=True)
-    nlearn.add_argument("--evidence",type=Path,required=True)
-    nlearn.add_argument("--evidence-sha256",required=True)
+    for cmd in (nlearn,tlearn):
+        cmd.add_argument("--evidence",type=Path,required=True)
+        cmd.add_argument("--evidence-sha256",required=True)
     neval=commands.add_parser("evaluate-nouns",help="check frozen noun predictions and local stability in Lean")
     for selector in (trees_in,*tree_supervised,items,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--rebuilt", type=Path, required=True)
@@ -1946,7 +1949,8 @@ def release_main(argv: list[str]) -> int:
                             "prove-quantity-strategies","learn-quantity-strategies",
                             "prove-chain-strategies","learn-chain-strategies",
                             "prove-class-strategies","learn-class-strategies",
-                            "prove-noun-strategies","learn-noun-strategies"):
+                            "prove-noun-strategies","learn-noun-strategies",
+                            "prove-tree-strategies","learn-tree-strategies"):
             from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
             prove = args.command.startswith("prove-")
             verify,learn,options = {
@@ -1956,6 +1960,7 @@ def release_main(argv: list[str]) -> int:
                 "chain":(feedback.prove_chain_strategies,feedback.learn_chain_strategies,chain_options),
                 "class":(feedback.prove_class_strategies,feedback.learn_class_strategies,class_options),
                 "noun":(feedback.prove_noun_strategies,feedback.learn_noun_strategies,noun_options),
+                "tree":(feedback.prove_tree_strategies,feedback.learn_tree_strategies,outline_options),
             }[args.command.split("-")[1]]
             lane = ResourceLane.HAMMER_LEAN if prove else ResourceLane.TRAINER
             with acquire_resource_lease(lane,cpu_slots=2 if prove else 1,memory_mb=12800,
