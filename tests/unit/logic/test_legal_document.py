@@ -171,3 +171,29 @@ def test_public_source_map_is_detached_from_stored_selector() -> None:
     row = opened["clauses"][0]
     row["source_selector"]["mapping"][0]["source_start"] = -1
     assert store.clause_view(opened["document_id"], row["id"])["source_selector"]["mapping"][0]["source_start"] == 0
+
+def test_dotted_excluded_actor_does_not_create_an_independent_permission() -> None:
+    doc = _processor()
+    for name in ("Mr. Shah", "Ms. Jones", "Mrs. de Leon", "Dr. Green",
+                 "an officer of the U.S. Department of Commerce"):
+        first = f"No officer other than {name} may sign orders."
+        last = "The agency shall file notice."
+        source = "Préface.\n\n" + first + " " + last
+        store = doc.DocumentStore()
+        opened = store.open_document(source, classify=False)
+        observed = [
+            store.clause(opened["document_id"], row["id"]).text for row in opened["clauses"]
+        ]
+        assert observed == ["Préface.", first, last]
+        row = opened["clauses"][1]
+        assert source[row["start"]:row["end"]] == first
+        selector = row["source_selector"]
+        assert source.encode()[selector["start_byte"]:selector["end_byte"]].decode() == first
+
+
+def test_dotted_excluded_actor_guard_leaves_other_sentence_stops_alone() -> None:
+    doc = _processor()
+    lines = ["No clerk may work outside the U.S.", "A clerk must file reports."]
+    assert doc.segment_paragraphs(" ".join(lines)) == lines
+    lines = ['The label reads "other than" in the U.S.', "A clerk must file reports."]
+    assert doc.segment_paragraphs(" ".join(lines)) == lines

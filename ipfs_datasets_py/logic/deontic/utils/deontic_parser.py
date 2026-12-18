@@ -24,6 +24,7 @@ from ipfs_datasets_py.logic.deontic.ir import (
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     SUBJECT_EXCEPTION_UNREPRESENTED,
     _opaque_quoted_view,
+    subject_exception_boundary_view,
     subject_exception_spans,
 )
 
@@ -1540,7 +1541,8 @@ def _legal_sentence_spans(text: str) -> List[tuple[str, int, int]]:
     view, boundaries = _normalized_legal_source_view(text)
     sentences = []
     start = 0
-    stops = [match.span() for match in _SENTENCE_SPLIT_RE.finditer(_opaque_quoted_view(view))]
+    syntax = subject_exception_boundary_view(_opaque_quoted_view(view))
+    stops = [match.span() for match in _SENTENCE_SPLIT_RE.finditer(syntax)]
     stops.append((len(view), len(view)))
     for end, next_start in stops:
         fragment = view[start:end]
@@ -2308,10 +2310,18 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
             return [element]
 
     pending_after = ""
-    class_cues = {
-        modal: cue for cue, (_, _, modal) in subject_exception_spans(sentence).items()
-    }
-    matches = list(_MODAL_RE.finditer(sentence))
+    # A long excluded name can displace "No" from the bounded subject
+    # pattern. Hide the restriction only for matching the operative head.
+    # The exception reader still receives the complete original sentence.
+    exclusions = subject_exception_spans(sentence)
+    head_view = sentence
+    if exclusions:
+        masked = list(sentence)
+        for cue, (_, _, operator) in exclusions.items():
+            start = len(sentence[:cue].rstrip(" ,"))
+            masked[start:operator] = " " * (operator - start)
+        head_view = "".join(masked)
+    matches = list(_MODAL_RE.finditer(head_view))
     for index, match in enumerate(matches):
         modal = re.sub(r"\s+", " ", match.group("modal").lower()).strip()
         norm_type, deontic_operator = classify_modal(modal)
@@ -2322,11 +2332,6 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
         if (modal == "may" and match.group("action")[0].isdigit()
                 and re.search(r"\b(?:before|after|on|by)\s*$", raw_subject, re.I)):
             continue
-        cue = class_cues.get(match.start("modal"))
-        if cue is not None and match.start("subject") < cue < match.end("subject"):
-            # Remove the class before catchline cleanup can select its
-            # capitalized name as the regulated actor.
-            raw_subject = sentence[match.start("subject"):cue].rstrip(" ,")
         coordinated = _coordinated_no_head(sentence, match)
         if coordinated:
             raw_subject = f"{coordinated} {raw_subject}"
@@ -2375,7 +2380,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
             sentence,
             _restore_interrupted_action(
                 sentence,
-                _clean_action(inline_action.group("action") if inline_action else match.group("action")),
+                _clean_action(sentence[slice(*action_span)]),
                 span=support_span,
             ),
         )

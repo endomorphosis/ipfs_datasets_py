@@ -244,3 +244,20 @@ def test_later_object_qualification_preserves_the_embedded_operator():
     assert exception["raw_text"] == "the report the agency shall require"
     _, norm = norm_for(source)
     assert "unrepresented_subject_exception" not in norm.blockers
+
+@pytest.mark.parametrize("excluded", [
+    "Mr. Shah", "Mrs. de Leon", "Dr. Green", "Ms. Jones",
+    "an officer of the U.S. Department of Commerce",
+])
+def test_dotted_excluded_actor_has_one_bounded_literal_and_one_duty(excluded):
+    source = f"No officer other than {excluded} shall sign orders."
+    exception, = extract_exception_details(source)
+    assert source[slice(*exception["span"])] == excluded
+    assert exception["raw_text"] == excluded
+    element, norm = norm_for(source)
+    assert source[slice(*element["source_span"])] == source.rstrip(".")
+    assert element["subject"] == ["officer"]
+    assert norm.action == "sign orders"
+    assert norm.modality == "F"
+    assert "unrepresented_subject_exception" in norm.blockers
+    assert norm.proof_ready is False

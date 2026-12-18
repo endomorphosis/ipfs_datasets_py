@@ -363,7 +363,7 @@ def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
         IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID
     )
     assert provenance["compiler_config_cid"] == (TYPED_DEONTIC_COMPILER_CONFIG_CID)
-    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_and_subject_exclusions_v5"
+    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_and_dotted_exclusions_v6"
     assert provenance["atom_projection_revision"] == ATOM_PROJECTION_REVISION
     assert provenance["selection_lineage_is_historical"] is True
     assert provenance["fallback_used"] is False
@@ -2491,3 +2491,33 @@ def test_actor_exclusion_is_retained_through_partial_session_compilation(source)
     assert result["compiler_status"] == "abstain"
     assert not result.get("rules")
     assert "subject_exception" in result["fields"]
+
+@pytest.mark.parametrize("source", [
+    "No officer other than Mr. Shah shall sign orders.",
+    "No officer excluding Ms. Jones may sign orders.",
+    "No officer except Dr. Green must sign orders.",
+    "No officer with the exception of Mrs. de Leon shall sign orders.",
+    "No person other than an officer of the U.S. Department of Commerce may sign orders.",
+])
+@pytest.mark.parametrize("partial", [False, True])
+def test_dotted_excluded_actor_never_compiles_a_detached_rule(source, partial):
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+
+    result = compile_span(AutoformalSession(), source, "name", allow_partial=partial)
+    assert result["compiler_status"] == "abstain"
+    assert not result.get("rules")
+    assert "subject_exception" in result["fields"]
+
+
+@pytest.mark.parametrize("join", [" ", "  ", "\n", "\r\n"])
+def test_dotted_excluded_actor_never_supplies_a_projected_surname(join):
+    source = f"No officer other than Dr.{join}Green shall sign orders. The clerk must file notice."
+    vocabulary = _vocabulary(
+        actors=("officer", "green", "clerk"), actions=("sign", "file"),
+        objects=("orders", "notice"), qualifiers=("dr_green",),
+    )
+    result = CanonicalCompiler().compile(_request(
+        source, vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert [(r.actor, r.action) for r in result.canonical_ir.rules] == [("clerk", "file")]
+    assert "typed_deontic.unrepresented_subject_exception" in [d.code for d in result.diagnostics]

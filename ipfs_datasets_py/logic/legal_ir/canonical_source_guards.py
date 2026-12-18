@@ -124,6 +124,11 @@ _CLASS_EXCLUSION = re.compile(
 )
 
 
+_EXCLUDED_NAME_ABBREVIATION = re.compile(
+    r"\b(?:Mr|Mrs|Ms|Dr|Prof|U\.S(?:\.C)?)\.(?=\s+\w)"
+)
+
+
 def subject_exception_spans(source: object) -> dict[int, tuple[int, int, int]]:
     """Map a pre-modal exclusion cue to its body span and following modal.
 
@@ -134,7 +139,9 @@ def subject_exception_spans(source: object) -> dict[int, tuple[int, int, int]]:
         return {}
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _OPERATIVE_MODAL_RE
 
-    syntax = _opaque_quoted_view(source)
+    syntax = _EXCLUDED_NAME_ABBREVIATION.sub(
+        lambda match: match[0].replace(".", " "), _opaque_quoted_view(source),
+    )
     spans = {}
     for clause in re.finditer(r"[^.;:!?]+", syntax):
         cue = _CLASS_EXCLUSION.search(syntax, *clause.span())
@@ -172,6 +179,22 @@ def subject_exception_spans(source: object) -> dict[int, tuple[int, int, int]]:
         if body:
             spans[cue.start()] = (cue.end(), cue.end() + len(body), modal.start())
     return spans
+
+
+def subject_exception_boundary_view(source: str) -> str:
+    """Mask title periods only inside an excluded participant, keeping offsets."""
+    if not _EXCLUDED_NAME_ABBREVIATION.search(source):
+        return source
+    spans = subject_exception_spans(source)
+    if not spans:
+        return source
+    view = list(source)
+    for start, end, _ in spans.values():
+        for match in _EXCLUDED_NAME_ABBREVIATION.finditer(source, start, end):
+            for offset in range(*match.span()):
+                if source[offset] == ".":
+                    view[offset] = " "
+    return "".join(view)
 
 
 def approval_requirement_markers(text: str) -> tuple[tuple[int, int], ...]:
