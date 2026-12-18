@@ -1,5 +1,38 @@
 # Operations and evidence ownership
 
+## Share a qualified checkpoint across worktrees
+
+Use the existing [backup command](../../../../scripts/ops/legal_ir/backup_autoformalization_progress.py)
+and its configured outbox. Save a fully written request under a fresh
+name in `ready/` with `kind` set to `github`, a configured `repository`,
+the qualified `commit`, and `ref` set to `refs/heads/main`. Set `base`
+to the exact main commit used during integration. Old requests without
+a base still check the remote before and during the push. Keep the
+selected commit available in its configured repository until receipt.
+
+* Put each submodule on its own main first. Check that the parent
+  records that exact child. Existing gitlinks must remain in the tree.
+* Use `[skip ci]` in each selected tip for local CI. Preview checks
+  ancestry and links. The installed service also checks the skip marker
+  before a new push. A preview creates no publication receipt.
+* Keep the same existing regular file for `--github-lock` across
+  publishing commands. A missing, symlinked or busy lock holds the Git
+  request. The temporary push hook checks exactly the expected old and
+  new objects and calls the original pre-push hook if executable.
+* If main advanced, preserve the previous evidence, reconcile on the
+  new tip, and submit a fresh request. Check `published/<request-sha256>.json`
+  and the destination ref before releasing a private checkout. Names
+  under `refs/heads/backup/legal-autoformalization/` are immutable and
+  do not update main.
+
+For Hugging Face, stage completed model and optimizer files as a model.
+Stage proof caches, Lean translation sources, modules and the matching
+toolchain and verification records as a dataset. Use a distinct release
+prefix, the exact file digests and the intended repository visibility.
+Keep pending legal judgments and private inputs out of public releases.
+Confirm the published bytes at the recorded revision before retiring
+local copies. Archival does not grant approval for training or legal use.
+
 ## Reuse ipfs_uscode offline
 
 Follow the [published index guide](guides/uscode_source_coordinates.md#query-the-published-index).

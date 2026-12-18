@@ -8,9 +8,13 @@ import importlib.util
 import json
 import os
 import re
+import shlex
+import stat
 import subprocess
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 GITHUB = "https://github.com/endomorphosis/"
@@ -39,10 +43,10 @@ def read_request(path):
     return raw
 
 
-def git(repository, *args, check=True):
+def git(repository, *args, check=True, raw=False):
     return subprocess.run(
         ["git", "--no-optional-locks", "-C", repository, *args],
-        capture_output=True, text=True, errors="surrogateescape",
+        capture_output=True, text=not raw, errors=None if raw else "surrogateescape",
         check=check, timeout=600,
         env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
              "GIT_NO_LAZY_FETCH": "1"},
@@ -64,9 +68,59 @@ def is_ancestor(repository, old, new):
 
 
 def gitlinks(repository, commit):
-    output = git(repository, "ls-tree", "-rz", commit).stdout
+    # NUL is the only separator. Universal newline translation would
+    # conflate distinct paths containing CR and LF before the set comparison.
+    output = os.fsdecode(git(repository, "ls-tree", "--full-tree", "-rz", commit, raw=True).stdout)
     return {path: row.split()[2] for record in output.split("\0") if record
             for row, path in (record.split("\t", 1),) if row.startswith("160000 commit ")}
+
+
+@contextmanager
+def github_lock(path):
+    """Share the existing writer's inode, never manufacture a second lock."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        raise Deferred("the shared GitHub publication lock is unavailable") from error
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise Deferred("expected a regular GitHub publication lock")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise Deferred("the existing GitHub publisher is active") from error
+        if not os.path.samestat(info, path.lstat()):
+            raise Deferred("the shared GitHub publication lock changed")
+        yield
+    finally:
+        os.close(fd)
+
+
+def push_selected(worktree, url, commit, ref, current):
+    """Check the server's actual advertisement and preserve the repository's hook."""
+    previous = os.fsdecode(git(worktree, "rev-parse", "--path-format=absolute", "--git-path",
+                               "hooks/pre-push", raw=True).stdout.removesuffix(b"\n"))
+    # A normal fast-forward alone can succeed if a peer published an
+    # intermediate ancestor between our preflight and this connection.
+    expected = f"{commit} {commit} {ref} {current or '0' * 40}"
+    with TemporaryDirectory(prefix="legalir-push-") as hooks:
+        guard = Path(hooks) / "pre-push"
+        guard.write_text(
+            "#!/bin/sh\n"
+            "IFS= read -r update || exit 1\n"
+            f'[ "$update" = {shlex.quote(expected)} ] || exit 1\n'
+            "if IFS= read -r extra; then exit 1; fi\n"
+            f"previous={shlex.quote(previous)}\n"
+            'if [ -x "$previous" ]; then\n'
+            '    printf "%s\\n" "$update" | "$previous" "$@"\n'
+            'fi\n',
+            encoding="utf-8", errors="surrogateescape",
+        )
+        guard.chmod(0o700)
+        return git(worktree, "-c", f"core.hooksPath={hooks}", "push", "--porcelain",
+                   "--no-follow-tags", "--recurse-submodules=no", url, f"{commit}:{ref}",
+                   check=False)
 
 
 def github(job, repositories, execute, *, local_ci_only=False):
@@ -85,6 +139,8 @@ def github(job, repositories, execute, *, local_ci_only=False):
     if ref == MAIN:
         if current is None or not is_ancestor(worktree, current, commit):
             raise Deferred("main needs reconciliation with the current GitHub tip")
+        if "base" in job and job["base"] != current:
+            raise Deferred("the selected base no longer matches main")
         before = gitlinks(worktree, current)
         after = gitlinks(worktree, commit)
         if before.keys() - after.keys():
@@ -103,8 +159,7 @@ def github(job, repositories, execute, *, local_ci_only=False):
         message = git(worktree, "show", "--no-notes", "--no-show-signature", "-s", "--format=%B", commit).stdout
         if not any(marker in message for marker in CI_SKIP_MARKERS):
             raise Deferred("selected commit message has no bracketed CI skip marker")
-    push = git(worktree, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no",
-               url, f"{commit}:{ref}", check=False)
+    push = push_selected(worktree, url, commit, ref, current)
     seen = remote_tip(worktree, url, ref)
     if seen != commit and not (ref == MAIN and seen and is_ancestor(worktree, commit, seen)):
         raise Deferred(f"Git push not verified (exit {push.returncode})")
@@ -202,11 +257,7 @@ def main():
                     continue
                 job = json.loads(raw)
                 if job["kind"] == "github":
-                    with args.github_lock.open("a+b") as git_lock:
-                        try:
-                            fcntl.flock(git_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        except BlockingIOError as error:
-                            raise Deferred("the existing GitHub publisher is active") from error
+                    with github_lock(args.github_lock):
                         result = github(job, repositories, args.execute, local_ci_only=args.local_ci_only)
                 elif job["kind"] == "huggingface":
                     result = huggingface(job, args.execute)

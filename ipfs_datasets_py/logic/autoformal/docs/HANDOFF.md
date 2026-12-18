@@ -327,6 +327,21 @@ compete on checked length. Different readings need individual scope, overlap
 and counterexample records. Neither frequency nor proof length settles which
 reading governs a statute.
 
+## Keep concurrent publication on the selected revision
+
+Follow the [outbox procedure](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
+when sharing verified work. An intermediate fast-forward could reach
+Git after initial inspection and still let the next writer succeed.
+The backup command now checks the advertised ref inside the push,
+preserves an existing hook's veto and supports a pinned main base.
+
+On the revision with the earlier removal and local-CI checks, eight
+local regressions still failed. Coverage includes a subdirectory
+checkout, distinct carriage-return and newline path bytes, missing or
+aliased locks, a changed base and competing main and backup pushes.
+The 21 local tests also check child-first publication and idempotent
+receipt replay. The tests use disposable local Git repositories.
+
 ## Replay learned rankings and check the decoder projection
 
 For LIR-20 and LIR-23, the [ranking comparison](ARCHITECTURE.md#compare-methods-on-the-same-evidence)
