@@ -1176,6 +1176,36 @@ def _source_findings(source: str, *, archival: bool) -> tuple[str, ...]:
     return tuple(findings)
 
 
+def _native_compiler_argv(
+    executable: str, source_file: str, cpu_slots: int | None,
+) -> tuple[str, ...]:
+    resource_arguments = () if cpu_slots is None else (
+        f"-s{LEAN_NATIVE_THREAD_STACK_KIB}", f"-j{cpu_slots}",
+    )
+    return executable, *resource_arguments, "--json", source_file
+
+
+def _native_compiler_profile_matches(toolchain: KernelToolchainBinding) -> bool:
+    """Check that a saved Native profile names the supported compiler operation."""
+    if toolchain.module_id:
+        return False
+    if not toolchain.command_template:
+        # Some retained contexts do not describe an execution command.
+        return True
+
+    cpu_slots = None
+    if "native_resource_profile" in toolchain.metadata:
+        profile = toolchain.metadata["native_resource_profile"]
+        if not isinstance(profile, Mapping):
+            return False
+        cpu_slots = profile.get("cpu_slots")
+        if type(cpu_slots) is not int or cpu_slots <= 0:
+            return False
+    return toolchain.command_template == " ".join(
+        _native_compiler_argv("{lean}", "{source_file}", cpu_slots)
+    )
+
+
 def _unambiguous_lean_version(banner: str) -> str | None:
     """Read exactly one version from a complete Lean banner."""
     match = _LEAN_VERSION_BANNER.fullmatch(banner)
@@ -1832,10 +1862,9 @@ class LeanKernelBackend:
         if request.query_kind is not QueryKind.THEOREM_PROOF:
             raise LeanKernelError("Lean kernel backend only answers theorem_proof queries")
 
-    def _native_resource_arguments(self) -> tuple[str, ...]:
-        if not self._managed_resource_runner:
-            return ()
-        return (f"-s{LEAN_NATIVE_THREAD_STACK_KIB}", f"-j{self._runner.cpu_slots}")
+    def _native_command(self, executable: str, source_file: str) -> tuple[str, ...]:
+        cpu_slots = self._runner.cpu_slots if self._managed_resource_runner else None
+        return _native_compiler_argv(executable, source_file, cpu_slots)
 
     def _native_resource_environment(self) -> dict[str, str]:
         if not self._managed_resource_runner:
@@ -1854,8 +1883,7 @@ class LeanKernelBackend:
             len(instrumented.encode("utf-8")) + bounds.max_output_bytes + 1024,
         )
         return ToolRunRequest(
-            argv=(executable or self.executable, *self._native_resource_arguments(),
-                  "--json", "Main.lean"),
+            argv=self._native_command(executable or self.executable, "Main.lean"),
             runtime=ToolRuntime.NATIVE,
             limits=ToolRunLimits(
                 timeout_seconds=bounds.timeout_ms / 1000,
@@ -2031,8 +2059,7 @@ class LeanKernelBackend:
                 plane=CapabilityPlane.NATIVE,
                 executable=identity.resolved_executable if identity is not None else plane_state.executable or self.executable,
                 version=identity.actual_version if identity is not None else plane_state.version or self.backend_version,
-                command_template=" ".join(("{lean}", *self._native_resource_arguments(),
-                                           "--json", "{source_file}")),
+                command_template=" ".join(self._native_command("{lean}", "{source_file}")),
                 metadata=FrozenMap(metadata),
             )
         else:

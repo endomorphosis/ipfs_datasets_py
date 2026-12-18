@@ -226,6 +226,8 @@ def _split_clauses(text, *, source_commas=False):
 
 
 def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_commas=False):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_override_clause_details
+
     if len(source) > MAX_SOURCE_CHARS or any(ord(character) > 127 for character in source):
         raise _ParseError("explicit_qualifier.source_bound_or_alphabet", "The source must fit the bounded ASCII grammar.")
     body = " ".join(source.lower().split())
@@ -233,6 +235,9 @@ def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_c
         body = body[:-1].rstrip()
     if not body or re.search(r"[^a-z0-9 ,]", body):
         raise _ParseError("explicit_qualifier.unsupported_punctuation", "The complete source must be one controlled sentence.")
+    if extract_override_clause_details(source):
+        raise _ParseError("explicit_qualifier.unrepresented_override",
+                          "The flat canonical rule cannot preserve this override clause.")
     tables = _tables(vocabulary, calendar_dates=calendar_dates, source_commas=source_commas)
     core, condition_text, exception_text = _split_clauses(body, source_commas=source_commas)
     conditions = _qualifiers(condition_text, "conditions", tables["conditions"])

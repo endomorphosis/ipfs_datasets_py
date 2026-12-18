@@ -206,7 +206,15 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
         analyze_normative_sentence,
         extract_condition_details,
         extract_exception_details,
+        extract_override_clause_details,
     )
+
+    overrides = extract_override_clause_details(sentence)
+    if overrides:
+        raise _UnsupportedQualifierSurface(
+            "overrides", overrides[0]["clause_type"],
+            message="The flat canonical rule cannot preserve this override clause.",
+        )
 
     surfaces = dict(parts)
     actor = surfaces["actor"]

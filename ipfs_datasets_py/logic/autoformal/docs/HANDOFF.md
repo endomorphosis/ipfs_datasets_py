@@ -1142,6 +1142,13 @@ across the frozen and named-calendar profiles. All 326 local
 decompiler and reconstruction cases passed after the sparse checkout's
 exact benchmark imports were supplied.
 
+The source-withheld realizer and the opt-in controlled compiler check
+for operative overrides across the complete rendered sentence. An
+override such as “notwithstanding” or “without regard to” requires
+typed scope evidence. The flat profiles abstain even when those words
+are split across atoms or embedded in a qualifier. Quoted titles keep
+their literal wording.
+
 The comparison reader checked the saved versioned experiment across
 12 branches, three initial states and 400 recorded optimizer steps per
 branch before opening challenge references. This was a check of saved
@@ -11817,6 +11824,16 @@ the selection changes before commit.
 Ranked reviewed retrieval applies independently selected formal exclusions
 to the complete packed context. The V3 and V4 preparers refuse a context if
 expanding its governing definitions reintroduces an excluded formal view.
+
+The current four-arm comparison checks that each saved batch identifies
+the selected decoder, reports inference without training, and agrees
+with its rows on decoded count and completion status. Earlier comparison
+formats retain descriptive replay.
+
+Legal proof-cache replay checks the Lean compiler recipe shared with native
+dispatch. Current receipts and retained coverage summaries require a
+consistent command, source file, managed thread count and runtime module.
+The installed Lean fixture retained its exact disk-reuse path.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

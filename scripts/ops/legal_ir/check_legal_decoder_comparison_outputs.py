@@ -133,16 +133,12 @@ def _comparison_checkpoints(directory, summary, latent_package_path, pins, *, pr
 
 def _generation_rows(generation, source_rows, *, kind, checkpoint_sha256, dimension):
     """Verify saved decoder receipts and the exact ordered rows submitted for builds."""
-    from scripts.ops.legal_ir.compare_legal_decoder_architectures import digest
+    from scripts.ops.legal_ir.compare_legal_decoder_architectures import INFERENCE_SCHEMAS, digest
 
     require(type(generation) is dict and generation.get("control") == "normal"
             and generation.get("generation_inputs_contained_references") is False,
             "ordinary generation control without reference access required")
-    schema = {
-        "source": "learned-legal-formula-inference/v1",
-        "latent": "modal-latent-formula-inference/v1",
-        "hybrid": "hybrid-legal-formula-inference/v1",
-    }[kind]
+    schema = INFERENCE_SCHEMAS[kind]
     reports = generation.get("reports")
     require(type(reports) is list and bool(reports), "generation reports required")
     produced = []

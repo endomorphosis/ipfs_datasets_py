@@ -380,7 +380,7 @@ def _check_coverage_toolchain(context: dict[str, Any]) -> None:
         _require_text(toolchain["profile"], "coverage toolchain profile")
         return
 
-    from ..backends.kernel.lean import lean_axiom_policy_digest
+    from ..backends.kernel.lean import _native_compiler_profile_matches, lean_axiom_policy_digest
     from ..backends.kernel.wasm import KernelToolchainBinding
 
     observed = KernelToolchainBinding(**toolchain)
@@ -388,6 +388,7 @@ def _check_coverage_toolchain(context: dict[str, Any]) -> None:
     policy = lean_axiom_policy_digest(metadata["approved_axioms"], metadata["approved_imports"])
     if (observed.to_dict() != toolchain or toolchain["plane"] != "native"
             or observed.kernel_id != context["backend_id"] or observed.version != context["backend_version"]
+            or not _native_compiler_profile_matches(observed)
             or _verification_profile(context) != _CURRENT_LEAN_VERIFICATION_PROFILE
             or not _CONTEXT_DIGEST_RE.fullmatch(metadata["native_identity_digest"])
             or policy != context["axiom_policy_digest"] or policy != metadata["axiom_policy_digest"]):
@@ -564,7 +565,7 @@ def _validate_proof_binding(
             LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES, LEAN_KERNEL_RECEIPT_VERSION,
             LEAN_KERNEL_VERIFICATION_PROFILE, LeanKernelReceipt,
             content_digest, instrument_lean_source_for_axioms,
-            _payload_source, _same_translation_binding,
+            _native_compiler_profile_matches, _payload_source, _same_translation_binding,
         )
         if (LEAN_KERNEL_RECEIPT_VERSION != "lean-kernel-receipt/v3"
                 or type(LEAN_KERNEL_VERIFICATION_PROFILE) is not str
@@ -595,6 +596,11 @@ def _validate_proof_binding(
         raise LegalProofIntegrityError(
             "proved backend version differs from checked native/toolchain version"
         )
+    if not archived:
+        fictional = kernel.native_identity.observation_kind == "trusted_fictional_identity_fixture"
+        if (not _native_compiler_profile_matches(kernel.toolchain)
+                or not (kernel.toolchain.command_template or fictional)):
+            raise LegalProofIntegrityError("proof toolchain does not match the supported Lean compiler profile")
     # Replay the same source-alias and encoding policy as a fresh backend run;
     # an archival receipt cannot bypass a stricter current request boundary.
     try:

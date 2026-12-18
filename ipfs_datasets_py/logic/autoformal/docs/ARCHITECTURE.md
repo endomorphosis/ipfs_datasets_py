@@ -552,6 +552,11 @@ latent baseline uses the raw vector digests. Challenge interventions
 keep their own checks. The result records this coverage separately
 in `prepared_evaluation_inputs_verified`.
 
+V2 also checks that each saved batch uses the decoder schema selected for
+its arm and records inference without training. Its decoded count and
+status must agree with the ordered rows before they contribute to scores.
+Earlier comparison plans retain their descriptive replay policy.
+
 Before opening sealed challenge targets, V2 checks all seven prepared
 partitions against their declared counts. Removing only the generated
 `latent` and `raw_latent` fields must recover the entire ordered row
