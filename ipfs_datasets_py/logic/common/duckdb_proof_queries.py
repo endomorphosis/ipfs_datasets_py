@@ -267,8 +267,8 @@ _AUTHORITY_FRESHNESS_SELECT: Final = """
         ELSE TRUE
     END AS applicable,
     CASE
-        WHEN entry_view.entry_digest IS NULL THEN 'miss'
         WHEN rev.revocation_id IS NOT NULL THEN 'revoked'
+        WHEN entry_view.entry_digest IS NULL THEN 'miss'
         WHEN entry_view.polarity = 'negative'
              AND (?::DOUBLE - entry_view.created_at) > ?::DOUBLE THEN 'stale'
         WHEN entry_view.polarity <> 'negative'
@@ -315,10 +315,26 @@ _FRESHNESS_PARAM_NAMES: Final[tuple[str, ...]] = (
 )
 
 
+def _revocation_join(key_expression: str = "pe.key_digest") -> str:
+    # Both matches are vetoes. Select one receipt without changing row cardinality.
+    return f"""LEFT JOIN LATERAL (
+    SELECT r.revocation_id, r.reason, r.created_at
+    FROM revocations r
+    WHERE r.entry_digest = pe.entry_digest
+    UNION ALL
+    SELECT r.revocation_id, r.reason, r.created_at
+    FROM proof_key_revocations key_revocation
+    JOIN revocations r USING (revocation_id)
+    WHERE key_revocation.key_digest = {key_expression}
+    ORDER BY created_at DESC, revocation_id DESC
+    LIMIT 1
+) rev ON TRUE"""
+
+
 def _hit_miss_sql() -> str:
     return f"""
 SELECT
-    pe.key_digest AS key_digest,
+    COALESCE(pe.key_digest, CASE WHEN rev.revocation_id IS NOT NULL THEN req.requested_key_digest END) AS key_digest,
     pe.entry_digest AS entry_digest,
     pe.outcome AS outcome,
     pe.status AS status,
@@ -338,13 +354,7 @@ SELECT
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
 FROM (SELECT ?::VARCHAR AS requested_key_digest) req
 LEFT JOIN {_ENTRY_SCAN} pe ON pe.key_digest = req.requested_key_digest
-LEFT JOIN (
-    SELECT entry_digest, revocation_id, reason, created_at
-    FROM revocations
-    QUALIFY ROW_NUMBER() OVER (
-        PARTITION BY entry_digest ORDER BY created_at DESC
-    ) = 1
-) rev ON rev.entry_digest = pe.entry_digest
+{_revocation_join("req.requested_key_digest")}
 """.strip()
 
 
@@ -361,13 +371,7 @@ SELECT
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
 FROM premises p
 LEFT JOIN {_ENTRY_SCAN} pe ON pe.key_digest = p.key_digest
-LEFT JOIN (
-    SELECT entry_digest, revocation_id, reason, created_at
-    FROM revocations
-    QUALIFY ROW_NUMBER() OVER (
-        PARTITION BY entry_digest ORDER BY created_at DESC
-    ) = 1
-) rev ON rev.entry_digest = pe.entry_digest
+{_revocation_join("p.key_digest")}
 WHERE p.key_digest = ?
 ORDER BY p.premise_ordinal ASC
 LIMIT ?
@@ -410,13 +414,7 @@ SELECT
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
 FROM premise_closure c
 LEFT JOIN {_ENTRY_SCAN} pe ON pe.key_digest = c.node_digest
-LEFT JOIN (
-    SELECT entry_digest, revocation_id, reason, created_at
-    FROM revocations
-    QUALIFY ROW_NUMBER() OVER (
-        PARTITION BY entry_digest ORDER BY created_at DESC
-    ) = 1
-) rev ON rev.entry_digest = pe.entry_digest
+{_revocation_join("c.node_digest")}
 ORDER BY c.depth ASC, c.premise_ordinal ASC
 LIMIT ?
 """.strip()
@@ -440,13 +438,7 @@ JOIN graph_entities ge
     ON ge.entity_id = pe.key_digest
     OR ge.tree_digest = pe.key_digest
     OR ge.entity_id = json_extract_string(pe.payload_json, '$.entity_id')
-LEFT JOIN (
-    SELECT entry_digest, revocation_id, reason, created_at
-    FROM revocations
-    QUALIFY ROW_NUMBER() OVER (
-        PARTITION BY entry_digest ORDER BY created_at DESC
-    ) = 1
-) rev ON rev.entry_digest = pe.entry_digest
+{_revocation_join()}
 WHERE (?::VARCHAR IS NULL OR pe.key_digest = ?)
   AND (?::VARCHAR IS NULL OR ge.graph_revision = ?)
 LIMIT ?
@@ -471,13 +463,7 @@ JOIN source_revisions sr
     ON sr.revision_id = pe.key_digest
     OR sr.repository_tree_cid = json_extract_string(pe.payload_json, '$.tree_digest')
     OR sr.revision = json_extract_string(pe.payload_json, '$.revision')
-LEFT JOIN (
-    SELECT entry_digest, revocation_id, reason, created_at
-    FROM revocations
-    QUALIFY ROW_NUMBER() OVER (
-        PARTITION BY entry_digest ORDER BY created_at DESC
-    ) = 1
-) rev ON rev.entry_digest = pe.entry_digest
+{_revocation_join()}
 WHERE (?::VARCHAR IS NULL OR pe.key_digest = ?)
   AND (?::VARCHAR IS NULL OR sr.revision_id = ?)
 LIMIT ?
@@ -487,42 +473,38 @@ LIMIT ?
 def _applicability_sql() -> str:
     return f"""
 SELECT
-    pe.key_digest AS key_digest,
+    req.requested_key_digest AS key_digest,
     pe.entry_digest AS entry_digest,
     pe.outcome AS outcome,
     pe.status AS status,
     pe.polarity AS polarity,
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
-FROM {_ENTRY_SCAN} pe
-LEFT JOIN (
-    SELECT entry_digest, revocation_id, reason, created_at
-    FROM revocations
-    QUALIFY ROW_NUMBER() OVER (
-        PARTITION BY entry_digest ORDER BY created_at DESC
-    ) = 1
-) rev ON rev.entry_digest = pe.entry_digest
-WHERE pe.key_digest = ?
+FROM (SELECT ?::VARCHAR AS requested_key_digest) req
+LEFT JOIN {_ENTRY_SCAN} pe ON pe.key_digest = req.requested_key_digest
+{_revocation_join("req.requested_key_digest")}
+WHERE pe.entry_digest IS NOT NULL OR rev.revocation_id IS NOT NULL
 """.strip()
 
 
 def _revocation_sql() -> str:
     return f"""
 SELECT
-    pe.key_digest AS key_digest,
+    keys.key_digest AS key_digest,
     pe.entry_digest AS entry_digest,
     pe.outcome AS outcome,
     pe.status AS status,
     pe.polarity AS polarity,
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
-FROM {_ENTRY_SCAN} pe
-LEFT JOIN (
-    SELECT entry_digest, revocation_id, reason, created_at
-    FROM revocations
-    QUALIFY ROW_NUMBER() OVER (
-        PARTITION BY entry_digest ORDER BY created_at DESC
-    ) = 1
-) rev ON rev.entry_digest = pe.entry_digest
-WHERE (?::VARCHAR IS NULL OR pe.key_digest = ?)
+FROM (
+    SELECT key_digest FROM proof_entries
+    UNION
+    SELECT key_revocation.key_digest
+    FROM proof_key_revocations key_revocation
+    JOIN revocations USING (revocation_id)
+) keys
+LEFT JOIN {_ENTRY_SCAN} pe ON pe.key_digest = keys.key_digest
+{_revocation_join("keys.key_digest")}
+WHERE (?::VARCHAR IS NULL OR keys.key_digest = ?)
   AND (?::VARCHAR IS NULL OR pe.entry_digest = ?)
   AND (
       ?::BOOLEAN = FALSE
@@ -542,13 +524,7 @@ SELECT
     pe.polarity AS polarity,
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
 FROM {_ENTRY_SCAN} pe
-LEFT JOIN (
-    SELECT entry_digest, revocation_id, reason, created_at
-    FROM revocations
-    QUALIFY ROW_NUMBER() OVER (
-        PARTITION BY entry_digest ORDER BY created_at DESC
-    ) = 1
-) rev ON rev.entry_digest = pe.entry_digest
+{_revocation_join()}
 WHERE pe.outcome = 'counterexample'
   AND (?::VARCHAR IS NULL OR pe.key_digest = ?)
 LIMIT ?
@@ -1075,6 +1051,7 @@ class RevocationRow:
     reason: str
     created_at: float
     actor_id: str = "unknown"
+    key_digest: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1143,9 +1120,12 @@ class ProofQueryCatalog:
         revocation_id: str | None = None,
         created_at: float | None = None,
         actor_id: str = "query-catalog",
+        key_digest: str | None = None,
     ) -> RevocationRow:
         if not reason or not str(reason).strip():
             raise ProofQueryError("revocation reason is required")
+        if key_digest is not None:
+            key_digest = _require_digest(key_digest, "key_digest")
         rid = revocation_id or f"revocation:{entry_digest}:{len(self.revocations)}"
         row = RevocationRow(
             revocation_id=rid,
@@ -1153,17 +1133,20 @@ class ProofQueryCatalog:
             reason=str(reason).strip(),
             created_at=time.time() if created_at is None else float(created_at),
             actor_id=actor_id,
+            key_digest=key_digest,
         )
         self.revocations.append(row)
         return row
 
-    def latest_revocation(self, entry_digest: str) -> RevocationRow | None:
-        matches = [
-            r for r in self.revocations if r.entry_digest == entry_digest
-        ]
-        if not matches:
-            return None
-        return max(matches, key=lambda r: r.created_at)
+    def latest_revocation(
+        self, entry_digest: str | None, *, key_digest: str | None = None
+    ) -> RevocationRow | None:
+        matches = (
+            row for row in self.revocations
+            if (entry_digest is not None and row.entry_digest == entry_digest)
+            or (key_digest is not None and row.key_digest == key_digest)
+        )
+        return max(matches, key=lambda row: (row.created_at, row.revocation_id), default=None)
 
     def premises_for(self, key_digest: str) -> list[PremiseRow]:
         rows = [p for p in self.premises if p.key_digest == key_digest]
@@ -1242,7 +1225,12 @@ def _entry_projection(
     catalog: ProofQueryCatalog,
     *,
     now: float,
+    key_digest: str | None = None,
 ) -> dict[str, Any]:
+    rev = catalog.latest_revocation(
+        None if entry is None else entry.entry_digest,
+        key_digest=key_digest if entry is None else entry.key.digest,
+    )
     if entry is None:
         return {
             "entry_digest": None,
@@ -1259,13 +1247,12 @@ def _entry_projection(
             "expires_at": None,
             "created_at": 0.0,
             "applicable": False,
-            "applicability_reason": "miss",
-            "is_revoked": False,
-            "revocation_id": None,
-            "revocation_reason": None,
-            "revoked_at": None,
+            "applicability_reason": "revoked" if rev is not None else "miss",
+            "is_revoked": rev is not None,
+            "revocation_id": None if rev is None else rev.revocation_id,
+            "revocation_reason": None if rev is None else rev.reason,
+            "revoked_at": None if rev is None else rev.created_at,
         }
-    rev = catalog.latest_revocation(entry.entry_digest)
     rev_map = None if rev is None else {
         "revocation_id": rev.revocation_id,
         "reason": rev.reason,
@@ -1393,7 +1380,7 @@ def _eval_hit_miss(
     key = _require_digest(key_digest, "key_digest")
     entry = catalog.entries.get(key)
     hit = entry is not None
-    projected = _entry_projection(entry, catalog, now=now)
+    projected = _entry_projection(entry, catalog, now=now, key_digest=key)
     row = {
         "key_digest": key if entry is None else entry.key.digest,
         "hit": hit,
@@ -1428,7 +1415,7 @@ def _eval_premises(
         raise ProofQueryError("premises requires key_digest")
     key = _require_digest(key_digest, "key_digest")
     entry = catalog.entries.get(key)
-    projected_base = _entry_projection(entry, catalog, now=now)
+    projected_base = _entry_projection(entry, catalog, now=now, key_digest=key)
     rows: list[dict[str, Any]] = []
     truncated = False
     for premise in catalog.premises_for(key):
@@ -1489,7 +1476,9 @@ def _eval_dependency_closure(
             child_depth = depth + 1
             depth_reached = max(depth_reached, child_depth)
             child_entry = catalog.entries.get(premise.premise_digest)
-            projected = _entry_projection(child_entry, catalog, now=now)
+            projected = _entry_projection(
+                child_entry, catalog, now=now, key_digest=premise.premise_digest,
+            )
             rows.append(
                 {
                     "root_key_digest": root,
@@ -1646,7 +1635,7 @@ def _eval_applicability(
         raise ProofQueryError("applicability requires key_digest")
     key = _require_digest(key_digest, "key_digest")
     entry = catalog.entries.get(key)
-    projected = _entry_projection(entry, catalog, now=now)
+    projected = _entry_projection(entry, catalog, now=now, key_digest=key)
     row = {"key_digest": key, **projected}
     return ProofQueryResult(
         kind=ProofQueryKind.APPLICABILITY,
@@ -1668,18 +1657,21 @@ def _eval_revocation(
     entry_filter = _optional_text(entry_digest, "entry_digest")
     rows: list[dict[str, Any]] = []
     truncated = False
-    for entry in catalog.entries.values():
-        if key_filter is not None and entry.key.digest != key_filter:
+    keys = dict.fromkeys(catalog.entries)
+    keys.update((rev.key_digest, None) for rev in catalog.revocations if rev.key_digest is not None)
+    for key in keys:
+        if key_filter is not None and key != key_filter:
             continue
-        if entry_filter is not None and entry.entry_digest != entry_filter:
+        entry = catalog.entries.get(key)
+        if entry_filter is not None and (entry is None or entry.entry_digest != entry_filter):
             continue
-        projected = _entry_projection(entry, catalog, now=now)
+        projected = _entry_projection(entry, catalog, now=now, key_digest=key)
         if revoked_only and not projected["is_revoked"]:
             continue
         if len(rows) >= budget.max_rows:
             truncated = True
             break
-        rows.append({"key_digest": entry.key.digest, **projected})
+        rows.append({"key_digest": key, **projected})
     return ProofQueryResult(
         kind=ProofQueryKind.REVOCATION,
         rows=tuple(rows),
@@ -1727,9 +1719,10 @@ def execute_compiled(
 ) -> list[dict[str, Any]]:
     """Execute a compiled template on an injected DuckDB-like connection.
 
-    The connection must already expose the proofs catalog tables (and join
-    surfaces for graph/source queries).  Results are returned as mappings
-    keyed by the template's declared result columns when available.
+    The connection must have the current tables installed by
+    `DuckDBProofStore.install_schema` and any graph/source join tables.
+    Results are mappings keyed by the template's declared result columns
+    when available.
     """
 
     if connection is None:
