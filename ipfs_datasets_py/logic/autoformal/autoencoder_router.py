@@ -238,15 +238,14 @@ def agreement_census(samples: Sequence[Any], inference: dict[str, Any]) -> dict[
 
     from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
     from ipfs_datasets_py.logic.autoformal.ontology_capture import (
+        _capture_matches,
+        _index_captures,
         dropped_clauses,
         missing_qualifier_surfaces,
         schema_placeholders,
     )
 
-    captures = {
-        str(item.get("sample_id") or ""): item
-        for item in inference.get("captures") or []
-    }
+    captures = _index_captures(inference.get("captures") or [])
     session = AutoformalSession()
     rows = []
     for sample in samples:
@@ -319,7 +318,20 @@ def agreement_census(samples: Sequence[Any], inference: dict[str, Any]) -> dict[
         for surface in integrity["missing_numeric_surfaces"]:
             if surface not in missing:
                 missing.append(surface)
-        capture = _capture_for_first_clause(text, captures.get(sample_id) or {})
+        bound = captures.get(sample_id, {})
+        if (
+            agrees and outcome["compiler_status"] == "compiled"
+            and outcome.get("compilation_complete") is not True
+        ):
+            agrees = False
+            reason = "incomplete_compilation"
+        if _capture_matches(bound, text, require_text=False):
+            capture = _capture_for_first_clause(text, bound or {})
+        else:
+            capture = {}
+            if agrees:
+                agrees = False
+                reason = "capture_source_mismatch"
         if agrees:
             for triple in capture.get("triples") or []:
                 obj = str(triple.get("object") or "").strip().lower()
@@ -517,11 +529,14 @@ def agrees_with_compiler(samples: Sequence[Any], inference: dict[str, Any]) -> d
 
     from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
     from ipfs_datasets_py.logic.autoformal.ontology_capture import (
+        _capture_matches,
+        _index_captures,
+        dropped_clauses,
         missing_qualifier_surfaces,
         schema_placeholders,
     )
 
-    captures = {str(item.get("sample_id") or ""): item for item in inference.get("captures") or []}
+    captures = _index_captures(inference.get("captures") or [])
     session = AutoformalSession()
     checked = 0
     for sample in samples:
@@ -541,7 +556,13 @@ def agrees_with_compiler(samples: Sequence[Any], inference: dict[str, Any]) -> d
             return {"agrees": False, "reason": "schema_placeholder", "admitted": False}
         if missing_qualifier_surfaces(text, decompiled):
             return {"agrees": False, "reason": "qualifier_not_in_decompilation", "admitted": False}
-        capture = captures.get(sample_id) or {}
+        if outcome.get("compilation_complete") is not True:
+            return {"agrees": False, "reason": "incomplete_compilation", "admitted": False}
+        if dropped_clauses(text, decompiled):
+            return {"agrees": False, "reason": "dropped_clause", "admitted": False}
+        capture = captures.get(sample_id, {})
+        if capture is None or not _capture_matches(capture, text, require_text=False):
+            return {"agrees": False, "reason": "capture_source_mismatch", "admitted": False}
         for triple in capture.get("triples") or []:
             obj = str(triple.get("object") or "").strip().lower()
             if obj and obj in text.lower() and obj not in decompiled:

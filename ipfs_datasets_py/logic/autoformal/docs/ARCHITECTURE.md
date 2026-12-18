@@ -764,6 +764,27 @@ toolchain identity. Weights order future attempts. Every future proof
 still requires verification. A policy update supplies no statutory
 interpretation, generator training permission or corpus admission.
 
+## Measure the whole captured span
+
+For LIR-23, [ontology capture](../ontology_capture.py) matches each
+requested span to one capture with the same ID and source text. Missing
+IDs and ambiguous or unbound captures have separate diagnostics. A
+document that finished capture can still have a failed round trip.
+A clause that rendered successfully cannot cover an unrendered neighbor.
+
+The [router](../autoencoder_router.py) also checks all components before
+recording agreement. It can compare a span without any hints and can
+read legacy hints without a text field. A hint with a different text or
+a repeated ID cannot supply agreement. These checks do not certify a
+legal interpretation.
+
+Check coordinated objects in every parsed element and match whole words.
+For example, “profiles” cannot supply an omitted “files”. Match each
+override to its own marker and object. A fragment fixture must pass with
+nonempty compiled text, no reported gaps and its required phrases. This
+sanitation is a diagnostic check for the fragment registry. It leaves
+statutory use and proof eligibility to the independent review path.
+
 ## Preserve role order and clause boundaries
 
 For LIR-07 and LIR-23 the [typed compiler](../../legal_ir/canonical_compiler.py)

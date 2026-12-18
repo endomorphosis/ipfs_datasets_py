@@ -627,3 +627,38 @@ def test_inference_only_failure_does_not_fabricate_native_compiler_task():
     assert result["supervisor"]["native_enqueue_skipped"] == "inference_failure_has_no_compiler_source"
     assert result["task_count"] == 1  # Unchanged generic supervisor todo, not a compiler repair.
     assert result["wrote_compiler"] is False
+
+
+@pytest.mark.parametrize("method", ["agreement_census", "agrees_with_compiler"])
+@pytest.mark.parametrize("tail,expected", [
+    ("The clock is green.", False),
+    ("The officer shall not disclose the files.", True),
+])
+def test_compiler_agreement_requires_every_component(method, tail, expected):
+    from ipfs_datasets_py.logic.autoformal import autoencoder_router as router
+
+    text = "The agency shall publish notice. " + tail
+    report = getattr(router, method)([{"id": "notice", "text": text}], {})
+    assert report["admitted"] is False
+    assert report["agrees"] is expected
+    if method == "agreement_census":
+        assert report["operative"] == 1 and report["agreed"] == int(expected)
+        assert bool(report["todos"]) is not expected
+        assert "publish" in report["rows"][0]["decompiled"]
+
+
+@pytest.mark.parametrize("method", ["agreement_census", "agrees_with_compiler"])
+@pytest.mark.parametrize("change", ["duplicate", "foreign", "matches", "legacy"])
+def test_compiler_agreement_refuses_ambiguous_or_replaced_source_captures(method, change):
+    from ipfs_datasets_py.logic.autoformal import autoencoder_router as router
+
+    text = "The agency shall publish notice."
+    row = {"sample_id": "notice", "text": text, "triples": []}
+    wrong = {**row, "text": text.replace("shall", "may")}
+    rows = {
+        "duplicate": [wrong, row], "foreign": [wrong], "matches": [row],
+        "legacy": [{"sample_id": "notice", "triples": []}],
+    }[change]
+    report = getattr(router, method)([{"id": "notice", "text": text}], {"captures": rows})
+    assert report["admitted"] is False
+    assert report["agrees"] is (change in {"matches", "legacy"})

@@ -1,5 +1,20 @@
 # Current handoff
 
+## Check complete captures before recording agreement
+
+Use the original span text and unique sample IDs in a finished capture.
+Inspect both missing and unbound IDs. A successful first sentence, an
+override without its object, or a word inside another word cannot cover
+a missing component. Incomplete renderings stay visible for repair.
+Legacy router hints can omit text. A finished source projection needs it.
+
+The integrated software checks passed 208 cases including the 15 earlier
+failures. The separate six-file comparison on 2ea0fd66 kept its 206
+previous passes, corrected two stale recipient expectations and added
+nine checks. The other 52 failures remain open, including unsupported
+constitutional qualifiers and the agreement census. These results give
+no new model, statutory review or native proof qualification.
+
 ## Preserve quoted timing and bind proof attestations to their subject
 
 Keep complete quoted text in its original source span. Quoted words do not

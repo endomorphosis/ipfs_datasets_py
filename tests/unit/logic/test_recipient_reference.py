@@ -89,5 +89,5 @@ def test_a_requester_sentence_still_abstains_when_recipient_is_present() -> None
     out = compile_span(AutoformalSession(), text, "requester-only")
     assert out["compiler_status"] == "abstain"
     assert "recipient" in out["fields"]
-    assert "procedure" in out["fields"]
+    assert "procedure" not in out["fields"]
     assert out["decompiled"] == ""
