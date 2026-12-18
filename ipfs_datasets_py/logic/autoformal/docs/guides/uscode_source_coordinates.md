@@ -49,6 +49,27 @@ and excludes 552 heading characters. Keep any source gaps intact.
 These exposed training examples provide no held-out result or semantic
 approval.
 
+## Checking a connected Law package
+
+The optional `--lake` step in
+`scripts/ops/legal_ir/publish_uscode_lean_for_law.py` builds the generated
+`Law` library with the package's existing Lean 4.26.0 toolchain. The default
+invocation leaves building and uploading off. A connected build is limited
+to 64 modules and 16,384 bytes of UTF-8 source per module.
+
+Before probing Lake, the builder reads the module tree, validates the
+generated recipe and toolchain file, and resolves the imports. Internal
+`Law` imports must name present modules, obey the layer rules and form
+an acyclic graph. An unreadable directory or symlink stops the check.
+A statutory string can contain a word such as “import” when it round-trips
+through the string renderer. Source containing a proof hole is refused.
+
+The builder compares the module names and text again after the toolchain
+probe and after a successful process exit. If a check fails, inspect
+`lake_error` and regenerate the affected package from the pinned inputs.
+A compile observation leaves both `formalized` and `admitted` false.
+Source screening alone cannot establish the dependencies of a theorem.
+
 ## Measuring proof length for dated lists
 
 Use the same source candidate and occurrence bindings for every style.

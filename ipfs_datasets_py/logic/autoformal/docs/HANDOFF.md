@@ -618,6 +618,16 @@ both reconstruction cycles before ranking eligible candidates. A gain on
 training examples or one cycle cannot offset a drop on another validation
 facet. Frozen version 1 reports retain their original selection rule.
 
+## Validate the complete Law tree before crediting a build
+
+LIR-14 and LIR-22. The [connected package check](guides/uscode_source_coordinates.md#checking-a-connected-law-package)
+now checks the generated imports, source and fixed build inputs at each
+build boundary. A directory read error used to hide a module from the
+inventory. All 140 software cases passed across the package, probe,
+Lean unit and family tests. Two installed Lake cases were excluded after
+the offline guard refused an attempted launch. The package tests use a
+process fixture and establish no new native or statutory result.
+
 ## USLM 119-102
 
 LIR-14 and LIR-22. The [ground pair reader](guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments)

@@ -390,6 +390,40 @@ def test_repeated_manifest_hash_is_not_uploaded(law: dict, tmp_path: Path, monke
     assert result["formalized"] is False
 
 
+def test_sorry_in_a_law_module_does_not_start_a_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ipfs_datasets_py.logic.autoformal.law_package._installed_lake", lambda: "fixture-lake")
+    law_dir = tmp_path / "Law"
+    law_dir.mkdir()
+    (law_dir / "Duty.lean").write_text("def kept : Nat := 0\n", encoding="utf-8")
+    (law_dir / "Hole.lean").write_text("theorem t : False := sorry\n", encoding="utf-8")
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("lake started")
+
+    monkeypatch.setattr(subprocess, "run", refuse)
+    result = lake_build_law(tmp_path)
+    assert result["lake_ok"] is False
+    assert result["lake_error"] == "sorry_or_axiom"
+    assert result["built"] == []
+    assert result["admitted"] is False
+    assert result["formalized"] is False
+
+
+def test_notsorry_is_not_a_law_source_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ipfs_datasets_py.logic.autoformal.law_package._installed_lake", lambda: "fixture-lake")
+    _standalone_law(tmp_path, "def notsorry : Nat := 0\n")
+
+    def fake_run(*_args, **_kwargs):
+        return subprocess.CompletedProcess(args=["lake"], returncode=1, stdout="", stderr="error: blocked")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    result = lake_build_law(tmp_path)
+    assert result["lake_error"] == "lake_failed"
+    assert result["lake_ok"] is False
+    assert result["admitted"] is False
+    assert result["formalized"] is False
+
+
 def test_lake_cap_does_not_start_a_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     law_dir = tmp_path / "Law"
     law_dir.mkdir()
@@ -597,3 +631,160 @@ def test_distinct_legacy_ascii_document_ids_refuse_same_package_path(law: dict) 
     _write(path, rows, table.schema)
     with pytest.raises(LawPackageError, match="document module path collision"):
         assemble_law_package(law["stitch"], law["spans"])
+
+
+def _fixture_lake(monkeypatch, *, before=None, during=None, stdout=""):
+    from ipfs_datasets_py.logic.autoformal import law_package
+
+    events = []
+
+    def installed():
+        events.append("probe")
+        if before:
+            before()
+        return "fixture-lake"
+
+    def run(argv, **kwargs):
+        assert argv == ["fixture-lake", "build"]
+        events.append("build")
+        if during:
+            during()
+        return subprocess.CompletedProcess(args=argv, returncode=0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(law_package, "_installed_lake", installed)
+    monkeypatch.setattr(subprocess, "run", run)
+    return events
+
+
+def _standalone_law(out, text):
+    from ipfs_datasets_py.logic.autoformal import law_package
+
+    (out / "Law").mkdir()
+    (out / "lakefile.lean").write_text(law_package._lakefile(), encoding="utf-8")
+    (out / "lean-toolchain").write_text(law_package.TOOLCHAIN, encoding="utf-8")
+    module = out / "Law" / "Duty.lean"
+    module.write_bytes(text if isinstance(text, bytes) else text.encode())
+    return module
+
+
+@pytest.mark.parametrize("source", [
+    "theorem t : False := (sorry)",
+    "theorem t : False := by admit",
+    "axiom t : False",
+    "def f := sorryAx False true",
+    "unsafe def n : Nat := 0",
+    "#check True",
+    "set_option autoImplicit false\ndef good := 1",
+    "import Init\ndef good := 1",
+    "import Law.Kernel Init\ndef good := 1",
+    "import Law.Missing\ndef good := 1",
+    "import Law.Duty\ndef good := 1",
+    "import Law.Cite.A\ndef good := 1",
+    'def text : String := "ok"\ntheorem bad : False := by sorry',
+    'def text : String := "ok" ++ "other"\n#check True',
+    b"\xff",
+    "",
+    "def good := 1" + " " * MAX_SOURCE,
+])
+def test_law_build_refuses_changed_source_before_probe(tmp_path, monkeypatch, source):
+    _standalone_law(tmp_path, source)
+    (tmp_path / "Law" / "Kernel.lean").write_text("def good := 1\n", encoding="utf-8")
+    events = _fixture_lake(monkeypatch)
+    result = lake_build_law(tmp_path)
+    assert not result["lake_ok"] and result["built"] == []
+    assert result["lake_error"] and not result["formalized"] and not result["admitted"]
+    assert events == []
+
+
+@pytest.mark.parametrize("change", [
+    "linked-file", "linked-directory", "dotted", "empty", "toolchain", "target", "extra-config",
+])
+def test_law_build_checks_the_package_before_probe(tmp_path, monkeypatch, change):
+    source = _standalone_law(tmp_path, "def kept : Nat := 0\n")
+    if change == "linked-file":
+        other = source.rename(tmp_path / "other.lean")
+        source.symlink_to(other)
+    elif change == "linked-directory":
+        other = tmp_path / "parts"
+        other.mkdir()
+        source.rename(other / "Other.lean")
+        (tmp_path / "Law" / "Alias").symlink_to(other, target_is_directory=True)
+    elif change == "dotted":
+        source.rename(source.with_name("First.Second.lean"))
+    elif change == "empty":
+        source.unlink()
+    elif change == "toolchain":
+        (tmp_path / "lean-toolchain").write_text("leanprover/lean4:v4.25.0\n")
+    elif change == "target":
+        (tmp_path / "lakefile.lean").write_text("import Lake\n")
+    else:
+        (tmp_path / "lakefile.toml").write_text('name = "different"\n')
+    events = _fixture_lake(monkeypatch)
+    result = lake_build_law(tmp_path)
+    assert not result["lake_ok"] and result["built"] == []
+    assert events == []
+
+
+def test_law_build_preserves_generated_import_graph(law, tmp_path, monkeypatch):
+    project = tmp_path / "package"
+    write_law_package(project, law["assembled"])
+    events = _fixture_lake(monkeypatch)
+    result = lake_build_law(project)
+    assert events == ["probe", "build"]
+    assert result["lake_ok"] and result["lake_error"] == ""
+    assert sorted(result["built"]) == law["assembled"]["modules"]
+    assert not result["admitted"] and not result["formalized"]
+
+
+@pytest.mark.parametrize("source", [
+    "def notsorry : Nat := 0",
+    "def importAmount := 1",
+    'def caption : String := "open office #1 for import and export"',
+])
+def test_law_build_preserves_legal_identifiers_and_data(tmp_path, monkeypatch, source):
+    _standalone_law(tmp_path, source)
+    events = _fixture_lake(monkeypatch)
+    result = lake_build_law(tmp_path)
+    assert events == ["probe", "build"]
+    assert result["lake_ok"] and result["built"] == ["Law.Duty"]
+
+
+@pytest.mark.parametrize("stage", ["probe", "build", "member", "diagnostic"])
+def test_law_build_does_not_credit_unobserved_modules(tmp_path, monkeypatch, stage):
+    module = _standalone_law(tmp_path, "def kept : Nat := 0\n")
+
+    def change():
+        target = module if stage != "member" else module.with_name("New.lean")
+        target.write_text("def newer : Nat := 1\n", encoding="utf-8")
+
+    events = _fixture_lake(
+        monkeypatch,
+        before=change if stage == "probe" else None,
+        during=change if stage in ("build", "member") else None,
+        stdout="warning: declaration uses 'sorry'" if stage == "diagnostic" else "",
+    )
+    result = lake_build_law(tmp_path)
+    assert not result["lake_ok"] and result["built"] == [] and result["lake_error"]
+    assert events == (["probe"] if stage == "probe" else ["probe", "build"])
+
+
+def test_law_build_refuses_partial_walk(tmp_path, monkeypatch):
+    import os
+
+    source = _standalone_law(tmp_path, "def kept : Nat := 0\n")
+    nested = source.parent / "Hidden"
+    nested.mkdir()
+    (nested / "Missing.lean").write_text("axiom t : False\n", encoding="utf-8")
+    scan = os.scandir
+
+    def interrupted(path):
+        if str(path) == str(nested):
+            raise PermissionError("directory unavailable")
+        return scan(path)
+
+    events = _fixture_lake(monkeypatch)
+    monkeypatch.setattr(os, "scandir", interrupted)
+    result = lake_build_law(tmp_path)
+    assert not result["lake_ok"] and result["built"] == []
+    assert result["lake_error"] == "source_unreadable"
+    assert events == []
