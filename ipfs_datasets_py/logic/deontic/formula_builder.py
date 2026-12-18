@@ -10,6 +10,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Sequence
 from .ir import (
     ACTION_UPPER_BOUND_UNREPRESENTED,
     APPROVAL_NECESSITY_UNRESOLVED,
+    INVERTED_MODAL_UNRESOLVED,
     PURPOSE_ADJUNCT_UNREPRESENTED,
     SUBJECT_EXCEPTION_UNREPRESENTED,
     LegalNormIR,
@@ -2548,6 +2549,8 @@ def build_deontic_formula_record_from_ir(norm: LegalNormIR) -> Dict[str, Any]:
     )
     if norm.has_unresolved_purpose:
         hard_blockers.append(PURPOSE_ADJUNCT_UNREPRESENTED)
+    if norm.has_unresolved_inverted_modal:
+        hard_blockers.append(INVERTED_MODAL_UNRESOLVED)
     if norm.has_unresolved_subject_exception:
         hard_blockers.append(SUBJECT_EXCEPTION_UNREPRESENTED)
     hard_blockers.extend(norm.unresolved_duration_blockers)

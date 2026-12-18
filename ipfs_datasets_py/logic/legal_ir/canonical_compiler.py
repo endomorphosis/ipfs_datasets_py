@@ -78,8 +78,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment/v33"
-"""Preserve quoted cues and bind actor exclusions across abbreviations and line breaks."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals/v34"
+"""Bind inverted modal polarity and post-modal actors to the source."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -965,9 +965,11 @@ def _project_legal_norms(
     from ipfs_datasets_py.logic.deontic.ir import (
         ACTION_UPPER_BOUND_UNREPRESENTED,
         APPROVAL_NECESSITY_UNRESOLVED,
+        INVERTED_MODAL_UNRESOLVED,
         action_upper_bound_is_unrepresented,
         approval_requirement_span,
         duration_blockers,
+        inverted_modal_unresolved,
         temporal_boundary_splits_action,
     )
     from .canonical_source_guards import (
@@ -995,6 +997,15 @@ def _project_legal_norms(
             source_text, field_spans = data.get("source_text"), data.get("field_spans")
             previous_issue_count = len(unsupported)
             retained = warnings if isinstance(warnings, (list, tuple)) else ()
+            if inverted_modal_unresolved(
+                source_text, data.get("support_span"), field_spans, data.get("modality"), norm_type,
+            ):
+                unsupported.append(_UnsupportedProjection(
+                    code=f"typed_deontic.{INVERTED_MODAL_UNRESOLVED}",
+                    message="An inverted negative requires its own actor, predicate and prohibition.",
+                    norm=norm, norm_index=norm_index,
+                ))
+                continue
             for reason in duration_blockers(
                 source_text, data.get("support_span"), field_spans, data.get("temporal_constraints"), retained,
             ):
@@ -1600,7 +1611,7 @@ def _base_provenance(
         # Deliberate residual hygiene pin of current on-disk adapter bytes
         # (distinct from the historical selection identity above).
         "measured_adapter_raw_cid": MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID,
-        "parser_semantics_revision": "scoped_day_counts_and_literal_deadline_attachments_v10",
+        "parser_semantics_revision": "source_bound_inverted_modal_negation_v11",
         "atom_projection_revision": ATOM_PROJECTION_REVISION,
         "selection_lineage_is_historical": True,
         "implementation_representative_arm_id": (IMPLEMENTATION_REPRESENTATIVE_ARM_ID),

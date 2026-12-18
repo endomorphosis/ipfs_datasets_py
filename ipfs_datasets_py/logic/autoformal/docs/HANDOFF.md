@@ -1,5 +1,22 @@
 # Current handoff
 
+## Keep “nor shall” negative
+
+LIR-07 and LIR-23 now preserve a [negative inverted clause](ARCHITECTURE.md#negative-clauses-with-an-inverted-subject)
+as a prohibition. The parser used a Boolean where the negative word
+was needed. That turned “nor shall private property be taken” into an
+affirmative obligation. Parser semantics v11 and projection v34 also
+prevent a stale affirmative row from supplying fresh proof readiness.
+A supported semicolon clause carries its own actor and qualifiers.
+
+On 40daa6079 the same 45 controls went from 32 failures to all passing.
+The wider local run passed 1,117 cases and retained 55 existing failures
+across the autoformal and ontology suites. The long joined example now
+preserves the prohibition and compensation exception but still lacks
+the jeopardy clause. Check the missing subject and coordination boundaries
+before claiming full coverage. No model, Lean or statutory review result
+is implied by this change.
+
 ## Revalidate final bound source custody with live checks
 
 Complete aligned V3 histories retain the full opening replay and the

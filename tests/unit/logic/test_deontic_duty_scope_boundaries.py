@@ -275,3 +275,94 @@ def test_deferred_bare_conjunction_or_disjunction_is_not_newly_split_into_two_du
     assert len(rows) == 1
     norm = LegalNormIR.from_parser_element(rows[0])
     assert "the Clerk shall file the report" in norm.action
+
+
+@pytest.mark.parametrize("lead, modal, operator", [
+    ("Nor", "shall", "F"),
+    ("NOR", "MAY", "F"),
+    ("Neither", "shall", "F"),
+    ("And", "shall", "O"),
+    ("Or", "may", "P"),
+    ("But", "shall", "O"),
+])
+def test_inverted_modal_binds_verb_after_the_actor(lead, modal, operator):
+    source = f"{lead} {modal} the grant officer grant access to the grant officer."
+    [row], [norm] = checked_rows(source, ["grant officer"])
+    assert norm.modality == operator
+    assert norm.action == "grant access to the grant officer"
+    spans = row["field_spans"]
+    assert row["text"][slice(*spans["modal"])] == modal
+    assert row["text"][slice(*spans["subject"])] == "grant officer"
+    assert spans["modal"][1] <= spans["subject"][0] < spans["subject"][1] <= spans["action"][0]
+
+
+@pytest.mark.parametrize("clause", [
+    "Nor shall not the clerk deny access",
+    "Nor may the clerk not deny access",
+    "Nor shall no clerk deny access",
+    "Neither shall any officer not grant access",
+    "Nor must the officer deny access",
+])
+def test_inverted_modal_does_not_guess_nested_negation_or_negated_necessity(clause):
+    assert not extract_normative_elements(clause + ".")
+
+
+@pytest.mark.parametrize("modal", ["shall", "may"])
+def test_inverted_modal_has_its_own_explicit_duty_scope(modal):
+    source = f"The clerk shall grant access if eligible; nor {modal} any officer deny access unless suspended."
+    rows, norms = checked_rows(source, ["clerk", "officer"])
+    assert [norm.modality for norm in norms] == ["O", "F"]
+    assert [norm.action for norm in norms] == ["grant access", "deny access"]
+    assert [slot_texts(norm, "conditions") for norm in norms] == [["eligible"], []]
+    assert [slot_texts(norm, "exceptions") for norm in norms] == [[], ["suspended"]]
+    assert rows[1]["support_text"].startswith("nor ")
+    assert rows[0]["support_span"][1] < rows[1]["support_span"][0]
+
+
+@pytest.mark.parametrize("tail", [
+    "nor shall deny access",
+    "nor shall be compelled",
+    "nor may the officer deny access or may the clerk revoke a permit",
+    "nor shall the clerk not deny access",
+])
+def test_inverted_modal_requires_one_unambiguous_explicit_actor(tail):
+    rows = extract_normative_elements(f"The clerk shall grant access; {tail}.")
+    assert all("duty_scope_span" not in row for row in rows)
+
+
+@pytest.mark.parametrize("fault", ["old_polarity", "permission", "overlap", "wrong_modal", "lost_lead", "none"])
+def test_inverted_modal_rechecks_retained_readiness_and_spans(fault):
+    source = "Nor shall the clerk deny access."
+    [row] = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(row)
+    if fault == "old_polarity":
+        norm = replace(norm, modality="O", norm_type="obligation")
+    elif fault == "permission":
+        norm = replace(norm, modality="P", norm_type="permission")
+    elif fault == "overlap":
+        norm.field_spans["action"][0] = source.index("the clerk")
+    elif fault == "wrong_modal":
+        norm.field_spans["modal"] = [0, 3]
+    elif fault == "lost_lead":
+        norm = replace(norm, support_span=replace(norm.support_span, start=4), support_text=source[4:-1])
+    norm = replace(norm, quality=replace(
+        norm.quality, parser_warnings=[], promotable_to_theorem=True,
+        export_readiness={"blockers": [], "formula_proof_ready": True,
+                          "formula_requires_validation": False},
+    ))
+    result = build_deontic_formula_record_from_ir(norm)
+    if fault == "none":
+        assert norm.proof_ready and result["proof_ready"]
+    else:
+        assert not norm.proof_ready
+        assert norm.decoder_requires_validation
+        assert "inverted_modal_unresolved" in norm.blockers
+        assert not result["proof_ready"]
+        assert "inverted_modal_unresolved" in result["blockers"]
+
+
+def test_inverted_modal_cannot_be_buried_in_an_earlier_action():
+    [row] = extract_normative_elements("The clerk shall grant access; nor shall issue notice.")
+    norm = LegalNormIR.from_parser_element(row)
+    assert not norm.proof_ready
+    assert "inverted_modal_unresolved" in build_deontic_formula_record_from_ir(norm)["blockers"]

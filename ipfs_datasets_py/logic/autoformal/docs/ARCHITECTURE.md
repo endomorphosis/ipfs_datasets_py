@@ -960,6 +960,25 @@ example, rendering a single condition atom as “if eligible except
 emergency” would add an exception that the rule never declared. Keep
 those clauses separate in the typed input and check their scope.
 
+## Negative clauses with an inverted subject
+
+For LIR-07 and LIR-23, compare “the officer shall deny access” with
+“nor shall the officer deny access”. The first clause requires denial.
+The second prohibits it. In the supported inverted form, the actor
+follows the modal and the action begins after that actor. Keep the
+negative connector in the evidence, including after a semicolon.
+The typed rules have canonical order. Use source spans to recover
+the order of the clauses.
+
+The [parser](../../deontic/utils/deontic_parser.py) recognizes an
+explicit actor with “nor” or “neither” followed by “shall” or “may”.
+“Nor must” can negate an obligation. Nested negatives and an elided
+actor need separate scope analysis. The [typed IR](../../deontic/ir.py)
+checks the negative cue against the clause and action spans before
+proof promotion. The compiler also checks saved rows before projection.
+The diagnostic `inverted_modal_unresolved` prevents a second head from
+becoming part of an earlier action, even in partial mode.
+
 ## Temporal qualifiers and proof readiness
 
 For LIR-07 and LIR-23, the [deontic parser](../../deontic/utils/deontic_parser.py)
