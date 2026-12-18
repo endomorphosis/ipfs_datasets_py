@@ -130,8 +130,7 @@ def test_only_clean_lean_mismatch_is_a_negative_control(
             assert not pr._check_negative(probe, receipt, "product", outcome.receipt, result=amended)
 
 
-@pytest.mark.parametrize("indexed", (True, False), ids=("indexed", "without-index"))
-def test_cold_reward_checks_only_the_pinned_proof(tmp_path, indexed):
+def _fictional_ground_backend(tmp_path, reject=()):
     import json
     from ipfs_datasets_py.logic.backends.process import (
         BOUNDED_TOOL_RUNNER_VERSION, BoundedToolRunner, ToolProbe, ToolRunResult,
@@ -148,6 +147,13 @@ def test_cold_reward_checks_only_the_pinned_proof(tmp_path, indexed):
         def run(self, request, *, cancellation=None, runtime=None):
             if request.argv[-1] == "--version":
                 stdout = f"Lean (version {pr.TOOLCHAIN})\n"
+            elif any(source in request.input_files[request.argv[-1]] for source in reject):
+                stdout = json.dumps({"severity": "error", "data": "Type mismatch: the terms differ"}) + "\n"
+                return ToolRunResult(
+                    interface_version=BOUNDED_TOOL_RUNNER_VERSION, runtime=request.runtime,
+                    command=request.argv, returncode=1, stdout=stdout,
+                    stderr="", elapsed_seconds=0.0, output_files={},
+                )
             else:
                 name = request.argv[-1]
                 line, command = next(
@@ -167,6 +173,184 @@ def test_cold_reward_checks_only_the_pinned_proof(tmp_path, indexed):
 
     backend = pr.lean.LeanKernelBackend(backend_version=pr.TOOLCHAIN,
                                       executable=str(executable), runner=Runner())
+    return backend, executable
+
+
+@pytest.mark.parametrize("change", [
+    "none", "selected-limit", "other-probe", "other-profile", "request-digest",
+    "source-binding", "capability", "interface", "result-id", "backend-version",
+    "assumptions", "result-bounds", "witness", "metadata", "accepted",
+    "fidelity", "boolean-reward", "limit-bool", "limit-too-large", "limit-negative",
+    "negative-count", "claim-update", "selected-weights", "prediction-flag",
+    "duplicate-key", "wrong-plane", "denied-native", "reward-boolean-count",
+    "foreign-term", "bootstrap-extra", "missing-output", "mixed-batch", "rejected-count",
+    "rejected-summary", "swapped-rejection", "missing-rejection",
+    "other-executable", "other-imports", "different-probe", "profile-duplicate",
+    "slot-duplicate", "summary-duplicate", "predictions-duplicate", "other-scope",
+])
+def test_training_replays_the_exact_lean_rejection(tmp_path, monkeypatch, change):
+    """Regenerate all outer pins. A control belongs to exactly one request."""
+    import json
+
+    record = row()
+    cohort = "a"*64
+    correct = pr.problem(record, record["term"], cohort_sha256=cohort)
+    mutants = [pr.problem(record, pr._flip(record["term"], kind), cohort_sha256=cohort)
+               for kind in ("modal", "duplicate")]
+    backend, executable = _fictional_ground_backend(
+        tmp_path, [probe.generate(pr.STRATEGIES["product"]).strip() for probe in mutants])
+    prediction = dict(id=record["id"], term=record["term"], source_sha256=record["sha256"],
+                      source_bound=True, encode_exact=True, encode=dict(target_access=False, teacher_forcing=False))
+    records = [record]
+    forecast = dict(checkpoint_weights_sha256="c"*64, rows=[prediction])
+    if change in ("mixed-batch", "rejected-count", "rejected-summary", "swapped-rejection", "missing-rejection"):
+        # An incorrect guess and an abstention must remain in the denominator.
+        records.extend([dict(record, id="incorrect"), dict(record, id="incomplete")])
+        forecast["rows"].extend([dict(prediction, id="incorrect", term=mutants[0].term, encode_exact=False),
+                                 dict(prediction, id="incomplete", term=None, encode_exact=False)])
+    monkeypatch.setattr(pr, "_forecast", lambda *args: ({"weights": "c"*64}, records, forecast))
+    monkeypatch.setattr(pr, "native_backend", lambda *args: backend)
+    evidence = tmp_path / "feedback"
+    options = dict(manifest_sha256=cohort, partitions=None, report_path=None, report_sha256="b"*64)
+    summary = pr.harvest(None, split="train", executable=executable, lease=None, out=evidence,
+                         limit=1 if change == "selected-limit" else None, **options)
+    assert summary["counts"]["bound_proofs"] == 2
+    assert summary["counts"]["rejected_modal"] == summary["counts"]["rejected_duplicate"] == 1
+    folder = evidence / "0"
+    slot = json.loads((folder/"slot.json").read_bytes())
+    control = slot["controls"]["modal"]
+    raw = json.loads((folder/"modal.json").read_bytes())
+    result = raw["result"]
+    edits = {
+        "request-digest": (raw, "request_digest", "f"*64),
+        "source-binding": (raw["source_binding"], "source_digest", "e"*64),
+        "capability": (raw["capability"], "native_available", False),
+        "interface": (raw, "interface_version", "foreign"),
+        "result-id": (result, "result_id", "another-result"),
+        "backend-version": (result, "backend_version", "other"),
+        "assumptions": (result, "assumptions", ["extra"]),
+        "result-bounds": (result["bounds"], "timeout_ms", result["bounds"]["timeout_ms"] + 1),
+        "witness": (result["witness"], "theorem_digest", "e"*64),
+        "metadata": (result["metadata"]["kernel_receipt"], "accepted", True),
+        "accepted": (control, "accepted", True),
+        "fidelity": (control, "fidelity_mismatch", False),
+        "boolean-reward": (control, "reward", False),
+        "limit-bool": (summary, "limit", True),
+        "limit-too-large": (summary, "limit", 2),
+        "limit-negative": (summary, "limit", -1),
+        "negative-count": (summary["counts"], "rejected_modal", 0),
+        "claim-update": (summary, "updates", 1),
+    }
+    if change in edits:
+        target, field, value = edits[change]
+        target[field] = value
+    elif change == "other-probe":
+        # Same source code, proposition and native identity. Only the source-row pin changes.
+        other = replace(mutants[0], row_sha256="d"*64)
+        different = pr.check_statement(other, backend)
+        assert different.receipt.submitted_source == raw["receipt"]["submitted_source"]
+        assert different.request_digest != raw["request_digest"]
+        raw = different.to_dict()
+    elif change == "other-profile":
+        other = replace(correct, row_sha256="d"*64)
+        receipt = pr.check_statement(other, backend).receipt
+        (evidence/"profile.json").write_bytes(pr.wire(receipt.to_dict()))
+        summary["bootstrap"] = pr.file_sha(evidence/"profile.json")
+    elif change in ("selected-weights", "prediction-flag"):
+        predicted = json.loads((evidence/"predictions.json").read_bytes())
+        if change == "selected-weights":
+            predicted["checkpoint_weights_sha256"] = "d"*64
+        else:
+            predicted["rows"][0]["encode"]["teacher_forcing"] = 0
+            slot["prediction"] = pr.sha(pr.wire(predicted["rows"][0]))
+        (evidence/"predictions.json").write_bytes(pr.wire(predicted))
+        summary["predictions"] = pr.file_sha(evidence/"predictions.json")
+    elif change in ("wrong-plane", "other-executable", "other-imports"):
+        receipt = pr.lean.LeanKernelReceipt.from_dict(raw["receipt"])
+        if change == "wrong-plane":
+            receipt = replace(receipt, plane="wasm")
+        elif change == "other-executable":
+            identity = replace(receipt.native_identity, executable_sha256="e"*64)
+            receipt = replace(receipt, native_identity=identity)
+        else:
+            receipt = replace(receipt, approved_imports=("Init",), axiom_policy_digest="")
+        raw["receipt"] = receipt.to_dict()
+        result["metadata"]["kernel_receipt"] = raw["receipt"]
+        result["witness"]["receipt_id"] = receipt.receipt_id
+    elif change == "different-probe":
+        raw["capability"]["native"]["executable"] = "/other/lean"
+        result["metadata"]["capability"] = raw["capability"]
+    elif change == "other-scope":
+        summary["assumption"] = "statutory decision"
+    elif change == "denied-native":
+        capability = raw["capability"]
+        capability["native"].update(available=False, availability="unavailable", reason="disabled")
+        capability["native_available"] = False
+        result["metadata"]["capability"] = capability
+    elif change == "reward-boolean-count":
+        reward = slot["proofs"]["product"]["reward"]
+        assert reward["checked_proof_body_count"] == 1
+        reward["checked_proof_body_count"] = True
+    elif change == "foreign-term":
+        control["term"] = mutants[1].term
+    elif change == "bootstrap-extra":
+        raw["unexpected"] = True
+    elif change == "missing-output":
+        raw.pop("source_binding")
+    elif change == "rejected-count":
+        summary["counts"]["failed_predictions"] = 0
+    elif change in ("rejected-summary", "swapped-rejection", "missing-rejection"):
+        other = evidence/"1"/"slot.json"
+        failed = json.loads(other.read_bytes())
+        rejected = failed["rejected"]
+        if change == "rejected-summary":
+            rejected["product"]["reward"] = 1
+        elif change == "swapped-rejection":
+            # Foreign request with identical statement and source.
+            (other.parent/"product.json").write_bytes(pr.wire(raw))
+            rejected["product"]["receipt_file_sha256"] = pr.sha(pr.wire(raw))
+        else:
+            rejected.pop("product")
+        other.write_bytes(pr.wire(failed))
+        summary["slots"][1] = pr.file_sha(other)
+    else:
+        assert change in ("none", "selected-limit", "duplicate-key", "mixed-batch",
+                          "slot-duplicate", "summary-duplicate", "profile-duplicate", "predictions-duplicate")
+
+    output = pr.wire(raw)
+    if change == "duplicate-key":
+        output = b'{"request_digest":"foreign",' + output[1:]
+    (folder/"modal.json").write_bytes(output)
+    control["receipt_file_sha256"] = pr.file_sha(folder/"modal.json")
+
+    def save(path, data, marker):
+        if change == marker + "-duplicate":
+            prefix = {"profile": b'{"accepted":false,', "slot": b'{"controls":{},',
+                      "summary": b'{"split":"validation",', "predictions": b'{"rows":[],'}
+            data = prefix[marker] + data[1:]
+        path.write_bytes(data)
+        return pr.file_sha(path)
+
+    summary["slots"][0] = save(folder/"slot.json", pr.wire(slot), "slot")
+    for key, name in (("bootstrap", "profile"), ("predictions", "predictions")):
+        path = evidence / (name+".json")
+        summary[key] = save(path, path.read_bytes(), name)
+    save(evidence/"evidence.json", pr.wire(summary), "summary")
+    options.update(evidence=evidence, evidence_sha256=pr.file_sha(evidence/"evidence.json"))
+    out = tmp_path / "policy"
+    if change in ("none", "selected-limit", "mixed-batch"):
+        policy = pr.learn_policy(None, out=out, **options)
+        assert policy["updates"] == 1 and policy["semantic_updates"] == 0
+        assert (out / "policy.json").read_bytes() == pr.wire(policy)
+    else:
+        with pytest.raises(ValueError):
+            pr.learn_policy(None, out=out, **options)
+        assert not out.exists()
+
+
+@pytest.mark.parametrize("indexed", (True, False), ids=("indexed", "without-index"))
+def test_cold_reward_checks_only_the_pinned_proof(tmp_path, indexed):
+    backend, _ = _fictional_ground_backend(tmp_path)
     r = row()
     probe = pr.problem(r, r["term"], cohort_sha256="a"*64)
     bootstrap = pr.check_statement(probe, backend).receipt
@@ -1195,7 +1379,7 @@ def test_snapshot_source_rebinds_original_occurrence(tmp_path, monkeypatch):
 
 
 def test_snapshot_feedback_binds_forecast_bytes_and_counters(tmp_path):
-    raw = pr.wire(dict(rows=[{"term": "term"}]))
+    raw = pr.wire(dict(rows=[{"term": "term"}], checkpoint_weights_sha256="b"*64))
     (tmp_path/"predictions.json").write_bytes(raw)
     summary = dict(predictions=pr.sha(raw), weights="b"*64, available=1)
     forecast = dict(rows=[{"term": "term"}], checkpoint_weights_sha256="b"*64)
