@@ -154,6 +154,29 @@ abstain. Freeze the lexicon and predictions before opening reference
 targets. The output is an unreviewed authored-profile candidate;
 statutory qualification still requires independent evidence.
 
+#### Validate decoder actions for this construction
+
+The numerical decoder can emit
+`source-bound-quoted-relational-actions/v1` through
+`legal_quoted_relational_decoder_output_v1`. Its 12-token frame
+contains BOS, an operator, three ordered triples for guard/left/right,
+and EOS. Each triple gives the predicate's ordinal in the pinned
+lexicon and the two participant indices in source binder order.
+`encode_quoted_relational_actions_v1` supplies diagnostic supervision
+from the fixed source parser.
+
+`decode_quoted_relational_actions_v1` checks the entire offered frame
+against the pinned source grounding. It supplies the exact typed
+request only for a complete match and keeps the original IDs on every
+disposition. Frame validation precedes typed lowering. Literal
+contents stay in the original UTF-8 source. The vocabulary and
+grounding give a finite action space for this construction.
+
+For a model comparison, freeze raw generated frames before opening
+reference targets. The validator keeps incomplete, rejected, and
+abstained frames visible. A source-matching frame remains a candidate
+for independent compiled evaluation.
+
 ## Bounded candidate interface census
 
 The existing owner also exposes `prepare_candidate_ir_interface_v1`,

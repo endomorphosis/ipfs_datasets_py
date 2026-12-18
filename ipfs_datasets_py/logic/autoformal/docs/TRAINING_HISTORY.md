@@ -1,5 +1,29 @@
 # Training and experiment history
 
+## Compare two widths on source-conditioned quoted-rule actions
+
+The existing sequence GRU architecture fit eight fictional TRAIN
+sentences with a fixed nine-predicate lexicon. Both fresh CPU arms
+completed 240 Adam updates. The numerical worker saw the source-only
+DEV rows and received zero DEV reference files. It froze model and
+optimizer states and raw predictions before scoring opened the four
+independent author judgments.
+
+| Hidden width | Parameters | TRAIN token loss before → after | Exact TRAIN frames | Exact DEV frames |
+| --- | ---: | ---: | ---: | ---: |
+| 16 | 7,655 | 4.21205 → 0.01019 | 8 / 8 | 0 / 4 |
+| 32 | 16,263 | 4.27140 → 0.00260 | 8 / 8 | 0 / 4 |
+
+All eight DEV generations reached EOS. The validator rejected their
+operator or predicate choices. The fixed grammar separately compiled
+and reconstructed all four DEV rules, and the readbacks matched the
+author judgments. The learned full-case typed mismatch loss was 1.0
+for each width. The fit was supervised over finite action sequences.
+Pretrained transfer, proof-reward optimization, and original HOLDOUT
+accuracy remain unmeasured in this experiment.
+
+[Training and independent DEV evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/quoted-token-local-learning-eyIBIcHt/CLOSED-quoted-action-learning-and-legacy-qualification.json)
+
 ## Fit proof recipes after compiled String fidelity checks
 
 Two fictional TRAIN sources each had one matching typed rule and

@@ -1,5 +1,27 @@
 # Current handoff
 
+## Validate learned quoted-rule actions against their source
+
+The decoder now has an opt-in action frame for operator direction, the
+three predicate slots, and their ordered participants. It emits a typed
+request only when the complete offered frame matches the pinned source
+and lexicon. A wrong or incomplete frame remains visible as a failed
+prediction. The grounding step copies literal bytes from the exact
+original source.
+
+Two fresh local decoders fit eight fictional TRAIN rows. Their 7,655
+and 16,263 parameters each fit 8/8 complete TRAIN frames after 240
+updates. Both emitted EOS on all four separate DEV sources, but neither
+produced a complete source-matching frame. The fixed lexical baseline
+matched all four compiled DEV references. The original HOLDOUT stayed
+sealed. This run found no transfer gain from the width increase.
+
+The retained object-byte codec also passed after its fixed source
+inventory was brought into agreement with the two current temporal
+producers. The combined selected suites passed 163 cases.
+
+[Frozen predictions, Lean controls, and regression results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/quoted-token-local-learning-eyIBIcHt/CLOSED-quoted-action-learning-and-legacy-qualification.json)
+
 ## Propose a typed quoted rule before opening its reference
 
 The quoted-source proposer takes exact UTF-8 and a separately pinned
