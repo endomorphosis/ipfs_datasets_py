@@ -1,5 +1,19 @@
 # Current handoff
 
+## Keep proof records intact during publication
+
+The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) retains
+the earlier copy on disk writes. A repository callback or a late edit to
+the pending receipt could still change the proof selected under an existing
+content ID. Writes now check the envelope before selection and after disk
+commit. If the commit finished, readers recover the verified generation.
+Keep the native loader pin in sync with the owning cache test file.
+
+The 28 focused software checks include seven reproduced selection errors
+and four failures from the stale fixture pin. All passed after repair.
+These checks use fictional records. Native Lean and managed SQL evidence
+remain separate.
+
 ## Recover interrupted publication receipts
 
 The [existing outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)

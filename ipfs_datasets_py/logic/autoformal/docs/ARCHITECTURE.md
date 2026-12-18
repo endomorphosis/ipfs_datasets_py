@@ -362,6 +362,14 @@ for the interpretation and each dependency in a current reuse context.
 Keep each original digest spelling. A historical entry with mutable
 revision labels remains readable for inspection and earns no coverage.
 
+A disk write takes a detached copy of the supplied proof record. The cache
+hashes the exact envelope it writes and checks the pending record again
+before updating either index. A late edit can invalidate a pending write
+even if an earlier check passed. If the disk index already committed, keep
+the checked file and reload the selection on the next lookup. The original
+content ID never identifies the edited payload. In-memory callers retain
+the supplied instance and must keep its nested values stable.
+
 The [reviewed-use tracker](../legal_norm_content_adjudication_v1.py)
 compares recognized U.S. Code provision identifiers in canonical form.
 It preserves each signed spelling and includes the identity parser in the
