@@ -1628,11 +1628,19 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
                     outputs[path] = b"x" * (elaboration_native.MAX_PROJECT_BYTES // 2 + 1)
             case "over-stream-cap":
                 stdout += "\n" + "x" * elaboration_native.MAX_CAPTURE_BYTES
+        native_output = None
+        if "native_output_headroom" in calls:
+            file_bytes = sum(map(len, outputs.values()))
+            stderr_bytes = len(stderr.encode("utf-8"))
+            native_output = process.NativeToolOutputObservation(
+                request.limits.max_output_bytes - file_bytes - stderr_bytes - calls["native_output_headroom"],
+                stderr_bytes, file_bytes + calls.get("native_output_file_delta", 0))
+            calls["native_output_observation"] = native_output
         result = process.ToolRunResult(process.BOUNDED_TOOL_RUNNER_VERSION, process.ToolRuntime.NATIVE,
             request.argv, 0, stdout, stderr, 0.01, outputs, pid=lifetime.leader.pid,
             native_lifecycle=lifetime,
             resource_observation=process._tool_resource_observation(request.limits, dispatched=True, returncode=0),
-            native_output_observation=calls.get("native_output_observation"))
+            native_output_observation=native_output)
         resources = result.resource_observation
         if calls["damage"] == "resource-signal":
             fields["resource_observation"] = replace(resources, signal_number=9)
@@ -2335,11 +2343,10 @@ def test_managed_modal_replay_checks_observed_native_output_before_sanitizing(
         physical_modal_managed_fixture, headroom, error):
     f = physical_modal_managed_fixture
     replay = f.select_kernel_replay()
-    limit = replay.request.bounds.max_output_bytes
-    native_output = process.NativeToolOutputObservation(500_000, 7, limit - 500_007 - headroom)
-    f.calls["native_output_observation"] = native_output
+    f.calls["native_output_headroom"] = headroom
     preparation_pin = owner.preparation_sha256(replay.preparation)
     receipt = f.build(kernel_replay=replay.selection, expected_preparation_sha256=preparation_pin)
+    native_output = f.calls["native_output_observation"]
     assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is (error is None)
     assert receipt["resource_observation"]["native_output"] == native_output.to_dict()
     assert f.calls["runner"] == 1 and len(f.scheduler.active_leases()) == 1
@@ -2357,25 +2364,45 @@ def test_managed_modal_replay_checks_observed_native_output_before_sanitizing(
     assert result["native_output_observation"] == native_output.to_dict()
 
 
-@pytest.mark.parametrize("change", ("over-budget", "with-evidence-over", "not-integer", "unknown-field"))
+@pytest.mark.parametrize("file_delta", [-1, 1], ids=["one-byte-under", "one-byte-over"])
+def test_managed_modal_replay_refuses_inconsistent_native_file_bytes(
+        physical_modal_managed_fixture, file_delta):
+    f = physical_modal_managed_fixture
+    replay = f.select_kernel_replay()
+    f.calls.update(native_output_headroom=256 * 1024, native_output_file_delta=file_delta)
+    preparation_pin = owner.preparation_sha256(replay.preparation)
+    receipt = f.build(kernel_replay=replay.selection, expected_preparation_sha256=preparation_pin)
+    assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is False
+    assert "native output file bytes differ" in receipt["refusal"]
+    assert receipt["resource_observation"]["native_output"] == f.calls["native_output_observation"].to_dict()
+    assert not (f.output / "type-checks.json").exists()
+    assert len(f.scheduler.active_leases()) == 1
+
+
+@pytest.mark.parametrize("change", (
+    "over-budget", "with-evidence-over", "not-integer", "unknown-field", "files-under", "files-over"))
 def test_retained_managed_modal_replay_checks_pinned_raw_output_observation(
         physical_modal_managed_fixture, change):
     f = physical_modal_managed_fixture
-    f.calls["native_output_observation"] = process.NativeToolOutputObservation(500_000, 7, 250_000)
+    f.calls["native_output_headroom"] = 256 * 1024
     args, options, receipt = _managed_modal_kernel_packet_inputs(f)
     observation = f.calls["native_output_observation"].to_dict()
+    limit = receipt["resource_observation"]["admission"]["requested_limits"]["output_bytes"]
     if change == "over-budget":
-        observation["output_file_bytes"] = 1_048_576
+        observation["stdout_bytes"] = limit
         error = "managed Lake raw native output exceeds"
     elif change == "with-evidence-over":
-        observation["output_file_bytes"] = 1_048_576 - 500_008
+        observation["stdout_bytes"] = limit - observation["stderr_bytes"] - observation["output_file_bytes"] - 1
         error = "complete native output byte ceiling"
     elif change == "not-integer":
         observation["stdout_bytes"] = True
         error = "complete managed Lake native output observation"
-    else:
+    elif change == "unknown-field":
         observation["extra"] = 0
         error = "complete managed Lake native output observation"
+    else:
+        observation["output_file_bytes"] += -1 if change == "files-under" else 1
+        error = "native output file bytes differ"
     receipt["resource_observation"]["native_output"] = observation
     raw = canonical(seal(receipt))
     (f.output / "build-receipt.json").write_bytes(raw)

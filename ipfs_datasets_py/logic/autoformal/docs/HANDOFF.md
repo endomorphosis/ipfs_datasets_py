@@ -10738,6 +10738,16 @@ selected ceiling. Replay checks the recorded counts and limits while
 using the retained bytes for its independent packet accounting. A
 historical receipt without the measurement supplies retained accounting.
 
+The managed Lake invocation retains its original output file bytes. The
+builder and offline reader each require the recorded native file-byte
+count to equal the sum of the executed source and compiled artifact
+bytes. Original pipe counts remain separate from the retained UTF-8
+stream lengths.
+
+Filesystem proof-cache writes verify a detached record before committing
+it under its content identity. Later edits to the caller's nested
+artifact data leave the verified bytes committed for that record intact.
+
 The release CLI checks the selected graph CID when preparing the handoff
 and when attaching it to the replayed graph. It passes the exact capture
 and request pins to the body replay under the capture reader's own contract.
