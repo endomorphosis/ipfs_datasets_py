@@ -9,8 +9,11 @@ targets; review eligibility is separate from decoder support and proof validity.
 """
 from __future__ import annotations
 
+from collections.abc import AsyncIterable, Iterator
+from concurrent.futures import Future
 from dataclasses import dataclass
 import hashlib
+import inspect
 import json
 import math
 from pathlib import Path
@@ -828,7 +831,7 @@ def _validate_reviewed_source_span_consumer_binding(binding, rows, *, split_mani
 
 def consume_reviewed_source_span_binding_v2(binding, rows, *, split_manifest, admission_inputs,
         exposure_records, consumer, bound_component_inputs=None):
-    """Dispatch once and replay current admission and any bound source on exit."""
+    """Dispatch a synchronous callback with current replay before and after it."""
     return _consume_reviewed_source_span_binding(binding, rows, _admission_version="v2",
         split_manifest=split_manifest, admission_inputs=admission_inputs, exposure_records=exposure_records,
         consumer=consumer, bound_component_inputs=bound_component_inputs)
@@ -836,7 +839,7 @@ def consume_reviewed_source_span_binding_v2(binding, rows, *, split_manifest, ad
 
 def consume_reviewed_source_span_binding_v3(binding, rows, *, split_manifest, admission_inputs,
         exposure_records, consumer, bound_component_inputs=None):
-    """Dispatch full V3 rows once and replay current admission and source on exit."""
+    """Dispatch full V3 rows to a synchronous callback with entry and exit replay."""
     return _consume_reviewed_source_span_binding(binding, rows, _admission_version="v3",
         split_manifest=split_manifest, admission_inputs=admission_inputs, exposure_records=exposure_records,
         consumer=consumer, bound_component_inputs=bound_component_inputs)
@@ -845,6 +848,7 @@ def consume_reviewed_source_span_binding_v3(binding, rows, *, split_manifest, ad
 def _consume_reviewed_source_span_binding(binding, rows, *, _admission_version,
         split_manifest, admission_inputs, exposure_records, consumer, bound_component_inputs,
         _observe_assessment=None):
+    """Fence synchronous dispatch. The caller owns any work it schedules elsewhere."""
     def replay():
         receipt, assessed_at = _validate_reviewed_source_span_consumer_binding(
             binding, rows, _admission_version=_admission_version, split_manifest=split_manifest,
@@ -862,10 +866,17 @@ def _consume_reviewed_source_span_binding(binding, rows, *, _admission_version,
     # for the timestamps or adding fields to the historical receipt schema.
     entered_at = replay()
     _require(callable(consumer), "explicit callable consumer required")
+    for method in (consumer, inspect.getattr_static(type(consumer), "__call__", None)):
+        _require(not (inspect.iscoroutinefunction(method) or inspect.isgeneratorfunction(method)
+                      or inspect.isasyncgenfunction(method)),
+                 "reviewed consumer callback must execute synchronously")
     consumed_rows = json.loads(binding._rows_json)
     _check(binding._guards[0], consumed_rows, "detached complete reviewed consumer rows")
     try:
-        return consumer(consumed_rows)
+        result = consumer(consumed_rows)
+        _require(not (inspect.isawaitable(result) or isinstance(result, (Iterator, AsyncIterable, Future))),
+                 "reviewed consumer callback must return a concrete result")
+        return result
     finally:
         # Rejecting a stale result cannot undo callback side effects.
         _require(replay() >= entered_at, "review evaluation time rollback during consumption")

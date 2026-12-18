@@ -2893,6 +2893,9 @@ def test_reviewed_inference_Qwen2_context_transport_matches_explicit_budget(dama
 def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, complete=False, recipe_version=2):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluator
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_artifacts import (
+        _reviewed_producer_measurement_scope,
+    )
 
     worker, request, policy = _reviewed_Qwen2_parent_policy_data(tmp_path, "producer")
     if rich:
@@ -2955,7 +2958,8 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
     comparison = metrics.evaluate_complete_norm_payloads(reports)
     payload = dict(configuration={"checkpoint_declarations": request["checkpoint_declarations"]},
         producer_arguments=arguments, producer_outputs=outputs, reference_population=rows, comparison=comparison,
-        declared_compiler_identity=request["compiler_commit"], producer_exception_type=call["exception_type"])
+        declared_compiler_identity=request["compiler_commit"], producer_exception_type=call["exception_type"],
+        **_reviewed_producer_measurement_scope())
     evaluation = dict(schema_version="legal-ir-evaluation-artifact-v1", metrics={"complete_norm_payload": comparison},
         compiler_artifact={"reviewed_source_span_producer_evaluation": payload},
         metadata={"source_generation_observation": generation, "source_generation_input_commitment_sha256": commitment_sha})
@@ -3983,6 +3987,9 @@ def _reviewed_v11_bind_saved_source_control(worker, inputs, request, generation,
 
 def _reviewed_v11_saved_evaluation(worker, inputs, request, generation):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_artifacts import (
+        _reviewed_producer_measurement_scope,
+    )
 
     rows = json.loads(Path(request["rows_artifact"]["path"]).read_bytes())
     arguments = [{"id": row["id"], "source_text": row["source_text"],
@@ -3999,7 +4006,8 @@ def _reviewed_v11_saved_evaluation(worker, inputs, request, generation):
     comparison = metrics.evaluate_complete_norm_payloads(cases)
     payload = {"configuration": {"checkpoint_declarations": request["checkpoint_declarations"]},
         "reference_population": rows, "producer_arguments": arguments, "producer_outputs": outputs,
-        "declared_compiler_identity": request["compiler_commit"], "comparison": comparison}
+        "declared_compiler_identity": request["compiler_commit"], "comparison": comparison,
+        **_reviewed_producer_measurement_scope()}
     return {"schema_version": "legal-ir-evaluation-artifact-v1",
         "compiler_artifact": {"reviewed_source_span_producer_evaluation": payload},
         "metrics": {"complete_norm_payload": comparison},

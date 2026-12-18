@@ -1536,7 +1536,11 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the verifier-v7 archival fixture: 95b536a8f2b9c3768a030ca7661acd7228024b2ccdb1bf2233fc8527a031ef57
 # Before the v8 aggregate scope and concurrent candidate controls: 7782b857f0798b203f0231214292b73316d40b6c41b9ca1af62c003387b77fea
 # Before the live selector and historical readback controls: 32c08021f49cbbfdb05bc9cc3a67d9553c0d0cff0d95fa664210af49fbb43bb2
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "966c476193ab1e3810d3e860276cd5376e341be1fcf4969b92c58f0bb5e4db30"
+# Before the final replay-envelope checks: bab1240d9968c40859d30f6e0a399dbf8909fc20620b4aba1f90a1ebe78cee06
+# Before the verifier-v8 archival fixture: f20a25aa51187661bd1b7b35637b8d4bf3b16b69070ff0c8d1b1bcb29a93c073
+# Before combining the archival fixture and published proof controls: 966c476193ab1e3810d3e860276cd5376e341be1fcf4969b92c58f0bb5e4db30
+# Before standalone exact-CID reads: bde84d46f2772313a04813bb53e7fd408f2804e25fc2b49f827611145710d276
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "bbb8ec9b4e211b2e0e397f732ae36ef0e115ed4ea6470624bc4dbd9aa5ae3c86"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -2273,6 +2277,54 @@ def test_lean_bound_stdout_json_warning_may_quote_error_text(severity):
     assert accepted is True and report is not None and diagnostics == ()
 
 
+def _unused_axioms_warning_text(*, show_hint):
+    headline = "Variable name `axioms` is not explicitly referenced."
+    if not show_hint:
+        return headline
+    return (
+        headline + "\n\nHint: The binding can be removed (if unused) or named `_` (if used implicitly). "
+        "Alternatively, prefix the name with `_` to silence this warning:\n"
+        "  [apply] _axioms\n\nNote: This linter can be disabled with `set_option linter.unusedVariables false`"
+    )
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+@pytest.mark.parametrize("show_hint", [False, True], ids=["headline", "with-hint-and-note"])
+def test_lean_unused_axioms_warning_preserves_bound_dependency_report(stream, show_hint):
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    warning = _axiom_message(_unused_axioms_warning_text(show_hint=show_hint), severity="warning",
+                            fileName="Main.lean", pos={"line": 1, "column": 16},
+                            endPos={"line": 1, "column": 22})
+    output = _lean_output(warning + stdout) if stream == "stdout" else _lean_output(stdout, stderr=warning)
+    accepted, report, diagnostics = evaluate_lean_kernel_output(output, **expected)
+    assert accepted is True and diagnostics == ()
+    assert report is not None and report.declaration == expected["declaration"] and report.axioms == ()
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+@pytest.mark.parametrize("shape", ["appended-report", "metadata-report", "report-as-warning",
+                                   "wrong-severity", "different-suggestion"])
+def test_lean_unused_axioms_warning_cannot_disguise_competing_evidence(stream, shape):
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    competing = f"'{expected['declaration']}' depends on axioms: [Classical.choice]"
+    warning = {"data": _unused_axioms_warning_text(show_hint=True), "severity": "warning",
+               "fileName": "Main.lean", "pos": {"line": 1, "column": 16}}
+    if shape == "appended-report":
+        warning["data"] += "\n" + competing
+    elif shape == "metadata-report":
+        warning["caption"] = competing
+    elif shape == "report-as-warning":
+        warning["data"] = competing
+    elif shape == "wrong-severity":
+        warning["severity"] = "information"
+    else:
+        warning["data"] = warning["data"].replace("[apply] _axioms", "[apply] _other")
+    record = json.dumps(warning) + "\n"
+    output = _lean_output(record + stdout) if stream == "stdout" else _lean_output(stdout, stderr=record)
+    accepted, _, diagnostics = evaluate_lean_kernel_output(output, **expected)
+    assert accepted is False and diagnostics
+
+
 @pytest.mark.parametrize("damage", ["stderr_report", "duplicate_stdout_report", "wrong_declaration", "wrong_source_line"])
 def test_lean_error_stream_policy_preserves_strict_dependency_report_binding(damage):
     stdout, expected = _bound_clean_lean_dependency_fixture()
@@ -2306,7 +2358,8 @@ def test_lean_fresh_backend_receipt_explicitly_binds_current_verification_profil
 @pytest.mark.parametrize("profile", [None, "lean-kernel-verification/v0", True, {}, [], 1,
                                     "lean-kernel-verification/v1", "lean-kernel-verification/v2",
                                     "lean-kernel-verification/v3", "lean-kernel-verification/v4",
-                                    "lean-kernel-verification/v5", "lean-kernel-verification/v6"])
+                                    "lean-kernel-verification/v5", "lean-kernel-verification/v6",
+                                    "lean-kernel-verification/v7", "lean-kernel-verification/v8"])
 def test_lean_old_or_wrong_verification_profile_cannot_be_reissued_as_current(profile):
     outcome, _, _ = _bound_lean_outcome()
     value = copy.deepcopy(outcome.receipt.to_dict())

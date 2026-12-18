@@ -2222,3 +2222,111 @@ def test_reviewed_consumer_exit_requires_ordinary_json_even_with_identical_diges
         assert consume(binding, rows, **inputs, consumer=replace_roles) == "observed"
     assert calls == [True]
     assert type(rows[0]["canonical_ir"]["argument_roles"]) is list
+
+
+@pytest.mark.parametrize("version", ["v2", "v3"])
+@pytest.mark.parametrize("kind", ["coroutine", "generator", "async_generator"])
+@pytest.mark.parametrize("wrapped", [False, True], ids=["direct", "sync_wrapper"])
+def test_reviewed_consumer_refuses_execution_deferred_past_signed_revocation(version, kind, wrapped):
+    import asyncio
+
+    if version == "v2":
+        fixture, admission, case, rows, options = reviewed_public_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v2
+        consume = owner.consume_reviewed_source_span_binding_v2
+    else:
+        helper, admission, case, rows, options = reviewed_public_mixed_consumer_case()
+        fixture = helper.fixture
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v3
+        consume = owner.consume_reviewed_source_span_binding_v3
+
+    revoked_at = "2026-10-15T12:04:00Z"
+    case["registry"]["keys"][0]["revoked_at_utc"] = revoked_at
+    case["registry"]["revocation_generation"] += 1
+    fixture.reviewed_resign_v2(case)
+    replay = reviewed_public_admission_inputs(fixture, admission, case)
+    options.update(admission_inputs=replay,
+                   expected_admission_inputs_sha256=owner.reviewed_admission_inputs_sha256(replay))
+    binding = prepare(rows, **options)
+    assert binding.receipt()["status"] == "ready"
+
+    inputs = reviewed_validation_inputs(options)
+    entered = []
+    returned = []
+
+    def observe(batch):
+        entered.append(replay["at_time_utc"])
+        return batch
+
+    async def coroutine(batch):
+        return observe(batch)
+
+    def generator(batch):
+        yield observe(batch)
+
+    async def async_generator(batch):
+        yield observe(batch)
+
+    deferred = {"coroutine": coroutine, "generator": generator,
+                "async_generator": async_generator}[kind]
+
+    def wrapper(batch):
+        returned.append(deferred(batch))
+        return returned[-1]
+
+    try:
+        result = consume(binding, rows, **inputs, consumer=wrapper if wrapped else deferred)
+    except owner.SourceSpanConsumerBindingError as error:
+        message = "concrete result" if wrapped else "execute synchronously"
+        assert message in str(error)
+        assert entered == []
+        assert len(returned) == int(wrapped)
+    else:
+        if not wrapped:
+            returned.append(result)
+        assert entered == []
+        replay["at_time_utc"] = revoked_at
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="batch is blocked"):
+            consume(binding, rows, **inputs, consumer=observe)
+        if kind == "coroutine":
+            late_rows = asyncio.run(result)
+        elif kind == "generator":
+            late_rows = next(result)
+        else:
+            late_rows = asyncio.run(anext(result))
+        assert late_rows == rows and entered == [revoked_at]
+        pytest.fail("deferred callback consumed reviewed rows after signed revocation")
+    finally:
+        for result in returned:
+            if kind == "async_generator":
+                asyncio.run(result.aclose())
+            else:
+                result.close()
+
+
+def test_reviewed_consumer_returns_ownership_of_deferred_work_to_caller():
+    from concurrent.futures import Future
+
+    _, _, _, rows, options = reviewed_public_consumer_case()
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+    finalized = []
+
+    def work():
+        try:
+            yield 1
+            yield 2
+        finally:
+            finalized.append(True)
+
+    iterator = work()
+    future = Future()
+    assert next(iterator) == 1
+    try:
+        for result in (iterator, future):
+            with pytest.raises(owner.SourceSpanConsumerBindingError, match="concrete result"):
+                reviewed_consume(binding, rows, options, lambda batch: result)
+        assert finalized == [] and next(iterator) == 2
+        assert not future.done()
+    finally:
+        iterator.close()
+        future.cancel()

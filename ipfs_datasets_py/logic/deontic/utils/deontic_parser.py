@@ -188,7 +188,7 @@ _MODAL_RE = re.compile(
         """
     + _PARENTHETICAL_LABEL
     + r"""
-        (?:\s+(?!shall\b|must\b|may\b|cannot\b|can\b|is\b|are\b|will\b|should\b)
+        (?:\s+(?!shall\b|must\b|mustn['’]t\b|may\b|cannot\b|can\b|is\b|are\b|will\b|should\b)
             [A-Za-z][A-Za-z0-9'’\-]*
             """
     + _PARENTHETICAL_LABEL
@@ -196,7 +196,7 @@ _MODAL_RE = re.compile(
     )
     \s+
     (?P<modal>
-        shall\s+not|must\s+not|may\s+not|cannot|can\s+not|
+        shall\s+not|must\s+not|mustn['’]t|may\s+not|cannot|can\s+not|
         is\s+prohibited\s+from|are\s+prohibited\s+from|
         is\s+forbidden\s+to|are\s+forbidden\s+to|
         shall|must|required\s+to|is\s+required\s+to|are\s+required\s+to|
@@ -247,12 +247,13 @@ _MODAL_RE = re.compile(
         is\s+appointed\s+to|are\s+appointed\s+to|
         is\s+empowered\s+to|are\s+empowered\s+to|
         may(?!\s+\d{1,2}(?:st|nd|rd|th)?\b)|is\s+authorized\s+to|are\s+authorized\s+to|
+        is\s+allowed\s+to|are\s+allowed\s+to|
         is\s+permitted\s+to|are\s+permitted\s+to|
         is\s+entitled\s+to|are\s+entitled\s+to
     )
     \s*,?\s+
     (?P<action>.+?)
-    (?=(?:\s+(?:and|or)\s+(?!which\b|who\b|that\b)(?:shall|must|may|cannot|can\s+not|is\s+required|are\s+required|is\s+authorized|are\s+authorized|is\s+permitted|are\s+permitted)\b)|(?:\s+(?:if|when|where|provided\s+that|unless|except|except\s+that|without|absent\s+(?:a|an|the|any|such|this)|"""
+    (?=(?:\s+(?:and|or)\s+(?!which\b|who\b|that\b)(?:shall|must|mustn['’]t|may|cannot|can\s+not|(?:is|are)\s+allowed\s+to|is\s+required|are\s+required|is\s+authorized|are\s+authorized|is\s+permitted|are\s+permitted)\b)|(?:\s+(?:if|when|where|provided\s+that|unless|except|except\s+that|without|absent\s+(?:a|an|the|any|such|this)|"""
     + _ACTION_TEMPORAL_CUT
     + r"""|not\s+later\s+than|no\s+later\s+than|not\s+more\s+than|no\s+more\s+than)\b)|(?:,\s+(?:the\s+)?(?!which\b|who\b|that\b|or\b|and\b|nor\b|but\b)[A-Za-z][A-Za-z'’\-]*(?:\s+(?!which\b|who\b|that\b)[A-Za-z'’\-]+){0,6}\s+shall\b)|[.]|(?:\:(?!\s*[\"“—]))|$)
     """,
@@ -284,14 +285,15 @@ _IMPLICIT_MODAL_RE = re.compile(
     r"""
     \b(?:and|or)\s+
     (?P<modal>
-        shall\s+not|must\s+not|may\s+not|cannot|can\s+not|
+        shall\s+not|must\s+not|mustn['’]t|may\s+not|cannot|can\s+not|
         shall|must|required\s+to|may|
         is\s+authorized\s+to|are\s+authorized\s+to|
+        is\s+allowed\s+to|are\s+allowed\s+to|
         is\s+permitted\s+to|are\s+permitted\s+to
     )
     \s+
     (?P<action>.+?)
-    (?=(?:\s+(?:and|or)\s+(?!which\b|who\b|that\b)(?:shall|must|may|cannot|can\s+not)\b)|(?:\s+(?:if|when|where|provided\s+that|unless|except|except\s+that|without|absent\s+(?:a|an|the|any|such|this)|"""
+    (?=(?:\s+(?:and|or)\s+(?!which\b|who\b|that\b)(?:shall|must|mustn['’]t|may|cannot|can\s+not|(?:is|are)\s+allowed\s+to)\b)|(?:\s+(?:if|when|where|provided\s+that|unless|except|except\s+that|without|absent\s+(?:a|an|the|any|such|this)|"""
     + _ACTION_TEMPORAL_CUT
     + r"""|not\s+later\s+than|no\s+later\s+than|not\s+more\s+than|no\s+more\s+than)\b)|(?:,\s+(?:the\s+)?(?!which\b|who\b|that\b|or\b|and\b|nor\b|but\b)[A-Za-z][A-Za-z'’\-]*(?:\s+(?!which\b|who\b|that\b)[A-Za-z'’\-]+){0,6}\s+shall\b)|[.]|(?:\:(?!\s*[\"“—]))|$)
     """,
@@ -5433,6 +5435,8 @@ def classify_modal(modal: str) -> tuple[str, str]:
     if modal in {
         "shall not",
         "must not",
+        "mustn't",
+        "mustn’t",
         "may not",
         "cannot",
         "can not",
@@ -5448,6 +5452,8 @@ def classify_modal(modal: str) -> tuple[str, str]:
         "may",
         "is authorized to",
         "are authorized to",
+        "is allowed to",
+        "are allowed to",
         "is permitted to",
         "are permitted to",
         "is entitled to",

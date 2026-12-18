@@ -11156,3 +11156,33 @@ the official dual-view and direct signed-source fixtures. Each checked 30
 conditional obligations with empty axiom reports in 10 modules. Both
 fixtures retain zero training and evaluation masks and pending proof
 admission. Independent statutory review remains outstanding.
+
+### Preserve unresolved modal alternatives
+
+The flat compiler uses the existing coordination detector on the original
+source. It records the exact unresolved disjunction and withholds every
+rule whose source intersects its scope. Explicit partial output can still
+carry an independent rule. The parser also preserves passive permission
+and contracted prohibition. Other recognized unrepresented wording keeps
+an exact source-bound diagnostic.
+
+### Close reviewed consumption before returning results
+
+The V2 and V3 reviewed span consumers require synchronous callbacks with
+concrete results. Current admission and source replay bracket the call.
+Coroutine, generator, async iterator and future results cannot defer the
+consumption past the closing replay. The consumer does not cancel
+caller-owned work. Signed fictional revocation controls cover V2 and V3.
+
+### Validate saved producer measurement scope
+
+Saved parent evaluation joins validate the canonical producer's wall-clock
+measurement scope. Unmeasured compute, token, cost and accepted-semantic
+counts remain unknown. An abstention remains in the scored population.
+
+### Retain bound Lean evidence alongside unused-variable warnings
+
+Lean verifier v9 recognizes the exact unused-variable warning when the
+identifier is named `axioms`. Exactly one declaration-bound dependency
+report remains required. The frozen fictional v8 receipt stays readable
+for archival use, and current reuse requires the v9 verifier identity.

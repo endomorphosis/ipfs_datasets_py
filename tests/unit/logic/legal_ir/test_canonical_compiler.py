@@ -363,7 +363,7 @@ def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
         IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID
     )
     assert provenance["compiler_config_cid"] == (TYPED_DEONTIC_COMPILER_CONFIG_CID)
-    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_v1"
+    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_and_modal_forms_v2"
     assert provenance["atom_projection_revision"] == ATOM_PROJECTION_REVISION
     assert provenance["selection_lineage_is_historical"] is True
     assert provenance["fallback_used"] is False
@@ -2060,6 +2060,12 @@ def test_partial_actor_substitution_cannot_receive_a_recompilation_receipt():
 
 @pytest.mark.parametrize(("tail", "cue"), [
     ("Records need not be retained.", "need not"),
+    ("Records needn’t be retained.", "needn’t"),
+    ("Retention is prohibited.", "is prohibited"),
+    ("The clerk is not allowed to retain record.", "is not allowed"),
+    ("The clerk is not permitted to retain record.", "is not permitted"),
+    ("The clerk has permission to retain record.", "has permission to"),
+    ("The clerk has no duty to retain record.", "has no duty to"),
     ("The custodian is under no obligation to retain records.", "is under no obligation to"),
     ("A copy is mandatory.", "is mandatory"),
     ("Filing is required.", "is required"),
@@ -2227,3 +2233,104 @@ def test_operator_alignment_retains_distinct_repeated_raw_occurrences():
         if item.field_path.endswith("/modality") and source[item.start:item.end].startswith("The clerk")
     ]
     assert starts == [source.index(repeated), source.rindex(repeated)]
+
+
+@pytest.mark.parametrize(("actor", "modal", "operator"), [
+    ("clerk", "is allowed to", "P"),
+    ("clerks", "are allowed to", "P"),
+    ("clerk", "mustn't", "F"),
+    ("clerk", "mustn’t", "F"),
+])
+def test_complete_source_with_unambiguous_passive_permission_or_contracted_prohibition(actor, modal, operator):
+    first = "The agency must file notice."
+    clause = f"The {actor} {modal} retain record."
+    source = f"{first}\r\n{clause}"
+    vocabulary = _vocabulary(actors=("agency", actor), actions=("file", "retain"),
+                             objects=("notice", "record"))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    selected = CanonicalRule(operator, actor, "retain", "record")
+    assert len(result.canonical_ir.rules) == 2
+    assert set(result.canonical_ir.rules) == {CanonicalRule("O", "agency", "file", "notice"), selected}
+    assert result.unsupported_semantics == ()
+    selected_index = result.canonical_ir.rules.index(selected)
+    span, = [item for item in result.source_map if item.field_path == f"/rules/{selected_index}/modality"]
+    assert source[span.start:span.end] == clause[:-1]
+
+
+@pytest.mark.parametrize(("modal", "operator"), [("is allowed to", "P"), ("mustn’t", "F")])
+def test_repeat_passive_permission_or_contracted_prohibition_after_same_subject(modal, operator):
+    source = f"The agency {modal} file notice and {modal} retain record."
+    vocabulary = _vocabulary(actions=("file", "retain"), objects=("notice", "record"))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (
+        CanonicalRule(operator, "agency", "file", "notice"),
+        CanonicalRule(operator, "agency", "retain", "record"),
+    )
+    assert result.unsupported_semantics == ()
+
+
+def test_uncovered_normative_terms_do_not_confuse_ordinary_objects_and_quoted_labels():
+    source = 'The agency must file notice. May 4 is available. The label reads "is not allowed".'
+    result = TypedDeonticCanonicalCompiler().compile(_request(source))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "file", "notice"),)
+    assert result.unsupported_semantics == ()
+
+
+@pytest.mark.parametrize("modal", ["must", "may", "must not", "is allowed to", "mustn’t"])
+@pytest.mark.parametrize("separator", [" or ", "; or ", " or\r\n", "\r\nor "],
+                         ids=("or", "semicolon-or", "wrap-after-or", "wrap-before-or"))
+def test_flat_compiler_does_not_assert_both_modal_alternatives(modal, separator):
+    alternatives = f"The agency {modal} file notice{separator}{modal} retain record"
+    independent = "The clerk must submit backup report."
+    source = f"Résumé. {alternatives}.\r\n{independent}"
+    vocabulary = _vocabulary(actors=("agency", "clerk"), actions=("file", "retain", "submit"),
+                             objects=("notice", "record", "backup_report"))
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "clerk", "submit", "backup_report"),)
+    for result in (strict, partial):
+        group, = [issue for issue in result.unsupported_semantics
+                  if issue.code == "source.unrepresented_modal_disjunction"]
+        assert source[group.start:group.end] == alternatives
+        assert group.source_cid == _request(source).source_cid
+    assert all(not item.field_path.startswith("/rules/1/") for item in partial.source_map)
+
+
+def test_explicit_partial_cannot_assert_an_alternative_without_an_independent_rule():
+    source = "The agency must file notice or must submit backup report."
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, allow_explicit_partial=True))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    issue, = result.unsupported_semantics
+    assert issue.code == "source.unrepresented_modal_disjunction"
+    assert source[issue.start:issue.end] == source[:-1]
+
+
+def test_subordinate_alternatives_are_not_promoted_to_a_top_level_modal_group():
+    condition = "the clerk is authorized to retain record or the director is authorized to file report"
+    source = f"The agency must file notice if {condition}."
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=_vocabulary(qualifiers=(condition,))))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "file", "notice", conditions=(condition,)),)
+    assert result.unsupported_semantics == ()
+
+
+def test_flat_compiler_rejects_modal_alternatives_across_wrapped_explicit_subjects():
+    source = "The agency must file notice or\r\nthe clerk must retain record."
+    vocabulary = _vocabulary(actors=("agency", "clerk"), actions=("file", "retain"),
+                             objects=("notice", "record"))
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=vocabulary, allow_explicit_partial=True),
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    issue, = result.unsupported_semantics
+    assert issue.code == "source.unrepresented_modal_disjunction"
+    assert source[issue.start:issue.end] == source[:-1]

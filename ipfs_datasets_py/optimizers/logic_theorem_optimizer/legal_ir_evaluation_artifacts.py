@@ -1492,6 +1492,14 @@ __all__ = [
 ]
 
 
+def _reviewed_producer_measurement_scope():
+    return dict(accepted_semantic_count=None,
+        compute_and_cost=dict(status="callback_and_comparison_wall_clock_only",
+            training_compute=None, model_cpu_compute=None, model_gpu_compute=None,
+            inference_tokens=None, total_monetary_cost=None,
+            cost_per_correctly_accepted_formalization=None))
+
+
 def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_manifest,
         admission_inputs, exposure_records, compiler_commit, input_profile,
         checkpoint_declarations, permitted_context, retrieved_examples, producer,
@@ -1887,11 +1895,7 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         declared_compiler_identity=compiler_commit, actual_toolchain_identity_verified=False,
         native_proof_verified=False, formal_checks_status="not_performed",
         source_fidelity_proved=False, semantic_equivalence_proved=False, corpus_admitted=False,
-        accepted_semantic_count=None,
-        compute_and_cost=dict(status="callback_and_comparison_wall_clock_only",
-            training_compute=None, model_cpu_compute=None, model_gpu_compute=None,
-            inference_tokens=None, total_monetary_cost=None,
-            cost_per_correctly_accepted_formalization=None),
+        **_reviewed_producer_measurement_scope(),
         artifact_observation_scope="historical_at_callback_time",
         cache_retrieval_replays_admission=False, current_review_replay_required_for_later_eligibility=True,
         heldout_evaluation=heldout, empty_context_enforced_at_argument_boundary=allow_heldout_evaluation and not rich_heldout,

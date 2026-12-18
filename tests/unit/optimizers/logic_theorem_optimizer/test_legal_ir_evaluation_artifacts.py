@@ -2382,6 +2382,52 @@ def test_reviewed_producer_v3_genuine_mixed_component_uses_existing_full_nine_ev
     helper.assert_signatures_valid(current)
 
 
+@pytest.mark.parametrize("field,value,remove", [
+    pytest.param("accepted_semantic_count", 1, False, id="accepted-count"),
+    pytest.param("accepted_semantic_count", None, True, id="missing-accepted-count"),
+    pytest.param("status", "measured_compute_and_cost", False, id="cost-status"),
+    pytest.param("training_compute", 1, False, id="training-compute"),
+    pytest.param("model_cpu_compute", 1, False, id="model-cpu-compute"),
+    pytest.param("model_gpu_compute", 1, False, id="model-gpu-compute"),
+    pytest.param("inference_tokens", 0, False, id="inference-tokens"),
+    pytest.param("total_monetary_cost", 0.0, False, id="total-cost"),
+    pytest.param("cost_per_correctly_accepted_formalization", 5.0, False, id="cost-per-accepted"),
+    pytest.param("inference_tokens", None, True, id="missing-cost-field"),
+    pytest.param("additional_measured_cost", None, False, id="extra-cost-field"),
+])
+def test_reviewed_producer_parent_refuses_unmeasured_claims(field, value, remove):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference
+
+    _, _, _, _, rows, _, options = _producer_public_mixed_case()
+    observed = []
+
+    def producer(arguments):
+        outputs = [{"id": row["id"], "outcome": "abstained", "candidate": None} for row in arguments]
+        observed.extend(deepcopy(outputs))
+        return outputs
+
+    evaluation = _producer_evaluate(options, producer).to_dict()
+    generation = {"last_call": {"completed": True, "raw_generation_outputs": observed}}
+    report = evaluation["metrics"]["complete_norm_payload"]
+    assert report["denominator"] == report["outcome_counts"]["abstained"] == len(rows) == 3
+    assert report["metric_numerators"]["full_nine_payload_exact"] == 0
+
+    cases, scope = autoencoder_inference._reviewed_evaluation_measurement_cases(
+        rows, evaluation, generation, options["checkpoint_declarations"], source_only=True)
+    assert len(cases) == report["denominator"]
+    assert scope == "complete_raw_generation_rows"
+
+    payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    claims = payload if field == "accepted_semantic_count" else payload["compute_and_cost"]
+    if remove:
+        del claims[field]
+    else:
+        claims[field] = value
+    with pytest.raises(ValueError, match="producer compute and cost claims differ"):
+        autoencoder_inference._reviewed_evaluation_measurement_cases(
+            rows, evaluation, generation, options["checkpoint_declarations"], source_only=True)
+
+
 @pytest.mark.parametrize("damage", ["revoked", "source_bytes", "ordered_roles", "typed_ast", "contract_tag", "detached_arguments"])
 @pytest.mark.parametrize("raises", [False, True], ids=["return", "producer-error"])
 def test_reviewed_producer_v3_checks_every_callback_exit_against_current_mapping_and_rows(damage, raises):

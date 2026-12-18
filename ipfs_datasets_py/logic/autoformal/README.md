@@ -249,14 +249,15 @@ modal wording from the pinned index. It can also find multiple answers.
 
 ## Current Lean verifier profile
 
-New proof receipts and cache reuse require `lean-kernel-verification/v8`.
+New proof receipts and cache reuse require `lean-kernel-verification/v9`.
 The generic kernel requires one unambiguous Lean version banner before
 compilation and checks the same observation during current receipt replay.
 The backend fixes the approved axioms and imports before observing the
 toolchain. It checks that policy again before dispatch and before returning
 success. The verifier requires one bound dependency report on stdout and
 checks decoded diagnostics on both streams. LF and CRLF delimit records.
-Unicode separators in JSON strings remain data.
+Unicode separators in JSON strings remain data. A recognized unused-variable
+warning can mention `axioms` without counting as a second dependency report.
 
 Outcome replay requires the adapter's theorem or candidate authority.
 A successful theorem receipt supports at most independently checkable

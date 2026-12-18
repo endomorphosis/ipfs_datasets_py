@@ -19,6 +19,7 @@ The result boundary is fail closed:
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -77,8 +78,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-and-direction/v24"
-"""Preserve literal counts and refuse unsupported conditions and permission complements."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-and-direction/v25"
+"""Preserve source-bound modal forms and refuse unresolved conditions and alternatives."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -1299,14 +1300,35 @@ def _project_source_legal_norms(
     norms: Sequence[object], vocabulary: CanonicalAtomVocabulary, source: str,
 ) -> tuple[tuple[_ProjectedRule, ...], tuple[_UnsupportedProjection, ...]]:
     """Bind source operator observations before returning complete projection."""
-    from .canonical_source_guards import _local_span, _quoted_mask, unrepresented_deontic_operator_spans
+    from .canonical_source_guards import (
+        _local_span,
+        _quoted_mask,
+        unrepresented_deontic_operator_spans,
+        unresolved_modal_disjunction_spans,
+    )
 
     quoted = _quoted_mask(source)
+    disjunctions = unresolved_modal_disjunction_spans(source, quoted=quoted)
+    if disjunctions is None:
+        return (), (_UnsupportedProjection(
+            code="source.modal_disjunction_overflow",
+            message="Unresolved modal disjunctions exceed the source diagnostic bound.",
+            norm=None, norm_index=None, source_span=(0, len(source)),
+        ),)
+    disjunction_ends = [end for _, end in disjunctions]
+    disjunctive_norms: set[int] = set()
     quoted_norms: dict[int, tuple[int, int]] = {}
-    owned = []
+    owned = list(disjunctions)
     for index, norm in enumerate(norms):
         data = _norm_data(norm)
         record_span = _local_span(data.get("source_span"), len(source))
+        if disjunctions:
+            # A disjunction can govern the whole source clause. Only retain
+            # rules whose original source is demonstrably outside that scope.
+            begin, finish = record_span or (0, len(source))
+            first = bisect_right(disjunction_ends, begin)
+            if first < len(disjunctions) and disjunctions[first][0] < finish:
+                disjunctive_norms.add(index)
         local_source = data.get("source_text")
         if record_span is None or not isinstance(local_source, str) or not local_source:
             continue
@@ -1342,6 +1364,14 @@ def _project_source_legal_norms(
         )
         for index, span in quoted_norms.items()
     ]
+    observations.extend(
+        _UnsupportedProjection(
+            code="source.unrepresented_modal_disjunction",
+            message="The flat IR cannot assert independent rules for this unresolved modal disjunction.",
+            norm=None, norm_index=None, source_span=span,
+        )
+        for span in disjunctions
+    )
     unrepresented = unrepresented_deontic_operator_spans(source, owned_spans=owned)
     if unrepresented is None:
         observations.append(_UnsupportedProjection(
@@ -1358,9 +1388,10 @@ def _project_source_legal_norms(
             )
             for span in unrepresented
         )
+    withheld = disjunctive_norms.union(quoted_norms)
     return (
-        tuple(item for item in projected if item.norm_index not in quoted_norms),
-        tuple(item for item in existing if item.norm_index not in quoted_norms) + tuple(observations),
+        tuple(item for item in projected if item.norm_index not in withheld),
+        tuple(item for item in existing if item.norm_index not in withheld) + tuple(observations),
     )
 
 
@@ -1423,7 +1454,7 @@ def _base_provenance(
         # Deliberate residual hygiene pin of current on-disk adapter bytes
         # (distinct from the historical selection identity above).
         "measured_adapter_raw_cid": MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID,
-        "parser_semantics_revision": "structured_exceptions_numeric_hours_v1",
+        "parser_semantics_revision": "structured_exceptions_numeric_hours_and_modal_forms_v2",
         "atom_projection_revision": ATOM_PROJECTION_REVISION,
         "selection_lineage_is_historical": True,
         "implementation_representative_arm_id": (IMPLEMENTATION_REPRESENTATIVE_ARM_ID),

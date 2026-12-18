@@ -38,9 +38,10 @@ _CONDITION_HEAD_PATTERN = re.compile(rf"{_CONDITION_HEAD}\b", re.IGNORECASE)
 _ALTERNATIVE_CLAUSE = re.compile(r"\bwhether\s+or\s+not\b", re.IGNORECASE)
 _CLAUSE_BOUNDARY = re.compile(r"[,;]")
 _DEONTIC_CUE = re.compile(
-    r"\b(?:shall|must|should|need\s+not|ought\s+to|it\s+is\s+the\s+duty\s+of"
-    r"|(?:is|are)\s+(?:(?:not\s+)?(?:required|mandatory|forbidden|permitted)"
-    r"|under\s+(?:an|no)\s+obligation\s+to))\b",
+    r"\b(?:shall|mustn['’]t|must|shouldn['’]t|should|needn['’]t|need\s+not|ought\s+to"
+    r"|it\s+is\s+the\s+duty\s+of|(?:has|have)\s+(?:permission|no\s+duty)\s+to"
+    r"|(?:is|are)\s+(?:(?:not\s+)?(?:required|mandatory|forbidden|prohibited|permitted|allowed)"
+    r"|not\s+authorized|under\s+(?:an|no)\s+obligation\s+to))\b",
     re.IGNORECASE,
 )
 
@@ -236,6 +237,45 @@ def unrepresented_deontic_operator_spans(
             return None
         uncovered.append((start, end))
     return tuple(uncovered)
+
+
+_DISJUNCTION = re.compile(r"\bor\b", re.IGNORECASE)
+
+
+def unresolved_modal_disjunction_spans(
+    source: str, *, quoted: bytearray,
+) -> tuple[tuple[int, int], ...] | None:
+    """Bind the existing unresolved coordination scopes to the original text."""
+    if not _DISJUNCTION.search(source):
+        return ()
+
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        _legal_sentence_spans,
+        _unresolved_duty_disjunction_groups,
+    )
+
+    scopes: list[tuple[int, int]] = []
+    for _, sentence_start, sentence_end in _legal_sentence_spans(source):
+        raw = source[sentence_start:sentence_end]
+        if not _DISJUNCTION.search(raw):
+            continue
+        # The sentence view already decided whether a line break continues
+        # the sentence. Fold it without changing the raw source offsets.
+        continued = raw.replace("\r", " ").replace("\n", " ")
+        for group in _unresolved_duty_disjunction_groups(continued):
+            if any(
+                any(quoted[sentence_start + start:sentence_start + end])
+                for start, end in (member["modal_span"] for member in group["members"])
+            ):
+                continue
+            start, end = group["scope_span"]
+            span = sentence_start + start, sentence_start + end
+            if scopes and span == scopes[-1]:
+                continue
+            if len(scopes) == MAX_DIAGNOSTICS:
+                return None
+            scopes.append(span)
+    return tuple(scopes)
 
 
 def analyze_canonical_source(source_text: str) -> dict:

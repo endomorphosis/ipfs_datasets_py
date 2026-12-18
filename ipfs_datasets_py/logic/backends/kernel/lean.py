@@ -81,12 +81,12 @@ LEAN_KERNEL_RECEIPT_VERSION: Final = "lean-kernel-receipt/v3"
 # Version this token whenever trust-relevant source, obligation, dependency,
 # native-identity or diagnostic acceptance rules change. It names the verifier
 # rules, not an execution grant; never infer it when decoding old receipts.
-LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v8"
+LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v9"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v2"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES: Final = (
     LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE, "lean-kernel-verification/v3",
     "lean-kernel-verification/v4", "lean-kernel-verification/v5", "lean-kernel-verification/v6",
-    "lean-kernel-verification/v7",
+    "lean-kernel-verification/v7", "lean-kernel-verification/v8",
 )
 LEAN_SOURCE_BINDING_VERSION: Final = "lean-source-binding/v1"
 LEAN_AXIOM_REPORT_VERSION: Final = "lean-axiom-report/v2"
@@ -1273,6 +1273,46 @@ _PLAIN_LEAN_ERROR = re.compile(
     r"^\s*(?:(?:[A-Za-z]:)?[^:\r\n]+:[0-9]+:[0-9]+:\s*)?error(?:\([^()\r\n]*\))?:(?:\s|$)", re.IGNORECASE
 )
 
+# Lean 4.34.1's unused-variable linter can mention an identifier named
+# `axioms`. Recognize the whole diagnostic, including its optional rendering
+# details, so an appended dependency report cannot masquerade as the hint.
+_UNUSED_VARIABLE_WARNING = re.compile(
+    r"Variable name `(?P<name>[A-Za-z_][A-Za-z0-9_']*)` is not explicitly referenced\."
+    r"(?:\n\nHint: The binding can be removed \(if unused\) or named `_` \(if used implicitly\)\. "
+    r"Alternatively, prefix the name with `_` to silence this warning:\n"
+    r"[ \t]*\[apply\] _(?P=name)\n\nNote: This linter can be disabled with "
+    r"`set_option linter\.unusedVariables false`)?"
+)
+
+
+def _is_lean_unused_variable_warning(message: object) -> bool:
+    if type(message) is not dict or message.get("severity") != "warning":
+        return False
+    data = message.get("data")
+    if not isinstance(data, str) or not _UNUSED_VARIABLE_WARNING.fullmatch(data):
+        return False
+    # The exception applies only to the known message body. An unexpected
+    # dependency mention in metadata still makes the record ambiguous.
+    metadata = {key: value for key, value in message.items() if key != "data"}
+    try:
+        return _AXIOM_MARKER.search(json.dumps(metadata, ensure_ascii=False)) is None
+    except (ValueError, RecursionError):
+        return False
+
+
+def _has_lean_stderr_dependency_marker(stderr: str) -> bool:
+    """Retain the raw stderr guard, apart from one fully checked warning."""
+    for line in _lean_diagnostic_lines(stderr):
+        if not _AXIOM_MARKER.search(line):
+            continue
+        try:
+            message = _load_lean_json_line(line)
+        except (json.JSONDecodeError, ValueError):
+            return True
+        if not _is_lean_unused_variable_warning(message):
+            return True
+    return False
+
 
 def _lean_error_diagnostics(stdout: str, stderr: str) -> tuple[str, ...]:
     """Inspect both diagnostic streams; neither stream supplies proof evidence."""
@@ -1309,7 +1349,8 @@ def _lean_error_diagnostics(stdout: str, stderr: str) -> tuple[str, ...]:
                     errors.append(diagnostic)
                 elif severity == "error":
                     errors.append(data)
-                elif stream == "stderr" and _AXIOM_MARKER.search(data):
+                elif (stream == "stderr" and _AXIOM_MARKER.search(data)
+                      and not _is_lean_unused_variable_warning(message)):
                     # JSON escapes can hide a second report from the raw
                     # stderr check. Only the one bound stdout report counts.
                     errors.append("stderr cannot establish or replace Lean dependency evidence")
@@ -1367,6 +1408,8 @@ def parse_lean_axiom_report(
             return None
         data = message.get("data", "")
         if not isinstance(data, str) or not _AXIOM_MARKER.search(data):
+            continue
+        if _is_lean_unused_variable_warning(message):
             continue
         match = _AXIOM_MESSAGE.fullmatch(data.strip())
         if match is None or match.group("name") != expected or message.get("severity") not in ("info", "information"):
@@ -1477,7 +1520,7 @@ def evaluate_lean_kernel_output(
     if axiom_report is None:
         diagnostics.append("missing, ambiguous or incorrectly bound Lean declaration dependency report")
         return False, None, bound_diagnostics(diagnostics)
-    if _AXIOM_MARKER.search(process.stderr):
+    if _has_lean_stderr_dependency_marker(process.stderr):
         diagnostics.append("stderr cannot establish or replace Lean dependency evidence")
         return False, axiom_report, bound_diagnostics(diagnostics)
 

@@ -192,6 +192,7 @@ def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpo
     """Join the original inputs and outputs and verify the stored structural measurement."""
     from . import autoencoder_training_worker as worker
     from . import legal_ir_semantic_metrics as metrics
+    from .legal_ir_evaluation_artifacts import _reviewed_producer_measurement_scope
     artifacts = evaluation.get("compiler_artifact") if type(evaluation) is dict else None
     payload = artifacts.get("reviewed_source_span_producer_evaluation") if type(artifacts) is dict else None
     configuration = payload.get("configuration") if type(payload) is dict else None
@@ -201,6 +202,9 @@ def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpo
     if (type(rows) is not list or not rows or worker._json_bytes(payload.get("reference_population")) != worker._json_bytes(rows)
             or worker._json_bytes(configuration.get("checkpoint_declarations")) != worker._json_bytes(checkpoint_declarations)):
         raise ValueError("parent typed-structure reference population/checkpoint differs from request")
+    if any(field not in payload or payload[field] != value
+           for field, value in _reviewed_producer_measurement_scope().items()):
+        raise ValueError("parent typed-structure producer compute and cost claims differ")
     outputs = payload.get("producer_outputs")
     last = generation.get("last_call")
     if type(last) is not dict:
