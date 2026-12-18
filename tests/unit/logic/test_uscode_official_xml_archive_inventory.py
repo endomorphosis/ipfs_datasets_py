@@ -1867,20 +1867,42 @@ def test_review_plan_cli_holds_one_section_over_the_clipped_span_limit(tmp_path)
     assert "incomplete_body_selection" in unplanned[unresolved["occurrence_id"]]
 
 
-def test_review_plan_cli_holds_over_coordinate_limit_without_clipped_counts(tmp_path):
-    section = '<section identifier="/us/usc/t1/s1"><content>' + _span_plan_sentences(8193) + "</content></section>"
-    _, _, inventory, output = _official_review_span_plan_fixture(tmp_path, [section])
+def test_review_plan_cli_counts_selected_clips_above_the_whole_view_limit(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import paired_span_census
+
+    large = _span_plan_sentences(8193)
+    sections = [
+        '<section identifier="/us/usc/t1/s1"><content>' + large + "</content></section>",
+        '<section identifier="/us/usc/t1/s2"><heading>' + large +
+        " </heading><content>Retain the record.</content></section>",
+    ]
+    main, inputs, inventory, output = _official_review_span_plan_fixture(tmp_path, sections)
     member, = inventory["member_inventory"]
-    row, = member["operative_sections"]
-    assert row["complete_body_selection_with_footnote_segments"] is True
-    assert row["physical_span_counts"] == {"full_sentences": 8193, "clipped_spans": None}
+    over_paired, within_paired = member["operative_sections"]
+    assert all(row["complete_body_selection_with_footnote_segments"] for row in member["operative_sections"])
+    assert over_paired["physical_span_counts"] == {"full_sentences": 8193, "clipped_spans": 8193}
+    assert within_paired["physical_span_counts"] == {"full_sentences": 8194, "clipped_spans": 1}
     report = json.loads((output / "planning-report.json").read_bytes())
-    assert (report["planned_sections"], report["batch_count"], report["unplanned_sections"]) == (0, 0, 1)
+    assert (report["planned_sections"], report["batch_count"], report["unplanned_sections"]) == (1, 1, 1)
     unplanned, = report["unplanned"]
-    assert unplanned["occurrence_id"] == row["occurrence_id"]
-    assert unplanned["blockers"] == ["document_sentence_count_exceeds_coordinate_bound"]
-    assert report["batch_plan"] is None
-    assert not (output / "batch-plan.json").exists()
+    assert unplanned["occurrence_id"] == over_paired["occurrence_id"]
+    assert unplanned["blockers"] == ["document_clipped_span_count_exceeds_paired_bound"]
+    plan_path = output / "batch-plan.json"
+    plan_raw = plan_path.read_bytes()
+    batch, = json.loads(plan_raw)["batches"]
+    selector, = batch["selectors"]
+    assert selector["occurrence_id"] == within_paired["occurrence_id"]
+    replay = tmp_path / "review-output"
+    main(["official-xml-review", "--release-point", RELEASE_POINT, "--prepare-physical-source",
+          "--xml-archive", str(inputs["xml_archive"]), "--expected-archive-sha256", inputs["expected_archive_sha256"],
+          "--batch-plan-json", str(plan_path), "--expected-batch-plan-sha256", sha256(plan_raw).hexdigest(),
+          "--output-directory", str(replay)])
+    attempt = replay / "batch-000001" / "attempt-000001"
+    manifest = json.loads((attempt / "physical-source-inputs.json").read_bytes())
+    bundle = paired_span_census.load_paired_census_bundle(manifest["paired"]["manifest"]["path"])
+    span, = bundle["paired_spans"]
+    assert span["source"]["text"] == "Retain the record."
+    assert bundle["goals"] == []
 
 
 def test_grouped_olrc_reader_reuses_each_member_parse_and_raw_sweep(tmp_path, monkeypatch):

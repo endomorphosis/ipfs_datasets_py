@@ -1,5 +1,26 @@
 # Current handoff
 
+## Recover the remaining capacity-held U.S. Code source
+
+The scoped coordinate reader now streams the original sentence bounds
+and budgets the selected clips. The OLRC planner uses the same clip
+count for its paired-bundle limit. On 128 deterministic cases for each
+profile, the new reader reproduced the prior report digests and replay
+rows. All 229 coordinate, cache and XML tests passed.
+
+Across ten previously held sections, independent readback recovered
+4,315 original clips, including all 947 selected clips in 42 U.S.C.
+§1395ww. Its full documentary view has 8,745 sentences. Eight bounded
+bundles retain the same report and original clip indices. The disjoint
+source total for OLRC release 119-102 is now 50,835 of 60,444 main-section
+anchors and 468,444 clips. Of those, the ordinary aggregate contributes
+50,809 anchors and 458,787 clips. The remaining 9,609 anchors have
+structural holds. Independent source and context review remains pending.
+
+[Nine original-region readbacks](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-nine-bounded-clip-transport-v01-HKJm5CJi/CLOSED-nine-original-row-transport-and-complete-custody.json)
+[Section 1395ww readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-1395ww-scoped-streaming-7MEntBS3/CLOSED-independent-1395ww-complete-custody-and-eight-row-transports.json)
+[Test results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-1395ww-scoped-streaming-7MEntBS3/ordinary-v03-junit.xml)
+
 ## Preserve ranked proof authority through later failures
 
 Installed Lean accepted the 67-byte fictional LegalIR proof, rejected

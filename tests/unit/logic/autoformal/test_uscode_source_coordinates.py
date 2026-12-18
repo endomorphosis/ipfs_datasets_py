@@ -377,3 +377,69 @@ def test_regions_are_closed_ordered_disjoint_and_bounded():
             ],
             limits={"max_spans": 2},
         )
+
+
+def test_scoped_span_cap_counts_only_clips_without_legacy_materialization(monkeypatch):
+    prefix = " \t§ Header.\r\nBefore!\u202f"
+    first = "ΩAlpha\u2003shall go"
+    gap = " \tEXCLUDE \u00a0"
+    second = "βCafé\u00a0may file."
+    tail = "\r\n\u2009"
+    text = prefix + first + gap + second + tail + "After? Other. \t"
+    documents = [
+        document("Skipped. Elsewhere!"),
+        document("\t\u00a0"),
+        document(text, score=0.125, release_point="fixture-rp"),
+    ]
+    second_start = len(prefix + first + gap)
+    regions = [
+        {"input_document_ordinal": 2, "start_char": len(prefix) - 1, "end_char": len(prefix + first) + 2},
+        {"input_document_ordinal": 2, "start_char": second_start - 2, "end_char": second_start + len(second + tail)},
+    ]
+    invocation = dict(query="scoped notice", release_id="fixture-release")
+    prior_limits = {"max_spans": 12, "max_report_bytes": 8192}
+    full = ingest.inventory_uscode_source_coordinates(documents, limits=prior_limits, **invocation)
+    assert len(full["spans"]) == 7
+    compatible = ingest.inventory_uscode_source_coordinates(
+        documents, source_regions=regions, limits=prior_limits, **invocation,
+    )
+    assert ingest.uscode_source_coordinates_sha256(compatible) == (
+        "2efe44de18680b1d2ff99545af2c150981f7abf9bed3b64595957ddc6c1a383a"
+    )
+
+    def forbidden_legacy_allocation(*args, **kwargs):
+        pytest.fail("scoped coordinates allocated legacy full-view sentences")
+
+    monkeypatch.setattr(ingest, "inventory_uscode_documents", forbidden_legacy_allocation)
+    monkeypatch.setattr(ingest, "_sentences", forbidden_legacy_allocation)
+    scoped_limits = {**prior_limits, "max_spans": 2}
+    scoped = ingest.inventory_uscode_source_coordinates(
+        documents, source_regions=regions, limits=scoped_limits, **invocation,
+    )
+    compatible["limits"]["max_spans"] = 2
+    assert scoped == reseal(compatible)
+    assert [row["source_text"] for row in scoped["spans"]] == [first, second]
+    assert [row["text"] for row in scoped["spans"]] == ["ΩAlpha shall go", "βCafé may file."]
+    assert [(row["normalized_char_start"], row["normalized_char_end"]) for row in scoped["spans"]] == [
+        (18, 33), (42, 57),
+    ]
+    assert [(row["source_char_start"], row["source_char_end"]) for row in scoped["spans"]] == [
+        (21, 36), (47, 62),
+    ]
+    assert [(row["source_utf8_byte_start"], row["source_utf8_byte_end"]) for row in scoped["spans"]] == [
+        (24, 42), (54, 72),
+    ]
+
+    rows = ingest.replay_uscode_coordinate_spans(
+        scoped, documents, expected_report_sha256=ingest.uscode_source_coordinates_sha256(scoped),
+        limits=scoped_limits, **invocation,
+    )
+    assert hashlib.sha256(
+        json.dumps(rows, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest() == "b66c1b5b069c652a18b1076a3091ff718d426b69910d05e8f21a838433917014"
+    with pytest.raises(ingest.USCodeSourceCoordinatesError, match="complete source span count"):
+        ingest.inventory_uscode_source_coordinates(documents, limits=scoped_limits, **invocation)
+    with pytest.raises(ingest.USCodeSourceCoordinatesError, match="complete source-coordinate byte bound"):
+        ingest.inventory_uscode_source_coordinates(
+            documents, source_regions=regions, limits={**scoped_limits, "max_report_bytes": 2048}, **invocation,
+        )
