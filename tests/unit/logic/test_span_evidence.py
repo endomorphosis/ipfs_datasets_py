@@ -242,6 +242,259 @@ def test_evidence_rows_fill_formulas_citations_repair_and_scores(tmp_path: Path)
     assert {row["lake_ok"] for row in stored if row["source_span_id"] == "e2e-congress"} == {None}
 
 
+def _five_duties() -> list[dict]:
+    return [
+        {"arguments": ["actor:agency", f"scope:record{index}"], "op": "O", "predicate": f"duty{index}"}
+        for index in range(5)
+    ]
+
+
+def _compiled(session: object, text: str, span_id: str) -> dict:
+    del session, text, span_id
+    return {
+        "compiler_status": "compiled",
+        "decompiled": "Agency must keep the record.",
+        "fields": [],
+        "reason": "",
+        "rule": {"action": "keep", "actor": "agency", "modality": "obligation", "object": "record"},
+    }
+
+
+def _scored(text: str, formulas: list[dict]) -> dict:
+    return {
+        "cosine_similarity": 0.9,
+        "decoded_text": text,
+        "formulas": formulas,
+        "ir_compression_loss": 0.2,
+        "reconstruction_loss": 0.0,
+        "structural": "O duty",
+    }
+
+
+def test_a_later_stored_formula_reaches_the_injected_check() -> None:
+    calls: list[str] = []
+
+    def lake_check(source: str) -> dict:
+        calls.append(source)
+        complete = all(f"theorem normBoundary{index}" in source for index in range(5))
+        return {"admitted": False, "formalized": False, "lake_ok": complete}
+
+    rows = generate_span_evidence(
+        [{"legal_id": "usc:us:1:1", "source_span_id": "span-5", "text": "The agency keeps a record."}],
+        capture=lambda text: _scored(text, _five_duties()),
+        compile_one=_compiled,
+        lake_check=lake_check,
+        lake_successes=1,
+        code_identity="sha256:test",
+    )
+    row = rows[0]
+    stored = json.loads(row["formulas_json"])
+    assert [item["predicate"] for item in stored] == [f"duty{index}" for index in range(5)]
+    assert len(calls) == 1
+    assert all(f"theorem normBoundary{index}" in calls[0] for index in range(5))
+    assert row["lake_ok"] is True
+    assert row["census_agree"] is True
+    assert row["train"] is False
+    assert row["admitted"] is False
+    assert row["formalized"] is False
+
+
+def test_an_unrendered_stored_formula_is_not_a_lake_success() -> None:
+    calls: list[str] = []
+    formulas = _five_duties()
+    formulas[1] = {"arguments": [], "op": "penalty", "predicate": "fine"}
+
+    def lake_check(source: str) -> dict:
+        calls.append(source)
+        return {"admitted": False, "formalized": False, "lake_ok": True}
+
+    rows = generate_span_evidence(
+        [{"legal_id": "usc:us:1:1", "source_span_id": "span-mix", "text": "The agency keeps a record."}],
+        capture=lambda text: _scored(text, formulas),
+        compile_one=_compiled,
+        lake_check=lake_check,
+        lake_successes=1,
+        code_identity="sha256:test",
+    )
+    row = rows[0]
+    stored = json.loads(row["formulas_json"])
+    assert [item["predicate"] for item in stored] == ["duty0", "fine", "duty2", "duty3", "duty4"]
+    assert calls == []
+    assert row["lake_ok"] is False
+    assert row["census_agree"] is False
+    assert row["admitted"] is False
+    assert row["formalized"] is False
+
+
+def test_an_oversized_formula_list_is_not_a_partial_lake_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ipfs_datasets_py.logic.autoformal import lake_probe
+
+    calls: list[str] = []
+    one_source = lake_probe.stored_formula_source(_five_duties()[:1])
+    assert one_source
+    monkeypatch.setattr(lake_probe, "MAX_SOURCE", len(one_source.encode("utf-8")))
+
+    def lake_check(source: str) -> dict:
+        calls.append(source)
+        return {"admitted": False, "formalized": False, "lake_ok": True}
+
+    rows = generate_span_evidence(
+        [{"legal_id": "usc:us:1:1", "source_span_id": "span-wide", "text": "The agency keeps a record."}],
+        capture=lambda text: _scored(text, _five_duties()[:2]),
+        compile_one=_compiled,
+        lake_check=lake_check,
+        lake_successes=1,
+        code_identity="sha256:test",
+    )
+    assert calls == []
+    assert rows[0]["lake_ok"] is False
+    assert rows[0]["census_agree"] is False
+    assert rows[0]["admitted"] is False
+
+    calls.clear()
+    one_row = generate_span_evidence(
+        [{"legal_id": "usc:us:1:1", "source_span_id": "span-one", "text": "The agency keeps a record."}],
+        capture=lambda text: _scored(text, _five_duties()[:1]),
+        compile_one=_compiled,
+        lake_check=lake_check,
+        lake_successes=1,
+        code_identity="sha256:test",
+    )
+    assert len(calls) == 1
+    assert "theorem normBoundary0" in calls[0]
+    assert one_row[0]["lake_ok"] is True
+    assert one_row[0]["admitted"] is False
+
+
+def test_a_seventh_stored_formula_reaches_the_injected_check() -> None:
+    calls: list[str] = []
+    formulas = [
+        {"arguments": ["actor:agency", f"scope:record{index}"], "op": "O", "predicate": f"duty{index}"}
+        for index in range(7)
+    ]
+
+    def lake_check(source: str) -> dict:
+        calls.append(source)
+        complete = all(f"theorem normBoundary{index}" in source for index in range(7))
+        return {"admitted": False, "formalized": False, "lake_ok": complete}
+
+    rows = generate_span_evidence(
+        [{"legal_id": "usc:us:1:1", "source_span_id": "span-7", "text": "The agency keeps a record."}],
+        capture=lambda text: _scored(text, formulas),
+        compile_one=_compiled,
+        lake_check=lake_check,
+        lake_successes=1,
+        code_identity="sha256:test",
+    )
+    stored = json.loads(rows[0]["formulas_json"])
+    assert [item["predicate"] for item in stored] == [f"duty{index}" for index in range(7)]
+    assert len(calls) == 1
+    assert all(f"theorem normBoundary{index}" in calls[0] for index in range(7))
+    assert rows[0]["lake_ok"] is True
+    assert rows[0]["census_agree"] is True
+    assert rows[0]["admitted"] is False
+    assert rows[0]["formalized"] is False
+
+
+def test_omitted_codec_formulas_are_not_a_lake_success() -> None:
+    calls: list[str] = []
+
+    def lake_check(source: str) -> dict:
+        calls.append(source)
+        return {"admitted": False, "formalized": False, "lake_ok": True}
+
+    def capture(text: str) -> dict:
+        row = _scored(text, _five_duties()[:1])
+        row["formulas_omitted"] = 6
+        return row
+
+    rows = generate_span_evidence(
+        [{"legal_id": "usc:us:1:1", "source_span_id": "span-omitted", "text": "The agency keeps a record."}],
+        capture=capture,
+        compile_one=_compiled,
+        lake_check=lake_check,
+        lake_successes=1,
+        code_identity="sha256:test",
+    )
+    assert calls == []
+    assert rows[0]["lake_ok"] is False
+    assert rows[0]["census_agree"] is False
+    assert rows[0]["admitted"] is False
+    assert rows[0]["formalized"] is False
+
+
+def test_a_scope_past_the_fourth_argument_reaches_the_injected_check() -> None:
+    from ipfs_datasets_py.logic.autoformal.lake_probe import pattern_from_rule
+
+    calls: list[str] = []
+    formula = {
+        "arguments": ["actor:agency", "note:a", "note:b", "note:c", "scope:record"],
+        "op": "O",
+        "predicate": "keep",
+    }
+    full = pattern_from_rule({"action": "keep", "actor": "agency", "modality": "O", "object": "record"})
+    short = pattern_from_rule({"action": "keep", "actor": "agency", "modality": "O", "object": ""})
+    assert full is not None and short is not None
+    assert full["fingerprint"] != short["fingerprint"]
+
+    def lake_check(source: str) -> dict:
+        calls.append(source)
+        return {"admitted": False, "formalized": False, "lake_ok": f"def normFingerprint0 : Nat := {full['fingerprint']}" in source}
+
+    rows = generate_span_evidence(
+        [{"legal_id": "usc:us:1:1", "source_span_id": "span-scope", "text": "The agency keeps a record."}],
+        capture=lambda text: _scored(text, [formula]),
+        compile_one=_compiled,
+        lake_check=lake_check,
+        lake_successes=1,
+        code_identity="sha256:test",
+    )
+    stored = json.loads(rows[0]["formulas_json"])
+    assert stored[0]["arguments"] == formula["arguments"]
+    assert len(calls) == 1
+    assert f"def normFingerprint0 : Nat := {full['fingerprint']}" in calls[0]
+    assert f"def normFingerprint0 : Nat := {short['fingerprint']}" not in calls[0]
+    assert rows[0]["lake_ok"] is True
+    assert rows[0]["census_agree"] is True
+    assert rows[0]["admitted"] is False
+    assert rows[0]["formalized"] is False
+
+
+def test_every_supplied_citation_reaches_the_injected_check() -> None:
+    calls: list[str] = []
+    citations = [f"cite-{index}" for index in range(9)]
+
+    def capture(text: str) -> dict:
+        row = _scored(text, _five_duties()[:1])
+        row["citations"] = citations
+        return row
+
+    def lake_check(source: str) -> dict:
+        calls.append(source)
+        complete = all(f"theorem fixtureBoundary{index}" in source for index in range(1, 10))
+        return {"admitted": False, "formalized": False, "lake_ok": complete}
+
+    rows = generate_span_evidence(
+        [{"legal_id": "usc:us:1:1", "source_span_id": "span-cites", "text": "The agency keeps a record."}],
+        capture=capture,
+        compile_one=_compiled,
+        lake_check=lake_check,
+        lake_successes=1,
+        code_identity="sha256:test",
+    )
+    stored = json.loads(rows[0]["formulas_json"])
+    listed = json.loads(rows[0]["citations_json"])
+    assert listed == citations
+    assert [item["predicate"] for item in stored] == ["duty0", *citations]
+    assert len(calls) == 1
+    assert "theorem normBoundary0" in calls[0]
+    assert all(f"theorem fixtureBoundary{index}" in calls[0] for index in range(1, 10))
+    assert rows[0]["lake_ok"] is True
+    assert rows[0]["census_agree"] is True
+    assert rows[0]["admitted"] is False
+    assert rows[0]["formalized"] is False
+
+
 def test_publish_refuses_the_resume_checkpoint_and_uploads_the_evidence_path(tmp_path: Path) -> None:
     path = tmp_path / "span-evidence.parquet"
     write_span_evidence_parquet([], path)
@@ -278,3 +531,137 @@ def test_publish_refuses_the_resume_checkpoint_and_uploads_the_evidence_path(tmp
     assert api.kwargs["repo_id"] == "justicedao/uscode-autoformal-span-cache"
     assert api.kwargs["repo_type"] == "dataset"
     assert "token" not in api.kwargs
+
+
+@pytest.mark.parametrize("omitted", [-1, 0.5, "0", False, None])
+def test_invalid_formula_count_cannot_claim_a_complete_build(omitted) -> None:
+    calls = []
+    row, = generate_span_evidence(
+        [{"text": "Agency must keep the record.", "id": "bad-count"}],
+        capture=lambda text: {**_scored(text, _five_duties()), "formulas_omitted": omitted},
+        compile_one=_compiled,
+        lake_check=lambda source: calls.append(source) or {"lake_ok": True},
+        code_identity="fixture",
+    )
+    assert calls == []
+    assert row["lake_ok"] is False
+    assert row["census_agree"] is False
+
+
+@pytest.mark.parametrize("bad", [
+    None,
+    {"op": "O", "predicate": "keep", "arguments": ["actor:agency", "actor:officer"]},
+    {"op": "O", "predicate": "keep", "arguments": ["actor:agency", "scope:file", "scope:record"]},
+    {"op": "Frame", "predicate": "record", "arguments": "scope:file"},
+])
+def test_malformed_formula_does_not_disappear_from_the_lake_decision(bad) -> None:
+    calls = []
+    row, = generate_span_evidence(
+        [{"text": "Agency must keep the record.", "id": "bad-formula"}],
+        capture=lambda text: _scored(text, [_five_duties()[0], bad]),
+        compile_one=_compiled,
+        lake_check=lambda source: calls.append(source) or {"lake_ok": True},
+        code_identity="fixture",
+    )
+    assert calls == []
+    assert row["lake_ok"] is False
+    assert row["census_agree"] is False
+
+
+@pytest.mark.parametrize("mode", ["source", "decoded"])
+@pytest.mark.parametrize("capture_fields", [
+    {"decoded_text": ""},
+    {"decoded_text": "Agency must keep the record.", "decoded_truncated": True},
+    {"decoded_text": "Agency must keep the record.", "decoded_truncated": True,
+     "decoded_text_measured": "Other text from a different predicate."},
+])
+def test_missing_decode_does_not_credit_the_input_text(mode, capture_fields) -> None:
+    seen = []
+
+    def compiler(session, text, span_id):
+        seen.append(text)
+        return _compiled(session, text, span_id)
+
+    source = "Agency must keep the record."
+    row, = generate_span_evidence(
+        [{"text": source, "id": "failed-decode"}],
+        compiler_input_mode=mode,
+        capture=lambda text: {**_scored(text, _five_duties()), **capture_fields},
+        compile_one=compiler,
+        lake_check=lambda _: {"lake_ok": True},
+        code_identity="fixture",
+    )
+    assert row["census_agree"] is False
+    assert row["cosine_similarity"] == 0.0
+    assert seen == ([source] if mode == "source" else [])
+    if mode == "decoded":
+        assert row["agrees"] is False
+        assert row["compiler_reason"] == "missing_decoded_text"
+
+
+def test_decode_sample_is_bounded_but_compiler_and_score_use_the_full_output() -> None:
+    seen = []
+    decoded = "Agency must keep the record. " * 15 + "Except for a sealed file."
+
+    def compiler(session, text, span_id):
+        seen.append(text)
+        return {**_compiled(session, text, span_id), "decompiled": text}
+
+    row, = generate_span_evidence(
+        [{"text": "Fictional agency duty.", "id": "full-decode"}],
+        capture=lambda text: {**_scored(decoded[:240], _five_duties()), "decoded_truncated": True,
+                              "decoded_text_measured": decoded},
+        compile_one=compiler,
+        lake_check=lambda _: {"lake_ok": True},
+        code_identity="fixture",
+    )
+    assert seen == [decoded]
+    assert row["decoded_text"] == decoded[:240]
+    assert json.loads(row["repair_json"])["autoencoder"]["decoded_text_measured"] == decoded
+    assert row["cosine_similarity"] == pytest.approx(1.0)
+    assert row["census_agree"] is True
+
+
+def test_parquet_exchange_replays_full_decoder_output(tmp_path: Path) -> None:
+    from ipfs_datasets_py.logic.autoformal.span_cache_exchange import compiled_rows_from_evidence
+
+    text = "Agency must keep the record. " * 12 + "Except for a sealed file."
+    source = "Fictional agency duty."
+    row, = generate_span_evidence(
+        [{"text": source, "id": "parquet-span"}],
+        capture=lambda _: _scored(text, _five_duties()),
+        compile_one=_compiled,
+        lake_check=lambda _: {"lake_ok": True},
+        code_identity="fixture",
+    )
+    target = tmp_path / "evidence.parquet"
+    write_span_evidence_parquet([row], target)
+    stored, = pq.read_table(target).to_pylist()
+    assert stored["decoded_text"] == text[:240]
+    replayed, = compiled_rows_from_evidence([stored])
+    assert replayed["autoencoder_text"] == text
+    assert replayed["admitted"] is replayed["formalized"] is False
+
+    with pytest.raises(SpanEvidenceError):
+        compiled_rows_from_evidence([{**stored, "decoded_text": "different preview"}])
+
+
+@pytest.mark.parametrize("change", ["duplicate", "split-repair", "wrong-measurement"])
+def test_parquet_exchange_rejects_conflicting_repairs(change) -> None:
+    from ipfs_datasets_py.logic.autoformal.span_cache_exchange import compiled_rows_from_evidence
+
+    row, = generate_span_evidence(
+        [{"text": "Agency must keep the record.", "id": "different-repair"}],
+        capture=lambda text: _scored(text, _five_duties()),
+        compile_one=_compiled,
+        lake_check=lambda _: {"lake_ok": True},
+        code_identity="fixture",
+    )
+    if change == "duplicate":
+        row["repair_json"] = '{"autoencoder":{},' + row["repair_json"][1:]
+    elif change == "split-repair":
+        row["repair"] = {"autoencoder": {"decoded_text": "different"}}
+    else:
+        row["decoded_text_measured"] = "different"
+    with pytest.raises(SpanEvidenceError):
+        compiled_rows_from_evidence([row])

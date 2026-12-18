@@ -1317,6 +1317,23 @@ preparation, root and scheduler policy checks, admission and cleanup.
 A saved selection conveys no lease, budget renewal or permission to
 run a model. See [worker setup](HANDOFF.md#reuse-an-approved-validation-binding-after-a-restart).
 
+## Read complete span evidence
+
+For LIR-13, LIR-14 and LIR-23, [span evidence](../span_evidence.py) keeps
+the 240-character display field in Parquet. Its [repair record](../repair_report.py)
+carries the complete normalized decoder text and a truncation flag.
+[Agreement](../span_agreement.py) and the [exchange reader](../span_cache_exchange.py)
+use that full observation. If decoding fails, a decoded-input run records an
+unattempted compiler slot. Explicit source mode still compiles the supplied
+source. Neither path can fill missing decoder text with the input.
+
+The compact codec view contains the first six formulas, every argument of
+each and a count of omitted formulas. The diagnostic Lake check requires a
+complete, renderable list and an available check budget. The evidence
+publisher records the exact span for each check. Two spans may yield the
+same Lean text and only one may have been checked. Keep those observations
+separate. A successful fingerprint fixture conveys no legal authority.
+
 ## Check complete Lake fixtures
 
 For LIR-13 and LIR-14, the [Lake probe](../lake_probe.py) checks a batch

@@ -60,6 +60,9 @@ def test_full_codec_capture_keeps_all_formulas_raw_text_and_measured_losses(
     full = reports.codec_capture(source, include_full_evidence=True)
     assert "codec_observation" not in compact
     assert len(compact["formulas"]) == 6 and len(compact["structural"]) == 180
+    assert compact["formulas"][0]["arguments"] == [str(index) for index in range(8)]
+    assert compact["formulas_omitted"] == 6
+    assert full["formulas_omitted"] == 6
     assert full["decoded_text"] == " ".join(raw_text.split())
     observation = full["codec_observation"]
     assert observation["modal_ir"] == full_ir
