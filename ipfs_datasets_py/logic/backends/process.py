@@ -476,6 +476,19 @@ class ToolProbe:
 
 
 @dataclass(frozen=True, slots=True)
+class NativeToolOutputObservation:
+    """Byte lengths read from complete owned pipes and declared files before sanitizing."""
+
+    stdout_bytes: int
+    stderr_bytes: int
+    output_file_bytes: int
+
+    def to_dict(self) -> dict[str, int]:
+        return {"stdout_bytes": self.stdout_bytes, "stderr_bytes": self.stderr_bytes,
+                "output_file_bytes": self.output_file_bytes}
+
+
+@dataclass(frozen=True, slots=True)
 class ToolRunResult:
     """Sanitized result of a complete bounded lifecycle."""
 
@@ -500,6 +513,7 @@ class ToolRunResult:
     error: str = ""
     native_lifecycle: NativeToolLifecycleObservation | None = None
     resource_observation: ToolResourceObservation | None = None
+    native_output_observation: NativeToolOutputObservation | None = None
 
     @property
     def ok(self) -> bool:
@@ -1036,6 +1050,12 @@ class _BoundedCapture:
     def value(self) -> bytes:
         return bytes(self._value)
 
+    @property
+    def complete_size(self) -> int | None:
+        if self.completed and not self.truncated and not self.error:
+            return len(self._value)
+        return None
+
 
 def _cleanup_failed_execution(process, descendants, workers, grace_seconds, error) -> None:
     """Keep native ownership when a caller callback or control flow raises.
@@ -1331,6 +1351,17 @@ class NativeToolCleanupHandle:
         self._check_owner()
         with self._lock:
             return self._retry(remove_workspace=True)
+
+    def _completed_pipe_sizes(self) -> tuple[int, int] | None:
+        observation = self._last_observation
+        if (observation is None or not observation.cleanup_confirmed
+                or observation.readers_started != 2 or observation.readers_joined != 2
+                or len(self._captures) != 2):
+            return None
+        stdout, stderr = (capture.complete_size for capture in self._captures)
+        if stdout is None or stderr is None:
+            return None
+        return stdout, stderr
 
 
 class SubprocessExecutor:
@@ -2247,6 +2278,13 @@ class BoundedToolRunner:
                         "native process, pipe or workspace cleanup is unresolved")
         if owned_observation is not None:
             result = replace(result, native_lifecycle=owned_observation, workspace_cleaned=True)
+            if (request.owned_process_observation and result.ok and not result.error and not raw.output_truncated
+                    and owned_observation.leader.pid == raw.pid
+                    and set(outputs) == set(request.output_paths)):
+                sizes = owned_handle._completed_pipe_sizes()
+                if sizes is not None:
+                    result = replace(result, native_output_observation=NativeToolOutputObservation(
+                        *sizes, sum(map(len, outputs.values()))))
         return result
 
     def _execute(
@@ -2539,6 +2577,7 @@ __all__ = [
     "NativeProcessIdentity",
     "NativeToolCleanupHandle",
     "NativeToolLifecycleObservation",
+    "NativeToolOutputObservation",
     "OwnedToolCleanupError",
     "ProcessExecutor",
     "ProcessInvocation",

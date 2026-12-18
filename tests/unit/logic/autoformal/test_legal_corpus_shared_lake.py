@@ -2023,6 +2023,28 @@ def test_reviewed_preservation_v3_replays_current_complete_sources_reviews_and_d
         reviewed_preservation_validate_fixture_v3(control, args=args, kwargs=kwargs)
 
 
+@pytest.mark.parametrize("changed_inputs", ["original", "detached"])
+def test_reviewed_preservation_v3_refuses_input_change_after_project_build(
+        reviewed_preservation_control_v3, monkeypatch, changed_inputs):
+    control = reviewed_preservation_control_v3
+    caller_inputs = deepcopy(control["kwargs"])
+    unit_id = control["case"]["declaration"]["units"][2]["unit_id"]
+    build_project = shared._reviewed_mixed_preservation_project
+    mutations = []
+
+    def change_after_project(graph, admission, review_inputs, *args, **kwargs):
+        result = build_project(graph, admission, review_inputs, *args, **kwargs)
+        current = caller_inputs if changed_inputs == "original" else review_inputs
+        current["preparation_inputs"]["source_inputs"][unit_id]["raw_bytes"] += b" changed after project build"
+        mutations.append(changed_inputs)
+        return result
+
+    monkeypatch.setattr(shared, "_reviewed_mixed_preservation_project", change_after_project)
+    with pytest.raises(ValueError, match="mixed preservation inputs, project or producer changed"):
+        reviewed_preservation_validate_fixture_v3(control, kwargs=caller_inputs)
+    assert mutations == [changed_inputs]
+
+
 @pytest.mark.parametrize("direction", ["v2_prepare_v3", "v3_prepare_v2", "v2_validate_v3", "v3_validate_v2"])
 def test_reviewed_preservation_v3_and_v2_domains_remain_separate(reviewed_preservation_control_v3, reviewed_preservation_control_v2, direction):
     v3, v2 = reviewed_preservation_control_v3, reviewed_preservation_control_v2
