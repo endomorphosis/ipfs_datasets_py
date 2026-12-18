@@ -1695,6 +1695,61 @@ def test_nontext_or_empty_raw_qualifier_cannot_fall_through_to_value(marker, raw
         project_legal_norms([norm], _vocabulary())
 
 
+@pytest.mark.parametrize("source", [
+    "The clerk may file notice only if emergency.",
+    "The clerk may only file notice if emergency.",
+    "Only if emergency, the clerk may file notice.",
+])
+def test_unrepresented_condition_direction_abstains_in_default_and_partial_modes(source):
+    vocabulary = _vocabulary(actors=("clerk",), actions=("file",), objects=("notice",),
+                             qualifiers=("emergency",))
+    compiler = TypedDeonticCanonicalCompiler()
+    for allow_partial in (False, True):
+        result = compiler.compile(_request(source, vocabulary=vocabulary,
+                                           allow_explicit_partial=allow_partial))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert [issue.code for issue in result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_condition_direction",
+        ]
+
+
+@pytest.mark.parametrize("separator", [". ", "; "], ids=("separate-sentence", "same-sentence"))
+def test_unrepresented_condition_direction_in_partial_mode_keeps_independent_rule(separator):
+    ordinary = "The agency shall retain record."
+    source = f"The clerk may file notice only if emergency{separator}{ordinary}"
+    vocabulary = _vocabulary(actors=("clerk", "agency"), actions=("file", "retain"),
+                             objects=("notice", "record"), qualifiers=("emergency",))
+    compiler = TypedDeonticCanonicalCompiler()
+    result = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    expected = compiler.compile(_request(ordinary, vocabulary=vocabulary))
+    assert expected.status is OperationStatus.SUCCESS and expected.canonical_ir is not None
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == expected.canonical_ir
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_condition_direction",
+    ]
+    assert result.unsupported_semantics[0].disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+
+@pytest.mark.parametrize(("source", "object_atom", "condition"), [
+    ("The clerk may file notice if emergency.", "notice", "emergency"),
+    ("The clerk may file notice if staff only reads summaries.", "notice", "staff_only_reads_summaries"),
+    ('The clerk may file a notice titled "Only if".', 'a notice titled "only if"', ""),
+    ('The clerk may file notice if the title reads "Only if".', "notice", 'the title reads "Only if"'),
+])
+def test_condition_direction_control_retains_plain_conditions_and_quoted_text(source, object_atom, condition):
+    vocabulary = _vocabulary(actors=("clerk",), actions=("file",), objects=(object_atom,),
+                             qualifiers=(condition,) if condition else ())
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert rule.modality == "P" and rule.object == object_atom
+    assert rule.conditions == ((condition,) if condition else ())
+
+
 def test_except_when_is_not_two_independent_qualifiers() -> None:
     result = TypedDeonticCanonicalCompiler().compile(_request(
         "The agency may file notice except when emergency.",

@@ -337,6 +337,94 @@ def test_manifest_validation_detects_source_span_and_amendment_leakage() -> None
     }
 
 
+def test_source_interval_grouping_preserves_exact_components():
+    from itertools import combinations
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    rows = {
+        "z-outer": ("doc:current", 2, 12),
+        "c-nested": ("doc:current", 3, 8),
+        "b-short": ("doc:current", 3, 4),
+        "a-bridge": ("doc:current", 10, 15),
+        "q-chain": ("doc:current", 14, 20),
+        "d-touch": ("doc:current", 20, 22),
+        "m-other": ("doc:older", 10, 21),
+        "v-other-nested": ("doc:older", 13, 18),
+    }
+    expected = splits._UnionFind(tuple(rows))
+    for left, right in combinations(rows, 2):
+        source, start, end = rows[left]
+        other_source, other_start, other_end = rows[right]
+        if source == other_source and max(start, other_start) < min(end, other_end):
+            expected.union(left, right)
+
+    items = [LegalIRSplitExample(sample_id=name, content_hash=name,
+                                source_span_key=f"{source}:{start}:{end}")
+             for name, (source, start, end) in reversed(rows.items())]
+    actual = splits._UnionFind(tuple(rows))
+    splits._union_overlapping_source_spans(actual, items)
+    assert {name: actual.find(name) for name in rows} == {name: expected.find(name) for name in rows}
+
+
+def test_dense_source_interval_grouping_uses_one_overlap_per_join(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    items = [LegalIRSplitExample(sample_id=f"case-{index:04}", content_hash=str(index),
+                                source_span_key=f"doc:dense:{index}:{index + 128}")
+             for index in range(128)]
+    groups = splits._UnionFind(tuple(item.sample_id for item in items))
+    union = groups.union
+    calls = []
+
+    def observe(left, right):
+        calls.append((left, right))
+        union(left, right)
+
+    monkeypatch.setattr(groups, "union", observe)
+    splits._union_overlapping_source_spans(groups, items)
+    assert {groups.find(item.sample_id) for item in items} == {"case-0000"}
+    assert len(calls) == len(items) - 1
+
+
+def test_source_interval_grouping_handles_long_chains_with_preexisting_links():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    count = 1500
+    items = [LegalIRSplitExample(sample_id=f"a-{count - index:04}", content_hash=str(index),
+                                source_span_key=f"first:{index}:{index + 4}")
+             for index in range(count)]
+    items.extend([
+        LegalIRSplitExample(sample_id="b-first", content_hash="linked", source_span_key="second:0:7"),
+        LegalIRSplitExample(sample_id="b-next", content_hash="other", source_span_key="second:5:10"),
+    ])
+    groups = splits._UnionFind(tuple(item.sample_id for item in items))
+    groups.union(items[0].sample_id, "b-first")
+    splits._union_overlapping_source_spans(groups, items)
+    assert {groups.find(item.sample_id) for item in items} == {"a-0001"}
+
+
+def test_source_interval_guard_reports_cross_partition_pairs_in_stable_order():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    witnesses = (
+        ("train-wide", "doc:current:2:12", TRAIN_SPLIT),
+        ("train-short", "doc:current:3:4", TRAIN_SPLIT),
+        ("hold-nested", "doc:current:4:8", HOLDOUT_SPLIT),
+        ("hold-bridge", "doc:current:10:15", HOLDOUT_SPLIT),
+        ("external-touch", "doc:current:15:19", EXTERNAL_TEST_SPLIT),
+        ("external-other", "doc:older:4:8", EXTERNAL_TEST_SPLIT),
+    )
+    items = [LegalIRSplitExample(sample_id=name, content_hash=name, source_span_key=key)
+             for name, key, _ in reversed(witnesses)]
+    rows = splits._source_overlap_violations(items, {name: split for name, _, split in witnesses},
+                                           frozenset({HOLDOUT_SPLIT, EXTERNAL_TEST_SPLIT}))
+    assert [(row.key, row.sample_ids_by_split) for row in rows] == [
+        ("doc:current:4:8", {HOLDOUT_SPLIT: ("hold-nested",), TRAIN_SPLIT: ("train-wide",)}),
+        ("doc:current:10:12", {HOLDOUT_SPLIT: ("hold-bridge",), TRAIN_SPLIT: ("train-wide",)}),
+    ]
+
+
 def _whole_source_samples():
     common = "fictional:edition:harbor"
     whole = _sample(

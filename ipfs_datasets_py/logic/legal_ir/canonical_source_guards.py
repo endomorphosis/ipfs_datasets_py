@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping
 
 SCHEMA = "canonical-source-guard-analysis/v1"
 IMPLEMENTATION_PROFILE = "source-only-attributed-pronoun-pattern/v1"
@@ -23,6 +24,11 @@ _APPROVAL_REQUIREMENT = re.compile(
     r"(?:approval|consent|authorization|permission)\b",
     re.IGNORECASE,
 )
+
+_ONLY_IF = re.compile(r"\b(?:(?P<additive>not)\s+)?only\s+if\b", re.IGNORECASE)
+_POST_MODAL_ONLY = re.compile(r"\s+only(?=\s)", re.IGNORECASE)
+_IF_HEAD = re.compile(r"if\b", re.IGNORECASE)
+
 
 # Bound noun phrases to six lexical words. The pattern starts at a clause
 # boundary and requires an explicit recipient and complementizer. It does not
@@ -95,6 +101,49 @@ def approval_requirement_markers(text: str) -> tuple[tuple[int, int], ...]:
         return ()
     quoted = _quoted_mask(text)
     return tuple((begin, end) for begin, end in matches if not any(quoted[begin:end]))
+
+
+def _local_span(value: object, length: int) -> tuple[int, int] | None:
+    if (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(type(offset) is int for offset in value)
+            and 0 <= value[0] < value[1] <= length):
+        return value[0], value[1]
+    return None
+
+
+def has_unrepresented_condition_direction(
+    source_text: object, *, support_span: object, field_spans: object, conditions: object,
+) -> bool:
+    """Identify a scoped restriction the flat condition list cannot express."""
+    if not isinstance(source_text, str) or "only" not in source_text.casefold():
+        return False
+    length = len(source_text)
+    support = _local_span(support_span, length)
+    condition_spans = [
+        span for item in (conditions if isinstance(conditions, (list, tuple)) else ())
+        if isinstance(item, Mapping) and (span := _local_span(item.get("clause_span"), length)) is not None
+    ]
+    quoted = _quoted_mask(source_text)
+    scopes = [support, *condition_spans] if support is not None else condition_spans
+    for match in _ONLY_IF.finditer(source_text):
+        start, end = match.span()
+        if match["additive"] is None and not any(quoted[start:end]) and (
+            support is None or any(start < upper and end > lower for lower, upper in scopes)
+        ):
+            return True
+
+    # "May only file ... if ..." can restrict the act or its condition.
+    # Treat it as unresolved only for this modal and its trailing if-clause.
+    modal = _local_span(field_spans.get("modal"), length) if isinstance(field_spans, Mapping) else None
+    if modal is None:
+        return False
+    prefix = _POST_MODAL_ONLY.match(source_text, modal[1])
+    if prefix is None or any(quoted[prefix.start():prefix.end()]):
+        return False
+    return any(
+        start >= prefix.end() and not quoted[start] and _IF_HEAD.match(source_text, start) is not None
+        for start, _end in condition_spans
+    )
 
 
 def analyze_canonical_source(source_text: str) -> dict:
