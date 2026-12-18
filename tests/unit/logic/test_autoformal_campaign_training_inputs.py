@@ -3947,19 +3947,29 @@ def _mixed_reviewed_readmission_replay(data, case, *,
 @pytest.mark.parametrize("attempt", (
     "fresh", "stale-stage", "stale-preparation", "stale-later-stage", "stale-later-preparation",
     "repacked-later-clock", "fresh-after-trust", "omitted-after-trust",
+    "backdated-withdrawal-stage", "backdated-withdrawal-preparation", "backdated-withdrawal-at-floor",
 ))
 def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_preserve_history(
         tmp_path, monkeypatch, attempt):
+    from datetime import timedelta
+
     from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
 
-    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=not attempt.endswith("after-trust"))
+    backdated_withdrawal = attempt.startswith("backdated-withdrawal")
+    trust_case = attempt.endswith("after-trust")
+    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=not (trust_case or backdated_withdrawal))
     prior_trust = None
-    if attempt.endswith("after-trust"):
+    if trust_case or backdated_withdrawal:
         admitted = data.options["admission_inputs"][data.key]
-        prior_trust = _mixed_cycle_current_trust(admitted)
-        admitted["current_trust"] = prior_trust
+        if backdated_withdrawal:
+            initial = review._time(admitted["at_time_utc"])
+            previous_assessment = initial + timedelta(seconds=20)
+            admitted["at_time_utc"] = previous_assessment.strftime("%Y-%m-%dT%H:%M:%SZ")
+        else:
+            prior_trust = _mixed_cycle_current_trust(admitted)
+            admitted["current_trust"] = prior_trust
         _reviewed_mixed_cycle_rebind(data)
         first = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
         data.kwargs.update(stage_artifact=first, expected_stage_sha256=first["sha256"])
@@ -3971,6 +3981,12 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
         dict(data.options, transition=data.deepcopy(data.options["transition"])), data.registry,
         first, tmp_path / "mixed-withdrawal")
     withdrawal.update(successor_components=None, expected_successor_components_sha256=None)
+    if backdated_withdrawal:
+        declared_withdrawal = initial + timedelta(seconds=5)
+        provenance = dict(withdrawal["withdrawal_provenance"],
+                          declared_at_utc=declared_withdrawal.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        withdrawal.update(withdrawal_provenance=provenance,
+                          expected_withdrawal_provenance_sha256=data.fixtures.digest(provenance))
     # Withdrawal performs retirement only, including under the V4 contract.
     with monkeypatch.context() as retirement:
         for name in ("prepare_reviewed_source_span_consumer_binding_v3",
@@ -4004,7 +4020,7 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
             **dict(data.kwargs, stage_artifact=retired_ref, expected_stage_sha256=retired_ref["sha256"],
                    tokenizer=NoRetirementTokenization()))
 
-    if not attempt.startswith("fresh") and attempt != "omitted-after-trust":
+    if not (attempt.startswith("fresh") or attempt == "omitted-after-trust" or backdated_withdrawal):
         withdrawn_at = withdrawal["withdrawal_provenance"]["declared_at_utc"]
         historical_case = {**data.case, **{key: data.deepcopy(data.case[key])
                            for key in ("registry", "policy", "reviews")}}
@@ -4022,8 +4038,16 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
 
     # Independent signers issue fresh current reviews after retirement. Keep the
     # old preparation/targets intact and use new immutable example revision IDs.
-    replay = _mixed_reviewed_readmission_replay(data, data.case)
-    assert replay["expected_reviews_sha256"] != data.kwargs["current_admission_inputs"][data.key]["expected_reviews_sha256"]
+    if backdated_withdrawal:
+        replay = data.deepcopy(admitted)
+        selected_at = (previous_assessment if attempt == "backdated-withdrawal-at-floor"
+                       else initial + timedelta(seconds=10))
+        assert declared_withdrawal < selected_at <= previous_assessment
+        replay["at_time_utc"] = selected_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+        assert data.admission.assess_reviewed_norm_admission_v3(**replay)["semantic_use_eligible"]
+    else:
+        replay = _mixed_reviewed_readmission_replay(data, data.case)
+        assert replay["expected_reviews_sha256"] != data.kwargs["current_admission_inputs"][data.key]["expected_reviews_sha256"]
     if attempt == "stale-stage":
         replay = stale
     if attempt == "fresh-after-trust":
@@ -4051,16 +4075,23 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
                                "admission_inputs_sha256": consumer.reviewed_admission_inputs_sha256(replay)}])
     current = SimpleNamespace(options=readmit, fixtures=data.fixtures, kwargs=dict(data.kwargs))
     _reviewed_mixed_cycle_rebind(current)
-    if attempt in ("stale-stage", "omitted-after-trust"):
+    if attempt in ("stale-stage", "omitted-after-trust", "backdated-withdrawal-stage"):
         before_staging = data.registry.stage_calls
-        expected_error = ("assessment precedes the declared withdrawal" if attempt == "stale-stage"
-                          else "current trust is required")
+        expected_error = {
+            "stale-stage": "assessment precedes the declared withdrawal",
+            "omitted-after-trust": "current trust is required",
+            "backdated-withdrawal-stage": "current admission assessment predates the archived reviewed stage",
+        }[attempt]
         with pytest.raises(ValueError, match=expected_error):
             inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **readmit)
         assert data.registry.stage_calls == before_staging
         assert not readmit["output_directory"].exists()
         return
-    final_ref = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **readmit)
+    with monkeypatch.context() as archived_writer:
+        if attempt == "backdated-withdrawal-preparation":
+            # Produce the legacy stage while retaining its exact signed inputs and artifact commitments.
+            archived_writer.setattr(inputs, "_reviewed_assessment_floor", lambda *args, **kwargs: None)
+        final_ref = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **readmit)
     final = _reviewed_doc(data.registry, final_ref)
     assert final["schema"] == inputs.REVIEWED_MIXED_CYCLE_SCHEMA and final["parent_artifact"] == retired_ref
     assert final["admission_profile"] == inputs.REVIEWED_MIXED_ADMISSION_PROFILE
@@ -4076,6 +4107,11 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
         context["id"] = row["id"]
     current.kwargs.update(stage_artifact=final_ref, expected_stage_sha256=final_ref["sha256"],
         source_contexts=contexts, expected_source_contexts_sha256=data.fixtures.digest(contexts))
+    if attempt == "backdated-withdrawal-preparation":
+        with pytest.raises(inputs.ReviewedDecoderInputValidationError,
+                           match="staged admission assessment predates the archived reviewed stage"):
+            inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **current.kwargs)
+        return
     if attempt in ("stale-later-stage", "stale-later-preparation", "repacked-later-clock"):
         later_history = dict(final_history, parent_history_artifact=final["history_artifact"])
         later_transition = dict(changes, retained=[row["id"] for row in rows], added=[])

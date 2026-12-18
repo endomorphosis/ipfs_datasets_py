@@ -722,19 +722,26 @@ def score_cases_for_role(
     role_key = _nonblank(role, "role")
     ns = _nonblank(namespace, "namespace")
     selected = tuple(cases)
-    _unique_case_ids(case.case_id for case in selected)
+    scheduled_ids = _unique_case_ids(case.case_id for case in selected)
     score_fn = scorer or score_deterministic_case
     records: list[dict[str, object]] = []
-    for case in selected:
+    for case, scheduled_id in zip(selected, scheduled_ids, strict=True):
         if scorer is None:
             raw = score_fn(case, constructor=constructor, realizer=realizer)
         else:
             raw = score_fn(case)
         record = dict(_mapping(raw, "score record"))
+        _require(
+            _nonblank(record.get("case_id"), "score record case_id") == scheduled_id,
+            f"score record case_id does not match scheduled case {scheduled_id!r}",
+        )
         record["arm_id"] = arm_id
         record["evaluation_role"] = role_key
         record["cache_namespace"] = ns
         record["population_kind"] = POPULATION_KIND_BLIND_HOLDOUT
+        record["semantic_score_eligible"] = (
+            record.get("evaluation_status") == EVAL_STATUS_SEMANTIC_SCORED
+        )
         # Never retain reconstruction text or IR bodies on the role record.
         for private_key in _PRIVATE_CONTENT_KEYS:
             record.pop(private_key, None)
@@ -745,7 +752,6 @@ def score_cases_for_role(
         item
         for item in records
         if item.get("evaluation_status") == EVAL_STATUS_SEMANTIC_SCORED
-        or item.get("semantic_score_eligible") is True
     ]
     means = {
         metric: (
@@ -879,16 +885,16 @@ def _per_case_metric_map(
 ) -> dict[str, float | None]:
     out: dict[str, float | None] = {}
     for case_id, case in cases.items():
-        status = case.get("evaluation_status")
-        if (
-            status != EVAL_STATUS_SEMANTIC_SCORED
-            and case.get("semantic_score_eligible") is not True
-        ):
+        if case.get("evaluation_status") != EVAL_STATUS_SEMANTIC_SCORED:
             out[case_id] = None
             continue
         losses = _mapping(case.get("losses"), "losses")
         out[case_id] = _finite_unit(losses.get(metric), f"{case_id}.{metric}")
     return out
+
+
+def _has_complete_pair_coverage(metric: Mapping[str, Any]) -> bool:
+    return 0 < metric["scheduled_case_count"] == metric["paired_case_count"]
 
 
 def paired_case_cluster_analysis(
@@ -960,12 +966,15 @@ def paired_case_cluster_analysis(
     e2e = _mapping(metrics_out.get("end_to_end"), "end_to_end")
     ci = _mapping(e2e.get("confidence_interval"), "confidence_interval")
     high = ci.get("high")
-    beats = isinstance(high, (int, float)) and not isinstance(high, bool) and float(high) < 0.0
-    noninferior = (
-        isinstance(high, (int, float))
+    # A complete-case estimate still describes its observed pairs when one
+    # arm has a terminal failure. Promotion uses the entire scheduled set.
+    comparable = (
+        _has_complete_pair_coverage(e2e)
+        and isinstance(high, (int, float))
         and not isinstance(high, bool)
-        and float(high) <= NONINFERIORITY_MARGIN
     )
+    beats = comparable and float(high) < 0.0
+    noninferior = comparable and float(high) <= NONINFERIORITY_MARGIN
     return {
         "baseline_arm_id": baseline_arm_id,
         "bootstrap_method": BOOTSTRAP_METHOD,
@@ -1299,8 +1308,8 @@ def build_remeasure_report(
             "confidence_level": CONFIDENCE_LEVEL,
             "description": (
                 "Paired case-cluster bootstrap deltas (candidate minus baseline). "
-                "Negative mean_delta means lower loss (better). Beats baseline "
-                "only when CI high < 0."
+                "Negative mean_delta means lower loss on observed pairs. Improvement "
+                "and noninferiority require complete paired case coverage."
             ),
             "holdout_baseline_vs_candidate": paired,
             "seed": BOOTSTRAP_SEED,
@@ -1567,8 +1576,8 @@ def render_holdout_results_markdown(
         f"| Decision outcome | **{outcome}** |",
         f"| Production promotion authorized | **{decision_body.get('production_promotion_authorized')}** |",
         f"| Improvement claim | **{decision_body.get('improvement_claim')}** |",
-        f"| E2e CI high &lt; 0 | **{paired.get('e2e_beats_baseline_ci_high_lt_0')}** (high = {ci.get('high')}) |",
-        f"| Noninferiority (UCB ≤ {NONINFERIORITY_MARGIN}) | **{paired.get('e2e_noninferior_ucb_lte_margin')}** |",
+        f"| Complete E2e coverage and CI high &lt; 0 | **{paired.get('e2e_beats_baseline_ci_high_lt_0')}** (high = {ci.get('high')}) |",
+        f"| Complete E2e coverage and UCB ≤ {NONINFERIORITY_MARGIN} | **{paired.get('e2e_noninferior_ucb_lte_margin')}** |",
         f"| Full gates pass | **{gates.get('full_gates_pass')}** |",
         f"| Pilots non-regressed (mean e2e 0.0) | **{pilot.get('non_regressed')}** |",
         f"| Candidate holdout mean e2e | **{e2e.get('candidate_mean')}** |",
@@ -1829,11 +1838,12 @@ def run_one_shot_blind_evaluation(
             "population_kind": POPULATION_KIND_PILOT,
         }
 
+    paired_metrics = _mapping(paired.get("metrics"), "paired metrics")
+    paired_e2e = _mapping(paired_metrics.get("end_to_end"), "paired end-to-end loss")
     evidence_complete = (
         bool(ledger_export.get("successful_access"))
-        and int(_mapping(candidate_block.get("aggregates"), "aggregates").get("case_count") or 0)
-        > 0
-        and paired.get("metrics") is not None
+        and _has_complete_pair_coverage(paired_e2e)
+        and paired_e2e["scheduled_case_count"] == len(cases)
     )
     decision = decide_holdout_outcome(
         paired=paired,

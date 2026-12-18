@@ -1,5 +1,19 @@
 # Operations and evidence ownership
 
+## Interpret proof and evaluation receipts
+
+Use the admitted backend check for theorem authority. The generic selected
+proof verifier checks evidence digests, declared proof systems and backends,
+and source, scope, and policy bindings. A theorem request that otherwise
+passes those checks returns `independent_proof_verification_unavailable`.
+Historical consumer receipts retain their wire format and selection identity.
+Reverify saved packs before relying on a previous positive receipt.
+
+The blind-holdout producer retains the estimate for the pairs it scored.
+Promotion and noninferiority require a scored baseline and candidate for
+every scheduled case. Timeouts and unsupported cases remain visible alongside
+the estimate, with the result marked incomplete.
+
 ## Share a qualified checkpoint across worktrees
 
 Use the existing [backup command](../../../../scripts/ops/legal_ir/backup_autoformalization_progress.py)

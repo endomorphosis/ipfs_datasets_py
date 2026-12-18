@@ -563,6 +563,62 @@ def test_one_shot_evaluation_improvement_path(tmp_path: Path) -> None:
     assert bundle["decision"]["improvement_claim"] is True
 
 
+@pytest.mark.parametrize("failure", ["timeout", "unsupported", "unsupported_with_eligible_flag"])
+def test_one_shot_evaluation_cannot_promote_on_incomplete_baseline(tmp_path: Path, failure: str) -> None:
+    from benchmarks.semantic_roundtrip.holdout_baseline import score_deterministic_case
+    from benchmarks.semantic_roundtrip.matrix import load_matrix_cases
+
+    cases = load_matrix_cases(ROOT / "tests/fixtures/semantic_roundtrip/pilot_cases.json")[:4]
+    failed_case = cases[-1]
+    baseline_calls = len(cases)
+
+    class TimedOutConstructor:
+        def construct(self, request):
+            raise TimeoutError("fictional constructor exceeded its wall-clock bound")
+
+    def scorer(case):
+        nonlocal baseline_calls
+        if not baseline_calls:
+            return _score_record(case.case_id, forward=0.0)
+        baseline_calls -= 1
+        if case.case_id != failed_case.case_id:
+            return _score_record(case.case_id, forward=0.5)
+        if failure == "timeout":
+            return score_deterministic_case(case, constructor=TimedOutConstructor())
+        row = _score_record(case.case_id, status="unsupported", forward=1.0)
+        if failure == "unsupported_with_eligible_flag":
+            row["semantic_score_eligible"] = True
+        return row
+
+    result = run_one_shot_blind_evaluation(
+        ROOT,
+        blind_cases=cases,
+        ledger_path=tmp_path / "ledger.jsonl",
+        scorer=scorer,
+        pilot_non_regression={"cases": [], "mean_end_to_end": 0.0, "non_regressed": True},
+    )
+    decision = result["decision"]
+    assert decision["decision_outcome"] == DECISION_INCOMPLETE
+    assert decision["evidence_complete"] is False
+    assert decision["production_promotion_authorized"] is False
+    assert decision["improvement_claim"] is False
+
+    report = result["remeasure"]
+    paired = report["baseline_delta_tables"]["holdout_baseline_vs_candidate"]
+    e2e = paired["metrics"]["end_to_end"]
+    assert e2e["scheduled_case_count"] == 4
+    assert e2e["paired_case_count"] == 3
+    assert e2e["missing_case_ids"] == [failed_case.case_id]
+    assert e2e["mean_delta"] == e2e["confidence_interval"]["high"] == -0.5
+    assert paired["e2e_beats_baseline_ci_high_lt_0"] is False
+    assert paired["e2e_noninferior_ucb_lte_margin"] is False
+    status = "runtime_failed" if failure == "timeout" else "unsupported"
+    assert report["missingness"]["baseline"]["missing_statuses"] == {status: [failed_case.case_id]}
+    baseline = report["holdout_remeasure"]["baseline"]
+    assert baseline["aggregates"]["semantic_scored_count"] == 3
+    assert baseline["aggregates"]["case_count"] == 4
+
+
 def test_score_cases_for_role_attaches_namespace_and_strips_private_keys() -> None:
     cases = materialize_blind_matrix_cases()[:1]
 
@@ -581,6 +637,35 @@ def test_score_cases_for_role_attaches_namespace_and_strips_private_keys() -> No
     assert block["cache_namespace"] == "plat2-060/candidate/test"
     assert "source_text" not in block["cases"][0]
     assert "gold_ir" not in block["cases"][0]
+
+
+@pytest.mark.parametrize("substitution", ["unscheduled", "swapped"])
+def test_one_shot_evaluation_refuses_same_count_substituted_score_ids(tmp_path: Path, substitution: str) -> None:
+    from benchmarks.semantic_roundtrip.matrix import load_matrix_cases
+
+    first, second = load_matrix_cases(ROOT / "tests/fixtures/semantic_roundtrip/pilot_cases.json")[:2]
+    if substitution == "unscheduled":
+        replacements = {first.case_id: first.case_id, second.case_id: "fictional-unscheduled-case"}
+    else:
+        replacements = {first.case_id: second.case_id, second.case_id: first.case_id}
+    assert len(set(replacements.values())) == 2
+    counter = 0
+
+    def scorer(case):
+        nonlocal counter
+        counter += 1
+        loss = 0.5 if counter <= 2 else 0.0
+        return _score_record(replacements[case.case_id], forward=loss)
+
+    with pytest.raises(HoldoutEvaluationError, match="score record case_id does not match scheduled case"):
+        run_one_shot_blind_evaluation(
+            ROOT,
+            blind_cases=(first, second),
+            ledger_path=tmp_path / "ledger.jsonl",
+            scorer=scorer,
+            pilot_non_regression={"cases": [], "mean_end_to_end": 0.0, "non_regressed": True},
+        )
+    assert counter == (2 if substitution == "unscheduled" else 1)
 
 
 def test_render_markdown_includes_decision_table_and_ledger_cid(

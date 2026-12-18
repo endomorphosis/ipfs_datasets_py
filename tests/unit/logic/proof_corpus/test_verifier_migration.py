@@ -58,14 +58,17 @@ from ipfs_datasets_py.logic.proof_corpus.schemas import ProofCorpusFamily
 from ipfs_datasets_py.logic.proof_corpus.verifier import (
     ATTESTED_PROOF_VERIFIER_INTERFACE,
     REASON_ALGORITHM_DOWNGRADED,
+    REASON_BACKEND_BINDING_MISMATCH,
     REASON_CACHE_HIT,
     REASON_CROSS_TENANT,
     REASON_FORGED_PROOF,
+    REASON_INDEPENDENT_CHECK_UNAVAILABLE,
     REASON_MALFORMED_PROOF,
     REASON_MEMBERSHIP_THEOREM,
     REASON_MISSING_PROOF,
     REASON_PARTIAL_FETCH,
     REASON_PRODUCER_CLAIM,
+    REASON_PROOF_SYSTEM_MISMATCH,
     REASON_REAL_TO_SIM,
     REASON_UNDERCONSTRAINED,
     REASON_UNKNOWN_ALGORITHM,
@@ -283,27 +286,28 @@ def _trust_policy() -> ProofTrustPolicy:
 # ---------------------------------------------------------------------------
 
 
-def test_honest_item_passes_and_grants_authority() -> None:
+def test_matching_digest_alone_does_not_verify_theorem() -> None:
     item = _honest_item()
     context = _context()
     result = verify_selected_item(item, context)
 
-    assert result.status is VerificationStatus.PASS
-    assert result.grants_authority is True
-    assert result.reasons == ()
+    assert result.status is VerificationStatus.REJECT
+    assert result.grants_authority is False
+    assert result.reasons == (REASON_INDEPENDENT_CHECK_UNAVAILABLE,)
     assert result.absent_bindings == ()
     assert result.evidence_kind in {"native", "both"}
 
 
-def test_honest_pack_receipt_grants_authority() -> None:
+def test_pack_receipt_preserves_independent_verification_refusal() -> None:
     item = _honest_item()
     context = _context()
     pack = SelectedEvidencePack(items=(item,), context=context)
     verifier = AttestedProofVerifier(context=context)
     bound, receipt = verifier.verify_pack(pack)
 
-    assert receipt.status is VerificationStatus.PASS
-    assert receipt.grants_authority is True
+    assert receipt.status is VerificationStatus.REJECT
+    assert receipt.grants_authority is False
+    assert receipt.reasons == (REASON_INDEPENDENT_CHECK_UNAVAILABLE,)
     assert receipt.corpus_root_cid == _cid("corpus-root")
     assert receipt.revocation_root_cid == _cid("revocation-root")
     assert bound.receipt is not None
@@ -323,7 +327,7 @@ def test_pack_receipt_binding_refuses_a_receipt_for_another_selection(attachment
     )
     bound, first_receipt = verifier.verify_pack(first)
     _, second_receipt = verifier.verify_pack(second)
-    assert first_receipt.grants_authority and second_receipt.grants_authority
+    assert first_receipt.status is second_receipt.status is VerificationStatus.REJECT
     assert first_receipt.pack_digest != second_receipt.pack_digest
     assert first_receipt.item_results[0].envelope_cid != second_receipt.item_results[0].envelope_cid
     assert first.with_receipt(first_receipt).to_dict() == bound.to_dict()
@@ -345,7 +349,7 @@ def test_pack_receipt_binding_requires_exact_ordered_item_results() -> None:
     items = (_honest_item(), _honest_item(native_proof_bytes=_native_proof("second-item")))
     pack = SelectedEvidencePack(items=items, context=context)
     _, receipt = AttestedProofVerifier(context=context).verify_pack(pack)
-    assert receipt.grants_authority
+    assert receipt.status is VerificationStatus.REJECT
     reversed_results = replace(
         receipt, item_results=receipt.item_results[::-1], content_digest="", content_cid="",
     )
@@ -375,7 +379,7 @@ def test_pack_receipt_binding_preserves_the_independent_consumer_context() -> No
     _, presented_receipt = AttestedProofVerifier(context=presented_context).verify_pack(pack)
     bound, consumer_receipt = AttestedProofVerifier(context=consumer_context).verify_pack(pack)
 
-    assert consumer_receipt.grants_authority
+    assert consumer_receipt.status is VerificationStatus.REJECT
     assert consumer_receipt.context_digest != presented_receipt.context_digest
     assert consumer_receipt.pack_digest == presented_receipt.pack_digest == pack.content_digest
     restored = SelectedEvidencePack.from_dict(bound.to_dict()).verify_integrity()
@@ -447,6 +451,95 @@ def test_reject_unknown_algorithm() -> None:
     result = verify_selected_item(item, _context())
     assert result.grants_authority is False
     assert REASON_UNKNOWN_ALGORITHM in result.reasons
+
+
+@pytest.mark.parametrize("bound_algorithm", ["plonk", "unregistered-proof-system"])
+def test_reject_claimed_algorithm_inconsistent_with_bound_circuit(
+    bound_algorithm: str,
+) -> None:
+    parent = _parent_envelope()
+    envelope = _honest_envelope(parent_cids=(parent.envelope_cid,))
+    envelope = _honest_envelope(
+        parent_cids=(parent.envelope_cid,),
+        circuit=replace(envelope.circuit, proof_system=bound_algorithm),
+    )
+    result = verify_selected_item(_honest_item(envelope=envelope, parent=parent), _context())
+
+    assert result.status is VerificationStatus.REJECT
+    assert result.grants_authority is False
+    assert REASON_PROOF_SYSTEM_MISMATCH in result.reasons
+    if bound_algorithm == "unregistered-proof-system":
+        assert REASON_UNKNOWN_ALGORITHM in result.reasons
+
+
+def test_reject_conflicting_allowed_backends() -> None:
+    parent = _parent_envelope()
+    envelope = _honest_envelope(parent_cids=(parent.envelope_cid,), backend_id="groth16")
+    result = verify_selected_item(_honest_item(envelope=envelope, parent=parent), _context())
+
+    assert result.status is VerificationStatus.REJECT
+    assert result.grants_authority is False
+    assert REASON_BACKEND_BINDING_MISMATCH in result.reasons
+
+
+def test_use_bound_algorithm_in_structural_non_theorem_check() -> None:
+    parent = _parent_envelope()
+    envelope = _honest_envelope(
+        parent_cids=(parent.envelope_cid,),
+        attestation_kind=AttestationKind.VERIFIER_EXECUTION,
+        result_authority=AuthorityKind.EVIDENCE_READINESS,
+    )
+    item = _honest_item(envelope=envelope, parent=parent, claimed_algorithm="")
+    result = verify_selected_item(item, _context())
+
+    assert result.status is VerificationStatus.PASS
+    assert result.grants_authority is False
+
+
+def test_public_verifier_requires_independent_checker_for_zk_evidence() -> None:
+    from ipfs_datasets_py.logic.semantic.operations import verify
+
+    parent = _parent_envelope()
+    envelope = _honest_envelope(parent_cids=(parent.envelope_cid,))
+    item = _honest_item(
+        envelope=envelope, parent=parent, native_proof_bytes=None,
+        zk_attestation={"verified": True},
+    )
+    result = verify(item, _context())
+    assert result.status is VerificationStatus.REJECT
+    assert result.grants_authority is False
+    assert result.evidence_kind == "zk"
+    assert result.reasons == (REASON_INDEPENDENT_CHECK_UNAVAILABLE,)
+
+
+def test_historical_positive_receipt_is_reverified() -> None:
+    context = _context()
+    pack = SelectedEvidencePack(items=(_honest_item(),), context=context)
+    verifier = AttestedProofVerifier(context=context)
+    _, checked = verifier.verify_pack(pack)
+    recorded = replace(
+        checked.item_results[0],
+        status=VerificationStatus.PASS,
+        grants_authority=True,
+        reasons=(),
+    )
+    historical = replace(
+        checked,
+        status=VerificationStatus.PASS,
+        grants_authority=True,
+        reasons=(),
+        item_results=(recorded,),
+        content_digest="",
+        content_cid="",
+    )
+    decoded = SelectedEvidencePack.from_dict(pack.with_receipt(historical).to_dict())
+
+    rebound, fresh = verifier.verify_pack(decoded)
+    assert decoded.receipt == historical
+    assert fresh.status is VerificationStatus.REJECT
+    assert fresh.grants_authority is False
+    assert fresh.pack_digest == historical.pack_digest
+    assert rebound.receipt == fresh
 
 
 def test_reject_algorithm_downgrade_to_simulation() -> None:
@@ -922,5 +1015,5 @@ def test_consumer_receipt_round_trip() -> None:
     _, receipt = verifier.verify_pack(pack)
     restored = ConsumerVerificationReceipt.from_dict(receipt.to_dict())
     assert restored.content_cid == receipt.content_cid
-    assert restored.grants_authority is True
+    assert restored.grants_authority is False
     restored.verify_integrity()

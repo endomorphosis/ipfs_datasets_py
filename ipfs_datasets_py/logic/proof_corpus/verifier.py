@@ -2,9 +2,8 @@
 
 Interfaces:
 
-* ``AttestedProofVerifier@1`` — consumer-side verifier that re-checks every
-  selected body / native proof / ZKP / parent / source / policy / scope / time
-  / revocation binding against exact corpus and revocation roots.
+* ``AttestedProofVerifier@1`` — consumer-side verifier that re-checks evidence
+  bindings and structural integrity against exact corpus and revocation roots.
 * ``SelectedEvidencePack@1`` — content-addressed pack of selected evidence
   items plus a consumer verification receipt.
 
@@ -12,10 +11,9 @@ Authority rules (acceptance / plan §6.3 / LIG-G100):
 
 * Exact roots and full statement/assumption/obligation/source/build/compiler/
   solver/translation/reconstruction/proof bindings are required.
-* Approved native or ZK proof evidence, circuit spec/VK/public inputs, and
-  tenant/scope/time/expiry/supersession/revocation/coverage/parents are
-  independently verified by the consumer — never delegated to producer claims
-  or cache hits alone.
+* The generic input has no independently configured kernel or verifier key.
+  Matching evidence digests and attestation metadata establish integrity only.
+  Theorem authority requires an independent backend check bound to the request.
 * Reject unknown/downgraded algorithms, malformed/underconstrained/forged
   proofs, real-to-simulation fallback, membership-as-theorem, partial fetch,
   and cross-tenant substitution.
@@ -46,7 +44,6 @@ from .model import (
     CoverageDeclaration,
     ScopeBinding,
     TemporalWindow,
-    attestation_kind_is_theorem_authoritative,
 )
 from .policy import (
     ProofTrustPolicy,
@@ -106,6 +103,7 @@ REQUIRED_AUTHORITY_BINDINGS: Final[tuple[str, ...]] = (
 REASON_PRODUCER_CLAIM: Final = "producer_claim_not_authority"
 REASON_CACHE_HIT: Final = "cache_hit_not_authority"
 REASON_UNKNOWN_ALGORITHM: Final = "unknown_algorithm"
+REASON_PROOF_SYSTEM_MISMATCH: Final = "proof_system_mismatch"
 REASON_ALGORITHM_DOWNGRADED: Final = "algorithm_downgraded"
 REASON_MALFORMED_PROOF: Final = "malformed_proof"
 REASON_UNDERCONSTRAINED: Final = "underconstrained_proof"
@@ -126,11 +124,13 @@ REASON_NATIVE_DIGEST: Final = "native_proof_digest_mismatch"
 REASON_ZK_FAILED: Final = "zk_verification_failed"
 REASON_ZK_SIMULATED: Final = "zk_simulated_rejected"
 REASON_MISSING_PROOF: Final = "missing_proof_evidence"
+REASON_INDEPENDENT_CHECK_UNAVAILABLE: Final = "independent_proof_verification_unavailable"
 REASON_TRUST_POLICY: Final = "trust_policy_rejected"
 REASON_PARENT_MISSING: Final = "parent_binding_missing"
 REASON_PARENT_MISMATCH: Final = "parent_binding_mismatch"
 REASON_COVERAGE_INCOMPLETE: Final = "coverage_incomplete"
 REASON_UNKNOWN_BACKEND: Final = "unknown_backend"
+REASON_BACKEND_BINDING_MISMATCH: Final = "backend_binding_mismatch"
 REASON_SIMULATION_AUTHORITY: Final = "simulation_not_authority"
 
 # Default approved native/ZK algorithms for production verification.
@@ -1305,43 +1305,51 @@ def _check_algorithms(
 ) -> None:
     circuit = envelope.circuit
     assert isinstance(circuit, CircuitBinding)
-    proof_system = item.claimed_algorithm or circuit.proof_system or envelope.backend_id or ""
-    backend = envelope.backend_id or circuit.backend_id or ""
+    claimed = item.claimed_algorithm
+    bound = circuit.proof_system
+    backend = envelope.backend_id or circuit.backend_id
+    proof_system = bound or claimed or backend
 
-    if proof_system:
-        if _algorithm_is_simulated(proof_system) and not context.accept_simulated:
+    if claimed and bound and claimed != bound:
+        reasons.append(REASON_PROOF_SYSTEM_MISMATCH)
+    if envelope.backend_id and circuit.backend_id and envelope.backend_id != circuit.backend_id:
+        reasons.append(REASON_BACKEND_BINDING_MISMATCH)
+
+    if not proof_system and context.require_native_or_zk:
+        reasons.append(REASON_UNKNOWN_ALGORITHM)
+    for algorithm in dict.fromkeys((proof_system, claimed)):
+        if not algorithm:
+            continue
+        if _algorithm_is_simulated(algorithm) and not context.accept_simulated:
             reasons.append(REASON_REAL_TO_SIM)
-        if context.approved_proof_systems and proof_system not in (context.approved_proof_systems):
-            # Backend-only labels may still be approved via backends.
-            if proof_system not in context.approved_backends:
-                reasons.append(REASON_UNKNOWN_ALGORITHM)
-    elif context.require_native_or_zk:
-        # Algorithm identity required for authoritative path.
-        if not backend:
+        if (
+            context.approved_proof_systems
+            and algorithm not in context.approved_proof_systems
+            and algorithm not in context.approved_backends
+        ):
             reasons.append(REASON_UNKNOWN_ALGORITHM)
 
-    if backend:
-        if _algorithm_is_simulated(backend) and not context.accept_simulated:
-            reasons.append(REASON_UNKNOWN_BACKEND)
-        if (
-            context.approved_backends
-            and backend not in context.approved_backends
-            and not _algorithm_is_simulated(backend)
-        ):
+    for declared_backend in dict.fromkeys((envelope.backend_id, circuit.backend_id)):
+        if not declared_backend:
+            continue
+        if _algorithm_is_simulated(declared_backend):
+            if not context.accept_simulated:
+                reasons.append(REASON_UNKNOWN_BACKEND)
+        elif context.approved_backends and declared_backend not in context.approved_backends:
             reasons.append(REASON_UNKNOWN_BACKEND)
 
-    # Downgrade: previous stronger algorithm replaced by weaker/simulated.
-    if item.previous_algorithm and proof_system:
-        prev = item.previous_algorithm
-        if prev != proof_system:
-            if _algorithm_is_simulated(proof_system) and not _algorithm_is_simulated(prev):
-                reasons.append(REASON_ALGORITHM_DOWNGRADED)
-                reasons.append(REASON_REAL_TO_SIM)
-            elif (
-                prev in context.approved_proof_systems
-                and proof_system not in context.approved_proof_systems
-            ):
-                reasons.append(REASON_ALGORITHM_DOWNGRADED)
+    # Report a downgrade even when the replacement already fails a binding check.
+    observed = claimed or proof_system
+    prev = item.previous_algorithm
+    if prev and observed and prev != observed:
+        if _algorithm_is_simulated(observed) and not _algorithm_is_simulated(prev):
+            reasons.append(REASON_ALGORITHM_DOWNGRADED)
+            reasons.append(REASON_REAL_TO_SIM)
+        elif (
+            prev in context.approved_proof_systems
+            and observed not in context.approved_proof_systems
+        ):
+            reasons.append(REASON_ALGORITHM_DOWNGRADED)
 
     if item.real_to_simulation_fallback:
         reasons.append(REASON_REAL_TO_SIM)
@@ -1464,7 +1472,7 @@ def verify_selected_item(
     item: SelectedEvidenceItem | Mapping[str, Any],
     context: VerifierContext,
 ) -> ItemVerificationResult:
-    """Independently verify one selected evidence item (fail closed)."""
+    """Check bindings and integrity, rejecting theorem claims without a checker."""
 
     if not isinstance(item, SelectedEvidenceItem):
         item = SelectedEvidenceItem.from_dict(item)
@@ -1539,6 +1547,11 @@ def verify_selected_item(
             for policy_reason in evaluation.reasons:
                 reasons.append(f"{REASON_TRUST_POLICY}:{policy_reason}")
 
+    # Opaque proof bytes and attestation mappings have no independently
+    # configured checker in the generic verifier context.
+    if not reasons and envelope.result_authority is AuthorityKind.THEOREM_PROOF:
+        reasons.append(REASON_INDEPENDENT_CHECK_UNAVAILABLE)
+
     # Deduplicate while preserving order.
     seen: set[str] = set()
     ordered: list[str] = []
@@ -1571,40 +1584,20 @@ def verify_selected_item(
             evidence_kind=evidence_kind.value,
         )
 
-    # Pass only when theorem-authoritative direct verification path is sound.
-    grants = (
-        attestation_kind_is_theorem_authoritative(envelope.attestation_kind)
-        and envelope.result_authority is AuthorityKind.THEOREM_PROOF
-        and evidence_kind is not ProofEvidenceKind.NONE
-    )
-    if not grants:
-        # Verifier-execution may pass structural checks but does not grant
-        # theorem authority unless policy elevated it — still report pass
-        # without authority when structurally sound and non-theorem.
-        return ItemVerificationResult(
-            item_id=item.item_id,
-            envelope_cid=envelope.envelope_cid,
-            status=VerificationStatus.PASS,
-            reasons=(),
-            absent_bindings=(),
-            grants_authority=False,
-            evidence_kind=evidence_kind.value,
-        )
-
     return ItemVerificationResult(
         item_id=item.item_id,
         envelope_cid=envelope.envelope_cid,
         status=VerificationStatus.PASS,
         reasons=(),
         absent_bindings=(),
-        grants_authority=True,
+        grants_authority=False,
         evidence_kind=evidence_kind.value,
     )
 
 
 @dataclass(frozen=True, slots=True)
 class AttestedProofVerifier:
-    """Consumer-side independent proof verifier (AttestedProofVerifier@1)."""
+    """Consumer-side proof evidence verifier (AttestedProofVerifier@1)."""
 
     context: VerifierContext
     schema_version: str = ATTESTED_PROOF_VERIFIER_SCHEMA_VERSION
@@ -1732,14 +1725,17 @@ __all__ = [
     "DEFAULT_APPROVED_PROOF_SYSTEMS",
     "ITEM_VERIFICATION_RESULT_SCHEMA_VERSION",
     "REASON_ALGORITHM_DOWNGRADED",
+    "REASON_BACKEND_BINDING_MISMATCH",
     "REASON_CACHE_HIT",
     "REASON_CROSS_TENANT",
     "REASON_FORGED_PROOF",
+    "REASON_INDEPENDENT_CHECK_UNAVAILABLE",
     "REASON_MALFORMED_PROOF",
     "REASON_MEMBERSHIP_THEOREM",
     "REASON_MISSING_PROOF",
     "REASON_PARTIAL_FETCH",
     "REASON_PRODUCER_CLAIM",
+    "REASON_PROOF_SYSTEM_MISMATCH",
     "REASON_REAL_TO_SIM",
     "REASON_UNDERCONSTRAINED",
     "REASON_UNKNOWN_ALGORITHM",

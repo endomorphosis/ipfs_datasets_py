@@ -11344,3 +11344,24 @@ The signed fixture exercised preparation and validation in the same
 case. Full copies fell from 28 to two across those two operations.
 Late changes to source, inputs, policy and callbacks still fail the
 existing checks. Both physical source replays remain in the operation.
+
+### Theorem verification, reviewed readmission, and holdout coverage
+
+The generic proof corpus verifier now rejects conflicting circuit and item
+proof-system declarations and conflicting circuit and envelope backends.
+A matching digest, an attestation flag, or a decoded historical receipt
+cannot establish fresh theorem authority. The consumer records an explicit
+refusal when no independent checker is available. Historical receipt
+decoding and the non-theorem structural checks remain available.
+
+The first positive readmission of a reviewed component must respect both
+the withdrawal and the prior positive assessment clock. Both staging and
+archived decoder preparation enforce that comparison using the retained
+component history. The reproduced cases used signed fictional reviews.
+They do not supply the pending independent statutory reviews.
+
+Blind-holdout comparison uses the complete scheduled denominator for a
+promotion decision. A timeout or unsupported baseline case keeps the
+observed paired estimate visible while leaving promotion and
+noninferiority unavailable. Each scored case is checked against the
+scheduled case identity. These local checks use authored fixtures.
