@@ -10930,3 +10930,14 @@ The external benchmark's legacy surface coverage v3 requires a valid
 complete civil date or its explicit year-only form. Impossible dates
 and embedded date fragments withhold temporal credit. Historical v2
 coverage must be replayed for current promotion.
+
+
+### Reissue the retained release wire controls
+
+The full-release builder accepts retained legacy metadata and Parquet
+through `--reissue-retained`. On 119-102 it verified all 1,812 selected
+shards and generated eight replacement controls. The local proposal passed
+strict V2 metadata intake and replayed all three oversized coordinate
+joins against the original 1,206 physical rows. The published Hub law
+revision still uses its original metadata. Statutory review and corpus
+admission remain pending.
