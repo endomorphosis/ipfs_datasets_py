@@ -1184,3 +1184,185 @@ def validate_reviewed_source_bound_norm_graph_v4(record, admission, *args, expec
 
 __all__ += ["REVIEWED_GRAPH_SCHEMA_V4", "REVIEWED_GRAPH_PROFILE_V4",
     "build_reviewed_source_bound_norm_graph_v4", "validate_reviewed_source_bound_norm_graph_v4"]
+
+
+# The graph's signed declaration order and its sorted node order have separate
+# identities. Neither may substitute for the order of the original paragraphs.
+REVIEWED_PROVISION_SCHEMA = "legal-corpus-reviewed-provision-assembly/v1"
+
+
+def _provision_blocks(graph, version, document):
+    """Join complete reviewed paragraphs to an already replayed official view."""
+    by_position = {}
+    external = []
+    rows = zip(graph["unit_records"], graph["ast_records"], graph["source_occurrences"],
+               graph["source_versions"], strict=True)
+    for ordinal, (unit, ast, occurrence, original) in enumerate(rows):
+        if original["record_cid"] != version["record_cid"]:
+            external.append({"declaration_ordinal": ordinal, "unit_id": unit["unit_id"],
+                "unit_record_cid": unit["record_cid"], "source_version_cid": original["record_cid"]})
+            continue
+        _need(original == version and unit["source_occurrence_cid"] == occurrence["record_cid"]
+              and unit["ast_record_cid"] == ast["record_cid"], "selected provision unit differs from source or IR")
+        position = (occurrence["start_char"], occurrence["end_char"],
+                    occurrence["start_utf8"], occurrence["end_utf8"])
+        _need(position not in by_position, "duplicate reviewed paragraph position")
+        by_position[position] = {"declaration_ordinal": ordinal, "unit_record": unit,
+            "ast_record": ast, "source_occurrence": occurrence}
+    _need(by_position, "selected provision has no reviewed occurrences")
+    ordered, missing, outside = [], [], []
+    for block in document["blocks"]:
+        # Keep markup context, including headings and footnotes, distinct
+        # from the measured population of statute-field blocks.
+        locator = {key: block[key] for key in ("block_id", "block_index", "tag", "dom_path",
+            "field_regions", "region_kind", "classes", "char_start", "char_end",
+            "utf8_byte_start", "utf8_byte_end", "text_sha256")}
+        if block["region_kind"] != "statute":
+            outside.append(locator)
+            continue
+        position = (block["char_start"], block["char_end"], block["utf8_byte_start"], block["utf8_byte_end"])
+        row = by_position.pop(position, None)
+        if row is None:
+            missing.append({**locator, "text": block["text"]})
+            continue
+        _need(block["tag"] == "p" and block["table_coordinates"] is None
+              and block["text"] == row["source_occurrence"]["span_text"],
+              "exact complete statute paragraph and original text required")
+        ordered.append({"block": locator, **row})
+    _need(not by_position, "each selected occurrence must cover one complete statute paragraph")
+    return ordered, missing, outside, external
+
+
+def _provision_observation(bound, version_cid, view_pin):
+    """Look up the actual selected document in the just-replayed source epoch."""
+    from . import corpus_source_bindings as bindings
+
+    inputs = bound["preparation_inputs"]
+    history = inputs["binding_replay_inputs"]["history_replay_inputs"]
+    current = bindings._current_inputs(history)["adjudication_replay_inputs"]
+    _need("alignment_replay_inputs" in current, "reviewed provision requires an aligned document observation")
+    records = {row["request_cid"]: row for row in inputs["binding_report"]["records"]}
+    choices = [records[link["request_cid"]]["binding_declaration_record"]["choice"]
+               for link in inputs["unit_bindings"]]
+    refs = [item["document_observation_ref"] for item in choices
+            if item["source_version_ref"]["record_cid"] == version_cid]
+    _need(refs and all(item == refs[0] for item in refs), "one selected document observation required")
+    document = bindings._selected(refs[0], bindings._catalog(current), "document observation")
+    selected = current["alignment_replay_inputs"]["document_inputs"][document["document_index"]]
+    _need(document["related_records"]["normalized_source_version_cid"] == version_cid
+          and selected["expected_view_report_sha256"] == view_pin,
+          "official view differs from selected document observation")
+    return refs[0], selected
+
+
+def _assemble_provision(graph, view, expected_view_report_sha256, expected_source_version_cid, bound):
+    from . import corpus_parent_alignment_adapter as alignment
+    from . import legal_official_document_views as views
+
+    _need(view.get("status") == "comparison_view_extracted" and type(view.get("descriptor")) is dict,
+          "a complete official comparison view is required")
+    unit = next((item for item in graph["unit_records"]
+                 if item["source_version_cid"] == expected_source_version_cid), None)
+    _need(unit is not None, "selected source version is absent from reviewed component")
+    observation, selected = _provision_observation(bound, expected_source_version_cid, expected_view_report_sha256)
+    raw = selected["raw_bytes"]
+    _need(type(raw) is bytes and "limits" in view, "complete original document and limits required")
+    observed = views.validate_official_document_view(view, raw,
+        expected_report_sha256=expected_view_report_sha256, descriptor=selected["descriptor"],
+        expected_descriptor_sha256=selected["expected_descriptor_sha256"],
+        expected_raw_sha256=selected["expected_raw_sha256"], expected_raw_bytes=selected["expected_raw_bytes"],
+        limits=view["limits"])
+    version, _ = alignment._comparison_source_version(raw, observed["descriptor"], observed)
+    _need(version["record_cid"] == expected_source_version_cid, "official source version differs from selection")
+    ordered, missing, outside, external = _provision_blocks(graph, version, observed["document"])
+    # Reordering units cannot reorder the evidence supplied for an individual use.
+    # A structural parent alone does not establish a use of its definition.
+    contexts = bound["report"]["context_bindings"]
+    assertions = {node["content_cid"]: node["record_cid"] for node in graph["graph"]["nodes"]
+                  if node["node_type"] in ("definition_assertion", "norm_assertion")}
+    applications = {}
+    for edge in graph["graph"]["edges"]:
+        if edge["relation"] == "USES_DEFINITION":
+            applications.setdefault(edge["src_cid"], []).append(edge)
+    for row in ordered:
+        context = contexts[row["declaration_ordinal"]]
+        _need(context["unit_id"] == row["unit_record"]["unit_id"],
+              "declared source context differs from reviewed unit")
+        row["context_binding"] = context
+        node_cid = assertions[row["unit_record"]["record_cid"]]
+        row["assertion_node_cid"] = node_cid
+        row["uses_definition_edges"] = applications.get(node_cid, [])
+    return contracts.seal_record({
+        "schema": REVIEWED_PROVISION_SCHEMA,
+        "profile": "reviewed-official-statute-paragraphs/v1",
+        "graph_sha256": norm_definition_graph_sha256(graph),
+        "graph_snapshot_cid": graph["graph"]["record_cid"],
+        "admission_record": graph["admission_record"],
+        "scope_record": graph["scope_record"], "interpretation_record": graph["interpretation_record"],
+        "source_version": version, "view_report_sha256": views.document_view_report_sha256(observed),
+        "document_observation_ref": observation,
+        "normalized_view_id": observed["normalized_view"]["view_id"],
+        "coordinate_system": version["extracted_view"]["coordinate_system"],
+        "raw_html_coordinate_mapping_verified": False,
+        "units": ordered, "other_source_units": external,
+        "unmapped_statute_blocks": missing, "other_blocks": outside,
+        "statute_blocks_fully_mapped": not missing,
+        "counts": {"mapped": len(ordered), "unmapped": len(missing), "outside_statute": len(outside),
+                   "external_units": len(external)},
+        "definition_use_records": graph["definition_use_records"],
+        "cross_reference_records": graph["cross_reference_records"],
+        "view": "candidate", "authority": dict(FALSE_FLAGS), "semantic_use_eligible": False,
+        "training_mask": 0, "evaluation_gold_mask": 0, "external_complete_inputs_required": True,
+        "scope": "Physical coverage of statute-field blocks only. Shared scope, legal hierarchy, "
+                 "omitted conditions and conflicts require independent interpretation.",
+    })
+
+
+def assemble_reviewed_provision_v1(graph, admission, *args, expected_source_version_cid,
+        view_report, expected_view_report_sha256, expected_graph_sha256, expected_admission_sha256,
+        bound_component_inputs, expected_bound_component_inputs_sha256, **kwargs):
+    """Project a current V4 graph in official source order without editing its declaration.
+
+    Select an exact aligned official markup version. The bound admission already
+    carries the raw source for that version. Every call validates the source
+    history and current reviews, including for dependencies outside this view.
+    """
+    from . import legal_official_document_views as views
+
+    contracts.require_cid(expected_source_version_cid, "selected provision source version")
+    contracts.require_sha256(expected_view_report_sha256, "expected_view_report_sha256")
+    owner = _reviewed_graph_owner(3)
+    original = {"graph": graph, "admission": admission, "args": list(args), "kwargs": kwargs,
+                "bound": bound_component_inputs, "view": view_report}
+    snapshot, commitment = owner.norm._snapshot(original)
+    view = snapshot["view"]
+    _need(type(view) is dict and views.document_view_report_sha256(view) == expected_view_report_sha256,
+          "independent official view pin differs")
+    checked = validate_reviewed_source_bound_norm_graph_v4(
+        snapshot["graph"], snapshot["admission"], *snapshot["args"], expected_graph_sha256=expected_graph_sha256,
+        expected_admission_sha256=expected_admission_sha256, bound_component_inputs=snapshot["bound"],
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256, **snapshot["kwargs"])
+    result = _assemble_provision(checked, view, expected_view_report_sha256, expected_source_version_cid,
+        snapshot["bound"])
+    _need(norm_definition_graph_sha256(checked) == expected_graph_sha256, "assembled graph changed")
+    _need(owner.norm._parent_review_fingerprint(original) == commitment
+          and owner.norm._parent_review_fingerprint(snapshot) == commitment,
+          "reviewed provision inputs changed during assembly")
+    _need(all(hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest
+              for path, digest in checked["producer_pins"].items()), "reviewed provision producers changed")
+    return result
+
+
+def validate_reviewed_provision_v1(record, *args, expected_assembly_sha256, **kwargs):
+    """Reassemble from original evidence under the independent current pins."""
+    contracts.require_sha256(expected_assembly_sha256, "expected_assembly_sha256")
+    _need(norm_definition_graph_sha256(record) == expected_assembly_sha256,
+          "independent reviewed provision pin differs")
+    expected = assemble_reviewed_provision_v1(*args, **kwargs)
+    _need(norm_definition_graph_sha256(expected) == expected_assembly_sha256
+          and cid_utils.canonical_dag_json_bytes(record) == cid_utils.canonical_dag_json_bytes(expected),
+          "reviewed provision differs from complete source-order replay")
+    return expected
+
+
+__all__ += ["REVIEWED_PROVISION_SCHEMA", "assemble_reviewed_provision_v1", "validate_reviewed_provision_v1"]

@@ -17,6 +17,23 @@ software cases passed, including refusal of changed owners and paths.
 The fixture grants no proof, training, corpus or release authority.
 Keep the original physical replay below separate from this fresh build.
 
+### Read the provision before interpreting shared qualifiers
+
+LIR-10 and LIR-11. The [provision view](guides/legal_corpus_norm_definition_adapter.md#read-a-reviewed-provision-in-document-order)
+now places the two fictional uses in document order while keeping their
+reversed signed positions. The four-paragraph fixture retains the two
+direct uses and a separate nested definition edge. A second fixture
+preserves the unreviewed emergency exception at the start and reports
+incomplete coverage. Reopening the existing Parquet graph with its
+companions reproduces the view. Substituting a later capture of the same
+HTML, moving context between uses, dropping the exception or revoking
+source trust blocks replay.
+
+The local checks covered 21 provision cases and 148 existing graph and
+consumer cases. This is a normalized document view. Shared qualifier
+scope, conflicts and real statutory meaning still require independent
+review. The record cannot grant corpus entry or gold labels.
+
 ### Reuse after a correction to a governing definition
 
 LIR-09, LIR-14 and LIR-15. A separate V3 preservation regression changes

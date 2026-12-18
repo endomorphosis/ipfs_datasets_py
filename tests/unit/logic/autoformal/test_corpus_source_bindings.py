@@ -1628,7 +1628,7 @@ def _lir02_repin(arguments):
     return arguments
 
 
-def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False):
+def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_lead=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
     application_fixture = helper().helper()
@@ -1671,6 +1671,7 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False):
     document = alignment_fixture.redocument(alignment_fixture.document(1), (
         '<html><head><meta charset="utf-8"><title>Fictional component</title></head><body>'
         '<h3 class="section-head">§1. Fictional covered officers</h3><!-- field-start:statute -->'
+        + ("<p>Except during an emergency, the following provisions apply.</p>" if unselected_lead else "")
         + "".join("<p>" + text + "</p>" for text in texts)
         + '<!-- field-end:statute --><h4 class="notes-head">Historical and Revision Notes</h4>'
         '<p>Authored engineering fixture only.</p></body></html>').encode("utf-8"))
@@ -1889,7 +1890,6 @@ def _lir02_consumer_inputs(case, arguments, report):
 def test_bound_norm_component_fictional_positive_reaches_existing_consumer_without_adopting_source(
         owner, lir02_complete_handoff_case):
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     case = lir02_complete_handoff_case
     arguments = _lir02_arguments(case)
     report = _lir02_prepare(owner, arguments)
