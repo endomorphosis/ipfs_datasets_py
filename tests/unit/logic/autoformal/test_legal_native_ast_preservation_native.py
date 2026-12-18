@@ -22,6 +22,7 @@ from unittest.mock import patch
 import pytest
 
 from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_packet_v2 as packet
 from ipfs_datasets_py.logic.autoformal import legal_native_ast_preservation as preparer
 from ipfs_datasets_py.logic.autoformal import legal_native_ast_preservation_native as native
 from ipfs_datasets_py.logic.backends import process
@@ -1052,13 +1053,13 @@ def test_pointwise_build_rejects_resealed_replacement_theorem_before_native(
     assert not output.exists()
 
 
-def test_installed_lean_pointwise_relation_preservation(pointwise_native_base, tmp_path):
+def test_installed_lean_pointwise_relation_preservation(pointwise_native_base, tmp_path, monkeypatch):
     executable, binaries = _installed_lean_campaign_binaries()
     report, raw, preparation, params = pointwise_native_base
+    output = tmp_path / "original-pointwise-conditional"
     receipt = native.build_counted_relation_binding_ast_preservation(
         preparation, report, raw, **params, lake_executable=str(executable),
-        output_directory=tmp_path / "original-pointwise-conditional",
-        timeout_seconds=45,
+        output_directory=output, timeout_seconds=45,
     )
     _assert_installed_lean_preservation(receipt, preparation, executable, binaries,
                                         native.POINTWISE_RELATION_PROFILE)
@@ -1066,6 +1067,67 @@ def test_installed_lean_pointwise_relation_preservation(pointwise_native_base, t
     assert receipt["pointwise_conditional_denotation_proved"] is True
     assert receipt["relation_report_sha256"] == params["expected_report_sha256"]
     assert receipt["native_TDFOL_route_used"] is False
+
+    files = {path.relative_to(output).as_posix(): path.read_bytes()
+             for path in output.rglob("*") if path.is_file()}
+    members = tuple(sorted(files.items()))
+    bundle = packet.counted_relation_preservation_packet_sha256(members)
+    receipt_pin = sha(files["build-receipt.json"])
+    monkeypatch.setattr(native, "_installed_toolchain",
+                        lambda *args: pytest.fail("retained packet unexpectedly invoked the toolchain"))
+    monkeypatch.setattr(preparer, "prepare_counted_relation_binding_ast_preservation",
+                        lambda *args, **kwargs: pytest.fail("retained packet unexpectedly regenerated the project"))
+
+    def replay(contents, *, rebind_bundle=False, receipt_sha256=receipt_pin, tool_pins=binaries):
+        offered = tuple(sorted(contents.items()))
+        digest = packet.counted_relation_preservation_packet_sha256(offered) if rebind_bundle else bundle
+        return packet.validate_counted_relation_preservation_packet_v1(
+            offered, **params, expected_bundle_sha256=digest,
+            expected_receipt_file_sha256=receipt_sha256, expected_binary_sha256=tool_pins,
+        )
+
+    verified = replay(files)
+    assert verified["historical_observations_consistent"] is True
+    assert verified["project_regenerated"] is False
+    assert verified["theorem_axiom_dependencies"] == {meta(preparation)["theorems"][0]: []}
+    assert verified["native_execution_performed"] is verified["olean_kernel_rechecked"] is False
+    assert all(value is False for value in verified["authority"].values())
+
+    with pytest.raises(ValueError, match="receipt file digest differs"):
+        replay(files, receipt_sha256="0" * 64)
+    with pytest.raises(ValueError, match="external binary commitments differ"):
+        replay(files, tool_pins=dict.fromkeys(binaries, "0" * 64))
+    with pytest.raises(ValueError, match="packet digest differs"):
+        replay(dict(files, **{"stdout.txt": b"changed"}))
+    for path, error in (
+        ("stdout.txt", "compiler log differs"),
+        ("executed-inputs/lean-toolchain", "executed inputs differ"),
+        (next(name for name in files if name.startswith("compiled/")), "artifact identity differs"),
+    ):
+        changed = dict(files)
+        changed[path] += b"changed"
+        with pytest.raises(ValueError, match=error):
+            replay(changed, rebind_bundle=True)
+
+    changed = dict(files)
+    forged = deepcopy(receipt)
+    forged["authority"]["proof"] = True
+    forged = contracts.seal_record({
+        key: value for key, value in forged.items() if key not in {"record_cid", "cid_scope"}
+    })
+    changed["build-receipt.json"] = canonical(forged)
+    with pytest.raises(ValueError, match="unsupported authority"):
+        replay(changed, rebind_bundle=True, receipt_sha256=sha(changed["build-receipt.json"]))
+
+    contradictory = deepcopy(receipt)
+    producer = next(iter(meta(preparation)["producer_pins"]))
+    contradictory["native_observations"]["producer_pins"][producer] = "0" * 64
+    contradictory = contracts.seal_record({
+        key: value for key, value in contradictory.items() if key not in {"record_cid", "cid_scope"}
+    })
+    changed["build-receipt.json"] = canonical(contradictory)
+    with pytest.raises(ValueError, match="producer commitments differ"):
+        replay(changed, rebind_bundle=True, receipt_sha256=sha(changed["build-receipt.json"]))
 
 
 @pytest.mark.parametrize("operator", ["O", "P", "F"])

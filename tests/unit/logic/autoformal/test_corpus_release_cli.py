@@ -4278,6 +4278,67 @@ def test_reviewed_corpus_graph_selection_refuses_incomplete_cli_inputs(tmp_path,
     assert "closure" not in result
 
 
+@pytest.mark.parametrize("selection", ["current", "split-blocked", "other-clock"])
+def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_binding(
+        source_bound_physical_context_packet, selection):
+    from inspect import signature
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as fixtures
+
+    packet = source_bound_physical_context_packet
+    control = packet["control"]
+    source_options = packet["source_options"]
+    _, admission, _, rows, options = fixtures.reviewed_public_mixed_consumer_case(current=control["case"])
+    admitted = dict(signature(admission.assess_reviewed_norm_admission_v3).bind(
+        *control["args"], **control["kwargs"]).arguments)
+    options.update(admission_inputs=admitted,
+                   expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(admitted))
+    if selection == "split-blocked":
+        split = fixtures.manifest_for(rows, "holdout")
+        options.update(split_manifest=split, expected_split_manifest_sha256=fixtures.digest(split))
+    binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+        rows, **options, bound_component_inputs=source_options["bound_component_inputs"])
+    current = _physical_v4_review_observation_inputs(control)
+    if selection == "other-clock":
+        current["at_time_utc"] = _physical_v4_review_time_offset(current["at_time_utc"], 1)
+
+    def prepare():
+        return release.prepare_reviewed_corpus_training_handoff_v1(
+            packet["raw"], expected_request_sha256=packet["request_sha256"], current_review=current,
+            expected_reviewed_corpus_graph=(control["graph_sha"], control["graph"]["record_cid"]),
+            training_binding=binding, training_rows=rows, split_manifest=options["split_manifest"],
+            admission_inputs=admitted, exposure_records=options["exposure_records"], **source_options)
+
+    if selection != "current":
+        error = ("ready reviewed training consumer binding required" if selection == "split-blocked"
+                 else "physical review and training admission evaluation times differ")
+        with pytest.raises(ValueError, match=error):
+            prepare()
+        return
+
+    receipt = prepare()
+    stored = binding.receipt()
+    assert receipt["schema"] == "legal-reviewed-corpus-training-handoff/v1"
+    assert receipt["request_sha256"] == packet["request_sha256"]
+    assert receipt["reviewed_corpus_graph"]["graph_cid"] == control["graph"]["record_cid"]
+    assert receipt["bound_component_identity"] == stored["bound_component_identity"]
+    assert receipt["admission_assessment_sha256"] == stored["admission_assessment_sha256"]
+    assert receipt["input_sha256s"] == stored["input_sha256s"]
+    assert receipt["provenance_kind"] == "fictional_fixture" and receipt["training_mask"] == 0
+    assert receipt["training_executed"] is receipt["proof_authority"] is receipt["corpus_admitted"] is False
+    assert [item["id"] for item in receipt["rows"]] == [row["id"] for row in rows]
+    for item, record in zip(receipt["rows"], stored["rows"], strict=True):
+        corpus_row = item["verified_corpus_row"]
+        assert corpus_row["unit_id"] == record["unit_id"]
+        assert corpus_row["source_occurrence_cid"] == record["occurrence_cid"]
+        assert item["source_text_sha256"] == record["source_text_sha256"]
+        assert item["canonical_ir_sha256"] == record["canonical_ir_sha256"]
+    _assert_verified_corpus_rows(
+        {"verified_corpus_row_bindings": [item["verified_corpus_row"] for item in receipt["rows"]]}, packet)
+
+
 def test_source_bound_physical_closure_refuses_valid_foreign_modal_handoff(
         source_bound_physical_modal_packet, tmp_path):
     _, _, _, pins = _retained_modal_claim_cli_files(tmp_path / "elsewhere", mixed=True)

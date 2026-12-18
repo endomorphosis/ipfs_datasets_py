@@ -1,9 +1,9 @@
-"""Replay a complete retained corpus-preservation byte packet without Lean.
+"""Validate retained preservation byte packets without Lean.
 
 The caller supplies independently trusted receipt and whole-packet commitments
 and owns filesystem acquisition. This bytes-only reader checks current public
-source/review preparation replay and consistency of the retained engineering
-observations. It does not authenticate their producer, execute a prover, check
+source/review preparation replay where selected and consistency of the retained
+engineering observations. It does not authenticate their producer, execute a prover, check
 an olean in the kernel, inspect historical PIDs, or grant cache authority.
 """
 
@@ -38,6 +38,8 @@ _REVIEW_FIELDS = frozenset({
 })
 _ROOT_FILES = frozenset({"build-receipt.json", "stdout.txt", "stderr.txt", "runner-error.txt"})
 _LOG_FILES = frozenset({"stdout.txt", "stderr.txt", "runner-error.txt"})
+_DEFINITION_USE_PACKET_GROUP_SIZES = {"project": 17, "executed-inputs": 16, "compiled": 12}
+_COUNTED_RELATION_PACKET_GROUP_SIZES = {"project": 8, "executed-inputs": 7, "compiled": 4}
 _OBSERVATION_FIELDS = frozenset({
     "command", "expected_command", "runtime", "pid", "returncode", "expected_modules",
     "compiled_modules", "manifest_coverage_passed", "executed_project_readback_passed",
@@ -210,11 +212,12 @@ def _parse(raw, maximum=MAX_RECORD_BYTES):
     return value
 
 
-def _packet_document(packet_files):
-    _need(type(packet_files) is tuple and len(packet_files) == MAX_FILES,
-          "complete immutable forty-nine-file packet required")
+def _packet_document(packet_files, expected_groups=_DEFINITION_USE_PACKET_GROUP_SIZES):
+    expected_count = sum(expected_groups.values()) + len(_ROOT_FILES)
+    _need(type(packet_files) is tuple and len(packet_files) == expected_count,
+          "complete immutable retained packet required")
     names, inventory, total = [], [], 0
-    groups = {"project": 0, "executed-inputs": 0, "compiled": 0}
+    groups = dict.fromkeys(expected_groups, 0)
     sizes = {name: 0 for name in groups}
     contents = {}
     for item in packet_files:
@@ -245,7 +248,7 @@ def _packet_document(packet_files):
         inventory.append({"path": name, "bytes": len(raw), "sha256": _sha(raw)})
     _need(names == sorted(set(names)), "distinct canonical sorted retained packet paths required")
     _need(set(name for name in names if "/" not in name) == _ROOT_FILES
-          and groups == {"project": 17, "executed-inputs": 16, "compiled": 12}
+          and groups == expected_groups
           and all(size <= MAX_PROJECT_BYTES for size in sizes.values()),
           "complete bounded retained project/input/artifact/log populations required")
     return contents, inventory
@@ -364,8 +367,8 @@ def _historical_lifecycle(value, pid):
     _need(value["workspace"]["removed"] is True, "historical workspace cleanup was not observed")
 
 
-def _runtime_observations(observation, files, binaries, toolchain):
-    _keys(observation, _OBSERVATION_FIELDS, "retained native observations")
+def _runtime_observations(observation, files, binaries, toolchain, *, fields=_OBSERVATION_FIELDS):
+    _keys(observation, fields, "retained native observations")
     _integer(observation["pid"], "historical native PID", 1)
     _integer(observation["returncode"], "historical successful returncode", 0, 0)
     names = _binary_map(binaries)
@@ -423,6 +426,177 @@ def _runtime_observations(observation, files, binaries, toolchain):
           and observation["receipt_text_truncated"] is any(
               len(files[name]) > MAX_LOG_PREVIEW_BYTES for name in _LOG_FILES),
           "retained runner error or log preview truncation differs")
+
+
+def counted_relation_preservation_packet_sha256(packet_files):
+    """Commit the exact 23 build files of the authored counted conditional."""
+    _, inventory = _packet_document(packet_files, _COUNTED_RELATION_PACKET_GROUP_SIZES)
+    return _sha(_wire(inventory))
+
+
+def validate_counted_relation_preservation_packet_v1(
+        packet_files, *, expected_preparation_sha256,
+        expected_report_sha256, expected_request_sha256, expected_receipt_file_sha256,
+        expected_bundle_sha256, expected_binary_sha256, toolchain):
+    """Match the independently pinned authored inputs and historical build files.
+
+    Historical pathnames and compiler hashes remain observations from the
+    build host. This checks archive consistency and does not regenerate the
+    project, invoke Lean, or qualify compiled modules for reuse or admission.
+    """
+    from . import corpus_contracts
+    from . import legal_native_ast_preservation as preparer
+    from . import legal_native_ast_preservation_native as native
+
+    _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN,
+          "counted relation packet reader changed since import")
+    _pin(expected_receipt_file_sha256, "independent receipt file")
+    _pin(expected_bundle_sha256, "independent complete packet")
+    _binary_map(expected_binary_sha256)
+    binaries = dict(expected_binary_sha256)
+    files, inventory = _packet_document(packet_files, _COUNTED_RELATION_PACKET_GROUP_SIZES)
+    bundle_sha256 = _sha(_wire(inventory))
+    _need(bundle_sha256 == expected_bundle_sha256, "retained counted relation packet digest differs")
+    receipt_raw = files["build-receipt.json"]
+    _need(_sha(receipt_raw) == expected_receipt_file_sha256,
+          "independent counted relation receipt file digest differs")
+    receipt = _parse(receipt_raw)
+    _need(receipt_raw == native._wire(receipt, native.MAX_RECEIPT_BYTES),
+          "canonical counted relation receipt bytes required")
+    bindings = {"relation_report_sha256", "original_request_sha256", "typed_expression_sha256",
+                "typed_expression_content_digest", "typed_ast_node_count"}
+    flags = {
+        **native.FALSE_FLAGS, "backend_executed": True, "lean_compilation_verified": True,
+        "proof_checked": True, "kernel_proofs_checked": True,
+        "pointwise_ast_closedness_checked": True, "pointwise_conditional_denotation_proved": True,
+        "native_TDFOL_route_used": False, "native_parser_roundtrip": False,
+    }
+    corpus_contracts.validate_record(receipt, schema=native.BUILD_SCHEMA, fields={
+        "profile", "preparation_cid", "preparation_full_canonical_sha256",
+        "preparation_manifest_sha256", "toolchain", "original_preparation_state", "native_observations",
+        "build_passed", "status", "authority", "training_mask", "evaluation_gold_mask", "proof_scope",
+        "native_ast", *bindings, *flags,
+    })
+    _need(receipt["profile"] == native.POINTWISE_RELATION_PROFILE
+          and receipt["build_passed"] is True and receipt["native_ast"] is None
+          and receipt["status"] == "concrete_native_preservation_checks_passed"
+          and all(receipt[name] is value for name, value in flags.items()),
+          "successful concrete counted relation receipt required")
+    _need(receipt["authority"] == AUTHORITY and all(value is False for value in receipt["authority"].values()),
+          "counted relation receipt grants unsupported authority")
+    for name in ("training_mask", "evaluation_gold_mask"):
+        _integer(receipt[name], "retained authority mask", 0, 0)
+
+    manifest_raw = files.get("project/corpus-manifest.json", b"")
+    manifest = _parse(manifest_raw)
+    corpus_contracts.validate_record(manifest, schema=preparer.SCHEMA,
+                                     fields=set(manifest) - {"schema", "record_cid", "cid_scope"})
+    _need(manifest_raw == native._wire(manifest, native.MAX_RECORD_BYTES)
+          and (bindings | {"toolchain", "file_sha256", "expected_modules", "theorems",
+                           "producer_pins", "relation_producer_pins"}) <= manifest.keys(),
+          "canonical counted relation preparation manifest required")
+    sources = {name.removeprefix("project/"): raw for name, raw in files.items()
+               if name.startswith("project/") and name != "project/corpus-manifest.json"}
+    inputs = _parse(sources.get("preservation-inputs.json", b""))
+    _keys(inputs, {"schema", "profile", "relation_report", "relation_report_sha256",
+                   "original_request_raw_utf8", "original_request_sha256", "typed_expression_sha256"},
+          "retained counted relation preparation inputs")
+    _need(type(inputs["original_request_raw_utf8"]) is str
+          and inputs["schema"] == preparer.POINTWISE_RELATION_INPUT_SCHEMA
+          and inputs["profile"] == preparer.POINTWISE_RELATION_PROFILE
+          and inputs["relation_report_sha256"] == manifest["relation_report_sha256"] == expected_report_sha256
+          and inputs["original_request_sha256"] == manifest["original_request_sha256"] == expected_request_sha256
+          and inputs["typed_expression_sha256"] == manifest["typed_expression_sha256"]
+          and manifest["toolchain"] == toolchain and sources.get("lean-toolchain") == (toolchain + "\n").encode(),
+          "counted relation archived input identities differ")
+    source_hashes = {name: _sha(raw) for name, raw in sources.items()}
+    _need(manifest["file_sha256"] == source_hashes, "counted relation generated file commitments differ")
+    historical = preparer.NativeAstPreservationPreparation(
+        manifest_raw.decode("utf-8"), tuple((name, raw.decode("utf-8")) for name, raw in sorted(sources.items())),
+    )
+    native._report_preflight(
+        historical, inputs["relation_report"], inputs["original_request_raw_utf8"].encode("utf-8"),
+        expected_preparation_sha256, expected_report_sha256, expected_request_sha256,
+        toolchain, preparer.POINTWISE_RELATION_PROFILE, MAX_RECORD_BYTES, MAX_RECORD_BYTES // 8,
+    )
+    report = inputs["relation_report"]
+    _need(type(report.get("counts")) is dict and type(report["counts"].get("nodes")) is int
+          and report["counts"]["nodes"] == manifest["typed_ast_node_count"]
+          and report.get("typed_expression_content_digest") == manifest["typed_expression_content_digest"]
+          and report.get("typed_expression_sha256") == manifest["typed_expression_sha256"]
+          and _sha(_wire(report.get("typed_expression"))) == manifest["typed_expression_sha256"]
+          and report.get("request_sha256") == expected_request_sha256
+          and report.get("request_raw_utf8") == inputs["original_request_raw_utf8"],
+          "counted relation report differs from frozen typed expression or request")
+    expected = {
+        **{name: manifest[name] for name in bindings},
+        "preparation_cid": manifest["record_cid"],
+        "preparation_full_canonical_sha256": expected_preparation_sha256,
+        "preparation_manifest_sha256": _sha(manifest_raw),
+        "toolchain": toolchain,
+        "original_preparation_state": native._original_preparation_state(manifest),
+    }
+    _need(_wire({name: receipt[name] for name in expected}) == _wire(expected),
+          "counted relation receipt differs from complete original bindings")
+
+    modules = manifest["expected_modules"]
+    theorems = native._expected_theorems(manifest)
+    _need(len(set(modules)) == native.MAX_MODULES and
+          set(sources) == ({"lakefile.toml", "lean-toolchain", "preservation-inputs.json"}
+                           | {name.replace(".", "/") + ".lean" for name in modules}),
+          "counted relation frozen project file population differs")
+    artifacts = {".lake/build/lib/lean/" + name.replace(".", "/") + ".olean":
+                 "compiled/" + name.replace(".", "/") + ".olean" for name in modules}
+    expected_names = (_ROOT_FILES | {"project/corpus-manifest.json"} | set(artifacts.values())
+                      | {prefix + name for prefix in ("project/", "executed-inputs/") for name in sources})
+    _need(set(files) == expected_names, "counted relation retained paths differ from frozen project")
+    _need(all(files["executed-inputs/" + name] == raw for name, raw in sources.items()),
+          "counted relation executed inputs differ from frozen project")
+    observed = receipt["native_observations"]
+    fields = _OBSERVATION_FIELDS - {"conditional_theorems", "preservation_theorems", "conditional_kernel_status"}
+    _runtime_observations(observed, files, binaries, toolchain, fields=fields)
+    producer_maps = (manifest["producer_pins"], manifest["relation_producer_pins"], observed["producer_pins"])
+    for producer_map in producer_maps:
+        _need(type(producer_map) is dict and 1 <= len(producer_map) <= 128,
+              "bounded counted relation producer pin map required")
+        for path, digest in producer_map.items():
+            _need(path.startswith("/") and len(path) <= 4096, "absolute historical producer path required")
+            _pin(digest, "historical counted relation producer")
+    _need(report.get("producer_pins") == manifest["relation_producer_pins"]
+          and all(observed["producer_pins"].get(path) == digest
+                  for producers in producer_maps[:2] for path, digest in producers.items()),
+          "counted relation historical producer commitments differ")
+    _need(observed["expected_modules"] == observed["compiled_modules"] == modules
+          and observed["theorems"] == theorems
+          and observed["executed_project_sha256"] == source_hashes,
+          "counted relation module, theorem or executed input commitments differ")
+    _need(observed["artifact_files"] == artifacts, "counted relation compiled artifact paths differ")
+    for field in ("artifact_bytes", "artifact_sha256"):
+        _keys(observed[field], artifacts, "counted relation compiled artifact population")
+    for name, path in artifacts.items():
+        _integer(observed["artifact_bytes"][name], "counted relation compiled artifact size", 1)
+        _need(observed["artifact_bytes"][name] == len(files[path])
+              and observed["artifact_sha256"][name] == _sha(files[path]),
+              "counted relation compiled artifact identity differs")
+    axioms, errors, passed = native._axiom_observations(
+        files["stdout.txt"].decode("utf-8"), files["stderr.txt"].decode("utf-8"), manifest,
+    )
+    _need(passed and errors == [] and axioms == observed["theorem_axiom_dependencies"]
+          and observed["concrete_kernel_status"] == "checked_exact_concrete_instances",
+          "counted relation retained empty-axiom report differs")
+    _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN,
+          "counted relation packet reader changed during validation")
+    return {
+        "receipt_file_sha256": expected_receipt_file_sha256,
+        "bundle_sha256": bundle_sha256,
+        "preparation_sha256": expected_preparation_sha256,
+        "theorem_axiom_dependencies": axioms,
+        "historical_observations_consistent": True,
+        "project_regenerated": False,
+        "native_execution_performed": False,
+        "olean_kernel_rechecked": False,
+        "authority": dict(AUTHORITY),
+    }
 
 
 def _owners():
@@ -633,6 +807,7 @@ def validate_definition_use_preservation_packet_v2(
 
 
 __all__ = ["RetainedDefinitionUsePreservationPacket", "packet_sha256",
+           "counted_relation_preservation_packet_sha256", "validate_counted_relation_preservation_packet_v1",
            "validate_definition_use_preservation_packet_v2"]
 
 

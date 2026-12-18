@@ -953,11 +953,11 @@ def _project_legal_norms(
         APPROVAL_NECESSITY_UNRESOLVED,
         action_upper_bound_is_unrepresented,
         approval_requirement_span,
+        day_count_modifier_unresolved,
         temporal_boundary_splits_action,
     )
     from .canonical_source_guards import (
         DAY_COUNT_MODIFIER_UNREPRESENTED,
-        day_count_modifier_spans,
         SUBJECT_EXCEPTION_UNREPRESENTED,
         drops_alternative_clause,
         has_deemed_predicate,
@@ -982,7 +982,9 @@ def _project_legal_norms(
             source_text, field_spans = data.get("source_text"), data.get("field_spans")
             previous_issue_count = len(unsupported)
             retained = warnings if isinstance(warnings, (list, tuple)) else ()
-            if DAY_COUNT_MODIFIER_UNREPRESENTED in retained or day_count_modifier_spans(source_text):
+            if DAY_COUNT_MODIFIER_UNREPRESENTED in retained or day_count_modifier_unresolved(
+                source_text, data.get("support_span"), field_spans, data.get("temporal_constraints"),
+            ):
                 unsupported.append(_UnsupportedProjection(
                     code=f"typed_deontic.{DAY_COUNT_MODIFIER_UNREPRESENTED}",
                     message="This day count needs an explicit calendar interpretation.",
@@ -1375,6 +1377,7 @@ def _project_source_legal_norms(
     norms: Sequence[object], vocabulary: CanonicalAtomVocabulary, source: str,
 ) -> tuple[tuple[_ProjectedRule, ...], tuple[_UnsupportedProjection, ...]]:
     """Bind source operator observations before returning complete projection."""
+    from ipfs_datasets_py.logic.deontic.ir import verified_day_count_duty_scope
     from .canonical_source_guards import (
         DAY_COUNT_MODIFIER_UNREPRESENTED,
         MAX_DIAGNOSTICS,
@@ -1437,6 +1440,13 @@ def _project_source_legal_norms(
                 continue
             offsets = range(offset, offset + len(local_source) + 1)
         field_spans = data.get("field_spans")
+        if index in modified_norms:
+            scope = verified_day_count_duty_scope(local_source, data.get("support_span"), field_spans)
+            if scope is not None:
+                local_start, local_end = offsets[scope[0]], offsets[scope[1]]
+                first = bisect_right(modifier_ends, local_start)
+                if first == len(modifier_spans) or modifier_spans[first][0] >= local_end:
+                    modified_norms.remove(index)
         modal = _local_span(field_spans.get("modal"), len(local_source)) if isinstance(field_spans, Mapping) else None
         if modal is not None:
             start, end = offsets[modal[0]], offsets[modal[1]]
@@ -1563,7 +1573,7 @@ def _base_provenance(
         # Deliberate residual hygiene pin of current on-disk adapter bytes
         # (distinct from the historical selection identity above).
         "measured_adapter_raw_cid": MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID,
-        "parser_semantics_revision": "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_fronted_modal_scope_and_day_counts_v8",
+        "parser_semantics_revision": "structured_exceptions_and_scoped_day_counts_v9",
         "atom_projection_revision": ATOM_PROJECTION_REVISION,
         "selection_lineage_is_historical": True,
         "implementation_representative_arm_id": (IMPLEMENTATION_REPRESENTATIVE_ARM_ID),

@@ -519,6 +519,95 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
     assert splits == ["train", "validation"]
 
 
+@pytest.mark.parametrize(("version", "change", "accepted"), [
+    (3, "swap", False), (3, "counts", False), (3, "likelihood", False),
+    (3, "timing", True), (2, "swap", True),
+])
+def test_frozen_evaluation_keeps_its_selected_validation_predictions(
+    tmp_path, monkeypatch, version, change, accepted,
+):
+    import sys
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_paired_copy import tokenize
+
+    train, validation = [row()], _validation_rows()
+    weights = "fictional-frozen-weights"
+    protected_splits = []
+    native_calls = []
+
+    def forecast(rows, successful_case, seconds):
+        observations = []
+        for index, record in enumerate(rows):
+            exact = index == successful_case
+            observation = _validation_observation(
+                record, {"both_exact", "force_and_full_arguments_bound"} if exact else set(),
+            )
+            if exact:
+                observation["term"] = record["term"]
+            observation["encode"] = {"status": "generated" if exact else "unavailable",
+                                     "tokens": tokenize(record["term"]) if exact else [],
+                                     "target_access": False, "teacher_forcing": False}
+            observations.append(observation)
+        counts = dict.fromkeys(pr._VALIDATION_RETENTION_COUNTS, 0)
+        counts.update(both_exact=1, force_and_full_arguments_bound=1)
+        return {"rows": observations, "counts": counts, "checkpoint_weights_sha256": weights,
+                "teacher_forced": {"encode": {"nats_per_token": 0.5}, "decode": {"nats_per_token": 0.5}},
+                "inference_and_cycle_seconds": seconds}
+
+    saved = forecast(validation, 0, 1.0)
+    actual = forecast(validation, int(change == "swap"), 2.0)
+    if change == "counts":
+        actual["counts"]["both_exact"] = 2
+    if change == "likelihood":
+        actual["teacher_forced"]["decode"]["nats_per_token"] = 0.25
+    pinned = tmp_path / "parent-validation.json"
+    pinned.write_bytes(pr.wire(saved))
+    arm = {"weights": weights, "validation": dict(pr._summary(saved), sha256=pr.file_sha(pinned))}
+    report = {"schema": f"legal-uslm-checked-translation-update/v{version}", "selected": "parent",
+              "cohort": "a" * 64, "arms": {"parent": arm}}
+    executable = tmp_path / "lean"
+    executable.write_bytes(b"fictional compiler identity")
+    receipt = SimpleNamespace(native_identity=SimpleNamespace(executable_sha256=pr.file_sha(executable)),
+                              toolchain=SimpleNamespace(to_dict=lambda: {}), to_dict=lambda: {})
+    outcome = SimpleNamespace(receipt=receipt, to_dict=lambda: {})
+
+    def protected(_directory, *, split, **_options):
+        protected_splits.append(split)
+        return [dict(record, split=split, link=dict(record["link"], split=split)) for record in validation]
+
+    def open_backend(_executable, _lease):
+        native_calls.append("open")
+        return object()
+
+    def project(rows, predictions, *, out, **_options):
+        out.mkdir()
+        (out / "projection.json").write_bytes(pr.wire({}))
+        eligible = sum(pr._admissible(record, prediction) for record, prediction in zip(rows, predictions, strict=True))
+        return {"enrolled": len(rows), "eligible": eligible, "families": {}, "compiled": eligible}
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(get_num_threads=lambda: 1))
+    monkeypatch.setattr(pr, "_select_frozen", lambda *_args, **_options: (report, object(), train, validation))
+    monkeypatch.setattr(pr.pairs, "read_pairs", protected)
+    monkeypatch.setattr(pr.pairs, "_arm_metrics",
+                        lambda _model, rows: actual if rows is validation else forecast(rows, 0, 2.0))
+    monkeypatch.setattr(pr, "native_backend", open_backend)
+    monkeypatch.setattr(pr, "check_statement", lambda *_args, **_options: outcome)
+    monkeypatch.setattr(pr, "_checked", lambda *_args, **_options: None)
+    monkeypatch.setattr(pr, "project_predictions", project)
+    output = tmp_path / "evaluation"
+    options = dict(out=output, fitted=tmp_path, fitted_sha256="b" * 64, lake_executable=tmp_path / "lake",
+                   lease=object(), toolchain=pr.TOOLCHAIN, partitions=object())
+    if accepted:
+        pr.evaluate_frozen(None, **options)
+        assert (output / "validation/predictions.json").read_bytes() == pr.wire(actual)
+        assert protected_splits == ["canary", "holdout"] and native_calls == ["open"]
+    else:
+        with pytest.raises(ValueError, match="frozen validation differs from selection"):
+            pr.evaluate_frozen(None, **options)
+        assert not output.exists() and protected_splits == [] and native_calls == []
+
+
 @pytest.mark.parametrize("compact", [False, True])
 def test_checked_training_preserves_same_wording_alternatives(compact):
     from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c

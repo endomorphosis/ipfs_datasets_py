@@ -1,5 +1,35 @@
 # Current handoff
 
+## Require Lean to check the quoted expected goal
+
+The quoted-identifier CI case now compiles the same theorem against two
+expected propositions. The left-hand name reduces to zero and must produce
+an axiom-free accepted receipt. The right-hand name reduces to one and must
+produce a native type mismatch. Both calls bind the request, instrumented
+source, generated obligation and checked compiler identity. The previous
+case passed on source-policy rejection before any compiler call.
+
+Local verification on the same test and kernel bodies passed all nine
+selected native CI cases on Lean 4.34.1 and 625 ordinary kernel contracts,
+with nine opt-in cases skipped in the ordinary run. The existing
+source-policy rejection case remains separate.
+
+## Preserve the scope of unresolved day counts
+
+LIR-23 keeps the source positions of the counted duration, named day
+modifier, and attached anchor. An exception such as “Sundays excepted”
+changes the calendar rather than supplying an ordinary unless condition.
+The legacy TDFOL bridge withholds overlapping candidates and retains only
+source coordinates for its hash-only consumers. The controlled compiler
+and decompiler withhold opaque day-count rules pending explicit calendar
+semantics. Verified semicolon neighbors retain their own projection and
+proof readiness. Stored readiness cannot clear an unresolved modifier.
+
+The current software selection passed 1,899 cases, including the 19
+failures reproduced after the initial day-count protections landed.
+This tests source and candidate custody. No calendar or legal interpretation
+was selected, and no Lean or model ran.
+
 ## Preserve qualifications on counted days
 
 LIR-23 now holds a modified day count before flat projection or a
@@ -11519,18 +11549,39 @@ Detail-to-Member inclusion remain explicit premises for the same frame.
 The installed build checked the single theorem with an empty axiom
 report and retained the project, input readback, and compiled modules.
 
+An agent restoring that packet can use
+`validate_counted_relation_preservation_packet_v1` in the existing
+preservation packet reader. Supply the 23 build files and the independent
+receipt, inventory, preparation, request, report, and compiler pins. The
+reader checks the frozen inputs, executed input copies, compiled module
+hashes, and original empty-axiom log. It works from archived bytes and
+records the result as historical evidence. The accompanying JUnit report
+is a separate qualification record.
+
 The physical V4 CLI accepts an independently pinned reviewed graph CID and
 SHA-256. A current signed source-only replay can return the exact ordered
 occurrence-to-row bindings for the verified corpus package without a
 retained Native attachment. The output records the selected review
 observation. The exercised replay uses signed fictional evidence.
 
+The release coordinator can join those rows to a ready V3 training consumer
+at the same review clock. It checks the current signed assessment, source
+component, and occurrence, then records the typed input and corpus row
+hashes. Existing split and exposure checks apply. The signed fictional test
+keeps its training mask at zero. V5 retains its own staging checks.
+
 Proof-feedback V3 requires the candidate to preserve each parent success
 on the same validation case and protected metric before TRAIN exactness
 can influence selection. Archived V1 and V2 selections keep their
-original rules. The held-out report now separates per-case retained,
+original rules. Frozen V3 evaluation compares the fresh validation rows,
+counts, and loss against the authenticated replay before requesting proof
+evaluation or opening reserved splits. The held-out report separates per-case retained,
 lost, gained, and neither counts for each facet and includes a joint
 typed-expression and source-binding match against the frozen panel.
+
+The reconstruction benchmark checks projection metrics, coverage, and
+ordered outputs for each matched reference/prepared pair. It saves both
+outputs when they differ, including when their aggregate losses agree.
 
 The source-conditioned pipeline still needs independent signed statutory
 review for the real Title 10 occurrences. The mathematical proof supplies

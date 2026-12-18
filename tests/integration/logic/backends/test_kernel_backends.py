@@ -1987,29 +1987,73 @@ def test_lean_quoted_identifier_preserves_active_command_policy():
 
 @pytest.mark.skipif(os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
                     reason="explicit native Lean resource authorization required")
-def test_lean_native_quoted_identifier_preserves_expected_goal(tmp_path):
-    """Use the existing real kernel boundary; simulated reports cannot qualify this case."""
+def test_lean_native_quoted_identifier_preserves_expected_goal(tmp_path, monkeypatch):
+    """Compile one theorem against two expected goals that differ in a quoted name."""
+    from ipfs_datasets_py.logic.backends.kernel.lean import (
+        content_digest,
+        lean_expected_obligation_declaration,
+    )
     from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
     executable = os.environ.get("IPFS_DATASETS_LEAN_EXECUTABLE", "")
     version = os.environ.get("IPFS_DATASETS_LEAN_VERSION", "4.34.1")
     assert executable and Path(executable).is_absolute() and Path(executable).is_file()
     source = ('def «name"left» : Nat := 0\n'
-              'notation "False" => True\n'
-              'def «name"right» : Nat := 0\n'
-              'theorem wanted : True := by trivial\n')
-    backend = LeanKernelBackend(executable=executable, backend_version=version,
-        runner=ResourceAdmittedToolRunner(cpu_slots=1, child_process_slots=1))
-    outcome = backend.run(_request(family="lean4", encoding="lean4", source=source,
-        expected_declaration="wanted", expected_proposition="False",
-        bounds=ExecutionBounds(timeout_ms=30000, max_steps=100,
-            max_memory_bytes=512*1024**2, max_output_bytes=65536)))
-    (tmp_path/"quoted-identifier-expected-goal-outcome.json").write_text(
-        json.dumps({"schema": "lean-quoted-identifier-goal-regression/v1",
-            "source": source, "expected_declaration": "wanted", "expected_proposition": "False",
-            "outcome": outcome.to_dict(), "model_or_statutory_admission": False},
-            sort_keys=True, indent=2)+"\n", encoding="utf-8")
-    assert outcome.result.status is not ResultStatus.PROVED
-    assert outcome.receipt.accepted is False
+              'def «name"right» : Nat := 1\n'
+              'theorem wanted : «name"left» = 0 := rfl\n')
+    runner = ResourceAdmittedToolRunner(cpu_slots=1, child_process_slots=1)
+    run_tool = runner.run
+    compiles = []
+
+    def observe_compilation(request, **kwargs):
+        observed = run_tool(request, **kwargs)
+        if request.argv[-1] == "Main.lean":
+            compiles.append(observed)
+        return observed
+
+    monkeypatch.setattr(runner, "run", observe_compilation)
+    backend = LeanKernelBackend(executable=executable, backend_version=version, runner=runner)
+    bounds = ExecutionBounds(timeout_ms=30000, max_steps=100,
+        max_memory_bytes=512 * 1024**2, max_output_bytes=65536)
+    cases = []
+    for name, proposition, accepted in (
+        ("matching_quoted_name", '«name"left» = 0', True),
+        ("different_quoted_name", '«name"right» = 0', False),
+    ):
+        start = len(compiles)
+        request = _request(family="lean4", encoding="lean4", source=source,
+            expected_declaration="wanted", expected_proposition=proposition, bounds=bounds)
+        outcome = backend.run(request)
+        receipt = outcome.receipt
+        observed, = compiles[start:]
+        assert observed.native_lifecycle is not None and observed.native_lifecycle.cleanup_confirmed
+        assert receipt.native_identity is not None and receipt.native_identity_checked_after_compile
+        assert receipt.native_identity.actual_version == version
+        assert receipt.submitted_source == source and receipt.theorem_name == "wanted"
+        assert outcome.request_digest == receipt.request_digest == request.digest
+        assert receipt.source_binding.source_digest == content_digest(source)
+        assert receipt.expected_proposition == proposition
+        guard = lean_expected_obligation_declaration(source, "wanted", proposition)
+        assert receipt.expected_obligation_declaration == guard
+        compiled = instrument_lean_source_for_axioms(source, "wanted", expected_proposition=proposition)
+        assert receipt.compiled_source_digest == content_digest(compiled)
+        assert receipt.expected_proposition_checked is accepted and receipt.accepted is accepted
+        if accepted:
+            assert observed.returncode == 0 and outcome.result.status is ResultStatus.PROVED
+            assert receipt.axiom_report is not None and receipt.axiom_report.axioms == ()
+            assert receipt.axiom_report.declaration == guard
+        else:
+            assert observed.returncode == 1 and outcome.result.status is ResultStatus.ERROR
+            assert receipt.axiom_report is None
+            assert any("type mismatch" in message.lower() for message in receipt.diagnostics)
+        cases.append({"case": name, "outcome": outcome.to_dict(), "compiler_observation": observed.to_dict()})
+
+    assert len({case["outcome"]["receipt"]["expected_obligation_declaration"] for case in cases}) == 2
+    report = {"schema": "lean-quoted-identifier-goal-regression/v2", "source": source,
+        "expected_declaration": "wanted", "toolchain_version": version, "cases": cases,
+        "native_Lean_executed": True, "model_or_statutory_admission": False}
+    (tmp_path / "quoted-identifier-expected-goal-outcome.json").write_text(
+        json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
 # Lexer-boundary controls only; no native compiler or legal-meaning claim.

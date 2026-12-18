@@ -20,10 +20,11 @@ from ipfs_datasets_py.logic.deontic.ir import (
     extract_purpose_adjunct_details,
     action_upper_bound_is_unrepresented,
     approval_requirement_span,
+    day_count_modifier_unresolved,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DAY_COUNT_MODIFIER_UNREPRESENTED,
-    day_count_modifier_spans,
+    day_count_modifier_details,
     SPELLED_SMALL_NUMBER as _SPELLED_SMALL,
     SUBJECT_EXCEPTION_UNREPRESENTED,
     _opaque_quoted_view,
@@ -6643,7 +6644,10 @@ def score_scaffold_quality(element: Dict[str, Any]) -> Dict[str, Any]:
         warnings.append(PURPOSE_ADJUNCT_UNREPRESENTED)
     if norm_type in {"obligation", "permission", "prohibition"} and subject_exception_spans(element.get("text")):
         warnings.append(SUBJECT_EXCEPTION_UNREPRESENTED)
-    if norm_type in {"obligation", "permission", "prohibition"} and day_count_modifier_spans(element.get("text")):
+    if norm_type in {"obligation", "permission", "prohibition"} and day_count_modifier_unresolved(
+        element.get("text"), element.get("support_span"), element.get("field_spans"),
+        element.get("temporal_constraint_details"),
+    ):
         warnings.append(DAY_COUNT_MODIFIER_UNREPRESENTED)
 
     if norm_type != "purpose" and len(re.findall(r"[A-Za-z][A-Za-z0-9'’\-]*", action_text)) > 18:
@@ -7074,24 +7078,30 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
             )
     # A qualified day count must never also appear as an unqualified
     # duration. Preserve the complete observation, including its literal cue.
-    modifiers = day_count_modifier_spans(sentence)
+    modifiers = day_count_modifier_details(sentence)
     if modifiers:
         # An "at least" submatch in "for at least" is also part of the
         # modified count. Keep independent date and anchor observations.
-        starts = {start for start, _ in modifiers}
-        for start, end in modifiers:
+        starts = {item["span"][0] for item in modifiers}
+        for item in modifiers:
+            start, end = item["span"]
             prefix = re.match(r"for\s+", syntax[start:end], re.IGNORECASE)
             if prefix:
                 starts.add(start + prefix.end())
         details = [item for item in details if item["span"][0] not in starts]
-        for start, end in modifiers:
+        for item in modifiers:
+            start, end = item["span"]
             raw = sentence[start:end]
+            anchor = sentence[slice(*item["anchor_span"])] if item["anchor_span"] else ""
             details.append({
                 "type": "duration" if re.match(r"for\s", raw, re.IGNORECASE) else "deadline",
                 "temporal_kind": "unsupported_day_count_modifier",
                 "value": raw.lower(), "normalized_text": raw.lower(), "raw_text": raw,
-                "quantity": None, "unit": "", "calendar": "", "anchor": "",
-                "anchor_event": "", "direction": "", "span": [start, end],
+                "quantity": None, "unit": "", "calendar": "", "anchor": anchor,
+                "anchor_event": anchor, "direction": "",
+                "duration_raw_text": sentence[slice(*item["duration_span"])],
+                "exclusion_raw_text": sentence[slice(*item["exclusion_span"])],
+                **item,
             })
     containers: List[Dict[str, Any]] = []
     for kind, clause_details in (
@@ -7177,7 +7187,14 @@ def extract_exceptions(sentence: str) -> List[str]:
 
 
 def extract_exception_details(sentence: str) -> List[Dict[str, Any]]:
-    return _extract_clause_details(sentence, _EXCEPTION_PATTERNS, "exception")
+    details = _extract_clause_details(sentence, _EXCEPTION_PATTERNS, "exception")
+    if not details:
+        return details
+    modifiers = day_count_modifier_details(sentence)
+    return [item for item in details if not any(
+        start <= item["clause_span"][0] < end
+        for start, end in (record["exclusion_span"] for record in modifiers)
+    )]
 
 
 def _extract_clause_details(

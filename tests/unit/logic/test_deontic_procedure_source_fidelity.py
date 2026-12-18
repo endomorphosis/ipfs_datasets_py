@@ -1,12 +1,77 @@
 """Lexical procedure evidence must stay tied to the supplied source text."""
 
+from dataclasses import replace
+
 import pytest
 
 from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
     extract_normative_elements,
     extract_procedure_details,
     extract_procedure_event_relations,
+    extract_temporal_constraint_inventory,
 )
+
+
+@pytest.mark.parametrize(("deadline", "exclusion"), [
+    ("within 10 days (Sundays excepted) after receipt", "Sundays excepted"),
+    ("within ten Days (Sundays excepted)", "Sundays excepted"),
+    ("within 10 days after receipt, excluding Sundays and public holidays",
+     "excluding Sundays and public holidays"),
+    ("within 10 days after receipt (Sundays excepted)", "Sundays excepted"),
+    ("within 10 days excluding Sundays", "excluding Sundays"),
+    ("no later than 10 business days, excluding public holidays", "excluding public holidays"),
+    ("for 10 days (excluding weekends)", "excluding weekends"),
+    ("at least 10 days (excluding weekends)", "excluding weekends"),
+])
+def test_day_count_exclusion_keeps_one_exact_unsupported_duration(deadline, exclusion):
+    source = f"The Clerk shall file notice {deadline}."
+    [detail] = extract_temporal_constraint_inventory(source)["retained"]
+    assert detail["temporal_kind"] == "unsupported_day_count_modifier"
+    assert detail["calendar"] == ""
+    assert detail["raw_text"] == source[slice(*detail["span"])] == deadline
+    assert detail["exclusion_raw_text"] == source[slice(*detail["exclusion_span"])] == exclusion
+
+
+def test_day_count_exclusion_disables_stale_formula_without_leaking_across_semicolon():
+    from ipfs_datasets_py.logic.deontic.decoder import decode_legal_norm_ir
+    from ipfs_datasets_py.logic.deontic.exports import build_document_export_tables_from_ir
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+
+    source = (
+        "The Agency shall publish the report; the Clerk must file notice "
+        "within 10 days, excluding Sundays."
+    )
+    left, right = [LegalNormIR.from_parser_element(row) for row in extract_normative_elements(source)]
+    assert left.proof_ready
+    assert not right.proof_ready
+    assert not right.exceptions
+    assert "within 10 days, excluding Sundays" in decode_legal_norm_ir(right).text
+    stale = replace(right, temporal_constraints=[], quality=replace(
+        right.quality, parser_warnings=[], promotable_to_theorem=True,
+        export_readiness={"blockers": [], "formula_proof_ready": True},
+    ))
+    assert stale.decoder_requires_validation
+    assert not stale.proof_ready
+    result = build_deontic_formula_record_from_ir(stale)
+    assert not result["proof_ready"]
+    marker = "unrepresented_day_count_modifier"
+    assert marker in result["blockers"]
+    tables = build_document_export_tables_from_ir([stale])
+    assert marker in tables["repair_queue"][0]["reasons"]
+    assert not tables["proof_obligations"][0]["proof_ready"]
+    assert tables["decoder_reconstructions"][0]["requires_validation"]
+
+
+@pytest.mark.parametrize("source", [
+    'The Clerk shall display the title "within 10 days (Sundays excepted)".',
+    "The Clerk shall file notice excluding receipts.",
+    "The Clerk shall file notice within 10 business days after receipt.",
+    "The Clerk shall file notice within 10 days; Sundays are holidays.",
+])
+def test_day_count_exclusion_ignores_literals_and_unattached_words(source):
+    inventory = extract_temporal_constraint_inventory(source)
+    assert all(item["temporal_kind"] != "unsupported_day_count_modifier" for item in inventory["retained"])
 
 
 def _assert_source_spans(procedure, source):

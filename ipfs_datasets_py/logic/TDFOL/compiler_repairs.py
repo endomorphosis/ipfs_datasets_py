@@ -112,12 +112,24 @@ def render_temporal_deadline(deadline: TemporalDeadline) -> str:
 
 
 def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str, Any]:
-    """Generate historical heuristic candidates and their original provenance IDs."""
+    """Generate historical candidates with unresolved day-count evidence."""
+    from ..legal_ir.canonical_source_guards import _quoted_mask, day_count_modifier_details
 
+    source = str(text or "")
     provenance_ids = [str(provenance_id).strip()] if str(provenance_id).strip() else []
+    modifiers = day_count_modifier_details(source)
+    modified_spans = [item["span"] for item in modifiers]
+    quoted = _quoted_mask(source)
+
+    def unsupported_candidate(match: re.Match[str]) -> bool:
+        left, right = match.span()
+        return bool(quoted[left]) or any(left < end and start < right for start, end in modified_spans)
+
     constraints: list[dict[str, Any]] = []
     occupied: list[tuple[int, int]] = []
-    for match in _WITHIN_RE.finditer(str(text or "")):
+    for match in _WITHIN_RE.finditer(source):
+        if unsupported_candidate(match):
+            continue
         relation = _atom(match.group("relation") or "from_trigger")
         anchor = _anchor(match.group("anchor") or "governing_event")
         item = {
@@ -133,8 +145,8 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
         )
         constraints.append(item)
         occupied.append(match.span())
-    for match in _ORDER_RE.finditer(str(text or "")):
-        if any(start <= match.start() < end for start, end in occupied):
+    for match in _ORDER_RE.finditer(source):
+        if unsupported_candidate(match) or any(start <= match.start() < end for start, end in occupied):
             continue
         raw_relation = _atom(match.group("relation"))
         relation = (
@@ -154,12 +166,19 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
             f"tdfol-deadline:{_digest({'item': item, 'provenance_ids': provenance_ids})[:24]}"
         )
         constraints.append(item)
-    return {
+    result = {
         "constraints": constraints,
         "provenance_ids": provenance_ids,
         "schema_version": TDFOL_COMPILER_REPAIR_SCHEMA_VERSION,
         "temporal_logic": "TDFOL",
     }
+    if modifiers:
+        # Clustered repair artifacts retain provenance rather than source text.
+        result["unresolved_day_count_modifiers"] = [
+            {"span": item["span"], "exclusion_span": item["exclusion_span"]}
+            for item in modifiers
+        ]
+    return result
 
 
 def _canonical_unit(value: Any) -> str:
