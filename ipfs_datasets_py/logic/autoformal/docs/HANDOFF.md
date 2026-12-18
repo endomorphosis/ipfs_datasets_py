@@ -603,6 +603,18 @@ capability with an advisory version label and a valid unavailable
 failure. These tests reconstruct fictional records. They do not run
 Lean or change existing receipt or cache identities.
 
+## Inspect historical proof coverage safely
+
+LIR-14 and LIR-15. The query catalog used to mark a retired key and a
+substituted interpretation usable even after the proof store refused
+them. This happened for both live shadow and migrated entries. Current
+in-memory queries retain the hit for inspection and withhold reuse.
+The two unchanged controls remain usable. The
+[coverage guide](ARCHITECTURE.md#check-proof-configuration-and-expanded-predicates)
+explains when the SQL templates require exact replay. Local tests
+covered all eight compiled templates and the in-memory projections.
+The separate physical SQL case awaits the owned validation launcher.
+
 ## Replay the selected proof aggregate
 
 LIR-14 and LIR-15. Follow the [coverage checks](ARCHITECTURE.md#check-proof-configuration-and-expanded-predicates)

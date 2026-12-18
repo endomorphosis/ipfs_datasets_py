@@ -65,6 +65,7 @@ on:
       - "tests/unit/logic/legal_ir/test_extended_decompiler.py"
       - "tests/unit/logic/test_duckdb_proof_migration.py"
       - "tests/unit/logic/test_duckdb_proof_store.py"
+      - "tests/unit/logic/test_duckdb_proof_queries.py"
       - "tests/unit_tests/logic/hammers/test_proof_cache.py"
       - "tests/unit_tests/logic/common/test_proof_cache_persistence.py"
       - "tests/integration/logic/test_duckdb_proof_shadow.py"
@@ -142,6 +143,7 @@ on:
       - "tests/unit/logic/legal_ir/test_extended_decompiler.py"
       - "tests/unit/logic/test_duckdb_proof_migration.py"
       - "tests/unit/logic/test_duckdb_proof_store.py"
+      - "tests/unit/logic/test_duckdb_proof_queries.py"
       - "tests/unit_tests/logic/hammers/test_proof_cache.py"
       - "tests/unit_tests/logic/common/test_proof_cache_persistence.py"
       - "tests/integration/logic/test_duckdb_proof_shadow.py"
@@ -582,6 +584,7 @@ jobs:
           tests/unit_tests/logic/hammers/test_proof_cache.py \
           tests/unit_tests/logic/common/test_proof_cache_persistence.py \
           tests/unit/logic/test_duckdb_proof_store.py \
+          tests/unit/logic/test_duckdb_proof_queries.py \
           tests/unit/logic/test_duckdb_proof_coordination.py \
           tests/integration/logic/test_duckdb_proof_shadow.py \
           tests/integration/logic/test_duckdb_proof_authority.py \

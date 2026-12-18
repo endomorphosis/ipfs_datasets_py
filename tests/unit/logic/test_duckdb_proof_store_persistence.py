@@ -718,3 +718,29 @@ def test_clear_during_pending_producer_cannot_resurrect_sql_and_replacement_is_d
         "SELECT count(*) FROM proof_evidence WHERE entry_digest=?", [retired_entry.entry_digest]) == 0
     reopened = DuckDBProofStore(connection=connection, max_entries=16)
     _assert_observation(reopened.get(retired_entry.key, now=101.0), replacement_entry)
+
+
+def test_catalog_scan_withholds_legal_coverage_until_exact_replay(sql_store):
+    from ipfs_datasets_py.logic.common.duckdb_proof_queries import compile_query, execute_compiled
+
+    _, connection, store = sql_store
+    retired = _authored_legal_coverage_entry("bound-v2-coherent-coverage/v7", context_complete=True)
+    current = _authored_legal_coverage_entry(LEGAL_FORMAL_COVERAGE_VERSION, context_complete=True)
+    store._sql_put(retired, now=100.0)
+    assert store.put(current, now=100.0).usable
+    for entry in (retired, current):
+        for kind in ("proof_hit_miss", "applicability", "premises", "revocation"):
+            rows = execute_compiled(connection, compile_query(kind, key_digest=entry.key.digest, now=101.0))
+            assert len(rows) == (2 if kind == "premises" else 1)
+            for row in rows:
+                assert row["entry_digest"] == entry.entry_digest
+                assert row["applicability_reason"] == "requires_coverage_replay"
+                assert not row["applicable"] and not row["promotable"]
+                if kind == "proof_hit_miss":
+                    assert row["hit"] and not row["usable"]
+        assert store.lookup(entry.key, now=101.0).usable is (entry is current)
+
+    missing = compile_query("proof_hit_miss", key_digest=_key().digest, now=101.0)
+    miss, = execute_compiled(connection, missing)
+    assert not miss["hit"] and not miss["usable"] and not miss["applicable"]
+    assert miss["applicability_reason"] == "miss"

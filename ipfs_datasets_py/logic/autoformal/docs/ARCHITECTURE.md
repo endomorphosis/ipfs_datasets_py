@@ -96,6 +96,14 @@ from the original proof record. Do not relabel a stored row. A coverage
 summary cannot grant theorem reuse. That still requires a verified
 record and the caller's exact expected context.
 
+The [query evaluator](../../common/duckdb_proof_queries.py) also
+checks the complete entry before reporting a legal coverage hit as
+applicable. An incompatible observation remains visible with its stored
+trust, age and digest. A raw SQL scan reports `requires_coverage_replay`
+for this family because a projection alone cannot validate the carried
+envelope or migration. Use the store's exact key lookup before reuse.
+Revoked, stale and untrusted observations retain their refusal reasons.
+
 After a whole-norm substitution, the original head predicate may have
 no remaining occurrences. The [preservation witness](../legal_native_ast_preservation.py)
 retains its signature, ordered argument carriers and roles. The generated

@@ -60,6 +60,9 @@ _prefer_sealed_accelerate_checkout()
 
 import pytest
 
+# Exercise both production writers used by the store's own admission tests.
+from tests.unit.logic.test_duckdb_proof_store import legal_projection_rows as legal_projection_rows
+
 from ipfs_datasets_py.logic.backends.cache_protocol import (
     CachePolarity,
     content_digest,
@@ -927,3 +930,77 @@ def test_project_authority_freshness_never_promotes_untrusted() -> None:
     assert projected["fresh"] is True
     for col in COMMON_PROJECTION_COLUMNS:
         assert col in projected
+
+
+@pytest.mark.parametrize("route", ["shadow", "migrated"])
+@pytest.mark.parametrize("change", ["current", "retired", "substitution", "stale", "revoked"])
+def test_legal_aggregate_query_matches_store_eligibility(legal_projection_rows, route, change):
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.backends.cache_protocol import CacheLookupReason
+    from ipfs_datasets_py.logic.common.duckdb_proof_queries import PremiseRow
+
+    original = legal_projection_rows[route]
+    entry = original
+    if change == "retired":
+        key = replace(original.key, backend_version="bound-v2-coherent-coverage/v7")
+        entry = replace(original, key=key, entry_digest="")
+    elif change != "current":
+        claim = original.result_payload.to_dict()
+        claim["complete_proof_contexts"][0]["interpretation_digest"] = "f" * 64
+        entry = replace(original, result_payload=claim, entry_digest="")
+    key_digest = entry.key.digest
+    store = build_duckdb_proof_store(positive_ttl_seconds=60.0, negative_ttl_seconds=10.0)
+    # Simulate opening a prior catalog. New writes already refuse these rows.
+    store._entries[key_digest] = entry.verify_integrity()
+    lookup = store.lookup(entry.key, now=101.0)
+    assert lookup.hit and lookup.usable is (change == "current")
+    if change != "current":
+        assert lookup.reason is CacheLookupReason.AUTHORITY_MISMATCH
+    catalog = catalog_from_store(store)
+    now = 200.0 if change == "stale" else 101.0
+    if change == "revoked":
+        catalog.revoke(entry.entry_digest, reason="withdrawn", created_at=now)
+    projected, = evaluate_query(catalog, "proof_hit_miss", key_digest=key_digest, now=now).rows
+    assert projected["hit"] and projected["trust_level"] == entry.trust_level.value
+    if change == "current":
+        assert projected["usable"] and projected["promotable"] and projected["applicable"]
+        assert promote_untrusted_hit(projected, target_trust=entry.trust_level) == projected
+        return
+
+    assert projected["usable"] is False
+    reason = change if change in {"stale", "revoked"} else "authority_mismatch"
+    with pytest.raises(ProofQueryError, match=reason):
+        promote_untrusted_hit(projected, target_trust=entry.trust_level)
+    parent = content_digest("parent")
+    catalog.premises.extend([
+        PremiseRow(parent, key_digest, 0),
+        PremiseRow(key_digest, content_digest("child"), 0),
+    ])
+    catalog.graph_entities.append(GraphEntityRow(key_digest, "obligation", "v1"))
+    catalog.source_revisions.append(SourceRevisionRow("revision", "repo", "v1", entry.key.tree_digest))
+    for kind in ("proof_hit_miss", "applicability", "premises", "dependency_closure",
+                 "graph_entities", "source_revisions", "revocation"):
+        key = parent if kind == "dependency_closure" else key_digest
+        result = evaluate_query(catalog, kind, key_digest=key, now=now)
+        rows = [row for row in result.rows if row["entry_digest"] == entry.entry_digest]
+        assert rows, kind
+        for row in rows:
+            assert row["applicability_reason"] == reason
+            assert row["promotable"] is False and row["applicable"] is False
+    assert store._entries[key_digest].to_dict() == entry.to_dict()
+
+
+@pytest.mark.parametrize("kind", list(ProofQueryKind))
+def test_aggregate_template_requires_checked_lookup_before_reuse(kind):
+    compiled = compile_query(kind, key_digest=content_digest("fictional"), now=101.0)
+    assert compiled.sql.count("?") == len(compiled.parameters)
+    # The bounded catalog scan cannot replay a whole legal proof. Only the
+    # subsequent exact lookup can distinguish a valid row from a substitution.
+    assert "$.result_payload.property" in compiled.sql
+    assert "declared_formal_obligation_coverage" in compiled.sql
+    assert "bound-v2%" in compiled.sql
+    assert "WHEN pe.requires_coverage_replay THEN 'requires_coverage_replay'" in compiled.sql
+    for flag in ("promotable", "applicable", "usable"):
+        if flag in compiled.result_columns:
+            before = compiled.sql.split(f"END AS {flag}", 1)[0]
+            assert "WHEN pe.requires_coverage_replay THEN FALSE" in before.rsplit("END AS", 1)[-1]
