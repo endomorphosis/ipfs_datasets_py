@@ -428,6 +428,7 @@ def _assess_reviews(subject, registry, policy, reviews, dependency_manifest, *, 
         _id(name, "evidence identity"); require(type(raw) is bytes, "exact review evidence bytes required")
         total += len(raw)
     require(total <= MAX_BYTES, "aggregate review evidence bound exceeded")
+    evidence_digests = {key: hashlib.sha256(raw).hexdigest() for key, raw in sorted(evidence_artifacts.items())}
     common = []
     for label, value in (("registry", registry), ("policy", policy)):
         start, end = _interval(value)
@@ -476,8 +477,7 @@ def _assess_reviews(subject, registry, policy, reviews, dependency_manifest, *, 
         for obligation in obligations:
             if obligation["disposition"] == "open" or not obligation["evidence_refs"]: closure_reasons.append("context_obligation_unresolved")
             for ref in obligation["evidence_refs"]:
-                raw = evidence_artifacts.get(ref["artifact_id"])
-                if raw is None or hashlib.sha256(raw).hexdigest() != ref["sha256"]: closure_reasons.append("context_evidence_missing_or_changed")
+                if evidence_digests.get(ref["artifact_id"]) != ref["sha256"]: closure_reasons.append("context_evidence_missing_or_changed")
         status = "authenticated" if not reasons else "pending" if reasons == ["signature_backend_unavailable"] else "rejected"
         rows.append({"review_id": review["review_id"], "review_sha256": digest(review), "principal_id": review["principal_id"],
             "key_id": review["key_id"], "role": review["role"], "status": status, "signature_status": signature,
@@ -499,15 +499,19 @@ def _assess_reviews(subject, registry, policy, reviews, dependency_manifest, *, 
     if not pairs: blockers.append("distinct_authorized_review_principals_missing")
     if not any(left["signed_context_declaration_complete"] and right["signed_context_declaration_complete"] for left, right in pairs):
         blockers.append("authenticated_complete_context_declarations_missing")
-    if any(key in current["stale_artifact_ids"] or key not in current["observed_artifact_sha256s"]
-           for key in subject["required_dependency_ids"]):
+    required = set(subject["required_dependency_ids"])
+    observed = current["observed_artifact_sha256s"]
+    # The graph domain owns this comparison. Other domains enforce their own evidence contracts.
+    if (required.intersection(current["stale_artifact_ids"]) or not required <= observed.keys()
+            or (domain is _GRAPH_DOMAIN
+                and any(evidence_digests[key] != observed[key] for key in required & evidence_digests.keys()))):
         blockers.append("required_dependency_closure_not_current")
     prerequisites = not blockers
     blockers.extend(("downstream_semantic_validation_required", "downstream_Lean_kernel_admission_required"))
     report = {"schema": domain.assessment_schema, "subject_sha256": expected_subject_sha256, "registry_sha256": expected_registry_sha256,
         "policy_sha256": expected_policy_sha256, "reviews_sha256": expected_reviews_sha256,
         "dependency_manifest_sha256": expected_manifest_sha256, "dependency_invalidation_sha256": current["invalidation_sha256"],
-        "evaluation_time_utc": at_time_utc, "evidence_artifact_sha256s": {key: hashlib.sha256(raw).hexdigest() for key, raw in sorted(evidence_artifacts.items())},
+        "evaluation_time_utc": at_time_utc, "evidence_artifact_sha256s": evidence_digests,
         "structural_intake_valid": True, "reviews": rows, "review_count": len(rows),
         "evidence_assessment_status": "authenticated" if rows and len(selected) == len(rows)
             else "rejected" if any(row["status"] == "rejected" for row in rows) else "pending",

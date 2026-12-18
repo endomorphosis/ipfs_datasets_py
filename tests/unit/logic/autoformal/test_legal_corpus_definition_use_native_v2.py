@@ -6596,6 +6596,48 @@ def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
     _check_retained_corpus_archive(result, packet, options, receipt_options["current_review"], graph, tmp_path, capsys)
 
 
+def _retained_archive_changed_metadata(archive, field):
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+
+    project = json.loads(archive["checked_project_raw"])
+    review = json.loads(archive["review_raw"])
+    occurrences = json.loads(archive["occurrences_raw"])
+    for record in (project, review, occurrences):
+        del record["record_cid"], record["cid_scope"]
+
+    changed = dict(archive)
+    if field == "toolchain":
+        project["toolchain"] = "leanprover/lean4:v4.99.0"
+    elif field == "order":
+        project["obligations"].reverse()
+    elif field == "preparation":
+        packet = dict(archive["packet_files"])
+        receipt = json.loads(packet["build-receipt.json"])
+        del receipt["record_cid"], receipt["cid_scope"]
+        different = "0" * 64
+        assert receipt["preparation_full_canonical_sha256"] != different
+        receipt["preparation_full_canonical_sha256"] = different
+        receipt_raw = canonical(contracts.seal_record(receipt))
+        packet["build-receipt.json"] = receipt_raw
+        changed["packet_files"] = tuple(sorted(packet.items()))
+        project["retained_receipt_sha256"] = sha(receipt_raw)
+        project["retained_packet_sha256"] = native.reviewed_physical_definition_realization_packet_sha256_v2(
+            changed["packet_files"], definition_application_profile=receipt["definition_application_profile"],
+            source_bound=True)
+        project["realization_sha256"] = review["realization_sha256"] = different
+    else:
+        raise AssertionError("unknown test metadata field")
+
+    review = contracts.seal_record(review)
+    project["current_review_observation_cid"] = review["record_cid"]
+    project = contracts.seal_record(project)
+    occurrences["current_review_observation_cid"] = review["record_cid"]
+    occurrences["checked_whole_project_observation_cid"] = project["record_cid"]
+    record_raw = canonical(contracts.seal_record(occurrences))
+    return {**changed, "checked_project_raw": canonical(project), "review_raw": canonical(review),
+            "occurrences_raw": record_raw, "expected_occurrences_sha256": sha(record_raw)}
+
+
 def _check_retained_corpus_archive(result, packet, options, selection, graph, tmp_path, capsys):
     from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
@@ -6656,6 +6698,13 @@ def _check_retained_corpus_archive(result, packet, options, selection, graph, tm
         release._read_retained_checked_corpus_occurrences({
             **archive, "occurrences_raw": moved_raw, "expected_occurrences_sha256": sha(moved_raw),
         })
+    for field, reason in (
+        ("toolchain", "retained checked corpus manifest differs from the compiler observation"),
+        ("order", "retained checked corpus ordered obligations differ"),
+        ("preparation", "retained checked corpus preparation commitment differs"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            release._read_retained_checked_corpus_occurrences(_retained_archive_changed_metadata(archive, field))
 
     capsys.readouterr()
     rc = cli.main(args)

@@ -856,6 +856,7 @@ class LegalProofRecord:
         if expected_context is None:
             raise LegalProofCacheError("proof reuse requires an explicit expected_context")
         context = _proof_context(expected_context)
+        context_bytes = _canonical_bytes(context)
         artifact = self.formalization_artifact()
         bindings = {item["receipt_digest"]: item for item in self.proof_bindings}
         matches = tuple(receipt for receipt in headers
@@ -864,12 +865,15 @@ class LegalProofRecord:
                         and _binding_authority_matches_context(bindings[receipt.digest], context)
                         and _binding_matches_compiler_request(bindings[receipt.digest])
                         and _claim_covers_obligation_sources(bindings[receipt.digest], artifact, receipt.obligation_id)
-                        and _canonical_bytes(_json_ready(bindings[receipt.digest]["context"])) == _canonical_bytes(context))
+                        and _canonical_bytes(_json_ready(bindings[receipt.digest]["context"])) == context_bytes)
         if not matches:
             raise LegalProofIntegrityError("no proved obligation matches the expected reuse context")
-        # Caller context/selector reads can interleave with shallow record
-        # mutations after the initial check. Revalidate before publishing reuse.
+        # Recheck both the closed evidence and the caller's context after replay.
         self.verify_integrity()
+        if _canonical_bytes(_proof_context(expected_context)) != context_bytes:
+            raise LegalProofIntegrityError("reuse context changed during proof replay")
+        # The closing context read may itself touch caller-owned record data.
+        self._checked_envelope()
         return matches
 
     def _formal_obligation_coverage(self) -> dict[str, Any]:

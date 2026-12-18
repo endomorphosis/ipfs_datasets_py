@@ -42,6 +42,7 @@ from benchmarks.semantic_roundtrip.holdout_evaluation import (
     render_holdout_results_markdown,
     run_one_shot_blind_evaluation,
     score_cases_for_role,
+    score_pilot_non_regression,
     split_runtime_and_scorer_views,
     validate_identities_for_access,
     vocabulary_from_gold_ir,
@@ -617,6 +618,58 @@ def test_one_shot_evaluation_cannot_promote_on_incomplete_baseline(tmp_path: Pat
     baseline = report["holdout_remeasure"]["baseline"]
     assert baseline["aggregates"]["semantic_scored_count"] == 3
     assert baseline["aggregates"]["case_count"] == 4
+
+
+@pytest.mark.parametrize("timed_out", [False, True], ids=["complete", "one-timeout"])
+def test_pilot_non_regression_requires_the_entire_frozen_population(timed_out: bool) -> None:
+    from benchmarks.semantic_roundtrip.holdout_baseline import score_deterministic_case
+    from benchmarks.semantic_roundtrip.residual_catalog import PILOT_CASE_IDS
+
+    failed_id = PILOT_CASE_IDS[0]
+
+    class TimedOutConstructor:
+        def construct(self, request):
+            raise TimeoutError("fictional constructor exceeded its wall-clock bound")
+
+    def score(case):
+        if timed_out and case.case_id == failed_id:
+            return score_deterministic_case(case, constructor=TimedOutConstructor())
+        return score_deterministic_case(case)
+
+    pilot = score_pilot_non_regression(repo_root=ROOT, scorer=score)
+    assert [record["case_id"] for record in pilot["cases"]] == list(PILOT_CASE_IDS)
+    assert pilot["mean_end_to_end"] == 0.0
+    assert pilot["per_case"][failed_id]["evaluation_status"] == (
+        "runtime_failed" if timed_out else "semantic_scored"
+    )
+    assert pilot["per_case"][failed_id]["non_regressed"] is (not timed_out)
+    assert pilot["non_regressed"] is (not timed_out)
+    decision = decide_holdout_outcome(
+        paired={"e2e_beats_baseline_ci_high_lt_0": True},
+        gates={"full_gates_pass": True},
+        pilot_non_regression=pilot,
+        powered=True,
+        promotion_eligible=True,
+        evidence_complete=True,
+        exploratory=False,
+    )
+    assert decision["production_promotion_authorized"] is (not timed_out)
+
+
+@pytest.mark.parametrize("field", ["case_id", "case_cid"])
+def test_pilot_non_regression_refuses_a_different_case_identity(field: str) -> None:
+    from benchmarks.semantic_roundtrip.holdout_baseline import score_deterministic_case
+
+    def score(case):
+        record = score_deterministic_case(case)
+        record[field] = (
+            "different-pilot" if field == "case_id"
+            else cid_for_dag_json({"case_id": "different-pilot"})
+        )
+        return record
+
+    with pytest.raises(HoldoutEvaluationError, match="pilot score does not match scheduled case"):
+        score_pilot_non_regression(repo_root=ROOT, scorer=score)
 
 
 def test_score_cases_for_role_attaches_namespace_and_strips_private_keys() -> None:

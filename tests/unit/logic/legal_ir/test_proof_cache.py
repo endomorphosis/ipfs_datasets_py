@@ -4213,6 +4213,66 @@ def test_proof_reuse_rechecks_record_after_expected_context_read(change: str) ->
     assert record.content_cid == original_cid
 
 
+@pytest.mark.parametrize("change", ["unchanged", "key-order", "interpretation", "dependency"])
+def test_proof_reuse_rechecks_selected_context_after_closing_evidence_replay(monkeypatch, change):
+    from ipfs_datasets_py.logic.legal_ir import proof_cache
+
+    record, _, receipt, _, original = _bound_record()
+    context = deepcopy(original)
+    closing_replays = []
+    validate = proof_cache._validate_proof_binding
+
+    def validate_then_observe(*args, **kwargs):
+        value = validate(*args, **kwargs)
+        closing_replays.append(value["context"])
+        if len(closing_replays) == 2:
+            if change == "key-order":
+                reversed_context = dict(reversed(tuple(context.items())))
+                context.clear()
+                context.update(reversed_context)
+            elif change == "interpretation":
+                context["interpretation_digest"] = stable_digest({"fictional_interpretation": 2})
+            elif change == "dependency":
+                context["dependency_versions"]["fictional-definition"] = stable_digest({"definition": 2})
+        return value
+
+    monkeypatch.setattr(proof_cache, "_validate_proof_binding", validate_then_observe)
+    if change in {"interpretation", "dependency"}:
+        with pytest.raises(LegalProofIntegrityError, match="reuse context changed during proof replay"):
+            record.theorem_receipt_results(expected_context=context, obligation_id=receipt.obligation_id)
+        assert stable_digest(original) != stable_digest(context)
+    else:
+        assert record.theorem_receipt_results(expected_context=context, obligation_id=receipt.obligation_id) == (receipt,)
+        assert stable_digest(original) == stable_digest(context)
+    assert closing_replays == [original, original]
+    assert record.verify_integrity() is record
+
+
+def test_closing_context_read_cannot_change_the_replayed_proof_record():
+    from collections.abc import Mapping
+
+    record, _, receipt, _, context = _bound_record()
+    reads = []
+
+    class ClosingContextRead(Mapping):
+        def __iter__(self):
+            reads.append(None)
+            if len(reads) == 2:
+                record.theorem_receipts[0]["assumption_ids"].append("assumption:closing-read")
+            return iter(context)
+
+        def __len__(self):
+            return len(context)
+
+        def __getitem__(self, key):
+            return context[key]
+
+    with pytest.raises(LegalProofIntegrityError, match="envelope mutated"):
+        record.theorem_receipt_results(
+            expected_context=ClosingContextRead(), obligation_id=receipt.obligation_id)
+    assert len(reads) == 2
+
+
 @pytest.mark.parametrize("field", [None, "assumptions", "proof_obligations"])
 @pytest.mark.parametrize("lookup_type", ["cid", "source", "profile"])
 def test_cache_lookup_rechecks_envelope_after_bound_evidence_replay(monkeypatch, field, lookup_type):

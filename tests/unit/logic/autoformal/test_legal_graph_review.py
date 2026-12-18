@@ -224,6 +224,38 @@ def test_unrelated_stale_artifact_does_not_block_the_selected_declared_closure(c
     assert assess(case)["review_prerequisites_satisfied_under_selected_trust"] is True
 
 
+@pytest.mark.parametrize("supplied", ["omitted", "matching", "contradictory", "unrelated"])
+def test_required_dependency_body_agrees_with_current_digest_observation(case, supplied):
+    current_body = b"Fictional authority, selected version."
+    changed_body = b"Fictional authority, another version."
+    dependency_id = "fixture:independent" if supplied == "unrelated" else "fixture:authority"
+    current_sha256 = hashlib.sha256(current_body).hexdigest()
+    artifacts = deepcopy(case["manifest"]["artifacts"])
+    for row in artifacts:
+        if row["artifact_id"] == dependency_id:
+            row["artifact_sha256"] = current_sha256
+    manifest = dependencies.build_dependency_manifest(artifacts, case["manifest"]["edges"],
+        expected_artifact_ids=case["manifest"]["expected_artifact_ids"])
+    case["manifest"] = manifest
+    case["observed_artifacts"][dependency_id] = current_sha256
+    case["builder"]["expected_manifest_sha256"] = manifest["manifest_sha256"]
+    case["subject"] = review.build_review_subject(case["graph"], case["packet"], manifest, **case["builder"])
+    for claim in case["reviews"]:
+        claim["subject"] = deepcopy(case["subject"])
+    case["registry"]["mode"] = case["policy"]["mode"] = "external_pinned_trust"
+    refresh(case)
+
+    if supplied != "omitted":
+        case["evidence"][dependency_id] = current_body if supplied == "matching" else changed_body
+
+    result = assess(case)
+    assert result["authenticated_evidence_count"] == 2
+    assert result["review_prerequisites_satisfied_under_selected_trust"] is (supplied != "contradictory")
+    assert ("required_dependency_closure_not_current" in result["blockers"]) is (supplied == "contradictory")
+    assert result["accepted_view_eligible"] is False
+    assert result["admitted"] is False
+
+
 def test_dropped_dependency_even_resealed_subject_and_resigned_reviews_is_refused(case):
     case["subject"]["required_dependency_ids"].pop()
     case["subject"]["dependency_artifacts"].pop()
