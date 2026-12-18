@@ -1540,3 +1540,49 @@ def test_exact_train_section_cli_requires_the_loaded_split(tmp_path, monkeypatch
         script.main(base)
     assert exc.value.code == 2 and not dest.exists()
     assert "missing verified training split" in capsys.readouterr().err
+
+
+def test_isolated_child_review_cli_needs_lookup_and_never_enters_training(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from tests.unit.logic.autoformal.test_uscode_source_coordinates import _section, _view_archive, _view_row
+
+    module = _module()
+    archive = tmp_path / "observed.zip"
+    archive.write_bytes(_view_archive(
+        monkeypatch, _section('Visit <ref href="/us/usc/t39/s7/a">seven</ref>.') +
+        '<section identifier="/us/usc/t39/s7">See <ref>prior</ref>.'
+        '<subsection identifier="/us/usc/t39/s7/a"><num>(a)</num><content>Été.</content>'
+        '</subsection></section>',
+    ))
+    origin = _view_row("Visit .")
+    target = _view_row("See .\n(a) Été.", "b", "7")
+    calls = []
+
+    def exact(keys, **opts):
+        calls.append(keys)
+        assert keys in ([origin["legal_id"]], [target["legal_id"]]) and opts["release_root"] == tmp_path
+        return {"release_id": origin["release_id"], "occurrences": {keys[0]: 1}, "missing": [],
+                "results": [origin if keys == [origin["legal_id"]] else target], "fetch_trace": {}}
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", exact)
+    out = tmp_path / "result.json"
+    args = ["--legal-id", origin["legal_id"], "--graphrag-revision", "91ca1838853ac82d7a12dd4ab47d9686f47667f9",
+            "--graphrag-root", str(tmp_path), "--retrieve-only", str(out), "--review-uslm-children"]
+    lookup = ["--lookup-uslm-targets"]
+    comparison = ["--compare-uslm", str(archive)]
+    for extra in ([], lookup, comparison, lookup + comparison + ["--train-split", "a", "b", "c", "d"]):
+        with pytest.raises(SystemExit):
+            module.main(args + extra)
+        assert not calls and not out.exists()
+    assert module.main(args + comparison + lookup) == 0
+    assert calls == [[origin["legal_id"]], [target["legal_id"]]]
+    page = json.loads(out.read_bytes())
+    assert page["results"] == [origin] and page["uslm_target_lookup"]["documents"] == {target["legal_id"]: [target]}
+    ref, = page["uslm_target_lookup"]["references"]
+    assert ref["passage_status"] == "different_target_body" and "passage" not in ref
+    child = ref["child_review"]
+    assert child["status"] == "located_for_review" and child["requires_review"]
+    value = child["interval"]
+    assert target["text"][value["char_start"]:value["char_end"]] == "(a) Été."
+    assert not child["training_qualified"] and not child["context_complete"]

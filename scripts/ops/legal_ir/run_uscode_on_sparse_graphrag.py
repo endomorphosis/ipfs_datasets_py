@@ -262,6 +262,7 @@ def _compare_uslm(result: dict, args: argparse.Namespace) -> dict:
         data = f.read(_HOUSE_COMPARISON_ARCHIVE[0] + 1)
     return review_uscode_retrieval(
         result, house_archive=data, lookup_targets=args.lookup_uslm_targets,
+        review_children=args.review_uslm_children,
         release_root=args.graphrag_root, cache_dir=args.graphrag_cache,
     )
 
@@ -347,6 +348,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                         help="Include one-hop graph evidence and separately hydrate declared citations.")
     parser.add_argument("--compare-uslm", type=Path, metavar="ZIP",
                         help="Compare hits and citations against the pinned historical House XML without editing them.")
+    parser.add_argument("--review-uslm-children", action="store_true",
+                        help="Review intact children separately when their section omits references elsewhere.")
     parser.add_argument("--lookup-uslm-targets", action="store_true",
                         help="Look up one hop of explicit House section IDs in the same annotated release.")
     parser.add_argument("--retrieve-only", type=Path,
@@ -402,6 +405,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.review_uslm_children and not args.lookup_uslm_targets:
+        parser.error("--review-uslm-children requires --lookup-uslm-targets")
     if args.definition_term is not None:
         allowed = {"definition_term", "similar_to_entry", "graphrag_root", "graphrag_repo_id",
                    "graphrag_revision", "train_split", "retrieve_only", "with_graph", "top_k"}

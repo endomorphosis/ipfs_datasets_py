@@ -1276,3 +1276,140 @@ def test_section_wording_partial_matches_never_receive_a_selector(quote_release)
     none = ingest.retrieve_uscode_quotes(["absent"], **quote_release, locate_by_section=True,
                                          with_graph=True, locate_spans=True)
     assert none["section_quote_locations"] == []
+
+
+def _isolated_page(monkeypatch, markup, text, ids=("b/1",), **kwargs):
+    ref = " ".join(f'<ref href="/us/usc/t39/s7/{suffix}">rule</ref>' for suffix in ids)
+    z = _view_archive(monkeypatch, _section(f"Read {ref}.") + markup)
+    origin = _review_page(_view_row("Read ."))
+    target = _view_row(text, "b", "7")
+    expected = deepcopy((origin, target))
+    calls = []
+
+    def sections(keys, **opts):
+        calls.append(keys)
+        return {**_review_page(target), "occurrences": {target["legal_id"]: 1},
+                "missing": [], "fetch_trace": {}}
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", sections)
+    result = ingest.review_uscode_retrieval(
+        origin, house_archive=z, release_root="local", lookup_targets=True, **kwargs,
+    )
+    assert calls == [[target["legal_id"]]]
+    assert (origin, target) == expected
+    lookup = result["uslm_target_lookup"]
+    assert not any(lookup[k] for k in ("published_graph_modified", "proof_authority", "legal_authority",
+                                       "subsection_resolved", "training_qualified"))
+    assert not result["source_comparison"]["source_text_replaced"]
+    assert lookup["documents"] == {target["legal_id"]: [target]}
+    assert [r["gap_index"] for r in lookup["references"]] == list(range(len(ids)))
+    return lookup
+
+
+def test_isolated_child_review_is_additive_and_keeps_repeated_unicode_offsets(monkeypatch):
+    body = ('<section identifier="/us/usc/t39/s7"><heading>§ 7. Été 𐐀</heading>'
+            '<subsection identifier="/us/usc/t39/s7/a">Use <ref href="/us/usc/t39/s6">six</ref>.'
+            '<paragraph>(1) 東京 shall act.</paragraph></subsection>'
+            '<subsection identifier="/us/usc/t39/s7/b"><paragraph identifier="/us/usc/t39/s7/b/1">'
+            '<num>(1)</num><content>東京 shall act.</content></paragraph>'
+            '<paragraph identifier="/us/usc/t39/s7/b/2">See <ref>provision</ref>.</paragraph>'
+            '</subsection></section>')
+    text = "§ 7. Été 𐐀\nUse . (1) 東京 shall act.\n(1)\t東京 \r\nshall act. \nSee ."
+    ids = ("a", "b/1", "b/2", "b/1")
+    normal = _isolated_page(monkeypatch, body, text, ids)
+    assert normal == _isolated_page(monkeypatch, body, text, ids, review_children=False)
+    assert all(x["passage_status"] == "different_target_body" and "child_review" not in x
+               and "passage" not in x for x in normal["references"])
+    lookup = _isolated_page(monkeypatch, body, text, ids, review_children=True)
+    assert lookup.pop("child_review_profile") == "uscode-isolated-child-review/v1"
+    left, selected, right, repeat = [x.pop("child_review") for x in lookup["references"]]
+    assert lookup == normal and selected == repeat
+    assert left["status"] == right["status"] == "reference_in_child"
+    assert "interval" not in left and "interval" not in right
+    assert selected["status"] == "located_for_review"
+    assert selected["parent_comparison"] == "matches_after_omitting_references"
+    assert selected["parent_reference_count"] == 2
+    assert selected["parent_text_sha256"] == hashlib.sha256(text.encode()).hexdigest()
+    assert selected["requires_review"] and not selected["training_qualified"] and not selected["context_complete"]
+    interval = selected["interval"]
+    assert interval["target_entry_cid"] == "sha256:" + "b" * 64
+    assert interval["xml_child_path"] == [2, 0] and interval["xml_kind"] == "paragraph"
+    assert interval["member"] == "usc39.xml" and len(interval["member_sha256"]) == 64
+    assert not interval["context_complete"] and selected["identifier"] == "/us/usc/t39/s7/b/1"
+    lo, hi = text.rindex("(1)"), text.index(". \nSee") + 1
+    assert (interval["char_start"], interval["char_end"]) == (lo, hi)
+    assert (interval["byte_start"], interval["byte_end"]) == (len(text[:lo].encode()), len(text[:hi].encode()))
+    assert interval["text_sha256"] == hashlib.sha256(text[lo:hi].encode()).hexdigest()
+    assert selected["normalized_child_sha256"] == hashlib.sha256("(1) 東京 shall act.".encode()).hexdigest()
+
+
+@pytest.mark.parametrize("val", [0, 1, None, "yes", [], True])
+def test_isolated_child_review_requires_explicit_target_lookup_and_boolean(monkeypatch, val):
+    z = _view_archive(monkeypatch, _section('Read <ref href="/us/usc/t39/s7/a">rule</ref>.'))
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lambda *a, **kw: pytest.fail("must not load"))
+    with pytest.raises(ValueError, match="review_children"):
+        ingest.review_uscode_retrieval(_review_page(_view_row("Read .")), house_archive=z,
+                                       lookup_targets=val is not True, review_children=val)
+
+
+@pytest.mark.parametrize("anc,extra,inside,expected", [
+    (' status="repealed"', "", "A", "unsupported_target_path"),
+    (' identifier="/us/usc/t39/s7/a"', "", "A", "unsupported_target_path"),
+    ("", ' status="transferred"', "A", "unsupported_target_path"),
+    ("", "", '<content status="repealed">A</content>', "status_in_child"),
+    ("", "", '<ref/>A', "reference_in_child"),
+    ("", "", 'A<ref> </ref>', "reference_in_child"),
+    ("", "", "<ref>one</ref>A", "reference_in_child"),
+    ("", "", "A<ref>two</ref>", "reference_in_child"),
+    ("", "", "<content>A<ref>value</ref></content>", "reference_in_child"),
+    ("", "", "<notes>A</notes>", "unsupported_child_content"),
+    ("", "", "<sourceCredit>A</sourceCredit>", "unsupported_child_content"),
+    ("", "", '<foreign:ref xmlns:foreign="urn:test">A</foreign:ref>', "unsupported_child_content"),
+])
+def test_isolated_child_review_excludes_subtree_gaps_and_status(monkeypatch, anc, extra, inside, expected):
+    body = ('<section identifier="/us/usc/t39/s7">Else <ref>value</ref>.'
+            f'<subsection{anc}><paragraph identifier="/us/usc/t39/s7/b/1"{extra}>{inside}</paragraph>'
+            '</subsection></section>')
+    lookup = _isolated_page(monkeypatch, body, "Else . A", review_children=True)
+    request, = lookup["references"]
+    assert request["passage_status"] == "different_target_body"
+    assert request["child_review"]["status"] == expected
+    assert "passage" not in request and "interval" not in request["child_review"]
+
+
+@pytest.mark.parametrize("before,after,answer", [
+    ('<ref>outside</ref>', '', 'touching_reference'),
+    ('', '<ref>outside</ref>', 'touching_reference'),
+    ('<ref>one</ref><ref>two</ref>', '', 'touching_reference'),
+    ('<paragraph identifier="/us/usc/t39/s7/b/1"/>', '', 'no_unique_identifier'),
+    ('', '<notes><paragraph identifier="/us/usc/t39/s7/b/1">out</paragraph></notes>', 'no_unique_identifier'),
+])
+def test_isolated_child_review_refuses_shared_boundaries_and_hidden_duplicates(monkeypatch, before, after, answer):
+    body = ('<section identifier="/us/usc/t39/s7">Else <ref>value</ref>.'
+            f'{before}<paragraph identifier="/us/usc/t39/s7/b/1">A</paragraph>{after}</section>')
+    request, = _isolated_page(monkeypatch, body, "Else . A", review_children=True)["references"]
+    assert request["child_review"]["status"] == answer and "interval" not in request["child_review"]
+
+
+@pytest.mark.parametrize("text,markup,expected", [
+    ("Else . AB", "Else <ref>citation</ref>.", "different_target_body"),
+    ("Else . A B", "Other <ref>citation</ref>.", "different_target_body"),
+    ("Else citation. A B", "Else <ref>citation</ref>.", "target_has_references"),
+    ("Else now. A B", "Else now.", "located_in_matched_body"),
+])
+def test_isolated_child_review_never_relaxes_spacing_or_overwrites_normal_anchors(monkeypatch, text, markup, expected):
+    body = ('<section identifier="/us/usc/t39/s7">' + markup +
+            '<paragraph identifier="/us/usc/t39/s7/b/1">A B</paragraph></section>')
+    ordinary = _isolated_page(monkeypatch, body, text)["references"]
+    request, = _isolated_page(monkeypatch, body, text, review_children=True)["references"]
+    assert [request] == ordinary and request["passage_status"] == expected
+    assert "child_review" not in request
+
+
+def test_isolated_child_review_excludes_repeated_sections_and_empty_children(monkeypatch):
+    body = ('<section identifier="/us/usc/t39/s7">Else <ref>omitted</ref>.'
+            '<paragraph identifier="/us/usc/t39/s7/b/1"> </paragraph></section>')
+    request, = _isolated_page(monkeypatch, body, "Else .", review_children=True)["references"]
+    assert request["child_review"]["status"] == "empty_target" and "interval" not in request["child_review"]
+    repeated, = _isolated_page(monkeypatch, body * 2, "Else .", review_children=True)["references"]
+    assert repeated["passage_status"] == "no_unique_section" and "child_review" not in repeated

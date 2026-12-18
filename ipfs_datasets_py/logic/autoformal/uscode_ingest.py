@@ -1763,26 +1763,76 @@ def _reference_requests(review, primary):
     return requests, keys
 
 
-def _passage_intervals(section, text, targets, member, digest, entry_cid):
+def _review_child_text(node, start, end, boundaries, text):
+    """Check the entire indicated subtree against one structurally selected interval."""
+    for item in node.iter():
+        if item.tag == _USLM + "ref":
+            return {"status": "reference_in_child"}
+        if item.get("status") is not None:
+            return {"status": "status_in_child"}
+        if not item.tag.startswith(_USLM) or item.tag[len(_USLM):] in {
+            "section", "notes", "note", "sourceCredit", "quotedStructure",
+        }:
+            return {"status": "unsupported_child_content"}
+    if start == end:
+        return {"status": "empty_target"}
+    # Even an outside reference could be adjacent to the first or last
+    # character. Do not choose which side of that gap supplies context.
+    if start in boundaries or end in boundaries:
+        return {"status": "touching_reference"}
+    full, _, labels = _reference_views(node)
+    if labels or full != _clean(text):
+        return {"status": "child_text_difference"}
+    return {"status": "located_for_review", "normalized_child_sha256": hashlib.sha256(full.encode()).hexdigest()}
+
+
+def _passage_intervals(section, text, targets, member, digest, entry_cid, *, review_children=False):
     """Locate literal USLM children only in an otherwise matching body.
 
     Use ordered non-whitespace offsets, not substring search. Boundaries trim
     leading and trailing whitespace but keep every interior indexed byte.
+    An optional comparison for intact children in a reference-elided parent
+    preserves the ordinary refusal and never supplies a passage.
     """
+    from collections import Counter
+
     selectors = {href: [] for href in targets}
-    full, _, labels = _reference_views(section, selectors=selectors)
-    if full != _clean(text):
-        return {href: {"passage_status": "different_target_body"} for href in targets}
-    if labels:
-        return {href: {"passage_status": "target_has_references"} for href in targets}
+    full, elided, labels = _reference_views(section, selectors=selectors)
+    observed = _clean(text)
+    isolated = review_children and bool(labels) and observed == elided and observed != full
+    if not isolated:
+        if full != observed:
+            return {href: {"passage_status": "different_target_body"} for href in targets}
+        if labels:
+            return {href: {"passage_status": "target_has_references"} for href in targets}
 
     offsets = sorted({x for matches in selectors.values() for _, a, b in matches for x in (a, b)})
     gaps = dict(zip(offsets, _reference_gaps(text, [(off, {}) for off in offsets]), strict=True))
     allowed = {_USLM + s for s in ("subsection", "paragraph", "subparagraph", "clause", "subclause", "item", "subitem")}
+    if isolated:
+        # Include identities hidden in references or editorial material when
+        # checking uniqueness. Those nodes never become interval candidates.
+        identities = Counter(node.get("identifier") for node in section.iter())
+        boundaries = {k for k, _ in labels}
+        parent = {
+            "parent_comparison": "matches_after_omitting_references",
+            "parent_reference_count": len(labels),
+            "parent_text_sha256": hashlib.sha256(text.encode()).hexdigest(),
+            "parent_full_view_sha256": hashlib.sha256(full.encode()).hexdigest(),
+            "parent_elided_view_sha256": hashlib.sha256(elided.encode()).hexdigest(),
+            "requires_review": True, "context_complete": False, "training_qualified": False,
+        }
+
+    def outcome(identifier, reason):
+        if not isolated:
+            return {"passage_status": reason}
+        return {"passage_status": "different_target_body",
+                "child_review": dict(parent, identifier=identifier, status=reason)}
+
     answers = {}
     for href, matches in selectors.items():
-        if len(matches) != 1:
-            answers[href] = {"passage_status": "no_unique_identifier"}
+        if len(matches) != 1 or (isolated and identities[href] != 1):
+            answers[href] = outcome(href, "no_unique_identifier")
             continue
         path, a, b = matches[0]
         node = section
@@ -1794,25 +1844,31 @@ def _passage_intervals(section, text, targets, member, digest, entry_cid):
                     or (identifier is not None and identifier != href and not href.startswith(identifier + "/"))):
                 valid = False
         if not valid:
-            answers[href] = {"passage_status": "unsupported_target_path"}
-            continue
-        if a == b:
-            answers[href] = {"passage_status": "empty_target"}
+            answers[href] = outcome(href, "unsupported_target_path")
             continue
         lo, hi = gaps[a]["char_end"], gaps[b]["char_start"]
-        answers[href] = {
-            "passage_status": "located_in_matched_body",
-            "passage": {
-                "member": member, "member_sha256": digest, "xml_child_path": path, "xml_kind": node.tag[len(_USLM):],
-                "target_entry_cid": entry_cid, "char_start": lo, "char_end": hi,
-                "byte_start": gaps[a]["byte_end"], "byte_end": gaps[b]["byte_start"],
-                "text_sha256": hashlib.sha256(text[lo:hi].encode()).hexdigest(), "context_complete": False,
-            },
+        if isolated:
+            review = _review_child_text(node, a, b, boundaries, text[lo:hi])
+            answers[href] = outcome(href, review["status"])
+            if review["status"] != "located_for_review":
+                continue
+        elif a == b:
+            answers[href] = outcome(href, "empty_target")
+            continue
+        interval = {
+            "member": member, "member_sha256": digest, "xml_child_path": path, "xml_kind": node.tag[len(_USLM):],
+            "target_entry_cid": entry_cid, "char_start": lo, "char_end": hi,
+            "byte_start": gaps[a]["byte_end"], "byte_end": gaps[b]["byte_start"],
+            "text_sha256": hashlib.sha256(text[lo:hi].encode()).hexdigest(), "context_complete": False,
         }
+        if isolated:
+            answers[href]["child_review"].update(review, interval=interval)
+        else:
+            answers[href] = {"passage_status": "located_in_matched_body", "passage": interval}
     return answers
 
 
-def _locate_uslm_passages(house_archive, requests, documents):
+def _locate_uslm_passages(house_archive, requests, documents, *, review_children=False):
     """Attach mechanical locators to unique, below-section target occurrences."""
     from collections import defaultdict
 
@@ -1834,7 +1890,10 @@ def _locate_uslm_passages(house_archive, requests, documents):
                 answers[key] = {}
                 continue
             row, = documents[key]
-            answers[key] = _passage_intervals(section, row["text"], targets[key], member, digest, row["entry_cid"])
+            answers[key] = _passage_intervals(
+                section, row["text"], targets[key], member, digest, row["entry_cid"],
+                review_children=review_children,
+            )
     for request in requests:
         if request["status"] == "single_occurrence" and request["below_section"]:
             request.update(answers.get(request["legal_id"], {}).get(request["href"], {
@@ -1844,6 +1903,7 @@ def _locate_uslm_passages(house_archive, requests, documents):
 
 def review_uscode_retrieval(
     result: Mapping[str, Any], *, house_archive: bytes, lookup_targets: bool = False,
+    review_children: bool = False,
     release_root: Any | None = None, cache_dir: Any | None = None,
 ) -> dict[str, Any]:
     """Return separate review evidence for an unfiltered, direct-root result.
@@ -1854,7 +1914,14 @@ def review_uscode_retrieval(
     evidence and matching text exist. The slice does not establish context
     or legal applicability. No label becomes part of the indexed text,
     ranking or published graph.
+
+    With lookup_targets=True, review_children=True can separately locate a
+    child without USLM ref tags in a parent matching only after elision.
+    The strict passage_status stays unchanged. Such a parent never supplies
+    a passage or a training target.
     """
+    if type(review_children) is not bool or (review_children and lookup_targets is not True):
+        raise ValueError("review_children must be a boolean and requires target lookup when enabled")
     if (not isinstance(result, Mapping) or "population" in result or type(lookup_targets) is not bool
             or not isinstance(result.get("results"), list) or not isinstance(result.get("cited_documents", {}), Mapping)):
         raise ValueError("expected one unfiltered published search or section response")
@@ -1911,11 +1978,14 @@ def review_uscode_retrieval(
             matches = documents[request["legal_id"]]
             request["status"] = ("missing" if not matches else
                                  "single_occurrence" if len(matches) == 1 else "multiple_occurrences")
-    _locate_uslm_passages(house_archive, requests, documents)
-    return {"source_comparison": review, "uslm_target_lookup": {
+    _locate_uslm_passages(house_archive, requests, documents, review_children=review_children)
+    lookup = {
         "schema": "uscode-uslm-section-lookup/v1", "release_id": review["release_id"],
         "house_archive_sha256": review["house_archive_sha256"], "references": requests,
         "documents": documents, "fetch_trace": trace, "subsection_resolved": False,
         "published_graph_modified": False, "proof_authority": False, "legal_authority": False,
         "training_qualified": False,
-    }}
+    }
+    if review_children:
+        lookup["child_review_profile"] = "uscode-isolated-child-review/v1"
+    return {"source_comparison": review, "uslm_target_lookup": lookup}

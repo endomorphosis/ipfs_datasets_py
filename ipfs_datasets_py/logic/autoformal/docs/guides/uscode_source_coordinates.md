@@ -1382,6 +1382,74 @@ Keep the comparison out of training. Exact lookup with a supplied
 identifier measures retrieval plumbing. It cannot measure whether a
 model independently recovered the missing reference.
 
+## Inspect an intact passage in a section with gaps
+
+A cited section can have gaps elsewhere while the particular paragraph
+is still present. To check the paragraph separately, use the same pinned
+House XML archive, indexed release and local lookup as above.
+
+```bash
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --legal-id usc:us:20:7173 --compare-uslm "$HOUSE_ZIP" \
+  --lookup-uslm-targets --review-uslm-children \
+  --retrieve-only "$OUT/child-review.json"
+```
+
+The equivalent API option is `review_children=True` on
+`uscode_ingest.review_uscode_retrieval` with `lookup_targets=True`.
+The extra result is available under `uslm_target_lookup` with
+`child_review_profile` equal to `uscode-isolated-child-review/v1`.
+A link can still have `passage_status=different_target_body` and no
+`passage` while including a separate `child_review` for inspection.
+Omitting the option preserves the previous result format.
+
+```python
+import hashlib
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    checked = json.load(f)["uslm_target_lookup"]
+assert checked["child_review_profile"] == "uscode-isolated-child-review/v1"
+for link in checked["references"]:
+    obs = link.get("child_review")
+    if obs is None:
+        continue
+    if obs["status"] != "located_for_review":
+        print(link["href"], obs["status"])
+        continue
+    at = obs["interval"]
+    row, = checked["documents"][link["legal_id"]]
+    assert row["entry_cid"] == at["target_entry_cid"]
+    text = row["text"]
+    selected = text[at["char_start"]:at["char_end"]]
+    raw = text.encode()[at["byte_start"]:at["byte_end"]]
+    assert selected.encode() == raw
+    assert hashlib.sha256(raw).hexdigest() == at["text_sha256"]
+    print(link["href"], selected)
+```
+
+The example checked five links. Three met the additional comparison
+criteria. Two had XML reference tags inside the requested passage and
+were withheld. The other identified `/us/usc/t20/s7174/h` at Unicode
+positions [6466, 6577) and UTF-8 bytes [6479, 6590). The result retains
+the exact indexed layout.
+
+The cited section must match only after omitting the marked references
+and normalizing whitespace. A unique identifier and supported path must
+select an intact subtree. The check rejects status markers, unsupported
+content, internal reference tags, empty text, adjacent reference gaps
+and text differences. Parent context remains incomplete. Plain language
+can still refer to a missing definition, paragraph or exception.
+
+The separate comparison examined 1,881 links. It located 836 for review,
+covering 641 distinct intervals in 514 indexed entries. The other 1,045
+included 1,027 with a reference inside the requested passage. The 430
+strict intervals above remain separate. Of the additional 836 links,
+306 crossed split boundaries. Keep this comparison separate from model
+training and evaluation. The adapter neither changes the published graph
+nor establishes the legal effect of a passage.
+
 ## Validate exact source coordinates
 
 `logic.autoformal.uscode_ingest` owns the new, explicitly selected coordinate inventory and its replay validator. Historical `inventory_uscode_documents` output and span identity recipes stay unchanged. This is a source mapping contract; it does not change sentence boundaries or qualify an interpretation.

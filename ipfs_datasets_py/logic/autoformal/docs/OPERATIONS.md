@@ -10,6 +10,12 @@ and per-job logs in the existing workspace outside the release. Preserve
 every `entry_cid` when a section number resolves to several texts.
 The search result has no review, proof or training authority.
 
+For [optional passage inspection](guides/uscode_source_coordinates.md#inspect-an-intact-passage-in-a-section-with-gaps),
+pair `--review-uslm-children` with `--lookup-uslm-targets` and the
+pinned `--compare-uslm` archive. Use unrestricted local retrieval only.
+Keep the resulting comparison outside training and scoring, including
+cases where both entries are in the training split.
+
 For [exact training lookups](guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split),
 use the frozen source inventory and partition pins with the local release.
 An empty response preserves the requested population. Do not silently

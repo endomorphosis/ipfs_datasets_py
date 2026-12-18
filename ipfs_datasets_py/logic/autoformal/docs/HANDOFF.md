@@ -1,5 +1,15 @@
 # Current handoff
 
+## Inspect references in incomplete sections
+
+Use the [optional child review](guides/uscode_source_coordinates.md#inspect-an-intact-passage-in-a-section-with-gaps)
+to inspect a requested passage even when its section lost references
+elsewhere. Keep the 641 distinct locations separate from the 430 strict
+matches. Of the 641, a lexical check flagged 197 with numbered parts
+such as paragraph references. Do not infer completeness from a clean
+slice. The local ordinary and native runs passed 3,491 distinct tests
+after counting the 674 shared identities once.
+
 ## Reproduce training section lookups
 
 Use [the filtered example](guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split)
