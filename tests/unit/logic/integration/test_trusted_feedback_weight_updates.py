@@ -2082,6 +2082,113 @@ def test_current_proof_through_training_transaction(samples, monkeypatch, stage,
         assert autoencoder.state.to_dict() == before
 
 
+@pytest.mark.parametrize("change", ["unchanged", "revoked", "superseded"])
+@pytest.mark.parametrize("stage", [
+    "auxiliary-input", "auxiliary-final-sample", "primary-input",
+    "primary-before-commit", "primary-final-sample",
+])
+def test_checked_feedback_requires_current_selection_through_update(samples, monkeypatch, stage, change):
+    from copy import deepcopy
+    from dataclasses import replace
+
+    train, holdout = samples
+    versions = _versions()
+    record, target = _current_feedback_fixture(deepcopy(train), versions)
+    obligation_id = target.obligation_id
+    selected = {obligation_id: target}
+    calls = []
+
+    def change_selection():
+        if calls:
+            return
+        calls.append(stage)
+        if change == "revoked":
+            selected.pop(obligation_id, None)
+        elif change == "superseded":
+            selected[obligation_id] = replace(
+                target, reviewed_target_sha256="f" * 64, expected_feedback_record_id="",
+                legal_proof_record=None, current_sample=None, expected_artifact_digest="",
+                expected_legal_proof_digest="", expected_proof_receipt_digest="",
+                expected_proof_context=None,
+            )
+
+    class Step(float):
+        def __float__(self):
+            change_selection()
+            return super().__float__()
+
+    if stage.endswith("final-sample"):
+        active = False
+        completed_reads = 0
+        original_check = ProofFeedbackTrainingTarget.selected_sample_is_current
+
+        class Metadata(dict):
+            def items(self):
+                if active:
+                    change_selection()
+                return super().items()
+
+        def check_sample(self):
+            nonlocal active, completed_reads
+            completed_reads += 1
+            # The primary lane has a pre-update check and a nested
+            # auxiliary check before its own final check.
+            active = completed_reads == (1 if stage.startswith("auxiliary") else 3)
+            try:
+                return original_check(self)
+            finally:
+                active = False
+
+        sample = target.current_sample
+        target = replace(
+            target, current_sample=replace(
+                sample, modal_ir=replace(sample.modal_ir, metadata=Metadata(sample.modal_ir.metadata))
+            ),
+        )
+        selected[obligation_id] = target
+        monkeypatch.setattr(ProofFeedbackTrainingTarget, "selected_sample_is_current", check_sample)
+
+    model = AdaptiveModalAutoencoder()
+    before = model.state.to_dict()
+    if stage.startswith("auxiliary"):
+        report = model.train_proof_auxiliary_heads(
+            [record], current_proof_targets=selected, expected_versions=versions,
+            learning_rate=Step(0.01) if stage == "auxiliary-input" else 0.01,
+        )
+        count = report["applied_count"]
+        assert report["skipped_current_target_count"] == int(change != "unchanged")
+    else:
+        if stage == "primary-input":
+            target = _target_with_sample_read(target, change_selection)
+            selected[obligation_id] = target
+        elif stage == "primary-before-commit":
+            original_auxiliary = model.train_proof_auxiliary_heads
+
+            def auxiliary(*args, **kwargs):
+                result = original_auxiliary(*args, **kwargs)
+                assert result["applied_count"] == 1
+                change_selection()
+                return result
+
+            monkeypatch.setattr(model, "train_proof_auxiliary_heads", auxiliary)
+        report = apply_trusted_feedback_weight_updates(
+            model, [record], {train.sample_id: train}, expected_versions=versions,
+            current_proof_targets=selected,
+            ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+        )
+        count = report.applied_count
+        assert report.block_reasons == ({} if change == "unchanged" else {
+            "proof_feedback_current_target_mismatch": 1,
+        })
+
+    assert calls == [stage]
+    assert count == int(change == "unchanged")
+    if change == "unchanged":
+        assert model.state.applied_proof_feedback_ids == [record.record_id]
+    else:
+        assert model.state.to_dict() == before
+
+
 @pytest.mark.parametrize("change", ["unchanged", "obligation", "assumptions", "sample-ir"])
 def test_current_proof_after_repeat_embedding_read(samples, change):
     from copy import deepcopy

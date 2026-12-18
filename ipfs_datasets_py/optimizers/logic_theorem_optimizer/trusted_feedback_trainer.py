@@ -244,7 +244,8 @@ class TrustedFeedbackTrainer:
         )
         if type(enabled) is not bool:
             raise ValueError("production_weight_writes_enabled must be a bool")
-        targets = dict(current_proof_targets or {})
+        live_targets = current_proof_targets if current_proof_targets is not None else {}
+        targets = dict(live_targets)
         items = _feedback_items(feedback)
         step = self.config.learning_rate if learning_rate is None else float(learning_rate)
         if not math.isfinite(step) or step < 0.0 or step > self.config.maximum_learning_rate:
@@ -423,9 +424,7 @@ class TrustedFeedbackTrainer:
                             block("guardrail_blocked_count", "proof_feedback_current_sample_mismatch")
                             continue
                         item = _proof_feedback_learning_payload(proof_record)
-                        if proof_record.positive and not (
-                            target.selected_sample_is_current() and target.selected_proof_is_current()
-                        ):
+                        if not _proof_target_remains_selected(proof_record, target, live_targets):
                             block("guardrail_blocked_count", "proof_feedback_current_target_mismatch")
                             continue
                     updated = self._update_primary(
@@ -455,16 +454,17 @@ class TrustedFeedbackTrainer:
                         self.autoencoder.state,
                         learning_rate=step,
                     )
-                    # Both head updates and their receipt IDs are still tentative.
-                    if proof_record is not None and proof_record.positive and not (
-                        target.selected_sample_is_current() and target.selected_proof_is_current()
-                    ):
-                        block("guardrail_blocked_count", "proof_feedback_current_target_mismatch")
-                        continue
                     # One receipt can cover a sequence of matched updates. Compare
                     # each later transaction with our own last committed result.
                     if expected_state is not None:
                         next_state = self.autoencoder.state.generalizable_copy().state_identity()
+                    # Check current selection while both head updates and
+                    # their receipt IDs can still be discarded together.
+                    if proof_record is not None and not _proof_target_remains_selected(
+                        proof_record, target, live_targets
+                    ):
+                        block("guardrail_blocked_count", "proof_feedback_current_target_mismatch")
+                        continue
                     transaction.commit()
                     if expected_state is not None:
                         expected_state = next_state
@@ -785,6 +785,19 @@ def _normalize_feedback(
                     return {}, None, ()
         item = _proof_feedback_learning_payload(record) | item
     return item, record, guard_layers
+
+
+def _proof_target_remains_selected(
+    record: LegalIRProofFeedbackRecord,
+    target: ProofFeedbackTrainingTarget,
+    current_targets: Mapping[str, ProofFeedbackTrainingTarget],
+) -> bool:
+    # Sample and proof reads may change the caller's current selection.
+    return (
+        not record.positive or (
+            target.selected_sample_is_current() and target.selected_proof_is_current()
+        )
+    ) and current_targets.get(record.obligation_id) is target
 
 
 def _proof_feedback_learning_payload(record: LegalIRProofFeedbackRecord) -> dict[str, Any]:

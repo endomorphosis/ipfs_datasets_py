@@ -1945,6 +1945,20 @@ and an incomplete selection each failed before a closure could be returned.
 The successful case retained pending proof, zero training and evaluation
 masks and no admission. No statutory decision or Native run was involved.
 
+Each source-bound V4 byte replay now authenticates the independently
+pinned admission through its mandatory preservation and graph replay.
+The opening and closing physical checks each run that validator once.
+The coordinator uses the standalone admission check when the delegate
+chain differs from the functions recorded by their defining modules.
+
+The repository pytest configuration passed 33 cases. The two physical
+observations each replaced a pair of admission validations with one.
+The controls covered revoked trust, a rehashed forged report, substitution
+before and after coordinator import, and source history drift after the
+physical descriptors closed. Older signed records retain the producer
+identities they originally authenticated. Current replay requires evidence
+bound to the selected owner generation.
+
 ### Bind the retained law to the physical V4 release namespace
 
 LIR-09 and LIR-21. The official dual-view coordinator now checks the
@@ -11774,6 +11788,15 @@ Reviewed norm admission treats checked corpus occurrence receipts and
 corpus training and evaluation handoffs as machine evidence. They may
 accompany signed reviews. Each obligation and selected definition or
 cross-reference still requires separate evidence of the review process.
+
+Both proof-feedback training paths check that the caller still selects
+the original target after reading its sample and proof. The primary
+trainer discards both tentative head updates and their receipt IDs when
+the selection changes before commit.
+
+Ranked reviewed retrieval applies independently selected formal exclusions
+to the complete packed context. The V3 and V4 preparers refuse a context if
+expanding its governing definitions reintroduces an excluded formal view.
 
 The source-bound Native corpus observer joins the live conditional build to
 the independently selected V4 graph and its verified local corpus rows.

@@ -3887,7 +3887,11 @@ def _source_bound_physical_context_packet(root, *, modal=False):
 @pytest.mark.parametrize("revoked", [False, True], ids=["current", "source-review-revoked"])
 def test_source_bound_physical_v4_joins_current_review_and_exact_viewer(
         source_bound_physical_context_packet, revoked):
-    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_norm_definition_adapter as graphs,
+        legal_release_coordinator_v1 as release,
+        legal_reviewed_norm_admission_v3 as admissions,
+    )
     from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
 
     packet = source_bound_physical_context_packet
@@ -3913,13 +3917,51 @@ def test_source_bound_physical_v4_joins_current_review_and_exact_viewer(
             include_declared_eligibility=True, current_review=current, law_viewer_readback=selected,
             verify_original_law_viewer_readback=verify_original, **options)
 
-    if revoked:
-        with pytest.raises(ValueError, match="current_trust_principal_revoked"):
-            closure()
-        assert seen == []
-        return
+    core = release._validate_uscode_release_byte_closure.__code__
+    validate = admissions.validate_reviewed_norm_admission_v3.__code__
+    graph = graphs._reviewed_graph_operation.__code__
+    replays, active_frames = [], {}
 
-    result = closure()
+    def entered(code, _offset):
+        frame = sys._getframe(1)
+        assert frame.f_code is code
+        if code is core:
+            assert frame.f_locals["_bound_source_options"] is not None
+            observations = []
+            active_frames[id(frame)] = observations
+            replays.append(observations)
+            return
+        caller = frame.f_back
+        ancestor = caller
+        while ancestor is not None and ancestor.f_code is not core:
+            ancestor = ancestor.f_back
+        if ancestor is not None:
+            route = "preservation graph" if caller.f_code is graph else caller.f_code.co_name
+            active_frames[id(ancestor)].append(route)
+
+    monitoring = sys.monitoring
+    tool = next(index for index in range(6) if monitoring.get_tool(index) is None)
+    monitoring.use_tool_id(tool, "source-bound release admission replay")
+    monitoring.register_callback(tool, monitoring.events.PY_START, entered)
+    try:
+        for code in (core, validate):
+            monitoring.set_local_events(tool, code, monitoring.events.PY_START)
+        if revoked:
+            with pytest.raises(ValueError, match="current_trust_principal_revoked"):
+                closure()
+            assert seen == []
+        else:
+            result = closure()
+    finally:
+        for code in (core, validate):
+            monitoring.set_local_events(tool, code, 0)
+        monitoring.register_callback(tool, monitoring.events.PY_START, None)
+        monitoring.free_tool_id(tool)
+
+    # Opening and closing each replay admission under the required graph proof.
+    assert replays == [["preservation graph"], ["preservation graph"]]
+    if revoked:
+        return
     observation = result["current_review_observation"]
     evidence = result["declared_eligibility_evidence"]
     assert result["local_source_cache_entity_bindings_verified"] is True
@@ -5044,8 +5086,13 @@ def test_source_bound_physical_context_replays_both_independent_inputs(source_bo
     assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
 
 
-@pytest.mark.parametrize("damage", ["missing-inputs", "missing-pin", "wrong-pin", "native", "wrong-graph-pin"])
-def test_source_bound_physical_context_refuses_inexact_independent_inputs(source_bound_physical_context_packet, damage):
+@pytest.mark.parametrize("damage", [
+    "missing-inputs", "missing-pin", "wrong-pin", "native", "wrong-graph-pin",
+    "wrong-admission-pin", "forged-admission", "forged-admission-replaced-preservation",
+    "forged-admission-before-release-import",
+])
+def test_source_bound_physical_context_refuses_inexact_independent_inputs(
+        source_bound_physical_context_packet, damage, monkeypatch, tmp_path):
     from ipfs_datasets_py.logic.autoformal import (
         legal_corpus_definition_use_lake_v2 as wire, legal_release_coordinator_v1 as release,
     )
@@ -5065,10 +5112,73 @@ def test_source_bound_physical_context_refuses_inexact_independent_inputs(source
         raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
         pin = hashlib.sha256(raw).hexdigest()
         expected_error = "independent complete reviewed source-bound candidate graph pin differs"
+    elif damage == "wrong-admission-pin":
+        request = dict(packet["request"], pins=dict(packet["request"]["pins"], admission="0" * 64))
+        raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+        pin = hashlib.sha256(raw).hexdigest()
+        expected_error = "independent reviewed admission report pin differs"
+    elif damage in ("forged-admission", "forged-admission-replaced-preservation",
+                   "forged-admission-before-release-import"):
+        from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+        request = dict(packet["request"])
+        offer = packet["control"]["admission"]
+        assert offer["fixture_only"] is offer["semantic_use_eligible"] is True
+        forged = _physical_wire(dict(offer, fixture_only=False))
+        forged_pin = hashlib.sha256(forged).hexdigest()
+        request["pins"] = dict(request["pins"], admission=forged_pin)
+        admission_id = request["component"]["admission"]
+        request["artifacts"] = [
+            dict(row, payload=forged, bytes=len(forged), sha256=forged_pin)
+            if row["artifact_id"] == admission_id else row
+            for row in request["artifacts"]
+        ]
+        if damage == "forged-admission-replaced-preservation":
+            def bypasses_admission_replay(preparation, *args, **kwargs):
+                raise AssertionError("standalone admission must refuse before calling a substitute")
+            monkeypatch.setattr(shared, "validate_reviewed_source_bound_norm_preservation_corpus_v4",
+                                bypasses_admission_replay)
+        raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+        pin = hashlib.sha256(raw).hexdigest()
+        expected_error = "reviewed admission report differs from complete current replay"
     else:
         request = dict(packet["request"], native={})
         raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
         pin = hashlib.sha256(raw).hexdigest()
+    if damage == "forged-admission-before-release-import":
+        request_file = tmp_path / "forged-release.wire"
+        request_file.write_bytes(wire.encode_parent_replay_value_v1({
+            "request_raw": raw, "expected_request_sha256": pin, **options,
+        }))
+        child = """
+import hashlib
+from pathlib import Path
+import sys
+from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+assert "ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1" not in sys.modules
+
+def bypasses_admission_replay(*args, **kwargs):
+    raise AssertionError("standalone admission must refuse before calling a substitute")
+
+shared.validate_reviewed_source_bound_norm_preservation_corpus_v4 = bypasses_admission_replay
+from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+raw = Path(sys.argv[1]).read_bytes()
+args = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=sys.argv[2])
+try:
+    release.validate_reviewed_physical_realization_context_v2(**args)
+except ValueError as error:
+    assert "reviewed admission report differs from complete current replay" in str(error), str(error)
+else:
+    raise AssertionError("forged admission escaped standalone replay")
+"""
+        completed = subprocess.run([sys.executable, "-c", child, str(request_file),
+            hashlib.sha256(request_file.read_bytes()).hexdigest()],
+            cwd=Path(__file__).resolve().parents[4], capture_output=True, text=True, timeout=90)
+        assert completed.returncode == 0, completed.stderr
+        return
     with pytest.raises(ValueError, match=expected_error):
         release.validate_reviewed_physical_realization_context_v2(raw, expected_request_sha256=pin, **options)
 
