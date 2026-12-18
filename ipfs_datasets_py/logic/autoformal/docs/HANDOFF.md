@@ -1,5 +1,20 @@
 # Current handoff
 
+## Recover interrupted publication receipts
+
+The [existing outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
+checks saved evidence before it skips an upload. A truncated file at the
+expected path could previously hide pending work indefinitely. A held
+record now stays in place for inspection while independent requests
+continue. A new save cannot replace an existing receipt or consume
+another writer's pending file.
+
+The local checks use disposable Git repositories and the Hub publisher's
+offline file observations. An independent read of seven Git and six Hub
+receipts accepted all 13 unchanged records and their 134 Hub file entries.
+Saved evidence records the earlier publication. A current remote check
+is still necessary before removing a local copy.
+
 ## Literal counts in the canonical round trip
 
 LIR-07 and LIR-23. Projection v19 preserves a counted direct object
@@ -10572,3 +10587,21 @@ provenance field. The first source-coordinate run lacked its sparse
 checkout's tracked processor fixtures. The rerun used those exact files.
 Independent statutory review and installed Lean proof qualification
 remain open.
+
+### Report source offset checks in review intake
+
+A review intake receipt marks character offsets verified after comparing
+an exact source slice for a submitted interpretation or declared context.
+Empty negative and pending submissions can still be retained with the
+verification flag false. Supplying an unused context leaves it false.
+
+### Keep benchmark requirements and replay profiles intact
+
+External benchmark intake rejects malformed citation and proof obligation
+rows with a field and row index. The JSONL reader also reports the input
+line. Valid packets keep their canonical digests.
+
+Promotion checks the same coverage profile the semantic scorer emits.
+The current profile counts repeated unconditional obligations. Retain
+older reports with their original profile and replay them through the
+current scorer before using them for a new promotion decision.

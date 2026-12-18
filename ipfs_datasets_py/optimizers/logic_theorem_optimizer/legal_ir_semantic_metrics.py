@@ -38,6 +38,7 @@ from .legal_ir_family_evaluator import (
 
 LEGAL_IR_SEMANTIC_METRICS_SCHEMA_VERSION: Final = "legal-ir-semantic-equivalence-metrics-v1"
 LEGAL_IR_LATENT_DIAGNOSTICS_SCHEMA_VERSION: Final = "legal-ir-latent-diagnostics-v1"
+LEGACY_REPORTED_SURFACE_PROFILE: Final = "legacy-reported-surfaces/v2"
 DEFAULT_FALSE_NEIGHBORHOOD_K: Final = 3
 DEFAULT_ACTIVE_DIMENSION_EPSILON: Final = 1e-8
 DEFAULT_JACOBI_SWEEPS: Final = 64
@@ -477,7 +478,7 @@ def evaluate_legal_ir_semantic_equivalence(
         evidence_sources=("computed_ir_pair",),
         detail={
             "raw_input_coverage": {
-                "profile": "legacy-reported-surfaces/v2",
+                "profile": LEGACY_REPORTED_SURFACE_PROFILE,
                 "reference_unsupported_paths": list(unsupported_left),
                 "candidate_unsupported_paths": list(unsupported_right),
                 "canonical_typed_ir_validated": False,
@@ -2505,6 +2506,7 @@ __all__ = [
     "GOLDEN_COLLAPSE_METRIC_VECTOR",
     "GOLDEN_ORTHOGONAL_METRIC_VECTOR",
     "GRAPH_ISOMORPHISM",
+    "LEGACY_REPORTED_SURFACE_PROFILE",
     "LEGAL_IR_LATENT_DIAGNOSTICS_SCHEMA_VERSION",
     "LEGAL_IR_SEMANTIC_METRICS_SCHEMA_VERSION",
     "FalseNeighborhoodReport",

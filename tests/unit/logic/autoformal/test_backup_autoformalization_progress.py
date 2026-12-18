@@ -353,3 +353,165 @@ def test_ls_tree_keeps_distinct_gitlink_path_bytes(local_publication):
     with pytest.raises(app.Deferred, match="removes an existing gitlink"):
         app.github(candidate, repos, True)
     assert local_git(remote, "rev-parse", "main") == first["commit"]
+
+
+def _outbox_job(tmp_path, monkeypatch, app, repositories, job):
+    folder = tmp_path / "queue"
+    (folder / "ready").mkdir(parents=True)
+    (folder / "published").mkdir()
+    (folder / "repositories.json").write_text(json.dumps(repositories))
+    lock = tmp_path / "publisher.lock"
+    lock.touch()
+    raw = json.dumps(job).encode()
+    (folder / "ready" / "one.json").write_bytes(raw)
+    monkeypatch.setattr(sys, "argv", ["backup", "--state", str(folder), "--github-lock",
+                                      str(lock), "--local-ci-only", "--execute"])
+    return folder / "published" / (app.digest(raw) + ".json")
+
+
+@pytest.mark.parametrize("change", [
+    "valid", "descendant", "empty", "status", "pin", "ref", "destination",
+    "duplicate", "alias", "not-a-file",
+])
+def test_saved_git_receipt_matches_job(local_publication, tmp_path, monkeypatch, change):
+    app, work, remote, base, repos = local_publication
+    job = dict(selected(work), kind="github", base=base)
+    receipt = _outbox_job(tmp_path, monkeypatch, app, repos, job)
+    if change == "descendant":
+        later = selected(work)
+        local_git(work, "push", remote.as_uri(), later["commit"] + ":" + app.MAIN)
+    assert app.main() is False
+    raw = receipt.read_bytes()
+    data = json.loads(raw)
+    if change == "empty":
+        receipt.write_bytes(b"")
+    elif change == "duplicate":
+        receipt.write_bytes(b'{"status":"held",' + raw[1:])
+    elif change == "alias":
+        original = receipt.with_suffix(".saved")
+        receipt.rename(original)
+        receipt.symlink_to(original)
+    elif change == "not-a-file":
+        receipt.unlink()
+        receipt.mkdir()
+    elif change not in ("valid", "descendant"):
+        column, value = {"status": ("status", "held"), "pin": ("request_sha256", "0" * 64),
+                         "ref": ("remote_ref", app.BACKUP_PREFIX + "other"),
+                         "destination": ("remote_commit", base)}[change]
+        data[column] = value
+        receipt.write_text(json.dumps(data))
+    preserved = None if receipt.is_dir() else receipt.read_bytes()
+    monkeypatch.setattr(app, "github", lambda *a, **kw: pytest.fail("unexpected re-publication"))
+    assert app.main() is (change not in ("valid", "descendant"))
+    assert receipt.is_dir() if preserved is None else receipt.read_bytes() == preserved
+
+
+@pytest.mark.parametrize("change", [
+    "valid", "release", "revision", "repo_id", "files_verified", "missing",
+    "destination", "bytes", "verified", "sha256", "remote", "file_pin",
+])
+def test_saved_hub_receipt_matches_job(tmp_path, monkeypatch, change):
+    app = worker()
+    hub = app.load_hub_publisher()
+    source = tmp_path / "manifest.json"
+    payload = b'{"training":false}'
+    source.write_bytes(payload)
+    repo = app.HUB_REPOS["dataset"]
+    path = "releases/example/manifest.json"
+    pin = dict(path=str(source), bytes=len(payload), sha256=app.digest(payload))
+    plan = dict(schema=hub.PLAN_SCHEMA, manifest_pin=pin, repository_id=repo, private_new=False,
+                operations=[dict(path_in_repo=path, file_pin=pin)])
+    job = dict(kind="huggingface", repo_type="dataset", release="example", plan=plan)
+    receipt = _outbox_job(tmp_path, monkeypatch, app, {}, job)
+    # Produce the owner's actual reuse receipt against a fixed offline observation.
+    sibling = dict(rfilename=path, size=len(payload),
+                   lfs=dict(sha256=pin["sha256"], size=pin["bytes"]))
+    api = SimpleNamespace(model_info=lambda *a, **kw: dict(sha=COMMIT, private=False,
+                                                           siblings=[sibling]))
+    saved = hub.publish_ir_model_hub_release(plan, api=api)
+    data = dict(status="verified", request="one.json", request_sha256=receipt.stem,
+                checked_at="2026-12-18T00:12:00+00:00", receipt=saved, repo_id=repo, release="example")
+    row = saved["files"][0]
+    if change in ("release", "repo_id"):
+        data[change] = "elsewhere"
+    elif change == "revision":
+        saved["revision"] = None
+    elif change == "files_verified":
+        saved["files_verified"] = False
+    elif change == "missing":
+        saved["files"] = []
+    elif change == "remote":
+        row["remote_identity"]["sha256"] = "0" * 64
+    elif change == "file_pin":
+        row["file_pin"]["path"] = str(tmp_path / "other")
+    elif change == "destination":
+        row["path_in_repo"] = "releases/other/manifest.json"
+    elif change != "valid":
+        row[change] = {"bytes": 0, "verified": 1, "sha256": "0" * 64}[change]
+    app.save_receipt(receipt, data)
+    sealed = receipt.read_bytes()
+    source.unlink()
+    monkeypatch.setattr(app, "huggingface", lambda *a, **kw: pytest.fail("unexpected upload"))
+    assert app.main() is (change != "valid")
+    assert receipt.read_bytes() == sealed
+
+
+def test_new_receipt_never_overwrites_an_existing_one(tmp_path):
+    app = worker()
+    destination = tmp_path / "verified.json"
+    app.save_receipt(destination, {"first": 1})
+    raw = destination.read_bytes()
+    with pytest.raises(FileExistsError):
+        app.save_receipt(destination, {"second": 2})
+    assert destination.read_bytes() == raw
+
+
+def test_bad_receipt_holds_only_its_request(local_publication, tmp_path, monkeypatch, capsys):
+    app, work, remote, base, repos = local_publication
+    job = dict(selected(work), kind="github", base=base)
+    receipt = _outbox_job(tmp_path, monkeypatch, app, repos, job)
+    receipt.write_bytes(b'{"status":')
+    pending = receipt.parent.parent / "ready" / "two.json"
+    second = dict(job, ref=app.BACKUP_PREFIX + "distinct")
+    pending.write_text(json.dumps(second))
+    assert app.main() is True
+    assert "one.json held" in capsys.readouterr().out
+    assert receipt.read_bytes() == b'{"status":'
+    assert local_git(remote, "rev-parse", "main") == base
+    assert local_git(remote, "rev-parse", second["ref"]) == job["commit"]
+    assert (receipt.parent / (app.digest(pending.read_bytes()) + ".json")).is_file()
+
+
+def test_duplicate_publication_request_field_cannot_select_a_commit(
+        local_publication, tmp_path, monkeypatch):
+    app, work, remote, base, repos = local_publication
+    job = dict(selected(work), kind="github", base=base)
+    receipt = _outbox_job(tmp_path, monkeypatch, app, repos, job)
+    staged = receipt.parent.parent / "ready" / "one.json"
+    staged.write_text('{"commit":"' + base + '",' + staged.read_text()[1:])
+    assert app.main() is True
+    assert local_git(remote, "rev-parse", "main") == base
+    assert not list(receipt.parent.iterdir())
+
+
+def test_existing_pending_name_is_not_opened_for_writing(tmp_path):
+    app = worker()
+    receipt = tmp_path / "result.json"
+    previous = receipt.with_suffix(".pending")
+    previous.write_bytes(b"previous interruption")
+    app.save_receipt(receipt, {"status": "verified"})
+    assert previous.read_bytes() == b"previous interruption"
+    assert json.loads(receipt.read_bytes()) == {"status": "verified"}
+
+
+def test_original_request_name_is_only_diagnostic(local_publication, tmp_path, monkeypatch):
+    app, work, _, base, repos = local_publication
+    job = dict(selected(work), kind="github", base=base)
+    receipt = _outbox_job(tmp_path, monkeypatch, app, repos, job)
+    assert app.main() is False
+    raw = receipt.read_bytes()
+    ready = receipt.parent.parent / "ready"
+    (ready / "one.json").rename(ready / "renamed.json")
+    monkeypatch.setattr(app, "github", lambda *a, **kw: pytest.fail("unexpected duplicate"))
+    assert app.main() is False
+    assert receipt.read_bytes() == raw

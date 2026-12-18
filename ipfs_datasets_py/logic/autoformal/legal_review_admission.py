@@ -316,11 +316,14 @@ def validate_submission(packet: dict, *, packet_receipt: dict, submission: dict,
         require(not accepted, "nonaccept adjudication cannot accept interpretations")
         uses = {"reject": "exclude", "abstain": "abstention_candidate", "needs_context": "pending", "unresolved": "pending"}
         require(adjudication["eligible_use"] == uses[decision], "adjudication use contradicts decision")
+    # The pinned schema requires source refs in every interpretation. Context
+    # slices count only if the submission declares those verified artifacts.
+    offsets_verified = bool(interpretations or declared)
     return {
         "schema": SCHEMA, "status": "structurally_valid_pending_external_verification",
         "packet_sha256": packet_receipt["sha256"], "submission_content_sha256": digest(submission),
         "text_group_id": submission["text_group_id"], "source_span_ids_reviewed": reviewed,
-        "source_text_sha256": group["source_text_sha256"], "source_character_offsets_verified": True,
+        "source_text_sha256": group["source_text_sha256"], "source_character_offsets_verified": offsets_verified,
         "bound_context_artifact_sha256": sorted(declared), "context_authority_verified": False,
         "reviewer_ids": [review["reviewer_id"] for review in reviews],
         "adjudicator_id": adjudication["adjudicator_id"], "declared_adjudication": decision,
