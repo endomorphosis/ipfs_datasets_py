@@ -5650,7 +5650,8 @@ class AdaptiveModalAutoencoder:
 
         from ...logic.integration.reasoning.legal_ir_proof_feedback import ProofFeedbackTrainingTarget
 
-        targets = dict(current_proof_targets or {})
+        live_targets = current_proof_targets if current_proof_targets is not None else {}
+        targets = dict(live_targets)
         raw_records = _proof_feedback_record_items(feedback_records)
         requested_fingerprint = str(
             expected_version_fingerprint or ""
@@ -5675,15 +5676,20 @@ class AdaptiveModalAutoencoder:
             if type(target) is ProofFeedbackTrainingTarget and target.matches(record):
                 matched.append((record, target))
         # A later target can change an earlier sample or proof. Complete all
-        # sample reads before checking proof integrity, then pin the version
-        # from the surviving records. Counterexamples have no selected proof.
+        # sample reads before rechecking proof integrity. Read the current
+        # selection last so neither read can leave a retired target eligible.
+        # Counterexamples have no selected proof.
         sampled = [
             (record, target) for record, target in matched
             if not record.positive or target.selected_sample_is_current()
         ]
-        current_records = [
-            record for record, target in sampled
+        verified = [
+            (record, target) for record, target in sampled
             if not record.positive or target.selected_proof_is_current()
+        ]
+        current_records = [
+            record for record, target in verified
+            if live_targets.get(record.obligation_id) is target
         ]
         skipped_target_count = len(records) - len(current_records)
         records = current_records

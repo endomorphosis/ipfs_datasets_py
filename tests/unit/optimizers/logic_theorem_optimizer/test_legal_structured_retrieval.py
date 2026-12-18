@@ -1589,6 +1589,31 @@ def test_ranked_context_preserves_current_signed_source_replay(source_bound_rank
     assert prepared["selection_provenance"]["legal_applicability_verified"] is False
 
 
+@pytest.mark.parametrize("version", ("v3", "v4"))
+def test_ranked_context_cannot_restore_a_reference_excluded_governing_definition(
+        source_bound_ranked_fixture, version):
+    args, kwargs, identity = _source_bound_ranked_call(source_bound_ranked_fixture, version)
+    offered = kwargs["example_consumer_inputs"][identity]["rows"]
+    defined = {use["definition_unit_id"] for row in offered for use in row["canonical_ir"]["definition_uses"]
+               if use["use_unit_id"] == row["unit_id"]}
+    assert defined
+    endpoints = args[2]["formal_endpoints"]
+    forbidden_digests = {endpoint["formal_view_sha256"] for endpoint in endpoints
+                         if endpoint["admission_id"] == identity and endpoint["unit_id"] in defined}
+    assert forbidden_digests
+    eligible = [endpoint for endpoint in endpoints if endpoint["formal_view_sha256"] not in forbidden_digests]
+    required = {row["unit_id"] for row in offered for use in row["canonical_ir"]["definition_uses"]
+                if use["use_unit_id"] == row["unit_id"] and use["definition_unit_id"] in defined}
+    assert any(endpoint["admission_id"] == identity and endpoint["unit_id"] in required
+               for endpoint in eligible)
+    forbidden = {query["id"]: sorted(forbidden_digests) for query in args[1]}
+    kwargs["retrieval_inputs"].update(forbidden_reference_formal_sha256s=forbidden,
+        expected_forbidden_reference_sha256=structured.joint.checkpoint_digest(forbidden), top_k=len(eligible))
+    prepare = getattr(structured, "prepare_reviewed_ranked_training_context_" + version)
+    with pytest.raises(ValueError, match="ranked context contains a reference-excluded TRAIN unit"):
+        prepare(*args, **kwargs)
+
+
 def test_ranked_v4_context_refuses_stale_signed_source_pin_before_ranking(source_bound_ranked_fixture, monkeypatch):
     args, kwargs, identity = _source_bound_ranked_call(source_bound_ranked_fixture, "v4")
     kwargs["example_consumer_inputs"][identity]["expected_bound_component_inputs_sha256"] = "0" * 64

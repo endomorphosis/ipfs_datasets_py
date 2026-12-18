@@ -11786,6 +11786,15 @@ corpus training and evaluation handoffs as machine evidence. They may
 accompany signed reviews. Each obligation and selected definition or
 cross-reference still requires separate evidence of the review process.
 
+Both proof-feedback training paths check that the caller still selects
+the original target after reading its sample and proof. The primary
+trainer discards both tentative head updates and their receipt IDs when
+the selection changes before commit.
+
+Ranked reviewed retrieval applies independently selected formal exclusions
+to the complete packed context. The V3 and V4 preparers refuse a context if
+expanding its governing definitions reintroduces an excluded formal view.
+
 The source-bound Native corpus observer joins the live conditional build to
 the independently selected V4 graph and its verified local corpus rows.
 Each occurrence records its complete typed IR digest and checked

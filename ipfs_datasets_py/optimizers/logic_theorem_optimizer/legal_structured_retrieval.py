@@ -1295,6 +1295,19 @@ def validate_reviewed_rich_context_candidates_v3(
     )
 
 
+def _check_complete_ranked_reference_exclusions(payload, ranking_inputs, *, admission_id=None):
+    by_digest = {}
+    for endpoint in ranking_inputs["preparation"]["formal_endpoints"]:
+        by_digest.setdefault(endpoint["formal_view_sha256"], set()).add(
+            (endpoint["admission_id"], endpoint["unit_id"]))
+    exclusions = ranking_inputs["retrieval_inputs"]["forbidden_reference_formal_sha256s"]
+    for query, packed in zip(ranking_inputs["query_rows"], payload["rows"], strict=True):
+        excluded_units = {unit for digest in exclusions[query["id"]] for unit in by_digest.get(digest, ())}
+        _require(all((example.get("admission_id", admission_id), example["unit_id"]) not in excluded_units
+                     for example in packed["examples"]),
+                 "ranked context contains a reference-excluded TRAIN unit")
+
+
 def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparation, registry, policy, reviews, *,
         retrieval_inputs, example_consumer_inputs):
     """Adapt fresh V3 ranking to the existing single-component TRAIN context.
@@ -1371,6 +1384,7 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
     payload = consume_reviewed_contexts_v3(**context,
         expected_query_rows_sha256=reviewed_context_inputs_sha256(queries),
         expected_retrieval_rows_sha256=reviewed_context_inputs_sha256(selections), consumer=lambda value: value)
+    _check_complete_ranked_reference_exclusions(payload, frozen, admission_id=identity)
     provenance = dict(schema="legal-reviewed-ranked-training-context-preparation/v3",
         ranking_scope="fresh_at_preparation_only_not_later_context_authority",
         candidate_sha256=joint.checkpoint_digest(candidate),
@@ -1646,6 +1660,7 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
     payload = _prepare_reviewed_contexts_v4(**context,
         expected_query_rows_sha256=bound._guard(queries).sha256,
         expected_retrieval_rows_sha256=bound._guard(selections).sha256)
+    _check_complete_ranked_reference_exclusions(payload, frozen)
     _require(admission.norm._snapshot(original)[1] == input_sha
              and admission.norm._snapshot(frozen)[1] == input_sha,
              "ranked aggregate inputs changed during preparation")

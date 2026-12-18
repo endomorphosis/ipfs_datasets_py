@@ -243,3 +243,10 @@ checkpoint. A signed fictional fixture exercised the actual ranking and
 context replay before replacing the retriever's checkpoint. The archived
 selection remains tied to the original ranking. Live decoder admission
 continues to use its separate policy checks.
+
+The same ranked reference exclusions apply after complete context assembly.
+If a selected norm requires an independently excluded governing definition,
+V3 and V4 refuse the context before returning the decoder input recipe.
+The signed fictional source-bound controls exercise both domains with
+fixed-vector ranking and no model updates. Valid contexts keep the full
+typed examples and their definitions.
