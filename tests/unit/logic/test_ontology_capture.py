@@ -71,8 +71,11 @@ def test_a_recipient_fixture_fails_sanitation_until_the_sentence_round_trips() -
     )
     assert sanitation["passed"] is False
     assert sanitation["admitted"] is False
-    assert "diagnostic_set" in sanitation["reasons"]
-    assert any(reason.startswith("missing:") for reason in sanitation["reasons"])
+    assert sanitation["fields"] == ["recipient"]
+    assert sanitation["compiler_status"] == "abstain"
+    assert sanitation["decompiled"] == ""
+    assert "diagnostic_set" not in sanitation["reasons"]
+    assert "missing:requester" in sanitation["reasons"]
     registry = FragmentRegistry()
     result = admit_after_sanitation(registry, {
         "relation": "recipient_of",
@@ -1060,3 +1063,159 @@ def test_record_without_a_surface_is_not_an_admit() -> None:
     record = ontology_record(sample_id="x", text="hello", triples=[])
     assert record["admitted"] is False
     assert record["recipient"]["sort_id"] == ""
+
+
+def test_a_partial_notwithstanding_still_names_the_override() -> None:
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+    from ipfs_datasets_py.logic.autoformal.ontology_capture import missing_qualifier_surfaces
+
+    text = (
+        "Notwithstanding any other provision of law, the agency shall publish the notice "
+        "unless an emergency applies."
+    )
+    session = AutoformalSession()
+    blocked = compile_span(session, text, "notwithstanding-blocked")
+    assert blocked["compiler_status"] == "abstain"
+    assert "overrides" in blocked["fields"]
+    assert "procedure" not in blocked["fields"]
+    assert blocked["decompiled"] == ""
+    assert blocked["admitted"] is False
+    partial = compile_span(session, text, "notwithstanding-partial", allow_partial=True)
+    assert partial["compiler_status"] == "compiled"
+    assert "overrides" in partial["fields"]
+    assert "procedure" not in partial["fields"]
+    assert "unless an emergency applies" in partial["decompiled"].lower()
+    assert "notwithstanding" not in partial["decompiled"].lower()
+    assert partial.get("admitted") is not True
+    assert "notwithstanding" in missing_qualifier_surfaces(text, partial["decompiled"])
+
+
+def test_a_later_clause_coordination_is_not_kept_by_the_first_object() -> None:
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+    from ipfs_datasets_py.logic.autoformal.ontology_capture import dropped_clauses
+
+    source = "The officer shall retain records. The clerk shall destroy files or tapes."
+    rendered = compile_span(AutoformalSession(), source, "later-or")
+    assert dropped_clauses(source, rendered["decompiled"]) == []
+    missing = dropped_clauses(source, "Officer must retain records.")
+    assert "files" in missing and "tapes" in missing
+    sanitation = sanitize_fixture(
+        source,
+        must_contain=["records"],
+        only_fields=[],
+        compile_one=lambda sentence: {
+            "compiler_status": "compiled",
+            "decompiled": "Officer must retain records.",
+            "fields": [],
+        },
+    )
+    assert sanitation["passed"] is False
+    assert "dropped_clause" in sanitation["reasons"]
+    assert sanitation["admitted"] is False
+
+
+def test_marker_alone_does_not_recover_the_checked_override() -> None:
+    from ipfs_datasets_py.logic.autoformal.ontology_capture import missing_qualifier_surfaces
+
+    source = "Notwithstanding the filing rule, the agency shall publish notice."
+    exact = "Notwithstanding the filing rule, agency must publish notice."
+    assert missing_qualifier_surfaces(source, exact) == []
+    assert "notwithstanding" in missing_qualifier_surfaces(
+        source, "Agency must publish notice under the filing rule."
+    )
+    assert missing_qualifier_surfaces(
+        source, "Notwithstanding the index, agency must publish notice under the filing rule."
+    )
+    assert missing_qualifier_surfaces(source + " " + source, exact)
+    assert missing_qualifier_surfaces(source + " " + source, exact + " " + exact) == []
+    alternative = "Without regard to the filing rule, the agency shall publish notice."
+    assert "without regard to" in missing_qualifier_surfaces(alternative, exact)
+    assert missing_qualifier_surfaces(alternative, alternative) == []
+
+
+def test_coordinated_files_are_not_kept_by_profiles() -> None:
+    from ipfs_datasets_py.logic.autoformal.ontology_capture import dropped_clauses
+
+    source = "The clerk shall retain records or files."
+    assert dropped_clauses(source, "Clerk must retain records or profiles.") == ["files"]
+    assert dropped_clauses(source, "Clerk must retain records or FILES.") == []
+
+
+def test_missing_operative_qualifiers_prevent_fixture_admission() -> None:
+    for marker in ("Notwithstanding the filing rule", "Without regard to the filing rule",
+                   "In order to serve the public", "Unless the filing period ends"):
+        result = sanitize_fixture(
+            f"{marker}, the clerk shall publish notice.",
+            must_contain=["publish"],
+            compile_one=lambda _: {
+                "compiler_status": "compiled", "fields": [], "decompiled": "Clerk must publish notice.",
+            },
+        )
+        assert result["passed"] is False
+        assert "missing_qualifier" in result["reasons"]
+
+
+def test_incomplete_or_unsuccessful_fixture_is_never_sufficient() -> None:
+    for changes in (
+        {"compiler_status": "abstain"}, {"compiler_status": "failed"},
+        {"compilation_complete": False}, {"compilation_complete": "true"},
+        {"decompiled": " "}, {"decompiled": ["Clerk must publish notice."]},
+        {"decompiled": "Clerk must publish notice unless exception."},
+    ):
+        result = sanitize_fixture(
+            "The clerk shall publish notice.",
+            compile_one=lambda _: {
+                "compiler_status": "compiled", "fields": [],
+                "decompiled": "Clerk must publish notice.", **changes,
+            },
+        )
+        assert result["passed"] is False, changes
+        assert result["reasons"] and result["admitted"] is False
+
+
+def test_fragment_requires_boolean_sanitation_and_a_successful_rendering() -> None:
+    fragment = {
+        "relation": "deadline", "domain": "norm", "range": "duration", "attachment": "temporal",
+        "decompiler_phrase": "within 10 days", "fixture_id": "filing-report",
+    }
+    good = sanitize_fixture("The agency shall file a report within 10 days.", must_contain=["10 days"])
+    assert good["passed"] is True
+    for result in (
+        {"passed": True}, {**good, "passed": "false"}, {**good, "passed": 1},
+        {**good, "reasons": ["missing:10 days"]}, {**good, "decompiled": ""},
+        {**good, "compiler_status": "abstain"},
+    ):
+        registry = FragmentRegistry()
+        verdict = admit_after_sanitation(registry, fragment, result)
+        assert verdict["admitted"] is False
+        assert registry.visible_to_compiler() == []
+    assert admit_after_sanitation(FragmentRegistry(), fragment, good)["admitted"] is True
+
+
+def test_a_finished_capture_requires_the_same_unambiguous_source() -> None:
+    from ipfs_datasets_py.logic.autoformal.ontology_capture import project_finished_document
+
+    text = "The agency shall file a report."
+    span = {"id": "r", "text": text}
+    capture = ontology_record(sample_id="r", text=text, triples=[])
+    stale = {**capture, "text": text.replace("shall", "may")}
+    for spans, captures in (
+        ([span], [stale]), ([span], [capture, stale]), ([span], [stale, capture]),
+        ([span, span], [capture]), ([span], [{**capture, "text": text + " "}]),
+        ([span], [{**capture, "text": None}]), ([{**span, "id": 2}], [{**capture, "sample_id": "2"}]),
+    ):
+        result = project_finished_document(spans, captures)
+        assert result["finished"] is False and result["document_complete"] is False
+        assert result["rows"] == [] and result["admitted"] is False
+    assert project_finished_document([span], [capture])["document_complete"] is True
+
+
+def test_document_does_not_drop_an_unrendered_second_sentence() -> None:
+    from ipfs_datasets_py.logic.autoformal.ontology_capture import project_finished_document
+
+    text = "The agency shall publish notice. The clock is green."
+    row = {"id": "article", "text": text}
+    result = project_finished_document([row], [ontology_record(sample_id="article", text=text, triples=[])])
+    assert result["finished"] is True
+    assert result["rows"][0]["roundtrip_ok"] is False
+    assert result["document_complete"] is False

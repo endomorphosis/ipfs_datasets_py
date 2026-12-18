@@ -7,6 +7,8 @@ passes. A sanitation failure leaves the fragment proposed.
 from __future__ import annotations
 
 import re
+from collections import Counter
+from copy import deepcopy
 from typing import Any, Sequence
 
 from ipfs_datasets_py.logic.autoformal.recipient_reference import recipient_reference
@@ -212,7 +214,7 @@ def schema_placeholders(decompiled: str) -> list[str]:
 
 
 def missing_qualifier_surfaces(source: str, decompiled: str) -> list[str]:
-    """Condition, exception, purpose and temporal text that the decompilation dropped.
+    """Report omitted conditions, exceptions, purposes, overrides and time qualifiers.
 
     A schema label is not a substitute for that text.
     """
@@ -220,6 +222,7 @@ def missing_qualifier_surfaces(source: str, decompiled: str) -> list[str]:
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
         extract_condition_details,
         extract_exception_details,
+        extract_override_clause_details,
         extract_purpose_adjunct_details,
         extract_temporal_constraint_details,
     )
@@ -227,8 +230,6 @@ def missing_qualifier_surfaces(source: str, decompiled: str) -> list[str]:
     rendered = str(decompiled or "").casefold()
     missing: list[str] = []
     # Word overlap cannot stand in for an omitted purpose or a second occurrence.
-    from collections import Counter
-
     remaining = Counter(
         item["normalized_text"].casefold()
         for item in extract_purpose_adjunct_details(rendered)
@@ -239,6 +240,18 @@ def missing_qualifier_surfaces(source: str, decompiled: str) -> list[str]:
             remaining[key] -= 1
         else:
             missing.append(item["normalized_text"])
+    # The override marker and its own object must survive together. Words
+    # elsewhere in the sentence cannot establish precedence.
+    def override_key(record: dict[str, Any]) -> tuple[str, str]:
+        return record["clause_type"], " ".join(record["normalized_text"].casefold().split())
+
+    overrides = Counter(override_key(item) for item in extract_override_clause_details(rendered))
+    for item in extract_override_clause_details(source):
+        pair = override_key(item)
+        if overrides[pair]:
+            overrides[pair] -= 1
+        else:
+            missing.append(pair[0].replace("_", " "))
     seen: set[str] = set()
     details = (
         list(extract_condition_details(source))
@@ -272,11 +285,7 @@ def missing_qualifier_surfaces(source: str, decompiled: str) -> list[str]:
 
 
 def dropped_clauses(source: str, decompiled: str) -> list[str]:
-    """Coordinated heads in the parser object that the decompilation dropped.
-
-    Heads that the parser never stored are not required. A word that is not in
-    the source is not added.
-    """
+    """Find missing words from coordinated objects in all parsed clauses."""
 
     from ipfs_datasets_py.logic.deontic import DeonticConverter
 
@@ -292,15 +301,10 @@ def dropped_clauses(source: str, decompiled: str) -> list[str]:
         for item in (getattr(getattr(converted, "output", None), "parser_elements", ()) or [])
         if isinstance(item, dict)
     ]
-    objects = []
-    if elements:
-        obj = " ".join(str(elements[0].get("action_object") or "").split())
-        if obj:
-            objects.append(obj)
-    rendered = str(decompiled or "").lower()
+    rendered = set(re.findall(r"\w+", str(decompiled or "").casefold()))
     missing: list[str] = []
-    for obj in objects:
-        for piece in coordinated_pieces(obj):
+    for element in elements:
+        for piece in coordinated_pieces(element.get("action_object") or ""):
             if piece not in rendered and piece not in missing:
                 missing.append(piece)
     return missing
@@ -313,7 +317,7 @@ def sanitize_fixture(
     only_fields: Sequence[str] | None = None,
     compile_one: Any = None,
 ) -> dict[str, Any]:
-    """A fixture passes only when the compiler result still states the required phrases.
+    """Check a successful nonempty compilation for required phrases and qualifiers.
 
     ``only_fields`` is the diagnostic set allowed for an abstaining fixture.
     An empty decompilation fails any required phrase.
@@ -329,15 +333,24 @@ def sanitize_fixture(
 
     outcome = compile_one(text)
     fields = [str(item) for item in outcome.get("fields") or [] if str(item)]
-    decompiled = str(outcome.get("decompiled") or "")
+    text_result = outcome.get("decompiled")
+    decompiled = text_result if isinstance(text_result, str) else ""
     reasons: list[str] = []
+    if outcome.get("compiler_status") != "compiled":
+        reasons.append("compiler_abstain")
+    elif outcome.get("compilation_complete", True) is not True:
+        reasons.append("incomplete_compilation")
     if only_fields is not None and set(fields) != {str(item) for item in only_fields}:
         reasons.append("diagnostic_set")
     for phrase in must_contain:
         if phrase not in decompiled:
             reasons.append(f"missing:{phrase}")
-    if str(outcome.get("compiler_status") or "") == "compiled" and not decompiled:
+    if not decompiled.strip():
         reasons.append("empty_decompilation")
+    elif schema_placeholders(decompiled):
+        reasons.append("schema_placeholder")
+    elif missing_qualifier_surfaces(text, decompiled):
+        reasons.append("missing_qualifier")
     if dropped_clauses(text, decompiled):
         reasons.append("dropped_clause")
     return {
@@ -374,28 +387,65 @@ def vocabulary_from_capture(capture: dict[str, Any]) -> dict[str, list[str]] | N
     return buckets
 
 
+def _index_captures(
+    captures: Sequence[dict[str, Any]],
+) -> dict[str, dict[str, Any] | None]:
+    """Keep one snapshot per ID. A repeated ID is ambiguous in either order."""
+    index: dict[str, dict[str, Any] | None] = {}
+    for capture in captures:
+        key = capture.get("sample_id", "")
+        if isinstance(key, str):
+            index[key] = None if key in index else deepcopy(capture)
+    return index
+
+
+def _capture_matches(
+    capture: dict[str, Any] | None, text: str, *, require_text: bool,
+) -> bool:
+    # Legacy router hints may omit text. A source-specific projection may not.
+    return capture is not None and (
+        (not require_text and "text" not in capture) or capture.get("text") == text
+    )
+
+
 def project_finished_document(
     spans: Sequence[dict[str, Any]],
     captures: Sequence[dict[str, Any]],
 ) -> dict[str, Any]:
     """Project one finished autoencoder pass into the deterministic compiler.
 
-    The document is finished only when every span id has a capture. The
-    compiler still abstains or drops clauses on its own rules. This function
-    does not set ``formalized``.
+    Each nonempty span ID must select exactly one capture of the same text.
+    The compiler can still abstain or drop clauses. This function never sets ``formalized``.
     """
 
-    by_id: dict[str, dict[str, Any]] = {}
-    for capture in captures:
-        sample_id = str(capture.get("sample_id") or "")
-        if sample_id and sample_id not in by_id:
-            by_id[sample_id] = capture
-    missing = [str(span.get("id") or "") for span in spans if str(span.get("id") or "") not in by_id]
-    if missing or not spans:
+    roster = [(span.get("id"), span.get("text")) for span in spans]
+    by_id = _index_captures(captures)
+    seen: set[str] = set()
+    selected = []
+    missing: list[str] = []
+    unbound: list[str] = []
+    for span_id, text in roster:
+        if not isinstance(span_id, str) or not span_id.strip() or span_id in seen:
+            unbound.append(str(span_id or ""))
+            continue
+        seen.add(span_id)
+        if span_id not in by_id:
+            missing.append(span_id)
+            continue
+        capture = by_id[span_id]
+        if (
+            not isinstance(text, str) or not text.strip() or capture is None
+            or not _capture_matches(capture, text, require_text=True)
+        ):
+            unbound.append(span_id)
+            continue
+        selected.append((span_id, text, capture))
+    if missing or unbound or not selected:
         return {
             "finished": False,
-            "reason": "incomplete_autoencoder_pass",
+            "reason": "incomplete_autoencoder_pass" if missing or not roster else "capture_source_mismatch",
             "missing": missing,
+            "unbound": unbound,
             "formalized": False,
             "admitted": False,
             "document_complete": False,
@@ -405,10 +455,7 @@ def project_finished_document(
 
     session = AutoformalSession()
     rows = []
-    for span in spans:
-        span_id = str(span.get("id") or "")
-        text = str(span.get("text") or "")
-        capture = by_id[span_id]
+    for span_id, text, capture in selected:
         outcome = compile_span(
             session,
             text,
@@ -417,9 +464,12 @@ def project_finished_document(
         )
         decompiled = str(outcome.get("decompiled") or "")
         missing_pieces = dropped_clauses(text, decompiled)
+        missing_pieces.extend(schema_placeholders(decompiled))
+        missing_pieces.extend(missing_qualifier_surfaces(text, decompiled))
         fields = [str(item) for item in outcome.get("fields") or []]
         roundtrip = (
             outcome.get("compiler_status") == "compiled"
+            and outcome.get("compilation_complete") is True
             and not missing_pieces
             and not fields
             and bool(decompiled)
@@ -452,7 +502,13 @@ def admit_after_sanitation(registry: Any, fragment: dict[str, Any], sanitation: 
     proposed = registry.propose(fragment)
     if proposed.get("status") == "rejected":
         return proposed
-    if not sanitation.get("passed"):
+    if (
+        sanitation.get("passed") is not True
+        or sanitation.get("compiler_status") != "compiled"
+        or sanitation.get("reasons") != []
+        or not isinstance(sanitation.get("decompiled"), str)
+        or not sanitation["decompiled"].strip()
+    ):
         return {
             **proposed,
             "status": "proposed",
