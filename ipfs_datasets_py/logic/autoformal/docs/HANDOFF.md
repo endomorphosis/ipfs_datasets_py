@@ -1,5 +1,18 @@
 # Current handoff
 
+## Verify raw ranking scores on the permitted TRAIN population
+
+For LIR-20 and LIR-23, use the [saved comparison](ARCHITECTURE.md#compare-methods-on-the-same-evidence)
+with `replay_raw_cosine=True`. On a frozen fictional V4 query, the prior
+checks accepted all nine altered results. Substituting two eligible
+lower-ranked rows with their genuine scores and context changed the
+top result from eight matching fields to three. Full float32 replay
+accepted the original and refused all nine substitutions. The random
+arm shares the score check but keeps its own seeded order.
+
+This used fixed vectors. No encoder or learned projection ran. The
+literal field counts do not measure legal relevance or source fidelity.
+
 ## Verify the seeded random comparison
 
 For LIR-20 and LIR-23, the [saved ranking comparison](ARCHITECTURE.md#compare-methods-on-the-same-evidence)

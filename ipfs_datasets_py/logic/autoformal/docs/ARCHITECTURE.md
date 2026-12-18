@@ -280,6 +280,24 @@ the checkpoint, the scorer can still check uniform weights and the saved
 context, but it reports no order replay. This check does not restore the
 model, verify cosine scores or authorize use of training examples.
 
+To check the raw baseline, pass `replay_raw_cosine=True` with the
+pinned V4 eligibility evidence and current index. The scorer uses
+PyTorch on CPU to normalize the retained source vector and every
+permitted TRAIN vector in index order, then multiplies the full
+float32 matrix. It requires the exact raw top-k including endpoint
+tie order. For both raw and random results, every returned score
+must match the recomputation. Checking the random order still needs
+the separate checkpoint pin.
+
+The optional `raw_cosine_replay` field records the runtime, number
+of distinct queries recomputed, number of scored queries checked by
+method and whether raw order was verified. Abstentions earn no checks.
+Leave the option off to retain the ordinary dependency-free comparison
+and the prior report shape. Reproduction is exact for the selected
+runtime. A difference in numerical behavior can prevent replay. Learned
+projections, embedding provenance and semantic relevance need separate
+evidence.
+
 A canonical round trip can only complete L2 after successful L1 and T1
 results. Each failure must agree with the completed prefix and the first
 unsuccessful result. If the request boundary discarded a response, that

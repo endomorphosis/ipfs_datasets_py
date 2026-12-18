@@ -2949,6 +2949,24 @@ def _retained_random_seed(checkpoint, expected_pin, producer):
     return seed
 
 
+def _replay_raw_cosines(query_vector, vectors, eligible):
+    """Recompute V4 raw similarities in index order on the full eligible matrix."""
+    import torch
+    from .legal_joint_retrieval import _vector
+
+    # Use the producer's CPU float32 operations, including normalize's epsilon
+    # and the full matrix shape. Individual dot products can round differently.
+    keys = [key for key in vectors if key in eligible]
+    with torch.no_grad(), torch.autocast(device_type="cpu", enabled=False):
+        source = torch.tensor([_vector(query_vector)], dtype=torch.float32, device="cpu")
+        formal = torch.tensor([vectors[key] for key in keys], dtype=torch.float32, device="cpu")
+        normalize = torch.nn.functional.normalize
+        scores = (normalize(source, dim=-1) @ normalize(formal, dim=-1).T)[0].tolist()
+    if not all(math.isfinite(score) for score in scores):
+        raise ValueError("nonfinite replayed raw cosine score")
+    return dict(zip(keys, scores, strict=True))
+
+
 def _check_random_order(row, seed, index_pin, endpoints, eligible):
     """Recompute the V4 draw over every eligible endpoint in original index order."""
     from .legal_joint_retrieval import checkpoint_digest
@@ -3045,7 +3063,7 @@ def _replay_retrieval_eligibility(evidence, index, query_ids, depth):
         inputs = dict(query_input_sha256=row["input_sha256"], query_vector_sha256=row["vector_sha256"],
                       source_split=evidence["expected_query_split"], split_sample_id=sample.sample_id,
                       source_exposure_group=sample.lineage_group_id)
-        expected[key] = (source, inputs, excluded, reasons, text)
+        expected[key] = (source, inputs, excluded, reasons, text, row.get("vector"))
     return hashlib.sha256(_complete_norm_payload_wire(payload)).hexdigest(), checked["bundle_sha256"], expected
 
 
@@ -3151,7 +3169,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         ranking_depth, cutoffs=(1, 3), current_index_handoff=None,
         expected_current_index_handoff_sha256=None, eligibility_evidence=None,
         expected_eligibility_evidence_sha256=None,
-        random_order_checkpoint=None, expected_random_order_checkpoint_sha256=None):
+        random_order_checkpoint=None, expected_random_order_checkpoint_sha256=None,
+        replay_raw_cosine=False):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -3174,8 +3193,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     expected_formal_lane_bindings in the pinned eligibility evidence.
     For the random draw, supply the historical random_order_checkpoint
     and its independent content digest alongside eligibility evidence.
-    This checks the selected order, without verifying model weights or
-    recomputing cosine scores. No model is executed.
+    This checks the selected order. With replay_raw_cosine=True and
+    eligibility evidence, PyTorch also recomputes the raw CPU float32
+    scores for raw and random selections and the full raw top-k order.
+    These checks neither load model weights nor verify learned projections.
     Recorded query identities must agree across methods. A source-only
     abstention needs no vector or split fields.
     Absent exact counterparts have no conditional-match denominator. Unknown
@@ -3206,6 +3227,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     need(replay == (expected_eligibility_evidence_sha256 is not None)
          and (not replay or (has_index and pin(expected_eligibility_evidence_sha256))),
          'eligibility replay requires the retained V4 index, evidence and independent pins')
+    need(type(replay_raw_cosine) is bool
+         and (not replay_raw_cosine or (replay and ("raw" in rankings or "random" in rankings))),
+         "raw cosine replay requires a Boolean switch, eligibility evidence and raw or random results")
     original = [rankings, reference_rows, candidate_rows,
                 cutoffs if type(cutoffs) is list else list(cutoffs), current_index_handoff, eligibility_evidence]
     replay_random = random_order_checkpoint is not None
@@ -3309,7 +3333,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             pair=pairs['cases'][i*n+j];grid[qid][cid]=pair['scores']
             details.append(dict(query_id=qid,candidate_id=cid,candidate_payload_shape_supported=pair['candidate_payload_shape_supported'],scores=pair['scores']))
     common=None;order=None;methods={};eligible_by_query={}
-    query_sources, query_inputs = {}, {}
+    query_sources, query_inputs, raw_scores = {}, {}, {}
     input_digest_fields = ('query_input_sha256', 'query_vector_sha256')
     input_split_fields = ('source_split', 'split_sample_id', 'source_exposure_group')
     identity_fields=('checkpoint_sha256','current_index_handoff_sha256','query_input_sha256','query_lane_bundle_sha256')
@@ -3395,7 +3419,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                  and type(row.get('eligible_rows')) is int and row['eligible_rows']==len(bank)-len(excluded_ids),
                  'complete eligible candidate population required')
             if replay:
-                raw_pin, observed_inputs, omissions, reasons, text = expected_rows[qid]
+                raw_pin, observed_inputs, omissions, reasons, text, query_vector = expected_rows[qid]
                 if method == "lexical" and not reasons:
                     from .frame_bm25_selector import BM25FrameSelector
 
@@ -3423,6 +3447,18 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             eligible=set(bank)-set(excluded_ids)
             if lexical_inputs is not None and method == "lexical" and status == "retrieved":
                 _check_lexical_ranking(row, text, eligible, *lexical_inputs)
+            if replay_raw_cosine and method in ("raw", "random") and status == "retrieved":
+                # Both methods used this same verified source vector and ordered
+                # TRAIN matrix. Only the raw baseline sorts by their scores.
+                if qid not in raw_scores:
+                    raw_scores[qid] = _replay_raw_cosines(query_vector, vectors, eligible)
+                scores = raw_scores[qid]
+                if method == "raw":
+                    order_by_score = sorted(scores, key=lambda key: (-scores[key], key))
+                    need(chosen == order_by_score[:ranking_depth], "raw cosine order differs from eligible index")
+                need(_complete_norm_payload_wire(row["scores"]) ==
+                     _complete_norm_payload_wire([scores[key] for key in chosen]),
+                     "raw cosine scores differ from retained source and formal vectors")
             if replay_random and method == "random" and status == "retrieved":
                 _check_random_order(row, random_seed, expected_current_index_handoff_sha256,
                                     indexed_endpoints, eligible)
@@ -3468,7 +3504,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         commitments["eligibility_evidence"] = expected_eligibility_evidence_sha256
     if replay_random:
         commitments["random_order_checkpoint"] = expected_random_order_checkpoint_sha256
-    return dict(schema='complete-norm-retrieved-example-payload-diagnostics/v1',
+    result = dict(schema='complete-norm-retrieved-example-payload-diagnostics/v1',
         candidate_bank_bound_to_producer_index=has_index, eligibility_evidence_replayed=replay,
         lexical_ranking_replayed=lexical_inputs is not None and methods["lexical"]["retrieved_count"] > 0,
         random_order_replayed=replay_random and methods["random"]["retrieved_count"] > 0,
@@ -3483,6 +3519,17 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         syntax_or_logic_family_validity_verified=False,semantic_equivalence_proved=False,
         governing_definition_meaning_verified=False,source_fidelity_proved=False,structural_usefulness_proved=False,
         legal_admission_or_proof_authority=False,generator_invoked_by_scorer=False)
+    if replay_raw_cosine:
+        version = None
+        if raw_scores:
+            import torch
+
+            version = str(torch.__version__)
+        counts = {key: methods[key]["retrieved_count"] for key in ("raw", "random") if key in methods}
+        result["raw_cosine_replay"] = dict(
+            profile="reviewed-v4-cpu-float32-normalize-matmul/v1", torch_version=version,
+            queries_recomputed=len(raw_scores), scores_replayed=counts, raw_order_replayed=bool(counts.get("raw")))
+    return result
 
 
 __all__ += ['evaluate_complete_norm_retrieval_rankings']
