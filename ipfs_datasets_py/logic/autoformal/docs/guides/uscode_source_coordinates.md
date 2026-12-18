@@ -791,6 +791,28 @@ against those exact local controls, with all 1,206 physical rows intact.
 The Hub release, legal-review decisions and corpus admission remain separate
 prerequisites.
 
+### Dry-run the replacement on a pinned staging branch
+
+Use the staging planner to replay the builder against retained shards and
+compare all eight proposed control files byte for byte. Supply the immutable
+parent revision and a non-production branch.
+
+```bash
+python scripts/ops/legal_data/stage_uscode_sparse_graphrag.py --dry-run \
+  --reissue-parent-controls "$PARENT_CONTROLS" \
+  --reissue-candidate-controls "$REPLACEMENT_CONTROLS" --reissue-retained "$SHARDS" \
+  --base-revision "$PARENT_REVISION" --staging-branch "$STAGING_BRANCH" \
+  --expected-parent-manifest-sha256 "$MANIFEST_SHA256" \
+  --expected-observed-readme-sha256 "$README_SHA256" --output "$STAGE_RECEIPT"
+```
+
+The receipt binds the observed parent card, parent and replacement manifest
+hashes, exact staged file population, and unchanged descriptor inventory.
+For the 119-102 proposal, the plan contains eight files totaling 1,160,009
+bytes. Independent readback matched all 1,819 retained descriptors against
+the immutable Hub tree. Staging, immutable remote viewer readback, and
+human publication approval are separate release steps.
+
 ## Whole U.S. Code release and self-supervised experiments
 
 The command below uses the same repository checkout, source lease, resource

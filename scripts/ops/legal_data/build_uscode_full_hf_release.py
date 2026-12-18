@@ -22,7 +22,6 @@ import argparse
 import hashlib
 import json
 import os
-import stat
 import sys
 import time
 from collections import defaultdict
@@ -58,6 +57,7 @@ from ipfs_datasets_py.processors.legal_data.uscode_hf_release import (  # noqa: 
     WIRE_REISSUE_CONTROL_PATHS,
     build_uscode_hf_release,
     prepare_uscode_wire_metadata_reissue,
+    read_retained_uscode_artifact,
     stage_uscode_hf_release,
     validate_uscode_hf_release,
 )
@@ -410,38 +410,18 @@ def build_family_rows(
     return family_rows
 
 
-def _read_retained_file(root: Path, relative_path: str) -> bytes:
-    path = root / relative_path
-    if path.resolve(strict=True) != path or not path.is_relative_to(root):
-        raise ValueError(f"retained release requires an unaliased file: {relative_path}")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    with os.fdopen(os.open(path, flags), "rb") as handle:
-        before = os.fstat(handle.fileno())
-        if not stat.S_ISREG(before.st_mode):
-            raise ValueError(f"retained release requires a regular file: {relative_path}")
-        body = handle.read(before.st_size + 1)
-        after = os.fstat(handle.fileno())
-    def generation(info):
-        return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-
-    if not (generation(before) == generation(after) == generation(path.lstat())
-            and len(body) == before.st_size):
-        raise ValueError(f"retained release file changed during read: {relative_path}")
-    return body
-
-
 def _stage_wire_reissue(args: argparse.Namespace) -> int:
     data_root = args.reissue_retained.expanduser().resolve(strict=True)
     control_root = (args.reissue_controls or data_root).expanduser().resolve(strict=True)
     output = args.output_dir.expanduser().absolute()
     if output.exists() or output.is_symlink():
         raise FileExistsError(f"wire reissue needs a fresh output directory: {output}")
-    controls = {path: _read_retained_file(control_root, path) for path in WIRE_REISSUE_CONTROL_PATHS}
+    controls = {path: read_retained_uscode_artifact(control_root, path) for path in WIRE_REISSUE_CONTROL_PATHS}
     replacement = prepare_uscode_wire_metadata_reissue(
         controls,
         expected_manifest_sha256=args.expected_parent_manifest_sha256,
         expected_readme_sha256=args.expected_observed_readme_sha256,
-        load_parquet=lambda path: _read_retained_file(data_root, path),
+        load_parquet=lambda path: read_retained_uscode_artifact(data_root, path),
     )
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     # The manifest records the committed control file population. Place it last

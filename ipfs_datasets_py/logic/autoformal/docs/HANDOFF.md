@@ -10950,3 +10950,20 @@ strict V2 metadata intake and replayed all three oversized coordinate
 joins against the original 1,206 physical rows. The published Hub law
 revision still uses its original metadata. Statutory review and corpus
 admission remain pending.
+
+
+### Pin the proposed wire replacement before staging
+
+The US Code staging planner now regenerates the retained-wire proposal from
+its pinned parent controls and Parquet bytes. It binds the eight exact
+control files to the explicit immutable base and non-production branch.
+The real 119-102 dry run verified the eight files and the official immutable
+tree matched 1,819 retained data, routing and lineage descriptors. Remote
+staging and human approval remain pending.
+
+### Refuse malformed round-trip evidence in the external benchmark
+
+A supplied decompiler alias with a non-text value now conflicts with the
+valid reconstructed text, including falsy values such as zero and false.
+Missing, null and empty-text aliases retain their existing behavior.
+Blocked predictions remain in the evaluation denominator.
