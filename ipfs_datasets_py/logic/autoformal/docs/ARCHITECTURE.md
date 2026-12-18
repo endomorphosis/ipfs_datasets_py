@@ -145,6 +145,23 @@ recorded compiler and decompiler stages. Structural review leaves the
 successful measurements visible while withholding semantic admission.
 Receipt details are immutable. Export creates a detached JSON document.
 
+When a caller waits for an in-progress proof, completion signals that
+the caller can check the cache again. It does not reserve that proof.
+An invalidation or clear can turn the wait into a miss. A replacement
+must satisfy the current caller's trust, authority and age limits.
+
+The decoder comparison plan in V2 pins the prepared inputs, the ordered
+training and tuning rows, and an exact step count. Each frozen branch
+must match those commitments. Replay checks the source text and target
+IR against the original corpus before reading sealed challenge targets.
+It does not recompute latent vectors or optimizer updates. V1 compares
+the branches to each other and reports no prepared-input verification.
+
+For reported obligations, compare repeated rules as separate occurrences.
+Include conditions and exceptions with the rule they qualify. A promotion
+decision records the complete policy and evidence so that a change to
+tolerance or completeness yields a new decision identity.
+
 The [saved comparison](../../../../scripts/ops/legal_ir/summarize_legal_decoder_comparison.py)
 compares ordered projected input digests across hybrid arms and seeds
 for the challenge, held-out, regression, tuning and transfer panels.

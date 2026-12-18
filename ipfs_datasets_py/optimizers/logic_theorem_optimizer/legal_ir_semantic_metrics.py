@@ -477,7 +477,7 @@ def evaluate_legal_ir_semantic_equivalence(
         evidence_sources=("computed_ir_pair",),
         detail={
             "raw_input_coverage": {
-                "profile": "legacy-reported-surfaces/v1",
+                "profile": "legacy-reported-surfaces/v2",
                 "reference_unsupported_paths": list(unsupported_left),
                 "candidate_unsupported_paths": list(unsupported_right),
                 "canonical_typed_ir_validated": False,
@@ -654,10 +654,16 @@ def compare_legal_ir_semantic_equivalence(
         if result.disagreement
     )
     descriptor = {
-        "after": {family: result.after.scores for family, result in family_results.items()},
-        "before": {family: result.before.scores for family, result in family_results.items()},
-        "families": config.families,
-        "minimum_scores": config.minimum_scores,
+        "schema_version": LEGAL_IR_SEMANTIC_METRICS_SCHEMA_VERSION,
+        "policy": {
+            "families": config.families,
+            "minimum_scores": {metric: minimum.hex() for metric, minimum in config.minimum_scores.items()},
+            "regression_tolerance": config.regression_tolerance.hex(),
+            "require_complete_metrics": config.require_complete_metrics,
+        },
+        "family_results": {family: result.to_dict() for family, result in family_results.items()},
+        "block_reasons": block_reasons,
+        "disagreements": disagreements,
     }
     return SemanticEquivalenceComparisonReport(
         family_results=family_results,
@@ -1155,7 +1161,10 @@ def _obligation_signature(value: Any) -> frozenset[str]:
                     "structured:" + _stable_hash((modality or "obligation", subject, action, condition))
                 )
             for key, child in item.items():
-                if "obligation" in _normalize_token(key) and isinstance(
+                key_token = _normalize_token(key)
+                if key_token in _IGNORED_NORMALIZATION_KEYS:
+                    continue
+                if "obligation" in key_token and isinstance(
                     child,
                     (str, int, float, bool),
                 ):
@@ -1177,11 +1186,10 @@ def _obligation_signature(value: Any) -> frozenset[str]:
 
     visit(value)
 
-    # Keep every reported conditional facet attached to its direct rule.
-    # Selecting only the first condition/exception loses coexisting qualifiers
-    # and their roles. Use the existing normalization, excluding IDs, proof
-    # labels, temporal fields and unrelated metadata. Count repeated clauses
-    # before taking the set, independently of rule order.
+    # Count complete reported obligation facets per rule. The lexical
+    # signatures alone collapse repeated unconditional rules into a set.
+    # Keep all conditional roles on the same rule and omit metadata,
+    # proof labels and temporal fields from this obligation score.
     rules = value.get("rules") if isinstance(value, Mapping) else None
     if isinstance(rules, Sequence) and not isinstance(rules, (str, bytes, bytearray)):
         fields = {
@@ -1196,11 +1204,9 @@ def _obligation_signature(value: Any) -> frozenset[str]:
                 continue
             selected = {_normalize_token(key): child for key, child in rule.items()
                         if _normalize_token(key) in fields}
-            if not any(name in selected for name in ("condition", "unless", "if", "exception")):
-                continue
             signature = _stable_hash(sorted(_structural_signature(selected)))
             counts[signature] = counts.get(signature, 0) + 1
-            obligations.add(f"rule-conditional-bound:{signature}:{counts[signature]}")
+            obligations.add(f"rule-obligation-bound:{signature}:{counts[signature]}")
     return frozenset(obligations)
 
 

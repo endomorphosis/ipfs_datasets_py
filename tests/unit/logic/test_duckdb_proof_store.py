@@ -803,6 +803,75 @@ def test_clear_discards_pending_single_flight_result(cache_type, monkeypatch):
 
 
 @pytest.mark.parametrize("cache_type", [DuckDBProofStore, ExactVerificationCache])
+@pytest.mark.parametrize(("operation", "result_id"), [
+    ("unchanged", "result:completed"),
+    ("invalidate", None),
+    ("clear", None),
+    ("replace", "result:current"),
+])
+def test_completed_flight_waiter_uses_current_proof_selection(cache_type, monkeypatch, operation, result_id):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    store, key = _clear_flight_fixture(cache_type)
+    producer_started, producer_release = Event(), Event()
+    waiter_started, waiter_release = Event(), Event()
+
+    def producer():
+        producer_started.set()
+        assert producer_release.wait(timeout=5)
+        return _theorem(result_id="result:completed")
+
+    def unexpected_producer():
+        pytest.fail("waiter should join the existing proof attempt")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        leader = pool.submit(store.get_or_compute, key, producer, now=100.0)
+        try:
+            assert producer_started.wait(timeout=5)
+            with store._lock:
+                event = store._flights[key.digest].event
+            wait = event.wait
+
+            def wait_for_selection_change():
+                waiter_started.set()
+                assert wait(timeout=5)
+                assert waiter_release.wait(timeout=5)
+
+            monkeypatch.setattr(event, "wait", wait_for_selection_change)
+            waiter = pool.submit(store.get_or_compute, key, unexpected_producer, now=101.0)
+            assert waiter_started.wait(timeout=5)
+            producer_release.set()
+            assert leader.result(timeout=5).usable
+            if operation == "invalidate":
+                assert store.invalidate(key)
+            elif operation == "clear":
+                store.clear()
+            elif operation == "replace":
+                current_result = _theorem(result_id="result:current")
+                if cache_type is DuckDBProofStore:
+                    store.put_result(key, current_result, now=101.0)
+                else:
+                    store.put(VerificationCacheEntry.from_typed_result(
+                        key, current_result, created_at=101.0), now=101.0)
+        finally:
+            producer_release.set()
+            waiter_release.set()
+        result = waiter.result(timeout=5)
+
+    assert result.single_flight_shared
+    assert result.usable is (result_id is not None)
+    current = store.lookup(key, now=101.0)
+    if result_id is None:
+        assert result.reason is current.reason is CacheLookupReason.MISS
+        assert result.entry is current.entry is None
+    else:
+        assert result.reason is CacheLookupReason.SINGLE_FLIGHT_SHARED
+        assert result.entry.entry_digest == current.entry.entry_digest
+        assert result.entry.result_id == result_id
+
+
+@pytest.mark.parametrize("cache_type", [DuckDBProofStore, ExactVerificationCache])
 @pytest.mark.parametrize("producer_fails", [False, True], ids=["late-success", "late-error"])
 def test_clear_preserves_replacement_flight(cache_type, producer_fails, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor

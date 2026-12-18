@@ -1060,23 +1060,21 @@ class ExactVerificationCache:
                     key_digest=key.digest,
                     single_flight_shared=True,
                 )
-            current = time.time() if now is None else float(now)
-            required = (
-                None
-                if require_result_authority is None
-                else _result_authority(require_result_authority)
-            )
-            ceiling = (
-                None
-                if max_evidence_authority is None
-                else _evidence_authority(max_evidence_authority)
-            )
-            return self._evaluate_entry(
-                flight.entry,
+            # The completed entry may have been invalidated or replaced
+            # while this caller waited. Check the live selection.
+            result = self.lookup(
                 key,
-                require_result_authority=required,
-                max_evidence_authority=ceiling,
-                now=current,
+                require_result_authority=require_result_authority,
+                max_evidence_authority=max_evidence_authority,
+                now=now,
+            )
+            return VerificationCacheLookup(
+                entry=result.entry,
+                hit=result.hit,
+                usable=result.usable,
+                reason=CacheLookupReason.SINGLE_FLIGHT_SHARED if result.usable else result.reason,
+                key_digest=result.key_digest,
+                age_seconds=result.age_seconds,
                 single_flight_shared=True,
             )
 
