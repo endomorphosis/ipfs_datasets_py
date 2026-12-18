@@ -295,20 +295,38 @@ def validate_source_coordinate_rows(report, rows, *, expected_report_sha256: str
     return indices
 
 
-def prepare_source_coordinate_rows(report, *, expected_report_sha256: str) -> list[dict]:
-    """Project source-only rows for the existing paired export without opening a cache."""
+def prepare_source_coordinate_rows(report, *, expected_report_sha256: str,
+                                   selected_span_ids: Sequence[str] | None = None) -> list[dict]:
+    """Project source-only rows after replaying the full report without opening a cache.
+
+    An explicit bounded selection keeps the report's original row order and
+    indices. Omitting the selection projects the complete bounded population.
+    """
     pin = _coordinate_pin(expected_report_sha256)
     frozen = _coordinate_load(_coordinate_wire(report, MAX_SOURCE_COORDINATE_REPORT_BYTES,
         sort_keys=False).decode("utf-8"), MAX_SOURCE_COORDINATE_REPORT_BYTES)
     frozen, spans = _coordinate_replay(frozen, pin)
-    if not 1 <= len(spans) <= MAX_BATCH:
-        raise SpanCacheError("bounded nonempty source-only span population required")
+    if selected_span_ids is None:
+        if not 1 <= len(spans) <= MAX_BATCH:
+            raise SpanCacheError("bounded nonempty source-only span population required")
+        indices = range(len(spans))
+    else:
+        if type(selected_span_ids) not in (list, tuple) or not 1 <= len(selected_span_ids) <= MAX_BATCH:
+            raise SpanCacheError("explicit unique bounded source span selection required")
+        if any(type(span_id) is not str or not span_id for span_id in selected_span_ids):
+            raise SpanCacheError("explicit unique bounded source span selection required")
+        selected = set(selected_span_ids)
+        if len(selected) != len(selected_span_ids):
+            raise SpanCacheError("explicit unique bounded source span selection required")
+        indices = [index for index, span in enumerate(spans) if span["source_span_id"] in selected]
+        if len(indices) != len(selected):
+            raise SpanCacheError("selected source span is absent from complete coordinate report")
     return [
-        {**{key: span[key] for key in ("source_span_id", "text", "legal_id")},
+        {**{key: spans[index][key] for key in ("source_span_id", "text", "legal_id")},
          "source_provenance_json": _coordinate_wire(
              _coordinate_reference(frozen, spans, pin, index),
              MAX_SOURCE_COORDINATE_REFERENCE_BYTES).decode("utf-8")}
-        for index, span in enumerate(spans)
+        for index in indices
     ]
 
 

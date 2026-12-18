@@ -19,6 +19,8 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.uscode_source_census im
 )
 
 _OLRC_BATCH_PLAN_SCHEMA = "legal-olrc-uslm-source-review-batch-plan/v1"
+_OLRC_PARTITIONED_PLAN_SCHEMA = "legal-olrc-uslm-source-review-batch-plan/v2"
+_OLRC_SOURCE_PARTS_SCHEMA = "legal-olrc-physical-source-parts/v1"
 _OLRC_BATCH_STATE_SCHEMA = "legal-olrc-uslm-source-review-batch-state/v1"
 _OLRC_BATCH_COMPLETION_SCHEMA = "legal-olrc-uslm-source-review-batch-completion/v1"
 _OLRC_PLANNING_REPORT_SCHEMA = "legal-olrc-uslm-source-review-planning-report/v1"
@@ -111,7 +113,7 @@ def _official_xml_review(argv):
     print(json.dumps(_write_olrc_review_output(output, selectors, result, args["xml_archive"]), sort_keys=True))
 
 
-def _write_olrc_review_output(output, selectors, result, archive):
+def _write_olrc_review_output(output, selectors, result, archive, *, partitioned_span_count=None):
     output.mkdir(exist_ok=False)
     inputs = dict(result["inputs"])
     document_refs = []
@@ -137,7 +139,9 @@ def _write_olrc_review_output(output, selectors, result, archive):
                "release_point": result["custody"]["release_point"],
                "preparation_manifest_cid": manifest["record_cid"]}
     if "physical_source" in result:
-        physical_manifest = _write_olrc_physical_source(output, result, archive)
+        physical_manifest = _write_olrc_physical_source(
+            output, result, archive, partitioned_span_count=partitioned_span_count,
+        )
         summary["physical_source_manifest"] = str(physical_manifest)
     return summary
 
@@ -203,7 +207,7 @@ def _olrc_roster_selectors(member, row, start, end):
     return source, selectors, complete, sorted(omitted)
 
 
-def _build_olrc_batch_plan(inventory):
+def _build_olrc_batch_plan(inventory, *, partition_source_coordinates=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source_review, uscode_ingest
     from ipfs_datasets_py.processors.legal_data import uscode_identity
     from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
@@ -226,6 +230,8 @@ def _build_olrc_batch_plan(inventory):
         raise ValueError("exact archive, release and V2 or V3 operative roster required")
 
     measured = summary["schema"] == "uscode-official-xml-operative-roster/v3"
+    if partition_source_coordinates and not measured:
+        raise ValueError("OLRC coordinate partitioning requires measured physical span counts")
     max_document_text = uscode_ingest.SOURCE_COORDINATE_LIMITS["max_text_bytes"]
     max_clipped_spans = 0
     if measured:
@@ -319,20 +325,23 @@ def _build_olrc_batch_plan(inventory):
                 elif counts is not None:
                     raise ValueError("OLRC physical span counts require a complete bounded view")
                 if clipped_spans > max_clipped_spans:
-                    reasons.append("document_clipped_span_count_exceeds_paired_bound")
+                    if not partition_source_coordinates:
+                        reasons.append("document_clipped_span_count_exceeds_paired_bound")
+                    elif clipped_spans > uscode_ingest.SOURCE_COORDINATE_LIMITS["max_spans"]:
+                        reasons.append("document_clipped_span_count_exceeds_coordinate_bound")
             documents.append((source, selectors, canonical_id, end - start, text_bytes, full_spans, clipped_spans, reasons))
     if (summary.get("main_sections") != main_count
             or summary.get("complete_body_selections_with_footnote_segments") != complete_count):
         raise ValueError("OLRC operative roster summary differs from its main section records")
 
-    batches, unplanned, selected = [], [], []
+    batches, partitioned, unplanned, selected = [], [], [], []
     document_count = raw_total = text_total = planned = 0
     clipped_total = planned_full = planned_clipped = 0
 
-    def append_batch(selectors):
+    def make_batch(selectors):
         catalog._xml_review_batch(selectors, require_operative=True)
-        batches.append({"selectors": selectors,
-                        "expected_selection_sha256": corpus_source_review.olrc_xml_selection_sha256(selectors)})
+        return {"selectors": selectors,
+                "expected_selection_sha256": corpus_source_review.olrc_xml_selection_sha256(selectors)}
 
     for source, selectors, identity, raw_size, text_size, full_spans, clipped_spans, reasons in documents:
         if physical_ids[identity] > 1:
@@ -340,13 +349,19 @@ def _build_olrc_batch_plan(inventory):
         if reasons:
             unplanned.append({**source, "blockers": reasons})
             continue
+        if clipped_spans > max_clipped_spans:
+            partitioned.append({**make_batch(selectors), "partitioned_span_count": clipped_spans})
+            planned_full += full_spans
+            planned_clipped += clipped_spans
+            planned += 1
+            continue
         if (document_count == catalog._MAX_REVIEW_DOCUMENTS
                 or len(selected) + len(selectors) > catalog._MAX_REVIEW_SELECTORS
                 or raw_total + raw_size > catalog._MAX_REVIEW_RAW_BYTES
                 or text_total + text_size > min(catalog._MAX_REVIEW_TEXT_BYTES,
                                                 uscode_ingest.SOURCE_COORDINATE_LIMITS["max_total_text_bytes"])
                 or clipped_total + clipped_spans > max_clipped_spans):
-            append_batch(selected)
+            batches.append(make_batch(selected))
             selected = []
             document_count = raw_total = text_total = 0
             clipped_total = 0
@@ -359,9 +374,11 @@ def _build_olrc_batch_plan(inventory):
         planned_clipped += clipped_spans
         planned += 1
     if selected:
-        append_batch(selected)
+        batches.append(make_batch(selected))
+    batches.extend(partitioned)
 
-    plan = {"schema": _OLRC_BATCH_PLAN_SCHEMA, "release_point": release, "archive_sha256": archive["sha256"],
+    schema = _OLRC_PARTITIONED_PLAN_SCHEMA if partition_source_coordinates else _OLRC_BATCH_PLAN_SCHEMA
+    plan = {"schema": schema, "release_point": release, "archive_sha256": archive["sha256"],
             "prepare_physical_source": True, "batches": batches}
     report = {"schema": _OLRC_PLANNING_REPORT_SCHEMA, "release_point": release, "archive": archive,
               "main_sections": main_count, "structurally_complete_sections": complete_count,
@@ -371,6 +388,8 @@ def _build_olrc_batch_plan(inventory):
     if measured:
         report.update(physical_span_count_profile=summary["physical_span_count_profile"],
                       planned_full_sentences=planned_full, planned_clipped_spans=planned_clipped)
+    if partition_source_coordinates:
+        report["partitioned_sections"] = len(partitioned)
     return plan, report
 
 
@@ -379,9 +398,14 @@ def _official_xml_review_plan(argv):
     parser.add_argument("--inventory-json", type=Path, required=True)
     parser.add_argument("--expected-inventory-sha256", required=True)
     parser.add_argument("--output-directory", type=Path, required=True)
+    parser.add_argument("--partition-source-coordinates", action="store_true",
+                        help="Plan bounded source bundles for oversized complete occurrences")
     args = parser.parse_args(argv)
     raw = _read_review_file(None, args.inventory_json, _OLRC_ROSTER_MAX_BYTES, args.expected_inventory_sha256)
-    plan, report = _build_olrc_batch_plan(json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_olrc_json_fields))
+    plan, report = _build_olrc_batch_plan(
+        json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_olrc_json_fields),
+        partition_source_coordinates=args.partition_source_coordinates,
+    )
     plan_raw = json.dumps(plan, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
     if len(plan_raw) > _OLRC_BATCH_PLAN_MAX_BYTES:
         raise ValueError("complete OLRC batch plan exceeds the existing encoded size bound")
@@ -403,7 +427,7 @@ def _unique_olrc_json_fields(pairs):
 
 
 def _olrc_batch_plan(plan_path, plan_sha256, release_point, archive_sha256, physical):
-    from ipfs_datasets_py.logic.autoformal import corpus_source_review
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review, paired_span_census, uscode_ingest
     from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
 
     if _OLRC_SHA256.fullmatch(plan_sha256) is None or _OLRC_SHA256.fullmatch(archive_sha256) is None:
@@ -412,25 +436,36 @@ def _olrc_batch_plan(plan_path, plan_sha256, release_point, archive_sha256, phys
     plan = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_olrc_json_fields)
     if (type(plan) is not dict
             or plan.keys() != {"schema", "release_point", "archive_sha256", "prepare_physical_source", "batches"}
-            or plan["schema"] != _OLRC_BATCH_PLAN_SCHEMA or plan["release_point"] != release_point
+            or plan["schema"] not in (_OLRC_BATCH_PLAN_SCHEMA, _OLRC_PARTITIONED_PLAN_SCHEMA)
+            or (plan["schema"] == _OLRC_PARTITIONED_PLAN_SCHEMA and not physical)
+            or plan["release_point"] != release_point
             or plan["archive_sha256"] != archive_sha256 or plan["prepare_physical_source"] is not physical
             or type(plan["batches"]) is not list or not 1 <= len(plan["batches"]) <= 999999):
         raise ValueError("exact ordered OLRC batch plan must match the selected release, archive and source mode")
     anchors = set()
     for batch in plan["batches"]:
-        if type(batch) is not dict or batch.keys() != {"selectors", "expected_selection_sha256"}:
+        fields = {"selectors", "expected_selection_sha256"}
+        if (type(batch) is dict and plan["schema"] == _OLRC_PARTITIONED_PLAN_SCHEMA
+                and "partitioned_span_count" in batch):
+            fields.add("partitioned_span_count")
+        if type(batch) is not dict or batch.keys() != fields:
             raise ValueError("closed OLRC batch selector population and pin required")
         by_member, _, _ = catalog._xml_review_batch(batch["selectors"], physical)
         if corpus_source_review.olrc_xml_selection_sha256(batch["selectors"]) != batch["expected_selection_sha256"]:
             raise ValueError("independent OLRC batch selection population differs")
         selected = {(member, occurrence) for member, provisions in by_member.items() for occurrence in provisions}
+        if "partitioned_span_count" in batch:
+            count = batch["partitioned_span_count"]
+            if (len(selected) != 1 or type(count) is not int
+                    or not paired_span_census.MAX_ROWS < count <= uscode_ingest.SOURCE_COORDINATE_LIMITS["max_spans"]):
+                raise ValueError("partitioned OLRC batch requires one oversized occurrence with a bounded selected count")
         if anchors & selected:
             raise ValueError("one OLRC occurrence cannot be split or repeated across review batches")
         anchors.update(selected)
     return raw, plan["batches"]
 
 
-def _olrc_batch_producer_pins(physical):
+def _olrc_batch_producer_pins(physical, *, partitioned=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source_review
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import uscode_source_census
     from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog
@@ -447,6 +482,10 @@ def _olrc_batch_producer_pins(physical):
         paths.extend(Path(module.__file__) for module in (
             legal_release_coordinator_v1, paired_span_census, span_cache, uscode_ingest,
         ))
+    if partitioned:
+        from ipfs_datasets_py.logic.autoformal import legal_paired_payload_intake_v1
+
+        paths.append(Path(legal_paired_payload_intake_v1.__file__))
     return {"review": corpus_source_review._official_pins(corpus_source_review._owners()),
             "outputs": {str(path.resolve()): sha256(path.read_bytes()).hexdigest() for path in paths},
             "dependencies": dependencies}
@@ -497,7 +536,140 @@ def _bind_olrc_batch_output(output, state_raw, plan_raw, plan_sha256):
         _publish_olrc_batch_record(plan_path, plan_raw)
 
 
-def _olrc_batch_artifacts(attempt, document_count, physical):
+def _olrc_paired_files(directory):
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("completed OLRC paired bundle must be an ordinary directory")
+    names = {path.name for path in directory.iterdir()}
+    roles = set()
+    for name in names:
+        match = re.fullmatch(r"(paired_spans|goals|artifacts)-[0-9a-f]{64}-[0-9a-f]{64}\.parquet", name)
+        if match:
+            roles.add(match[1])
+        elif re.fullmatch(r"manifest-[0-9a-f]{64}\.json", name):
+            roles.add("manifest")
+    if len(names) != 4 or roles != {"paired_spans", "goals", "artifacts", "manifest"}:
+        raise ValueError("completed OLRC paired artifact population differs")
+    return names
+
+
+def _olrc_part_ranges(span_count):
+    from ipfs_datasets_py.logic.autoformal import legal_paired_payload_intake_v1 as intake, paired_span_census as paired
+
+    rows = min(intake.DEFAULT_LIMITS["max_rows"], paired.MAX_ROWS)
+    for ordinal, start in enumerate(range(0, span_count, rows), 1):
+        yield f"part-{ordinal:06d}", start, min(start + rows, span_count)
+
+
+def _verify_olrc_partitioned_scope(attempt, manifest, custody, report, archive_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as closure
+
+    expected_archive = {"release_point": custody["release_point"], **custody["archive"]}
+    if (manifest["archive"] != expected_archive or manifest["archive_path"] != str(archive_path)
+            or expected_archive["bytes"] != archive_path.stat().st_size
+            or manifest["selection_sha256"] != custody["selection_sha256"]):
+        raise ValueError("OLRC source part manifest differs from archive and selection custody")
+    bindings = [
+        {"input_document_ordinal": row["document_index"], "start_char": row["start_char"],
+         "end_char": row["end_char"], "source_occurrence_cid": row["source_occurrence_cid"],
+         "source_version_cid": custody["documents"][row["document_index"]]["source_version_cid"]}
+        for row in custody["selections"]
+    ]
+    regions = sorted(
+        ({k: row[k] for k in ("input_document_ordinal", "start_char", "end_char")} for row in bindings),
+        key=lambda row: (row["input_document_ordinal"], row["start_char"], row["end_char"]),
+    )
+    if (manifest["bindings"] != bindings or report["source_regions"] != regions
+            or [row["source_text_sha256"] for row in report["documents"]]
+            != [row["extracted_sha256"] for row in custody["documents"]]):
+        raise ValueError("complete OLRC coordinate report or physical bindings differ from selected scope")
+
+    rows = [{**view["source_metadata"], "text": view["source_text"]} for view in report["documents"]]
+    if [row["raw_xml_sha256"] for row in rows] != [row["raw_sha256"] for row in custody["documents"]]:
+        raise ValueError("OLRC physical law rows differ from original XML digests")
+    law = manifest["law"]
+    path = attempt / "source-documents.parquet"
+    if (type(law) is not dict or set(law) != {"path", "bytes", "sha256", "expected_row_sha256s"}
+            or law["path"] != path.name or type(law["bytes"]) is not int
+            or type(law["sha256"]) is not str or _OLRC_SHA256.fullmatch(law["sha256"]) is None
+            or law["expected_row_sha256s"] != [sha256(closure._canonical(row)).hexdigest() for row in rows]):
+        raise ValueError("OLRC physical law descriptor differs from the coordinate report")
+    raw = _read_review_file(None, path, closure._MAX_ARTIFACT_BYTES, law["sha256"])
+    with pq.ParquetFile(pa.BufferReader(raw)) as parquet:
+        if (len(raw) != law["bytes"] or parquet.metadata.num_rows != len(rows)
+                or parquet.schema_arrow != pa.Table.from_pylist(rows).schema
+                or sum(parquet.metadata.row_group(i).total_byte_size for i in range(parquet.num_row_groups))
+                > closure._MAX_ARTIFACT_BYTES or parquet.read(use_threads=False).to_pylist() != rows):
+            raise ValueError("OLRC physical law Parquet differs from the coordinate report")
+
+
+def _olrc_partitioned_files(attempt, span_count, archive_path):
+    from ipfs_datasets_py.logic.autoformal import paired_span_census as paired
+
+    root = attempt / "paired"
+    parts = list(_olrc_part_ranges(span_count))
+    if root.is_symlink() or not root.is_dir() or {p.name for p in root.iterdir()} != {n for n, _, _ in parts}:
+        raise ValueError("complete OLRC source part directories required")
+    manifest = _parse_review_json(
+        _read_review_file(None, attempt / "physical-source-inputs.json", 16 * 1024**2),
+        "OLRC physical source parts",
+    )
+    fields = {"schema", "archive", "archive_path", "selection_sha256", "bindings", "law",
+              "coordinate_report_sha256", "paired_parts", "legal_review_completed", "admitted",
+              "formalized", "enqueued"}
+    if type(manifest) is not dict or set(manifest) != fields:
+        raise ValueError("complete OLRC source part manifest required")
+    pin = manifest.get("coordinate_report_sha256")
+    descriptors = manifest.get("paired_parts")
+    if (manifest.get("schema") != _OLRC_SOURCE_PARTS_SCHEMA or type(pin) is not str
+            or _OLRC_SHA256.fullmatch(pin) is None or type(descriptors) is not list
+            or len(descriptors) != len(parts) or any(manifest.get(k) is not False
+                for k in ("legal_review_completed", "admitted", "formalized", "enqueued"))):
+        raise ValueError("complete OLRC source part manifest required")
+    custody = _parse_review_json(
+        _read_review_file(None, attempt / "source-custody.json", 16 * 1024**2), "OLRC source custody",
+    )
+    files, span_ids, report_artifact = set(), None, None
+    for descriptor, (name, start, end) in zip(descriptors, parts, strict=True):
+        prefix = f"paired/{name}"
+        names = _olrc_paired_files(root / name)
+        filename = next(file for file in names if file.startswith("manifest-"))
+        relative = f"{prefix}/{filename}"
+        if (type(descriptor) is not dict or set(descriptor) != {"manifest", "sha256", "rows"}
+                or descriptor["manifest"] != relative or type(descriptor["rows"]) is not int
+                or descriptor["rows"] != end - start or type(descriptor["sha256"]) is not str
+                or _OLRC_SHA256.fullmatch(descriptor["sha256"]) is None):
+            raise ValueError("ordered OLRC source part descriptor differs from the expected range")
+        bundle = paired.load_paired_census_bundle(attempt / relative, max_rows=end - start)
+        transport = bundle.get("coordinate_transport", {})
+        if bundle["manifest_sha256"] != descriptor["sha256"]:
+            raise ValueError("OLRC source part manifest digest differs from the pinned descriptor")
+        if (bundle["goals"] or transport.get("report_sha256") != pin
+                or {row["kind"] for row in bundle["artifacts"]} != {
+                    "source_coordinate_report", "source_coordinate_index",
+                }
+                or len(bundle["paired_spans"]) != end - start):
+            raise ValueError("OLRC source part is not an exact source-only projection")
+        coordinates = bundle["source_coordinates"]
+        if span_ids is None:
+            report_artifact = transport["report_artifact_sha256"]
+            report = coordinates["report"]
+            span_ids = [span["source_span_id"] for span in report["spans"]]
+            if len(span_ids) != span_count or len(set(span_ids)) != span_count:
+                raise ValueError("complete OLRC coordinate report differs from selected scope")
+            _verify_olrc_partitioned_scope(attempt, manifest, custody, report, archive_path)
+        if (transport["report_artifact_sha256"] != report_artifact
+                or [row["source"]["span_id"] for row in bundle["paired_spans"]] != span_ids[start:end]):
+            raise ValueError("ordered OLRC source part rows do not cover the complete coordinate report")
+        expected = _olrc_source_bundle(coordinates["report"], pin, coordinates["rows"])
+        if bundle["paired_spans"] != expected["paired_spans"] or bundle["artifacts"] != expected["artifacts"]:
+            raise ValueError("OLRC source part contains evidence beyond its source-only projection")
+        files.update(f"{prefix}/{file}" for file in names)
+    return files
+
+
+def _olrc_batch_artifacts(attempt, document_count, physical, *, partitioned_span_count=None, archive_path=None):
     if attempt.is_symlink() or not attempt.is_dir():
         raise ValueError("completed OLRC attempt must be an ordinary directory")
     names = {"selectors.json", "review-inputs.json", "source-custody.json", "review-preparation.json"}
@@ -509,20 +681,10 @@ def _olrc_batch_artifacts(attempt, document_count, physical):
     if {path.name for path in attempt.iterdir()} != names:
         raise ValueError(f"{attempt}: completed OLRC artifact population differs")
     if physical:
-        paired = attempt / "paired"
-        if paired.is_symlink() or not paired.is_dir():
-            raise ValueError("completed OLRC paired bundle must be an ordinary directory")
-        paired_files = {path.name for path in paired.iterdir()}
-        roles = set()
-        for name in paired_files:
-            match = re.fullmatch(r"(paired_spans|goals|artifacts)-[0-9a-f]{64}-[0-9a-f]{64}\.parquet", name)
-            if match:
-                roles.add(match[1])
-            elif re.fullmatch(r"manifest-[0-9a-f]{64}\.json", name):
-                roles.add("manifest")
-        if len(paired_files) != 4 or roles != {"paired_spans", "goals", "artifacts", "manifest"}:
-            raise ValueError("completed OLRC paired artifact population differs")
-        paths.update(f"paired/{name}" for name in paired_files)
+        if partitioned_span_count is None:
+            paths.update(f"paired/{name}" for name in _olrc_paired_files(attempt / "paired"))
+        else:
+            paths.update(_olrc_partitioned_files(attempt, partitioned_span_count, archive_path))
 
     artifacts = {}
     for name in sorted(paths):
@@ -547,13 +709,23 @@ def _olrc_batch_artifacts(attempt, document_count, physical):
 def _olrc_completion_fields(run_sha256, batch, ordinal):
     return {"schema": _OLRC_BATCH_COMPLETION_SCHEMA, "run_sha256": run_sha256, "ordinal": ordinal,
             "selection_sha256": batch["expected_selection_sha256"],
-            "source_review_requests": len(batch["selectors"])}
+            "source_review_requests": len(batch["selectors"]),
+            **({"partitioned_span_count": batch["partitioned_span_count"]}
+               if "partitioned_span_count" in batch else {})}
 
 
-def _completed_olrc_batch(directory, expected, selectors, release_point, archive_sha256, physical):
+def _olrc_completion_limit(partitioned_span_count):
+    if partitioned_span_count is None:
+        return 64 * 1024
+    return 64 * 1024 + 1024 * sum(1 for _ in _olrc_part_ranges(partitioned_span_count))
+
+
+def _completed_olrc_batch(directory, expected, selectors, release_point, archive_sha256, physical, *, archive_path):
     from ipfs_datasets_py.logic.autoformal.corpus_source_review import olrc_xml_selection_sha256
 
-    record = json.loads(_read_review_file(None, directory / "completed.json", 64 * 1024))
+    span_count = expected.get("partitioned_span_count")
+    limit = _olrc_completion_limit(span_count)
+    record = _parse_review_json(_read_review_file(None, directory / "completed.json", limit), "OLRC completion")
     if (type(record) is not dict or record.keys() != expected.keys() | {"attempt", "artifacts"}
             or any(record[key] != value for key, value in expected.items())
             or type(record["attempt"]) is not str or _OLRC_ATTEMPT.fullmatch(record["attempt"]) is None
@@ -561,7 +733,8 @@ def _completed_olrc_batch(directory, expected, selectors, release_point, archive
         raise ValueError(f"{directory}: OLRC completion record binding differs")
     attempt = directory / record["attempt"]
     anchors = list(dict.fromkeys((row["member"], row["occurrence_id"]) for row in selectors))
-    current = _olrc_batch_artifacts(attempt, len(anchors), physical)
+    current = _olrc_batch_artifacts(attempt, len(anchors), physical,
+                                    partitioned_span_count=span_count, archive_path=archive_path)
     if current != record["artifacts"]:
         raise ValueError(f"{directory}: completed OLRC artifact digest differs")
     retained_selectors = json.loads(_read_review_file(
@@ -608,10 +781,13 @@ def _run_olrc_review_batches(output, plan_path, plan_sha256, *, release_point, x
 
     physical = prepare_physical_source
     plan_raw, batches = _olrc_batch_plan(plan_path, plan_sha256, release_point, expected_archive_sha256, physical)
+    archive_path = Path(xml_archive).resolve(strict=True)
     output = output.absolute()
     if output.resolve() != output or not output.parent.is_dir():
         raise ValueError("OLRC batch output requires a canonical path and existing parent")
-    producers = _olrc_batch_producer_pins(physical)
+    producers = _olrc_batch_producer_pins(
+        physical, partitioned=any("partitioned_span_count" in batch for batch in batches),
+    )
     reader = corpus_source_review.open_olrc_xml_source_review_batches
     reader_options = {}
     if batches_per_read > 1:
@@ -619,7 +795,7 @@ def _run_olrc_review_batches(output, plan_path, plan_sha256, *, release_point, x
         reader_options["max_batches_per_read"] = batches_per_read
     state_raw = _olrc_batch_json({
         "schema": _OLRC_BATCH_STATE_SCHEMA, "plan_sha256": plan_sha256, "release_point": release_point,
-        "archive_sha256": expected_archive_sha256, "archive_path": str(Path(xml_archive).resolve(strict=True)),
+        "archive_sha256": expected_archive_sha256, "archive_path": str(archive_path),
         "prepare_physical_source": physical, "output_directory": str(output), "producer_pins": producers,
         **({"batches_per_read": batches_per_read} if batches_per_read > 1 else {}),
     })
@@ -640,14 +816,16 @@ def _run_olrc_review_batches(output, plan_path, plan_sha256, *, release_point, x
                     raise ValueError("completed OLRC batches must form an intact ordered prefix")
                 _completed_olrc_batch(
                     directory, _olrc_completion_fields(run_sha256, batch, ordinal), batch["selectors"],
-                    release_point, expected_archive_sha256, physical,
+                    release_point, expected_archive_sha256, physical, archive_path=archive_path,
                 )
                 completed += 1
         target = len(batches) if max_new_batches is None else min(len(batches), completed + max_new_batches)
         for start in range(completed, target, batches_per_read):
             window = batches[start:min(target, start + batches_per_read)]
-            results = (iter(prepare(batches=window)) if batches_per_read > 1
-                       else (prepare(**batch) for batch in window))
+            requests = [{key: batch[key] for key in ("selectors", "expected_selection_sha256")}
+                        for batch in window]
+            results = (iter(prepare(batches=requests)) if batches_per_read > 1
+                       else (prepare(**request) for request in requests))
             for ordinal, batch in enumerate(window, start + 1):
                 directory = output / f"batch-{ordinal:06d}"
                 attempt = _next_olrc_attempt(directory)
@@ -660,12 +838,16 @@ def _run_olrc_review_batches(output, plan_path, plan_sha256, *, release_point, x
                         or result["custody"]["release_point"] != release_point
                         or manifest["counts"]["requests"] != expected["source_review_requests"]):
                     raise ValueError("prepared OLRC batch differs from its immutable run binding")
-                _write_olrc_review_output(attempt, batch["selectors"], result, xml_archive)
-                artifacts = _olrc_batch_artifacts(attempt, len(result["inputs"]["document_inputs"]), physical)
+                partition = ({"partitioned_span_count": batch["partitioned_span_count"]}
+                             if "partitioned_span_count" in batch else {})
+                _write_olrc_review_output(attempt, batch["selectors"], result, xml_archive, **partition)
+                artifacts = _olrc_batch_artifacts(attempt, len(result["inputs"]["document_inputs"]), physical,
+                                                  archive_path=archive_path, **partition)
                 _sync_olrc_directory(attempt)
-                _publish_olrc_batch_record(directory / "completed.json", _olrc_batch_json(
-                    {**expected, "attempt": attempt.name, "artifacts": artifacts},
-                ))
+                completion = _olrc_batch_json({**expected, "attempt": attempt.name, "artifacts": artifacts})
+                if len(completion) > _olrc_completion_limit(batch.get("partitioned_span_count")):
+                    raise ValueError("OLRC completion exceeds the retained artifact bound")
+                _publish_olrc_batch_record(directory / "completed.json", completion)
             # Finish the iterator before opening the next read window.
             if next(results, None) is not None:
                 raise ValueError("OLRC batch reader returned more results than selected")
@@ -680,7 +862,29 @@ def _run_olrc_review_batches(output, plan_path, plan_sha256, *, release_point, x
     return summary
 
 
-def _write_olrc_physical_source(output, result, archive):
+def _olrc_source_bundle(report, pin, rows):
+    from ipfs_datasets_py.logic.autoformal import paired_span_census as paired
+
+    return paired.build_paired_census(
+        rows, agent_id="olrc-source-only", code_identity="official-xml-review", model_identity="not-observed",
+        release_id=report["release_id"], source_only=True, source_coordinate_report=report,
+        expected_source_coordinate_report_sha256=pin,
+    )
+
+
+def _write_olrc_paired_bundle(directory, report, pin, rows):
+    from ipfs_datasets_py.logic.autoformal import paired_span_census as paired
+
+    bundle = _olrc_source_bundle(report, pin, rows)
+    written = paired.write_paired_census_bundle(bundle, directory)
+    for name in (*paired.TABLE_NAMES, "manifest"):
+        with Path(written[name]["path"]).open("rb") as stream:
+            os.fsync(stream.fileno())
+    _sync_olrc_directory(directory)
+    return written
+
+
+def _write_olrc_physical_source(output, result, archive, *, partitioned_span_count=None):
     import pyarrow as pa
     import pyarrow.parquet as pq
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as closure
@@ -688,12 +892,9 @@ def _write_olrc_physical_source(output, result, archive):
 
     physical, custody = result["physical_source"], result["custody"]
     report, pin = physical["coordinate_report"], physical["coordinate_report_sha256"]
-    rows = span_cache.prepare_source_coordinate_rows(report, expected_report_sha256=pin)
-    bundle = paired.build_paired_census(
-        rows, agent_id="olrc-source-only", code_identity="official-xml-review", model_identity="not-observed",
-        release_id=report["release_id"], source_only=True, source_coordinate_report=report,
-        expected_source_coordinate_report_sha256=pin,
-    )
+    span_ids = [row["source_span_id"] for row in report["spans"]]
+    if partitioned_span_count is not None and len(span_ids) != partitioned_span_count:
+        raise ValueError("planned OLRC partition span count differs from the full replayed source")
     sink = pa.BufferOutputStream()
     pq.write_table(pa.Table.from_pylist(physical["law_rows"]), sink)
     raw = sink.getvalue().to_pybytes()
@@ -706,28 +907,37 @@ def _write_olrc_physical_source(output, result, archive):
         os.fsync(stream.fileno())
     if pq.read_table(path).to_pylist() != physical["law_rows"]:
         raise ValueError("retained law Parquet differs from the exact USLM source rows")
-    written = paired.write_paired_census_bundle(bundle, output / "paired")
-    reopened = paired.load_paired_census_bundle(written["manifest"]["path"])
-    if len(reopened["paired_spans"]) != len(rows) or reopened["goals"]:
-        raise ValueError("retained source-only bundle population differs")
-    for name in (*paired.TABLE_NAMES, "manifest"):
-        with Path(written[name]["path"]).open("rb") as stream:
-            os.fsync(stream.fileno())
-    directory = os.open(output / "paired", os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
+    paired_directory = output / "paired"
+    if partitioned_span_count is None:
+        rows = span_cache.prepare_source_coordinate_rows(report, expected_report_sha256=pin)
+        written = _write_olrc_paired_bundle(paired_directory, report, pin, rows)
+        reopened = paired.load_paired_census_bundle(written["manifest"]["path"])
+        if len(reopened["paired_spans"]) != len(rows) or reopened["goals"]:
+            raise ValueError("retained source-only bundle population differs")
+        schema = "legal-olrc-physical-source-inputs/v1"
+        paired_inputs = {"paired": written}
+    else:
+        parts = []
+        for name, start, end in _olrc_part_ranges(partitioned_span_count):
+            rows = span_cache.prepare_source_coordinate_rows(
+                report, expected_report_sha256=pin, selected_span_ids=span_ids[start:end],
+            )
+            written = _write_olrc_paired_bundle(paired_directory / name, report, pin, rows)["manifest"]
+            parts.append({"manifest": Path(written["path"]).relative_to(output).as_posix(),
+                          "sha256": written["sha256"], "rows": end - start})
+        _sync_olrc_directory(paired_directory)
+        schema = _OLRC_SOURCE_PARTS_SCHEMA
+        paired_inputs = {"paired_parts": parts}
     manifest = output / "physical-source-inputs.json"
     _durable_json(manifest, {
-        "schema": "legal-olrc-physical-source-inputs/v1",
+        "schema": schema,
         "archive": {"release_point": custody["release_point"], **custody["archive"]},
         "archive_path": str(Path(archive).resolve(strict=True)),
         "selection_sha256": custody["selection_sha256"], "bindings": physical["bindings"],
         "law": {"path": path.name, "bytes": len(raw), "sha256": sha256(raw).hexdigest(),
                 "expected_row_sha256s": [sha256(closure._canonical(row)).hexdigest()
                                          for row in physical["law_rows"]]},
-        "coordinate_report_sha256": pin, "paired": written,
+        "coordinate_report_sha256": pin, **paired_inputs,
         "legal_review_completed": False, "admitted": False, "formalized": False, "enqueued": False,
     })
     return manifest
