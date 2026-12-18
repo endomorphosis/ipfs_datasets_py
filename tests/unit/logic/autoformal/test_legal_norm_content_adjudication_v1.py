@@ -1010,6 +1010,15 @@ def assess_reviewed_fixture_v2(owner, case, **overrides):
     return owner.assess_reviewed_norm_admission_v2(*args, **dict(inputs, **overrides))
 
 
+def test_reviewed_v2_requires_the_governing_definition_edition(owner, reviewed_case_v2):
+    case = reviewed_case_v2
+    case["declaration"]["governing_context"]["governing_edition"] = "fictional-earlier-edition"
+    reviewed_refresh_manifest_v2(case)
+    with pytest.raises(ValueError, match="governing definition source edition differs from the declared governing edition"):
+        owner.prepare_reviewed_norm_admission_v2(
+            case["declaration"], **reviewed_prepare_arguments_v2(case))
+
+
 def test_reviewed_v2_complete_fictional_transition_uses_full_sources_and_typed_ir(owner, reviewed_case_v2):
     case = reviewed_case_v2
     before = norm._snapshot({key: value for key, value in case.items() if key != "signers"})[1]

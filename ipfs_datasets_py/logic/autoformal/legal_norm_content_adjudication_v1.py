@@ -499,6 +499,9 @@ _SOURCE_REVIEW_COLLECTIONS = {
         "legal-corpus-source-review-packets-manifest/v1", "legal-corpus-official-source-review-packets-manifest/v2"),
     frozenset({"manifest", "pages", "records", "response_results", "answer_variants", "adjudication_requests"}): (
         "legal-corpus-typed-source-response-manifest/v1",),
+    frozenset({"manifest", "pages", "records", "history_manifest", "history_pages",
+               "history_records", "history_epoch_manifests", "history_epoch_pages"}): (
+        "legal-corpus-source-binding-manifest/v1",),
 }
 
 # Source custody and source questions are inputs to the separate meaning review,
@@ -533,6 +536,12 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-corpus-pending-source-answer-adjudication/v1",
     "legal-corpus-typed-source-response-group/v1",
     "legal-corpus-typed-source-response-page/v1",
+    "legal-corpus-source-binding-declaration/v1",
+    "legal-corpus-source-binding-signed-claim/v1",
+    "legal-corpus-source-binding-authority-assessment/v1",
+    "legal-corpus-source-binding-group/v1",
+    "legal-corpus-source-binding-manifest/v1",
+    "legal-corpus-source-binding-page/v1",
     norm.PREPARATION_SCHEMA,
     norm.COUNTED_PREPARATION_SCHEMA,
     norm.PARENT_PREPARATION_SCHEMA,
@@ -827,6 +836,9 @@ def _reviewed_units(body, source_inputs, relational_inputs):
         occurrence = source.validate_source_occurrence(unit["occurrence"], source_version=version,
             expected_raw_sha256=raw_sha, extracted_text=inputs["extracted_text"], expected_extracted_sha256=view_sha)
         source_uses.add(unit, version, occurrence)
+        if unit["kind"] == "definition":
+            _need(version["edition"] == body["governing_context"]["governing_edition"],
+                  "governing definition source edition differs from the declared governing edition")
         if body["provenance_kind"] == "statutory":
             _need(not any(str(version[key]).startswith("fixture:") for key in ("source_id", "release_id", "provision_id")),
                   "fictional source identities cannot be promoted to statutory evidence")

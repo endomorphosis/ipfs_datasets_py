@@ -18,6 +18,11 @@ top-level schema declarations even if a later duplicate key tries to hide
 one. An independent record may reference a draft, and a draft may accompany
 qualifying process evidence.
 
+An authenticated source-binding declaration and its review records establish
+source custody for the selected meaning proposal. Neither those records nor
+the complete source-binding report can supply the separate process evidence
+required for reviewed training or held-out evaluation.
+
 The original attachment bytes still determine each signed digest. Other
 opaque evidence keeps its existing validation rules. Its contents and the
 reviewer's actual independence still require substantive review.

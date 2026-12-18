@@ -6338,6 +6338,38 @@ def test_reviewed_aggregate_rich_retention_freezes_full_retrieved_examples_after
         _compare_reviewed_retention(fixture["before"], changed)
 
 
+@pytest.mark.parametrize("text_variant", ("exact", "case-and-whitespace"))
+def test_reviewed_rich_retention_refuses_saved_train_text_from_heldout_query(
+        reviewed_aggregate_rich_retention_artifacts, text_variant, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    query = fixture["rows"][-1]
+    records = fixture["retrieved_examples"][fixture["rows"][0]["id"]]
+    train_id = records[0]["id"]
+    assert train_id != query["id"]
+    heldout_text = query["source_text"]
+    if text_variant == "case-and-whitespace":
+        heldout_text = "  " + heldout_text.upper().replace(" ", "  ") + "  "
+    panels = []
+    for artifact in (fixture["before"], fixture["after"]):
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        retrieval = payload["configuration"]["retrieved_examples"]
+        for argument in payload["producer_arguments"]:
+            records = retrieval[argument["id"]]
+            for record in records:
+                if record["id"] == train_id:
+                    record["content"]["source_text"] = heldout_text
+            argument["context"]["retrieved"] = deepcopy(records)
+        panels.append(_reseal_reviewed_retention(artifact, offered))
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+        lambda *args, **kwargs: pytest.fail("matching heldout text reached retention scoring"))
+    with pytest.raises(ValueError, match="retention TRAIN examples share heldout source text"):
+        _compare_reviewed_retention(*panels)
+
+
 @pytest.mark.parametrize("damage", ("missing-receipt", "missing-endpoint-profile", "receipt-type",
     "extra-receipt-field", "bad-digest", "boolean-digest", "nonstring-example-id",
     "unsupported-endpoint-profile", "unsupported-profile", "unknown-configuration",

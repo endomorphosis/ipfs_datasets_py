@@ -12015,12 +12015,20 @@ The archive selection stays outside the producer's arguments.
 
 Reviewed retrieval checkpoint loading and saved separating-anchor recall verify each objective cell against its ordered endpoint pair and recorded relationship. Unknown and analogy cells stay outside both masks. The loader also verifies the recorded mask digests and counts. Later eligibility requires fresh reviewed replay.
 
+Saved retention replay compares normalized source text across the enrolled held-out population and the retained TRAIN examples before scoring rich context. The regression cases cover identical text and case or whitespace changes under different example identities.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
 and split-policy implementation identities. The signed fictional cases
 exercise unchanged inputs and changes observed at the law descriptor
 close. The earlier source, graph, occurrence and dataset pins still apply.
+
+Reviewed norm preparation checks the governing definition's source edition
+against the declaration's selected governing edition. The check uses the
+validated source-version record before preparing the review subject.
+Normative source uses retain their own edition identities for the existing
+cross-edition comparisons.
 
 The source-bound Native corpus observer joins the live conditional build to
 the independently selected V4 graph and its verified local corpus rows.

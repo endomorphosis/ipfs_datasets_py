@@ -125,6 +125,9 @@ def _reviewed_units(body, source_inputs, relational_inputs):
         occurrence = source._bind_occurrence_to_parent(
             source._occurrence_shape(unit["occurrence"]), parent, extracted_text)
         source_uses.add(unit, version, occurrence)
+        if unit["kind"] == "definition":
+            _need(parent["edition"] == body["governing_context"]["governing_edition"],
+                  "governing definition source edition differs from the declared governing edition")
         if body["provenance_kind"] == "statutory":
             _need(not any(str(version[key]).startswith("fixture:") for key in ("source_id", "release_id", "provision_id")),
                   "fictional source identities cannot be promoted to statutory evidence")
