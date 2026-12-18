@@ -822,6 +822,13 @@ a named parent, 14,606 varied in direction by reading or parent.
 The 27 Lean declarations require the stated common context. Keep the
 72 model checks apart from the 101,970 list occurrences.
 
+[Check previously skipped cues](guides/uscode_source_coordinates.md#recovering-source-restrictions-and-open-definition-readings)
+with `reservations` after `group-items`. The 1,915 expressions add
+1,712 direct conditional readings and keep 203 inside definitions.
+After query overlap the union grows by 1,142 to 456,915 of 771,908.
+Keep unresolved terms, alternate proofs and opposition under specific
+assumptions separate from a finding of inconsistency in law.
+
 [Verify the ground cache](guides/uscode_source_coordinates.md#replaying-ground-predictions-after-the-verifier-change)
 with `check-snapshot-feedback --refresh … --policy …` and all six pins.
 The trained length preference replays on 76 train examples only.

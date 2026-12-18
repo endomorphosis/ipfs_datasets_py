@@ -386,7 +386,7 @@ reviewer to record these alternatives.
 ### Sharing a release between agents
 
 Use `recovery_catalog_v2.releases` in the same evidence file for the
-25 pinned model and dataset releases checked together on 18 December.
+26 pinned model and dataset releases checked together on 18 December.
 Select by repository type and directory, then verify the manifest pin.
 Two agents can read the same immutable download and write to separate
 restore roots, worktrees and new output directories. Preserve the
@@ -5264,6 +5264,82 @@ Among those, 22,020 have multiple parents and 14,606 vary in direction
 across parents or readings. The latter two sets overlap. Even matching
 directions can describe different rules. No direct reading is added
 to the 352,937 previously counted.
+
+### Recovering source restrictions and open definition readings
+
+Run after `group-items` using local objects. The
+[proof release](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/84c55a6e698dbef5e92eb026367142c4dba057d9/releases/20261218-uslm-119-102-reservations-8a5421f9)
+contains the 23-member observation bundle. Find its hash in
+`recovery_catalog_v2.releases.dataset["reservations-8a5421f9"]`.
+As with the other releases, restore into an empty directory. Do not
+use the archived object as a compiler input.
+
+```bash
+"${usc[@]}" reservations "${ground[@]}" \
+  --nominals "$WORK/nominals" --nominals-sha256 "$(file_pin "$WORK/nominals/receipt.json")" \
+  --items "$WORK/group-items" --items-sha256 "$(file_pin "$WORK/group-items/receipt.json")" \
+  --out "$WORK/reservations"
+```
+
+The original body code retained a split for 121,548 modal cues. A
+complex negative subject could leave the reading list empty. The next
+scan skipped all prior splits, including 4,246 with no reading. A
+separate exclusion skipped 2,487 cues in definition blocks. The
+`reservations` pass rejoins both populations to the original disposition,
+interval, part, route, owner, block hash and parent. It runs the existing
+attribution grammar with those dependencies. It preserves the original
+records and all alternatives without asking a reviewer to choose one.
+
+| Population | Previously | After this pass |
+|---|---:|---:|
+| Nonblank parts with a direct conditional reading | 352,937 | 354,649 |
+| Union with term queries and nominal restrictions | 455,773 | 456,915 |
+| Whole list items outside this union | 195,464 | 195,464 |
+| Remaining outside the union and whole items | 120,671 | 119,529 |
+
+Of the 1,712 direct additions, 570 overlap prior queries. The 1,142
+fresh links include 1,000 in previously untouched parts. Another
+203 expressions stay inside their definition context and add no direct
+coverage. Across the 4,246 empty readings the pass still abstains on
+2,534, including 1,911 unresolved subjects, 573 other verbs and one
+already handled elsewhere. Of the definition-block population, 2,039
+already have direct entries and 245 other cases stay open. Read
+`dispositions.jsonl` for every decision and `coverage.tsv.gz` for the
+771,908 distinct keys. The six-column `blocks.tsv` compares against
+the earlier predication stage only. Use the member counts in
+`summary.json` for the union. The empty `usc50A.xml` is retained.
+
+For a phrase such as “Nothing in this section shall be construed to
+require a report”, a candidate exclusion concerns **support from this
+source**. It leaves open whether another instrument independently
+requires the report and whether a report was filed. Prohibition, duty
+to omit and absence of duty stay distinct. The restored markers reference
+FOL, temporal deontic FOL, deontic FOL and description logic templates
+for the status question. The directive references the two deontic
+templates. `terms.flr` preserves the occurrence links. Portable
+selectors and original hashes are separate in `formulas.json`.
+
+`USCodeReservations.exactConflict` and `conflictByWitness` give two
+constructive proofs of the same criterion. Under the hypothesis of
+identical source and proposition, opposite demands have no joint model
+exactly when both guards hold. Another instrument, a distinct target
+or an inactive condition can change that answer. Of 446 same-spelling
+pairs, 25 lack a status. Under literal identification, 106 of the
+remaining 421 have some opposing assignments, 105 across owners. All
+421 allow coexistence on some assignment. These pairs do not establish
+a contradiction between statutes.
+
+Native Lean 4.34.1 checked all 1,915 expressions with two proofs each of
+modal reflection, 11,503 declarations with empty axiom reports in total.
+The 4,128 readbacks include 182 model observations, 1,915 occurrences,
+100 groups, 1,915 typed expressions and 16 joint controls. Compilation
+took 63.82 s and readback 53.36 s, excluding input recovery. The
+earlier preview used a sentinel for the expected file. Its object and
+observations match the full run byte for byte. A missing packet table
+was rejected. The initial coverage checks rejected nominal double
+counting and omission of the zero-block view. Both copy alphabets
+round-tripped every expression deterministically in both directions.
+This pass trains no model and makes no inference accuracy claim.
 
 ### Training the nested outline in both directions
 
