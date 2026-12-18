@@ -697,11 +697,23 @@ For a reviewed V4 official dual-view closure, select those same manifests
 in the V3 coordinate join and pin the signed crosswalk that binds every
 selected physical row to its overlapping reviewed units. For detached replay,
 supply all three exact manifest-bound tables per part in the existing
-`--paired-cache-archive` value. The closure retains the existing limits of
-64 paired rows per part, 256 selected rows, 16 manifests, and 16 MiB for
-the join report. Source batches that exceed these limits remain available
-for review. Authenticated meaning and proof authority still come through
-their existing gates.
+`--paired-cache-archive` value. The default selected population is 256 rows.
+Use `coverage_profile="large_original_occurrence/v1"` with
+`prepare_physical_span_crosswalk_v4` for one original selector whose spans
+cross that limit. Select the same profile in the independently pinned V3
+join request. It permits up to 640 rows across at most 16 manifests, with
+64 rows per part and a 16 MiB join report. The compact report retains one
+shared coordinate carrier and an exact commitment to the replayed payload
+rows of every part. Live and detached validation reconstruct those rows
+from the pinned tables. For a signed population above 256 rows, one
+reviewed occurrence must itself exceed 256. Its reviewed dependencies
+may be present within the aggregate bound.
+
+This profile prepared the three remaining original occurrences in the
+oversized 119-102 batches, covering 1,206 spans at unchanged boundaries.
+Together with the default crosswalks, all 3,443 original review units in
+those batches have unsigned source coverage. Independent statutory review,
+formal validation, and admission remain required.
 
 Each completed batch contains exact XML selections, pending source review
 requests, and an optional source-only paired bundle with scoped byte and

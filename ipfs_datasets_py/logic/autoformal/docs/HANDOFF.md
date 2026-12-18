@@ -10877,3 +10877,14 @@ unfinished quote in prose. The check uses the existing scan budget.
 The external benchmark compares all nonempty family aliases. A
 contradiction fails that packet and keeps it in the scoring population.
 Equivalent normalized declarations produce the same family result.
+
+
+### Preserve source coverage for large original occurrences
+
+The V3 join request and unsigned crosswalk author accept the explicit
+`large_original_occurrence/v1` profile. The join stores the complete
+coordinate carrier once and commits independently to each replayed
+part's rows. The existing default, custody checks, and 16 MiB report
+bound stay in place. The three previously held 119-102 occurrences
+replayed through unsigned authoring with their original boundaries and
+all 1,206 spans. Their statutory review and admission remain pending.

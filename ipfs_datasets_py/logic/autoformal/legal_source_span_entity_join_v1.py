@@ -28,6 +28,8 @@ MAX_REQUEST_BYTES = 256 * 1024
 MAX_REPORT_BYTES = 16 * 1024 * 1024
 MAX_BUNDLES = 16
 MAX_ROWS = 256
+LARGE_OCCURRENCE_COVERAGE_PROFILE = "large_original_occurrence/v1"
+MAX_LARGE_OCCURRENCE_ROWS = 640
 MAX_COORDINATE_ROWS = 64
 MAX_COORDINATE_ORIGINAL_BYTES = 8 * 1024 * 1024
 AUTHORITY = dict.fromkeys((
@@ -98,8 +100,13 @@ def _preflight(request_raw, source_request_raw, paired_request_raw, entity_info_
     _need(type(request_raw) is bytes and _sha(request_raw) == expected_request_sha256,
           "request bytes differ from independent pin")
     request = _read_json(request_raw, MAX_REQUEST_BYTES, "join request")
-    _keys(request, {"schema", "source_request_sha256", "paired_inventory_request_sha256",
-                    "paired_bundles", "legacy_joins", "entity"}, "join request")
+    fields = {"schema", "source_request_sha256", "paired_inventory_request_sha256",
+              "paired_bundles", "legacy_joins", "entity"}
+    if wire_source and type(request) is dict and "coverage_profile" in request:
+        _need(request["coverage_profile"] == LARGE_OCCURRENCE_COVERAGE_PROFILE,
+              "unsupported coordinate coverage profile")
+        fields.add("coverage_profile")
+    _keys(request, fields, "join request")
     _need(not wire_source or coordinate, "wire source requires the coordinate join profile")
     schema = REQUEST_SCHEMA_V3 if wire_source else REQUEST_SCHEMA_V2 if coordinate else REQUEST_SCHEMA
     _need(request["schema"] == schema,
@@ -121,6 +128,8 @@ def _preflight(request_raw, source_request_raw, paired_request_raw, entity_info_
     _need(type(bundles) is list and len(bundles) <= MAX_BUNDLES, "bounded ordered bundle selection required")
     if wire_source:
         _need(bool(bundles), "nonempty wire coordinate bundle selection required")
+        _need("coverage_profile" not in request or len(bundles) > 1,
+              "large original occurrence coverage requires multiple coordinate parts")
     elif coordinate:
         _need(len(bundles) == 1, "one coordinate bundle required")
     paths = set()
@@ -341,7 +350,8 @@ def _prepare_join(request_raw, source_request_raw, source_metadata_bytes,
         _need(all(type(count) is int and 1 <= count <= MAX_COORDINATE_ROWS for count in row_counts),
               "bounded complete coordinate row population required")
         if len(selections) > 1:
-            _need(sum(row_counts) <= MAX_ROWS, "complete selected physical population exceeds bound")
+            row_limit = MAX_LARGE_OCCURRENCE_ROWS if "coverage_profile" in request else MAX_ROWS
+            _need(sum(row_counts) <= row_limit, "complete selected physical population exceeds bound")
             compressed = 0
             report_pins = set()
             for selected in selections:
@@ -436,6 +446,8 @@ def _assemble_join(request, joins, info, source_report, source_identity, span_re
     bundles, physical_rows, occurrence_cids = [], [], set()
     counts = Counter()
     multipart = wire_source and len(selections) > 1
+    compact = "coverage_profile" in request
+    row_limit = MAX_LARGE_OCCURRENCE_ROWS if compact else MAX_ROWS
     remaining_decoded = payload.DEFAULT_LIMITS["max_decoded_bytes"] if multipart else None
     common_carrier, previous_index = None, -1
     for selected, location in zip(selections, request["paired_bundles"]):
@@ -461,7 +473,7 @@ def _assemble_join(request, joins, info, source_report, source_identity, span_re
             else:
                 _need(carrier == common_carrier, "coordinate bundles must carry the same complete report bytes")
         rows = intake["rows"]
-        _need(len(physical_rows) + len(rows) <= MAX_ROWS, "complete selected physical population exceeds bound")
+        _need(len(physical_rows) + len(rows) <= row_limit, "complete selected physical population exceeds bound")
         _need(len(rows) == selected["manifest"]["tables"]["paired_spans"]["row_count"],
               "verified payload population differs from manifest")
         _need([row["row_ordinal"] for row in rows] == list(range(len(rows))), "payload physical order is incomplete")
@@ -515,6 +527,13 @@ def _assemble_join(request, joins, info, source_report, source_identity, span_re
             if candidate is not None:
                 for occurrence in candidate["candidates"]:
                     occurrence_cids.add(occurrence["source_occurrence"]["record_cid"])
+        if compact:
+            # The original payload is independently replayed above. Keep a
+            # commitment to its complete row projection alongside the distinct
+            # joined row references and the single common source report.
+            intake = {key: value for key, value in intake.items()
+                      if key not in ("rows", "source_coordinates")}
+            intake["rows_sha256"] = _sha(_wire(rows, MAX_REPORT_BYTES))
         bundles.append({"manifest_path_in_repo": path, "payload_intake": intake, "legacy_candidate_join": ledger})
     physical = {}
     for ordinal, row in enumerate(physical_rows):
@@ -529,8 +548,11 @@ def _assemble_join(request, joins, info, source_report, source_identity, span_re
               and physical[identity]["observation_id"] == row["observation_id"],
               "conflicting observations for one physical table row")
         physical[identity]["row_reference_ordinals"].append(ordinal)
-    coordinate_scope = ("exact_selected_paired_v3_bundles_with_complete_source_coordinates" if multipart
-                        else "exact_selected_paired_v3_bundle_with_complete_source_coordinates")
+    coordinate_scope = (
+        "exact_selected_large_occurrence_parts_with_complete_source_coordinates" if compact else
+        "exact_selected_paired_v3_bundles_with_complete_source_coordinates" if multipart else
+        "exact_selected_paired_v3_bundle_with_complete_source_coordinates"
+    )
     report = {"schema": SCHEMA_V3 if wire_source else SCHEMA_V2 if coordinate else SCHEMA,
         "request": request, "request_raw_utf8": request_raw.decode("utf-8"),
         "request_sha256": expected_request_sha256,
@@ -556,6 +578,8 @@ def _assemble_join(request, joins, info, source_report, source_identity, span_re
         report["source_compatibility_profile"] = WIRE_COORDINATE_PROFILE if wire_source else COORDINATE_PROFILE
         report["retained_file_witnesses"] = file_witnesses
         report["counts"]["coordinate_occurrence_replayed_rows"] = len(physical_rows)
+    if compact:
+        report["source_coordinate_report"] = common_carrier
     if wire_source:
         report["source_metadata_profile"] = WIRE_SOURCE_METADATA_PROFILE
         report["source_metadata_request_schema"] = source_identity["schema"]
@@ -563,6 +587,27 @@ def _assemble_join(request, joins, info, source_report, source_identity, span_re
     _wire(report, MAX_REPORT_BYTES)
     _need(_owners()[-1] == before, "join manifest owners changed during preparation")
     return _read_json(_wire(report, MAX_REPORT_BYTES), MAX_REPORT_BYTES, "join report")
+
+
+def source_coordinate_carrier_v3(report):
+    """Select the complete carrier from an already replayed wire join."""
+    bundles = report["paired_bundles"]
+    _need(type(bundles) is list and bundles, "complete coordinate bundles required")
+    if "coverage_profile" in report["request"]:
+        _need(report["request"]["coverage_profile"] == LARGE_OCCURRENCE_COVERAGE_PROFILE
+              and len(bundles) > 1 and "source_coordinate_report" in report,
+              "exact shared coordinate report required")
+        for bundle in bundles:
+            payload = bundle["payload_intake"]
+            _need("source_coordinates" not in payload and "rows" not in payload,
+                  "compact coordinate parts require only committed payload rows")
+            _digest(payload.get("rows_sha256"))
+        return report["source_coordinate_report"]
+    carrier = bundles[0]["payload_intake"]["source_coordinates"]
+    _need("source_coordinate_report" not in report
+          and all(bundle["payload_intake"]["source_coordinates"] == carrier for bundle in bundles),
+          "reviewed coordinate parts do not replay one complete report")
+    return carrier
 
 
 def source_span_entity_join_manifest_sha256(report):

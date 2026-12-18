@@ -821,8 +821,8 @@ def _coordinate_span_coverage(ordinal, occurrence, text_body, spans, selected_sp
     return {"source_coordinate_span_indices": expected, "exact_unspanned_whitespace": gaps}
 
 
-def _physical_crosswalk_intakes(inputs, *, partitioned):
-    from . import legal_paired_payload_intake_v1 as payload, legal_source_span_entity_join_v1 as joins
+def _physical_crosswalk_intakes(inputs, *, partitioned, row_limit):
+    from . import legal_paired_payload_intake_v1 as payload
 
     if not partitioned:
         yield payload.prepare_paired_payload_intake_v2(**inputs[0])
@@ -838,7 +838,7 @@ def _physical_crosswalk_intakes(inputs, *, partitioned):
         paths.add(path)
     remaining_bytes = payload.DEFAULT_LIMITS["max_bytes"]
     remaining_decoded_bytes = payload.DEFAULT_LIMITS["max_decoded_bytes"]
-    remaining_rows = joins.MAX_ROWS
+    remaining_rows = row_limit
     for part in inputs:
         _need(remaining_bytes > 0 and remaining_decoded_bytes > 0 and remaining_rows > 0,
               "physical crosswalk part aggregate bound exhausted")
@@ -858,13 +858,16 @@ def _physical_crosswalk_intakes(inputs, *, partitioned):
 
 
 def prepare_physical_span_crosswalk_v4(unit_selection_raw, *, expected_unit_selection_sha256,
-                                        paired_payload_inputs=None, paired_payload_parts=None):
+                                        paired_payload_inputs=None, paired_payload_parts=None,
+                                        coverage_profile=None):
     """Prepare span rows for an explicit unsigned physical occurrence roster.
 
     The independent selection digest commits to the ordered roster. The paired
     intake replays exact v3 manifests against one complete coordinate report.
     Supply the original single bundle or ordered parts of that report. These
     rows are unsigned crosswalk inputs for the existing reviewed V4 validator.
+    The large-original-occurrence profile permits a larger physical population
+    for one unchanged source selector across several independently pinned parts.
     """
     from . import corpus_contracts as contracts
     from . import legal_source_span_entity_join_v1 as joins
@@ -884,7 +887,13 @@ def prepare_physical_span_crosswalk_v4(unit_selection_raw, *, expected_unit_sele
     inputs = paired_payload_parts if partitioned else [paired_payload_inputs]
     _need(all(type(part) is dict and required <= part.keys() <= required | {"limits"} for part in inputs),
           "exact local paired manifest and coordinate report pins required")
-    opened = iter(_physical_crosswalk_intakes(inputs, partitioned=partitioned))
+    _need(coverage_profile in (None, joins.LARGE_OCCURRENCE_COVERAGE_PROFILE),
+          "unsupported coordinate coverage profile")
+    large = coverage_profile is not None
+    _need(not large or (partitioned and len(units) == 1),
+          "large coverage requires one original occurrence and multiple coordinate parts")
+    row_limit = joins.MAX_LARGE_OCCURRENCE_ROWS if large else joins.MAX_ROWS
+    opened = iter(_physical_crosswalk_intakes(inputs, partitioned=partitioned, row_limit=row_limit))
     first = next(opened)
     carrier = first["source_coordinates"]
     report = _load_dual_view_coordinate_report(carrier, inputs[0]["expected_source_coordinate_report_sha256"])
@@ -1958,12 +1967,13 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             bundles = join["paired_bundles"]
             _need(type(bundles) is list and bundles and (dual_view or len(bundles) == 1),
                   "complete coordinate parts require the official dual-view profile")
-            carrier = bundles[0]["payload_intake"]["source_coordinates"]
             if dual_view:
-                _need(all(bundle["payload_intake"]["source_coordinates"] == carrier for bundle in bundles),
-                      "reviewed coordinate parts do not replay one complete report")
+                from .legal_source_span_entity_join_v1 import source_coordinate_carrier_v3
+
+                carrier = source_coordinate_carrier_v3(join)
                 coordinate_report = _load_dual_view_coordinate_report(carrier, law_selection["coordinate_report_sha256"])
             else:
+                carrier = bundles[0]["payload_intake"]["source_coordinates"]
                 coordinate_report = contracts.load_json_bytes(carrier["report_raw_utf8"].encode("utf-8"),
                     expected_sha256=carrier["report_artifact_sha256"])
                 _need(carrier["report_sha256"] == law_selection["coordinate_report_sha256"],
@@ -2100,6 +2110,14 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 ordinal, occurrence = unit_lookup[binding["unit_id"]]
                 binding.update(_coordinate_span_coverage(ordinal, occurrence,
                     captured["documents"][ordinal]["text"], coordinate_report["spans"], selected_spans))
+
+            if "coverage_profile" in join["request"]:
+                from .legal_source_span_entity_join_v1 import MAX_ROWS
+
+                if len(physical_rows) > MAX_ROWS:
+                    _need(sum(len(binding["source_coordinate_span_indices"]) > MAX_ROWS
+                              for binding in unit_bindings) == 1,
+                          "expanded coverage requires exactly one oversized reviewed occurrence")
 
             entity_maps = crosswalk["entity_rows"]
             _need(type(entity_maps) is list and len(entity_maps) == entity_selection["rows"],
