@@ -1,5 +1,19 @@
 # Current handoff
 
+## Delay incremental cache publication until validation closes
+
+Strict parent and reviewed incremental builds retain compiler diagnostics
+first. After the final input and policy checks, they reopen the exact
+project, compiled modules and logs, then write the cache and receipt.
+A write, readback or operation-deadline failure removes the incomplete
+records created by that attempt and retains the diagnostic files.
+
+Nine selected parent and reviewed incremental cases and seven existing
+compatibility cases passed. Both deadline controls now check that the
+cache and receipt are absent when the operation fails to close.
+
+[Strict incremental JUnit](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-residual-occurrences-Ozphggz8/strict-publication.xml) · [Compatibility JUnit](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-residual-occurrences-Ozphggz8/legacy-publication.xml)
+
 ## Preserve the linked label in an authored hypothesis
 
 The opt-in linked String association replays the original source

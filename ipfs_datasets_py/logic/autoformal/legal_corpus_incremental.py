@@ -931,21 +931,19 @@ def _build_incremental_corpus(preparation, *, candidate_inputs=None, component_i
         observed = shared.joint_owner._read_files(output / "compiled", set(compiled), maximum_files=shared.MAX_REVIEWED_PRESERVATION_MODULES if reviewed else 34)
         if observed != compiled:
             _fail("retained parent compiler artifacts differ on exact readback")
-    for name, raw in (("cache.json", cache_raw), ("toolchain-closure.jsonl", closure_raw),
-                      ("module-executions.jsonl", observation_raw)):
+    diagnostic_evidence = (("toolchain-closure.jsonl", closure_raw), ("module-executions.jsonl", observation_raw))
+    retained_evidence = diagnostic_evidence if strict else (("cache.json", cache_raw), *diagnostic_evidence)
+    for name, raw in retained_evidence:
         if strict:
             _deadline(operation_deadline, cancellation)
         with (output / name).open("xb") as stream:
             stream.write(raw)
         if (output / name).read_bytes() != raw:
             _fail("retained native build evidence differs on readback")
-    # Publish the receipt only after all referenced compiler evidence exists.
-    if strict:
-        _deadline(operation_deadline, cancellation)
     receipt_raw = canonical_dag_json_bytes(receipt)
+    closed_receipt = receipt
     if realization_fence is not None:
-        # All extensible serialization/writes have completed. Replay original
-        # caller inputs once more before publishing the detached receipt.
+        # Replay the selected inputs before committing the detached receipt.
         final_checked = replay(preparation)
         if contract_fence is not None:
             contract_fence()
@@ -961,21 +959,54 @@ def _build_incremental_corpus(preparation, *, candidate_inputs=None, component_i
         closed_receipt = json.loads(receipt_raw)
         _deadline(operation_deadline, cancellation)
         realization_fence()
-        # Do not re-enter caller cancellation after the final input/policy fence.
-        _deadline(operation_deadline, None)
-    with (output / "build-receipt.json").open("xb") as stream:
-        stream.write(receipt_raw)
-    if (output / "build-receipt.json").read_bytes() != receipt_raw:
-        _fail("retained native build receipt differs on readback")
-    if realization_fence is not None:
-        _deadline(operation_deadline, None)
-        # No caller callback follows the final input/policy fence.
-        return closed_receipt
-    if strict:
+    elif strict:
         _deadline(operation_deadline, cancellation)
-    if reviewed:
-        _reviewed_policy(**_reviewed_identity_keywords(instance_identity_profile))
-    return receipt
+        if reviewed:
+            _reviewed_policy(**_reviewed_identity_keywords(instance_identity_profile))
+
+    if not strict:
+        with (output / "build-receipt.json").open("xb") as stream:
+            stream.write(receipt_raw)
+        if (output / "build-receipt.json").read_bytes() != receipt_raw:
+            _fail("retained native build receipt differs on readback")
+        return receipt
+
+    # All caller checks are complete. Reopen the retained evidence before the
+    # two final records, then finish publication without re-entering callbacks.
+    expected_project = {name: body.encode("utf-8") for name, body in checked.files}
+    expected_project[shared.joint_owner.MANIFEST_FILE] = checked.manifest_json.encode("utf-8")
+    if shared.joint_owner._read_files(output / "project", set(expected_project),
+            maximum_files=shared.MAX_FILES) != expected_project:
+        _fail("retained parent compiler project differs on final readback")
+    if shared.joint_owner._read_files(output / "compiled", set(compiled),
+            maximum_files=shared.MAX_REVIEWED_PRESERVATION_MODULES if reviewed else 34) != compiled:
+        _fail("retained parent compiler artifacts differ on final readback")
+    if any((output / name).read_bytes() != raw for name, raw in diagnostic_evidence):
+        _fail("retained native build evidence differs on final readback")
+    _deadline(operation_deadline, None)
+    opened_final_records = {}
+    try:
+        for name, raw in (("cache.json", cache_raw), ("build-receipt.json", receipt_raw)):
+            path = output / name
+            with path.open("xb") as stream:
+                info = os.fstat(stream.fileno())
+                opened_final_records[path] = (info.st_dev, info.st_ino)
+                stream.write(raw)
+            if path.read_bytes() != raw:
+                _fail("retained native publication differs on readback")
+        _deadline(operation_deadline, None)
+    except BaseException as error:
+        for path, identity in reversed(tuple(opened_final_records.items())):
+            try:
+                info = path.stat(follow_symlinks=False)
+                if (info.st_dev, info.st_ino) == identity:
+                    path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as cleanup_error:
+                error.add_note(f"could not remove incomplete incremental record: {cleanup_error}")
+        raise
+    return closed_receipt
 
 
 def build_incremental_shared_corpus(preparation, *, candidate_inputs, expected_population, toolchain,

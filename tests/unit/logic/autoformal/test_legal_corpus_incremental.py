@@ -3486,8 +3486,8 @@ def test_realization_incremental_final_receipt_cannot_return_after_operation_dea
             build_reviewed_incremental_realization_v1(
                 runtime, control, name, operation_timeout_seconds=60)
         assert reached == [boundary]
-        if boundary == "final-policy-fence":
-            assert not receipt_path.exists()
+        assert not receipt_path.exists()
+        assert not (receipt_path.parent / "cache.json").exists()
     assert runtime["compiler"].calls
 
 
