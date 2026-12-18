@@ -127,8 +127,15 @@ def saved_comparison(tmp_path, request):
     entries.extend([{"name": "existing_source", "kind": "source"},
                     {"name": "existing_latent", "kind": "latent"}])
     def generation(rows, checkpoint_pin, control, *, arm=None, vectors=None):
-        batch = {"checkpoint_sha256": checkpoint_pin, "teacher_forcing": False, "target_access": False}
         latent_baseline = checkpoint_pin == model_pins["existing_latent"]
+        schema = ("hybrid-legal-formula-inference/v1" if arm is not None else
+                  "modal-latent-formula-inference/v1" if latent_baseline else
+                  "learned-legal-formula-inference/v1")
+        decoded = sum(row["status"] == "decoded" for row in rows)
+        disposition = "decoded" if decoded == len(rows) else "partial" if decoded else "abstained"
+        batch = {"schema": schema, "checkpoint_sha256": checkpoint_pin,
+                 "teacher_forcing": False, "target_access": False, "training_executed": False,
+                 "decoded_count": decoded, "status": disposition}
         checkpoint_codec = latent_codec if latent_baseline else codec
         if latent_baseline:
             rows = [{**row, "projection_id": modal_latent_formula.PROJECTION_ID} for row in rows]
@@ -736,6 +743,35 @@ def test_frozen_comparison_rejects_misattributed_reports(saved_comparison, damag
         comparison.summarize(run)
 
 
+@pytest.mark.parametrize(("name", "panel", "damage", "message"), [
+    ("existing_source", "challenge", "wrong-schema", "saved generation batch decoder schema differs"),
+    ("existing_latent", "dataset-transfer", "missing-schema", "saved generation batch decoder schema differs"),
+    ("hybrid_ce-13", "challenge-zero_latent", "wrong-schema", "saved generation batch decoder schema differs"),
+    ("source_facets-13", "heldout", "training", "saved generation batch reports training"),
+    ("existing_source", "regression", "count", "saved generation batch disposition differs from its rows"),
+    ("hybrid_facets-13", "challenge", "status", "saved generation batch disposition differs from its rows"),
+])
+def test_frozen_comparison_requires_observed_batch_identity_and_disposition(
+        saved_comparison, name, panel, damage, message):
+    path = saved_comparison / name / (panel + ".json")
+    report = _read(path)
+    batch = report["generation"]["reports"][0]
+    if damage == "wrong-schema":
+        batch["schema"] = "modal-latent-formula-inference/v1"
+    elif damage == "missing-schema":
+        del batch["schema"]
+    elif damage == "training":
+        batch["training_executed"] = True
+    elif damage == "count":
+        batch["decoded_count"] = True
+    else:
+        batch["status"] = "decoded"
+    _write(path, report)
+
+    with pytest.raises(ValueError, match=message):
+        comparison.summarize(saved_comparison)
+
+
 @pytest.mark.parametrize(("panel", "damage", "message"), [
     ("heldout", "missing-file", "missing or oversized input"),
     ("regression", "dropped-row", "evaluation row coverage differs"),
@@ -760,7 +796,9 @@ def test_frozen_comparison_replays_complete_visible_panels(saved_comparison, pan
         report = _read(selected)
         if damage == "dropped-row":
             report["generation"]["rows"].pop()
-            report["generation"]["reports"][0]["rows"].pop()
+            batch = report["generation"]["reports"][0]
+            batch["rows"].pop()
+            batch["status"] = "decoded"
             report["metrics"]["rows"].pop()
         else:
             report["metrics"]["rows"][1]["status"] = "decoded"
@@ -889,6 +927,8 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
     path = saved_comparison / "source_facets-13/challenge.json"
     legacy_challenge = _read(path)
     generation = legacy_challenge["generation"]
+    for field in ("schema", "training_executed", "decoded_count", "status"):
+        del generation["reports"][0][field]
     for rows in (generation["rows"], generation["reports"][0]["rows"]):
         del rows[0]["generated_token_ids"]
     _write(path, legacy_challenge)

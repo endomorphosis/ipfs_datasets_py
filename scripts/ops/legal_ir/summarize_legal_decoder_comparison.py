@@ -2,8 +2,9 @@
 """Summarize a completed, frozen decoder comparison as auditable JSON.
 
 References are opened only after verifying the completed comparison and every
-frozen checkpoint. Current comparisons replay saved decoded tokens with the
-corresponding checkpoint codec and check the latent baseline's projection ID.
+frozen checkpoint. Current comparisons check each observed decoder batch,
+replay saved decoded tokens with the corresponding checkpoint codec, and check
+the latent baseline's projection ID.
 Older records can report descriptive counts when this evidence is missing.
 Counts describe authored compositions, without statistical independence or
 statutory semantic qualification claims.
@@ -23,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.ops.legal_ir.compare_legal_decoder_architectures import (
     ARMS as PRODUCER_ARMS,
+    INFERENCE_SCHEMAS,
     LEGACY_SCHEMA as LEGACY_PRODUCER_SCHEMA,
     SCHEMA as PRODUCER_SCHEMA,
     target_rows,
@@ -341,20 +343,33 @@ def _generation_rows(report, name, checkpoint_sha256, control, *, latent_enabled
     disabled = control == "disabled_latent"
     expected_ablation = "disabled" if disabled else "none"
     expected_latent_input = latent_enabled and not disabled
+    expected_schema = INFERENCE_SCHEMAS[BASELINES[name][0] if name in BASELINES else "hybrid"]
     emitted = []
     for batch in batches:
         require(type(batch) is dict and batch.get("checkpoint_sha256") == checkpoint_sha256,
                 "saved generation batch checkpoint differs")
         require(batch.get("target_access") is False and batch.get("teacher_forcing") is False,
                 "free generation batch receipt missing")
-        require(type(batch.get("rows")) is list and 1 <= len(batch["rows"]) <= 128,
+        batch_rows = batch.get("rows")
+        require(type(batch_rows) is list and 1 <= len(batch_rows) <= 128,
                 "saved generation batch rows required")
+        if current_receipt:
+            require(batch.get("schema") == expected_schema, "saved generation batch decoder schema differs")
+            require(batch.get("training_executed") is False,
+                    "saved generation batch reports training or lacks an explicit inference-only flag")
+            require(all(type(row) is dict and row.get("status") in ("decoded", "abstained")
+                        for row in batch_rows), "saved generation batch row disposition differs")
+            decoded = sum(row["status"] == "decoded" for row in batch_rows)
+            disposition = "decoded" if decoded == len(batch_rows) else "partial" if decoded else "abstained"
+            require(type(batch.get("decoded_count")) is int and batch["decoded_count"] == decoded
+                    and batch.get("status") == disposition,
+                    "saved generation batch disposition differs from its rows")
         if latent_enabled is not None:
             require(batch.get("latent_ablation") == expected_ablation,
                     "saved hybrid batch latent ablation differs")
             require(all(type(row) is dict and row.get("latent_input_enabled") is expected_latent_input
-                        for row in batch["rows"]), "saved hybrid row latent input state differs")
-        emitted.extend(batch["rows"])
+                        for row in batch_rows), "saved hybrid row latent input state differs")
+        emitted.extend(batch_rows)
     require(len(rows) == len(emitted) and all(digest(row) == digest(item) for row, item in zip(rows, emitted)),
             "saved generation rows differ from batch receipts")
     if name == "existing_latent":

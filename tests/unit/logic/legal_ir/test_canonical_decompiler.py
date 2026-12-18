@@ -1448,6 +1448,107 @@ def test_opaque_predicate_cannot_render_an_undeclared_parser_clause(
     assert result.text is None and receipt is None and result.request_cid == request.request_cid
 
 
+_OPAQUE_OVERRIDE_CASES = (
+    pytest.param(
+        CanonicalRule("O", "agency", "file", "report_notwithstanding_the_filing_rule"),
+        "Agency must file report notwithstanding the filing rule.", "notwithstanding", id="object",
+    ),
+    pytest.param(
+        CanonicalRule("O", "agency", "file_notwithstanding_the_filing_rule", ""),
+        "Agency must file notwithstanding the filing rule.", "notwithstanding", id="action",
+    ),
+    pytest.param(
+        CanonicalRule("O", "agency", "file_without", "regard_to_the_filing_rule"),
+        "Agency must file without regard to the filing rule.", "without_regard_to",
+        id="across-action-and-object",
+    ),
+    pytest.param(
+        CanonicalRule("O", "agency", "file", "report", conditions=("approval_notwithstanding_emergency",)),
+        "Agency must file report if approval notwithstanding emergency.", "notwithstanding", id="condition",
+    ),
+    pytest.param(
+        CanonicalRule("O", "agency", "file", "report", exceptions=("approval_without_regard_to_emergency",)),
+        "Agency must file report unless approval without regard to emergency.", "without_regard_to", id="exception",
+    ),
+)
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize(("rule", "surface", "clause_type"), [
+    *_OPAQUE_OVERRIDE_CASES,
+    pytest.param(
+        CanonicalRule("O", "notwithstanding_the_filing_rule,_the_agency", "file", "report"),
+        "Notwithstanding the filing rule, the agency must file report.", "notwithstanding", id="actor",
+    ),
+])
+def test_source_withheld_opaque_override_cannot_produce_a_prose_receipt(
+        calendar_profile, rule, surface, clause_type):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_override_clause_details
+
+    observed, = extract_override_clause_details(surface)
+    assert observed["clause_type"] == clause_type
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    if result.status is OperationStatus.SUCCESS:
+        assert result.text == surface
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "overrides", "delimiter": clause_type}
+    assert result.text is receipt is None
+    assert result.request_cid == request.request_cid
+
+
+@pytest.mark.parametrize("profile", [
+    "explicit-qualifier-single-rule/v1",
+    "explicit-qualifier-modal-paraphrases/v2",
+    "explicit-qualifier-named-calendar-dates/v3",
+    "explicit-qualifier-named-calendar-source-dates/v4",
+])
+@pytest.mark.parametrize(("rule", "surface", "clause_type"), _OPAQUE_OVERRIDE_CASES)
+def test_controlled_inverse_refuses_to_hide_an_override_in_vocabulary(profile, rule, surface, clause_type):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_override_clause_details
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import ExplicitQualifierCanonicalCompiler
+
+    observed, = extract_override_clause_details(surface)
+    assert observed["clause_type"] == clause_type
+    vocabulary = CanonicalAtomVocabulary(
+        (rule.actor,), (rule.action,), (rule.object,) if rule.object else (),
+        rule.conditions + rule.exceptions,
+    )
+    result = ExplicitQualifierCanonicalCompiler(profile=profile).compile(
+        CompilerRequest(surface, "opaque-override-replay", atom_vocabulary=vocabulary)
+    )
+    if result.status is OperationStatus.SUCCESS:
+        assert result.canonical_ir == CanonicalRoundTripIR((rule,))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "explicit_qualifier.unrepresented_override",
+    ]
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize("title", ["notwithstanding the filing rule", "without regard to the filing rule"])
+def test_source_withheld_quoted_override_marker_remains_literal(calendar_profile, title):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_override_clause_details
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    object_atom = f'report titled "{title}"'
+    rule = CanonicalRule("O", "agency", "file", object_atom)
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    text = f"Agency must file {object_atom}."
+    assert extract_override_clause_details(text) == []
+    assert result.status is OperationStatus.SUCCESS and result.text == text
+    assert receipt["input_attribution"]["canonical_ir_cid"] == ir.ir_cid
+    vocabulary = CanonicalAtomVocabulary((rule.actor,), (rule.action,), (rule.object,), ())
+    rebuilt = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(text, "quoted-override-replay", atom_vocabulary=vocabulary)
+    )
+    assert rebuilt.status is OperationStatus.SUCCESS and rebuilt.canonical_ir == ir
+
+
 @pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
 @pytest.mark.parametrize(("rule", "surface"), [
     (CanonicalRule("P", "agency", "inspect", "territory_subject_to_the_jurisdiction"),

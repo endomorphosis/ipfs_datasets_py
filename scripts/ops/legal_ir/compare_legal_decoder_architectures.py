@@ -18,6 +18,11 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 LEGACY_SCHEMA = "legal-decoder-architecture-comparison/v1"
 SCHEMA = "legal-decoder-architecture-comparison/v2"
+INFERENCE_SCHEMAS = {
+    "source": "learned-legal-formula-inference/v1",
+    "latent": "modal-latent-formula-inference/v1",
+    "hybrid": "hybrid-legal-formula-inference/v1",
+}
 FACETS = ("modality", "actor", "action", "object", "conditions", "exceptions", "temporal")
 ARMS = {"source_ce": (False, "token_ce"), "source_facets": (False, "facet_balanced"),
         "hybrid_ce": (True, "token_ce"), "hybrid_facets": (True, "facet_balanced")}

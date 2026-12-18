@@ -1570,7 +1570,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before combining the archival fixture and published proof controls: 966c476193ab1e3810d3e860276cd5376e341be1fcf4969b92c58f0bb5e4db30
 # Before standalone exact-CID reads: bde84d46f2772313a04813bb53e7fd408f2804e25fc2b49f827611145710d276
 # Before the claim source controls: bbb8ec9b4e211b2e0e397f732ae36ef0e115ed4ea6470624bc4dbd9aa5ae3c86
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "7585db371d6372f939dd864dd5cab368af921d5e01cb7b7e53f4a89527752a10"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "5e52d83aa800774b3fb15a5f0190508182ca3a1c379434bfe537611a68fc6257"
 
 
 def _load_native_proof_cache_fixture_owner():

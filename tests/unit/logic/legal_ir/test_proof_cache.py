@@ -574,6 +574,7 @@ def _bound_fixture(*, extra_obligation: bool = False,
                    native_resource_profile: dict[str, Any] | None = None,
                    request_native_resource_profile: dict[str, Any] | None = None,
                    kernel_native_resource_profile: dict[str, Any] | None = None,
+                   toolchain_fields: dict[str, Any] | None = None,
                    source_aliases: dict[str, Any] | None = None,
                    sample: LegalSample | None = None,
                    obligation_id: str = "obligation:fictional-cache",
@@ -599,7 +600,7 @@ def _bound_fixture(*, extra_obligation: bool = False,
     if extra_obligation:
         obligations += (replace(obligation, obligation_id="obligation:unproved-second"),)
     artifact = replace(artifact, assumptions=(*selected_premises, *unused_premises), proof_obligations=obligations)
-    toolchain = _fictional_cache_toolchain()
+    toolchain = replace(_fictional_cache_toolchain(), **(toolchain_fields or {}))
     policy = toolchain.metadata["axiom_policy_digest"]
     if native_resource_profile is not None:
         toolchain = replace(toolchain, metadata={**toolchain.metadata.to_dict(),
@@ -1161,6 +1162,41 @@ def test_bound_proof_cannot_follow_changed_formal_artifact(facet: str) -> None:
                               theorem_receipts=(receipt,), proof_bindings=(binding,))
 
 
+@pytest.mark.parametrize(("toolchain_fields", "cpu_slots", "accepted"), [
+    pytest.param({"command_template": "{lean} --json {source_file}"}, None, True,
+                 id="selected-command"),
+    pytest.param({"command_template": "{lean} -s65536 -j2 --json {source_file}"}, 2, True,
+                 id="selected-managed-command"),
+    pytest.param({"command_template": "{lean} --version"}, None, False,
+                 id="different-operation"),
+    pytest.param({"command_template": "{lean} --json unrelated.lean"}, None, False,
+                 id="different-source"),
+    pytest.param({"command_template": "{lean} -s65536 -j1 --json {source_file}"}, 2, False,
+                 id="different-managed-thread-count"),
+    pytest.param({"module_id": "lean4-wasm"}, None, False, id="different-runtime-module"),
+])
+def test_bound_native_cache_rejects_inconsistent_compiler_profile(toolchain_fields, cpu_slots, accepted):
+    artifact, receipt, binding, context = _bound_fixture(
+        retained_wire=True,
+        toolchain_fields=toolchain_fields,
+        native_resource_profile={"cpu_slots": cpu_slots} if cpu_slots is not None else None,
+    )
+    # The report, claim, request, attempt, result and receipt all agree on
+    # their digests. Only an independently inconsistent profile is varied.
+    if accepted:
+        record = LegalProofRecord.build(
+            artifact, profile="exact-native-profile", jurisdiction="fictional",
+            theorem_receipts=(receipt,), proof_bindings=(binding,),
+        )
+        assert record.theorem_receipt_results(expected_context=context) == (receipt,)
+    else:
+        with pytest.raises(LegalProofIntegrityError, match="compiler profile"):
+            LegalProofRecord.build(
+                artifact, profile="inconsistent-native-profile", jurisdiction="fictional",
+                theorem_receipts=(receipt,), proof_bindings=(binding,),
+            )
+
+
 def test_current_bound_context_is_recursively_immutable() -> None:
     record, _, _, _, _ = _bound_record()
     with pytest.raises(TypeError):
@@ -1227,6 +1263,42 @@ def test_bound_shadow_proof_scope_is_formal_obligations_only() -> None:
     assert row["result_payload"]["required_obligation_ids"] == ["obligation:fictional-cache"]
     assert all(row["result_payload"][name] is False for name in ("source_admission", "legal_admission", "corpus_admission"))
     assert row["key"]["property_value"]["property"] == "declared_formal_obligation_coverage"
+
+
+@pytest.mark.parametrize("command_template", ["{lean} --json {source_file}", "{lean} --version"])
+def test_retained_coverage_lookup_rejects_inconsistent_native_command(command_template):
+    from ipfs_datasets_py.logic.backends.cache_protocol import identity_digest
+    from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
+        ProofCacheFamily, RawLegacyRecord, normalize_legacy_record,
+    )
+    from ipfs_datasets_py.logic.common.duckdb_proof_store import DuckDBProofStore
+
+    record, _, _, _, _ = _bound_record()
+    current = normalize_legacy_record(
+        RawLegacyRecord(record_index=1, line_number=1, payload=record.to_dict()),
+        family=ProofCacheFamily.LEGAL_IR,
+    ).to_unified_entry(created_at=1.0)
+    payload = current.result_payload.to_dict()
+    scope = {name: payload[name] for name in (
+        "property", "required_obligation_ids", "complete_proof_contexts",
+        "source_admission", "legal_admission", "corpus_admission",
+    )}
+    contexts = scope["complete_proof_contexts"]
+    contexts[0]["toolchain"]["command_template"] = command_template
+    key = replace(current.key, property_digest=identity_digest(scope),
+                  toolchain_identity_digest=identity_digest(contexts))
+    entry = replace(current, key=key, result_payload=scope, envelope=None, entry_digest="")
+
+    cache = DuckDBProofStore()
+    # Replay a summary sealed by an earlier writer under its exact key.
+    cache._entries[key.digest] = entry
+    result = cache.lookup(key, now=2.0)
+    if command_template == "{lean} --json {source_file}":
+        assert result.usable and result.entry is not None
+    else:
+        assert not result.usable and result.entry is None
+        assert result.reason.value == "authority_mismatch"
+    assert cache._entries[key.digest].to_dict() == entry.to_dict()
 
 
 def test_v1_artifact_shadow_key_keeps_its_existing_dimensions() -> None:
