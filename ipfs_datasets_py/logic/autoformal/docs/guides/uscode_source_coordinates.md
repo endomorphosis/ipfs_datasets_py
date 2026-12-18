@@ -1028,6 +1028,21 @@ replayed. Commands above derive the pins of freshly generated intermediate
 outputs for the next step only. Timings, absolute source and checkpoint paths
 and the producer revision affect artifact hashes on rerun.
 
+Before training or proof construction, check that each occurrence ID
+names the XML member, block and sentence start in the row. The sentence
+range is relative to that block. The crosswalk carries both character
+and UTF-8 byte ranges for the whole block. A sentence that fills its
+block must start at zero and have the same digest. For a fragment,
+the unknown characters can each contribute one to four UTF-8 bytes.
+These consistency checks cannot identify the surrounding text.
+Keep the inventory, original XML and physical crosswalk for that replay.
+
+The weak-pair builder records `term_length` when the generated term
+exceeds the parser limit of 256 characters. The repetition control
+normally doubles the last object word. At the word or character limit
+it changes multiplicity within the object, or within the actor when
+the object is a single word and another copy cannot fit.
+
 `project` runs the existing lowercase `lake build legal` target for every
 eligible unchanged prediction in deontic FOL, TDFOL and ground DCEC. A failed
 source binding stays in the denominator. `feedback` checks two fixed recipes

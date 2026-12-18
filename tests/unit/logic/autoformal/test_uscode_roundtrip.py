@@ -1788,3 +1788,17 @@ def test_tree_evaluation_cli_preserves_all_parent_and_proof_pins(tmp_path,monkey
     assert called["models"]==[(tmp_path/"original","fit")] and called["adjacent"] is True
     assert called["updates"]==[(tmp_path/"controls","all")] and called["partitions"]=="split"
     assert list(called["proof_policy"])==["old-cache","checksum","policy","pin"]
+
+
+@pytest.mark.parametrize("length", [25, 26, 27])
+def test_weak_ground_term_does_not_abort_the_cohort_at_its_limit(length):
+    actor, verb, obj = "The " + "x" * 105, "r" * length, "a" * 111
+    term = f'O "{actor}" "{verb}" "{obj}"'
+    assert len(term) == length + 230
+    pair, status = p.weak_pair(f"{actor} must {verb} {obj}.")
+    if len(term) > 256:
+        assert pair is None and status == "term_length"
+        with pytest.raises(ValueError, match="bounded ground term"):
+            p.parse_lean_term(term)
+    else:
+        assert status == "complete" and pair["term"] == term
