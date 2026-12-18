@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+Start the classification replay with `predications` after `modal-chains`.
+The release check matched 9,200 hypotheses and 20 controls. Among
+1,851 nominated pairs, 48 clash under shared property and a single
+subject. Only one shares the property spelling, under different
+definition heads. Keep the original readings and branch assumptions.
+The union reaches 547,022 blocks, with 144,768 nonempty blocks untouched.
+
 [Modal chain training](TRAINING_HISTORY.md#modal-chain-decoder)
 selected fit 13 from 14 after also replaying six update arms. Holdout
 both ways reached 667/715 free, 714/715 ranked and 715/715 by the

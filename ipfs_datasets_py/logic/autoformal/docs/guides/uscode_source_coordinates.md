@@ -1986,6 +1986,66 @@ the chosen model's contribution from the union of exact expressions
 in `observed.tsv`. Replaying a proof of a conditional property does
 not decide which reading governs a provision.
 
+## When do classifications conflict?
+
+After `modal-chains`, reuse the `chains` array from the preceding section.
+This comparison does not depend on fitting a decoder.
+
+```bash
+"${usc[@]}" predications "${chains[@]}" --out "$OUT/predications"
+```
+
+Consider “A tomato is a fruit” and “A tomato is a vegetable”.
+There is a model in which both predicates hold of the same tomato.
+Add disjointness and a single tomato and the two claims cannot both
+hold. Allow two tomatoes and the two existential readings can hold of
+different individuals, even with disjoint properties. With universal
+claims, an empty subject can make both true vacuously. None of these
+calculations selects a taxonomy. Keep the premise that changes the
+answer alongside each proof or witness.
+
+`inventory.jsonl` records opaque subject and property occurrences with
+determiners, verbs, negation, prefix and structural assumptions. Keep
+both class and existential readings where unresolved. The formulas
+use description logic and FOL/TDFOL, with an F-Logic occurrence frame.
+`models.json` records 20 assignments over one or two individuals, 14 with
+a subject. `profiles.json` combines two observations on the same subject
+extension, varying cardinality and free, identical or disjoint properties.
+Cells 10 and 01 measure disagreement, 11 gives joint support. Record
+incompatibility only with live subjects, separate support on both sides
+and no joint support. Inspect `arguments.json` for alternative derivations.
+`pairs.jsonl` nominates comparisons by case-folded subject within a
+member and section. Even identical spelling cannot establish a common
+referent, simultaneous applicability or shared time.
+
+On 119-102 the scan considered 57,787 parts from previously untouched
+blocks. It kept 9,200 hypotheses with 18,001 reading references and
+left 48,587 open. Lean replay matched 9,220 rows including 20 model
+checks. All 104 axiom reports were empty. Of 152 proof references, 122
+reused existing statements (58 of 78 distinct statements). Pair counts
+come from the finite comparison over these checked assignments.
+
+| With joint applicability assumed | Some readings incompatible | Every reading incompatible |
+| --- | ---: | ---: |
+| One subject, free properties | 0 | 0 |
+| One subject, identical properties | 48 | 48 |
+| Two subjects, identical properties | 47 | 2 |
+| One subject, disjoint properties | 1,794 | 1,794 |
+| Two subjects, disjoint properties | 1,794 | 33 |
+
+There are 1,851 pairs and 7,297 ordered quantifier combinations.
+Only one of the 48 opposed pairs has identical property spelling.
+In the T26 interchange, blocks 15213 and 15218 occur below distinct
+definition heads in blocks 15212 and 15217 and end with different
+connectors. They illustrate the danger of promoting local opposition to
+a source contradiction. Prefixes within a part omit inherited context.
+No review evidence is required and no clause was discarded.
+
+The additional 8,980 blocks bring the union with at least one
+hypothesis to 547,022 of 692,662. There are 144,768 untouched nonempty
+blocks and 872 blank blocks. A touched block can contain unresolved
+parts, arguments and terms.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

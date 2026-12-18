@@ -2911,3 +2911,158 @@ def modal_chain(text,*,kind,flags,container,grouped):
         notes.add("not_a_full_parse")
     return dict(status="hypothesis",positions=positions,units=units,
           idioms=[list(h.span()) for h in idioms],shielded=[[q["char_start"],q["char_end"],q["kind"]] for q in spans],assumptions=sorted(notes))
+
+
+# Explicit predications keep their own time, surrounding context and open
+# predicate. A past tense or negative is never erased when comparing two uses.
+_PREDICATE_AUX = re.compile(r"\b(?:is|are|was|were|has|have|had)\b",re.I|re.ASCII)
+_PREDICATE_HEAD = re.compile(
+    r"(?:(?:at least one|every|each|all|any|some|no|one|an?|the|such) )",re.I|re.ASCII)
+_PREDICATE_PREFIX = re.compile(
+    r"(?:(?:if|that|unless|where|when|whether|whenever|but|or|and|provided that) )",re.I|re.ASCII)
+_PREDICATE_EMBED = re.compile(
+    r"\b(?:who|whom|which|whose|what|that|whether|such that|wherever|when|whenever|unless|except|"
+    r"if|where|while|as if|in case|would|could|can|should|will|being|finds?|determines?|says?|means?|"
+    r"states?|declares?|requires?|provides?|believes?|specifies|specify|including|inserts?|strikes?)\b",re.I)
+_PREDICATE_PREP = re.compile(
+    r"^(?:to|there|it|they|this|which|who|whom|that|whose|whichever|one of|each of|no part of|all of|"
+    r"other than|without|not|nor|by|but|provided|because|since|until|during|then|or|and|at(?! least one )|of|within|"
+    r"(?:in|with) respect to|whether|further|whenever|while|what)\b",re.I)
+_PREDICATE_CARVE = re.compile(
+    r"^(?:there|as follows|as defined|defined|hereby|deemed|construed|treated as|interpreted|"
+    r"regarded|considered|known as|designated|such meaning|(?:the |a )?(?:same )?meanings?|"
+    r"required|permitted|allowed|authorized|entitled|prohibited|directed|mandated|forbidden|"
+    r"punishable|guilty|obligated|eligible to|the (?:power|authority|right) to|to be)\b",re.I)
+_PREDICATE_NEG = re.compile(r"^(?:no|not|never|neither|none|nor|nothing|nobody|only|solely|less than|"
+                            r"more than|fewer than|greater than|necessarily|always|every|all|any)\b",re.I)
+
+
+def predication(text,*,kind,flags,container,grouped):
+    """A local subject and property hypothesis, possibly inside an opaque antecedent.
+
+    Retain polarity, original verb, determiners and qualifiers. No automatic
+    claim of assertion, factual existence, duration or extensional identity.
+    """
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_routing as routing
+
+    require(type(text) is str and text.strip() and not re.search(r"[\r\n\0\t]",text)
+            and kind in ("s","f") and type(flags) is int and 0<=flags<1<<len(_BODY_FLAGS)
+            and type(grouped) is bool,"invalid predication")
+    if not _PREDICATE_AUX.search(text):
+        return None
+    def gap(reason):
+        return dict(status="open",gap=reason)
+    if len(text.encode())>flat.MAX_SOURCE_BYTES:
+        return gap("oversize")
+    if flags & (8|16|128|256):
+        return gap("owner_or_boundary")
+    spans,issues=flat._protect(text)
+    if issues:
+        return gap("uncertain_literal")
+    mask=flat._mask(text,spans)
+    hit=_PREDICATE_AUX.search(mask)
+    if not hit:
+        return gap("protected")
+    verb=hit[0].lower()
+    if flat.MODAL.search(mask) or _REPORTED.match(mask) or _POSITION.match(mask):
+        return gap("modal_or_report")
+    if routing._DEFINITION.search(text) or routing._INTERPRETIVE.search(mask) or re.search(
+            r"\b(?:terms?|phrases?|expressions?) [“\"]",text,re.I):
+        return gap("definition_or_construction")
+    a,b=hit.span()
+    if a<2 or text[a-1]!=" " or mask[a-1]!=" " or text[b:b+1]!=" " or text[a:b]!=hit[0]:
+        return gap("no_complete_subject_or_property")
+    end=_CHAIN_STOP.search(text)
+    end=end.start() if end else len(text)
+    stop=a-1
+    left=0
+    if _PREFIX_CONDITION.match(mask) and ", " in mask[:stop]:
+        # "If A, B, or C is ..." cannot identify a stand-alone subject by
+        # taking the final comma. Only detach a single scoped introduction.
+        if mask.count(", ",0,stop)!=1:
+            return gap("subject_series")
+        left=mask.find(", ",0,stop)+2
+        if (not re.match(r"^(?:for (?:the )?purposes? of|(?:as |when )?used in|in|under|after|before|"
+                         r"with respect to|notwithstanding|subject to|except (?:as |in )|on|upon)\b",
+                         mask,re.I) or not re.match(
+                         r"(?:a|an|the|any|each|every|no|all|such|one|some|that|if|when) ",mask[left:],re.I)):
+            return gap("ambiguous_prefix")
+    mark=_PREDICATE_PREFIX.match(mask,left,stop)
+    if mark:
+        if left or mark[0].casefold() in ("and ","or ","but "):
+            return gap("ambiguous_prefix")
+        left=mark.end()
+    header=mask[left:stop]
+    if (not header.strip() or _PREFIX_CONDITION.search(header) or _PREDICATE_PREP.search(header)
+            or _PREDICATE_EMBED.search(header) or _SCOPE_FINITE.search(header)
+            or re.search(r"\b(?:every|each|last|first|any|a|the) time\b|\b(?:until|whenever|whereby|provided that|because)\b",header,re.I)
+            or re.search(r"[,;:—]|\.\s+[A-Z]|(?:[-/]| (?:and|or|but|under|for|to|of|at|on|with|from|as|than))$",header,re.I)):
+        return gap("subject_attachment")
+    det=_PREDICATE_HEAD.match(header)
+    determiner=det[0][:-1].lower() if det else ""
+    x=left+(det.end() if det else 0)
+    if x>=stop or not re.search(r"[A-Za-z]",text[x:stop]) or text[x:stop]!=text[x:stop].strip():
+        return gap("no_subject")
+    if _INNER_NEGATION.search(mask[x:stop]) or re.match(
+            r"^(?:of|than|other than|few|more|less|time|case in which)\b",mask[x:stop],re.I):
+        return gap("negative_or_partial_subject")
+    t=b+1
+    neg=mask[t:t+4].lower()=="not " and text[t:t+4].lower()=="not "
+    pos=t+4 if neg else t
+    if pos>=end or not re.search(r"[A-Za-z0-9]",text[pos:end]) or text[pos:end]!=text[pos:end].strip():
+        return gap("no_property")
+    payload=mask[pos:end]
+    if _PREDICATE_CARVE.search(payload) or re.search(
+            r"^(?:(?:been|hereby) )?(?:defined|permitted|required|ordered|allowed|authorized|enacted|made (?:an? )?offen[sc]e)\b",payload,re.I):
+        return gap("specialized_predicate")
+    if _PREDICATE_NEG.search(payload) or (neg and determiner=="no") or (
+            neg and re.search(r"\b(?:and|or|but|unless|except|without|until|if|whenever|when|provided|nor)\b",payload,re.I)):
+        return gap("polarity_or_degree")
+    body=pos
+    # Record the complete property by default. Only isolate a visible
+    # indefinite article following a copula, never in an auxiliary verb phrase.
+    aux=verb in ("has","have","had")
+    noun=None if aux else re.match(r"an? ",payload,re.I)
+    if noun:
+        body+=noun.end()
+        if not re.search(r"[A-Za-z0-9]",text[body:end]) or text[body:end]!=text[body:end].strip():
+            return gap("missing_class")
+    if determiner=="no":
+        readings=["exclusion"]
+    elif determiner in ("some","one","at least one"):
+        readings=["outside" if neg else "inside"]
+    elif determiner in ("all","every","each","any"):
+        readings=["exclusion","outside"] if neg else ["inclusion"]
+    else:
+        readings=["exclusion","outside"] if neg else ["inclusion","inside"]
+    positions={"subject":[x,stop],"verb":[a,b],"property":[body,end]}
+    for k,l,r in (("context",0,left),("determiner",left,x),("negation",t,pos),
+                   ("article",pos,body),("end",end,len(text))):
+        if l<r:
+            positions[k]=[l,r]
+    assumptions={"local_predication","subject_denotation","property_denotation","time_and_context",
+                 "assertion_or_restriction","applicable_source"}
+    if left:
+        assumptions.add("prefix_attachment")
+    if grouped or kind=="f" or container!="content" or text.endswith(("—",":","-")):
+        assumptions.add("structural_completion")
+    if _PREDICATE_EMBED.search(payload) or _SCOPE_FINITE.search(payload) or flat.QUALIFIER.search(payload):
+        assumptions.add("embedded_condition")
+    if _INNER_NEGATION.search(payload):
+        assumptions.add("embedded_negative")
+    if re.search(r"\b(?:or|and|but)\b",mask[x:end],re.I):
+        assumptions.add("coordination")
+    if flat.REFERENCE.search(mask):
+        assumptions.add("reference_scope")
+    if determiner in ("the","one","such"):
+        assumptions.add("identity_or_uniqueness")
+    if aux:
+        assumptions.add("auxiliary_or_possession")
+    elif re.match(r"\w+(?:ed|en)\b",payload,re.I):
+        assumptions.add("passive_or_property")
+    if len(readings)>1:
+        assumptions.add("quantifier_scope")
+    assumptions.update(v for j,v in enumerate(_BODY_FLAGS) if flags>>j&1)
+    return dict(status="hypothesis",positions=positions,determiner=determiner,verb=verb,negated=neg,
+        readings=readings,assumptions=sorted(assumptions),shielded=[
+            [q["char_start"],q["char_end"],q["kind"]] for q in spans])

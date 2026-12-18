@@ -1023,3 +1023,55 @@ def test_chain_inactive_guard_and_synthetic_action_ties():
     frame["atoms"]["CategoryMarker"]=[]
     active,values,_=c._chain_expected(frame,"allowed","noPermission")
     assert not any(active) and all(values)
+
+
+def test_nonempty_subjects_and_shared_witness_are_separate_dimensions():
+    control=c._categorical_comparison()
+    assert not control["errors"] and control["independent_review_required"] is False
+    assert len(control["witnesses"])==20 and len(control["nonempty"]["observations"])==14
+    both=[r for r in control["witnesses"] if r["inside"] and r["outside"]]
+    assert len(both)==2 and all(r["values"]==[False,False,True,True] for r in both)
+    for r in control["witnesses"]:
+        assert not set(r["inside"])&set(r["outside"])
+        if not r["subject_present"]:
+            assert r["values"]==[True,True,False,False] and not any(r["active"][:2])
+    result=c._predication_profiles(control)
+    assert len(result)==12
+    def probe(name,k):
+        return result[name]["pairs"][k]
+    empty=probe("empty/same","inclusion/exclusion")
+    assert not empty["compatible"] and not empty["incompatible"] and empty["disagreement"] is None
+    assert probe("one/same","inside/outside")["incompatible"]
+    assert probe("two/same","inside/outside")["compatible"]
+    assert probe("nonempty/free","inclusion/exclusion")["compatible"]
+    assert probe("nonempty/same","inclusion/exclusion")["incompatible"]
+    assert probe("nonempty/disjoint","inside/inside")["compatible"]
+    assert probe("nonempty/disjoint","inclusion/inside")["incompatible"]
+    with pytest.raises(ValueError):
+        c._categorical_request("maybe")
+
+
+def test_predication_proof_reuse_has_exact_claim_keys_and_no_automatic_exclusion():
+    cache={}
+    for left in c._CATEGORY_KEYS[:2]:
+        for right in c._CATEGORY_KEYS[:2]:
+            req=c.attribution_arguments(left,right)
+            table,_=c.prepare_classification_checks(req)
+            cache[left+"/"+right+"/free"]=dict(request=req,request_sha256=table["request_sha256"],
+                proofs=[dict(r,target=r["target"].replace("Contrast.","Attribution0.")) for r in table["claims"]])
+    lines,paths,evidence=c._predication_checks(cache)
+    assert len(paths)==len(lines)<sum(len(v["proofs"]) for v in evidence.values())
+    assert all(row["target"] in paths for v in evidence.values() for row in v["proofs"])
+    assert any(row["prior"] for v in evidence.values() for row in v["proofs"])
+    positive=evidence["inclusion/inclusion"]
+    assert not positive["independent_review_required"] and not positive["meaning_selected"]
+    view=positive["contexts"]
+    assert view["separate11"]["joint_models"] and len(view["common11"]["positive_arguments"])==2
+    assert not view["common11"]["minimal_conflicts"] and view["facts_open"]["support"]=="neither"
+    assert view["exclusive"]["support"]=="both" and view["exclusive"]["minimal_retractions"]
+    assert all("exclusivity" in m for m in view["exclusive"]["minimal_conflicts"])
+    clash=evidence["inclusion/exclusion"]["contexts"]["common11"]
+    assert clash["support"]=="both" and all("meaning_bridge" in m for m in clash["minimal_conflicts"])
+    cache["inclusion/inclusion/free"]["request_sha256"]="0"*64
+    with pytest.raises(ValueError):
+        c._predication_checks(cache)

@@ -6217,3 +6217,301 @@ def modal_chain_proofs(parents,*,toolchain,template_sources):
         paths[name]=module
         files.append("#print axioms "+name+"\n")
     return "".join(files),paths,records
+
+
+# A and E reuse the existing definition corpus, with the subject as
+# GroupMarker. I and O require witnesses. Existential introduction does
+# not license universal generalization or an automatic shared witness.
+_CATEGORY_KEYS=("inclusion","exclusion","inside","outside")
+
+
+def _categorical_request(key):
+    from ..syntax_core import ast, signatures
+
+    require(key in _CATEGORY_KEYS,"unknown categorical expression")
+    if key in _CATEGORY_KEYS[:2]:
+        return _list_request(("definition",0,"collective",key,"",""))
+    sort=signatures.LogicSort("Object")
+    names=["HeadMarker","GroupMarker"]
+    def atom(k):
+        return ast.mk_predicate("list:"+k,k,[ast.mk_variable("var:"+k,"x",sort)])
+    rhs=atom("HeadMarker")
+    if key=="outside":
+        rhs=ast.mk_not("list:negative",rhs)
+    body=ast.mk_and("list:pair",atom("GroupMarker"),rhs)
+    root=ast.mk_exists("list:witness",[ast.Binder("x",sort)],body)
+    sig=signatures.LogicSignature("decl:signature",family="tdfol",profile="tdfol_default",
+        sorts=(sort,),symbols=tuple(signatures.declare_predicate(v,(sort,)) for v in names))
+    expr=ast.TypedExpression("decl:expression",root,sig)
+    return wire(dict(schema=bridge.REQUEST_SCHEMA,interpretation_status="authored_unreviewed_declaration",
+        expression=expr.to_dict(),source_binding=None,argument_roles=[
+            dict(symbol=name,roles=["bearer"]) for name in names]))
+
+
+def _categorical_comparison():
+    pack={}
+    for key in _CATEGORY_KEYS:
+        request=_categorical_request(key)
+        pack[key]=(request,sha(request))
+    models=[]
+    for size in (1,2):
+        for subject in range(1<<size):
+            for prop in range(1<<size):
+                models.append(dict(case=f"n{size}a{subject}b{prop}",worlds=1,at=0,domains={"Object":size},
+                        atoms={k:[[0,i] for i in range(size) if bits>>i&1]
+                             for k,bits in (("HeadMarker",prop),("GroupMarker",subject))},modal={}))
+    report=compare_alternatives(pack,models,subject_sha256=sha(wire([v for _,v in pack.values()])),
+        assumptions="One or two individuals. Vary all extensions of the subject and property independently.")
+    require(not report["errors"],"uncovered categorical probe")
+    formulas={k:_class_formula(_list_ontology(("definition",0,"collective",k,"",""))["printed"],"item")[0]
+              for k in _CATEGORY_KEYS[:2]}
+    witnessed=[]
+    for model,row in zip(models,report["comparison"]["observations"],strict=True):
+        group,head=({v for _,v in model["atoms"][k]} for k in ("GroupMarker","HeadMarker"))
+        inside,outside=sorted(group&head),sorted(group-head)
+        require(row["case"]==model["case"] and row["values"]==[not outside,not inside,bool(inside),bool(outside)]
+                and row["active"]==[bool(group),bool(group),True,True],"quantifier mismatch")
+        for j,key in enumerate(formulas):
+            result=all(_evaluate_bits(formulas[key],{"GroupMarker":int(k in group),
+                          "HeadMarker":int(k in head)},1) for k in range(model["domains"]["Object"]))
+            require(result==row["values"][j],"different class extension")
+        witnessed.append(dict(row,inside=inside,outside=outside,subject_present=bool(group)))
+    report["witnesses"]=witnessed
+    # Root activation is always true for an existential. A nonempty
+    # subject restriction is an extra premise even for that pair.
+    report["nonempty"]=compare_truths([{k:r[k] for k in ("case","active","values")}
+            for r in witnessed if r["subject_present"]],assumptions="At least one subject. One or two individuals.",
+            alternatives=list(_CATEGORY_KEYS))
+    return report
+
+
+def _predication_checks(cache):
+    """Use two occurrence predicates even when the subject strings coincide.
+
+    At one proposed object, compare joint membership with and without
+    identifying the two properties. Disjointness is a different intervention.
+    Common membership is a removable fact. Never type a string as a theorem.
+    """
+    from itertools import product
+    import re
+    reused={}
+    for left,right in product(_CATEGORY_KEYS[:2],repeat=2):
+        label=left+"/"+right+"/free"
+        earlier=cache[label]
+        req=attribution_arguments(left,right)
+        require(earlier["request"]==req and earlier["request_sha256"]==sha(wire(req)),
+                "different cached classification problem")
+        for proof in earlier["proofs"]:
+            require(re.fullmatch(r"Attribution[0-9]+\.case[0-9]+claim[0-9]+",proof["target"]),
+                    "unsafe proof reference")
+            reused.setdefault(proof["statement"],proof["target"])
+    lines=[]
+    claims={}
+    checks={}
+    actions={}
+    for left,right in product(_CATEGORY_KEYS[:2],repeat=2):
+        req=attribution_arguments(left,right)
+        cases={a["context"]:a for a in req["cases"]}
+        joint=cases["separate11"]["premises"]
+        cases["exclusive"]=dict(context="exclusive",premises={
+            **joint,"exclusivity":"DisjointClasses(FirstStatus, SecondStatus)"},
+            query=cases["separate11"]["query"])
+        # Keep agreement and disjointness in distinct contexts. Assert
+        # no additional taxonomy by default. All take the same role keys.
+        req["cases"]=[cases[k] for k in ("facts_open","separate11","common11","exclusive")]
+        result,_=prepare_classification_checks(req)
+        views=result["contexts"]
+        require(views["facts_open"]["support"]=="neither" and views["separate11"]["joint_models"] and
+                (views["common11"]["support"]=="both")==(left!=right) and
+                (views["exclusive"]["support"]=="both")==(left==right=="inclusion") and
+                all("meaning_bridge" in c for c in views["common11"]["minimal_conflicts"]) and
+                all("exclusivity" in c for c in views["exclusive"]["minimal_conflicts"]),
+                "unexplained categorical clash")
+        jobs=[]
+        for row in result["claims"]:
+            statement=row["statement"]
+            if statement not in claims:
+                local="proof"+str(len(claims))
+                paths="USCodePredication."+local
+                lines.append("theorem "+local+" : "+statement+" := "+reused.get(statement,"by decide"))
+                checks[paths]="USCodePredication.lean"
+                claims[statement]=paths
+            jobs.append(dict(row,target=claims[statement],prior=reused.get(statement)))
+        actions[left+"/"+right]=dict(request=req,request_sha256=result["request_sha256"],
+            contexts=views,proofs=jobs,profile=result["profile"],independent_review_required=False,
+            retractions_applied=False,meaning_selected=False)
+    return lines,checks,actions
+
+
+_PREDICATION_LEAN=r'''
+namespace USCodePredication
+open USCodeMeanings LegalRelationalAstPreservation
+set_option autoImplicit false
+
+def data : String := include_str "predications.tsv"
+
+variable {E : Type} {S P Q : E → Prop}
+def Classifies (S P : E → Prop) := ∀ x, S x → P x
+def Excludes (S P : E → Prop) := ∀ x, S x → ¬ P x
+def SomeIn (S P : E → Prop) := ∃ x, S x ∧ P x
+def SomeOut (S P : E → Prop) := ∃ x, S x ∧ ¬ P x
+
+theorem sameSubject (h : Classifies S P) (k : Classifies S Q) (x : E) (hx : S x) :
+    P x ∧ Q x := ⟨h x hx, k x hx⟩
+
+theorem classToWitness (h : Classifies S P) (ex : ∃ x, S x) : SomeIn S P := by
+  obtain ⟨x,hx⟩ := ex
+  exact ⟨x,hx,h x hx⟩
+
+theorem exclusionToWitness (h : Excludes S P) (ex : ∃ x, S x) : SomeOut S P := by
+  obtain ⟨x,hx⟩ := ex
+  exact ⟨x,hx,h x hx⟩
+
+theorem allAgainstSomeOut (h : Classifies S P) : ¬ SomeOut S P :=
+  fun ⟨x,hs,hp⟩ => hp (h x hs)
+
+theorem noneAgainstSomeIn (h : Excludes S P) : ¬ SomeIn S P :=
+  fun ⟨x,hs,hp⟩ => h x hs hp
+
+theorem noSubjects (empty : ¬ ∃ x, S x) (p : E → Prop) :
+    Classifies S p ∧ Excludes S p :=
+  ⟨fun x h => (empty ⟨x,h⟩).elim, fun x h => (empty ⟨x,h⟩).elim⟩
+
+theorem liveConflict (a : Classifies S P) (b : Excludes S P) (live : ∃ x, S x) : False :=
+  noneAgainstSomeIn b (classToWitness a live)
+
+theorem sameClassConflict (a : Classifies S P) (b : Excludes S Q)
+    (transport : ∀ x, P x → Q x) (live : ∃ x, S x) : False := by
+  obtain ⟨x,hx⟩ := live
+  exact b x hx (transport x (a x hx))
+
+theorem exclusiveConflict (a : Classifies S P) (b : Classifies S Q)
+    (disjoint : ∀ x, P x → ¬ Q x) (live : ∃ x, S x) : False := by
+  obtain ⟨x,hx⟩ := live
+  obtain ⟨p,q⟩ := sameSubject a b x hx
+  exact disjoint x p q
+
+theorem separateWitnesses :
+    SomeIn (fun _ : Bool => True) (fun b => b = true) ∧
+    SomeOut (fun _ : Bool => True) (fun b => b = true) :=
+  ⟨⟨true,trivial,rfl⟩,⟨false,trivial,fun h => Bool.noConfusion h⟩⟩
+
+theorem uniqueWitness (h : SomeIn S P) (k : SomeOut S P)
+    (only : ∀ x y, S x → S y → x = y) : False := by
+  obtain ⟨x,hx,p⟩ := h
+  obtain ⟨y,hy,q⟩ := k
+  exact q (only x y hx hy ▸ p)
+
+theorem bothProperties :
+    Classifies (fun _ : Unit => True) (fun _ => True) ∧
+    Classifies (fun _ : Unit => True) (fun _ => True) ∧
+    ∃ _ : Unit, True := ⟨fun _ h => h,fun _ h => h,⟨(),trivial⟩⟩
+
+theorem allMeaning {A : Type} (i : Interpretation E A) (t : Nat) :
+    @inclusion@.formula_0 i t ↔
+    Classifies (fun x => i.atom "GroupMarker" [x] t) (fun x => i.atom "HeadMarker" [x] t) :=
+  meaning_inclusion i t
+
+theorem noneMeaning {A : Type} (i : Interpretation E A) (t : Nat) :
+    @exclusion@.formula_0 i t ↔
+    Excludes (fun x => i.atom "GroupMarker" [x] t) (fun x => i.atom "HeadMarker" [x] t) :=
+  meaning_exclusion i t
+
+theorem someMeaning {A : Type} (i : Interpretation E A) (t : Nat) :
+    @inside@.formula_0 i t ↔
+    SomeIn (fun x => i.atom "GroupMarker" [x] t) (fun x => i.atom "HeadMarker" [x] t) := Iff.rfl
+
+theorem outsideMeaning {A : Type} (i : Interpretation E A) (t : Nat) :
+    @outside@.formula_0 i t ↔
+    SomeOut (fun x => i.atom "GroupMarker" [x] t) (fun x => i.atom "HeadMarker" [x] t) := Iff.rfl
+
+def terms : List RelationalFOL := [@inclusion@.typedNativeAst, @exclusion@.typedNativeAst,
+                                  @inside@.typedNativeAst, @outside@.typedNativeAst]
+'''
+
+
+def predication_proofs(parents,cache,*,toolchain,template_sources):
+    """Direct scope theorems, finite assignments and source-nominated class claims."""
+    from . import legal_family_routes as routes
+    import re
+
+    module="USCodePredication"
+    path=module+".lean"
+    comparison=_categorical_comparison()
+    files,targets,records=_modal_templates(toolchain,module_name="USCodeLists",
+        requests={k:_categorical_request(k) for k in _CATEGORY_KEYS[2:]})
+    paths={k:path for k in targets}
+    lines=["import USCode","import USCodeModalChains"]
+    for f in ("LegalRelationalAstPreservation/Prelude.lean","LegalRelationalAstPreservation/Semantics.lean"):
+        require(sha(files[f].encode())==template_sources[f],"different core for quantifiers")
+    body=_PREDICATION_LEAN
+    for key in _CATEGORY_KEYS:
+        if key in _CATEGORY_KEYS[:2]:
+            records[key]=_collective_template(parents,key)
+        record=records[key]
+        ident=record["instance"]
+        require(record["request_sha256"]==comparison["reports"][key]["request_sha256"] and
+                re.fullmatch(r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}",ident),
+                "changed categorical proof")
+        if key in _CATEGORY_KEYS[2:]:
+            source=files[ident.replace(".","/")+".lean"]
+            require(source.startswith("import LegalRelationalAstPreservation.Semantics\nnamespace "+ident),
+                    "unexpected proof origin")
+            lines.append(source.partition("\n")[2])
+            arg=record["tdfol"]
+            plain=routes.prepare_native_fragment(family="fol",formula=arg["formula"],expected_ast=arg["native_ast"])
+            require(plain["lean_body"]==arg["lean_body"],"changed existential projection")
+            record["fol"]=plain
+        body=body.replace("@"+key+"@",ident)
+    require("@" not in body,"unbound categorical term")
+    paths.update({module+"."+k:path for k in re.findall(r"^theorem (\w+)",body,re.M)})
+    jobs,more,actions=_predication_checks(cache)
+    paths.update(more)
+    lines.extend([body,*jobs])
+    lines.extend("#print axioms "+k for k in paths if k.startswith(module+"."))
+    lines.append("end "+module)
+    return "\n".join(lines)+"\n",paths,records,comparison,actions
+
+
+
+def _predication_profiles(comparison):
+    """Score ordered predictions on the same subject extension with two distinct properties.
+
+    In each scope vary the entire universe of one or two objects. Include
+    empty antecedents as a separate diagnostic. Never count these as live
+    support for the associated rule.
+    """
+    from itertools import product
+    obs={r["case"]:r["values"] for r in comparison["witnesses"]}
+    profiles={}
+    for cardinal,link in product(("empty","one","two","nonempty"),("free","same","disjoint")):
+        rows=[]
+        for n in (1,2):
+            for group,a,b in product(range(1<<n),repeat=3):
+                size=group.bit_count()
+                if (link=="same" and a!=b) or (link=="disjoint" and a&b):
+                    continue
+                if not {"empty":size==0,"one":size==1,"two":size==2,"nonempty":size>0}[cardinal]:
+                    continue
+                first=f"n{n}a{group}b{a}"
+                second=f"n{n}a{group}b{b}"
+                rows.append(dict(first=first,second=second))
+        pairs={}
+        for i,left in enumerate(_CATEGORY_KEYS):
+            for j,right in enumerate(_CATEGORY_KEYS):
+                hits=Counter()
+                first={}
+                for k,row in enumerate(rows):
+                    a=obs[row["first"]][i]
+                    b=obs[row["second"]][j]
+                    code=str(int(a))+str(int(b))
+                    hits[code]+=1
+                    first.setdefault(code,k)
+                require(sum(hits.values())==len(rows)>0,"unexercised comparison")
+                live=cardinal!="empty" and hits["10"]+hits["11"]>0 and hits["01"]+hits["11"]>0
+                pairs[left+"/"+right]=dict(counts=hits,witness=first,
+                    live_both=live,compatible=live and hits["11"]>0,
+                    incompatible=live and hits["11"]==0,
+                    disagreement=(hits["01"]+hits["10"])/len(rows) if live else None)
+        profiles[cardinal+"/"+link]=dict(pairs=pairs,cases=rows)
+    return profiles

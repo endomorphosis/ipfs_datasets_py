@@ -398,7 +398,9 @@
         "build_list_relations",
         "local_list_relations",
         "build_modal_chains",
-        "local_modal_chains"
+        "local_modal_chains",
+        "build_predications",
+        "local_predications"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -496,7 +498,8 @@
         "list_scope",
         "distributed_definition",
         "list_relation",
-        "modal_chain"
+        "modal_chain",
+        "predication"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"
@@ -708,7 +711,8 @@
         "list_scope_proofs",
         "shared_definition_proofs",
         "attachment_proofs",
-        "modal_chain_proofs"
+        "modal_chain_proofs",
+        "predication_proofs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

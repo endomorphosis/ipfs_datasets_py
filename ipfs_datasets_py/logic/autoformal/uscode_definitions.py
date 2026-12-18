@@ -9761,6 +9761,28 @@ def _attachment_sweep(local,out):
     return code,paths,files,bytes(ledger),bytes(answers),counts,records
 
 
+_CLOSED_INTERPRETER=r'''structure Obs where
+  domain : List Nat
+  atom : String → List Nat → Option Bool
+
+def evalClosed (m : Obs) : RelationalFOL → (String → Option Nat) → Option Bool
+  | .predicate s vs, env => do m.atom s (← resolveArguments env vs)
+  | .negation p, env => do return !(← evalClosed m p env)
+  | .conjunction p q, env => do return (← evalClosed m p env) && (← evalClosed m q env)
+  | .disjunction p q, env => do return (← evalClosed m p env) || (← evalClosed m q env)
+  | .equivalence p q, env => do return (← evalClosed m p env) == (← evalClosed m q env)
+  | .implication p q, env => do return !(← evalClosed m p env) || (← evalClosed m q env)
+  | .universal v p, env => do
+    let ys ← m.domain.mapM (fun j => evalClosed m p (updateEnvironment env v j))
+    return ys.all (· == true)
+  | .existential v p, env => do
+    let ys ← m.domain.mapM (fun j => evalClosed m p (updateEnvironment env v j))
+    return ys.any (· == true)
+  | .modal .., _ => none
+
+'''
+
+
 def _attachment_reader(records):
     from . import legal_relational_contrast as contrast
     def name(k):
@@ -9797,26 +9819,7 @@ def attachSource (parts : Array Segment) (line : List String) : Option String :=
   return String.intercalate "\t" ["A",m++":"++b,toString (s.take a).utf8ByteSize,
     (s.take a).toString,join,toString (s.take c).utf8ByteSize,word,k,tests] ++ "\n" ++ old
 
-structure Obs where
-  domain : List Nat
-  atom : String → List Nat → Option Bool
-
-def evalClosed (m : Obs) : RelationalFOL → (String → Option Nat) → Option Bool
-  | .predicate s vs, env => do m.atom s (← resolveArguments env vs)
-  | .negation p, env => do return !(← evalClosed m p env)
-  | .conjunction p q, env => do return (← evalClosed m p env) && (← evalClosed m q env)
-  | .disjunction p q, env => do return (← evalClosed m p env) || (← evalClosed m q env)
-  | .equivalence p q, env => do return (← evalClosed m p env) == (← evalClosed m q env)
-  | .implication p q, env => do return !(← evalClosed m p env) || (← evalClosed m q env)
-  | .universal v p, env => do
-    let ys ← m.domain.mapM (fun j => evalClosed m p (updateEnvironment env v j))
-    return ys.all (· == true)
-  | .existential v p, env => do
-    let ys ← m.domain.mapM (fun j => evalClosed m p (updateEnvironment env v j))
-    return ys.any (· == true)
-  | .modal .., _ => none
-
-def trial (m : Obs) (p : RelationalFOL) : Option (Bool × Bool) := do
+''' + _CLOSED_INTERPRETER + r'''def trial (m : Obs) (p : RelationalFOL) : Option (Bool × Bool) := do
   let v ← evalClosed m p emptyEnvironment
   match p with
   | .universal x (.implication a _) =>
@@ -10227,3 +10230,382 @@ def local_modal_chains(*,modal_chains,modal_chains_sha256,**local):
             and not any(record[k] for k in ("independent_review_required","whole_parse_verified","force_selected")),
             "changed modal chain inventory")
     return record,objects,exe
+
+
+
+_PREDICATION_SCHEMA="legal-uslm-predication/v1"
+
+
+def _predication_library(local,source):
+    from . import legal_relational_contrast as contrast
+
+    prior,base,_=_list_parents(local)
+    cache=source.json("status_arguments","arguments.json")
+    return contrast.predication_proofs(prior,cache,toolchain=local["toolchain"],template_sources=base)
+
+
+def _predication_probes(controls):
+    """Use actual binder positions in the shared typed terms, including existential witnesses."""
+    for row in controls["witnesses"]:
+        case=row["case"]
+        require(re.fullmatch(r"n[12]a[0-3]b[0-3]",case),"changed categorical key")
+        values="".join(str(int(v)) for v in row["values"])
+        active="".join(str(int(v)) for v in row["active"])
+        seen=[",".join(map(str,row[key])) for key in ("inside","outside")]
+        yield _tsv("V",case[1],case[3],case[5]),_tsv("V",case,values,active,*seen)
+
+
+def _predication_binding(item,i,counts):
+    from . import legal_relational_contrast as contrast
+
+    s=item["excerpt"]["text"]
+    slots=item["slots"]
+    roles=item["positions"]
+    det=item["determiner"]
+    q=item["verb"]
+    neg=item["negated"]
+    a,b=roles["subject"]
+    j,k=roles["verb"]
+    c,e=roles["property"]
+    begin=roles["context"][1] if "context" in roles else 0
+    noun=slots.get("article",{}).get("text","")
+    require(not roles.keys()-{"context","determiner","subject","verb","negation","article","property","end"}
+            and all(slots[key]==_span(s,*value) for key,value in roles.items())
+            and (not begin or roles["context"]==[0,begin])
+            and s[begin:a].lower()==(det+" " if det else "") and s[j:k].lower()==q
+            and s[b:j]==" " and s[k:c].lower()==(" not " if neg else " ")+noun.lower()
+            and noun.lower() in ("","a ","an ") and (not noun or q in ("is","are","was","were"))
+            and ((det=="no" or neg)==(item["readings"][0] in ("exclusion","outside")))
+            and begin<=a<b<j<k<c<e<=len(s),"misbound predication")
+    fields=[begin,a,b,j,k,c,e]
+    term=",".join(item["readings"])
+    # The existing frame lowering uses occurrence-specific constants.
+    # Name subject/property uses separately. Repeated text never aliases them.
+    origin="title"+item["member"][3:-4].lower()+"node"+str(item["node"])
+    attrs={"body":"subject"+str(i),"context":"context"+str(i),"head":"property"+str(i),
+           "origin":origin,"reading":"r"+"".join(item["readings"]),
+           "target":"predicate"+str(i)}
+    require(tuple(attrs)==contrast._TERM_SLOTS,"unknown predication frame")
+    frame,_=contrast._slot_frame("predication"+str(i),attrs)
+    item.update(index=i,frame=frame,slot_values=attrs,
+        binding={"GroupMarker":item["id"]+"/subject","HeadMarker":item["id"]+"/property"},
+        polarity="negative" if neg or det=="no" else "positive",coreference_verified=False)
+    counts["uses:"+term]+=1
+    counts["negative"]+=item["polarity"]=="negative"
+    counts["auxiliary"]+=q in ("has","have","had")
+    counts["past"]+=q in ("was","were","had")
+    counts["prefix"]+=bool(begin)
+    counts["nonunique"]+=len(item["readings"])>1
+    counts["fragment"]+=item["kind"]=="f"
+    counts["structural_completion"]+="structural_completion" in item["assumptions"]
+    counts["embedded"]+="embedded_condition" in item["assumptions"]
+    counts["classes"]+="article" in roles
+    counts["references"]+=len(item["readings"])
+    details=[]
+    for label in ("subject","verb","property"):
+        slot=slots[label]
+        details.extend((slot["utf8_start"],slot["utf8_end"],slot["text"]))
+    return (_tsv("S",item["id"],i,*fields),_tsv("S",item["id"],i,item["node"],item["owner"],
+            *item["position"],item["flags"],item["kind"],*details,s[:begin],det,int(neg),noun,
+            term,s[e:],frame,s))
+
+
+def _predication_entries(local,source,counts,added):
+    for ctx,link,part,g in _remaining_parts(local,source,counts,after="modal_chains"):
+        text="".join(part[8:11])
+        selected=u.predication(text,kind=part[7],flags=part[6],container=ctx.row["container"],grouped=bool(g))
+        if selected is None:
+            continue
+        item=_part_reading(ctx,link,part,g,selected)
+        counts["enrolled"]+=1
+        if "gap" in item:
+            counts["gap:"+item["gap"]]+=1
+            a,b=b"",b""
+        else:
+            a,b=_predication_binding(item,counts["hypothesis"],counts)
+            added[item["member"],item["block"]]+=1
+        counts[item["status"]]+=1
+        yield item,a,b
+
+
+def _predication_groups(row):
+    # Repeated letters supply nominations only. Keep scope, time and the
+    # two property and subject relations separate in the default diagnostic.
+    def word(k):
+        return row["slots"][k]["text"]
+    return ((row["member"],row["owner"],word("subject").casefold()),
+        dict(id=row["id"],index=row["index"],subject=word("subject"),property=word("property"),
+             verb=row["verb"],determiner=row["determiner"],sign=row["polarity"],
+             prefix=row["slots"].get("context",{}).get("text",""),node=row["node"],group=row["group"],
+             readings=row["readings"],flags=row["flags"],assumptions=row["assumptions"]))
+
+
+def _predicate_pairs(groups,actions,profiles,counts):
+    """Do two local class rules conflict on one proposed individual?
+
+    A case pairing different property names under disjointness explicitly
+    adds that premise. An existential occurrence also needs a witness
+    identification before applying the one-individual measurement.
+    """
+    from itertools import combinations
+    for key,items in sorted(groups.items()):
+        if len(items)<2:
+            continue
+        counts["repeated_subjects"]+=1
+        # Bound the pair budget per group; retain the original roster.
+        if len(items)>64:
+            counts["large_groups"]+=1
+            counts["uncompared_pairs"]+=len(items)*(len(items)-1)//2
+            continue
+        for left,right in combinations(items,2):
+            def op(item):
+                return "inclusion" if item["sign"]=="positive" else "exclusion"
+            profile=op(left)+"/"+op(right)
+            views=actions[profile]["contexts"]
+            require(left["index"]<right["index"] and left["subject"].casefold()==key[2]
+                    and right["subject"].casefold()==key[2] and views["separate11"]["joint_models"]>0,
+                    "unsupported predication comparison")
+            shared=views["common11"]
+            disagreement=bool(shared["minimal_conflicts"])
+            exclusive=bool(views["exclusive"]["minimal_conflicts"])
+            alternate=max(len(shared[k]) for k in ("positive_arguments","negative_arguments"))>1
+            require(disagreement==(left["sign"]!=right["sign"]) and
+                    exclusive==(profile=="inclusion/inclusion") and alternate!=disagreement,
+                    "classification directions changed")
+            same_wording=left["property"]==right["property"]
+            same_prefix=left["prefix"]==right["prefix"]
+            same_aux=left["verb"]==right["verb"]
+            needs_witness=any(any(v in ("inside","outside") for v in r["readings"]) for r in (left,right))
+            # Test every retained pair of quantifiers once for this source
+            # pair. A clash on one reading does not eliminate its siblings.
+            tags=[x+"/"+y for x in left["readings"] for y in right["readings"]]
+            for name,profile_data in profiles.items():
+                selected=[profile_data["pairs"][t] for t in tags]
+                hits=[r["incompatible"] for r in selected]
+                counts[name+":some_incompatible"]+=any(hits)
+                counts[name+":all_incompatible"]+=all(hits)
+                counts[name+":some_compatible"]+=any(r["compatible"] for r in selected)
+                if name in ("one/disjoint","one/same","one/free"):
+                    expected={"one/disjoint":exclusive,"one/same":disagreement,"one/free":False}[name]
+                    require(all(t==expected for t in hits) and all(y["live_both"] for y in selected),
+                            "one-subject and local proofs disagree")
+            counts["quantifier_pairs"]+=len(tags)
+            counts["pairs"]+=1
+            counts["pair:"+profile]+=1
+            counts["same_wording"]+=same_wording
+            counts["different_properties"]+=not same_wording
+            counts["separate_inconsistency"]+=bool(views["separate11"]["minimal_conflicts"])
+            counts["possible_shared_conflict"]+=disagreement
+            counts["same_words_opposed"]+=disagreement and same_wording
+            counts["same_words_prefix_verb_opposed"]+=disagreement and same_wording and same_prefix and same_aux
+            counts["shared_alternative_supports"]+=alternate
+            counts["exclusive_conflict"]+=exclusive
+            counts["distinct_wording_exclusive_conflict"]+=exclusive and not same_wording
+            counts["witness_sensitive"]+=needs_witness
+            yield dict(member=key[0],owner=key[1],first=left["id"],second=right["id"],
+                indices=[left["index"],right["index"]],quantifiers=tags,subject_spelling_equal=left["subject"]==right["subject"],
+                property_spelling_equal=same_wording,prefix_equal=same_prefix,verb_equal=same_aux,
+                node_equal=left["node"]==right["node"],profile=profile,
+                some_reading_requires_witness_identity=needs_witness,
+                common_conflict=disagreement,exclusive_conflict=exclusive,
+                competing_supports=alternate,single_subject_probes_assume_joint_applicability=True,
+                meaning_selected=False,unconditional_conflict=False)
+
+
+def _predication_readback():
+    pre=_CONJUNCTION_READBACK.split("def numberOf")[0].replace("import USCodeConjunctions",
+                                                               "import USCodePredication")
+    pre+="def role "+_LIST_READBACK.split("def role ")[1].split("def connective")[0]
+    return pre+_CLOSED_INTERPRETER+r'''
+def probe (line : List String) : Option String := do
+  let [s,a,b] ← line.mapM String.toNat? | none
+  guard ((s==1 || s==2) && a < 2^s && b < 2^s)
+  let xs := List.range s
+  let obs : Obs := ⟨xs,fun k args => match k,args with
+    | "GroupMarker",[x] => some (a.testBit x)
+    | "HeadMarker",[x] => some (b.testBit x)
+    | _,_ => none⟩
+  let vals ← USCodePredication.terms.mapM (fun p => evalClosed obs p emptyEnvironment)
+  let active := encodeBit (xs.any a.testBit)
+  let hits := (xs.filter (fun j => a.testBit j && b.testBit j)).map toString
+  let misses := (xs.filter (fun j => a.testBit j && !(b.testBit j))).map toString
+  return String.intercalate "\t" ["V",s!"n{s}a{a}b{b}",String.join (vals.map encodeBit),
+    active++active++"11",String.intercalate "," hits,String.intercalate "," misses]
+
+def interpretations (det : String) (neg : Bool) : Option (List String) := do
+  if det == "no" then
+    guard (!neg)
+    return ["exclusion"]
+  if ["one","some","at least one"].contains det then
+    return [if neg then "outside" else "inside"]
+  if ["each","every","all","any"].contains det && !neg then return ["inclusion"]
+  guard (["","each","every","all","any","a","an","the","such"].contains det)
+  return if neg then ["exclusion","outside"] else ["inclusion","inside"]
+
+def predicationOf (member key : String) (p : Part) (fields : List String) : Option String := do
+  let kind ← match p.form with
+    | .sentence _ | .candidate _ _ _ _ => some "s"
+    | .fragment _ => some "f"
+    | _ => none
+  let [i,u,a,b,j,k,c,d] ← fields.mapM String.toNat? | none
+  let s := p.form.source
+  guard (u ≤ a && a < b && b+1==j && j < k && k < c && c < d && d ≤ s.length)
+  guard (sliceRole s b j == " ")
+  let lead := sliceRole s u a
+  let det := (lead.dropEnd 1).toString.toLower
+  guard (lead.isEmpty || (!det.isEmpty && lead.toLower == det ++ " "))
+  let verb := (sliceRole s j k).toLower
+  let copula := ["is","are","was","were"].contains verb
+  guard (copula || ["has","have","had"].contains verb)
+  let tailWords := (s.drop k).toString.toLower
+  let neg := tailWords.startsWith " not "
+  let n := if neg then k+5 else k+1
+  guard (n ≤ c && (sliceRole s k n).toLower == (if neg then " not " else " "))
+  let article := sliceRole s n c
+  guard (article.isEmpty || (copula && ["a ","an "].contains article.toLower))
+  let choices ← interpretations det neg
+  let origin := ((member.drop 3).dropEnd 4).toString.toLower
+  let frame := s!"predication{i}[body -> subject{i}, context -> context{i}, head -> property{i}, " ++
+    s!"origin -> title{origin}node{p.node}, reading -> r{String.join choices}, target -> predicate{i}]."
+  let parts := ["S",key,toString i,toString p.node,toString p.owner,toString p.charPos,toString p.bytePos,
+                toString p.flags,kind] ++ role s a b ++ role s j k ++ role s c d ++
+               [(s.take u).toString,det,encodeBit neg,article,String.intercalate "," choices,
+                 (s.drop d).toString,frame,s]
+  return String.intercalate "\t" parts
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut targets : Std.HashMap String (List String) := {}
+    for line in USCodePredication.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      match line.toString.splitOn "\t" with
+      | "V" :: rest =>
+        let some ans := probe rest | throw (IO.userError "invalid predication probe")
+        h.putStrLn ans
+      | "S" :: key :: rest =>
+        if targets.contains key then throw (IO.userError "repeated predication")
+        targets := targets.insert key rest
+      | _ => throw (IO.userError "unknown predication input")
+    let required := targets
+    let mut total := 0
+    for book in books do
+      total ← book.foldM total fun n p _ => do
+        let key := s!"{book.member}:{p.block}:{p.offset}"
+        let some fields := required[key]? | return n
+        let some answer := predicationOf book.member key p fields |
+          throw (IO.userError ("invalid predication "++key))
+        h.putStrLn answer
+        return n+1
+      IO.println book.member
+    unless total == required.size do throw (IO.userError "missing predication")
+'''
+
+
+def _predication_tables(controls,actions,counts):
+    from . import legal_relational_contrast as contrast
+
+    counts["model_cases"]=len(controls["witnesses"])
+    counts["subject_present"]=sum(r["subject_present"] for r in controls["witnesses"])
+    counts["proof_references"]=sum(len(x["proofs"]) for x in actions.values())
+    counts["reused_references"]=sum(q["prior"] is not None for x in actions.values() for q in x["proofs"])
+    counts["statement_count"]=len({q["target"] for x in actions.values() for q in x["proofs"]})
+    counts["reused_statements"]=len({q["prior"] for x in actions.values() for q in x["proofs"] if q["prior"]})
+    return contrast._predication_profiles(controls)
+
+
+def _predication_sweep(local,out):
+    source=_modal_sources(local)
+    code,checks,records,controls,actions=_predication_library(local,source)
+    counts,added=Counter(),Counter()
+    profiles=_predication_tables(controls,actions,counts)
+    groups=defaultdict(list)
+    data,answers=bytearray(),bytearray()
+    for a,b in _predication_probes(controls):
+        data.extend(a)
+        answers.extend(b)
+    with (out/"inventory.jsonl").open("xb") as f:
+        for item,a,b in _predication_entries(local,source,counts,added):
+            if "gap" not in item:
+                group,summary=_predication_groups(item)
+                groups[group].append(summary)
+            f.write(wire(item))
+            data.extend(a)
+            answers.extend(b)
+    with (out/"pairs.jsonl").open("xb") as stream:
+        for row in _predicate_pairs(groups,actions,profiles,counts):
+            stream.write(wire(row))
+    counts["subject_groups"]=len(groups)
+    counts["observed_rows"]=answers.count(b"\n")
+    counts["mapped_blocks"]=len(added)
+    require(counts["enrolled"]==counts["hypothesis"]+counts["open"]
+            and sum(len(g) for g in groups.values())==counts["hypothesis"]
+            and counts["possible_shared_conflict"]+counts["shared_alternative_supports"]==counts["pairs"]
+            and not counts["separate_inconsistency"]
+            and counts["references"]==counts["hypothesis"]+counts["nonunique"]
+            and counts["observed_rows"]==counts["hypothesis"]+counts["model_cases"],
+            "incomplete predication sweep")
+    with (out/"blocks.tsv").open("xb") as f:
+        f.writelines(_construction_blocks(local["modal_chains"],source.header("modal_chains"),added,counts))
+    files={n:file_sha(out/n) for n in ("blocks.tsv","inventory.jsonl","pairs.jsonl")}
+    for name,content in (("predications.tsv",data),("formulas.json",wire(records)),
+            ("models.json",wire(controls)),("arguments.json",wire(actions)),("profiles.json",wire(profiles))):
+        (out/name).write_bytes(content)
+        files[name]=sha(content)
+    return code,checks,files,bytes(data),bytes(answers),counts
+
+
+def build_predications(*,out,**local):
+    """Compare subject, property and quantifier hypotheses. Never settle lexical or referent identity."""
+    from . import legal_relational_contrast as contrast, legal_family_routes as routes
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_routing as routing
+    from ..parsers import description_logic, flogic
+
+    parent,objects,exe=local_modal_chains(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    code,checks,files,data,expected,counts=_predication_sweep(local,out)
+    imported=_import_local({**objects,"predications.tsv":data},code,checks,executable=exe,
+                           binaries=parent["binaries"],module="USCodePredication",out=out)
+    replay=(_compiled_replay(objects,receipt=imported,script_source=_predication_readback(),expected=expected,
+                out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_PREDICATION_SCHEMA,**_tree_pins(local),**_LIMITS,**imported,
+        "counts":counts,"objects":len(objects),"files":files,"imports_include_data":True,
+        "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+        "producers":{m.__name__:file_sha(Path(m.__file__)) for m in
+                     (u,contrast,routes,flat,routing,description_logic,flogic)},
+        "scope":"Quantified unary hypotheses. Subject and property are opaque at a chosen evaluation time. "
+                "Keep occurrence predicates separate. Under a subject identification and simultaneous "
+                "applicability, compare free, identical and disjoint property extensions. "
+                "Finite tables use one or two individuals. No determiner, authority or reference resolution.",
+        "independent_review_required":False,"retractions_applied":False,"co_reference_verified":False,
+        "statutory_conflict_established":False,"import_passed":imported["passed"],"dispatch":replay,
+        "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_predications(*,predications,predications_sha256,**local):
+    parent,objects,exe=local_modal_chains(**local)
+    result=_checked_capture(predications,predications_sha256,parent={**_tree_pins(local),
+        "source_archive":parent["source_archive"]},schema=_PREDICATION_SCHEMA,module="USCodePredication",
+        binaries=parent["binaries"],inputs=objects)
+    code,checks,records,controls,actions=_predication_library(local,_modal_sources(local))
+    replayed=Counter()
+    profiles=_predication_tables(controls,actions,replayed)
+    counts=result["counts"]
+    require(result["source_sha256"]==sha(code.encode()) and result["theorems_sha256"]==sha(wire(checks))
+            and result["dispatch"]["source_sha256"]==sha(_predication_readback().encode())
+            and all(result["files"][name+".json"]==sha(wire(table)) for name,table in (
+                ("formulas",records),("models",controls),("profiles",profiles),("arguments",actions)))
+            and all(counts[k]==v for k,v in replayed.items())
+            and counts["observed_rows"]==result["dispatch"]["rows"]==counts["hypothesis"]+counts["model_cases"]
+            and counts["enrolled"]==counts["open"]+counts["hypothesis"] and counts["hypothesis"]==counts["uses"]
+            and counts["references"]==counts["hypothesis"]+counts["nonunique"]
+            and counts["mapped_blocks"]==counts["gained"] and counts["previous_blocks"]==
+                parent["counts"]["attached_blocks"] and counts["remaining_blocks"]==parent["counts"]["untouched_nonempty"]
+            and counts["untouched_nonempty"]==counts["remaining_blocks"]-counts["gained"]
+            and counts["possible_shared_conflict"]+counts["shared_alternative_supports"]==counts["pairs"]
+            and not counts["separate_inconsistency"] and not any(result[k] for k in
+                ("independent_review_required","retractions_applied","co_reference_verified","statutory_conflict_established")),
+            "different predication profile")
+    return result,objects,exe

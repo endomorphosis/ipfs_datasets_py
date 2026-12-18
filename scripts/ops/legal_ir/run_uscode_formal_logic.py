@@ -975,6 +975,7 @@ def release_main(argv: list[str]) -> int:
     chain_eval.add_argument("--entry",nargs=2,action="append",required=True,metavar=("REPORT","SHA256"))
     chain_eval.add_argument("--updates",nargs=2,action="append",default=[],metavar=("REPORT","SHA256"))
     chain_eval.add_argument("--proof-policy",nargs=4,metavar=("CACHE","CACHE_SHA256","POLICY","POLICY_SHA256"))
+    chain_inputs(commands.add_parser("predications",help="test competing class readings on common and separate witnesses"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1807,6 +1808,14 @@ def release_main(argv: list[str]) -> int:
                 result=pairs.prepare_chain_pairs(**chain_options(),partitions=partitions,out=args.out)
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"manifest.json"),"counts":result["counts"]}))
                 return 0
+        if args.command=="predications":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=240):
+                result=defs.build_predications(**chain_options(),out=args.out)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                    "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
+                return int(not result["passed"])
     raise ValueError("unknown release command")
 
 

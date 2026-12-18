@@ -6,6 +6,12 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+For classification edge cases, run `predications` after `modal-chains`.
+The [source guide](docs/guides/uscode_source_coordinates.md#when-do-classifications-conflict)
+shows how to compare contrary claims and competing proofs with one
+or two witnesses. The diagnostics keep their assumptions and require
+no external reviewer.
+
 [Modal chain round trips](docs/guides/uscode_source_coordinates.md#training-the-modal-chain-decoder)
 compare free generation, constrained ranking and rule targets.
 Inspect the retained polarity error and the cases where the words

@@ -2,6 +2,14 @@
 
 ## Alternative readings and proofs without review
 
+The `predications` sweep uses local class and existential alternatives
+without a review gate. It reuses earlier universal and argument proofs,
+checks additional existential projections, and combines the checked
+truth table for one or two objects in Python. A conflict requires live
+support on each side and no common model under a named assignment
+policy. Empty antecedents, different witnesses, property identity,
+disjointness, and source applicability remain separate.
+
 `uscode_roundtrip.prepare_chain_pairs` binds exact parts and
 prevents duplicate exposures from crossing splits. `train_chain_model`
 uses the shared paired copy trainer. `uscode_proof_feedback` checks

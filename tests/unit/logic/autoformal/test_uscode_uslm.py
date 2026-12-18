@@ -641,3 +641,49 @@ def test_inherited_modal_argument_remains_free():
     assert entry["units"][0]["actor_site"]=="parameter" and "actor0" not in entry["positions"]
     assert t[slice(*entry["positions"]["action0"])]=="send a signed copy"
     assert u.modal_chain(t,kind="f",flags=16,container="content",grouped=True)["status"]=="open"
+
+
+@pytest.mark.parametrize(("text","subject","verb","prop","keys"),[
+    ("All tomatoes are fruits.","tomatoes","are","fruits",["inclusion"]),
+    ("No tomato is a vegetable.","tomato","is","vegetable",["exclusion"]),
+    ("Some tomatoes are vegetables.","tomatoes","are","vegetables",["inside"]),
+    ("At least one tomato is not red.","tomato","is","red",["outside"]),
+    ("A tomato is a fruit.","tomato","is","fruit",["inclusion","inside"]),
+    ("All the fruit is not ripe.","the fruit","is","ripe",["exclusion","outside"]),
+    ("If the café has closed; and","café","has","closed",["inclusion","inside"]),
+    ("In this section, a tomato was an item.","tomato","was","item",["inclusion","inside"]),
+    ("Each “has doubts” rule is a record.","“has doubts” rule","is","record",["inclusion"]),
+])
+def test_local_predication_keeps_quantifier_ambiguity(text,subject,verb,prop,keys):
+    result=u.predication(text,kind="f",flags=1,container="content",grouped=True)
+    def slot(k):
+        return text[slice(*result["positions"][k])]
+    assert result["status"]=="hypothesis" and result["readings"]==keys
+    assert (slot("subject"),slot("verb"),slot("property"))==(subject,verb,prop)
+    assert {"structural_completion","time_and_context","assertion_or_restriction"}<=set(result["assumptions"])
+    assert ("quantifier_scope" in result["assumptions"])==(len(keys)>1)
+
+
+@pytest.mark.parametrize("text",[
+    "Not all tomatoes are green.", "No tomato is not red.", "All tomatoes are not only green.",
+    "A part is not less than $50.", "The board is permitted to file.",
+    "There is no finding.", "The grant is hereby authorized.",
+    "It is the purpose of this Act to preserve the records.", "Congress declares that the record is final.",
+    "The term “item” has the same meaning in both clauses.", "The term “item” is a record.",
+    "An applicant who is a producer may register.", "The person who is absent can act.",
+    "If the council, the judge, or the board is satisfied.", "If a board, an agent is present.",
+    "One member of the Board designated each time a panel is convened.",
+    "A packet “is green”.", "The amount is—", "To have succession.",
+    "The service is not funded unless separately approved.", "If a reader is not paid and released.",
+])
+def test_opaque_negative_context_and_definition_are_not_facts(text):
+    result=u.predication(text,kind="s",flags=0,container="content",grouped=False)
+    assert result["status"]=="open" and "readings" not in result
+
+
+def test_predication_guards_and_inactive():
+    kw=dict(kind="s",flags=8,container="content",grouped=False)
+    assert u.predication("All items are free.",**kw)["gap"]=="owner_or_boundary"
+    assert u.predication("All items must comply.",**kw) is None
+    with pytest.raises(ValueError):
+        u.predication("All items are free.\nBad.",**kw)

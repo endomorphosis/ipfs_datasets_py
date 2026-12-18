@@ -1263,3 +1263,53 @@ def test_chain_windows_are_alternatives_without_answers_in_the_replay_input():
     bad["slots"]["action1"]["text"]="changed"
     with pytest.raises(ValueError):
         d._chain_binding(bad,ids,dict.fromkeys(keys,{}),Counter())
+
+
+def test_predication_projection_uses_source_roles_not_inferred_words():
+    text="If a café is not an agency."
+    result=u.predication(text,kind="s",flags=0,container="content",grouped=False)
+    result.update(id="usc01.xml:22:0",node=17,owner=12,position=[245,258],member="usc01.xml",
+        group="",flags=0,kind="s",excerpt=d._span(text,0,len(text)),slots={
+            k:d._span(text,*pos) for k,pos in result["positions"].items()})
+    a,b=d._predication_binding(result,3,Counter())
+    assert "café".encode() not in a and b"exclusion" not in a
+    assert b"exclusion,outside" in b and text.encode() in b and result["frame"].encode() in b
+    assert result["slots"]["property"]["char_start"]+1==result["slots"]["property"]["utf8_start"]
+    assert result["binding"]=={"GroupMarker":result["id"]+"/subject","HeadMarker":result["id"]+"/property"}
+    key,row=d._predication_groups(result)
+    assert key==("usc01.xml",12,"café") and row["prefix"]=="If " and row["property"]=="agency"
+    assert "USCodePredication.terms" in d._predication_readback()
+    for k in ("subject","property","negation","verb","context","article"):
+        bad=deepcopy(result)
+        bad["slots"][k]["text"]="changed"
+        with pytest.raises(ValueError):
+            d._predication_binding(bad,3,Counter())
+
+
+def test_same_subject_does_not_make_two_mentions_contradictory():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    profiles=c._predication_profiles(c._categorical_comparison())
+    actions={}
+    for right in ("inclusion","exclusion"):
+        terms=c.attribution_arguments("inclusion",right)
+        joint=next(row for row in terms["cases"] if row["context"]=="separate11")
+        terms["cases"].append(dict(joint,context="exclusive",
+            premises=dict(joint["premises"],exclusivity="DisjointClasses(FirstStatus, SecondStatus)")))
+        actions["inclusion/"+right]=c.compare_classifications(terms)
+    first=dict(index=0,subject="tomato",id="first",property="fruit",sign="positive",node=2,
+               prefix="If ",verb="is",readings=["inclusion","inside"])
+    second=dict(first,index=1,id="second",property="vegetable",prefix="When ")
+    counts=Counter()
+    groups={("usc01.xml",1,"tomato"):[first,second]}
+    row,=d._predicate_pairs(groups,actions,profiles,counts)
+    assert not row["property_spelling_equal"] and not row["prefix_equal"]
+    assert not row["common_conflict"] and row["exclusive_conflict"] and not row["unconditional_conflict"]
+    assert counts["one/disjoint:all_incompatible"]==1 and counts["two/disjoint:all_incompatible"]==0
+    assert counts["two/disjoint:some_compatible"]==1 and counts["one/free:some_incompatible"]==0
+    second.update(sign="negative",readings=["exclusion","outside"],property="fruit")
+    counts=Counter()
+    row,=d._predicate_pairs(groups,actions,profiles,counts)
+    assert row["common_conflict"] and not row["exclusive_conflict"]
+    assert counts["same_words_opposed"]==1 and counts["same_words_prefix_verb_opposed"]==0
+    assert counts["one/same:all_incompatible"]==counts["two/same:some_incompatible"]==1
+    assert not counts["two/same:all_incompatible"]
