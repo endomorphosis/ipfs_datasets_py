@@ -11050,3 +11050,16 @@ before returning the record to its caller. A reviewed checkpoint
 reporting zero optimizer steps must match the verified seeded weights.
 Qualification exercised local proof-cache fixtures and reviewed
 retrieval fixtures with fictional signatures.
+
+### Preserve exact round-trip and Lean feedback evidence
+
+Saved canonical round trips require an integer zero model-call count
+and a sequence of completed stages. Boolean, floating-point and
+object-shaped values are refused during decoding. Reopening a valid
+round trip preserves its result CID and recompilation receipt.
+
+The USLM proof feedback path now checks the typed result, receipt and
+diagnostic together before counting a changed term as a Lean rejection.
+Runs that exceed the aggregate deadline or output allowance cannot
+provide a negative training example. The existing proof length reward
+compares checked proof bodies for the same obligation.

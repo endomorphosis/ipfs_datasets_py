@@ -43,6 +43,93 @@ def test_nontraining_feedback_ineligible(tmp_path):
                   evidence=tmp_path, evidence_sha256=pr.sha(raw))
 
 
+@pytest.mark.parametrize(("failure", "expected_status", "rejection"), [
+    (None, "error", True),
+    ("deadline", "timeout", False),
+    ("output", "error", False),
+    ("usage", "error", False),
+])
+def test_only_clean_lean_mismatch_is_a_negative_control(
+        tmp_path, monkeypatch, failure, expected_status, rejection):
+    import json
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.backends.process import (
+        BOUNDED_TOOL_RUNNER_VERSION, BoundedToolRunner, ToolProbe, ToolRunResult,
+    )
+
+    # Exercise the real backend's diagnostic and aggregate-bound handling with
+    # a fictional invocation. The identity file is only read and hashed.
+    executable = tmp_path / "lean-identity"
+    executable.write_text("fictional compiler identity\n")
+    clock = SimpleNamespace(now=0.0, after_deadline_sample=None)
+
+    def monotonic():
+        now = clock.now
+        if clock.after_deadline_sample is not None:
+            clock.now = clock.after_deadline_sample
+            clock.after_deadline_sample = None
+        return now
+
+    monkeypatch.setattr(pr.lean, "time", SimpleNamespace(monotonic=monotonic))
+
+    class Runner(BoundedToolRunner):
+        def probe(self, executable, *, runtime, search_path=None):
+            return ToolProbe(runtime, executable, True, executable)
+
+        def run(self, request, *, cancellation=None, runtime=None):
+            version = request.argv[-1] == "--version"
+            stdout = ("Lean (version 4.34.1)\n" if version else
+                      json.dumps({"severity": "error", "data": "Type mismatch: the terms differ"}) + "\n")
+            # Each pipe fits its bound. Their combined bytes do not.
+            stderr = " " * request.limits.max_output_bytes if not version and failure == "output" else ""
+            if not version and failure == "deadline":
+                clock.now += pr._bounds().timeout_ms / 1000
+            if not version and failure == "usage":
+                # Model descheduling between the deadline check and usage sample.
+                deadline = clock.now + pr._bounds().timeout_ms / 1000
+                clock.now = deadline - 0.01
+                clock.after_deadline_sample = deadline + 0.01
+            return ToolRunResult(
+                interface_version=BOUNDED_TOOL_RUNNER_VERSION, runtime=request.runtime,
+                command=request.argv, returncode=0 if version else 1, stdout=stdout,
+                stderr=stderr, elapsed_seconds=0.0, output_files={},
+            )
+
+    backend = pr.lean.LeanKernelBackend(backend_version=pr.TOOLCHAIN,
+                                      executable=str(executable), runner=Runner())
+    r = row()
+    probe = pr.problem(r, pr._flip(r["term"], "modal"), cohort_sha256="a"*64)
+    outcome = pr.check_statement(probe, backend)
+    assert outcome.result.status.value == expected_status
+    assert outcome.receipt.native_identity_checked_after_compile
+    assert outcome.receipt.diagnostics[0] == "lean reported error diagnostics: Type mismatch: the terms differ"
+    if failure == "output":
+        assert outcome.result.usage.output_bytes > outcome.result.bounds.max_output_bytes
+    if failure == "deadline":
+        assert outcome.result.usage.elapsed_ms >= outcome.result.bounds.timeout_ms
+    if failure == "usage":
+        assert outcome.result.exceeded_bounds == ("timeout_ms",)
+        assert len(outcome.receipt.diagnostics) == 1
+
+    raw_path = tmp_path / "control.json"
+    # At this boundary the profile receipt supplies only its toolchain binding.
+    saved = pr._save_raw(probe, backend, path=raw_path, recipe="product", bootstrap=outcome.receipt)
+    raw = json.loads(raw_path.read_bytes())
+    assert raw["result"]["status"] == expected_status
+    assert saved["native_rejection"] is rejection
+    assert not saved["accepted"]
+    receipt = pr.lean.LeanKernelReceipt.from_dict(raw["receipt"])
+    result = pr.lean.TheoremResult.from_dict(raw["result"])
+    assert pr._check_negative(probe, receipt, "product", outcome.receipt, result=result) is rejection
+    if rejection:
+        for amended in (
+            replace(result, status=pr.lean.ResultStatus.TIMEOUT),
+            replace(result, reason="aggregate backend request output allowance exceeded"),
+            replace(result, witness={**result.witness.to_dict(), "receipt_id": "foreign"}),
+        ):
+            assert not pr._check_negative(probe, receipt, "product", outcome.receipt, result=amended)
+
+
 def test_native_recipe_and_cold_reuse(tmp_path):
     executable = os.environ.get("LEGAL_USLM_TEST_LEAN")
     if not executable:
@@ -79,9 +166,9 @@ def test_native_recipe_and_cold_reuse(tmp_path):
     for kind in ("modal", "duplicate"):
         mutant = pr.problem(r, pr._flip(prob.term, kind), cohort_sha256="a"*64)
         for recipe in pr.STRATEGIES:
-            rct = pr.check_statement(mutant, backend, recipe=recipe).receipt
-            assert pr._check_negative(mutant, rct, recipe, bootstrap)
-            assert not pr._check_negative(prob, rct, recipe, bootstrap)
+            outcome = pr.check_statement(mutant, backend, recipe=recipe)
+            assert pr._check_negative(mutant, outcome.receipt, recipe, bootstrap, result=outcome.result)
+            assert not pr._check_negative(prob, outcome.receipt, recipe, bootstrap, result=outcome.result)
     selected["product"]["receipt"] = "sha256:" + "f"*64
     with pytest.raises(ValueError):
         load()

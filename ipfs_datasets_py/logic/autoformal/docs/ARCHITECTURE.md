@@ -1267,6 +1267,12 @@ receipt publication checks still apply.
 
 ## Checked proof feedback and training updates
 
+The USLM proof-feedback owner credits a changed Lean term as a checked
+negative only when the typed result and its bound receipt agree on a
+single compiler mismatch. A timeout, exhausted output allowance, or
+inconsistent result leaves the negative unresolved. Harvest, cold replay
+and frozen evaluation apply the same check.
+
 `ProofFeedbackTrainingTarget` replays the independently selected proof
 receipt before matching a positive record. Reading the current sample
 or projection inputs can change a nested obligation or assumption.
