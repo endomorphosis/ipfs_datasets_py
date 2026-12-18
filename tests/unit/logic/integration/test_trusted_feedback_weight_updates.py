@@ -1367,6 +1367,8 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
     elif scenario in {"unreviewed_source", "missing_modal_binding", "missing_source_citation"}:
         artifact = _legal_artifact(train)
         if scenario == "unreviewed_source":
+            from ipfs_datasets_py.logic.legal_ir import proof_cache
+
             source_map = replace(
                 artifact.source_map,
                 sources=tuple(
@@ -1374,7 +1376,16 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
                     for ref in artifact.source_map.sources
                 ),
             )
-            artifact = replace(artifact, source_map=source_map)
+            artifact = replace(proof.formalization_artifact(), source_map=source_map)
+            # Exercise the trainer's independent review check after hypothetical
+            # successful proof reuse. The proof-cache tests cover fixture scope.
+            source_scope_matches = proof_cache._binding_matches_source_scope
+            unreviewed_digest = artifact.digest
+
+            def allow_selected_fixture(candidate, binding):
+                return candidate.digest == unreviewed_digest or source_scope_matches(candidate, binding)
+
+            monkeypatch.setattr(proof_cache, "_binding_matches_source_scope", allow_selected_fixture)
         elif scenario == "missing_source_citation":
             source_map = replace(
                 artifact.source_map,
