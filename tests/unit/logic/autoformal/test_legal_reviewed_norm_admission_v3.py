@@ -2064,6 +2064,33 @@ def test_declared_corpus_views_do_not_substitute_for_review_process(
     assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
 
 
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize("schema", (
+    "legal-source-bound-checked-corpus-occurrences/v1",
+    "legal-reviewed-corpus-training-handoff/v1",
+    "legal-reviewed-corpus-evaluation-handoff/v1",
+))
+@pytest.mark.parametrize(("placement", "blocker"), (
+    ("sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+))
+def test_corpus_handoffs_require_separate_review_process_evidence(
+        sibling, v2_saved, mixed_case, domain, schema, placement, blocker):
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    # A sealed machine receipt can accompany review documents. It does not
+    # document independent examination of the governing meaning.
+    receipt = contracts.seal_record({
+        "schema": schema, "rows": [], "proof_authority": False,
+        "training_mask": 0,
+    })
+    raw = json.dumps(receipt, indent=1).encode("utf-8-sig")
+    _assess_review_attachment(sibling, case, domain, "corpus-handoff", raw, placement, blocker)
+
+
 official_v2_pending_typed_data = source_responses.official_v2_pending_typed_data
 
 

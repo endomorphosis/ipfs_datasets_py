@@ -11764,6 +11764,11 @@ component, and occurrence, then records the typed input and corpus row
 hashes. Existing split and exposure checks apply. The signed fictional test
 keeps its training mask at zero. V5 retains its own staging checks.
 
+Reviewed norm admission treats checked corpus occurrence receipts and
+corpus training and evaluation handoffs as machine evidence. They may
+accompany signed reviews. Each obligation and selected definition or
+cross-reference still requires separate evidence of the review process.
+
 The source-bound Native corpus observer joins the live conditional build to
 the independently selected V4 graph and its verified local corpus rows.
 Each occurrence records its complete typed IR digest and checked
