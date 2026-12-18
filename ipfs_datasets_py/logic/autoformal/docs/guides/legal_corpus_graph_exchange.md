@@ -68,6 +68,20 @@ requires a separately specified profile and explicit dependency accounting.
 Parquet exchange requires the optional `pyarrow` dependency. Missing dependencies
 produce an explicit failure; no network installation or model loading occurs.
 
+### Reading and publishing a consistent bundle
+
+The reader records the manifest and payload identities while checking
+their bytes. It checks the identities and file set again after Parquet
+decoding. A replacement with equal bytes still invalidates that read.
+
+Use a fresh private directory for each export. The writer rechecks the
+files it created and publishes the open manifest inode with a hard link
+through Linux `/proc/self/fd`. It then reopens the whole bundle against
+the expected digest and checks the published files before returning.
+Keep earlier bundles unchanged. The wire format and external manifest
+digest contract are unchanged. These checks detect changes across the
+observed boundaries. They do not lock out concurrent writers.
+
 ## Python API
 
 ```python

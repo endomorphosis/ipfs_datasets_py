@@ -97,7 +97,20 @@ def _directory_components(path):
 
 
 def _identity(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    return (
+        info.st_dev, info.st_ino, info.st_mode, info.st_nlink, info.st_uid,
+        info.st_gid, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
+def _verify_member_generations(descriptor, members):
+    for name, expected in members.items():
+        message = "bundle member generation changed: " + name
+        try:
+            current = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+        except FileNotFoundError as error:
+            raise CorpusContractError(message) from error
+        _require(stat.S_ISREG(current.st_mode) and _identity(current) == expected, message)
 
 
 def _open_directory(path):
@@ -141,7 +154,7 @@ def _read_file(descriptor, name, maximum, *, expected_sha256=None, expected_size
                  "bundle file changed while reading: " + name)
         if expected_sha256 is not None:
             _require(_sha(raw) == expected_sha256, "bundle file SHA256 differs: " + name)
-        return raw
+        return raw, _identity(before)
     finally:
         os.close(handle)
 
@@ -256,10 +269,13 @@ def _read_parquet(raw, name, row_count):
 
 def _read_content(descriptor, manifest):
     # Authenticate every payload before invoking either the JSON or Parquet parser.
-    payloads = {name: _read_file(descriptor, name,
-        MAX_RECORD_BYTES if name == SNAPSHOT_FILE else MAX_PARQUET_BYTES,
-        expected_sha256=manifest["files"][name]["sha256"], expected_size=manifest["files"][name]["size_bytes"])
-        for name in PAYLOAD_FILES}
+    payloads, generations = {}, {}
+    for name in PAYLOAD_FILES:
+        binding = manifest["files"][name]
+        payloads[name], generations[name] = _read_file(
+            descriptor, name, MAX_RECORD_BYTES if name == SNAPSHOT_FILE else MAX_PARQUET_BYTES,
+            expected_sha256=binding["sha256"], expected_size=binding["size_bytes"],
+        )
     snapshot = graph.validate_graph_snapshot(load_record_bytes(payloads[SNAPSHOT_FILE],
         expected_sha256=manifest["files"][SNAPSHOT_FILE]["sha256"]))
     _require(canonical_dag_json_bytes(snapshot) == payloads[SNAPSHOT_FILE], "snapshot JSON is not exact canonical bytes")
@@ -273,7 +289,7 @@ def _read_content(descriptor, manifest):
              "Parquet record order differs from canonical snapshot order")
     _require(canonical_dag_json_bytes(rebuilt) == payloads[SNAPSHOT_FILE],
              "Parquet records do not reconstruct the exact sealed snapshot")
-    return snapshot
+    return snapshot, generations
 
 
 def load_graph_bundle(directory, *, expected_manifest_sha256):
@@ -287,13 +303,15 @@ def load_graph_bundle(directory, *, expected_manifest_sha256):
     try:
         descriptor = _open_directory(path)
         _require(set(os.listdir(descriptor)) == BUNDLE_FILES, "incomplete bundle or unknown filenames")
-        raw = _read_file(descriptor, MANIFEST_FILE, MAX_MANIFEST_BYTES,
-                         expected_sha256=expected_manifest_sha256)
+        raw, manifest_generation = _read_file(
+            descriptor, MANIFEST_FILE, MAX_MANIFEST_BYTES, expected_sha256=expected_manifest_sha256,
+        )
         manifest = _validate_manifest(load_record_bytes(raw, expected_sha256=expected_manifest_sha256))
         _require(canonical_dag_json_bytes(manifest) == raw, "manifest JSON is not exact canonical bytes")
-        snapshot = _read_content(descriptor, manifest)
-        _verify_directory(path, descriptor)
+        snapshot, payload_generations = _read_content(descriptor, manifest)
         _require(set(os.listdir(descriptor)) == BUNDLE_FILES, "bundle filenames changed while loading")
+        _verify_member_generations(descriptor, {**payload_generations, MANIFEST_FILE: manifest_generation})
+        _verify_directory(path, descriptor)
         return {"manifest": manifest, "snapshot": snapshot}
     except (OSError, ValueError, TypeError, OverflowError) as error:
         if isinstance(error, CorpusContractError):
@@ -311,7 +329,8 @@ def write_graph_bundle(snapshot, output_directory):
     manifest. Existing directories/files are never overwritten or reused.
     """
     snapshot = graph.validate_graph_snapshot(snapshot)
-    path, descriptor, committed = _path(output_directory), None, None
+    path = _path(output_directory)
+    descriptor = staged_handle = committed = None
     try:
         _directory_components(path.parent)
         path.mkdir(mode=0o700, exist_ok=False)
@@ -319,9 +338,9 @@ def write_graph_bundle(snapshot, output_directory):
         payloads = {NODES_FILE: _parquet_bytes(snapshot["nodes"], NODES_FILE),
                     EDGES_FILE: _parquet_bytes(snapshot["edges"], EDGES_FILE),
                     SNAPSHOT_FILE: canonical_dag_json_bytes(snapshot)}
-        files = {}
+        files, written_generations = {}, {}
         for name, raw in payloads.items():
-            _write_file(descriptor, name, raw)
+            written_generations[name] = _identity(_write_file(descriptor, name, raw))
             files[name] = {"sha256": _sha(raw), "size_bytes": len(raw),
                            "row_count": len(snapshot["nodes"]) if name == NODES_FILE
                            else len(snapshot["edges"]) if name == EDGES_FILE else 1}
@@ -329,17 +348,32 @@ def write_graph_bundle(snapshot, output_directory):
             "snapshot_cid": snapshot["record_cid"], "node_count": len(snapshot["nodes"]),
             "edge_count": len(snapshot["edges"]), "files": files, "view": "candidate",
             **dict.fromkeys(_FLAGS, False)}))
-        _require(_read_content(descriptor, manifest) == snapshot, "writer readback differs from input snapshot")
+        checked, read_generations = _read_content(descriptor, manifest)
+        _require(checked == snapshot, "writer readback differs from input snapshot")
+        _require(read_generations == written_generations, "writer readback differs from written generations")
         raw_manifest = canonical_dag_json_bytes(manifest)
         _require(len(raw_manifest) <= MAX_MANIFEST_BYTES, "manifest exceeds byte bound")
-        staged = _write_file(descriptor, ".manifest.pending", raw_manifest)
+        stage_name = ".manifest.pending"
+        staged = _write_file(descriptor, stage_name, raw_manifest)
+        staged_handle = os.open(stage_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
+        _require(_identity(os.fstat(staged_handle)) == _identity(staged),
+                 "bundle member generation changed: " + stage_name)
+        _verify_member_generations(descriptor, {**written_generations, stage_name: _identity(staged)})
         _verify_directory(path, descriptor)
-        os.link(".manifest.pending", MANIFEST_FILE, src_dir_fd=descriptor, dst_dir_fd=descriptor, follow_symlinks=False)
+        # Publish the held inode. A rename or unlink of the staging name
+        # cannot cause linkat to commit a replacement.
+        os.link(f"/proc/self/fd/{staged_handle}", MANIFEST_FILE, dst_dir_fd=descriptor, follow_symlinks=True)
         committed = (staged.st_dev, staged.st_ino)
-        os.unlink(".manifest.pending", dir_fd=descriptor)
+        _require(os.path.samestat(staged, os.stat(stage_name, dir_fd=descriptor, follow_symlinks=False)),
+                 "staged manifest changed during publication")
+        os.unlink(stage_name, dir_fd=descriptor)
+        published = os.stat(MANIFEST_FILE, dir_fd=descriptor, follow_symlinks=False)
+        _require(os.path.samestat(staged, published), "published manifest differs from staged inode")
         os.fsync(descriptor)
         loaded = load_graph_bundle(path, expected_manifest_sha256=_sha(raw_manifest))
         _require(loaded == {"manifest": manifest, "snapshot": snapshot}, "writer final bundle readback differs")
+        _verify_member_generations(descriptor, {**written_generations, MANIFEST_FILE: _identity(published)})
+        _verify_directory(path, descriptor)
         return manifest
     except (OSError, ValueError, TypeError, OverflowError) as error:
         if committed is not None and descriptor is not None:
@@ -347,11 +381,14 @@ def write_graph_bundle(snapshot, output_directory):
                 current = os.stat(MANIFEST_FILE, dir_fd=descriptor, follow_symlinks=False)
                 if (current.st_dev, current.st_ino) == committed:
                     os.unlink(MANIFEST_FILE, dir_fd=descriptor)
+                    os.fsync(descriptor)
             except OSError:
                 pass
         if isinstance(error, CorpusContractError):
             raise
         raise CorpusContractError("could not write local graph bundle: " + str(error)) from error
     finally:
+        if staged_handle is not None:
+            os.close(staged_handle)
         if descriptor is not None:
             os.close(descriptor)

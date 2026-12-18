@@ -1,5 +1,20 @@
 # Current handoff
 
+## Verify graph files through publication and reload
+
+The candidate graph reader checks every file again after decoding. The
+writer publishes the manifest it holds open. Twelve changes during
+readback or publication reproduced on the previous implementation,
+including replacements with identical bytes. All 54 local graph and CLI
+cases passed. Writing requires Linux with access to `/proc/self/fd`.
+
+Separately, the retained Lean 4.34.1 run on a signed fictional source
+checked one definition and two distinct uses under explicit hypotheses.
+All ten compiled modules and thirty empty axiom lists were recovered.
+The graph met the fixture's review criteria. The proof is still pending,
+both learning masks remain zero and the run supplies no original parent
+admission or statutory judgment.
+
 ## Replay the full review and training record
 
 The source candidate must retain the original order of deferred questions.
