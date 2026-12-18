@@ -6590,35 +6590,7 @@ def _chain_observable(fields,codes):
     return [*values,";".join(links)]
 
 
-def _chain_audit_lean():
-    """Use the same Packet, alternatives and observed-site reader as the frozen evaluation."""
-    pre=_chain_decoder_readback().split("def main :")[0]
-    names=("sourceBound","preservesAlternatives","rejectsDespiteSurfaceCycle")
-    module="USCodeChainAudit"
-    header="import USCode\nimport USCodeChainDecoder\nnamespace "+module+"\n"
-    program=header+pre.partition("\n")[2]+r'''
-def anchors (p : Packet) : List (Nat × String) := Id.run do
-  let mut pos := 0
-  let mut result := []
-  for b in p.sites do
-    pos := pos + b.lead.length + b.subject.length
-    result := (pos,b.cue) :: result
-    pos := pos + b.cue.length + b.act.length
-  return result.reverse
-
-def lexical (who : String) (first : Bool) : List Bound → Option (List Mode)
-  | [] => some []
-  | b :: bs => do
-    let actor := match b.site with
-      | .parameter => ""
-      | .shared => who
-      | .stated =>
-        let s := (b.subject.dropEnd 1).toString
-        if first && b.lead.isEmpty then s else cleanSubject s
-    let (m,_) ← decodeMode actor b.cue
-    return m :: (← lexical actor false bs)
-
--- Keep the mathematical comparison generic. The concrete lexer's
+_AUDIT_CHECK=r'''-- Keep the mathematical comparison generic. The concrete lexer's
 -- attachment and tokenization decisions remain executable assumptions.
 section
 variable {W C M R A : Type} [DecidableEq W] [DecidableEq C] [DecidableEq M]
@@ -6648,7 +6620,38 @@ theorem rejectsDespiteSurfaceCycle (w : W) (c a : C) (m l : M) (result : Option 
   | some r => exact (bad (preservesAlternatives w w c a m l result r h readings)).elim
 end
 
-def inspect (p : Packet) (text : String) (spans : List (Nat × String)) : Option (List String) :=
+'''
+
+
+def _chain_audit_lean():
+    """Use the same Packet, alternatives and observed-site reader as the frozen evaluation."""
+    pre=_chain_decoder_readback().split("def main :")[0]
+    names=("sourceBound","preservesAlternatives","rejectsDespiteSurfaceCycle")
+    module="USCodeChainAudit"
+    header="import USCode\nimport USCodeChainDecoder\nnamespace "+module+"\n"
+    program=header+pre.partition("\n")[2]+r'''
+def anchors (p : Packet) : List (Nat × String) := Id.run do
+  let mut pos := 0
+  let mut result := []
+  for b in p.sites do
+    pos := pos + b.lead.length + b.subject.length
+    result := (pos,b.cue) :: result
+    pos := pos + b.cue.length + b.act.length
+  return result.reverse
+
+def lexical (who : String) (first : Bool) : List Bound → Option (List Mode)
+  | [] => some []
+  | b :: bs => do
+    let actor := match b.site with
+      | .parameter => ""
+      | .shared => who
+      | .stated =>
+        let s := (b.subject.dropEnd 1).toString
+        if first && b.lead.isEmpty then s else cleanSubject s
+    let (m,_) ← decodeMode actor b.cue
+    return m :: (← lexical actor false bs)
+
+''' + _AUDIT_CHECK + r'''def inspect (p : Packet) (text : String) (spans : List (Nat × String)) : Option (List String) :=
   check p.words text (anchors p) spans (some (p.sites.map Bound.mode))
     (lexical "" true p.sites) (observed p)
 
@@ -6722,20 +6725,25 @@ def _chain_audit_row(key,text,fields,verdict):
     return data,defs._tsv(key,decision,*content)
 
 
-def _frozen_chain_inputs(evaluation,evaluation_sha256,manifest_sha256,local):
+def _frozen_inputs(evaluation,evaluation_sha256,manifest_sha256,local,*,classes=False):
     """Reopen only an enrolled and completed evaluation. This does not rerun fitting or inference."""
     from . import uscode_definitions as defs
 
     get=defs._pinned_json
     report=get(evaluation/"report.json",evaluation_sha256)
-    require(report["schema"]=="legal-uslm-modal-chain-evaluation/v1" and report["passed"]
-            and report["module"]=="USCodeChainDecoder" and report["validation_replayed"]
+    schema="legal-uslm-class-evaluation/v1" if classes else "legal-uslm-modal-chain-evaluation/v1"
+    module="USCodeClassDecoder" if classes else "USCodeChainDecoder"
+    library="class_contexts_sha256" if classes else "modal_chains_sha256"
+    policy=_CLASS_SEARCH if classes else _CHAIN_SEARCH
+    decoder=_class_decoder_readback if classes else _chain_decoder_readback
+    require(report["schema"]==schema and report["passed"]
+            and report["module"]==module and report["validation_replayed"]
             and report["import_passed"] and report["manifest"]==manifest_sha256
-            and report["library"]==local["modal_chains_sha256"] and report["holdout_read"]
+            and report["library"]==local[library] and report["holdout_read"]
             and report["canary_read"] and report["splits"]==["validation","canary","holdout"]
             and report["secondary"]==["constrained","rules_only"] and report["greedy"]
-            and report["search_policy"]==_CHAIN_SEARCH and report["updates"]==0
-            and not report["meaning_selected"] and not report["review_required"],"unfrozen chain evaluation")
+            and report["search_policy"]==policy and report["updates"]==0
+            and not report["meaning_selected"] and not report["review_required"],"unfrozen evaluation")
     lock=get(evaluation/"lock.json",report["lock_sha256"])
     replayed=get(evaluation/"replayed.json",report["replayed_sha256"])
     require(all(report[k]==v for k,v in lock.items()) and lock["validation_replayed"]
@@ -6755,15 +6763,17 @@ def _frozen_chain_inputs(evaluation,evaluation_sha256,manifest_sha256,local):
     require(check["match"] and check["passed"] and check["rows"]==check["expected"]>0
             and check["observed_sha256"]==check["expected_sha256"]==file_sha(evaluation/"observed.tsv")
             and check["process_sha256"]==file_sha(evaluation/"replay.json")
-            and check["source_sha256"]==file_sha(evaluation/"Replay.lean")==sha(_chain_decoder_readback().encode()),
+            and check["source_sha256"]==file_sha(evaluation/"Replay.lean")==sha(decoder().encode()),
             "changed original decoder execution")
     return report
 
 
-def _audited_chain_roster(directory,manifest_sha256,partitions,evaluation,report):
+def _audited_roster(directory,manifest_sha256,partitions,evaluation,report,*,classes=False):
     """Authenticate original tokens, scores and attempts without using their correctness as a filter."""
     from . import uscode_definitions as defs
     get=defs._pinned_json
+    read=read_class_pairs if classes else read_chain_pairs
+    module=_class_module if classes else _chain_module
     rows=[]
     enrolled=defaultdict(list)
     for split in report["splits"]:
@@ -6774,7 +6784,7 @@ def _audited_chain_roster(directory,manifest_sha256,partitions,evaluation,report
                 and primary["teacher_forced"]==claims["teacher_forced"]
                 and secondary["policy"]==report["search_policy"] and secondary["search_pins"]==report["search_pins"]
                 and set(secondary["arms"])==set(report["secondary"]),"different predictions or policy")
-        group=read_chain_pairs(directory,manifest_sha256=manifest_sha256,split=split,
+        group=read(directory,manifest_sha256=manifest_sha256,split=split,
                                partitions=partitions,operation=_OPERATIONS[split])
         rows.extend(group)
         for name,results in {"greedy":primary,**secondary["arms"]}.items():
@@ -6786,14 +6796,14 @@ def _audited_chain_roster(directory,manifest_sha256,partitions,evaluation,report
                     and counts["bound"]==counts["encode_exact"]==sum(q["encode_exact"] for q in ledger)
                     and counts["decode_exact"]==sum(q["decode_exact"] for q in ledger)
                     and counts["both_exact"]==sum(q["encode_exact"] and q["decode_exact"] for q in ledger),
-                    "different chain totals")
+                    "different evaluation totals")
             enrolled[name].extend(ledger)
     # This replays the frozen declaration roster for provenance only.
     # Unsuccessful and ungrammatical attempts stay in enrolled.
-    code,paths,attempts,expected=_chain_module(rows,enrolled,recipe=report["proof_strategy"])
+    code,paths,attempts,expected=module(rows,enrolled,recipe=report["proof_strategy"])
     require(sha(code.encode())==report["source_sha256"] and sha(wire(paths))==report["theorems_sha256"]
             and sha(wire(attempts))==file_sha(evaluation/"attempts.json")==report["attempts_sha256"]
-            and sha(expected)==report["dispatch"]["observed_sha256"],"changed chain decoder declaration")
+            and sha(expected)==report["dispatch"]["observed_sha256"],"changed decoder declaration")
     return rows,enrolled
 
 
@@ -6897,32 +6907,60 @@ def _chain_guard_tables(rows,enrolled,frames):
 
 def audit_chain_predictions(directory,*,manifest_sha256,partitions,evaluation,evaluation_sha256,out,**local):
     """Retrospective lexical check without inference, training, reselection or review."""
+    return _audit_predictions(directory,manifest_sha256,partitions,evaluation,evaluation_sha256,out,local)
+
+
+def _audit_predictions(directory,manifest_sha256,partitions,evaluation,evaluation_sha256,out,local,
+                       *,classes=False,validations=()):
     from . import uscode_definitions as defs, uscode_proof_feedback as feedback, legal_relational_contrast as contrast
     import time
 
     started=time.monotonic()
-    report=_frozen_chain_inputs(evaluation,evaluation_sha256,manifest_sha256,local)
-    proof,inputs,exe=feedback._chain_evidence(directory,manifest_sha256,local)
+    report=_frozen_inputs(evaluation,evaluation_sha256,manifest_sha256,local,classes=classes)
+    evidence=feedback._class_evidence if classes else feedback._chain_evidence
+    proof,inputs,exe=evidence(directory,manifest_sha256,local)
     require(proof["source_archive"]==report["source_archive"] and len(inputs)==report["imported_objects"],
-            "changed modal inputs")
+            "changed decoder inputs")
     module=defs._checked_module(evaluation,report,proof["binaries"])
     require(not module.keys()&inputs.keys(),"overlapping compiled module")
     inputs={**inputs,**module}
-    rows,enrolled=_audited_chain_roster(directory,manifest_sha256,partitions,evaluation,report)
-    frames=feedback._chain_links(local,rows)
-    data,expected,records,counts=_chain_guard_tables(rows,enrolled,frames)
+    rows,enrolled=_audited_roster(directory,manifest_sha256,partitions,evaluation,report,classes=classes)
+    extra={}
+    if classes:
+        previous=_prior_class_validation(evaluation,report,validations) if validations else {}
+        frames=feedback._class_links(local,rows)
+        data,expected,records,counts,examples=_class_guard_tables(rows,enrolled,frames,previous)
+        code,paths=_class_audit_lean()
+        reader,decoder,schema=_class_audit_readback,"USCodeClassAudit",_CLASS_GUARD
+        message="checked emitted class predictions\n"
+        scope=("Frozen predictions under a visible-word grammar. The proof checks preservation given the "
+               "tokenizer's lexical spans. Compare quantifiers only for unchanged words and roles, "
+               "with one or two active subjects sharing a property. No claim of legal inconsistency.")
+        extra=dict(prior_validation_arms=len(previous),independent_review_required=False)
+    else:
+        frames=feedback._chain_links(local,rows)
+        data,expected,records,counts=_chain_guard_tables(rows,enrolled,frames)
+        code,paths=_chain_audit_lean()
+        reader,decoder,schema=_chain_audit_readback,"USCodeChainAudit",_CHAIN_GUARD
+        message="checked emitted modal predictions\n"
+        scope=("Frozen predictions, lexical sites supplied by the masked source tokenizer. "
+               "The comparison theorem is parametric. Readings depend on the proposed bearer. "
+               "Attachments remain hypotheses. A shared-effect witness distinguishes readings "
+               "under an identification and does not establish inconsistency of the law.")
     out.mkdir(parents=True,exist_ok=False)
     files={"predictions.tsv":sha(data),"audit.jsonl":sha(records)}
     (out/"predictions.tsv").write_bytes(data)
     (out/"audit.jsonl").write_bytes(records)
-    code,paths=_chain_audit_lean()
+    if classes:
+        (out/"alternatives.json").write_bytes(wire(examples))
+        files["alternatives.json"]=sha(wire(examples))
     built=defs._import_local({**inputs,"predictions.tsv":data},code,paths,binaries=proof["binaries"],
-                             executable=exe,module="USCodeChainAudit",out=out)
-    dispatch=(defs._compiled_replay(inputs,receipt=built,script_source=_chain_audit_readback(),expected=expected,
-                       out=out,executable=exe,expected_stdout="checked emitted modal predictions\n")
+                             executable=exe,module=decoder,out=out)
+    dispatch=(defs._compiled_replay(inputs,receipt=built,script_source=reader(),expected=expected,
+                       out=out,executable=exe,expected_stdout=message)
               if built["passed"] else {"passed":False})
     source._stage_checked_files(out,files,keep=False)
-    result={**built,**_LIMITS,"schema":_CHAIN_GUARD,"evaluation":evaluation_sha256,
+    result={**built,**_LIMITS,**extra,"schema":schema,"evaluation":evaluation_sha256,
             **{k:report[k] for k in ("lock_sha256","manifest","source_archive","selected","selected_arm",
                "selected_checkpoint","weights","library","replayed_sha256","attempts_sha256")},
             "counts":counts,"dispatch":dispatch,"files":files,"review_required":False,
@@ -6932,10 +6970,7 @@ def audit_chain_predictions(directory,*,manifest_sha256,partitions,evaluation,ev
             "producer":file_sha(Path(__file__)),"import_passed":built["passed"],
             "passed":built["passed"] and dispatch["passed"] and dispatch["rows"]==expected.count(b"\n"),
             "seconds":time.monotonic()-started,
-            "scope":"Frozen predictions, lexical sites supplied by the masked source tokenizer. "
-                    "The comparison theorem is parametric. Readings depend on the proposed bearer. "
-                    "Attachments remain hypotheses. A shared-effect witness distinguishes readings "
-                    "under an identification and does not establish inconsistency of the law."}
+            "scope":scope}
     (out/"receipt.json").write_bytes(wire(result))
     return result
 
@@ -7527,3 +7562,294 @@ def evaluate_class_models(directory,*,manifest_sha256,partitions,models,out,upda
     return _finish_evaluation(out,lock,checked,results,attempts,started,
         "Check each exact forward packet once including deterministic controls. The singleton hypothesis tests "
         "alternatives for one object. No decision about co-reference or applicability.")
+
+
+_CLASS_GUARD = "legal-uslm-class-observations/v1"
+
+
+def _visible_class_parts(text):
+    """Tokenize the visible clause. Nothing in this path receives a prediction or a target term."""
+    parts=[]
+    for _,word,kind in _class_pieces(text):
+        if source._PREDICATE_HEAD.fullmatch(word):
+            kind="det"
+        elif word.lower()=="not ":
+            kind="neg"
+        elif word.startswith(" ") and word.endswith(" ") and source._PREDICATE_AUX.fullmatch(word.strip()):
+            kind="verb"
+        require(kind in ("comma","link","chunk","det","verb","neg","punctuation"),"unknown class spelling")
+        parts.append((kind,word))
+    require(2<len(parts)<=8 and "".join(v for _,v in parts)==text, "outside single-property fragment")
+    return parts
+
+
+def _lexical_class(parts):
+    """Reconstruct the local boundaries and alternatives from lexical tags for the audit."""
+    tokens=list(parts)
+    def take(*kinds):
+        return tokens.pop(0)[1] if tokens and tokens[0][0] in kinds else ""
+    lead=take("comma","link")
+    det=take("det")
+    subject=take("chunk")
+    verb=take("verb")
+    neg=take("neg")
+    article=take("det")
+    require(not article or article.lower() in ("a ","an "), "unsupported property article")
+    prop=take("chunk")
+    ending=take("punctuation")
+    require(not tokens and subject and verb and prop, "unattached local class phrase")
+    if verb.strip().lower() in ("has","have","had"):
+        prop,article=article+prop,""
+    name=det.strip().lower()
+    if name=="no":
+        require(not neg, "double negation")
+        choice="allOut"
+    elif name in ("some","one","at least one"):
+        choice="someOut" if neg else "someIn"
+    elif name in ("every","all","any","each") and not neg:
+        choice="allIn"
+    else:
+        choice="outPossible" if neg else "inPossible"
+    return [lead,det,subject,verb,neg,article,prop,ending,choice]
+
+
+def inspect_class_prediction(text,term):
+    """Check a proposed local spelling, including ambiguous sets. This does not check applicability."""
+    try:
+        fields=parse_class_term(term)
+    except ValueError:
+        return dict(status="malformed",supported=False)
+    try:
+        visible=_lexical_class(_visible_class_parts(text))
+    except ValueError:
+        return dict(status="unsupported_source",supported=False)
+    changed=[k for k,x,y in zip(_CLASS_FIELDS,fields,visible,strict=True) if x!=y]
+    if "".join(fields[:8])!=text:
+        status="changed_text"
+    elif fields[:8]!=visible[:8]:
+        status="shifted_roles"
+    elif fields[8]!=visible[8]:
+        status="different_readings"
+    else:
+        status="supported"
+    return dict(status=status,supported=status=="supported",mismatches=changed,lexical=visible[-1],
+                proposed=fields[-1],meaning_selected=False,source_contradiction=False)
+
+
+def _class_audit_line(key,text,fields,verdict):
+    from . import uscode_definitions as defs
+    observed=_visible_class_parts(text)
+    data=defs._tsv(key,text,*fields,*(x for part in observed for x in part))
+    items=[*fields[:8],",".join(_CLASS_READINGS[fields[8]])] if verdict["supported"] else []
+    return data,defs._tsv(key,verdict["status"],*items)
+
+
+def _class_alternative_evidence(frames,left,right):
+    """Compare every reading pair while varying how many individuals satisfy the subject."""
+    from . import legal_relational_contrast as contrast, uscode_proof_feedback as feedback
+
+    pairs={}
+    controls={item["case"]:item for item in frames["controls"]}
+    for n in (1,2):
+        for a in _CLASS_READINGS[left]:
+            for b in _CLASS_READINGS[right]:
+                joint,first,second=[],[],[]
+                for props in range(1<<n):
+                    item=controls[f"n{n}a{(1<<n)-1}b{props}"]
+                    require(item["subject_present"] and all(item["active"]),"vacuous classification")
+                    values=dict(zip(contrast._CATEGORY_KEYS,item["values"],strict=True))
+                    if values[a] and values[b]:
+                        joint.append(item["case"])
+                    elif values[a]:
+                        first.append(item["case"])
+                    elif values[b]:
+                        second.append(item["case"])
+                require(joint or (first and second),"missing live alternatives")
+                pairs[f"{n}/{a}/{b}"]=dict(joint=joint,only_first=first,only_second=second)
+    conflict=feedback._class_witness(frames,left,right)
+    require((conflict is not None)==all(not x["joint"] for k,x in pairs.items() if k.startswith("1/")),
+            "different single-subject verdict")
+    return dict(proposal=left,lexical=right,common_subject_and_property_assumed=True,
+                same_instant_assumed=True,simultaneous_activation_assumed=True,
+                single_subject_conflict=conflict,models=pairs,source_contradiction=False)
+
+
+def _class_audit_lean():
+    """Derive the fields in Lean from the tokenizer's tag and literal pairs, including the article rule."""
+    module="USCodeClassAudit"
+    names=("sourceBound","preservesAlternatives","rejectsDespiteSurfaceCycle",
+           "noDetachedArticle","cannotDropAlternative")
+    shared=_class_decoder_readback().partition("\n")[2].split("def main :")[0]
+    code="import USCode\nimport USCodeClassDecoder\nnamespace "+module+"\n"+shared+r'''
+set_option autoImplicit false
+
+def slots (p : Packet) : List String :=
+  [p.lead,p.determiner,p.subject,p.verb,p.negation,p.article,p.propertyWord,p.ending]
+
+def meanings (p : Packet) : List String := p.readingSet.choices.map Reading.label
+
+def takePart (names : List String) (pieces : List String) : String × List String :=
+  match pieces with
+  | k :: s :: rest => if names.contains k then (s,rest) else ("",pieces)
+  | _ => ("",pieces)
+
+def fromParts (s : List String) : Option (List String × List String) := do
+  let (l,s) := takePart ["link","comma"] s
+  let (d,s) := takePart ["det"] s
+  let (x,s) := takePart ["chunk"] s
+  let (v,s) := takePart ["verb"] s
+  let (n,s) := takePart ["neg"] s
+  let (a,s) := takePart ["det"] s
+  let (p,s) := takePart ["chunk"] s
+  let (e,s) := takePart ["punctuation"] s
+  let verb := v.trimAscii.toString.toLower
+  let aux := ["has","have","had"].contains verb
+  guard (s.isEmpty && !x.isEmpty && !p.isEmpty && (aux || ["is","are","was","were"].contains verb))
+  guard ((n.isEmpty || n.toLower=="not ") && (a.isEmpty || ["a ","an "].contains a.toLower))
+  let opts ← interpretations d.trimAscii.toString.toLower (!n.isEmpty)
+  return ([l,d,x,v,n,if aux then "" else a,if aux then a++p else p,e],opts)
+
+''' + _AUDIT_CHECK + r'''
+section
+variable {W Y R : Type} [DecidableEq W] [DecidableEq (List Y)]
+
+theorem noDetachedArticle (w text : W) (cells words choices opts : List Y)
+    (answer : Option R) (obs : R) (l d s v n blank p e : Y)
+    (ok : check w text cells words choices opts answer = some obs)
+    (aux : words = [l,d,s,v,n,blank,p,e]) : cells = [l,d,s,v,n,blank,p,e] :=
+  (sourceBound _ _ _ _ _ _ _ _ ok).2.1.trans aux
+
+theorem cannotDropAlternative (w text : W) (cells words choices opts : List Y)
+    (answer : Option R) (obs : R)
+    (ok : check w text cells words choices opts answer = some obs) (x : Y)
+    (live : x ∈ opts) : x ∈ choices :=
+  (sourceBound _ _ _ _ _ _ _ _ ok).2.2.1.symm ▸ live
+end
+
+def inspect (p : Packet) (text : String) (words opts : List String) : Option (List String) :=
+  check p.words text (slots p) words (meanings p) opts (Packet.observe p)
+
+def data : String := include_str "predictions.tsv"
+'''
+    code+="".join("#print axioms "+name+"\n" for name in names)+"end "+module+"\n"
+    return code,{module+"."+k:module+".lean" for k in names}
+
+
+def _class_audit_readback():
+    names="\n".join('  | "'+k+'" => some .'+k for k in _CLASS_READINGS)
+    return r'''import USCodeClassAudit
+open USCodeClassAudit USCodeClassDecoder
+
+def readSet : String → Option ReadingSet
+@CHOICES@
+  | _ => none
+
+def readRow (line : String) : Option String := do
+  let key :: text :: l :: d :: x :: v :: n :: a :: w :: e :: c :: ss := line.splitOn "\t" | none
+  let p := statedAs l d x v n a w e (← readSet c)
+  let (words,opts) ← fromParts ss
+  guard (String.join words == text)
+  let result := inspect p text words opts
+  let state := if p.words != text then "changed_text" else if slots p != words then "shifted_roles"
+    else if meanings p != opts then "different_readings" else "supported"
+  guard (result.isSome == (state=="supported"))
+  return String.intercalate "\t" (key :: state :: (result.getD []).drop 1)
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for line in USCodeClassAudit.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      let some row := readRow line.toString | throw (IO.userError "bad class inspection")
+      h.putStrLn row
+  IO.println "checked emitted class predictions"
+'''.replace("@CHOICES@",names)
+
+
+def _prior_class_validation(evaluation,report,files):
+    """Include all or none of the other validation attempts. The winner is already counted in greedy."""
+    from . import uscode_definitions as defs
+    replayed=defs._pinned_json(evaluation/"replayed.json",report["replayed_sha256"])
+    items={}
+    for index,(r,path) in enumerate(zip(replayed,files,strict=True),1):
+        result=defs._pinned_json(path,r["observed"])
+        require(result["weights"]==r["weights"] and result["counts"]==r["counts"] and
+                result["teacher_forced"]==r["loss"] and result["cycles_enabled"]
+                and result["weight_ablation"] is None, "different replayed class validation")
+        if r["selected"]:
+            # The replay can have different timing. Require identical saved predictions.
+            chosen=defs._pinned_json(evaluation/"validation.json",report["results"]["validation"]["sha256"])
+            require(chosen["predictions"]==result["predictions"],"different selected validation predictions")
+            continue
+        items[f"validation_{index:02d}"]=result["predictions"]
+    require(len(items)+1==len(replayed),"lost selected class attempt")
+    return items
+
+
+def _class_guard_tables(rows,enrolled,frames,prior=None):
+    """Keep all raw failures. Compare alternative readings only on the same visible claim."""
+    data,answers,records=bytearray(),bytearray(),bytearray()
+    seen,examples={},{}
+    counts=defaultdict(lambda:defaultdict(Counter))
+    validation=[row for row in rows if row["split"]=="validation"]
+    require(not set(enrolled).intersection(prior or {}),"duplicated class arm")
+    for arms,source_rows in ((enrolled,rows),(prior or {},validation)):
+        for name,values in sorted(arms.items()):
+            for row,attempt in zip(source_rows,values,strict=True):
+                fwd,rev=_replay_pair(row,attempt,_class_stream,_class_output)
+                e=attempt["encode"]
+                text=row["wording"]
+                at=counts[row["split"]][name]
+                key=relation=None
+                if not e["generated"]:
+                    verdict=dict(status="missing",supported=False,reason=e["status"])
+                else:
+                    term=e["value"]
+                    verdict=inspect_class_prediction(text,term)
+                    status=verdict["status"]
+                    require(status not in ("malformed","unsupported_source"), "unsupported frozen class source")
+                    key=sha(wire([row["id"],text,term]))
+                    if key not in seen:
+                        a,b=_class_audit_line(key,text,parse_class_term(term),verdict)
+                        data.extend(a)
+                        answers.extend(b)
+                        seen[key]=verdict
+                    require(seen[key]==verdict,"inconsistent class verdict")
+                    if status=="different_readings":
+                        pair=verdict["proposed"],verdict["lexical"]
+                        relation="/".join(pair)
+                        if relation not in examples:
+                            examples[relation]=_class_alternative_evidence(frames,*pair)
+                        summary=examples[relation]
+                        at["opposite_single_subject"]+=summary["single_subject_conflict"] is not None
+                        at["some_joint_pair_two_subjects"]+=any(
+                            k.startswith("2/") and v["joint"] for k,v in summary["models"].items())
+                at["n"]+=1
+                at[verdict["status"]]+=1
+                at["forward_exact"]+=fwd
+                at["reverse_exact"]+=rev
+                at["both_exact"]+=fwd and rev
+                at["generated"]+=e["generated"]
+                at["declined"]+=e["generated"] and not verdict["supported"]
+                at["supported_nonexact"]+=verdict["supported"] and not fwd
+                at["declined_exact"]+=not verdict["supported"] and fwd
+                records.extend(wire(dict(id=row["id"],arm=name,split=row["split"],verdict=verdict,
+                    source_sha256=sha(text.encode()),row_sha256=sha(wire(row)),forward_sha256=sha(wire(e)),
+                    forward_exact=fwd,reverse_exact=rev,native_key=key,comparison=relation,selected=False)))
+    for arms in counts.values():
+        for at in arms.values():
+            require(at["n"]==at["generated"]+at["missing"] and
+                    at["generated"]==at["supported"]+at["declined"] and
+                    at["supported"]-at["supported_nonexact"]==at["forward_exact"]-at["declined_exact"]
+                    and at["declined"]==at["changed_text"]+at["shifted_roles"]+at["different_readings"],
+                    "lost class attempt")
+    require(len(seen)==data.count(b"\n")==answers.count(b"\n")>0 and
+            records.count(b"\n")==len(rows)*len(enrolled)+len(validation)*len(prior or {}),
+            "incomplete prediction comparison")
+    return bytes(data),bytes(answers),bytes(records),{s:dict(v) for s,v in counts.items()},examples
+
+
+def audit_class_predictions(directory,*,manifest_sha256,partitions,evaluation,evaluation_sha256,out,
+                            validations=(),**local):
+    """Check saved classifications under their own assumptions, including unsuccessful expressions."""
+    return _audit_predictions(directory,manifest_sha256,partitions,evaluation,evaluation_sha256,out,local,
+                              classes=True,validations=validations)

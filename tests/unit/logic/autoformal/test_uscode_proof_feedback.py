@@ -598,3 +598,45 @@ def test_class_length_policy_has_a_fixed_goal_and_requires_both_directions():
     with pytest.raises(ValueError):
         pr._strategy_policy(attempts,proof_pin="a"*64,binary_pin="b"*64,
                             design={"eligible":1},bodies=p._CLASS_BODIES)
+
+
+def test_class_inspection_separates_coexistence_from_a_conflict_assuming_uniqueness():
+    p=pr.pairs
+    frames=_class_frames()
+    result=p._class_alternative_evidence(frames,"inPossible","outPossible")
+    assert result["single_subject_conflict"] and not result["source_contradiction"]
+    assert result["models"]["1/inside/outside"]["joint"]==[]
+    assert len(result["models"]["2/inside/outside"]["joint"])==2
+    assert result["models"]["2/inclusion/exclusion"]["joint"]==[]
+    same=p._class_alternative_evidence(frames,"allIn","someIn")
+    assert same["single_subject_conflict"] is None
+    assert same["models"]["2/inclusion/inside"]["joint"]
+    assert same["models"]["2/inclusion/inside"]["only_second"]
+
+
+def test_class_inspection_keeps_each_failed_attempt_but_checks_repeated_terms_once():
+    p=pr.pairs
+    row=dict(_class_case("A tomato is a fruit."),split="validation")
+    changed=p.class_term([*p.parse_class_term(row["term"])[:8],"outPossible"])
+    def prediction(value):
+        fwd=value==row["term"]
+        obs=dict(id=row["id"],row_sha256=p.sha(p.wire(row)),source_bound=fwd,encode_exact=fwd,decode_exact=True)
+        for d,src,out in (("encode","wording",value),("decode","term",row["wording"])):
+            obs[d]=dict(ended=True,value=out,generated=True,target_access=False,
+                tokens=p._class_stream(out,"decode" if d=="encode" else "encode")[0].split(),
+                input_sha256=p.sha(row[src].encode()))
+        return obs
+    failed=prediction(changed)
+    absent=dict(failed,encode=dict(generated=False,target_access=False,input_sha256=failed["encode"]["input_sha256"],
+                status="invalid_prediction"))
+    direct=prediction(row["term"])
+    frames=_class_frames()
+    a,b,rows,counts,relations=p._class_guard_tables([row],{"a":[failed],"b":[failed],"c":[direct]},
+                                                    frames,{"prior":[absent]})
+    assert a.count(b"\n")==b.count(b"\n")==2 and rows.count(b"\n")==4
+    assert counts["validation"]["prior"]["missing"]==1 and counts["validation"]["c"]["supported"]==1
+    assert counts["validation"]["a"]["different_readings"]==counts["validation"]["b"]["opposite_single_subject"]==1
+    assert relations["outPossible/inPossible"]["single_subject_conflict"]
+    assisted=dict(failed,encode=dict(failed["encode"],target_access=True))
+    with pytest.raises(ValueError):
+        p._class_guard_tables([row],{"greedy":[assisted]},frames)

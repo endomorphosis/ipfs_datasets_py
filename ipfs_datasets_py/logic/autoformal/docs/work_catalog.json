@@ -594,7 +594,9 @@
         "prepare_class_pairs",
         "read_class_pairs",
         "train_class_model",
-        "evaluate_class_models"
+        "evaluate_class_models",
+        "inspect_class_prediction",
+        "audit_class_predictions"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"

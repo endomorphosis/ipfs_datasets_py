@@ -2304,6 +2304,55 @@ the arms which produced the exact forward term. An entry in
 The grammar fixes boundaries and scores up to six alternatives.
 Compare the greedy predictions separately.
 
+## Checking all classification attempts
+
+```bash
+traces=()
+for id in {01..14}; do traces+=(--validation "$OUT/class-fit-$id/validation.json"); done
+for id in 01 02 03; do
+  for arm in matched checked half; do
+    traces+=(--validation "$OUT/class-update-$id/$arm/validation.json")
+  done
+done
+"${usc[@]}" audit-class-predictions "${class_training[@]}" "${traces[@]}" \
+  --evaluation "$OUT/class-evaluation" \
+  --evaluation-sha256 "$(file_pin "$OUT/class-evaluation/report.json")" --out "$OUT/class-guard"
+```
+
+Omitting all `--validation` arguments inspects just the frozen evaluation.
+If supplied, the files must match every validation digest in
+`replayed.json` in order. The selected arm is counted once. The
+audit checks token replay and computes a verdict from source and
+prediction before comparing results with weak labels. It preserves
+incorrect emissions, the original scores and the fixed selection.
+Lean recomputes the eight spans from the submitted lexical pieces,
+including the article after “had”, “has” or “have” remaining inside the
+property. The projection assumes a local classification and the
+tokenizer's literal boundaries. No review evidence is required.
+
+For USLM 119-102, the 23 candidate models on 694 validation entries
+yield 15,962 attempts. Two controls add 1,388. Three arms on each
+reserved split add 1,302 canary and 990 holdout attempts. All 19,642
+records are retained in `audit.jsonl`. There are 18,872 supported,
+368 without a term, 205 with changed wording, 21 with a shifted role
+and 176 with a different reading set despite identical wording and
+roles. Distinct occurrence and term pairs number 1,649, including
+1,458 supported, 132 changed texts, one changed boundary and 58
+changed reading sets. Each matched the native readback. Five
+parametric proofs had empty axiom reports. The two preliminary proof
+builds with axiom dependencies remain failures.
+
+In `alternatives.json`, the 176 reading changes involve 46 source
+occurrences. Two interpretations are compared for the same instant
+and property with their conditions active. For 96 attempts at least
+one combination fits a single subject. The other 80 conflict for
+one subject. Allowing two subjects restores at least one compatible
+combination in 47 of those 80 attempts. The remaining 33 have no
+joint witness at either size. Check the actual reading pair and
+witness in each entry. The results measure differences between
+predictions and a lexical convention under stated assumptions.
+They are neither independent draws nor contradictions in the law.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

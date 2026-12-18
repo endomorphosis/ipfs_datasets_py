@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+Run [the classification audit](guides/uscode_source_coordinates.md#checking-all-classification-attempts)
+after training. It caught the chosen decoder's article error and kept
+368 missing attempts. Among 176 unchanged-wording and unchanged-role
+reading errors, 80 conflict for a single subject. In 47 of these,
+two subjects allow at least one combination. No new label, training
+update or legal judgment follows.
+
 [Classification training](TRAINING_HISTORY.md#classification-decoder)
 selected fit 13, width 32, across 23 validation records. The free
 decoder reconstructed 693/694 validation, 434/434 canary and 330/330

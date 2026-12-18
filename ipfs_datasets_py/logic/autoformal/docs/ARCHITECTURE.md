@@ -2,6 +2,13 @@
 
 ## Alternative readings and proofs without review
 
+The class and modal prediction audits share the same frozen-record
+reader and the same parametric Lean check. The classification checker
+accepts only an unchanged wording, ordered fields and reading set
+given its tokenization. Conditional conflict evidence uses the
+prior one-subject proof. Two-subject witnesses can restore agreement
+without selecting a preferred reading or retracting a premise.
+
 `prepare_class_pairs` reopens local occurrences, all quantifier
 choices and the source split, then excludes exposed and overlapping
 inputs. `train_class_model` reuses the bidirectional copy optimizer.

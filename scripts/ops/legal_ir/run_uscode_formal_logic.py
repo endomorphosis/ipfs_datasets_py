@@ -1027,6 +1027,12 @@ def release_main(argv: list[str]) -> int:
         if name=="learn-class-strategies":
             cmd.add_argument("--evidence",type=Path,required=True)
             cmd.add_argument("--evidence-sha256",required=True)
+    class_audit=commands.add_parser("audit-class-predictions",help="check all emitted classification alternatives")
+    class_inputs(class_audit)
+    class_audit.add_argument("--evaluation",type=Path,required=True)
+    class_audit.add_argument("--evaluation-sha256",required=True)
+    class_audit.add_argument("--validation",type=Path,action="append",default=[],
+                             help="all validation.json files in frozen replay order, including the winner")
     class_eval=commands.add_parser("evaluate-classes",help="check frozen class readings and source roles in Lean")
     class_inputs(class_eval)
     class_eval.add_argument("--entry",nargs=2,action="append",required=True,metavar=("REPORT","SHA256"))
@@ -1876,15 +1882,21 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])
-        if args.command=="audit-chain-predictions":
+        if args.command in ("audit-chain-predictions","audit-class-predictions"):
             from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
                                         child_process_slots=2,timeout=240):
                 _,partitions=uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
                     inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
-                result=pairs.audit_chain_predictions(args.pairs,manifest_sha256=args.pairs_sha256,
+                if args.command=="audit-class-predictions":
+                    inspect=pairs.audit_class_predictions
+                    kwargs=dict(validations=args.validation,**class_options())
+                else:
+                    inspect=pairs.audit_chain_predictions
+                    kwargs=chain_options()
+                result=inspect(args.pairs,manifest_sha256=args.pairs_sha256,
                     partitions=partitions,evaluation=args.evaluation,evaluation_sha256=args.evaluation_sha256,
-                    out=args.out,**chain_options())
+                    out=args.out,**kwargs)
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])

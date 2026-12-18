@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+Use [the classification audit](docs/guides/uscode_source_coordinates.md#checking-all-classification-attempts)
+to trace an error back to its wording, roles or quantifier set,
+including compatible alternatives under another subject count.
+
 [Classification training](docs/guides/uscode_source_coordinates.md#reconstructing-classification-alternatives)
 preserves competing readings in a reversible Lean expression.
 Compare both reconstruction directions, conditional conflict

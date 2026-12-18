@@ -1212,3 +1212,64 @@ def test_class_schedule_balances_infrequent_verbs_with_bounded_revisits(schedule
     assert selected[:len(base)]==base and len(selected)==2*len(base)
     assert len({s["id"] for s in selected})==len(selected)
     assert sum(s["target"]==base[0]["target"] for s in selected)==(5 if schedule=="verbs" else 2)
+
+
+@pytest.mark.parametrize("text",[
+    "A tomato is a fruit.", "No tomato is a vegetable.", "Each plant has a stem.",
+    "The agency had a choice.", "In this chapter, every plant is an organism.",
+    "If some items are not present—", "Where the firm was not an agency, or",
+    "At least one person is present.", 'The sign “is” is an example.',
+])
+def test_class_prediction_requires_visible_fields_without_calling_the_teacher(text,monkeypatch):
+    fields=p._class_fields(text,p._class_rule(text))
+    term=p.class_term(fields)
+    def forbidden(*args,**kwargs):
+        raise AssertionError("teacher was consulted")
+    monkeypatch.setattr(p.source,"predication",forbidden)
+    assert p.inspect_class_prediction(text,term)["supported"]
+    assert p.inspect_class_prediction(text,term+" sorry")["status"]=="malformed"
+    for name in p._CLASS_READINGS:
+        wrong=p.class_term([*fields[:8],name])
+        result=p.inspect_class_prediction(text,wrong)
+        assert result["supported"]==(name==fields[-1])
+        assert not result["source_contradiction"] and not result["meaning_selected"]
+        if not result["supported"]:
+            assert result["mismatches"]==["choice"] and result["status"]=="different_readings"
+    assert p.inspect_class_prediction(text+" Else.",term)["status"]=="changed_text"
+    assert p.inspect_class_prediction("No verb.",term)["status"]=="unsupported_source"
+
+
+def test_class_inspection_preserves_article_in_auxiliary_property():
+    for verb in ("had","has","have","is","are","was","were"):
+        text=f"The agency {verb} a choice."
+        f=p._class_fields(text,p._class_rule(text))
+        assert p.inspect_class_prediction(text,p.class_term(f))["supported"]
+        f[5:7]=["","a choice"] if f[5] else ["a ","choice"]
+        wrong=p.class_term(f)
+        assert p.class_prose(wrong)==text
+        verdict=p.inspect_class_prediction(text,wrong)
+        assert verdict["status"]=="shifted_roles" and verdict["mismatches"]==["article","property"]
+
+
+def test_class_replay_requires_all_validation_reports_in_lock_order(tmp_path):
+    def save(name,record):
+        path=tmp_path/name
+        path.write_bytes(p.wire(record))
+        return path,p.file_sha(path)
+    def prediction(weights):
+        return dict(predictions=[weights],cycles_enabled=True,weight_ablation=None,weights=weights,
+                    counts={"n":1},teacher_forced={"loss":1})
+    first,a=save("a",prediction("a"))
+    second,b=save("validation.json",prediction("b"))
+    record,ledger=save("replayed.json",[
+        dict(weights=w,observed=pin,counts={"n":1},loss={"loss":1},selected=w=="b")
+        for w,pin in (("a",a),("b",b))])
+    report=dict(replayed_sha256=ledger,results={"validation":{"sha256":b}})
+    load=lambda paths:p._prior_class_validation(tmp_path,report,paths)
+    assert load([first,second])=={"validation_01":["a"]}
+    for paths in ([first],[second,first],[first,first],[first,second,second]):
+        with pytest.raises(ValueError):
+            load(paths)
+    record.write_bytes(record.read_bytes()+b"\n")
+    with pytest.raises(ValueError):
+        load([first,second])
