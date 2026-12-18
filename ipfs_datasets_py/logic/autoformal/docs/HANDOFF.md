@@ -1,5 +1,37 @@
 # Current handoff
 
+## Recheck child branches before publishing a parent
+
+The [outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
+rechecks changed gitlinks and registrations after the repository's own
+pre-push hook succeeds. Local Git fixtures reproduced parent updates after
+a child moved or disappeared. A rejected update now leaves the request
+available for reconciliation. Restoring the exact missing child allowed
+one successful retry and subsequent receipt replay without another push.
+Existing receipts record Git history inclusion. Always read the current
+tips before preparing a new parent change.
+
+## Validate LegalIR records with one canonical CID parse
+
+Record validation retains the exact codec, multihash, canonical spelling,
+payload shape and independently recomputed content digest. It compares
+the registered multihash result with the digest decoded from the CID.
+Strict DAG-JSON validation
+constructs a field path only when reporting an invalid value.
+
+In the local comparison, median CPU for 128 identical retained records
+went from 0.061 to 0.050 seconds.
+The four complete signed-source replays on one fictional fixture
+returned the same source commitment. Their CPU timings were mixed.
+All 221 local cases passed
+across identity, source custody and V5 software preparation, including
+same-inode, same-length mutation checks at both closing boundaries.
+Archived source producer pins bind evidence to their original epoch.
+
+The prior V12 physical timeout remains open. These observations cover
+source replay and canonical identity, with the existing legal and model
+qualification requirements still pending.
+
 ## Distinguish the printed month from a modal cue
 
 The [source coordinate guide](guides/uscode_source_coordinates.md#checking-may-in-a-printed-date)
@@ -617,6 +649,16 @@ to meet the parent checkpoint on development exactness, source binding, and
 both reconstruction cycles before ranking eligible candidates. A gain on
 training examples or one cycle cannot offset a drop on another validation
 facet. Frozen version 1 reports retain their original selection rule.
+
+## Protect saved Law observations across writers
+
+LIR-14 and LIR-22. The [receipt procedure](guides/uscode_source_coordinates.md#applying-a-build-observation)
+checks every module, shared term and ordered manifest entry before
+recording compile flags. It rejects a changed package and a late failure
+against a newer success. Package assembly clears inherited flags.
+184 software checks passed on the integrated source, including five
+command and save checks using a process fixture. Two installed tests
+were deselected. No new Lean build or statutory approval.
 
 ## Validate the complete Law tree before crediting a build
 
@@ -11971,6 +12013,17 @@ declarations with their compiled file identities. The two normative uses
 in the signed fictional component remain distinct even though they share
 a corpus entry. The record keeps the checked hypotheses and pending
 proof and release decisions.
+
+V4 can reopen a retained checked-occurrence archive with the same physical request,
+the independently selected reviewed graph, and current source-bound review. Supply
+the typed archive through `--checked-occurrences-archive` and its SHA256 through
+`--checked-occurrences-archive-sha256`. Encode `occurrences_raw`,
+`expected_occurrences_sha256`, `review_raw`, `checked_project_raw`, and
+`packet_files` with `encode_parent_replay_value_v1`. Each packet entry is a
+two-element list containing its path and raw bytes. V4 checks the compiled inventory
+and reconstructs the declaration bindings from the executed inputs before joining
+them to the current verified corpus rows. The resulting observation keeps its
+conditional, historical scope. Proof authority and eligibility stay pending.
 
 The installed mixed-sort preservation test swaps two same-sort role labels
 in a separate Lean source witness. The original project closes five checks

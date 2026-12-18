@@ -52,6 +52,11 @@ selected commit available in its configured repository until receipt.
   publishing commands. A missing, symlinked or busy lock holds the Git
   request. The temporary push hook checks exactly the expected old and
   new objects and calls the original pre-push hook if executable.
+  Once that hook accepts the update, the publisher reads each changed
+  child branch again from its configured repository. A missing branch,
+  changed tip or failed read stops that push. Check the current child
+  and parent tips before retrying. A child can still move after its last
+  check because separate repositories have independent transactions.
 * If main advanced, preserve the previous evidence, reconcile on the
   new tip, and submit a fresh request. Check `published/<request-sha256>.json`
   and the destination ref before releasing a private checkout. Names

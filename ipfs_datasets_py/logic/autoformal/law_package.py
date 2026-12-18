@@ -14,8 +14,10 @@ import re
 import shutil
 import stat
 import subprocess
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterator, Mapping, NamedTuple, Sequence
 
 from .lake_probe import MAX_SOURCE, pattern_from_rule, render_norm, source_refusal
 from .lean_units import KIND_CODE, statute_fingerprint, term_fingerprint
@@ -1294,6 +1296,22 @@ def assemble_law_package(stitch_dir: str | Path, spans: str | Path) -> dict[str,
     }
 
 
+@contextmanager
+def _package_writer(out: Path) -> Iterator[None]:
+    """Keep assembly and receipt publication from replacing each other's output."""
+    import fcntl
+
+    fd = os.open(out, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise LawPackageError("law package busy") from exc
+        yield
+    finally:
+        os.close(fd)
+
+
 def write_law_package(out_dir: str | Path, assembled: Mapping[str, Any]) -> Path:
     """Write the package. Refuses the logic index, the span cache, and resume checkpoints."""
 
@@ -1301,9 +1319,14 @@ def write_law_package(out_dir: str | Path, assembled: Mapping[str, Any]) -> Path
     if out.name in REFUSED_NAMES or out.is_symlink():
         raise LawPackageError("refusing to write " + out.name)
     out.mkdir(parents=True, exist_ok=True)
+    with _package_writer(out):
+        return _write_package_files(out, assembled)
+
+
+def _write_package_files(out: Path, assembled: Mapping[str, Any]) -> Path:
     files = dict(assembled.get("files") or {})
     wanted = set(files)
-    keep = {"autoformal/law/manifest.sha256"}
+    keep = {"autoformal/law/manifest.sha256", "autoformal/law/manifest.parquet"}
     if out.exists():
         for path in sorted(out.rglob("*"), reverse=True):
             if not path.is_file() or path.is_symlink():
@@ -1331,12 +1354,15 @@ def write_law_package(out_dir: str | Path, assembled: Mapping[str, Any]) -> Path
         item = {field: row.get(field, "") for field in MANIFEST_FIELDS}
         item["admitted"] = False
         item["formalized"] = False
-        item["lake_ok"] = bool(row.get("lake_ok"))
+        item["lake_ok"] = False
+        item["lake_error"] = "lake_not_run"
         rows.append(item)
     return _write_manifest(out, rows)
 
 
-def _write_manifest(out: Path, rows: Sequence[Mapping[str, Any]]) -> Path:
+def _write_manifest(
+    out: Path, rows: Sequence[Mapping[str, Any]], *, expected: _BuildInputs | None = None,
+) -> Path:
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -1358,7 +1384,7 @@ def _write_manifest(out: Path, rows: Sequence[Mapping[str, Any]]) -> Path:
         item = {field: row.get(field, "") for field in MANIFEST_FIELDS}
         item["admitted"] = False
         item["formalized"] = False
-        item["lake_ok"] = bool(row.get("lake_ok"))
+        item["lake_ok"] = row.get("lake_ok") is True
         normalized.append(item)
     manifest = out / "autoformal" / "law" / "manifest.parquet"
     if manifest.name in REFUSED_NAMES:
@@ -1370,11 +1396,15 @@ def _write_manifest(out: Path, rows: Sequence[Mapping[str, Any]]) -> Path:
         table = pa.Table.from_pylist(normalized, schema=schema)
     else:
         table = pa.table({field.name: pa.array([], type=field.type) for field in schema}, schema=schema)
-    temporary = manifest.with_name(".manifest.parquet.tmp")
-    if temporary.exists() and not temporary.is_symlink():
-        temporary.unlink()
-    pq.write_table(table, temporary)
-    os.replace(temporary, manifest)
+    with tempfile.NamedTemporaryFile(dir=manifest.parent, prefix=".manifest-", delete=False) as stream:
+        temporary = Path(stream.name)
+    try:
+        pq.write_table(table, temporary)
+        if expected is not None and _build_inputs(out) != expected:
+            raise LawPackageError("law package changed while saving result")
+        os.replace(temporary, manifest)
+    finally:
+        temporary.unlink(missing_ok=True)
     return manifest
 
 
@@ -1523,19 +1553,131 @@ def _law_build_inputs(out: Path) -> dict[str, str]:
     return sources
 
 
+class _BuildInputs(NamedTuple):
+    modules: list[str]
+    inputs_sha256: str
+    manifest_sha256: str
+    rows: list[dict[str, Any]]
+
+
+def _manifest_module_matches(row: dict[str, Any], sources: dict[str, str]) -> bool:
+    kind, path, module = row["record_kind"], row["path"], row["module"]
+    legal_id = row["legal_id"]
+    if path == "lakefile.lean":
+        return (kind, module, legal_id) == ("package", "law", "")
+    if path == "lean-toolchain":
+        return (kind, module, legal_id) == ("toolchain", "", "")
+    if module != _module_of(path):
+        return False
+    if path == "Law/Kernel.lean":
+        return kind == "kernel" and not legal_id
+    if path.startswith("Law/Term/"):
+        return kind == "term_shard" and not legal_id
+    info = law_module(legal_id)
+    if info.get("gap"):
+        return False
+    if kind == "document":
+        ids = _json_list(row["term_id"])
+        if len(ids) != 1 or not isinstance(ids[0], str):
+            return False
+        # A document covering several sections gets a suffix per section.
+        return (_imports_of(sources[path]) == [info["module"]]
+                and any(document_module(ids[0], suffix).get("path") == path for suffix in ("", legal_id)))
+    if kind in ("section", "stub"):
+        return path == info["path"]
+    if kind == "section_shard":
+        parent = info["module"]
+    elif kind == "cite":
+        parent = f"Law.Cite.{info['title']}.{info['section']}"
+    else:
+        return False
+    owner, _, shard = module.rpartition(".")
+    return owner == parent and re.fullmatch(r"C[0-9]{2,}", shard) is not None
+
+
+def _check_manifest_sources(
+    rows: list[dict[str, Any]], digests: dict[str, str], sources: dict[str, str],
+) -> None:
+    """Resolve each file once and each shared term inside its own shard."""
+    files: set[str] = set()
+    terms = {
+        (path, ".".join((*Path(path).parts[:3], name)))
+        for path, source in sources.items() if path.startswith("Law/Term/")
+        for name in re.findall(r"^def (\w+) : Law\.Kernel\.Term := ", source, re.MULTILINE)
+    }
+    for row in rows:
+        kind, path, module = row["record_kind"], row["path"], row["module"]
+        if kind == "gap":
+            if module or row["sha256"]:
+                raise LawPackageError("invalid gap entry")
+            continue
+        if path not in digests or row["sha256"] != digests[path]:
+            raise LawPackageError("manifest source mismatch")
+        if kind == "term":
+            if row["legal_id"] or (path, module) not in terms:
+                raise LawPackageError("manifest term mismatch")
+            terms.remove((path, module))
+        else:
+            if path in files or not _manifest_module_matches(row, sources):
+                raise LawPackageError("manifest module mismatch")
+            files.add(path)
+    if files != set(digests) or terms:
+        raise LawPackageError("incomplete manifest")
+
+
+def _build_inputs(out: Path) -> _BuildInputs:
+    sources = _law_build_inputs(out)
+    digests = {path: _sha(text) for path, text in sources.items()}
+    digests.update({"lakefile.lean": _sha(_lakefile()), "lean-toolchain": _sha(TOOLCHAIN)})
+    path = out / "autoformal" / "law" / "manifest.parquet"
+    rows = []
+    manifest_sha = ""
+    if any(part.is_symlink() for part in (path, path.parent, path.parent.parent)):
+        raise LawPackageError("manifest symlink")
+    if path.exists():
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        if not path.is_file():
+            raise LawPackageError("invalid manifest file")
+        raw = path.read_bytes()
+        manifest_sha = hashlib.sha256(raw).hexdigest()
+        try:
+            table = pq.read_table(pa.BufferReader(raw), use_threads=False)
+        except (ValueError, OSError) as exc:
+            raise LawPackageError("unreadable manifest") from exc
+        if tuple(table.column_names) != MANIFEST_FIELDS:
+            raise LawPackageError("invalid manifest schema")
+        rows = table.to_pylist()
+        for row in rows:
+            if any(type(value) is not (bool if key in {"lake_ok", "formalized", "admitted"} else str)
+                   for key, value in row.items()) or row["admitted"] or row["formalized"]:
+                raise LawPackageError("invalid manifest row")
+        _check_manifest_sources(rows, digests, sources)
+
+    # Exclude only the output fields from the stable identity so a completed
+    # application can be read again. The byte pin also protects pending writes.
+    identities = [{k: v for k, v in r.items() if k not in {"lake_ok", "lake_error"}} for r in rows]
+    binding = json.dumps(["law-build/v1", digests, identities], sort_keys=True, separators=(",", ":"))
+    return _BuildInputs([_module_of(path) for path in sources], _sha(binding), manifest_sha, rows)
+
+
 def lake_build_law(out_dir: str | Path) -> dict[str, Any]:
     """Build the connected law package. A compile result carries no admission."""
+    pins: dict[str, str] = {}
+
     def failed(reason: str, **detail: str) -> dict[str, Any]:
         return {"admitted": False, "built": [], "formalized": False,
-                "lake_error": reason, "lake_ok": False, **detail}
+                "lake_error": reason, "lake_ok": False, **pins, **detail}
 
     out = Path(out_dir)
     try:
-        sources = _law_build_inputs(out)
+        initial = _build_inputs(out)
+        pins = {"inputs_sha256": initial.inputs_sha256, "manifest_sha256": initial.manifest_sha256}
         binary = _installed_lake()
         if not binary:
             return failed("toolchain_unavailable")
-        if sources != _law_build_inputs(out):
+        if initial != _build_inputs(out):
             return failed("source_changed")
         env = os.environ.copy()
         env["PATH"] = str(Path(binary).parent) + os.pathsep + env.get("PATH", "")
@@ -1549,7 +1691,7 @@ def lake_build_law(out_dir: str | Path) -> dict[str, Any]:
         log = (proc.stdout or "") + "\n" + (proc.stderr or "")
         if proc.returncode != 0 or "error:" in log or "declaration uses 'sorry'" in log:
             return failed("lake_failed")
-        if sources != _law_build_inputs(out):
+        if initial != _build_inputs(out):
             return failed("source_changed")
     except LawPackageError as exc:
         return failed(str(exc))
@@ -1558,7 +1700,8 @@ def lake_build_law(out_dir: str | Path) -> dict[str, Any]:
 
     return {
         "admitted": False,
-        "built": [_module_of(path) for path in sources],
+        **pins,
+        "built": initial.modules,
         "formalized": False,
         "lake_error": "",
         "lake_ok": True,
@@ -1566,28 +1709,28 @@ def lake_build_law(out_dir: str | Path) -> dict[str, Any]:
 
 
 def apply_lake_result(out_dir: str | Path, result: Mapping[str, Any]) -> None:
-    """Record the compile receipt. formalized stays false."""
-
-    import pyarrow.parquet as pq
-
+    """Apply an observation only to its unchanged package and input manifest."""
+    receipt = dict(result)
+    ok, error = receipt.get("lake_ok"), receipt.get("lake_error")
+    if (type(ok) is not bool or type(error) is not str or bool(error) == ok
+            or receipt.get("admitted") is not False or receipt.get("formalized") is not False):
+        raise LawPackageError("invalid Lake outcome")
+    pin = receipt.get("manifest_sha256")
+    if type(pin) is not str or not re.fullmatch("[0-9a-f]{64}", pin):
+        raise LawPackageError("missing Lake manifest pin")
     out = Path(out_dir)
-    manifest = out / "autoformal" / "law" / "manifest.parquet"
-    rows = pq.read_table(manifest).to_pylist()
-    built = set(result.get("built") or [])
-    error = str(result.get("lake_error") or "")
-    ok = bool(result.get("lake_ok"))
-    for row in rows:
-        row["admitted"] = False
-        row["formalized"] = False
-        module_name = str(row.get("module") or "")
-        path_module = _module_of(str(row.get("path") or ""))
-        built_row = ok and str(row.get("record_kind") or "") != "gap" and (
-            module_name in built or path_module in built
-        )
-        if built_row:
-            row["lake_error"] = ""
-            row["lake_ok"] = True
-        else:
-            row["lake_error"] = error or "lake_not_run"
-            row["lake_ok"] = False
-    _write_manifest(out, rows)
+    with _package_writer(out):
+        current = _build_inputs(out)
+        if not current.rows or receipt.get("inputs_sha256") != current.inputs_sha256:
+            raise LawPackageError("Lake result belongs to different inputs")
+        if receipt.get("built") != (current.modules if ok else []):
+            raise LawPackageError("Lake module roster mismatch")
+        rows = []
+        for row in current.rows:
+            built = ok and row["record_kind"] not in {"gap", "package", "toolchain"}
+            rows.append(dict(row, lake_ok=built, lake_error="" if built else error or "lake_not_run"))
+        if rows == current.rows:
+            return
+        if pin != current.manifest_sha256:
+            raise LawPackageError("Lake result superseded")
+        _write_manifest(out, rows, expected=current)

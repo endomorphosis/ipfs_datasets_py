@@ -80,6 +80,8 @@ def _parser():
     physical_request.add_argument("--replay-retained-artifacts", action="store_true")
     closure.add_argument("--paired-cache-archive")
     closure.add_argument("--paired-cache-archive-sha256")
+    closure.add_argument("--checked-occurrences-archive", metavar="PATH")
+    closure.add_argument("--checked-occurrences-archive-sha256", metavar="SHA")
     closure.add_argument("--current-review", metavar="PATH")
     closure.add_argument("--current-review-sha256", metavar="SHA")
     closure.add_argument("--bound-component-inputs", metavar="PATH")
@@ -634,6 +636,9 @@ def main(argv=None):
                 result["reviewed_corpus_graph_usage"] = (
                     f"{result['bound_component_inputs_usage']} --current-review PATH --current-review-sha256 SHA "
                     "--reviewed-corpus-graph-sha256 SHA --reviewed-corpus-graph-cid CID")
+                result["checked_occurrences_archive_usage"] = (
+                    f"{result['reviewed_corpus_graph_usage']} --checked-occurrences-archive PATH "
+                    "--checked-occurrences-archive-sha256 SHA")
                 result["declared_eligibility"] = {
                     "flag": "--include-declared-eligibility",
                     "supported_profiles": [_PHYSICAL_V3_PROFILE, _WHOLE_NORM_V4_PROFILE],
@@ -658,6 +663,10 @@ def main(argv=None):
                         not all(paired_archive_args) or not args.replay_retained_artifacts):
                     raise CLIError("paired cache archive and its SHA256 require physical V4 retained replay")
                 reviewed_corpus_graph = _reviewed_corpus_graph_for_closure(args)
+                checked_archive_args = args.checked_occurrences_archive, args.checked_occurrences_archive_sha256
+                if any(value is not None for value in checked_archive_args) and (
+                        not all(checked_archive_args) or reviewed_corpus_graph is None):
+                    raise CLIError("checked occurrences archive and its SHA256 require a physical V4 reviewed graph selection")
                 current_review = _current_review_for_closure(args)
                 from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
                     MAX_CLOSURE_REQUEST_BYTES, validate_uscode_release_closure_v1,
@@ -720,6 +729,14 @@ def main(argv=None):
                     if not _retained_paired_table_count_supported(archive_files):
                         raise CLIError("exact three retained paired-cache tables required per selected bundle")
                     eligibility_options["retained_paired_cache_files"] = archive_files
+                if args.checked_occurrences_archive is not None:
+                    from ipfs_datasets_py.logic.autoformal.legal_corpus_definition_use_lake_v2 import (
+                        decode_parent_replay_value_v1,
+                    )
+                    archive_raw = _read_regular_file(args.checked_occurrences_archive, maximum_bytes=request_limit)
+                    eligibility_options["retained_checked_corpus_archive"] = decode_parent_replay_value_v1(
+                        archive_raw, expected_payload_sha256=args.checked_occurrences_archive_sha256,
+                        max_bytes=request_limit)
                 closure = validator(raw, expected_request_sha256=args.request_sha256,
                     **eligibility_options)
                 result = _receipt(status="success", command=command,

@@ -5,7 +5,7 @@ import json
 import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_contracts as c
 from ipfs_datasets_py.utils.cid_utils import cid_for_bytes
-from multiformats import CID
+from multiformats import CID, multihash
 
 
 def test_seal_uses_declared_scope_and_exact_canonical_bytes():
@@ -14,6 +14,23 @@ def test_seal_uses_declared_scope_and_exact_canonical_bytes():
     raw = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     assert bytes(CID.decode(record["record_cid"]).raw_digest) == hashlib.sha256(raw).digest()
     assert c.validate_record(record, schema="example/v1", fields={"value"}) == record
+
+
+def test_record_validation_uses_the_same_registered_hasher_as_sealing():
+    original, digest_size = multihash.raw.get("sha2-256")
+
+    def fixture_digest(data, size=None):
+        return hashlib.sha256(b"test registration\0" + bytes(data)).digest()[:size]
+
+    multihash.raw.register("sha2-256", fixture_digest, digest_size, overwrite=True)
+    try:
+        record = c.seal_record({"schema": "example/v1", "value": "fixture"})
+        assert c.validate_record(record, schema="example/v1", fields={"value"}) == record
+        record["value"] = "changed"
+        with pytest.raises(c.CorpusContractError, match="record CID differs from payload"):
+            c.validate_record(record, schema="example/v1", fields={"value"})
+    finally:
+        multihash.raw.register("sha2-256", original, digest_size, overwrite=True)
 
 
 def test_input_key_order_does_not_change_record_identity_and_lists_keep_order():
@@ -38,7 +55,7 @@ def test_json_content_preserves_whitespace_strings_without_normalizing_them():
         c.require_text(" ", "schema metadata")
 
 
-@pytest.mark.parametrize("change", ["payload", "scope", "extra", "schema", "raw_cid"])
+@pytest.mark.parametrize("change", ["payload", "scope", "extra", "schema", "raw_cid", "noncanonical_base", "other_hash"])
 def test_identity_and_shape_tampering_refuse(change):
     record = c.seal_record({"schema": "example/v1", "value": 1})
     if change == "payload":
@@ -50,7 +67,14 @@ def test_identity_and_shape_tampering_refuse(change):
     elif change == "schema":
         record["schema"] = "other/v1"
     else:
-        record["record_cid"] = cid_for_bytes(b"not a structured record")
+        body = {key: value for key, value in record.items() if key != "record_cid"}
+        canonical = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        if change == "raw_cid":
+            record["record_cid"] = cid_for_bytes(canonical)
+        elif change == "noncanonical_base":
+            record["record_cid"] = cid_for_bytes(canonical, base="base58btc", codec="dag-json")
+        else:
+            record["record_cid"] = cid_for_bytes(canonical, codec="dag-json", mh_type="sha3-256")
     with pytest.raises(c.CorpusContractError):
         c.validate_record(record, schema="example/v1", fields={"value"})
 

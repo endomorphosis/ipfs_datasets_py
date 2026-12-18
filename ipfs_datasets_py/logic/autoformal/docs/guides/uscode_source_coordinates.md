@@ -70,6 +70,27 @@ probe and after a successful process exit. If a check fails, inspect
 A compile observation leaves both `formalized` and `admitted` false.
 Source screening alone cannot establish the dependencies of a theorem.
 
+### Applying a build observation
+
+Use `apply_lake_result` with the result of `lake_build_law` on the same
+package. The result carries `inputs_sha256` for module text, project
+settings and ordered manifest identities. The separate `manifest_sha256`
+covers the exact Parquet bytes before the update. Repeating a completed
+observation leaves the file unchanged. An older failure cannot clear a
+newer success. Older results without these pins cannot update the manifest.
+
+Every file must have a matching record and source digest. A term row names
+a declaration inside a shard. Gaps and project configuration never get
+module credit. Reassembling the package clears earlier build flags.
+
+On this host, assembly and result application take the same exclusive
+directory lock. If the directory is busy, leave the active writer alone.
+After a conflicting update, retain both observations and compare their
+pins before any retry. A single manifest replacement checks the files
+again after Parquet encoding. The lock coordinates cooperating writers.
+The digests detect mismatches and provide no authentication of Lake
+execution or evidence of legal meaning.
+
 ## Measuring proof length for dated lists
 
 Use the same source candidate and occurrence bindings for every style.
