@@ -1158,6 +1158,25 @@ def test_container_wire_keeps_one_encoder_for_canonical_nested_text(monkeypatch)
     assert constructions == [1]
 
 
+def test_container_wire_charges_each_unescaped_ascii_key_and_value(monkeypatch):
+    document = {"plain": ["plain", 'with"quote', "line\n", "café", "plain"]}
+    expected = wire(document)
+    encode_scalar = subject._scalar_wire
+    encoded = []
+
+    def observe_scalar(value, maximum):
+        encoded.append(value)
+        return encode_scalar(value, maximum)
+
+    monkeypatch.setattr(subject, "_scalar_wire", observe_scalar)
+    assert subject._wire(document, len(expected)) == expected
+    assert encoded == ['with"quote', "line\n", "café"]
+
+    with pytest.raises(ValueError, match="bounded UTF8 strings required"):
+        subject._wire(document, len(expected) - 1)
+    assert encoded[-1] == "plain"
+
+
 @pytest.mark.parametrize(("value", "maximum", "message"), (
     (["é"], 5, "complete JSON byte bound exceeded"),
     (["a" * 48], 8, "bounded UTF8 strings required"),

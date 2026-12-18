@@ -1423,6 +1423,28 @@ def test_parent_review_reuse_fingerprint_matches_original_snapshot_without_encod
     assert owner._parent_review_fingerprint(detached) == commitment
 
 
+def test_parent_review_fingerprint_charges_repeated_escaped_strings(owner, monkeypatch):
+    value = ["a\n", "a\n"]
+    _, expected = owner._snapshot(value)
+    assert owner._parent_review_fingerprint(value) == expected
+
+    list_token_bytes = 17
+    string_bytes = 5
+    string_token_bytes = string_bytes + 16
+    exact_budget = list_token_bytes + 2 * string_token_bytes
+    monkeypatch.setattr(owner, "MAX_INPUT_BYTES", exact_budget)
+    assert owner._parent_review_fingerprint(value) == expected
+
+    monkeypatch.setattr(owner, "MAX_INPUT_BYTES", exact_budget - 1)
+    with pytest.raises(ValueError, match="aggregate review input byte bound exceeded"):
+        owner._parent_review_fingerprint(value)
+
+    monkeypatch.setattr(owner, "MAX_INPUT_BYTES",
+                        list_token_bytes + string_token_bytes + string_bytes - 1)
+    with pytest.raises(ValueError, match="complete JSON byte bound exceeded"):
+        owner._parent_review_fingerprint(value)
+
+
 def _cold_parent_dependency_binding_owner(owner):
     name = "ipfs_datasets_py.logic.autoformal._parent_dependency_binding_review"
     spec = importlib.util.spec_from_file_location(name, Path(owner.__file__))

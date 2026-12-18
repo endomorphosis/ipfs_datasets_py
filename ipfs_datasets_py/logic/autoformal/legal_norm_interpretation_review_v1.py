@@ -714,32 +714,43 @@ def _parent_review_fingerprint(value):
     """
     budget, nodes = MAX_INPUT_BYTES, 1_500_000
     digest = hashlib.sha256()
+    string_wire = {}
 
     def token(tag, raw):
         nonlocal budget
         budget -= len(raw) + 16
-        _need(budget >= 0, "aggregate review input byte bound exceeded")
+        if budget < 0:
+            raise ValueError("aggregate review input byte bound exceeded")
         digest.update(tag + str(len(raw)).encode() + b":" + raw)
 
     def visit(item, depth):
         nonlocal nodes
         nodes -= 1
-        _need(nodes >= 0 and depth <= 96, "bounded review input structure required")
-        if type(item) is dict:
+        if nodes < 0 or depth > 96:
+            raise ValueError("bounded review input structure required")
+        item_type = type(item)
+        if item_type is dict:
             _need(len(item) <= nodes and all(type(key) is str for key in item),
                   "ordinary review mapping required")
             token(b"d", str(len(item)).encode())
             for key in sorted(item):
                 visit(key, depth + 1)
                 visit(item[key], depth + 1)
-        elif type(item) is list:
+        elif item_type is list:
             _need(len(item) <= nodes, "bounded review list required")
             token(b"l", str(len(item)).encode())
             for child in item:
                 visit(child, depth + 1)
-        elif type(item) is bytes:
+        elif item_type is bytes:
             _need(len(item) <= min(budget, 32 * 1024**2), "bounded exact review bytes required")
             token(b"b", item)
+        elif item_type is str and len(item) <= 128:
+            raw = string_wire.get(item)
+            if raw is None or len(raw) > budget:
+                raw = _PARENT_SCALAR_WIRE(item, budget)
+                if len(string_wire) < 512:
+                    string_wire[item] = raw
+            token(b"j", raw)
         else:
             token(b"j", _PARENT_SCALAR_WIRE(item, min(budget, MAX_INPUT_BYTES)))
 

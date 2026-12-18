@@ -84,30 +84,41 @@ def _wire(value, maximum):
     def charge(count):
         nonlocal byte_budget
         byte_budget -= count
-        _need(byte_budget >= 0, "complete JSON byte bound exceeded")
+        if not byte_budget >= 0:
+            raise ValueError("complete JSON byte bound exceeded")
 
     def visit(item, depth):
         nonlocal remaining
         remaining -= 1
-        _need(remaining >= 0 and depth <= 96, "bounded ordinary JSON required")
-        if type(item) is dict:
+        if remaining < 0 or depth > 96:
+            raise ValueError("bounded ordinary JSON required")
+        item_type = type(item)
+        if item_type is dict:
             charge(2 + max(0, len(item) - 1) + len(item))
             for key, child in item.items():
-                _need(type(key) is str, "ordinary string JSON keys required")
+                if type(key) is not str:
+                    raise ValueError("ordinary string JSON keys required")
                 visit(key, depth + 1)
                 visit(child, depth + 1)
-        elif type(item) is list:
+        elif item_type is list:
             charge(2 + max(0, len(item) - 1))
             for child in item:
                 visit(child, depth + 1)
-        elif type(item) is str:
-            charge(len(_scalar_wire(item, byte_budget)))
-        elif item is None or type(item) is bool:
+        elif item_type is str:
+            # Printable ASCII only needs the opening and closing quotes when
+            # it contains neither of the printable JSON escape characters.
+            count = len(item) + 2
+            if (count <= byte_budget and item.isascii() and item.isprintable()
+                    and '"' not in item and "\\" not in item):
+                charge(count)
+            else:
+                charge(len(_scalar_wire(item, byte_budget)))
+        elif item is None or item_type is bool:
             charge(4 if item is None or item is True else 5)
-        elif type(item) is int:
+        elif item_type is int:
             _need(-(1 << 63) < item < (1 << 63), "bounded JSON integer required")
             charge(len(str(item)))
-        elif type(item) is float:
+        elif item_type is float:
             # Source acquisition observations can contain finite timings.
             _need(item == item and abs(item) != float("inf"), "finite JSON number required")
             charge(len(json.dumps(item)))
