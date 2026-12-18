@@ -2485,6 +2485,40 @@ def test_interrupted_first_put_does_not_create_a_proof_selection(tmp_path, monke
     assert LegalProofCache(root=tmp_path).get_by_profile(new.profile).to_dict() == new.to_dict()
 
 
+@pytest.mark.parametrize("subclass", (False, True), ids=("base-record", "record-subclass"))
+def test_disk_put_keeps_verified_snapshot_during_caller_mutation(tmp_path, monkeypatch, subclass):
+    class SuppliedRecord(LegalProofRecord):
+        pass
+
+    record, _, receipt, _, context = _bound_record()
+    cache = LegalProofCache(root=tmp_path)
+    cache.put(record)
+    record_path = tmp_path / "records" / f"{record.content_cid}.json"
+    index_path = tmp_path / "index.json"
+    original_bytes = record_path.read_bytes()
+    original_index = index_path.read_bytes()
+
+    record_type = SuppliedRecord if subclass else LegalProofRecord
+    caller_record = record_type.from_dict(record.to_dict())
+    legacy_index_allowed = cache._legacy_index_allowed
+
+    def mutate_caller_before_disk_write():
+        caller_record.artifact["proof_obligations"][0]["statement"] = "False"
+        return legacy_index_allowed()
+
+    monkeypatch.setattr(cache, "_legacy_index_allowed", mutate_caller_before_disk_write)
+    stored = cache.put(caller_record)
+
+    assert caller_record.artifact["proof_obligations"][0]["statement"] == "False"
+    assert record_path.read_bytes() == original_bytes
+    assert index_path.read_bytes() == original_index
+    assert type(stored) is record_type
+    assert stored.to_dict() == record.to_dict()
+    reopened = LegalProofCache(root=tmp_path).get_by_profile(record.profile)
+    assert reopened.content_cid == record.content_cid
+    assert reopened.theorem_receipt_results(expected_context=context) == (receipt,)
+
+
 def test_record_metadata_error_cannot_remove_a_committed_proof(tmp_path, monkeypatch):
     import os
 
