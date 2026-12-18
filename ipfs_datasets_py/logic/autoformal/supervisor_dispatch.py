@@ -404,6 +404,8 @@ def _reviewed_parent_schema(runtime):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
     inference._validate_parent_typed_structure_profile(runtime.typed_structure_profile)
     inference._validate_parent_candidate_syntax_profile(runtime.candidate_syntax_profile)
+    if runtime.current_physical_corpus_provider is not None:
+        return 'reviewed-source-evaluation-parent/v4'
     return ('reviewed-source-evaluation-parent/v3' if runtime.candidate_syntax_profile is not None else
             'reviewed-source-evaluation-parent/v2' if runtime.typed_structure_profile is not None else
             'reviewed-source-evaluation-parent/v1')
@@ -471,6 +473,39 @@ def _reauthenticate_reviewed_parent_audits(state, request, reference, runtime):
         worker._reviewed_decoder_artifact(worker.CheckpointArtifact.from_dict(descriptor),
             limit=inference.REVIEWED_EVALUATION_OUTPUT_LIMIT, load=False)
 
+def _validate_reviewed_physical_corpus_evaluation(parent, child, request, request_sha256, child_ref):
+    """Join selected parent evidence to the original request and checked child outputs."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    field = "physical_corpus_evaluation"
+    if field in child:
+        raise SupervisorDispatchError("only the original parent may report physical corpus evidence")
+    if "physical_corpus_handoff_sha256" not in request:
+        if field in parent:
+            raise SupervisorDispatchError("unrequested physical corpus evaluation evidence")
+        return None
+
+    evidence = parent.get(field)
+    fields = {"schema", "handoff", "request_sha256", "child_cycle_sha256", "evaluation_artifact", "evaluation_key"}
+    if (type(evidence) is not dict or set(evidence) != fields
+            or evidence["schema"] != "reviewed-source-physical-corpus-evaluation/v1"
+            or evidence["request_sha256"] != request_sha256
+            or evidence["child_cycle_sha256"] != child_ref["sha256"]
+            or evidence["evaluation_artifact"] != child["output_artifacts"]["evaluation"]):
+        raise SupervisorDispatchError("physical corpus evaluation does not bind the original request and child")
+    if any(parent.get(name) != child.get(name) for name in (
+            "inference", "source_bound_evaluation_inputs", "current_admission_sha256")):
+        raise SupervisorDispatchError("physical corpus parent and child evaluation commitments differ")
+    handoff = evidence["handoff"]
+    if (type(handoff) is not dict or set(handoff) != {"receipt", "sha256"}
+            or handoff["sha256"] != request["physical_corpus_handoff_sha256"]):
+        raise SupervisorDispatchError("physical corpus evaluation handoff differs from the requested digest")
+    key = inference._check_reviewed_evaluation_outputs(child, request, physical_corpus_handoff=handoff)
+    if type(key) is not dict or evidence["evaluation_key"] != key:
+        raise SupervisorDispatchError("physical corpus evaluation key differs from the original decoder output")
+    return handoff["sha256"]
+
+
 def execute_reviewed_evaluation_task(task: Mapping[str, Any], *, reviewed_parent_runtime=None) -> dict[str, Any]:
     """Use the normal fixed CLI under the caller's original admitted parent.
 
@@ -495,6 +530,9 @@ def execute_reviewed_evaluation_task(task: Mapping[str, Any], *, reviewed_parent
     if rebound["reviewed_evaluation"] != binding:
         raise SupervisorDispatchError("reviewed task binding changed")
     reference, _raw, request = inference._read_reviewed_evaluation_request(binding["request_artifact"])
+    physical_corpus = "physical_corpus_handoff_sha256" in request
+    if physical_corpus != (runtime.current_physical_corpus_provider is not None):
+        raise SupervisorDispatchError("physical corpus evaluation requires a pinned request and original parent provider")
     # The importer is fixed in this canonical owner; task data cannot select code.
     root = Path(__file__).resolve().parents[3]
     cli_path = root / REVIEWED_EVALUATION_ENTRYPOINT
@@ -522,14 +560,15 @@ def execute_reviewed_evaluation_task(task: Mapping[str, Any], *, reviewed_parent
     parent_path = Path(request["output_directory"]) / "parent-cycle.json"
     child_path = Path(request["output_directory"]) / "cycle.json"
     # These receipts record execution; they cannot grant task-completion authority.
-    def receipt(path):
-        raw = artifacts.read_bytes(path, 1024 * 1024)
+    def receipt(path, limit):
+        raw = artifacts.read_bytes(path, limit)
         value = artifacts.parse_json(raw)
         if type(value) is not dict:
             raise SupervisorDispatchError("reviewed cycle receipt must be an object")
         return value, {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
-    parent, parent_ref = receipt(parent_path)
-    child, child_ref = receipt(child_path)
+    parent_limit = inference.REVIEWED_EVALUATION_OUTPUT_LIMIT if physical_corpus else 1024 * 1024
+    parent, parent_ref = receipt(parent_path, parent_limit)
+    child, child_ref = receipt(child_path, 1024 * 1024)
     if parent.get("child_cycle_artifact") != child_ref:
         raise SupervisorDispatchError("parent receipt does not bind the exact child cycle bytes")
     false_claims = ("training_executed", "admitted", "model_quality_qualified", "legal_meaning_verified",
@@ -558,13 +597,16 @@ def execute_reviewed_evaluation_task(task: Mapping[str, Any], *, reviewed_parent
     # The final original Source callback can change files after receipt reads.
     # Recheck all child outputs and both exact receipts after that callback.
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
-    for value in (parent, child):
-        inference._check_reviewed_evaluation_outputs(value, request)
     if parent["output_artifacts"] != child["output_artifacts"]:
         raise SupervisorDispatchError("parent receipt does not bind the exact child output descriptors")
-    for descriptor in (child_ref, parent_ref):
-        worker._reviewed_decoder_artifact(worker.CheckpointArtifact.from_dict(descriptor),
-                                         limit=1024 * 1024, load=False)
+    handoff_sha256 = _validate_reviewed_physical_corpus_evaluation(parent, child, request, reference.sha256, child_ref)
+    if physical_corpus:
+        inference._check_reviewed_evaluation_lifecycle(request)
+    else:
+        for value in (parent, child):
+            inference._check_reviewed_evaluation_outputs(value, request)
+    for descriptor, limit in ((child_ref, 1024 * 1024), (parent_ref, parent_limit)):
+        worker._reviewed_decoder_artifact(worker.CheckpointArtifact.from_dict(descriptor), limit=limit, load=False)
     _reauthenticate_reviewed_parent_audits(audit_state, request, reference, runtime)
     if hashlib.sha256(artifacts.read_bytes(cli_path, 1024 * 1024)).hexdigest() != expected:
         raise SupervisorDispatchError("fixed reviewed CLI source changed after final callback")
@@ -582,4 +624,7 @@ def execute_reviewed_evaluation_task(task: Mapping[str, Any], *, reviewed_parent
             parent_schema=parent['schema'], audit_artifacts=audit_state['artifacts'],
             parent_audits_recomputed=True, audit_scope='source_bound_syntax_DATA_only',
             native_proof_verified=False, legal_meaning_verified=False)
+    if handoff_sha256 is not None:
+        result.update(schema="supervisor-reviewed-source-evaluation-result/v3", parent_schema=parent["schema"],
+                      physical_corpus_handoff_sha256=handoff_sha256)
     return result
