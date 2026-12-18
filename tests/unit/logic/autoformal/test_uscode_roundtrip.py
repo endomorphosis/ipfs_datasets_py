@@ -1103,3 +1103,112 @@ def test_guard_rejects_prediction_for_another_source_and_retains_no_output():
     assert counts["validation"]["third"]["forward_exact"]==1
     with pytest.raises(ValueError,match="different paired prediction"):
         p._chain_guard_tables([r],{"greedy":[dict(good,id="wrong")]},{})
+
+
+@pytest.mark.parametrize("text,choice", [
+    ("A tomato is a fruit.","inPossible"), ("No tomato is a vegetable.","allOut"),
+    ("Some fruit is not an apple.","someOut"), ("If a café is open; or","inPossible"),
+    ("For purposes of this paragraph, every item is an article.","allIn"),
+    ("One agency was active.","someIn"), ("Each item is not covered.","outPossible"),
+    ("The plant has an owner.","inPossible"), ("If the customer is not present—","outPossible"),
+])
+def test_classification_copies_all_words_and_retains_the_alternatives(text,choice):
+    proposal=p._class_rule(text)
+    fields=p._class_fields(text,proposal)
+    assert fields[-1]==choice and p._CLASS_READINGS[choice]==proposal["readings"]
+    term=p.class_term(fields)
+    assert p.parse_class_term(term)==fields and p.class_prose(term)==text
+    row={"id":"usc01.xml:1:0","wording":text,"term":term}
+    forward=p._class_pair(row,"encode")
+    reverse=p._class_pair(row,"decode")
+    assert forward["source"]==reverse["target"] and forward["target"]==reverse["source"]
+    tokens=forward["source"].split()
+    assert not set(tokens).intersection(p._CLASS_MARKS)
+    assert not any(x.startswith("read") for x in tokens)
+    for pair in (forward,reverse):
+        assert pointer.tokenize(pair["source"])==pair["source"].split()
+    assert p._class_output(forward["target"].split(),"encode",p._class_stream(text,"encode")[1])==term
+
+
+def test_classification_requires_emitted_readings_even_with_perfect_source_copy(monkeypatch):
+    text="A tomato is not an apple."
+    term=p.class_term(p._class_fields(text,p._class_rule(text)))
+    correct,table=p._class_stream(term,"decode")
+    incorrect=correct.split()[:-1]+["readinPossible"]
+    def no_answer(*args,**kwargs):
+        raise AssertionError("no proposal lookup")
+    monkeypatch.setattr(p.source,"predication",no_answer)
+    plain,_=p._class_stream(text,"encode")
+    changed=p._class_output(incorrect,"encode",table)
+    assert changed!=term and p.class_prose(changed)==p._class_output(plain.split(),"decode",table)==text
+    for broken in (incorrect[:-1],incorrect[1:],incorrect+["readallOut"],
+                   [t for t in incorrect if t!="openSubject"],["chunk","missing"]+incorrect):
+        with pytest.raises(ValueError):
+            p._class_output(broken,"encode",table)
+    for code in (term+" -- drop",term+"\n",term.replace("outPossible","other"),term+term):
+        with pytest.raises(ValueError):
+            p.parse_class_term(code)
+
+
+def test_exposure_is_additive_for_the_literal_opposition_example_titles():
+    assert p._EXPOSURE<p._CLASS_EXPOSURE and {"usc21.xml","usc26.xml","usc29.xml","usc49.xml"}<=p._CLASS_EXPOSURE
+    def sample(r,d):
+        return dict(source=r["id"]+"x",target=r["id"]+"y")
+    item={"id":"u","source":"u","member":"usc26.xml","normalized":"A tomato is not a tomato.","split":"validation"}
+    assert list(p._definition_roster([item],pair=sample,exposure=p._CLASS_EXPOSURE))[0][1]=="exposed_title"
+    item["split"]="train"
+    assert list(p._definition_roster([item],pair=sample,exposure=p._CLASS_EXPOSURE))[0][1] is None
+
+
+def test_class_reading_schedule_caps_singletons_without_changing_step_budget():
+    rows=[]
+    for i in range(22):
+        text="Some fruit is not a vegetable." if i==0 else "An apple is a fruit."
+        f=p._class_fields(text,p._class_rule(text))
+        rows.append(dict(id=str(i),wording=text,term=p.class_term(f),choice=f[-1],split="train",negative=i==0))
+    once=p._class_schedule(rows,"once")
+    visits=p._class_schedule(rows,"readings")
+    assert visits[:len(once)]==once and len(visits)==len(p._class_schedule(rows,"uniform"))==2*len(once)
+    assert sum(x["target"]==once[0]["target"] for x in visits)==5
+    assert len({x["id"] for x in visits})==len(visits)
+    with pytest.raises(ValueError):
+        p._class_schedule([dict(rows[0],split="validation")],"readings")
+
+
+def test_class_grammar_ranks_six_options_without_selecting_on_reference():
+    for text in ("No tomato is a vegetable.", "A tomato is a fruit.", "If the café is not an office."):
+        expected=p.class_term(p._class_fields(text,p._class_rule(text)))
+        for value,direction,answer in ((text,"encode",expected),(expected,"decode",text)):
+            stream,table,options,control=p._class_language(value,direction)
+            assert control==answer and stream and len(options)==6
+            values=[p._class_output(opt.split(),direction,table) for opt in options]
+            assert control in values and len(set(values))==len(options)
+            if direction=="encode":
+                assert all(p.class_prose(v)==text for v in values)
+                assert {p.parse_class_term(v)[-1] for v in values}==set(p._CLASS_READINGS)
+
+
+def test_class_schedule_for_articles_retains_the_auxiliary_distinction():
+    rows=[]
+    for i,text in enumerate(("The plant has a branch.", "The plant is a branch.", "No tree has a flower.")):
+        f=p._class_fields(text,p._class_rule(text))
+        assert (f[5]=="a ")==(" is " in text)
+        rows.append(dict(id=str(i),wording=text,term=p.class_term(f),choice=f[-1],split="train",negative=i==2))
+    a=p._class_schedule(rows,"articles")
+    assert a[:6]==p._class_examples(rows) and len(a)==len(p._class_schedule(rows,"uniform"))==12
+    assert {v["id"].split("/")[2] for v in a[6:]}=={"0","1","2"}
+
+
+@pytest.mark.parametrize("schedule",["readings","articles","verbs"])
+def test_class_schedule_balances_infrequent_verbs_with_bounded_revisits(schedule):
+    rows = []
+    for i, verb in enumerate(["had"] + 24*["has"]):
+        text = f"The plant {verb} a branch."
+        fields = p._class_fields(text,p._class_rule(text))
+        rows.append(dict(id=str(i),wording=text,term=p.class_term(fields),choice=fields[-1],
+                         split="train",negative=False))
+    base = p._class_examples(rows)
+    selected = p._class_schedule(rows,schedule)
+    assert selected[:len(base)]==base and len(selected)==2*len(base)
+    assert len({s["id"] for s in selected})==len(selected)
+    assert sum(s["target"]==base[0]["target"] for s in selected)==(5 if schedule=="verbs" else 2)

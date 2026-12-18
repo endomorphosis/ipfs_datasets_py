@@ -2,6 +2,14 @@
 
 ## USLM 119-102
 
+[Classification training](TRAINING_HISTORY.md#classification-decoder)
+selected fit 13, width 32, across 23 validation records. The free
+decoder reconstructed 693/694 validation, 434/434 canary and 330/330
+holdout pairs. The deterministic rule matched all three partitions.
+Check the free article error separately. The proof cache supported
+51 fixed-goal updates. None of the three checked translation updates
+improved exact agreement over its matched control.
+
 Run `class-contexts` after `part-census`. On 119-102 all 21,767 sites
 and 5,295 pairs matched Lean. Seven literal oppositions occur on
 different paths. Under simultaneous activation with a single subject

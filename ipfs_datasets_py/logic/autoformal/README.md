@@ -6,6 +6,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Classification training](docs/guides/uscode_source_coordinates.md#reconstructing-classification-alternatives)
+preserves competing readings in a reversible Lean expression.
+Compare both reconstruction directions, conditional conflict
+feedback and two proofs of the same statement.
+
 Compare [branch assumptions on classifications](docs/guides/uscode_source_coordinates.md#testing-branch-assumptions-on-classifications)
 with `class-contexts`. This keeps competing proofs, nonvacuous models
 and conditional contradictions without requiring independent review.

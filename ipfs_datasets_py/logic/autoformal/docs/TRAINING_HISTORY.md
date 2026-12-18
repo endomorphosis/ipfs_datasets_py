@@ -1,5 +1,116 @@
 # Training and experiment history
 
+## Classification decoder
+
+The [release commands](guides/uscode_source_coordinates.md#reconstructing-classification-alternatives)
+bind 21,767 U.S. Code 119-102 classification occurrences to hypotheses.
+Exclusions account for 3,580 without binding, 1,494 from exposed titles,
+1,564 overlaps, 21 input aliases and 908 redundant cluster members.
+The manifest identifies the ten development titles. No validation,
+canary or holdout member receives gradients. Training has 12,742
+examples with 630 negatives and just one `someOut` example.
+
+One direction predicts a Lean constructor and the other reconstructs
+the wording. Each preserves local literals. The sequences have at
+most 12 and 18 tokens with the source dictionary available. The
+loss is nats per dictionary or control token with teacher forcing.
+Steps are incremental. Throughput counts repeated directional
+examples per training-stage second on one CPU thread.
+
+### Development results
+
+Validation has 694 examples, 25 negative and 27 with a single
+proposed reading. Sign and quantifier errors count generated
+programs only. A missing program always fails the exact test.
+
+| Fit | Width | Schedule | Steps | Forward | Inverse | Both | Negative both | Singleton both | Sign errors | Same-sign reading errors | Wrong roles with words intact | Forward / inverse loss | Examples/s |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| 01 | 8 | once | 400 | 243 | 0 | 0 | 0 | 0 | 14 | 8 | 7 | 0.635395 / 1.139526 | 2130 |
+| 02 | 8 | once | 1200 | 587 | 329 | 320 | 0 | 0 | 24 | 22 | 23 | 0.290354 / 0.668274 | 2281 |
+| 03 | 16 | once | 1600 | 647 | 660 | 629 | 0 | 9 | 25 | 14 | 33 | 0.120769 / 0.207768 | 2245 |
+| 04 | 16 | uniform | 1536 | 658 | 683 | 649 | 0 | 16 | 25 | 4 | 23 | 0.109384 / 0.192787 | 2286 |
+| 05 | 16 | polarity | 1536 | 679 | 679 | 670 | 23 | 21 | 2 | 3 | 6 | 0.104301 / 0.191892 | 2426 |
+| 06 | 16 | readings | 1536 | 661 | 689 | 659 | 4 | 23 | 21 | 4 | 24 | 0.107539 / 0.193325 | 2195 |
+| 07 | 32 | once | 1600 | 676 | 692 | 674 | 19 | 10 | 4 | 13 | 18 | 0.027555 / 0.069822 | 2049 |
+| 08 | 32 | readings | 1536 | 693 | 693 | 692 | 24 | 27 | 0 | 0 | 1 | 0.019428 / 0.058675 | 2148 |
+| 09 | 32 | uniform | 1536 | 689 | 692 | 687 | 23 | 23 | 0 | 4 | 5 | 0.018896 / 0.058784 | 1998 |
+| 10 | 32 | articles | 1536 | 689 | 694 | 689 | 25 | 23 | 2 | 2 | 5 | 0.019072 / 0.055530 | 2105 |
+| 11 | 32 | articles | 1536 | 693 | 694 | 693 | 25 | 27 | 0 | 0 | 1 | 0.016788 / 0.056364 | 2004 |
+| 12 | 32 | uniform | 1536 | 693 | 694 | 693 | 25 | 27 | 0 | 0 | 1 | 0.017005 / 0.056393 | 2158 |
+| 13 | 32 | verbs | 1024 | 693 | 694 | 693 | 25 | 27 | 0 | 0 | 1 | 0.015874 / 0.055057 | 2055 |
+| 14 | 32 | uniform | 1024 | 693 | 694 | 693 | 25 | 27 | 0 | 0 | 1 | 0.015990 / 0.055433 | 1961 |
+
+The shared optimizer used widths 8, 16 and 32 with 28,206, 56,862
+and 118,782 parameters respectively. The latter fits tested revisits
+balanced by reading set, article and verb against uniform repetitions
+from the same parent. Fit 06 initially stopped before training on a
+missing counter entry. The corrected run uses a zero default. The
+14 completed fits took 570.5 training seconds and 701.1 seconds
+including their evaluation stages. Removing the copy operation or
+zeroing the head yielded zero exact pairs in each 32-example probe.
+
+### Reusing checked classification proofs
+
+For each parent, the final training stage contained 3,185 examples.
+The contrast filter retained 1,540 including 151 negatives and 1,445
+ambiguous examples. Another 1,645 lacked two eligible alternatives.
+No label was forced on them. Each retained example provided two
+directions with two alternatives each, or 6,160 comparisons per
+experiment. Opposite readings must conflict for a shared property
+on one active subject. Each side must be attainable alone. The
+same-direction quantifiers can agree, so we leave them open.
+
+| Parent | Check | Both | Forward / inverse loss |
+|---|---|---:|---|
+| 08 | matched | 692 | 0.018982 / 0.058642 |
+| 08 | checked | 692 | 0.018865 / 0.058613 |
+| 08 | half | 692 | 0.018907 / 0.058625 |
+| 07 | matched | 678 | 0.026690 / 0.067924 |
+| 07 | checked | 678 | 0.026771 / 0.067866 |
+| 07 | half | 678 | 0.026698 / 0.067881 |
+| 13 | matched | 693 | 0.015946 / 0.055293 |
+| 13 | checked | 693 | 0.015871 / 0.055331 |
+| 13 | half | 693 | 0.015898 / 0.055310 |
+
+Each matched update uses the same examples, seed and order with zero
+reward weight. The checked update uses a pairwise expected reward
+weighted by 0.1. Half averages those two endpoints with no further
+updates. The three comparisons took 161.5, 159.6 and 168.0 seconds
+including preparation. None improved exact accuracy over its matched
+control. The small differences in summed loss went in both directions.
+
+Fit 08 supplied the training-only proof sample. Of 58 attempts, 51
+reconstructed both ways. Lean checked two proofs of the same goal
+per eligible expression and three general lemmas. Each proof assumes
+a single nonempty subject. The probability of reusing the checked
+33-byte proof rose from 0.50 to 0.77347 over 51 updates. The other
+proof used 96 bytes. Only completed proofs of that fixed goal
+received the length score 1024 / (1024 + proof bytes). This policy
+changes proof selection only.
+
+### Frozen results
+
+Replaying all 23 validation records selected fit 13 without the
+pairwise update. The proof policy supplied the shorter proof.
+All 1,458 distinct exact forward occurrences across the three arms
+matched Lean readback. Lean reported 1,461 empty axiom dependencies
+including the three general lemmas. Evaluation took 376.9 seconds.
+
+| Split | Free exact both | Grammar ranked both | Deterministic both | Forward / inverse loss for free model |
+|---|---:|---:|---:|---|
+| Validation | 693/694 | 694/694 | 694/694 | 0.015874 / 0.055057 |
+| Canary | 434/434 | 434/434 | 434/434 | 0.014921 / 0.054338 |
+| Holdout | 330/330 | 330/330 | 330/330 | 0.014923 / 0.053996 |
+
+The sole free miss detached an article after “had” despite preserving
+the words. The initial evaluation compiled only the exact version
+supplied by the two controls for that occurrence. The holdout
+contains 13 negatives and 11 singleton reading sets. Neither
+existential-only set occurs there. The deterministic control uses
+the target rule. These measurements concern weak-label reconstruction.
+They do not establish a correct reading of the Code, the truth of a
+classification or independence from the source grammar.
+
 ## Modal chain decoder
 
 The [commands](guides/uscode_source_coordinates.md#training-the-modal-chain-decoder)

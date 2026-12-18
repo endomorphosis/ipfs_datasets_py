@@ -2,6 +2,15 @@
 
 ## Alternative readings and proofs without review
 
+`prepare_class_pairs` reopens local occurrences, all quantifier
+choices and the source split, then excludes exposed and overlapping
+inputs. `train_class_model` reuses the bidirectional copy optimizer.
+`train_class_updates` consumes finite witnesses and conditional
+conflict proofs from `class-contexts`. `learn_class_strategies`
+updates a separate policy on two proofs of a fixed goal. The
+evaluation replays both policies, locks one checkpoint on validation
+and distinguishes each arm's actual outputs from the compiled union.
+
 The class context comparison reuses the open-world Boolean checker
 and 78 prior Lean propositions. It varies local activation separately
 from the relation between properties. For each of ten hypotheses

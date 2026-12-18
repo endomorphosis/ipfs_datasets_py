@@ -518,3 +518,83 @@ def test_clause_proof_strategy_eligibility_binds_both_directions_and_exact_term(
     assert len(goals)==2 and not raw and not failures[0]["arms"]["train"]["expected_proofs"]
     with pytest.raises(ValueError):
         pr._chain_sample([dict(r,split="canary")])
+
+
+def _class_case(text):
+    p = pr.pairs
+    q = p._class_rule(text)
+    f = p._class_fields(text,q)
+    return dict(id="usc01.xml:1:0",source="usc01.xml:1:0",wording=text,term=p.class_term(f),
+        choice=f[8],readings=q["readings"],negative=q["negated"] or q["determiner"]=="no",
+        split="train",context_sha256="8"*64,observed_sha256="9"*64,kind="s",flags=0,
+        prefix=bool(f[0]),grouped=False,container="content")
+
+
+def _class_frames():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+
+    model = c._categorical_comparison()
+    args = {}
+    for p,q in (("inclusion","exclusion"),("exclusion","inclusion")):
+        v,_ = c.prepare_classification_checks(c._gated_request(p,q))
+        args[p+"/"+q] = dict(contexts=v["contexts"],proofs=v["claims"])
+    return dict(arguments=args,controls=model["witnesses"],
+                profiles=c._predication_profiles(model)["one/same"]["pairs"])
+
+
+def test_class_reward_checks_every_quantifier_and_never_forces_an_alternative():
+    from copy import deepcopy
+    p=pr.pairs
+    frames=_class_frames()
+    first=_class_case("A tomato is a fruit.")
+    cert=pr._class_witness(frames,"inPossible","outPossible")
+    assert len(cert["quantifiers"])==4 and len(cert["observations"])==2
+    assert "meaning_bridge" in cert["premise_ids"] and not cert["unconditional_conflict"]
+    assert pr._class_witness(frames,"inPossible","someIn") is None
+    vocab=set(p._CLASS_LEXEMES.values())|{"read"+k for k in p._CLASS_READINGS}
+    for pair in p._class_examples([first]):
+        vocab.update(pair["source"].split()+pair["target"].split())
+    samples,cache,counts=pr._class_controls([first],frames,vocab)
+    assert counts["used"]==1 and counts["same_direction_kept_open"]==2
+    assert len(samples)==2 and all(len({v["target"],*v["rejected"]})==3 for v in samples)
+    assert all(c["proof"] for c in cache[first["id"]]["comparisons"])
+    for r in (dict(first,split="validation"),dict(first,readings=["inside"]),dict(first,wording="Some fruit is ripe.")):
+        with pytest.raises(ValueError):
+            pr._class_controls([r],frames,vocab)
+    bad=deepcopy(frames)
+    bad["profiles"]["inside/outside"]["incompatible"]=False
+    with pytest.raises(ValueError):
+        pr._class_witness(bad,"inPossible","outPossible")
+    bad=deepcopy(frames)
+    bad["arguments"]["inclusion/exclusion"]["contexts"]["exactly_one"]["witness"]=None
+    with pytest.raises(ValueError):
+        pr._class_witness(bad,"inPossible","outPossible")
+    with pytest.raises(ValueError):
+        pr._class_controls([first],frames,set())
+
+
+def test_class_length_policy_has_a_fixed_goal_and_requires_both_directions():
+    p=pr.pairs
+    row=_class_case("No tomato is a vegetable.")
+    obs=dict(id=row["id"],row_sha256=pr.sha(pr.wire(row)),source_bound=True,encode_exact=True,decode_exact=True)
+    for d,a,b in (("encode","wording","term"),("decode","term","wording")):
+        obs[d]=dict(generated=True,ended=True,value=row[b],tokens=p._class_pair(row,d)["target"].split(),
+            target_access=False,input_sha256=pr.sha(row[a].encode()))
+    def make(data):
+        result=p._class_module([row],{"train":[data]},strategies=True)
+        return pr._strategy_bindings([row],[data],*result,declare=lambda r,t:p._class_declaration(r,t,strategies=True),
+            module="USCodeClassDecoder",goal=p._CLASS_GOAL,bodies=p._CLASS_BODIES)
+    code,checks,attempts,expected=make(obs)
+    assert len(checks)==5 and code.count(p._CLASS_GOAL)==2 and row["wording"].encode() in expected
+    policy=pr._strategy_policy(attempts,proof_pin="a"*64,binary_pin="b"*64,
+                               design={"eligible":1},bodies=p._CLASS_BODIES)
+    assert policy["after"]["reuse"]>policy["after"]["unfold"] and policy["updates"]==1
+    with pytest.raises(ValueError):
+        make(dict(obs,encode=dict(obs["encode"],target_access=True)))
+    bad=dict(obs["decode"],generated=False,ended=False)
+    del bad["value"]
+    _,checks,attempts,expected=make(dict(obs,decode=bad,decode_exact=False))
+    assert not expected and not attempts[0]["bindings"] and len(checks)==3
+    with pytest.raises(ValueError):
+        pr._strategy_policy(attempts,proof_pin="a"*64,binary_pin="b"*64,
+                            design={"eligible":1},bodies=p._CLASS_BODIES)

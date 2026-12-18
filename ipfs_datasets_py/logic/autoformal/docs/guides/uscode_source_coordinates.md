@@ -2215,6 +2215,95 @@ the comparison module. The old and new producer commitments are
 checked against their own files or receipts before comparing every
 other model field. The old receipt is unchanged.
 
+## Reconstructing classification alternatives
+
+Use the same `census` argument array as above and `hf` from the pinned
+source partition commands. Give each fit a fresh directory.
+
+```bash
+contexts=("${census[@]}" --class-contexts "$OUT/class-contexts"
+    --class-contexts-sha256 "$(file_pin "$OUT/class-contexts/receipt.json")")
+"${usc[@]}" class-pairs "${contexts[@]}" "${hf[@]}" --out "$OUT/class-pairs"
+class_pairs=("${hf[@]}" --pairs "$OUT/class-pairs"
+    --pairs-sha256 "$(file_pin "$OUT/class-pairs/manifest.json")")
+class_runs=()
+class_parent() {
+  parent=()
+  if [[ "$1" != - ]]; then
+    local file="$OUT/class-fit-$1/report.json"
+    parent=(--parent-report "$file" --parent-sha256 "$(file_pin "$file")")
+  fi
+}
+while read -r id width epochs seed schedule start; do
+  class_parent "$start"
+  folder="$OUT/class-fit-$id"
+  "${usc[@]}" fit-classes "${class_pairs[@]}" --epochs "$epochs" --hidden "$width" \
+    --seed "$seed" --schedule "$schedule" "${parent[@]}" --out "$folder" || exit 1
+  class_runs+=(--entry "$folder/report.json" "$(file_pin "$folder/report.json")")
+done <<'EOF'
+01 8 1 1729 once -
+02 8 3 1739 once 01
+03 16 4 1729 once -
+04 16 3 1811 uniform 03
+05 16 3 1811 polarity 03
+06 16 3 1811 readings 03
+07 32 4 1729 once -
+08 32 3 1811 readings 07
+09 32 3 1811 uniform 07
+10 32 3 1811 articles 07
+11 32 3 1821 articles 08
+12 32 3 1821 uniform 08
+13 32 2 1831 verbs 11
+14 32 2 1831 uniform 11
+EOF
+class_training=("${contexts[@]}" "${class_pairs[@]}")
+while read -r id start; do
+  class_parent "$start"
+  folder="$OUT/class-update-$id"
+  "${usc[@]}" update-classes "${class_training[@]}" "${parent[@]}" \
+    --epochs 1 --reward-weight 0.1 --seed 1729 --out "$folder" || exit 1
+  class_runs+=(--updates "$folder/report.json" "$(file_pin "$folder/report.json")")
+done <<'EOF'
+01 08
+02 07
+03 13
+EOF
+class_parent 08
+proof="$OUT/class-strategies"
+policy="$OUT/class-policy"
+"${usc[@]}" prove-class-strategies "${class_training[@]}" "${parent[@]}" --out "$proof"
+evidence_pin=$(file_pin "$proof/receipt.json")
+"${usc[@]}" learn-class-strategies "${class_training[@]}" "${parent[@]}" \
+  --evidence "$proof" --evidence-sha256 "$evidence_pin" --out "$policy"
+"${usc[@]}" evaluate-classes "${class_training[@]}" "${class_runs[@]}" \
+  --proof-policy "$proof" "$evidence_pin" "$policy/policy.json" "$(file_pin "$policy/policy.json")" \
+  --out "$OUT/class-evaluation"
+```
+
+A forward example receives lexical pieces, punctuation and a local
+dictionary of the visible words. It emits five boundaries and one of
+six reading sets. For example, “A tomato is a fruit” retains both
+universal inclusion and existential membership. It implies no claim
+about vegetables. Inverse generation starts with the constructor
+including its literals. This tests structure and wording, with no
+assumption of independently established meanings.
+
+Inspect the decisions and cluster exclusions before using a split.
+Each training continuation reopens its actual parent. The proof
+feedback runs reuse the pinned common-property conflict and both
+live one-subject observations. Check `certificates.json` for every
+rewarded comparison. No reward is attached to changing a universal to an
+existential on the same side of the comparison.
+
+The [training table](../TRAINING_HISTORY.md#classification-decoder)
+records every candidate. The evaluator recreates every validation
+prediction, commits the selection to `lock.json`, then reads the two
+reserved partitions. For each occurrence `attempts.json` identifies
+the arms which produced the exact forward term. An entry in
+`observed.tsv` can come solely from the deterministic control.
+The grammar fixes boundaries and scores up to six alternatives.
+Compare the greedy predictions separately.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

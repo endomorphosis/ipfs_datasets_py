@@ -750,7 +750,7 @@ def _definition_pair(row, direction):
     return {"id": row["id"]+"/"+direction, "direction": direction, "source": source, "target": stream}
 
 
-def _definition_roster(pool, *, pair=_definition_pair):
+def _definition_roster(pool, *, pair=_definition_pair, exposure=_EXPOSURE):
     """Remove whole cross-partition similarity components before exposure and deduplication."""
     by_source = {}
     for row in pool:
@@ -762,7 +762,7 @@ def _definition_roster(pool, *, pair=_definition_pair):
     for row in pool:
         key = clusters[row["source"]]
         owners[key].add(row["split"])
-        if row["member"] in _EXPOSURE:
+        if row["member"] in exposure:
             touched.add(key)
         if "unsupported" in row:
             continue
@@ -1142,6 +1142,8 @@ def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, ep
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
     if alphabet_check is not None:
         settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
+    if schema==_CLASS_FIT:
+        settings["slot_policy"]+=" with visible determiners, copulas and auxiliary spellings"
     if schema==_CHAIN_FIT:
         settings["slot_policy"]+=" with competing cuts from punctuation, subject shape and modal spellings"
     if schema==_QUANTITY_FIT:
@@ -4600,10 +4602,10 @@ def _screen_modal_pair(item,counts,pair,budget_error):
         item["unsupported"]=str(exc)
 
 
-def _save_modal_pairs(out,partitions,pool,counts,groups,pair):
+def _save_modal_pairs(out,partitions,pool,counts,groups,pair,*,exposure=_EXPOSURE):
     out.mkdir(parents=True,exist_ok=False)
     with (out/"decisions.jsonl").open("xb") as f:
-        for row,reason in _definition_roster(pool,pair=pair):
+        for row,reason in _definition_roster(pool,pair=pair,exposure=exposure):
             counts["screened"]+=1
             f.write(wire(dict(id=row["id"],split=row["split"],cluster=row["cluster"],decision=reason or "selected")))
             if reason:
@@ -4621,6 +4623,10 @@ def _save_modal_pairs(out,partitions,pool,counts,groups,pair):
             elif "quantity" in row:
                 counts[split+":arity:"+str(row["arity"])]+=1
                 counts[split+":continuation"]+=int(row["continuation"])
+            elif "choice" in row:
+                counts[split+":choice:"+row["choice"]]+=1
+                counts[split+":negative"]+=int(row["negative"])
+                counts[split+":prefix"]+=int(row["prefix"])
             elif "modes" in row:
                 counts[split+":mixed"]+=int(len(set(row["modes"]))>1)
             else:
@@ -5036,8 +5042,8 @@ def _quantity_module(rows,forecasts,*,strategies=False,recipe="reuse"):
     return _packet_module(rows,forecasts,strategies,recipe,_quantity_stream,_quantity_output,quantity=True)
 
 
-def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,chain=False):
-    require(not (quantity and chain),"ambiguous decoder")
+def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,chain=False,classes=False):
+    require(sum((quantity,chain,classes))<=1,"ambiguous decoder")
     decoder="USCodeQuantityDecoder" if quantity else "USCodeAttributionDecoder"
     module=decoder+".lean"
     declare=_quantity_declaration if quantity else _attr_declaration
@@ -5049,6 +5055,11 @@ def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,cha
         module=decoder+".lean"
         paths={decoder+"."+k:module for k in ("common","incompatible")}
         code=[_CHAIN_LEAN]
+    if classes:
+        decoder,declare="USCodeClassDecoder",_class_declaration
+        module=decoder+".lean"
+        paths={decoder+"."+k:module for k in ("oneSubject","packetAgreement","opposite")}
+        code=[_CLASS_LEAN]
     expected=bytearray()
     require(rows and forecasts and all(len(v)==len(rows) for v in forecasts.values())
             and len({r["id"] for r in rows})==len(rows),"invalid packet predictions")
@@ -5077,6 +5088,8 @@ def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,cha
         wanted=(6 if strategies else 5)*len(items)+4
     if chain:
         wanted=(1+int(strategies))*len(items)+2
+    if classes:
+        wanted=(1+int(strategies))*len(items)+3
     require(len(paths)==wanted,"lost decoder theorem")
     blocks=[]
     for i in range(0,len(items),32):
@@ -5092,14 +5105,16 @@ def _attr_check(inputs,exe,binaries,code,paths,expected,*,out):
     return _packet_check(inputs,exe,binaries,code,paths,expected,out=out,quantity=False)
 
 
-def _packet_check(inputs,exe,binaries,code,paths,expected,*,out,quantity,chain=False):
+def _packet_check(inputs,exe,binaries,code,paths,expected,*,out,quantity,chain=False,classes=False):
     from . import uscode_definitions as defs
 
     decoder="USCodeQuantityDecoder" if quantity else "USCodeAttributionDecoder"
     reader=_quantity_decoder_readback if quantity else _attr_readback
     message="checked quantity roles\n" if quantity else "checked attribution roles\n"
+    require(sum((quantity,chain,classes))<=1,"ambiguous packet")
+    if classes:
+        decoder,reader,message="USCodeClassDecoder",_class_decoder_readback,"checked class readings\n"
     if chain:
-        require(not quantity,"ambiguous packet")
         decoder,reader,message="USCodeChainDecoder",_chain_decoder_readback,"checked modal sites\n"
     build=defs._import_local(inputs,code,paths,executable=exe,binaries=binaries,
                              module=decoder,out=out)
@@ -6923,3 +6938,592 @@ def audit_chain_predictions(directory,*,manifest_sha256,partitions,evaluation,ev
                     "under an identification and does not establish inconsistency of the law."}
     (out/"receipt.json").write_bytes(wire(result))
     return result
+
+
+_CLASS_COHORT = "legal-uslm-class-pairs/v1"
+_CLASS_FIT = "legal-uslm-class-copy/v1"
+_CLASS_FIELDS = ("prefix","determiner","subject","verb","negation","article","property","ending","choice")
+_CLASS_READINGS = {
+    "allIn": ["inclusion"], "allOut": ["exclusion"], "someIn": ["inside"], "someOut": ["outside"],
+    "inPossible": ["inclusion","inside"], "outPossible": ["exclusion","outside"],
+}
+_CLASS_PATTERN = re.compile("statedAs " + ("("+_LIST_STR+") ")*8 + r"\.(\w+)\Z")
+# Literal spellings are observable in both directions. These symbols never
+# assert a sign, quantifier, role, subject identity or semantic equivalence.
+_CLASS_LEXEMES = {w:"surface"+str(i) for i,w in enumerate(
+    v for s in ("a ","an ","the ","each ","every ","any ","all ","such ","one ","some ","no ",
+                "at least one ","not "," is "," are "," was "," were "," has "," have "," had ")
+    for v in (s, s[:1].upper()+s[1:] if s[0]!=" " else " "+s[1:].capitalize()))}
+_CLASS_MARKS = ("openHead","openSubject","openVerb","openObject","closeObject")
+# These four additional titles supplied the first examples of pairs with
+# literally opposing words. Do not use them in a protected evaluation.
+_CLASS_EXPOSURE = _EXPOSURE | {"usc21.xml","usc26.xml","usc29.xml","usc49.xml"}
+
+
+def _class_fields(text, proposal):
+    spans = proposal["positions"]
+    def word(k):
+        return text[slice(*spans[k])] if k in spans else ""
+    choice, = [k for k,v in _CLASS_READINGS.items() if v == proposal["readings"]]
+    return [*(word(k) for k in ("context","determiner","subject")), " "+word("verb")+" ",
+            word("negation"), word("article"), word("property"), word("end"), choice]
+
+
+def class_term(fields):
+    """Emit a finite Lean grammar. Binding the claimed alternatives to the source is a separate test."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+    require(type(fields) is list and len(fields)==9 and all(type(x) is str for x in fields),
+            "expected eight spans and a reading set")
+    lead, det, subject, verb, neg, article, prop, tail, choice = fields
+    require(choice in _CLASS_READINGS and (not det or source._PREDICATE_HEAD.fullmatch(det)) and
+            verb in _CLASS_LEXEMES and verb.startswith(" ") and verb.endswith(" ") and
+            neg in ("","not ","Not ") and article in ("","a ","A ","an ","An ") and
+            (not lead or lead.endswith(" ")) and subject.strip() and prop.strip() and
+            (not tail or source._CHAIN_STOP.fullmatch(tail)) and
+            len("".join(fields).encode()) <= 40000 and not re.search(r"[\x00-\x1f]","".join(fields)),
+            "invalid local classification")
+    return "statedAs "+" ".join(map(string, fields[:8]))+" ."+choice
+
+
+def parse_class_term(value):
+    require(type(value) is str and len(value.encode()) < 85000, "bounded classification required")
+    hit = _CLASS_PATTERN.fullmatch(value)
+    require(hit, "expected local class constructor")
+    fields = [*map(json.loads,hit.groups()[:8]),hit[9]]
+    require(class_term(fields)==value, "noncanonical class expression")
+    return fields
+
+
+def class_prose(value):
+    return "".join(parse_class_term(value)[:8])
+
+
+def _class_pieces(text):
+    """Split only at observable candidate boundaries. No proposal, term or context join is consulted."""
+    from . import legal_flat_scope_dependencies_v3 as flat
+    require(type(text) is str and 0 < len(text.encode()) <= flat.MAX_SOURCE_BYTES
+            and not re.search(r"[\x00-\x1f]",text), "invalid classification spelling")
+    protected, errors = flat._protect(text)
+    require(not errors, "unclosed protected literal")
+    mask = flat._mask(text, protected)
+    hit = source._PREDICATE_AUX.search(mask)
+    require(hit and hit.start()>1 and text[hit.start()-1]==" " and
+            text[hit.end():hit.end()+1]==" ", "missing class verb")
+    a, b = hit.start()-1, hit.end()+1
+    starts = {0, *(m.end() for m in re.finditer(", ",mask[:a]))}
+    intro = source._PREDICATE_PREFIX.match(mask,0,a)
+    if intro:
+        starts.add(intro.end())
+    cuts = {0,a,b,len(text)}
+    for j in starts:
+        cuts.add(j)
+        m = source._PREDICATE_HEAD.match(mask,j,a)
+        if m:
+            cuts.add(m.end())
+    tail = source._CHAIN_STOP.search(text)
+    if tail:
+        cuts.add(tail.start())
+    for pattern in (r"not ",r"an? "):
+        match = re.compile(pattern,re.I|re.ASCII).match(mask,b)
+        if match:
+            b = match.end()
+            cuts.add(b)
+    ordered = sorted(cuts)
+    for lo,hi in zip(ordered,ordered[1:]):
+        literal = text[lo:hi]
+        k = _CLASS_LEXEMES.get(literal)
+        if not k:
+            if tail and lo==tail.start():
+                k = "punctuation"
+            elif literal.endswith(", "):
+                k = "comma"
+            elif source._PREDICATE_PREFIX.fullmatch(literal):
+                k = "link"
+            else:
+                k = "chunk"
+        yield lo,literal,k
+
+
+def _class_stream(value,direction,*,inputs=None):
+    require(direction in ("encode","decode"), "unknown classification direction")
+    fields = parse_class_term(value) if direction=="decode" else None
+    text = "".join(fields[:8]) if fields else value
+    pieces = list(_class_pieces(text))
+    if inputs is None:
+        inputs,table = _literal_map([s for _,s,t in pieces if s not in _CLASS_LEXEMES],
+                                    reserved=(),run_handle=True)
+    else:
+        table = {v:k for k,v in inputs.items()}
+    marks = defaultdict(list)
+    if fields:
+        for i,t in zip((1,2,3,6,7),_CLASS_MARKS,strict=True):
+            marks[len("".join(fields[:i]))].append(t)
+        marks[len(text)].append("read"+fields[8])
+    tokens = []
+    for lo,s,t in pieces:
+        tokens.extend(marks.pop(lo,()))
+        tokens.append(t)
+        if s not in _CLASS_LEXEMES:
+            require(s in inputs, "unavailable class phrase")
+            tokens.append(inputs[s])
+    tokens.extend(marks.pop(len(text),()))
+    require(not marks and 0<len(tokens)<192, "classification token budget")
+    return " ".join(tokens),table
+
+
+def _class_output(tokens,direction,table):
+    require(direction in ("encode","decode") and 0<len(tokens)<192,"invalid classification emission")
+    raw, chunks, marks, cursor = list(tokens), [], [], 0
+    forward = direction=="encode"
+    lexemes = _decoded_tags(_CLASS_LEXEMES)
+    if forward:
+        tag = raw.pop()
+        require(tag.startswith("read") and tag[4:] in _CLASS_READINGS, "missing reading set")
+    while raw:
+        t = raw.pop(0)
+        if t in _CLASS_MARKS and forward:
+            marks.append((cursor,t))
+            continue
+        if t in lexemes:
+            part = lexemes[t]
+        else:
+            require(t in ("punctuation","comma","link","chunk") and raw and raw[0] in table,
+                    "unknown classification literal")
+            part = table[raw.pop(0)]
+        cursor += len(part)
+        require(cursor<=40000,"classification output too long")
+        chunks.append(part)
+    text = "".join(chunks)
+    value = text
+    if forward:
+        require(tuple(t for _,t in marks)==_CLASS_MARKS,"incomplete classification roles")
+        i,j,k,l,m = (v for v,_ in marks)
+        hit = source._PREDICATE_AUX.match(text,k+1,l)
+        require(hit and k+1<hit.end()<l, "incomplete class verb")
+        n = hit.end()+1
+        o = n+4 if text[n:l].lower().startswith("not ") else n
+        value = class_term([text[:i],text[i:j],text[j:k],text[k:n],text[n:o],text[o:l],
+                            text[l:m],text[m:],tag[4:]])
+    regenerated,_ = _class_stream(value,"decode" if forward else "encode",inputs={s:k for k,s in table.items()})
+    require(regenerated.split()==list(tokens),"changed classification stream")
+    return value
+
+
+def _class_pair(row,direction):
+    a,b,inv = ("wording","term","decode") if direction=="encode" else ("term","wording","encode")
+    start,table = _class_stream(row[a],direction)
+    end,_ = _class_stream(row[b],inv,inputs={v:k for k,v in table.items()})
+    require(_class_output(end.split(),direction,table)==row[b],"irreversible class pair")
+    return dict(id=row["id"]+"/"+direction,direction=direction,source=start,target=end)
+
+
+def _class_rule(text, *, kind="s", flags=0, container="content", grouped=False):
+    result = source.predication(text,kind=kind,flags=flags,container=container,grouped=grouped)
+    require(result and result["status"]=="hypothesis", "outside local class grammar")
+    return result
+
+
+def _bound_class_rows(local):
+    """Use actual native readback. Do not feed ancestry, verdicts or preselected pair outcomes to a model."""
+    import gzip
+    from . import uscode_definitions as defs
+
+    src = defs._modal_sources(local)
+    path = local["class_contexts"]
+    receipt = src.header("class_contexts")
+    require(receipt["schema"] == defs._CLASS_CONTEXT_SCHEMA and receipt["passed"] and
+            file_sha(path/"sites.jsonl.gz") == receipt["files"]["sites.jsonl.gz"] and
+            file_sha(path/"observed.tsv") == receipt["dispatch"]["observed_sha256"] ==
+            receipt["dispatch"]["expected_sha256"], "changed classification corpus")
+    seen = set()
+    with gzip.open(path/"sites.jsonl.gz") as sites, (path/"observed.tsv").open("rb") as observations:
+        for raw in sites:
+            use = json.loads(raw)
+            item = use["id"]
+            native = observations.readline()
+            cols = native.decode().removesuffix("\n").split("\t")
+            require(len(cols)==26 and cols[:3]==["S",item,str(use["index"])] and
+                    item not in seen and use["original_sha256"]==sha(native) and
+                    not any(use[k] for k in defs._LIMITS), "unbound class use")
+            seen.add(item)
+            row = dict(id=item, source=item, member=use["member"], offset=use["offset"],
+                flags=use["flags"], kind=use["kind"], grouped=bool(use["group"]), container=use["container"],
+                parents=[use["parent"]], split=use["parent"].get("split"), wording=cols[-1], normalized=cols[-1],
+                readings=use["readings"], negative=use["sign"]=="negative", assumptions=use["assumptions"],
+                hypothesis_sha256=use["record_sha256"], observed_sha256=sha(native), context_sha256=sha(raw))
+            q = _class_rule(row["wording"],**{k:row[k] for k in ("kind","flags","grouped","container")})
+            fields = _class_fields(row["wording"],q)
+            parent = use["parent"]
+            require(fields[2]==cols[11] and fields[3].strip()==cols[14] and fields[6]==cols[17] and
+                    fields[0]==cols[18] and fields[7]==cols[23] and fields[5]==cols[21] and
+                    (fields[4]!="")==(cols[20]=="1") and q["readings"]==use["readings"]==cols[22].split(",") and
+                    q["positions"]==use["positions"] and q["assumptions"]==use["assumptions"] and
+                    ("parent" in parent)==("split" in parent)==(parent["result"]=="unique_literal") and
+                    parent["sha256"]==use["source_sha256"], "different lexical slots or split")
+            row.update(term=class_term(fields), choice=fields[-1], prefix=bool(fields[0]))
+            yield row
+        require(len(seen)==receipt["counts"]["sites"] and
+                sum(line.startswith(b"C\t") for line in observations)==receipt["counts"]["pairs"],
+                "missing class pairs or uses")
+
+
+def prepare_class_pairs(*, out, partitions, **local):
+    """Build a split-safe surrogate task, retaining every licensed local quantifier choice."""
+    from . import uscode_definitions as defs, legal_relational_contrast as contrast
+    from . import legal_flat_scope_dependencies_v3 as flat
+
+    receipt, objects, _ = defs.local_class_contexts(**local)
+    del objects
+    cross = source.open_crosswalk(local["crosswalk"],inventory_sha256=local["inventory_sha256"],
+                                  crosswalk_sha256=local["crosswalk_sha256"])
+    require(cross["splits"]==partitions.verification_summary(), "unrelated training partitions")
+    counts, groups, pool = Counter(), defaultdict(list), []
+    streams = {}
+    def pair(item,direction):
+        key = item["id"],direction
+        if key not in streams:
+            streams[key] = _class_pair(item,direction)
+        return streams[key]
+    for item in _bound_class_rows(local):
+        _screen_modal_pair(item,counts,pair,"classification token budget")
+        pool.append(item)
+    files = _save_modal_pairs(out,partitions,pool,counts,groups,pair,exposure=_CLASS_EXPOSURE)
+    require(counts["screened"]==receipt["counts"]["sites"], "omitted class uses")
+    result = dict(schema=_CLASS_COHORT,partitions=partitions.verification_summary(),**defs._tree_pins(local),
+        files=files,counts=counts,producer=file_sha(Path(__file__)),decisions=file_sha(out/"decisions.jsonl"),
+        dependencies={k.__name__:file_sha(Path(k.__file__)) for k in (defs,source,contrast,flat)},
+        exposure_titles=sorted(_CLASS_EXPOSURE),near_duplicate_threshold=_NEAR,
+        unit="One occurrence per retained source cluster. Literal handles are local to each input.",
+        target="Preserve all proposed quantifiers, context, polarity and text. No joint applicability label.",
+        independent_review_required=False,meaning_selected=False,**_LIMITS)
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+def read_class_pairs(directory,*,manifest_sha256,partitions,split,operation):
+    from . import uscode_definitions as defs
+    m = defs._pinned_json(directory/"manifest.json",manifest_sha256)
+    require(m["exposure_titles"]==sorted(_CLASS_EXPOSURE) and m["near_duplicate_threshold"]==_NEAR
+            and not m["independent_review_required"], "different class exposure or provenance")
+    rows = _read_modal_pairs(directory,manifest_sha256,partitions,split,operation,_CLASS_COHORT)
+    for row in rows:
+        t = row["wording"]
+        q = _class_rule(t,**{k:row[k] for k in ("kind","flags","grouped","container")})
+        fields = _class_fields(t,q)
+        parent, = row["parents"]
+        require(row["id"]==row["source"]==f"{row['member']}:{parent['block']}:{row['offset']}" and
+                row["split"]==parent["split"]==split and (split=="train" or row["member"] not in _CLASS_EXPOSURE)
+                and partitions.binding_for(parent["parent"])["split"]==split and row["normalized"]==t and
+                class_term(fields)==row["term"] and class_prose(row["term"])==t and
+                row["choice"]==fields[8] and row["prefix"] is bool(fields[0]) and
+                row["assumptions"]==q["assumptions"] and row["readings"]==q["readings"] and
+                row["negative"] is (q["negated"] or q["determiner"]=="no"), "different class supervision")
+    return rows
+
+
+def _class_examples(rows):
+    return [_class_pair(row,side) for row in rows for side in ("encode","decode")]
+
+
+def _class_schedule(rows,schedule):
+    if schedule not in ("readings","articles","verbs"):
+        return _repeated_pairs(rows,schedule,_class_examples,"polarity","negative",(False,True),balance_extra=True)
+    # Fairly revisit rare alternative sets without hundreds of repetitions of
+    # a singleton. Retain all original examples and the uniform arm's budget.
+    result = _repeated_pairs(rows,"once",_class_examples,"polarity","negative",(False,True))
+    queues = defaultdict(list)
+    for i in sorted(range(len(rows)),key=lambda i:sha(rows[i]["id"].encode())):
+        key = rows[i]["choice"]
+        if schedule in ("articles","verbs"):
+            fields = parse_class_term(rows[i]["term"])
+            verb = fields[3].strip().lower()
+            key = (key, verb if schedule=="verbs" else verb in ("has","have","had"),
+                   (fields[5] or ("prefix" if fields[6].lower().startswith(("a ","an ")) else "")))
+        queues[key].append(i)
+    counts = Counter()
+    for n in range(min(4096-len(rows),len(rows))):
+        key = min((k for k in sorted(queues) if counts[k] < 4*len(queues[k])), key=counts.__getitem__)
+        i = queues[key][counts[key] % len(queues[key])]
+        counts[key] += 1
+        result.extend(dict(item,id=f"repeat/{n}/"+item["id"]) for item in result[i*2:i*2+2])
+    return result
+
+def _class_strata(row):
+    return ("negative" if row["negative"] else "positive", "qualified" if row["prefix"] else "unqualified",
+            "ambiguous" if len(row["readings"])>1 else "singleton", "choice_"+row["choice"],
+            "fragment" if row["kind"]=="f" else "sentence")
+
+
+def _class_metrics(loaded,rows,*,ablation=None,cycles=True):
+    def generate(v,d):
+        return _copy_generate(loaded,v,d,ablation=ablation,stream_for=_class_stream,emit=_class_output,maximum=192)
+    result = _copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,examples=_class_examples(rows),
+        generate=generate,parse=parse_class_term,prose=class_prose,roles=_CLASS_FIELDS,keys=_class_strata)
+    for row,obs in zip(rows,result["predictions"],strict=True):
+        if obs["encode"]["generated"]:
+            readings = _CLASS_READINGS[parse_class_term(obs["encode"]["value"])[-1]]
+            same_sign = (readings[0] in ("exclusion","outside")) == row["negative"]
+            result["counts"]["wrong_sign"] += not same_sign
+            result["counts"]["wrong_quantifier_same_sign"] += same_sign and readings != row["readings"]
+    return result
+
+
+def train_class_model(directory,*,manifest_sha256,partitions,out,hidden=8,epochs=1,seed=1729,
+                      parent_report=None,parent_sha256=None,schedule="once"):
+    """Train a small local copy model in both directions. Do not read the two protected populations."""
+    def read(split):
+        return read_class_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                split=split,operation=_OPERATIONS[split])
+    train,valid = read("train"),read("validation")
+    batches = [_class_schedule(items,schedule) for items in _definition_batches(train)]
+    return _fit_copy(train,valid,batches,_class_examples(valid),manifest_sha256=manifest_sha256,out=out,
+        hidden=hidden,epochs=epochs,seed=seed,parent_report=parent_report,parent_sha256=parent_sha256,
+        schedule=schedule,schema=_CLASS_FIT,evaluate=_class_metrics,alphabet_check=manifest_sha256)
+
+
+_CLASS_SEARCH = "local-class-alternatives/v1"
+
+
+def _class_rivals(fields):
+    """Change the claimed reading set or the visible determiner. Preserve the original subject and property."""
+    for other, det, neg in (
+        ("allIn","each ",""), ("someIn","some ",""), ("inPossible","a ",""),
+        ("allOut","no ",""), ("someOut","some ","not "), ("outPossible","a ","not ")):
+        if other==fields[-1]:
+            continue
+        proposed = [*fields[:-1],other]
+        spoken = list(fields[:8])
+        spoken[1], spoken[4] = det, neg
+        yield proposed, "".join(spoken)
+
+
+def _class_candidate(fields,text,direction,table):
+    value = class_term(fields) if direction=="encode" else text
+    stream,_ = _class_stream(value,"decode" if direction=="encode" else "encode",
+                              inputs={s:k for k,s in table.items()})
+    require(_class_output(stream.split(),direction,table)==value, "unavailable class alternative")
+    return stream
+
+
+def _class_language(value,direction):
+    stream,table = _class_stream(value,direction)
+    forward = direction=="encode"
+    fields = _class_fields(value,_class_rule(value)) if forward else parse_class_term(value)
+    text = "".join(fields[:8])
+    direct = class_term(fields) if forward else text
+    options = {_class_candidate(fields,text,direction,table)}
+    for rival,words in _class_rivals(fields):
+        try:
+            options.add(_class_candidate(rival,words,direction,table))
+        except ValueError:
+            continue
+    return stream,table,sorted(options),direct
+
+
+def _compare_classes(loaded,rows):
+    def generate(v,d):
+        return _constrained_local(loaded,v,d,language=_class_language,stream_for=_class_stream,
+                                  emit=_class_output,policy=_CLASS_SEARCH,observable_only=True,maximum=192)
+    result = _compare_local(loaded,rows,policy=_CLASS_SEARCH,generate=generate,keys=_class_strata)
+    result["scope"] = ("Grammar fixes the boundaries. Rank up to six choices of reading set or determiner "
+                       "with negation. The deterministic arm uses the labeling rule.")
+    return result
+
+
+_CLASS_LEAN = r'''import USCode
+import USCodeClassContexts
+namespace USCodeClassDecoder
+open USCodePredication USCodeClassContexts
+set_option autoImplicit false
+
+inductive ReadingSet where
+  | allIn | allOut | someIn | someOut | inPossible | outPossible
+  deriving Repr
+inductive Reading where
+  | inclusion | exclusion | inside | outside
+  deriving Repr
+
+def ReadingSet.choices : ReadingSet → List Reading
+  | .allIn => [.inclusion]
+  | .allOut => [.exclusion]
+  | .someIn => [.inside]
+  | .someOut => [.outside]
+  | .inPossible => [.inclusion, .inside]
+  | .outPossible => [.exclusion, .outside]
+
+structure Packet where
+  lead : String
+  determiner : String
+  subject : String
+  verb : String
+  negation : String
+  article : String
+  propertyWord : String
+  ending : String
+  readingSet : ReadingSet
+
+def statedAs (l d s v n a p e : String) (r : ReadingSet) : Packet := ⟨l,d,s,v,n,a,p,e,r⟩
+
+def Packet.words (r : Packet) : String :=
+  r.lead ++ r.determiner ++ r.subject ++ r.verb ++ r.negation ++ r.article ++ r.propertyWord ++ r.ending
+
+variable {E : Type} {S P : E → Prop}
+
+def Reading.holds (s p : E → Prop) : Reading → Prop
+  | .inclusion => Classifies s p
+  | .exclusion => Excludes s p
+  | .inside => SomeIn s p
+  | .outside => SomeOut s p
+
+def Reading.value (p : Prop) : Reading → Prop
+  | .inclusion | .inside => p
+  | .exclusion | .outside => ¬ p
+
+theorem oneSubject (q : Reading) (x : E) (hx : S x)
+    (only : ∀ y, S y → y = x) : q.holds S P ↔ q.value (P x) := by
+  cases q with
+  | inclusion =>
+    exact ⟨fun h => h x hx,fun h y hy => (only y hy).symm ▸ h⟩
+  | exclusion =>
+    exact ⟨fun h => h x hx,fun h y hy => (only y hy).symm ▸ h⟩
+  | inside =>
+    exact ⟨fun ⟨y,hy,h⟩ => only y hy ▸ h,fun h => ⟨x,hx,h⟩⟩
+  | outside =>
+    exact ⟨fun ⟨y,hy,h⟩ => only y hy ▸ h,fun h => ⟨x,hx,h⟩⟩
+
+def Packet.agrees (packet : Packet) (s p : E → Prop) (x : E) : Prop :=
+  ∀ q ∈ packet.readingSet.choices, q.holds s p ↔ q.value (p x)
+
+theorem packetAgreement (p : Packet) (x : E) (hx : S x) (only : ∀ y, S y → y = x) :
+    p.agrees S P x :=
+  fun q _ => oneSubject q x hx only
+
+theorem opposite (x : E) (hx : S x) (only : ∀ y, S y → y = x)
+    (a b : Reading) (different : a.value (P x) → ¬ b.value (P x)) :
+    a.holds S P → ¬ b.holds S P :=
+  fun ha hb => different ((oneSubject a x hx only).mp ha) ((oneSubject b x hx only).mp hb)
+
+#print axioms oneSubject
+#print axioms packetAgreement
+#print axioms opposite
+'''
+
+_CLASS_GOAL = """{E : Type} (s p : E → Prop) (x : E) (hx : s x)
+    (only : ∀ y, s y → y = x) : emitted.agrees s p x"""
+_CLASS_BODIES = {"reuse":"packetAgreement emitted x hx only",
+    "unfold":"fun q _ => ⟨fun h => (oneSubject q x hx only).mp h, fun h => (oneSubject q x hx only).mpr h⟩"}
+
+
+def _class_decoder_readback():
+    from . import uscode_definitions as defs
+    pred = defs._predication_readback()
+    return ("import USCodeClassDecoder\nopen USCodeClassDecoder\n"+
+            pred[pred.index("def interpretations"):pred.index("def predicationOf")] + r'''
+def Reading.label : Reading → String
+  | .inclusion => "inclusion"
+  | .exclusion => "exclusion"
+  | .inside => "inside"
+  | .outside => "outside"
+
+def Packet.observe (r : Packet) : Option (List String) := do
+  let det := (r.determiner.dropEnd 1).toString.toLower
+  let negative := !r.negation.isEmpty
+  let verb := r.verb.trimAscii.toString.toLower
+  let copula := ["is","are","was","were"].contains verb
+  let article := r.article.toLower
+  guard (copula || ["has","have","had"].contains verb)
+  guard (!r.subject.isEmpty && !r.propertyWord.isEmpty)
+  guard (r.determiner.isEmpty || r.determiner.toLower == det ++ " ")
+  guard (r.verb.toLower == " " ++ verb ++ " ")
+  guard (!negative || r.negation.toLower == "not ")
+  guard (article.isEmpty || (copula && ["a ","an "].contains article))
+  let readings ← interpretations det negative
+  guard (readings == r.readingSet.choices.map Reading.label)
+  return [r.words,r.lead,r.determiner,r.subject,r.verb,r.negation,r.article,r.propertyWord,
+          r.ending,String.intercalate "," readings]
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for block in decoded do
+      for (key,p) in block do
+        let some cells := Packet.observe p | throw (IO.userError ("unbound class packet " ++ key))
+        h.putStrLn (String.intercalate "\t" (key :: cells))
+  IO.println "checked class readings"
+''')
+
+
+def _class_declaration(row,term,*,strategies=False,recipe="reuse"):
+    from . import uscode_definitions as defs
+    fields = parse_class_term(term)
+    q = _class_rule(row["wording"],**{k:row[k] for k in ("kind","flags","container","grouped")})
+    require(recipe in _CLASS_BODIES and row["term"]==term and _class_fields(row["wording"],q)==fields
+            and fields[-1]==row["choice"] and q["readings"]==row["readings"], "unbound classification term")
+    expected = defs._tsv(row["id"],row["wording"],*fields[:8],",".join(row["readings"]))
+    expression = re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+    ns = "Local"+sha(wire([row["id"],term]))
+    lines = ["namespace "+ns,"def emitted : Packet := "+expression]
+    names = []
+    for name,body in _CLASS_BODIES.items():
+        if strategies or name==recipe:
+            names.append(name if strategies else "agreement")
+            lines.extend(["theorem "+names[-1]+" "+_CLASS_GOAL+" :=\n  "+body,"#print axioms "+names[-1]])
+    lines.append("end "+ns)
+    return "\n".join(lines)+"\n",["USCodeClassDecoder."+ns+"."+k for k in names],ns,expected
+
+
+def _class_module(rows,forecasts,*,strategies=False,recipe="reuse"):
+    return _packet_module(rows,forecasts,strategies,recipe,_class_stream,_class_output,quantity=False,classes=True)
+
+
+def evaluate_class_models(directory,*,manifest_sha256,partitions,models,out,updates=(),proof_policy=None,**local):
+    """Replay all enrolled predictions, lock on validation and verify selected expressions and controls."""
+    from . import uscode_proof_feedback as feedback
+    import time
+    import torch
+
+    started=time.monotonic()
+    require(torch.get_num_threads()==1 and 0<len(models) and len(models)+3*len(updates)<=24,
+            "bounded CPU class evaluation")
+    def read(split):
+        return read_class_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                   split=split,operation=_OPERATIONS[split])
+    train,valid=read("train"),read("validation")
+    proof,inputs,exe=verified=feedback._class_evidence(directory,manifest_sha256,local)
+    parents,replays=_fit_roster(models,manifest_sha256,train,valid,scheme={_CLASS_FIT},
+        stages_for=lambda group,schedule,schema:_class_schedule(group,schedule),
+        tune_for=lambda group,schema:_class_examples(group))
+    require(all(r["alphabet_check"]==manifest_sha256 for r in parents.values())
+            and len({digest for _,digest in updates})==len(updates),"different class roster")
+    for path,digest in updates:
+        matched=feedback._reopen_witnesses(path,digest,frames=None,local=local,manifest_sha256=manifest_sha256,
+                                           train=train,validation=valid,parents=parents,quantities=False,classes=True)
+        replays.extend((*entry,digest) for entry in matched)
+    recipe,policy="reuse",None
+    if proof_policy is not None:
+        evidence,cache_pin,document,digest=proof_policy
+        wanted=feedback._pinned(Path(document),digest)
+        target=wanted["parent_sha256"]
+        require(target in parents,"unknown class strategy parent")
+        location,=[p for p,v in models if v==target]
+        data=feedback._class_strategy_data(directory,manifest_sha256,partitions,location,target,local,verified=verified)
+        rebuilt=feedback._cached_list_policy(data,Path(evidence),cache_pin,quantity=False,classes=True)
+        require(wire(rebuilt)==wire(wanted) and digest==sha(wire(rebuilt)),"class strategy mismatch")
+        recipe=rebuilt["preferred"]
+        policy=dict(cache=cache_pin,policy=digest,parent=target,updates=rebuilt["updates"])
+    selected=_rank_definition_models([r for _,_,r,_ in replays],groups=("negative","qualified","singleton","fragment","41+"))
+    lock=_freeze(replays,selected,schema="legal-uslm-class-evaluation/v1",search_policy=_CLASS_SEARCH,
+        models=models,updates=updates,manifest_sha256=manifest_sha256,library_sha256=local["class_contexts_sha256"],
+        policy="validation both, worst challenge group, bound, cycles, summed directional NLL, smaller model",
+        extra={"proof_strategy":recipe,"proof_policy":policy,"source_archive":proof["source_archive"],
+               "proof_body_bytes":len(_CLASS_BODIES[recipe].encode()),
+               "inputs":"visible local literals with punctuation, connectors, auxiliaries and determiner cues",
+               "selection_uses_free_generation_only":False,"loss_breaks_ties":True})
+    rows,forecasts,results=_evaluate_locked(read,valid,replays,selected,out=out,lock=lock,
+        evaluate=lambda model,rs,report:_class_metrics(model,rs),compare=_compare_classes)
+    feedback._class_links(local,rows)
+    code,paths,attempts,expected=_class_module(rows,forecasts,recipe=recipe)
+    (out/"attempts.json").write_bytes(wire(attempts))
+    checked=_packet_check(inputs,exe,proof["binaries"],code,paths,expected,out=out,quantity=False,classes=True)
+    return _finish_evaluation(out,lock,checked,results,attempts,started,
+        "Check each exact forward packet once including deterministic controls. The singleton hypothesis tests "
+        "alternatives for one object. No decision about co-reference or applicability.")
