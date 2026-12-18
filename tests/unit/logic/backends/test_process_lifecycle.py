@@ -72,6 +72,7 @@ def test_injected_executor_observes_isolated_workspace_and_declared_outputs(
     assert result.interface_version == BOUNDED_TOOL_RUNNER_VERSION
     assert result.stdout == "proved\n"
     assert result.outputs == {"result.txt": b"P -> P"}
+    assert result.native_output_observation is None
     assert fake.calls[0].argv[1] == str(
         fake.calls[0].cwd / "input" / "claim.txt"
     )
