@@ -9173,6 +9173,29 @@ eight pinned-tokenizer setup errors and one diagnostic mismatch.
 The replay checks stored token commitments without running a
 tokenizer or model.
 
+### Keep live proof selection and verify matching decoder fits
+
+After the proof cache switches to live selection, an unrelated source
+miss or historical exact-CID read cannot reinstall the compatibility
+index. Explicit historical reload remains available. Two controls
+reproduced the wrong selection. All 341 owning cache cases passed.
+
+The source-withheld renderer refuses opaque actor, action or object
+atoms whose rendered suffix would be consumed as a separate timing
+condition. Explicit typed durations, recurrence and deadlines retain
+their existing rendering. Fourteen controls reproduced the ambiguity.
+After restoring the pinned local benchmark fixtures, the four owning
+suites passed all 661 cases.
+
+The saved versioned decoder comparison checks the pinned source
+checkpoint, latent contract, fit options, ordered data commitments and
+per-seed initial model commitments before opening sealed references.
+Equal step counts alone cannot establish a matched comparison.
+Eight controls reproduced this gap. The final preparation and
+summary suites passed 62 cases. The older ordinary-cache timeout still
+has no evaluation export, so observed prefill timings leave token
+parity and end-to-end latency unmeasured.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against

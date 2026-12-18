@@ -72,6 +72,11 @@ does not replace the original source/context caches. Configure
 `IPFS_DATASETS_PY_MINIMAL_IMPORTS=1` and `IPFS_DATASETS_AUTO_INSTALL=0` as in the
 recorded run.
 
+The saved versioned architecture comparison checks the declared
+training and tuning inputs, parent checkpoint and per-seed initial
+model commitments before opening reference targets. Its replay does
+not attest optimizer history or grant legal authority.
+
 ## What reconstruction measures
 
 The output owner reports three different observations:
