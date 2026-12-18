@@ -1,5 +1,104 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "noun_snapshots_v1": {
+    "sources": {
+      "proof": [
+        "Publicus/autoformalization-artifacts",
+        "dataset",
+        "9e57fd8974ed9dde0989ba271af731c6cf31554b",
+        "20261218-uslm-119-102-noun-evidence-e745a590",
+        "c06e5fc8177e6f20831c959aae365f5fec4ac4b8ef599911a476c85f5da2e0fe"
+      ],
+      "policy": [
+        "Publicus/legal-ir-autoencoder",
+        "model",
+        "b393555ea26b6f6b21d59d1d4fea4eb02332b467",
+        "20261218-uslm-119-102-noun-evidence-e745a590",
+        "1bed1aeea33b21452edabc562cbfb176ecb14bee984d0d5c3f37fad5a6637b6b"
+      ],
+      "nominals": [
+        "Publicus/autoformalization-artifacts",
+        "dataset",
+        "893f86f4bc02f4bb293fdb5a0380c9266601bd96",
+        "20261218-uslm-119-102-nominals2-6dbafac4",
+        "d29eb6c8644b5816005dbba1f17722adc10bd9e01a88a53814a2cdc081b0cbff"
+      ],
+      "model": [
+        "Publicus/legal-ir-autoencoder",
+        "model",
+        "5958cb6cc71c5b7baee677def5cb2ba15a1977d0",
+        "20261218-uslm-119-102-nouns-replica-4805ee47",
+        "d5e2881680bf990280632989a878575cb9a66158435552549512c7f37dcdc5d9"
+      ]
+    },
+    "publication": {
+      "proof": {
+        "append_parent": "741bf1d3f382d96511e7ea40445a9309476b434c",
+        "bytes": 1537761,
+        "downloaded_verified": 6,
+        "files": 6,
+        "preserved_files": 668,
+        "release": "releases/20261218-uslm-119-102-noun-evidence-e745a590",
+        "repo": "Publicus/autoformalization-artifacts",
+        "repo_type": "dataset",
+        "revision": "9e57fd8974ed9dde0989ba271af731c6cf31554b",
+        "server_metadata_verified": true,
+        "sha256": "c06e5fc8177e6f20831c959aae365f5fec4ac4b8ef599911a476c85f5da2e0fe"
+      },
+      "model": {
+        "append_parent": "43b769fe104b17c51380444d9161cded8f12f1d8",
+        "bytes": 15340,
+        "downloaded_verified": 4,
+        "files": 4,
+        "preserved_files": 7599,
+        "release": "releases/20261218-uslm-119-102-noun-evidence-e745a590",
+        "repo": "Publicus/legal-ir-autoencoder",
+        "repo_type": "model",
+        "revision": "b393555ea26b6f6b21d59d1d4fea4eb02332b467",
+        "server_metadata_verified": true,
+        "sha256": "1bed1aeea33b21452edabc562cbfb176ecb14bee984d0d5c3f37fad5a6637b6b"
+      }
+    },
+    "replay": {
+      "checkpoint": "d22276dd8c5e8df6e332c16d02183e843f94745bcd4280a2dc64065f6f6c1751",
+      "evaluation_axiom_reports": 282,
+      "evaluation_occurrences": 276,
+      "fresh_native_execution": false,
+      "meaning_selected": false,
+      "original_toolchain_path_verified": false,
+      "policy_sha256": "c130148c69e3e0c0b37e227686b8c147932161de8846056f0fc9db440e230c47",
+      "proof_attempts": 64,
+      "proof_authority": false,
+      "proof_axiom_reports": 112,
+      "raw_source_rederived": false,
+      "reproduced_updates": 53,
+      "roster_refit": false,
+      "schema": "uslm-noun-archive-check/v1",
+      "scores": {
+        "canary": {
+          "constrained": 33,
+          "free": 33,
+          "rows": 33,
+          "rules_only": 33
+        },
+        "holdout": {
+          "constrained": 85,
+          "free": 84,
+          "rows": 85,
+          "rules_only": 85
+        },
+        "validation": {
+          "constrained": 157,
+          "free": 154,
+          "rows": 158,
+          "rules_only": 158
+        }
+      },
+      "supervised_rows": 7798,
+      "training_authority": false,
+      "training_executed": false
+    }
+  },
   "noun_evaluation_v1": {
     "continuations": {
       "11": {

@@ -379,6 +379,12 @@ to check the recorded theorem set and book views using new local objects.
 to compare against the first matched 239-object run without executing Lean.
 Keep the source rebuild separate from rederiving projections in a newer checkout.
 
+[Reproduce the noun experiments](guides/uscode_source_coordinates.md#replaying-the-four-noun-snapshots-offline)
+with `check-noun-snapshots`. The four public releases reproduced the
+training forecasts and 53 updates, followed by all selected predictions
+and ranked controls. Keep the original proof summary and the new local
+compiler run separate.
+
 [Check noun predictions](guides/uscode_source_coordinates.md#checking-noun-predictions-with-alternative-proofs)
 with the replayed policy and frozen 17-model roster. The selected
 model matched both directions on 84/85 held-out observations. The

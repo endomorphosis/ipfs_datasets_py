@@ -5028,6 +5028,65 @@ class, views and reading set. The 282 empty axiom reports include the six
 shared theorems. A successful control gives no credit to a failed model
 prediction. No new parts enter the corpus denominator here.
 
+### Replaying the four noun snapshots offline
+
+The [prediction and proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/9e57fd8974ed9dde0989ba271af731c6cf31554b/releases/20261218-uslm-119-102-noun-evidence-e745a590)
+keeps the training and evaluation builds in separate directories. The
+[proof strategy checkpoint](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/b393555ea26b6f6b21d59d1d4fea4eb02332b467/releases/20261218-uslm-119-102-noun-evidence-e745a590)
+is a policy over two Lean proofs. The second continuation bundle holds
+the numerical model. The fourth input is the restricted-source v2 cache.
+Use a fresh private directory per worker. Start with a local checkout
+containing `check-noun-snapshots` and its CPU training dependencies.
+Run the first block once for network access. Preserve the release notices.
+
+```bash
+export IPFS_DATASETS_PY_MINIMAL_IMPORTS=1 IPFS_DATASETS_AUTO_INSTALL=0
+export IPFS_DATASETS_PY_AUTO_INSTALL=0 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+mkdir -p "$PWD/workspace"
+export CHECK="$(mktemp -d "$PWD/workspace/uslm-noun-replay.XXXXXXXX")"
+python -B - <<'PY'
+import json, os
+from pathlib import Path
+from huggingface_hub import snapshot_download
+root=Path(os.environ["CHECK"])
+record=json.loads(Path("docs/autoformalization/evidence/legal-ir-uslm-119-102.json").read_bytes())
+for name, source in record["noun_snapshots_v1"]["sources"].items():
+    repository, kind, revision, release, digest=source
+    snapshot_download(repository,repo_type=kind,revision=revision,
+                      allow_patterns=["releases/"+release+"/*"],local_dir=root/(name+"-download"))
+PY
+```
+
+```bash
+python -B - <<'PY'
+import json, os, subprocess, sys
+from pathlib import Path
+root=Path(os.environ["CHECK"])
+record=json.loads(Path("docs/autoformalization/evidence/legal-ir-uslm-119-102.json").read_bytes())
+cli=[sys.executable,"-B","scripts/ops/legal_ir/run_uscode_formal_logic.py","release"]
+audit=cli+["check-noun-snapshots"]
+for name, source in record["noun_snapshots_v1"]["sources"].items():
+    _, _, _, release, digest=source
+    folder=root/(name+"-download")/"releases"/release
+    subprocess.run(cli+["restore-snapshot","--snapshot",folder,
+                        "--manifest-sha256",digest,"--out",root/name],check=True)
+    audit.extend(["--"+name,root/name,"--"+name+"-sha256",digest])
+subprocess.run(audit,check=True)
+PY
+```
+
+Reusing the four expanded directories needs just the audit command.
+It rebuilds the train sample from the saved restrictions, forecasts with
+the pinned checkpoint and compares all proof actions and rewards. It
+then replays the validation winner on all three splits. Controls include
+option order and probabilities as well as winner IDs. It compares the
+two Lean source files, theorem names, attempts and expected reader output
+to the checked observations. It never imports an archived object. It
+does not refit the roster, rederive the source from XML, run a fresh Lean
+build or recover private compiler paths. The historical path hash is an
+opaque input to the original policy. Recreate live proof evidence with
+the local compiler for new training.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

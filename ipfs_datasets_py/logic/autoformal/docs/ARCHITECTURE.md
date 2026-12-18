@@ -17,6 +17,13 @@ compilation. The build records separate input identities, theorem counts,
 compiled book and table comparisons, and object hashes. Restore alone
 launches no process.
 
+[Reproduce the noun experiments](guides/uscode_source_coordinates.md#replaying-the-four-noun-snapshots-offline)
+from manifests pinned outside the downloads. The feedback owner joins
+source alternatives, forecasts, proofs and the policy by original receipt,
+parent and state digests. It checks both proof bodies in the emitted
+program. It recounts the historical Lean observations. Local compilation
+uses only local objects.
+
 ## Alternative readings and proofs without review
 
 For term applications, use `corpus_index._exact_definition_links` for

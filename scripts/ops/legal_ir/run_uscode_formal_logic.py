@@ -322,6 +322,10 @@ def release_main(argv: list[str]) -> int:
     package.add_argument("--release", required=True)
     package.add_argument("--source-milestone", required=True, help="commit of the recorded build producer")
     join = commands.add_parser("check-snapshot-inputs", help="check the three restored proof and graph sets")
+    noun_check=commands.add_parser("check-noun-snapshots",help="replay saved noun forecasts and proof rewards offline")
+    for kind in ("model","policy","proof","nominals"):
+        noun_check.add_argument("--"+kind,type=Path,required=True)
+        noun_check.add_argument("--"+kind+"-sha256",required=True)
     offline = commands.add_parser("check-snapshot-feedback", help="reconstruct archived train forecasts and rewards")
     nominals = commands.add_parser("nominals", help="compare noun restrictions in the locally rebuilt corpus")
     nouns = commands.add_parser("noun-pairs", help="join the locally rebuilt noun alternatives to source splits")
@@ -1180,6 +1184,18 @@ def release_main(argv: list[str]) -> int:
                     rebuilt=args.rebuilt, rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
                     source_milestone=args.source_milestone, release=args.release, out=args.out)
                 print(json.dumps(result, sort_keys=True))
+                return 0
+        if args.command=="check-noun-snapshots":
+            with acquire_resource_lease(ResourceLane.VALIDATION,cpu_slots=1,memory_mb=3900,
+                                        child_process_slots=0,timeout=300):
+                import torch
+                from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+                torch.set_num_threads(1)
+                result=feedback.replay_noun_snapshots(args.proof,proof_sha256=args.proof_sha256,
+                            model=args.model,model_sha256=args.model_sha256,
+                            policy=args.policy,policy_sha256=args.policy_sha256,
+                            nominals=args.nominals,nominals_sha256=args.nominals_sha256)
+                print(json.dumps(result,sort_keys=True))
                 return 0
         if args.command == "check-snapshot-feedback":
             with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=3900,

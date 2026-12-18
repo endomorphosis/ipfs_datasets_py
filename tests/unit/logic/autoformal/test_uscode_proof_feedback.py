@@ -1314,3 +1314,68 @@ def test_noun_population_rejects_rewritten_unopened_split_commitment():
     files["holdout"]["sha256"]=files["train"]["sha256"]
     with pytest.raises(ValueError):
         check()
+
+
+def test_noun_rank_archive_checks_both_callers_and_every_probability():
+    from copy import deepcopy
+    def forecast(caller):
+        pred={d:dict(search=dict(policy_sha256=caller,reference_index_access=False,
+                              log_probabilities=[-1.1,-1.3],winner=0)) for d in ("encode","decode")}
+        return dict(arms=dict(constrained={"predictions":[pred]},rules_only={"predictions":[{}]}),
+                    policy=pr.pairs._NOUN_SEARCH,search_pins={"kernel":"a"*64})
+    live=forecast(pr.file_sha(pr.Path(pr.pairs.__file__)))
+    saved=forecast("b"*64)
+    pr._noun_replay_ranking(live,saved,"b"*64)
+    assert saved==forecast("b"*64)
+    for field,value in (("policy_sha256","c"*64),("reference_index_access",True),("winner",1),
+                        ("log_probabilities",[-1.2,-1.3])):
+        bad=deepcopy(saved)
+        bad["arms"]["constrained"]["predictions"][0]["decode"]["search"][field]=value
+        with pytest.raises(ValueError):
+            pr._noun_replay_ranking(live,bad,"b"*64)
+    bad=deepcopy(saved)
+    bad["arms"]["rules_only"]["predictions"].clear()
+    with pytest.raises(ValueError):
+        pr._noun_replay_ranking(live,bad,"b"*64)
+
+
+def test_recovered_noun_proof_rejects_changed_reader_and_omitted_attempt(tmp_path):
+    p=pr.pairs
+    key="train/"
+    base=tmp_path/"train"
+    base.mkdir()
+    body="USCodeNounDecoder"
+    obs=dict(module=body,passed=True,import_passed=True,source_match=True,binary_match=True,
+             binaries={"@lean-bin@/lean":"a"*64},expected=1,axiom_reports=1,
+             meaning_selected=False,independent_review_required=False,**p._LIMITS)
+    code,paths,attempts,expected="code",{"a":"b"},[{"ok":True}],b"synthetic\n"
+    module=code,paths,attempts,expected
+    obs.update(source_sha256=pr.sha(code.encode()),theorems_sha256=pr.sha(pr.wire(paths)),
+               compiled={body+".olean":"d"*64},attempts_sha256=pr.sha(pr.wire(attempts)),native_seconds=1,
+               process_sha256="3"*64,dispatch=dict(passed=True,match=True,rows=1,expected=1,
+                  observed_sha256=pr.sha(expected),expected_sha256=pr.sha(expected),seconds=1,
+                  process_sha256="2"*64,source_sha256=pr.sha(p._noun_decoder_readback().encode())))
+    claim=dict(axiom_reports=1,readbacks=1,theorems_sha256=obs["theorems_sha256"],receipt_sha256="5"*64)
+    index=dict(builds={"train":claim},binaries={"lean":"a"*64})
+    files={key+k:dict(sha256=v) for k,v in {body+".lean":obs["source_sha256"],body+".olean":"d"*64,
+          "attempts.json":obs["attempts_sha256"],"Replay.lean":obs["dispatch"]["source_sha256"],
+          "observed.tsv":obs["dispatch"]["observed_sha256"],"receipt.json":"5"*64}.items()}
+    def process(k,pin,message):
+        raw=pr.wire(dict(stdout=message,stderr="",runtime="native",returncode=0,elapsed_seconds=1,
+                        output_truncated=False,workspace_cleaned=True,cleanup_confirmed=True,error=None))
+        files[key+k]=dict(original_sha256=pin,sha256=pr.sha(raw))
+        (base/k).write_bytes(raw)
+    process("process.json","3"*64,"")
+    process("replay.json","2"*64,"checked noun readings\n")
+    def check(m):
+        pr._noun_replay_claim(tmp_path,"train",index,files,obs,m)
+    check(module)
+    for m in ((code,paths,[],expected),(code,paths,attempts,b"changed\n"),("changed",paths,attempts,expected)):
+        with pytest.raises(ValueError):
+            check(m)
+    process("replay.json","2"*64,"changed\n")
+    with pytest.raises(ValueError):
+        check(module)
+    process("replay.json","9"*64,"checked noun readings\n")
+    with pytest.raises(ValueError):
+        check(module)

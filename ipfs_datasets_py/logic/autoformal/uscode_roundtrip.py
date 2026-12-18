@@ -6747,7 +6747,8 @@ def _chain_audit_row(key,text,fields,verdict):
     return data,defs._tsv(key,decision,*content)
 
 
-def _frozen_inputs(evaluation,evaluation_sha256,manifest_sha256,local,*,classes=False):
+def _frozen_inputs(evaluation,evaluation_sha256,manifest_sha256,local,*,classes=False,nouns=False,
+                   portable_files=None):
     """Reopen only an enrolled and completed evaluation. This does not rerun fitting or inference."""
     from . import uscode_definitions as defs
 
@@ -6758,6 +6759,13 @@ def _frozen_inputs(evaluation,evaluation_sha256,manifest_sha256,local,*,classes=
     library="class_contexts_sha256" if classes else "modal_chains_sha256"
     policy=_CLASS_SEARCH if classes else _CHAIN_SEARCH
     decoder=_class_decoder_readback if classes else _chain_decoder_readback
+    if nouns:
+        require(not classes,"ambiguous frozen decoder")
+        schema,module,library="legal-uslm-noun-evaluation/v1","USCodeNounDecoder","nominals_sha256"
+        policy,decoder=_NOUN_SEARCH,_noun_decoder_readback
+        require(report["proof_strategy"] in _NOUN_BODIES and report["proof_goal_sha256"]==sha(_NOUN_GOAL.encode())
+                and report["proof_body_bytes"]==len(_NOUN_BODIES[report["proof_strategy"]].encode())
+                and report["rebuilt_sha256"]==local["rebuilt_sha256"],"different noun proof claim")
     require(report["schema"]==schema and report["passed"]
             and report["module"]==module and report["validation_replayed"]
             and report["import_passed"] and report["manifest"]==manifest_sha256
@@ -6782,20 +6790,29 @@ def _frozen_inputs(evaluation,evaluation_sha256,manifest_sha256,local,*,classes=
             and selected[0]["loss"]==report["results"]["validation"]["teacher_forced"],
             "changed validation winner or enrolled roster")
     check=report["dispatch"]
+    process=file_sha(evaluation/"replay.json")
+    if portable_files is not None:
+        summary=portable_files["evaluation/replay.json"]
+        require(nouns and summary["transformation"]=="process-summary" and summary["sha256"]==process,
+                "different portable reader summary")
+        process=summary["original_sha256"]
     require(check["match"] and check["passed"] and check["rows"]==check["expected"]>0
             and check["observed_sha256"]==check["expected_sha256"]==file_sha(evaluation/"observed.tsv")
-            and check["process_sha256"]==file_sha(evaluation/"replay.json")
+            and check["process_sha256"]==process
             and check["source_sha256"]==file_sha(evaluation/"Replay.lean")==sha(decoder().encode()),
             "changed original decoder execution")
     return report
 
 
-def _audited_roster(directory,manifest_sha256,partitions,evaluation,report,*,classes=False):
+def _audited_roster(directory,manifest_sha256,partitions,evaluation,report,*,classes=False,nouns=False):
     """Authenticate original tokens, scores and attempts without using their correctness as a filter."""
     from . import uscode_definitions as defs
     get=defs._pinned_json
     read=read_class_pairs if classes else read_chain_pairs
     module=_class_module if classes else _chain_module
+    if nouns:
+        require(not classes,"ambiguous population")
+        read,module=read_noun_pairs,_noun_module
     rows=[]
     enrolled=defaultdict(list)
     for split in report["splits"]:
