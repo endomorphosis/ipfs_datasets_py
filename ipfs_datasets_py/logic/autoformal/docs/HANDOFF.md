@@ -1,5 +1,22 @@
 # Current handoff
 
+## Use the checked compiled formula as a conditional premise
+
+The opt-in premise planner replays the complete pinned String evaluation.
+For a matched guarded implication, it regenerates the prediction's
+preservation preparation and identifies the exact compiled `.formula`
+declaration and its artifact hashes. A later proof must supply that
+formula as a hypothesis. The planner grants neither proof credit nor
+training eligibility.
+
+The 28 selected software cases passed, including 10 new controls. The
+existing native test was deselected. A separate replay of the retained
+compiled model evidence prepared all eight matched fictional cases and
+refused six earlier successful compilations whose typed output differed
+from the authored target. The replay reused the original Lean receipts.
+
+[Software qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/quoted-conditional-premise-audit-8r0jPqF8/CLOSED-quoted-conditional-premise-software-qualification.json) · [Replay of retained compiled model results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/CLOSED-maintained-premise-retained-replay.json)
+
 ## Keep ambiguous main sections in documentary review
 
 The pinned OLRC reader now checks a selected main section's identifier against
