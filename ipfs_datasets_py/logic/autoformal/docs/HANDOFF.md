@@ -1,5 +1,18 @@
 # Current handoff
 
+## Keep the installed proof fixture in sync
+
+The two closing context tests on 306d320a changed the file imported by
+the LIR-14 and LIR-15 Lean checks. Three of four loader controls refused
+the old SHA-256 before native verification. The new pin covers the entire
+reviewed file. Removing only the two new test definitions reproduces
+the previous syntax tree, including both fixture constructors.
+
+When changing `tests/unit/logic/legal_ir/test_proof_cache.py`, also run
+`test_kernel_backends.py -k native_cache_fixture_loader` locally. Check
+the difference before updating the literal digest. Keep the independent
+checks on both sides of import. A loader pass gives no Lean proof credit.
+
 ## Check the Lean invocation before reusing a proof
 
 LIR-14 and LIR-15 now compare the [compiler settings](ARCHITECTURE.md#current-lean-verifier-profile)

@@ -1571,7 +1571,8 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before standalone exact-CID reads: bde84d46f2772313a04813bb53e7fd408f2804e25fc2b49f827611145710d276
 # Before the claim source controls: bbb8ec9b4e211b2e0e397f732ae36ef0e115ed4ea6470624bc4dbd9aa5ae3c86
 # Before the managed execution profile controls: 73448fd4cae69a109b1fb2f52be65a171d44db989b630228010d0667bd23b6ad
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "2d539650fd31cddfec43faea912fb19b34c9422f5c3ce23aa332c38acda16db0"
+# Before the closing reuse-context checks: 2d539650fd31cddfec43faea912fb19b34c9422f5c3ce23aa332c38acda16db0
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "7dfbe6b488399e99e74e7551ab1433aee37e6ae4226f0328e9b7adb409ea39d7"
 
 
 def _load_native_proof_cache_fixture_owner():
