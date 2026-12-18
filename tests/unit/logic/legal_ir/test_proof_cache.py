@@ -3753,18 +3753,32 @@ def test_warm_disk_selector_refuses_new_conflicting_commit(tmp_path: Path, looku
     assert select(key).to_dict() == current.to_dict()
 
 
+@pytest.mark.parametrize("operation", ("none", "source-miss", "exact-cid", "explicit-reload"))
 def test_warm_disk_selector_ignores_compatibility_index_after_cutover(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str,
 ) -> None:
     cache = LegalProofCache(root=tmp_path)
     writer = LegalProofCache(root=tmp_path)
     artifact = _legal_artifact()
     monkeypatch.setattr(cache, "_legacy_index_allowed", lambda: False)
     selected = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-local")
-    writer.put(artifact, profile=selected.profile, jurisdiction="fictional-export")
+    exported = writer.put(artifact, profile=selected.profile, jurisdiction="fictional-export")
+    assert exported.content_cid != selected.content_cid
 
-    assert cache.get_by_profile(selected.profile).content_cid == selected.content_cid
-    assert cache.get_by_source_digest(selected.source_digest).content_cid == selected.content_cid
+    expected = selected
+    if operation == "source-miss":
+        absent_digest = "sha256:" + "00" * 32
+        assert absent_digest != selected.source_digest
+        with pytest.raises(LegalProofCacheError, match="no proof record for source_digest"):
+            cache.get_by_source_digest(absent_digest)
+    elif operation == "exact-cid":
+        assert cache.get(exported.content_cid) == exported
+    elif operation == "explicit-reload":
+        cache.reload()
+        expected = exported
+
+    assert cache.get_by_profile(selected.profile).content_cid == expected.content_cid
+    assert cache.get_by_source_digest(selected.source_digest).content_cid == expected.content_cid
 
 
 @pytest.mark.parametrize("malformed_profile", [

@@ -1,5 +1,27 @@
 # Current handoff
 
+## Check live proof selection, timing phrases and decoder fit records
+
+After a proof cache switches to live selection, a source miss or an exact
+historical CID lookup leaves the current selection in place. Explicit
+reload remains available. The source-withheld renderer declines ambiguous
+timing phrases embedded in opaque atoms. Preserve a recognized deadline,
+recurrence or duration in its own typed field.
+
+The comparison reader checked the saved versioned experiment across
+12 branches, three initial states and 400 recorded optimizer steps per
+branch before opening challenge references. This was a check of saved
+commitments. It did not reconstruct the optimizer history. A separate
+ordinary-cache timeout produced no token export and gives no paired
+latency or parity result.
+
+The combined local checks passed 1,184 cases plus seven independent loader
+and dependency controls. Of 29 original comparison, timing and cache
+cases, 24 reproduced the defects. The current tests preserve the distinct
+`when_compared` condition and explicitly check the older `if_compared`
+alias. Three fixture-loader refusals cleared after binding the exact
+updated test source. No new installed prover or model run was used.
+
 ## Compare decoder output against a fixed population
 
 Contextual inspection and scoring use one copy of the codec, predictions
