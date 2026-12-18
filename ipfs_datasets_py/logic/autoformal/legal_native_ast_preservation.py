@@ -1681,6 +1681,8 @@ def validate_counted_ast_preservation(preparation, report, request_raw: bytes, *
 
 MIXED_PROFILE = "typed-many-sorted-relational-deontic-renderer-preservation/v1"
 MIXED_SOURCE_USE_PROFILE = MIXED_PROFILE + "+reviewed-source-use/v1"
+STRING_LITERAL_PROFILE = "typed-many-sorted-relational-deontic-string-literal-preservation/v1"
+STRING_LITERAL_INPUT_SCHEMA = "legal-mixed-string-literal-preservation-inputs/v1"
 MIXED_PROJECT_ROOT = "LegalMixedRelationalAstPreservation"
 MIXED_INPUT_SCHEMA = "legal-mixed-relational-ast-preservation-inputs/v1"
 MAX_MIXED_REPORT_BYTES = 8 * MAX_RECORD_BYTES
@@ -1688,6 +1690,7 @@ MAX_MIXED_REQUEST_BYTES = MAX_RECORD_BYTES // 2
 MAX_MIXED_AST_NODES = 512
 MAX_MIXED_AST_DEPTH = 48
 _MIXED_OPERATION_PINS = None
+_STRING_LITERAL_OPERATION_PINS = None
 
 
 # Shared Counted-prefixed types are three-carrier proof vocabulary only.
@@ -2011,7 +2014,7 @@ def _mixed_identity(value, namespace, identity):
           "version": "1.0.0"}, "exact mixed identity namespace/version required")
 
 
-def _mixed_sort(value, *, formula=False):
+def _mixed_sort(value, *, formula=False, string_literals=False):
     _keys(value, {"arguments", "kind", "name", "schema_version"}, "mixed sort witness")
     _need(value["schema_version"] == "syntax-logic-sort/v1" and value["arguments"] == [],
           "exact atomic mixed sort required")
@@ -2019,12 +2022,15 @@ def _mixed_sort(value, *, formula=False):
         _need(value["name"] == "Bool" and value["kind"] == "bool", "mixed formula Bool sort required")
         return "bool"
     names = {"Object": "object", "EventFrame": "event", "TimeFrame": "time"}
+    if string_literals:
+        names["String"] = "text"
     _need(type(value["name"]) is str and value["name"] in names and value["kind"] == "atomic",
-          "only original three source sorts are supported")
+          "only original three source sorts and String are supported" if string_literals
+          else "only original three source sorts are supported")
     return names[value["name"]]
 
 
-def _mixed_source_witness(expression, role_rows):
+def _mixed_source_witness(expression, role_rows, *, string_literals=False):
     """Reconstruct every typed field independently of the production lowering.
 
     Identities and digest text remain exact values, not in-kernel hash claims.
@@ -2051,27 +2057,54 @@ def _mixed_source_witness(expression, role_rows):
           "exact closed mixed signature required")
     _mixed_identity(signature["family"], "family", "tdfol")
     _mixed_identity(signature["profile"], "profile", "tdfol_default")
-    _need(type(signature["sorts"]) is list and len(signature["sorts"]) == 4,
-          "complete original four-sort signature required")
+    _need(type(signature["sorts"]) is list and len(signature["sorts"]) == (5 if string_literals else 4),
+          "complete five-sort String signature required" if string_literals
+          else "complete original four-sort signature required")
     _mixed_sort(signature["sorts"][0], formula=True)
-    sort_order = [_mixed_sort(value) for value in signature["sorts"][1:]]
-    _need(set(sort_order) == {"object", "event", "time"}, "all three distinct source sorts required")
-    declarations, domains = [], {}
+    sort_order = [_mixed_sort(value, string_literals=string_literals) for value in signature["sorts"][1:]]
+    expected_sorts = {"object", "event", "time"} | ({"text"} if string_literals else set())
+    _need(set(sort_order) == expected_sorts, "all distinct declared source sorts required" if string_literals
+          else "all three distinct source sorts required")
+    declarations, domains, literals = [], {}, {}
+
+    def sort_term(sort):
+        return f"(.carrier .{sort})" if string_literals and sort != "text" else "." + sort
+
     _need(type(signature["symbols"]) is list and 1 <= len(signature["symbols"]) <= 64,
           "bounded nonempty mixed predicate table required")
     for declaration in signature["symbols"]:
         _keys(declaration, {"domain", "kind", "metadata", "name", "range", "schema_version"},
               "mixed predicate declaration")
         name = _name(declaration["name"])
+        if string_literals and declaration["kind"] == "constant":
+            _keys(declaration["metadata"], {"literal"}, "exact literal declaration metadata")
+            value = declaration["metadata"]["literal"]
+            _need(len(name) <= 64 and name not in domains and name not in literals
+                  and declaration["schema_version"] == "syntax-symbol-declaration/v1"
+                  and declaration["domain"] == [] and _mixed_sort(declaration["range"], string_literals=True) == "text"
+                  and type(value) is str and 0 < len(value.encode("utf-8")) <= 512
+                  and all(ord(char) >= 32 or char in "\n\r\t" for char in value),
+                  "exact unique bounded String declaration required")
+            literals[name] = value
+            declarations.append("(.literal " + _counted_string(name) + " " + _counted_string(value) + ")")
+            continue
         _need(len(name) <= 64 and name not in domains and declaration["kind"] == "predicate"
+              and name not in literals
               and declaration["metadata"] == {}
               and declaration["schema_version"] == "syntax-symbol-declaration/v1"
               and type(declaration["domain"]) is list and 1 <= len(declaration["domain"]) <= 8,
               "exact unique bounded mixed predicate declaration required")
         _mixed_sort(declaration["range"], formula=True)
-        domain = [_mixed_sort(value) for value in declaration["domain"]]
+        domain = [_mixed_sort(value, string_literals=string_literals) for value in declaration["domain"]]
         domains[name] = domain
-        declarations.append("⟨" + _counted_string(name) + ", [" + ", ".join("." + x for x in domain) + "]⟩")
+        args = "[" + ", ".join(map(sort_term, domain)) + "]"
+        if string_literals:
+            declarations.append("(.predicate " + _counted_string(name) + " " + args + ")")
+        else:
+            declarations.append("⟨" + _counted_string(name) + ", " + args + "⟩")
+    if string_literals:
+        _need(literals and any("text" in domain for domain in domains.values()),
+              "named String declarations and predicate positions required")
     _need(type(role_rows) is list and len(role_rows) == len(domains),
           "complete original mixed role ledger required")
     roles, role_terms = {}, []
@@ -2085,6 +2118,8 @@ def _mixed_source_witness(expression, role_rows):
         roles[name] = list(labels)
         role_terms.append("⟨" + _counted_string(name) + ", [" + ", ".join(_counted_string(x) for x in labels) + "]⟩")
     count, extension_count, identifiers, binder_names, used = 0, 0, set(), set(), set()
+    used_literals = set()
+    literal_count = 0
 
     def identity(value):
         _need(type(value) is str and 0 < len(value) <= 4096 and value not in identifiers,
@@ -2120,6 +2155,19 @@ def _mixed_source_witness(expression, role_rows):
               "free, wrongly sorted or reordered mixed variable refused")
         return "⟨" + node_id + ", " + _counted_string(name) + ", ." + found + "⟩"
 
+    def operand(value, environment, depth, expected_sort):
+        nonlocal literal_count
+        if expected_sort != "text":
+            return "(.«variable» " + variable(value, environment, depth, expected_sort) + ")"
+        node_id = node(value, depth)
+        name = value["symbol"]
+        _need(value["kind"] == "constant" and value["arguments"] == [] and value["binders"] == []
+              and _mixed_sort(value["sort"], string_literals=True) == "text" and name in literals,
+              "only exact named String declarations may supply String predicate operands")
+        used_literals.add(name)
+        literal_count += 1
+        return "(.literal " + node_id + " " + _counted_string(name) + ")"
+
     def formula(value, environment, depth):
         nonlocal extension_count
         node_id = node(value, depth)
@@ -2130,7 +2178,8 @@ def _mixed_source_witness(expression, role_rows):
             _need(name in domains and binders == [] and len(arguments) == len(domains[name]),
                   "exact declared mixed predicate and domain required")
             used.add(name)
-            variables = [variable(child, environment, depth + 1, sort)
+            term = operand if string_literals else variable
+            variables = [term(child, environment, depth + 1, sort)
                          for child, sort in zip(arguments, domains[name], strict=True)]
             return "(.predicate " + node_id + " " + _counted_string(name) + " [" + ", ".join(variables) + "])"
         _need(value["symbol"] == "", "mixed connective/quantifier/equality symbol must remain empty")
@@ -2152,7 +2201,8 @@ def _mixed_source_witness(expression, role_rows):
             name = _name(binder["name"])
             sort = _mixed_sort(binder["sort"])
             _need(len(name) <= 64 and binder["schema_version"] == "syntax-binder/v1"
-                  and name not in environment and name not in binder_names and name not in domains,
+                  and name not in environment and name not in binder_names and name not in domains
+                  and name not in literals,
                   "globally distinct nonshadowing original mixed binder required")
             binder_names.add(name)
             return "(." + ("universal" if kind == "forall" else "existential") + " " + node_id + " " + _counted_string(name) + " ." + sort + " " + formula(arguments[0], {**environment, name: sort}, depth + 1) + ")"
@@ -2184,8 +2234,11 @@ def _mixed_source_witness(expression, role_rows):
 
     source = formula(expression["root"], {}, 0)
     _need(used == set(domains) and binder_names, "closed complete mixed predicate population required")
+    if string_literals:
+        _need(used_literals == set(literals), "closed complete String literal population required")
     return {"source": source, "count": count, "extension_count": extension_count,
-            "sorts": "[" + ", ".join("." + x for x in sort_order) + "]",
+            **({"literal_count": literal_count} if string_literals else {}),
+            "sorts": "[" + ", ".join(map(sort_term, sort_order)) + "]",
             "predicates": "[" + ", ".join(declarations) + "]",
             "roles": "[" + ", ".join(role_terms) + "]",
             "expression_id": _counted_string(expression["expression_id"]),
@@ -2193,10 +2246,13 @@ def _mixed_source_witness(expression, role_rows):
             "content_digest": _counted_string(expression["content_digest"])}
 
 
-def _mixed_pins(owners, relational, checked):
+def _mixed_pins(owners, relational, checked, *, literal_owner=None, semantics_owner=None):
     """Authenticate only current freshly replayed producer paths."""
-    global _MIXED_OPERATION_PINS
+    global _MIXED_OPERATION_PINS, _STRING_LITERAL_OPERATION_PINS
     current = relational._mixed_owners()[-1]
+    if literal_owner is not None:
+        path = Path(literal_owner.__file__).resolve()
+        current = {**current, str(path): _sha(path.read_bytes())}
     _need(type(current) is dict and 1 <= len(current) <= 32
           and checked["producer_pins"] == current, "current complete mixed producer closure required")
     pins = dict(_pins(owners))
@@ -2208,6 +2264,13 @@ def _mixed_pins(owners, relational, checked):
         pins[spelling] = digest
     path = Path(relational.__file__).resolve()
     pins[str(path)] = _sha(path.read_bytes())
+    if literal_owner is not None:
+        path = Path(semantics_owner.__file__).resolve()
+        pins[str(path)] = _sha(path.read_bytes())
+        if _STRING_LITERAL_OPERATION_PINS is None:
+            _STRING_LITERAL_OPERATION_PINS = dict(pins)
+        _need(pins == _STRING_LITERAL_OPERATION_PINS, "String preservation operation owners changed since first use")
+        return pins
     if _MIXED_OPERATION_PINS is None:
         _MIXED_OPERATION_PINS = dict(pins)
     _need(pins == _MIXED_OPERATION_PINS, "mixed preservation operation owners changed since first use")
@@ -2216,7 +2279,8 @@ def _mixed_pins(owners, relational, checked):
 
 def _mixed_callback_state(relational, owners):
     functions = (_reviewed_source_use_identity, _mixed_identity, _mixed_sort, _mixed_source_witness, _mixed_pins,
-        _mixed_callback_state, prepare_mixed_relational_ast_preservation,
+        _mixed_callback_state, _mixed_instance_body, _prepare_mixed_relational_ast_preservation,
+        prepare_mixed_relational_ast_preservation,
         validate_mixed_relational_ast_preservation, _counted_json_value, _counted_string,
         preparation_sha256, _owners, _pins, _wire, _parse, _sha, _pin, _keys, _name,
         _need, _string, _file, relational.validate_mixed_relational_norm_v1,
@@ -2226,9 +2290,45 @@ def _mixed_callback_state(relational, owners):
     return tuple((function, getattr(function, "__code__", None)) for function in functions)
 
 
-def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
+def _mixed_instance_body(lean_body, witness, source_value, renderer_value, *, string_literals):
+    header = " ".join(witness[key] for key in ("expression_id", "signature_id", "content_digest"))
+    ast_type, sort_type, declarations, entity = (
+        ("LiteralFormula", "LiteralSort", "LiteralDeclaration", "LiteralEntity")
+        if string_literals else ("MixedFormula", "CountedSort", "MixedPredicate", "MixedEntity"))
+    names = "stringLiteral" if string_literals else "mixed"
+    declarations_arg = " mixedPredicateDeclarations" if string_literals else ""
+    return (lean_body
+        + f"\n\nnoncomputable def typedMixedAst : {ast_type} := " + witness["source"]
+        + f"\nnoncomputable def mixedSortOrder : List {sort_type} := " + witness["sorts"]
+        + f"\nnoncomputable def mixedPredicateDeclarations : List {declarations} := " + witness["predicates"]
+        + "\nnoncomputable def mixedArgumentRoles : List MixedRoleRow := " + witness["roles"]
+        + "\nnoncomputable def actualMixedSourceValue : NativeValue := " + source_value
+        + "\nnoncomputable def actualMixedRendererValue : NativeValue := " + renderer_value
+        + f"\nnoncomputable def typedMixedSourceValue : NativeValue := {names}SourceValue " + header
+        + " mixedSortOrder mixedPredicateDeclarations mixedArgumentRoles typedMixedAst\n"
+        + "\ntheorem mixed_typed_value_exact : typedMixedSourceValue = actualMixedSourceValue := by\n  rfl\n"
+        + "#print axioms mixed_typed_value_exact\n"
+        + f"theorem mixed_renderer_value_exact : {names}RendererValue{declarations_arg} typedMixedAst = actualMixedRendererValue := by\n  rfl\n"
+        + "#print axioms mixed_renderer_value_exact\n"
+        + f"theorem mixed_ast_closed : {names}WellFormed mixedSortOrder mixedPredicateDeclarations mixedArgumentRoles typedMixedAst = true := by\n  decide\n"
+        + "#print axioms mixed_ast_closed\n"
+        + "theorem mixed_denotation_matches_lowering {Object EventFrame TimeFrame : Type}\n"
+        + f"    (i : Interpretation ({entity} Object EventFrame TimeFrame) Unit) (t : Nat) :\n"
+        + f"    {names}Denote i{declarations_arg} typedMixedAst emptyCountedEnvironment t ↔ formula i t := by\n"
+        + "  exact Iff.intro (fun h => h) (fun h => h)\n"
+        + "#print axioms mixed_denotation_matches_lowering\n"
+        + "theorem mixed_role_denotation_matches_lowering {Object EventFrame TimeFrame : Type}\n"
+        + f"    (base : Interpretation ({entity} Object EventFrame TimeFrame) Unit)\n"
+        + f"    (atoms : String → List (String × {entity} Object EventFrame TimeFrame) → Nat → Prop) (t : Nat) :\n"
+        + f"    {names}RoleDenote base atoms{declarations_arg} mixedArgumentRoles typedMixedAst emptyCountedEnvironment t ↔\n"
+        + f"      formula ({names}RoleInterpretation base atoms mixedArgumentRoles) t := by\n"
+        + "  exact Iff.intro (fun h => h) (fun h => h)\n"
+        + "#print axioms mixed_role_denotation_matches_lowering\n")
+
+
+def _prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
         expected_report_sha256, expected_request_sha256, toolchain,
-        source_use_binding=None, expected_source_use_binding_sha256=None):
+        source_use_binding=None, expected_source_use_binding_sha256=None, string_literals=False):
     """Prepare independent concrete sorted-source/renderer obligations.
 
     The original mixed owner replays the complete request and report. The
@@ -2254,20 +2354,57 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
     identity_validator_code = identity_validator.__code__
     identity_raw, source_identity = identity_validator(source_use_binding, expected_source_use_binding_sha256)
     selected_profile = MIXED_PROFILE if identity_raw is None else MIXED_SOURCE_USE_PROFILE
+    if string_literals:
+        _need(identity_raw is None, "String preservation requires an unreviewed authored declaration")
+        selected_profile = STRING_LITERAL_PROFILE
+    original_profile = ("authored-many-sorted-relational-deontic-string-literals/v1" if string_literals
+                        else "authored-many-sorted-relational-deontic/v1")
     _need(detached.get("schema") == "legal-mixed-relational-norm-report/v1"
-          and detached.get("profile") == "authored-many-sorted-relational-deontic/v1"
+          and detached.get("profile") == original_profile
           and detached.get("native_ast") is None and detached.get("native_parser_roundtrip") is False,
-          "explicit original renderer-only mixed profile required")
-    witness = _mixed_source_witness(detached.get("typed_expression"), detached.get("argument_roles"))
+          "explicit original renderer-only String profile required" if string_literals
+          else "explicit original renderer-only mixed profile required")
+
+    def source_witness(subject):
+        options = {"string_literals": True} if string_literals else {}
+        return _mixed_source_witness(subject.get("typed_expression"), subject.get("argument_roles"), **options)
+
+    witness = source_witness(detached)
     renderer = detached.get("renderer_ast")
     _keys(renderer, {"schema", "profile", "root"}, "complete original mixed renderer record")
     _need(renderer["schema"] == "sorted-relational-renderer-ast/v1"
-          and renderer["profile"] == "three-sort-variables-deontic-equality/v1",
+          and renderer["profile"] == ("three-sort-variables-deontic-equality-string-literals/v1"
+                                      if string_literals else "three-sort-variables-deontic-equality/v1"),
           "explicit existing sorted renderer required")
     # All independent commitments and bounded source shapes precede operation imports.
     from . import legal_relational_norm_v1 as relational
     owners = _owners()
     _, emitter, contracts = owners
+    pin_options = {}
+    literal_callbacks = None
+    literal_semantics = ""
+    if string_literals:
+        from . import legal_relational_string_literals_v1 as literals
+        from . import legal_string_literal_preservation_semantics as literal_program
+
+        literal_semantics = literal_program.STRING_LITERAL_SEMANTICS
+        pin_options = {"literal_owner": literals, "semantics_owner": literal_program}
+
+        def literal_state():
+            functions = (literals.validate_mixed_string_literal_norm_v1, literals.prepare_mixed_string_literal_norm_v1,
+                         literals._prepare_expression, literals._specialize, literals._parse,
+                         prepare_string_literal_relational_ast_preservation,
+                         validate_string_literal_relational_ast_preservation)
+            semantics_pin = _sha(Path(literal_program.__file__).read_bytes())
+            _need(semantics_pin == literal_program.SOURCE_SHA256, "String proof semantics changed since import")
+            return (tuple((fn, fn.__code__) for fn in functions), literal_program.STRING_LITERAL_SEMANTICS,
+                    semantics_pin, _sha(Path(literals.__file__).read_bytes()),
+                    STRING_LITERAL_PROFILE, STRING_LITERAL_INPUT_SCHEMA)
+
+        literal_callbacks = literal_state()
+        replay_report = literals.validate_mixed_string_literal_norm_v1
+    else:
+        replay_report = relational.validate_mixed_relational_norm_v1
     def source_identity_fence():
         if identity_raw is None:
             return
@@ -2307,6 +2444,9 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
               and relational._mixed_owners()[-1] == upstream_pins
               and _sha(Path(__file__).read_bytes()) == _SELF_PIN,
               "original mixed preservation callbacks or source producers changed")
+        if literal_callbacks is not None:
+            _need(literal_state() == literal_callbacks,
+                  "String preservation callbacks, semantics or source producers changed")
         _need(AUTHORITY == authority and FALSE_FLAGS == false_flags
               and policy == (SCHEMA, MIXED_PROFILE, MIXED_PROJECT_ROOT, MIXED_INPUT_SCHEMA, MIXED_SEMANTICS,
                   MAX_MIXED_REPORT_BYTES, MAX_MIXED_REQUEST_BYTES, MAX_MIXED_AST_NODES,
@@ -2317,60 +2457,43 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
                   "freshly replayed mixed report changed during preservation")
 
     fence()
-    checked = relational.validate_mixed_relational_norm_v1(detached, request_raw,
+    checked = replay_report(detached, request_raw,
         expected_report_sha256=expected_report_sha256, expected_request_sha256=expected_request_sha256)
     checked_raw = _wire(checked, MAX_MIXED_REPORT_BYTES)
     _need(checked_raw == report_raw and _wire(checked["request"], MAX_MIXED_REQUEST_BYTES)
           == _wire(request, MAX_MIXED_REQUEST_BYTES), "complete original mixed replay differs")
     fence()
-    producers = _mixed_pins(owners, relational, checked)
-    _need(_mixed_source_witness(checked["typed_expression"], checked["argument_roles"]) == witness
+    producers = _mixed_pins(owners, relational, checked, **pin_options)
+    _need(source_witness(checked) == witness
           and witness["count"] == checked["counts"]["nodes"]
-          and witness["extension_count"] == checked["counts"]["extension_payloads"],
+          and witness["extension_count"] == checked["counts"]["extension_payloads"]
+          and (not string_literals or witness["literal_count"] == checked["counts"]["string_literal_occurrences"]),
           "complete independent mixed witness/count replay differs")
     expression = checked["typed_expression"]
     source_value = _counted_json_value({"typed_expression": expression,
                                       "argument_roles": checked["argument_roles"]})
     renderer_value = _counted_json_value(checked["renderer_ast"])
-    semantics = MIXED_SEMANTICS
+    prelude, semantics = emitter.PRELUDE, MIXED_SEMANTICS
+    if string_literals:
+        # Keep the shared and String-specific declarations within the existing
+        # native artifact bound while preserving their namespace and imports.
+        prelude += "\n" + semantics
+        semantics = literal_semantics
+    prelude_sha256, semantics_sha256 = _sha(prelude.encode("utf-8")), _sha(semantics.encode("utf-8"))
     instance = MIXED_PROJECT_ROOT + ".Instance" + _sha(_wire({
         "profile": selected_profile, "report_sha256": expected_report_sha256,
-        "request_sha256": expected_request_sha256, "semantics_sha256": _sha(semantics.encode()),
+        "request_sha256": expected_request_sha256, "semantics_sha256": semantics_sha256,
+        **({"prelude_sha256": prelude_sha256} if string_literals else {}),
         **source_identity,
     }, MAX_RECORD_BYTES))
     modules = [MIXED_PROJECT_ROOT + ".Prelude", MIXED_PROJECT_ROOT + ".Semantics", instance, MIXED_PROJECT_ROOT]
     imports = {modules[0]: [], modules[1]: [modules[0]], instance: [modules[1]], MIXED_PROJECT_ROOT: [instance]}
     suffixes = ["mixed_typed_value_exact", "mixed_renderer_value_exact", "mixed_ast_closed",
                 "mixed_denotation_matches_lowering", "mixed_role_denotation_matches_lowering"]
-    header = " ".join(witness[key] for key in ("expression_id", "signature_id", "content_digest"))
-    body = (checked["lean_body"]
-        + "\n\nnoncomputable def typedMixedAst : MixedFormula := " + witness["source"]
-        + "\nnoncomputable def mixedSortOrder : List CountedSort := " + witness["sorts"]
-        + "\nnoncomputable def mixedPredicateDeclarations : List MixedPredicate := " + witness["predicates"]
-        + "\nnoncomputable def mixedArgumentRoles : List MixedRoleRow := " + witness["roles"]
-        + "\nnoncomputable def actualMixedSourceValue : NativeValue := " + source_value
-        + "\nnoncomputable def actualMixedRendererValue : NativeValue := " + renderer_value
-        + "\nnoncomputable def typedMixedSourceValue : NativeValue := mixedSourceValue " + header
-        + " mixedSortOrder mixedPredicateDeclarations mixedArgumentRoles typedMixedAst\n"
-        + "\ntheorem mixed_typed_value_exact : typedMixedSourceValue = actualMixedSourceValue := by\n  rfl\n"
-        + "#print axioms mixed_typed_value_exact\n"
-        + "theorem mixed_renderer_value_exact : mixedRendererValue typedMixedAst = actualMixedRendererValue := by\n  rfl\n"
-        + "#print axioms mixed_renderer_value_exact\n"
-        + "theorem mixed_ast_closed : mixedWellFormed mixedSortOrder mixedPredicateDeclarations mixedArgumentRoles typedMixedAst = true := by\n  decide\n"
-        + "#print axioms mixed_ast_closed\n"
-        + "theorem mixed_denotation_matches_lowering {Object EventFrame TimeFrame : Type}\n"
-        + "    (i : Interpretation (MixedEntity Object EventFrame TimeFrame) Unit) (t : Nat) :\n"
-        + "    mixedDenote i typedMixedAst emptyCountedEnvironment t ↔ formula i t := by\n"
-        + "  exact Iff.intro (fun h => h) (fun h => h)\n"
-        + "#print axioms mixed_denotation_matches_lowering\n"
-        + "theorem mixed_role_denotation_matches_lowering {Object EventFrame TimeFrame : Type}\n"
-        + "    (base : Interpretation (MixedEntity Object EventFrame TimeFrame) Unit)\n"
-        + "    (atoms : String → List (String × MixedEntity Object EventFrame TimeFrame) → Nat → Prop) (t : Nat) :\n"
-        + "    mixedRoleDenote base atoms mixedArgumentRoles typedMixedAst emptyCountedEnvironment t ↔\n"
-        + "      formula (mixedRoleInterpretation base atoms mixedArgumentRoles) t := by\n"
-        + "  exact Iff.intro (fun h => h) (fun h => h)\n"
-        + "#print axioms mixed_role_denotation_matches_lowering\n")
-    inputs = {"schema": MIXED_INPUT_SCHEMA, "profile": selected_profile, **source_identity,
+    body = _mixed_instance_body(checked["lean_body"], witness, source_value, renderer_value,
+                                string_literals=string_literals)
+    inputs = {"schema": STRING_LITERAL_INPUT_SCHEMA if string_literals else MIXED_INPUT_SCHEMA,
+        "profile": selected_profile, **source_identity,
         "mixed_report": checked, "mixed_report_sha256": expected_report_sha256,
         "original_request_raw_utf8": request_raw.decode("utf-8"),
         "original_request_sha256": expected_request_sha256}
@@ -2378,7 +2501,7 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
         "lakefile.toml": 'name = "legal_native_ast_preservation"\nversion = "0.1.0"\n\n[[lean_lib]]\nname = "legal"\nroots = ["LegalMixedRelationalAstPreservation"]\n',
         "lean-toolchain": toolchain + "\n",
         "preservation-inputs.json": _wire(inputs, MAX_PROJECT_BYTES).decode("utf-8") + "\n",
-        modules[0].replace(".", "/") + ".lean": _file(MIXED_PROJECT_ROOT, [], emitter.PRELUDE),
+        modules[0].replace(".", "/") + ".lean": _file(MIXED_PROJECT_ROOT, [], prelude),
         modules[1].replace(".", "/") + ".lean": _file(MIXED_PROJECT_ROOT, imports[modules[1]], semantics),
         instance.replace(".", "/") + ".lean": _file(instance, imports[instance], body),
         MIXED_PROJECT_ROOT + ".lean": "import " + instance + "\n",
@@ -2398,27 +2521,31 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
         "argument_roles_sha256": _sha(_wire(checked["argument_roles"], MAX_RECORD_BYTES)),
         "renderer_ast_sha256": checked["renderer_ast_sha256"], "lean_body_sha256": _sha(checked["lean_body"].encode("utf-8")),
         "typed_ast_node_count": witness["count"], "typed_extension_payload_count": witness["extension_count"],
+        **({"typed_string_literal_count": witness["literal_count"]} if string_literals else {}),
         "actual_typed_and_roles_lean_value_sha256": _sha(source_value.encode("utf-8")),
         "actual_renderer_lean_value_sha256": _sha(renderer_value.encode("utf-8")),
         "typed_source_lean_value_sha256": _sha(witness["source"].encode("utf-8")),
         "source_sort_order_lean_value_sha256": _sha(witness["sorts"].encode("utf-8")),
         "predicate_table_lean_value_sha256": _sha(witness["predicates"].encode("utf-8")),
         "ordered_roles_lean_value_sha256": _sha(witness["roles"].encode("utf-8")),
-        "semantics_sha256": _sha(semantics.encode("utf-8")), "prelude_sha256": _sha(emitter.PRELUDE.encode("utf-8")),
+        "semantics_sha256": semantics_sha256, "prelude_sha256": prelude_sha256,
         "expected_modules": modules, "module_imports": imports,
         "file_sha256": {name: _sha(text.encode("utf-8")) for name, text in sorted(files.items())},
         "theorems": [instance + "." + name for name in suffixes],
         "theorem_assumptions": [
             "Object, EventFrame and TimeFrame are independent arbitrary Type carriers and may be empty.",
+            *(["String is the exact Lean String carrier; predicate operands resolve their original named declarations."]
+              if string_literals else []),
             "Only predicate arguments receive disjoint tags; binders and same-sort equality use their raw source carriers.",
             "Ambient Nat time is independent of authored TimeFrame; O/P/F are distinct unconstrained parameters.",
             "Predicate role interpretations consume the exact ordered declared role/value pairs.",
             "Concrete source denotation and unchanged emitted formula must reduce independently; no extensionality or modal congruence is assumed.",
             "The five obligations are unexecuted during preparation; no generic compiler or source-prose theorem is asserted."],
         "support_profile": {
-            "sorts": ["Object", "EventFrame", "TimeFrame"], "formula_sort": "Bool",
+            "sorts": ["Object", "EventFrame", "TimeFrame"] + (["String"] if string_literals else []), "formula_sort": "Bool",
             "predicate_arity": [1, 8], "max_predicates": 64,
-            "constructors": ["predicate", "equality", "not", "and", "or", "implies", "iff", "forall", "exists", "extension"],
+            "constructors": ["predicate", "equality", "not", "and", "or", "implies", "iff", "forall", "exists", "extension"]
+                            + (["constant"] if string_literals else []),
             "modal_operators": ["O", "P", "F"], "modal_payload_schema": "legacy.deontic/v1",
             "max_ast_nodes": MAX_MIXED_AST_NODES, "max_ast_depth": MAX_MIXED_AST_DEPTH,
             "closed_only": True, "ordered_children_preserved": True, "same_sort_builtin_equality": True,
@@ -2434,7 +2561,9 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
             "Python JSON decoding, complete value reification, content-digest validation and SHA256 remain explicit custody assumptions.",
             "NativeValue mirrors supported serialized strings/null/arrays/objects; it is not a JSON byte parser or hash implementation.",
             "Full typed expression/role and renderer values are compared against independent constructor mirrors, not merely digest literals.",
-            "MixedFormula/CountedSort/CountedVariable and three-carrier environments are proof witnesses, not a replacement production IR.",
+            ("LiteralFormula/LiteralDeclaration and three-carrier environments independently reify the exact typed String input."
+             if string_literals else
+             "MixedFormula/CountedSort/CountedVariable and three-carrier environments are proof witnesses, not a replacement production IR."),
             "The original mixed renderer owns the unchanged emitted formula; native TDFOL AST/parser support is not created.",
             "No source authenticity, statutory meaning, applicability, corpus admission, universal compiler correctness or model convergence follows."],
         "producer_pins": producers, "mixed_producer_pins": dict(checked["producer_pins"]),
@@ -2447,10 +2576,42 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
     preparation = NativeAstPreservationPreparation(_wire(manifest, MAX_RECORD_BYTES).decode("utf-8"), tuple(sorted(files.items())))
     preparation_sha256(preparation)
     fence()
-    _need(_mixed_pins(owners, relational, checked) == producers,
+    _need(_mixed_pins(owners, relational, checked, **pin_options) == producers,
           "mixed preservation producers changed during complete serialization")
     source_identity_fence()
     return preparation
+
+
+def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
+        expected_report_sha256, expected_request_sha256, toolchain,
+        source_use_binding=None, expected_source_use_binding_sha256=None):
+    """Prepare the existing variables-only mixed preservation project."""
+    return _prepare_mixed_relational_ast_preservation(report, request_raw,
+        expected_report_sha256=expected_report_sha256, expected_request_sha256=expected_request_sha256,
+        toolchain=toolchain, source_use_binding=source_use_binding,
+        expected_source_use_binding_sha256=expected_source_use_binding_sha256)
+
+
+def prepare_string_literal_relational_ast_preservation(report, request_raw: bytes, *,
+        expected_report_sha256, expected_request_sha256, toolchain):
+    """Prepare concrete typed, renderer and denotation obligations for String operands."""
+    return _prepare_mixed_relational_ast_preservation(report, request_raw,
+        expected_report_sha256=expected_report_sha256, expected_request_sha256=expected_request_sha256,
+        toolchain=toolchain, string_literals=True)
+
+
+def validate_string_literal_relational_ast_preservation(preparation, report, request_raw: bytes, *,
+        expected_preparation_sha256, expected_report_sha256, expected_request_sha256, toolchain):
+    """Require independent pins and regenerate the complete String project."""
+    _pin(expected_preparation_sha256, "complete String preservation preparation")
+    _need(preparation_sha256(preparation) == expected_preparation_sha256,
+          "independent complete String preservation pin differs")
+    expected = prepare_string_literal_relational_ast_preservation(report, request_raw,
+        expected_report_sha256=expected_report_sha256, expected_request_sha256=expected_request_sha256,
+        toolchain=toolchain)
+    _need(expected == preparation and preparation_sha256(preparation) == expected_preparation_sha256,
+          "String preservation differs from complete original regeneration")
+    return expected
 
 
 def validate_mixed_relational_ast_preservation(preparation, report, request_raw: bytes, *,

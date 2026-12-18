@@ -1009,6 +1009,103 @@ MIXED_THEOREM_SUFFIXES = (
 
 
 @pytest.fixture(scope="module")
+def string_preservation_subject():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_string_literals_v1 as literals
+    from tests.unit.logic.autoformal.test_legal_relational_norm_v1 import _mixed_literal_label_request
+
+    raw = canonical(_mixed_literal_label_request(two_labels=True))
+    report = literals.prepare_mixed_string_literal_norm_v1(raw, expected_request_sha256=sha(raw))
+    return report, raw
+
+
+def _prepare_string_preservation(subject, **overrides):
+    report, raw = subject
+    pins = {"expected_report_sha256": sha(canonical(report)), "expected_request_sha256": sha(raw),
+            "toolchain": TOOLCHAIN}
+    return owner.prepare_string_literal_relational_ast_preservation(report, raw, **(pins | overrides))
+
+
+def _validate_string_preservation(subject, preparation, **overrides):
+    report, raw = subject
+    pins = {"expected_report_sha256": sha(canonical(report)), "expected_request_sha256": sha(raw),
+            "expected_preparation_sha256": owner.preparation_sha256(preparation), "toolchain": TOOLCHAIN}
+    return owner.validate_string_literal_relational_ast_preservation(preparation, report, raw, **(pins | overrides))
+
+
+def test_string_preservation_retains_independent_terms_and_all_five_theorems(string_preservation_subject):
+    report, raw = string_preservation_subject
+    before = deepcopy(report)
+    prepared = _prepare_string_preservation(string_preservation_subject)
+    assert prepared == _validate_string_preservation(string_preservation_subject, prepared)
+    assert report == before
+    meta, files = manifest(prepared), dict(prepared.files)
+    assert meta["profile"] == owner.STRING_LITERAL_PROFILE
+    assert meta["typed_string_literal_count"] == report["counts"]["string_literal_occurrences"] == 2
+    assert meta["support_profile"]["sorts"] == ["Object", "EventFrame", "TimeFrame", "String"]
+    assert len(files) == 7 and len(meta["expected_modules"]) == 4
+    prelude, semantics, instance, _ = meta["expected_modules"]
+    prelude_body = files[prelude.replace(".", "/") + ".lean"].split("\n", 1)[1].rsplit("\nend ", 1)[0]
+    semantics_body = files[semantics.replace(".", "/") + ".lean"].split("\n", 2)[2].rsplit("\nend ", 1)[0]
+    assert prelude_body.endswith(owner.MIXED_SEMANTICS)
+    assert meta["prelude_sha256"] == sha(prelude_body.encode("utf-8"))
+    assert meta["semantics_sha256"] == sha(semantics_body.encode("utf-8")) and "inductive LiteralSort" in semantics_body
+    body = files[instance.replace(".", "/") + ".lean"]
+    assert meta["theorems"] == [instance + "." + s for s in MIXED_THEOREM_SUFFIXES]
+    assert report["lean_body"] in body
+    assert "stringLiteralRendererValue mixedPredicateDeclarations" in body
+    assert "stringLiteralRoleDenote base atoms mixedPredicateDeclarations mixedArgumentRoles" in body
+    inputs = json.loads(files["preservation-inputs.json"])
+    assert inputs["mixed_report"] == report and inputs["original_request_raw_utf8"].encode() == raw
+    assert not any(meta["authority"].values()) and meta["training_mask"] == meta["evaluation_gold_mask"] == 0
+    assert meta["proof_authority"] is False and meta["typed_ast_value_preservation_proved"] is False
+    assert meta["mixed_ast_denotation_preservation_proved"] is False
+
+
+@pytest.mark.parametrize("damage", ["literal_value", "literal_symbol", "renderer_value", "reversed_lean", "roles"])
+def test_string_preservation_rehashed_changes_must_replay_original_request(string_preservation_subject, damage):
+    before, raw = string_preservation_subject
+    report = deepcopy(before)
+    if damage == "literal_value":
+        constants = [x for x in report["typed_expression"]["signature"]["symbols"] if x["kind"] == "constant"]
+        constants[0]["metadata"]["literal"] += "!"
+    elif damage == "literal_symbol":
+        constants = [x for x in report["typed_expression"]["signature"]["symbols"] if x["kind"] == "constant"]
+        def find(node):
+            if node["kind"] == "constant":
+                return node
+            return next((result for child in node["arguments"] if (result := find(child)) is not None), None)
+        term = find(report["typed_expression"]["root"])
+        term["symbol"] = next(x["name"] for x in constants if x["name"] != term["symbol"])
+    elif damage == "renderer_value":
+        def find_renderer(node):
+            if type(node) is not dict:
+                return None
+            if node.get("node_type") == "StringLiteral":
+                return node
+            children = [child for value in node.values() for child in (value if type(value) is list else [value])]
+            return next((result for child in children if (result := find_renderer(child)) is not None), None)
+        find_renderer(report["renderer_ast"]["root"])["value"] += "!"
+        report["renderer_ast_sha256"] = sha(canonical(report["renderer_ast"]))
+    elif damage == "roles":
+        report["argument_roles"][1]["roles"].reverse()
+    else:
+        report["lean_body"] = report["lean_body"].replace("∀", "∃", 1)
+    with pytest.raises(ValueError):
+        _prepare_string_preservation((report, raw))
+
+
+def test_string_preservation_resealed_theorem_project_cannot_replace_literal_witness(string_preservation_subject):
+    p = _prepare_string_preservation(string_preservation_subject)
+    meta, files = manifest(p), dict(p.files)
+    path = meta["expected_modules"][2].replace(".", "/") + ".lean"
+    assert "stringLiteralRendererValue mixedPredicateDeclarations typedMixedAst" in files[path]
+    files[path] = files[path].replace("stringLiteralRendererValue mixedPredicateDeclarations typedMixedAst",
+                                      "actualMixedRendererValue", 1)
+    with pytest.raises(ValueError, match="differs from complete original regeneration"):
+        _validate_string_preservation(string_preservation_subject, _mixed_reseal(p, meta, files))
+
+
+@pytest.fixture(scope="module")
 def mixed_preservation_fixtures():
     from tests.unit.logic.autoformal import test_legal_relational_norm_v1 as fixtures
     return fixtures

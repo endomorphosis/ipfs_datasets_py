@@ -25,12 +25,14 @@ PROFILE = "replayed-unary-definition-native-ast-concrete-preservation/v1"
 RELATIONAL_PROFILE = "replayed-typed-relational-deontic-native-ast-concrete-preservation/v1"
 COUNTED_PROFILE = "replayed-typed-many-sorted-fixed-three-counted-preservation/v1"
 MIXED_PROFILE = "replayed-typed-many-sorted-relational-deontic-renderer-preservation/v1"
+STRING_LITERAL_PROFILE = "replayed-typed-many-sorted-relational-deontic-string-literal-preservation/v1"
 QUANTITY_PROFILE = "replayed-typed-many-sorted-positive-quantity-preservation/v4"
 THRESHOLD_PROFILE = "replayed-typed-many-sorted-parametric-counted-preservation/v3"
 _PREPARATION_PROFILE = "native-unary-boolean-fol-json-value-preservation/v1"
 _RELATIONAL_PREPARATION_PROFILE = "typed-relational-deontic-native-preservation/v1"
 _COUNTED_PREPARATION_PROFILE = "typed-many-sorted-fixed-three-counted-preservation/v1"
 _MIXED_PREPARATION_PROFILE = "typed-many-sorted-relational-deontic-renderer-preservation/v1"
+_STRING_LITERAL_PREPARATION_PROFILE = "typed-many-sorted-relational-deontic-string-literal-preservation/v1"
 _QUANTITY_PREPARATION_PROFILE = "typed-many-sorted-positive-quantity-preservation/v4"
 _THRESHOLD_PREPARATION_PROFILE = "typed-many-sorted-parametric-counted-preservation/v3"
 _THRESHOLD_EXPANDED_CAPACITY = "counted-nat-expanded-capacity/v1"
@@ -284,25 +286,31 @@ def _report_preflight(preparation, report, request_raw,
 
 def _profile(manifest):
     # These are closed proof domains, never caller-configurable route labels.
-    _need((PROFILE, RELATIONAL_PROFILE, COUNTED_PROFILE, MIXED_PROFILE, QUANTITY_PROFILE, THRESHOLD_PROFILE,
-           _PREPARATION_PROFILE, _RELATIONAL_PREPARATION_PROFILE,
-           _COUNTED_PREPARATION_PROFILE, _MIXED_PREPARATION_PROFILE,
+    _need((PROFILE, RELATIONAL_PROFILE, COUNTED_PROFILE, MIXED_PROFILE, STRING_LITERAL_PROFILE,
+           QUANTITY_PROFILE, THRESHOLD_PROFILE, _PREPARATION_PROFILE, _RELATIONAL_PREPARATION_PROFILE,
+           _COUNTED_PREPARATION_PROFILE, _MIXED_PREPARATION_PROFILE, _STRING_LITERAL_PREPARATION_PROFILE,
            _QUANTITY_PREPARATION_PROFILE, _THRESHOLD_PREPARATION_PROFILE,
            _THRESHOLD_EXPANDED_CAPACITY) == (
         "replayed-unary-definition-native-ast-concrete-preservation/v1",
         "replayed-typed-relational-deontic-native-ast-concrete-preservation/v1",
         "replayed-typed-many-sorted-fixed-three-counted-preservation/v1",
         "replayed-typed-many-sorted-relational-deontic-renderer-preservation/v1",
+        "replayed-typed-many-sorted-relational-deontic-string-literal-preservation/v1",
         "replayed-typed-many-sorted-positive-quantity-preservation/v4",
         "replayed-typed-many-sorted-parametric-counted-preservation/v3",
         "native-unary-boolean-fol-json-value-preservation/v1",
         "typed-relational-deontic-native-preservation/v1",
         "typed-many-sorted-fixed-three-counted-preservation/v1",
         "typed-many-sorted-relational-deontic-renderer-preservation/v1",
+        "typed-many-sorted-relational-deontic-string-literal-preservation/v1",
         "typed-many-sorted-positive-quantity-preservation/v4",
         "typed-many-sorted-parametric-counted-preservation/v3",
         "counted-nat-expanded-capacity/v1"),
         "native preservation proof-domain policy changed")
+    _need(_MIXED_THEOREM_SUFFIXES == (
+        "mixed_typed_value_exact", "mixed_renderer_value_exact", "mixed_ast_closed",
+        "mixed_denotation_matches_lowering", "mixed_role_denotation_matches_lowering"),
+        "mixed preservation theorem policy changed")
     _need(_QUANTITY_THEOREM_SUFFIXES == (
         "mixed_typed_value_exact", "mixed_renderer_value_exact", "mixed_ast_closed",
         "mixed_denotation_matches_lowering", "mixed_role_denotation_matches_lowering",
@@ -320,6 +328,8 @@ def _profile(manifest):
         return RELATIONAL_PROFILE, _RELATIONAL_THEOREM_SUFFIXES
     if selected == _MIXED_PREPARATION_PROFILE:
         return MIXED_PROFILE, _MIXED_THEOREM_SUFFIXES
+    if selected == _STRING_LITERAL_PREPARATION_PROFILE:
+        return STRING_LITERAL_PROFILE, _MIXED_THEOREM_SUFFIXES
     if selected == _QUANTITY_PREPARATION_PROFILE:
         return QUANTITY_PROFILE, _QUANTITY_THEOREM_SUFFIXES
     if selected == _THRESHOLD_PREPARATION_PROFILE:
@@ -348,7 +358,7 @@ def _pins(owners, manifest):
         pins.update(manifest["genuine_mixed_manifest"]["mixed_producer_pins"])
     elif manifest["profile"] in (_COUNTED_PREPARATION_PROFILE, _THRESHOLD_PREPARATION_PROFILE):
         pins.update(manifest["counted_producer_pins"])
-    elif manifest["profile"] == _MIXED_PREPARATION_PROFILE:
+    elif manifest["profile"] in (_MIXED_PREPARATION_PROFILE, _STRING_LITERAL_PREPARATION_PROFILE):
         pins.update(manifest["mixed_producer_pins"])
     else:
         pins.update(manifest["native_producer_pins"])
@@ -441,6 +451,28 @@ def validate_mixed_relational_ast_preservation(preparation, report, request_raw,
     _need(type(preparation) is preparer.NativeAstPreservationPreparation,
           "exact existing native AST preservation preparation type required")
     checked = preparer.validate_mixed_relational_ast_preservation(
+        preparation, report, request_raw,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_report_sha256=expected_report_sha256,
+        expected_request_sha256=expected_request_sha256,
+        toolchain=toolchain)
+    _pins(owners, checked.to_dict())
+    return checked
+
+
+def validate_string_literal_relational_ast_preservation(preparation, report, request_raw, *,
+        expected_preparation_sha256, expected_report_sha256,
+        expected_request_sha256, toolchain):
+    """Replay the independently committed sorted String preparation."""
+    _report_preflight(preparation, report, request_raw,
+        expected_preparation_sha256, expected_report_sha256, expected_request_sha256,
+        toolchain, _STRING_LITERAL_PREPARATION_PROFILE,
+        MAX_RELATIONAL_REPORT_BYTES, MAX_RELATIONAL_REQUEST_BYTES)
+    owners = _owners()
+    preparer = owners[0]
+    _need(type(preparation) is preparer.NativeAstPreservationPreparation,
+          "exact existing native AST preservation preparation type required")
+    checked = preparer.validate_string_literal_relational_ast_preservation(
         preparation, report, request_raw,
         expected_preparation_sha256=expected_preparation_sha256,
         expected_report_sha256=expected_report_sha256,
@@ -626,6 +658,12 @@ def _original_preparation_state(manifest):
         result["trust_boundary_present"] = "trust_boundary" in manifest
     if quantity_domain:
         result["genuine_mixed_preparation_sha256"] = manifest["genuine_mixed_preparation_sha256"]
+    if manifest["profile"] == _STRING_LITERAL_PREPARATION_PROFILE:
+        _need(all(result["source_custody"].get(flag) is False for flag in (
+            "original_source_bundle_replayed", "source_prose_to_ast_proved",
+            "reviewed_admission_or_graph_replayed")),
+            "String literal preservation requires original authored-only source custody")
+        result["profile"] = _STRING_LITERAL_PREPARATION_PROFILE
     return result
 
 
@@ -717,7 +755,8 @@ def _build_ast_preservation(preparation, replay, *,
     profile, suffixes = _profile(manifest)
     preparation_domain = manifest["profile"]
     counted_domain = preparation_domain == _COUNTED_PREPARATION_PROFILE
-    mixed_domain = preparation_domain == _MIXED_PREPARATION_PROFILE
+    string_literal_domain = preparation_domain == _STRING_LITERAL_PREPARATION_PROFILE
+    mixed_domain = string_literal_domain or preparation_domain == _MIXED_PREPARATION_PROFILE
     quantity_domain = preparation_domain == _QUANTITY_PREPARATION_PROFILE
     threshold_domain = preparation_domain == _THRESHOLD_PREPARATION_PROFILE
     native_ast_domain = preparation_domain in (
@@ -765,6 +804,8 @@ def _build_ast_preservation(preparation, replay, *,
             "typed_expression_content_digest", "argument_roles_sha256",
             "renderer_ast_sha256", "lean_body_sha256", "typed_ast_node_count",
         )}
+        if string_literal_domain:
+            source_bindings["typed_string_literal_count"] = manifest["typed_string_literal_count"]
         refusal_bindings = dict(source_bindings)
         profile_flags = {"typed_ast_value_preservation_proved": False,
                          "renderer_ast_value_preservation_proved": False,
@@ -938,6 +979,8 @@ def _build_ast_preservation(preparation, replay, *,
             if threshold_domain else
             "Eight exact concrete positive-quantity checks: the five mixed sorted-AST/renderer/denotation/ordered-role obligations plus exact lowering to the quantity expansion, constructive equivalence to the independent injective Fin witness or enumeration contract, and source denotation versus that finite contract. Original at_least/exactly declaration, threshold, request and seven-file preparation are regenerated. No native TDFOL/parser roundtrip, universal compiler theorem, legal meaning, source review or model equivalence is established."
             if quantity_domain else
+            "Five concrete sorted String checks cover the exact typed expression and ordered roles, the renderer record, source AST sorting and closedness, independent source denotation and ordered-role denotation against the emitted formula. String operands preserve their authored Unicode scalar sequence; the checks confer no source, legal, or admission authority."
+            if string_literal_domain else
             "Five exact concrete mixed-sort checks: complete serialized typed-expression and ordered-role values, complete renderer-record value, source closedness and sorting, independent source AST denotation versus the unchanged sorted formula, and ordered-role denotation versus that same formula. Arbitrary including empty Object/EventFrame/TimeFrame carriers are retained. No native TDFOL/parser roundtrip, JSON hashing/parser proof, general compiler theorem, legal meaning or model equivalence is established."
             if mixed_domain else
             "Five exact concrete typed counted checks: complete serialized typed-expression value, sorted AST closedness, independent counted AST denotation versus the unchanged fixed-three lowering, and genuine finite cap-two/cap-four counterexamples. No native TDFOL fragment, universal compiler correctness or statutory counting interpretation is established."
@@ -1009,6 +1052,30 @@ def build_mixed_relational_ast_preservation(preparation, report, request_raw, *,
 __all__ += ["MIXED_PROFILE", "validate_mixed_relational_ast_preservation",
             "build_mixed_relational_ast_preservation"]
 
+
+
+def build_string_literal_relational_ast_preservation(preparation, report, request_raw, *,
+        expected_preparation_sha256, expected_report_sha256,
+        expected_request_sha256, toolchain, lake_executable, output_directory,
+        timeout_seconds=60, cancellation=None):
+    """Check the five concrete sorted String obligations using the existing runner."""
+    def replay():
+        return validate_string_literal_relational_ast_preservation(
+            preparation, report, request_raw,
+            expected_preparation_sha256=expected_preparation_sha256,
+            expected_report_sha256=expected_report_sha256,
+            expected_request_sha256=expected_request_sha256,
+            toolchain=toolchain)
+    return _build_ast_preservation(
+        preparation, replay,
+        expected_preparation_sha256=expected_preparation_sha256,
+        toolchain=toolchain, lake_executable=lake_executable,
+        output_directory=output_directory, timeout_seconds=timeout_seconds,
+        cancellation=cancellation)
+
+
+__all__ += ["STRING_LITERAL_PROFILE", "validate_string_literal_relational_ast_preservation",
+            "build_string_literal_relational_ast_preservation"]
 
 
 def build_counted_quantity_ast_preservation(preparation, report, request_raw, *,

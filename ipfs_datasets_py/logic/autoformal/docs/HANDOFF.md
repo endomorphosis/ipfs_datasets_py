@@ -1,5 +1,25 @@
 # Current handoff
 
+## Kernel-check exact String operands in authored relational rules
+
+The existing preservation verifier has an opt-in String profile. Its
+independent witness resolves named literals from the original typed
+declarations. Installed Lean 4.34.1 checked exact typed and renderer
+values, sorted closure, and equivalence to the emitted formula under
+ordinary and ordered-role interpretations. Each of the five theorems
+had an empty axiom inventory. The first build stopped at the axiom
+gate. A later build stopped at the artifact capture limit. The passing
+build placed shared declarations and the String witness in separate
+modules and retained the existing capture limit.
+
+The selected suites passed 614 unique cases, including the installed
+build and six String-specific refusal controls. The checked fixture
+uses authored fictional strings. Statutory interpretation, corpus
+admission, and training are outside this qualification.
+
+[Qualification and retained refusals](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/mixed-string-preservation-y59LpptB/CLOSED-string-literal-preservation.json)
+[String preservation API](guides/legal_native_ast_preservation.md#mixed-preservation-with-string-operands)
+
 ## Check literal labels and necessary conditions in one typed rule
 
 The opt-in mixed String profile accepts a named, exact String literal
@@ -18,8 +38,7 @@ including the two installed-Lean cases. The original mixed compiler
 keeps its exact bytes and existing compact-producer commitments.
 
 The actual §6914a source pair still needs a reviewed binding for the
-external law and a selected interpretation. Generic preservation and
-corpus admission for the new authored String profile remain open.
+external law and a selected interpretation before corpus admission.
 
 [Typed replay, regression and Lean results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/mixed-typed-string-literal-oXqerWDt/CLOSED-authored-mixed-string-literal-roundtrip-and-lean.json)
 [String profile inputs and controlled prose](guides/legal_relational_norm_v1.md#exact-string-operands-in-authored-mixed-rules)

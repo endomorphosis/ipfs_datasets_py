@@ -2203,3 +2203,105 @@ def test_native_report_physical_separators(base, separator):
     assert passed is (separator in ("\n", "\r\n"))
     assert bool(errors) is not passed
     assert not native._axiom_observations(log + "\r", "", meta(preparation))[2]
+
+
+@pytest.fixture(scope="module")
+def string_literal_native_base(relational_preservation_fixtures):
+    fixtures = relational_preservation_fixtures
+    request = fixtures._mixed_literal_label_request(
+        label='“Café” — "AIR" \\ return\nnext\rtab\tend', two_labels=True)
+    captured = fixtures._mixed_literal_prepare(request), canonical(request)
+    report, raw = captured
+    preparation = preparer.prepare_string_literal_relational_ast_preservation(
+        report, raw, expected_report_sha256=sha(canonical(report)),
+        expected_request_sha256=sha(raw), toolchain=TOOLCHAIN)
+    return captured, preparation
+
+
+def validate_string_literal_native(captured, preparation, **overrides):
+    report, raw = captured
+    return native.validate_string_literal_relational_ast_preservation(
+        preparation, report, raw, **(mixed_native_arguments(captured, preparation) | overrides))
+
+
+def build_string_literal_native(captured, preparation, executable, output, *, timeout_seconds=12):
+    report, raw = captured
+    return native.build_string_literal_relational_ast_preservation(
+        preparation, report, raw, **mixed_native_arguments(captured, preparation),
+        lake_executable=str(executable), output_directory=output, timeout_seconds=timeout_seconds)
+
+
+def assert_string_literal_native_scope(receipt, *, passed):
+    assert receipt["profile"] == "replayed-typed-many-sorted-relational-deontic-string-literal-preservation/v1"
+    assert receipt["typed_string_literal_count"] == 2
+    assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is passed
+    assert all(receipt[field] is passed for field in MIXED_NATIVE_PROOF_FIELDS)
+    assert receipt["native_ast"] is None
+    assert receipt["native_ast_value_preservation_proved"] is False
+    assert receipt["native_TDFOL_route_used"] is receipt["native_parser_roundtrip"] is False
+    original = receipt["original_preparation_state"]
+    assert original["profile"] == "typed-many-sorted-relational-deontic-string-literal-preservation/v1"
+    assert original["preparation_only"] is True
+    assert original["source_custody"]["reviewed_admission_or_graph_replayed"] is False
+    assert not any(original["authority"].values())
+    assert_no_authority(receipt)
+
+
+@pytest.mark.parametrize("field", [
+    "expected_preparation_sha256", "expected_report_sha256", "expected_request_sha256",
+])
+def test_string_literal_native_requires_each_independent_pin_before_loading_owners(
+        string_literal_native_base, field):
+    captured, preparation = string_literal_native_base
+    with patch.object(native, "_owners", side_effect=AssertionError("operation owners reached")):
+        with pytest.raises(ValueError, match="pin differs"):
+            validate_string_literal_native(captured, preparation, **{field: "0" * 64})
+
+
+def test_string_literal_native_routes_cannot_exchange_existing_mixed_preparations(
+        mixed_native_base, string_literal_native_base):
+    with patch.object(native, "_owners", side_effect=AssertionError("operation owners reached")):
+        with pytest.raises(ValueError, match="explicit native preservation preparation profile differs"):
+            validate_string_literal_native(*mixed_native_base)
+        with pytest.raises(ValueError, match="explicit native preservation preparation profile differs"):
+            validate_mixed_native(*string_literal_native_base)
+
+
+@pytest.mark.parametrize("damage", ["missing", "aliased_legacy_namespace"])
+def test_string_literal_native_refuses_missing_or_aliased_qualified_axiom_observations(
+        mixed_native_base, string_literal_native_base, synthetic_compiler, tmp_path, damage):
+    captured, preparation = string_literal_native_base
+    lines = axiom_stdout(preparation).splitlines()
+    lines.pop()
+    if damage == "aliased_legacy_namespace":
+        previous = meta(mixed_native_base[1])["theorems"][-1]
+        lines.append(f"'{previous}' does not depend on any axioms")
+    executable, calls = synthetic_compiler(preparation, stdout="\n".join(lines) + "\n")
+    receipt = build_string_literal_native(captured, preparation, executable, tmp_path / damage)
+    assert len(calls) == 1
+    observed = receipt["native_observations"]
+    assert observed["manifest_coverage_passed"] and observed["executed_project_readback_passed"]
+    assert observed["axiom_observations_passed"] is False
+    required = meta(preparation)["theorems"]
+    assert all(observed["theorem_axiom_dependencies"][name] == [] for name in required[:-1])
+    assert required[-1] not in observed["theorem_axiom_dependencies"]
+    assert_string_literal_native_scope(receipt, passed=False)
+
+
+def test_installed_lean_string_literal_relational_preservation(string_literal_native_base, tmp_path):
+    executable, binaries = _installed_lean_campaign_binaries()
+    captured, preparation = string_literal_native_base
+    output = tmp_path / "actual-string-literal-preservation"
+    receipt = build_string_literal_native(captured, preparation, executable, output, timeout_seconds=30)
+    _assert_installed_lean_preservation(receipt, preparation, executable, binaries, native.STRING_LITERAL_PROFILE)
+    assert_string_literal_native_scope(receipt, passed=True)
+    manifest = meta(preparation)
+    assert [name.rsplit(".", 1)[1] for name in manifest["theorems"]] == list(MIXED_NATIVE_THEOREM_SUFFIXES)
+    for field in MIXED_NATIVE_SUBJECT_FIELDS:
+        assert receipt[field] == manifest[field]
+    for path, digest in manifest["mixed_producer_pins"].items():
+        assert receipt["native_observations"]["producer_pins"][path] == digest
+    for name, text in preparation.files:
+        assert (output / "project" / name).read_bytes() == text.encode()
+        assert (output / "executed-inputs" / name).read_bytes() == text.encode()
+    assert json.loads((output / "build-receipt.json").read_bytes()) == receipt
