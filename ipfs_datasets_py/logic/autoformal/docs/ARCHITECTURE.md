@@ -732,12 +732,22 @@ interpretation, generator training permission or corpus admission.
 ## Preserve role order and clause boundaries
 
 For LIR-07 and LIR-23 the [typed compiler](../../legal_ir/canonical_compiler.py)
-uses projection revision v17. Ordered words distinguish an actor or
+uses projection revision v19. Ordered words distinguish an actor or
 object from a permutation with the same vocabulary. The flat profile
 declines coordinated participants and detected multiple predicates
 under one modal when it cannot preserve their roles. It can retain an
 exact institutional name or quoted document title. Approximate lexical
 matching elsewhere remains a heuristic.
+
+Projection v19 retains the earlier citation checks. It takes the verb
+and counted direct object from the complete action after separating
+recognized time qualifiers. For “file at least 2 reports within 10 days”,
+the vocabulary must express the verb and the full phrase “at least 2
+reports”. A plausible match such as “at most 2 reports” fails, as does a
+count added to a bare “reports”. The compiler reports
+`typed_deontic.unrepresented_cardinality` for a count it detects but
+cannot preserve. This bounded literal check leaves the interpretation of
+quantifiers and comparisons to a reviewed relational representation.
 
 A condition or exception must match a complete surface. Keep raw
 clause text when supplied. To split overlapping or compound clauses,

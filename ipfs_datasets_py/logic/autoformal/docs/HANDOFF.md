@@ -1,5 +1,21 @@
 # Current handoff
 
+## Literal counts in the canonical round trip
+
+LIR-07 and LIR-23. Projection v19 preserves a counted direct object
+together with its comparator. A missing quantity, a different quantity
+or a different comparator can change a duty even when the actor, verb
+and deadline match. The [compiler rules](ARCHITECTURE.md#preserve-role-order-and-clause-boundaries)
+describe when the flat profile abstains. Keep earlier projections under
+their recorded configuration.
+
+On fictional text the prior projection accepted 11 unsupported or
+altered cases. A separate check varied the modality, count and time
+window. All 54 exact offers reconstructed the original typed rule and
+all 54 substitutions abstained. This checks software fidelity only.
+Relational cardinality, source review and Lean verification remain
+separate obligations.
+
 ## Grouped decoder comparison
 
 Generate a fresh comparison plan for any new grouped fit. Version 2 commits
