@@ -736,8 +736,8 @@ def _require_bound_context(old_context, supplied, *, official):
         _fail('complete explicitly declared source context requirements remain unavailable')
 
 
-def _require_no_editorial_overlap(choice, occurrence, catalog):
-    """An observed editorial note cannot supply the declared operative source."""
+def _require_operative_source_region(choice, occurrence, catalog):
+    """Reject nonoperative blocks observed in the selected document and version."""
     document = choice.get('document_observation_ref')
     if document is None:
         return
@@ -746,10 +746,12 @@ def _require_no_editorial_overlap(choice, occurrence, catalog):
                 and record['source_version_cid'] == occurrence['source_version_cid']
                 and record['related_records']['document_record_cid'] == document['record_cid']):
             block = record['observations']
-            if (block['region_kind'] == 'editorial_notes'
+            region = block['region_kind']
+            if (region in ('editorial_notes', 'source_credit', 'historical_revision_notes')
                     and block['char_start'] < occurrence['end_char']
                     and occurrence['start_char'] < block['char_end']):
-                _fail('declared operative source role conflicts with replayed block region: editorial notes')
+                _fail('declared operative source role conflicts with replayed block region: '
+                      + region.replace('_', ' '))
 
 
 def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
@@ -859,7 +861,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
                 or context['instrument_id'] != choice['applicability']['instrument_id']
                 or context['governing_edition'] != unit['source_version']['edition']):
             _fail('explicit applicability context, edition or declared civil legal date differs')
-        _require_no_editorial_overlap(choice, unit['occurrence'], catalog)
+        _require_operative_source_region(choice, unit['occurrence'], catalog)
         known = admission.validate_complete_norm_known_input_v1(
             known_source_binding={'source_version_cid': unit['source_version']['record_cid'],
                 'occurrence_cid': unit['occurrence']['record_cid'],

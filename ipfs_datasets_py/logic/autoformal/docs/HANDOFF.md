@@ -12323,7 +12323,12 @@ Saved rich retention replay requires a valid lowercase SHA-256 for the prepared 
 
 Reviewed checkpoint restore checks recorded optimizer progress against the same input-consistency rule used by the fitter. Opposite reviewed labels on identical source and formal objective inputs cause refusal when the checkpoint claims training steps. Seed-only diagnostics and consistent fitted checkpoints have passing controls.
 
-The signed source-history path now checks the claimed operative role against replayed block regions. A source occurrence that overlaps observed editorial notes in the same document and version is refused. The fictional statutory-field control still builds with zero training and evaluation-gold masks.
+The signed source-history path checks the claimed operative role against
+replayed block regions. Editorial notes, source credits, and historical
+revision notes cannot supply the operative text when the selected span
+overlaps those blocks in the same document and version. Signed fictional
+statute and statutory-note controls pass this check with zero training
+and evaluation-gold masks.
 
 The source-bound preparation checks each explicit governing-definition context reference against the exact definition occurrence selected by the typed unit. The signed fictional controls pass with matching references and refuse an unrelated but genuinely authenticated title-scope reference.
 
@@ -12353,6 +12358,11 @@ Semantic recompilation checks that quoted names and literals match their
 canonical rendering. A changed quoted literal makes the gate abstain even
 when recompilation yields the same IR. Ordinary prose normalization and
 rule reordering still pass the owning controls.
+
+Decoder continuation checks each endpoint against its own staged
+component IDs, ordered rows, declaration digests, and dependency split
+guards. The current fictional tests cover component corrections, source
+withdrawal, and readmission.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

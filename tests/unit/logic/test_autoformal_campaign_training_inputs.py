@@ -3881,8 +3881,14 @@ def _reviewed_mixed_cycle_second_component(data, *, damage=None, namespace="mixe
     return other
 
 
-@pytest.mark.parametrize("successor_delay", [0, 10, 20], ids=["older", "same", "newer"])
-def test_reviewed_correction_inherits_linked_component_assessment_time(tmp_path, successor_delay):
+@pytest.mark.parametrize("successor_delay,changed_endpoint", [
+    pytest.param(0, None, id="older"),
+    pytest.param(10, None, id="same"),
+    pytest.param(20, None, id="newer"),
+    pytest.param(10, "parent", id="relabel-parent"),
+    pytest.param(10, "current", id="relabel-current"),
+])
+def test_reviewed_correction_inherits_linked_component_assessment_time(tmp_path, successor_delay, changed_endpoint):
     from datetime import timedelta
 
     from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
@@ -3900,6 +3906,9 @@ def test_reviewed_correction_inherits_linked_component_assessment_time(tmp_path,
     data.options["admission_inputs"][predecessor]["at_time_utc"] = clock(10)
     _reviewed_mixed_cycle_rebind(data)
     parent = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+    if changed_endpoint:
+        parent_receipt = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry,
+            **dict(data.kwargs, stage_artifact=parent, expected_stage_sha256=parent["sha256"]))["receipt"]
 
     output = tmp_path / "corrected-stage"
     options = _reviewed_successor_options(data, data.options, data.registry, parent, output)
@@ -3931,11 +3940,46 @@ def test_reviewed_correction_inherits_linked_component_assessment_time(tmp_path,
         assert not output.exists()
         return
 
-    stage = _reviewed_doc(data.registry, inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **options))
+    current = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **options)
+    stage = _reviewed_doc(data.registry, current)
     observations = _reviewed_doc(data.registry, stage["admission_assessment_artifact"])
     assert observations[successor]["review_authority"]["evaluation_time_utc"] == clock(successor_delay)
     assert observations[data.key]["review_authority"]["evaluation_time_utc"] == clock(0)
     assert all(entry["receipt"]["training_mask"] == 0 for entry in stage["consumer_receipt"]["components"])
+    if changed_endpoint is None:
+        return
+
+    contexts = data.deepcopy(data.kwargs["source_contexts"])
+    active_ids = {row["id"] for row in options["successor_rows"]}
+    contexts["rows"] = [row for row in contexts["rows"] if row["id"] in active_ids]
+    del contexts["component_selection_contexts"][predecessor]
+    current_receipt = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry,
+        **dict(data.kwargs, stage_artifact=current, expected_stage_sha256=current["sha256"],
+               source_contexts=contexts, expected_source_contexts_sha256=data.fixtures.digest(contexts)))["receipt"]
+    assert set(current_receipt["training_record_ids"]) == active_ids
+    assert not active_ids.intersection(row["id"] for row in previous_rows)
+    args = _reviewed_stage_ancestry_kwargs(data, (parent, parent_receipt), (current, current_receipt))
+    proof = inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
+    assert proof["successor_stage"] == current and proof["weights_or_optimizer_loaded"] is False
+
+    component_id = predecessor if changed_endpoint == "parent" else successor
+    for field in ("component_id", "declaration_sha256", "component_split_guard", "order"):
+        endpoint = data.deepcopy(args[f"{changed_endpoint}_training_binding"])
+        components = endpoint["current_consumer_receipt"]["components"]
+        component = next(item for item in components if item["component_id"] == component_id)
+        if field == "order":
+            components.reverse()
+        elif field == "declaration_sha256":
+            component["receipt"][field] = "0" * 64
+        elif field == "component_split_guard":
+            component[field] = {}
+        else:
+            component[field] += ":different-component"
+        changed = dict(args, **{f"{changed_endpoint}_training_binding": endpoint,
+            f"expected_{changed_endpoint}_training_binding_sha256": data.fixtures.digest(endpoint)})
+        with pytest.raises(inputs.ReviewedDecoderInputValidationError,
+                           match="continuation endpoint reviewed component differs from staged component"):
+            inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **changed)
 
 
 def test_reviewed_decoder_refuses_archived_stage_with_predecessor_clock_rollback(tmp_path, monkeypatch):
