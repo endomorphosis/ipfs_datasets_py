@@ -4684,6 +4684,15 @@ def _reviewed_decoder_generation_policy(value):
     return _parse_json(_json_bytes(value))
 
 
+def _reviewed_replay_role_matches(provider, role, current, expected):
+    from .autoencoder_inference import _SourceBoundReplayRole
+    from .legal_span_consumer_binding import reviewed_admission_inputs_sha256
+
+    return ((type(provider) is _SourceBoundReplayRole
+             and _SourceBoundReplayRole.matches_verified(provider, role, current, expected))
+            or reviewed_admission_inputs_sha256(current) == expected)
+
+
 def make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_manifest,
         exposure_records, source_contexts, expected_source_contexts_sha256,
         expected_admission_inputs_sha256, backend_identity, assets, model_checkpoint,
@@ -5202,18 +5211,20 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         if query_bound:
             query_inputs = current_query_bound_component_inputs_provider()
             guards["current_query_bound_component_inputs"] += 1
-            need(type(query_inputs) is dict and consumer.reviewed_admission_inputs_sha256(query_inputs)
-                 == expected_query_bound_component_inputs_sha256, "current producer query source inputs changed")
+            need(type(query_inputs) is dict and _reviewed_replay_role_matches(
+                current_query_bound_component_inputs_provider, "query_bound_component_inputs", query_inputs,
+                expected_query_bound_component_inputs_sha256), "current producer query source inputs changed")
             bound["bound_component_inputs"] = query_inputs
         if checkpoint_admission_provider is not None:
-            need(type(checkpoint_admission) is dict and checkpoint_admission
-                 and consumer.reviewed_admission_inputs_sha256(checkpoint_admission)
-                     == expected_checkpoint_admission_inputs_sha256, "current producer checkpoint admission inputs changed")
+            need(type(checkpoint_admission) is dict and checkpoint_admission and _reviewed_replay_role_matches(
+                checkpoint_admission_provider, "checkpoint_admission", checkpoint_admission,
+                expected_checkpoint_admission_inputs_sha256), "current producer checkpoint admission inputs changed")
             need(type(checkpoint_inputs) is dict and checkpoint_inputs.keys() == checkpoint_admission.keys()
-                 and consumer.reviewed_admission_inputs_sha256(checkpoint_inputs)
-                     == expected_checkpoint_bound_component_inputs_sha256, "current producer checkpoint source inputs changed")
-        need(consumer.reviewed_admission_inputs_sha256(admission) == expected_admission_inputs_sha256,
-             admission_error)
+                 and _reviewed_replay_role_matches(checkpoint_bound_provider, "checkpoint_bound_component_inputs",
+                     checkpoint_inputs, expected_checkpoint_bound_component_inputs_sha256),
+                 "current producer checkpoint source inputs changed")
+        need(_reviewed_replay_role_matches(admission_provider, "query_admission", admission,
+             expected_admission_inputs_sha256), admission_error)
         return admission, bound
 
     def current(*, replay=False, full_files=False):

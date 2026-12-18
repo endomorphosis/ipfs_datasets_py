@@ -1,5 +1,14 @@
 # Current handoff
 
+## Verify current decoder roles against their authenticated transports
+
+The V12 child retains each canonically verified transport in its own fixed role provider. The provider opens the immutable descriptor through its internal read-only registry. Every replay still asks the parent for current admission and reopens the pinned descriptor and byte leaves. The producer matches the returned detached roles to their verified values after all four provider calls. The existing canonical digest handles generic providers, missing retention and changed values. Checkpoint restore, signed review and final parent checks still run at their existing boundaries.
+
+All 56 distinct selected software cases passed, including the signed V12 child on the current review-evidence revision. In five paired checks of the same saved fictional inputs, median CPU time for four roles fell from 0.80 to 0.27 seconds. Both arms reopened 625 pinned files in the same order. The benchmark used an in-process acknowledgement counter and did not run a model.
+
+The original physical fixture on b8004aa9 acknowledged 146 callbacks before reaching the unchanged 120-second work limit. The child was reaped and the scheduler drained. Full physical qualification remains open.
+
+
 ## Keep the installed proof fixture in sync
 
 The two closing context tests on 306d320a changed the file imported by
