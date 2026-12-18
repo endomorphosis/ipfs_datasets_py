@@ -117,6 +117,15 @@ typed reader's content digest so that an ignored annotation cannot hide
 a held-out reference. This is an exact-target test. Independent split and
 legal dependency checks remain necessary.
 
+## Check the time of a correction
+
+Follow the links from the replaced samples to their reviewed components.
+When staging a correction, compare the new assessment with the latest
+assessment among those predecessors, including any retained component
+with the same ID. A new ID cannot erase that history. Decoder preparation
+checks the links again when replaying a saved stage. Withdrawal and
+readmission keep their separate time and trust checks.
+
 ## Check saved dispositions before scoring
 
 The held-out comparison uses the same terminal check for ordinary

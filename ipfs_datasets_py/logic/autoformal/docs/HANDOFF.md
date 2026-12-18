@@ -9620,6 +9620,16 @@ Twelve new or extended controls failed before the change. The result records
 agreement of supplied observations and leaves statutory review, applicability
 and proof authority with their existing owners.
 
+### Keep assessment time across corrected training components
+
+A corrected component inherits the latest assessment time of its linked
+predecessors. Decoder preparation applies the same check to an archived
+stage before selecting training inputs. Both comparisons preserve the
+existing handling of unrelated components and explicit withdrawals.
+Seventy-one local cases passed, including four new clock controls across
+staging and decoder replay. The fixtures exercise reviewed software
+transitions. Actual statutory review and model training remain separate.
+
 ### Recheck live proof selection after waiting for an existing computation
 
 Both verification caches now resolve the current entry when a caller wakes

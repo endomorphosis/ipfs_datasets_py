@@ -3715,12 +3715,12 @@ def _reviewed_mixed_cycle_rebind(data):
         exposure_records=options["exposure_records"], expected_exposure_sha256=fixtures.digest(options["exposure_records"]))
 
 
-def _reviewed_mixed_cycle_second_component(data, *, damage=None):
+def _reviewed_mixed_cycle_second_component(data, *, damage=None, namespace="mixed-harbor-v1"):
     from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as dependencies
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
     helper, admission, fixtures = data.helper, data.admission, data.fixtures
     texts = [row["source_text"] + ("" if damage == "physical-alias" else " Harbor jurisdiction.") for row in data.rows]
-    other = helper.fixture.reviewed_norm_fixture_v2(helper.legacy, fixture_namespace="mixed-harbor-v1", source_texts=texts)
+    other = helper.fixture.reviewed_norm_fixture_v2(helper.legacy, fixture_namespace=namespace, source_texts=texts)
     other["declaration"]["schema"] = admission.REVIEWED_DECLARATION_SCHEMA
     for unit in other["declaration"]["units"]:
         unit["relational_profile"] = helper.relational.PROFILE
@@ -3759,7 +3759,7 @@ def _reviewed_mixed_cycle_second_component(data, *, damage=None):
                         successor_components=components, exposure_records=exposure)
     contexts = data.kwargs["source_contexts"]
     contexts["component_selection_contexts"][other["declaration"]["component_id"]] = {
-        "schema": "caller-known-interpretation-selection/v1", "interpretation_id": "fixture:mixed-harbor-v1/selected-interpretation",
+        "schema": "caller-known-interpretation-selection/v1", "interpretation_id": f"fixture:{namespace}/selected-interpretation",
         "selection_mode": "identifier_only"}
     contexts["rows"] += [{"id": row["id"], "unit_id": row["unit_id"],
         "governing_context": data.deepcopy(row["canonical_ir"]["governing_context"]),
@@ -3767,6 +3767,94 @@ def _reviewed_mixed_cycle_second_component(data, *, damage=None):
     data.kwargs["expected_source_contexts_sha256"] = fixtures.digest(contexts)
     _reviewed_mixed_cycle_rebind(data)
     return other
+
+
+@pytest.mark.parametrize("successor_delay", [0, 10, 20], ids=["older", "same", "newer"])
+def test_reviewed_correction_inherits_linked_component_assessment_time(tmp_path, successor_delay):
+    from datetime import timedelta
+
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=False)
+    original = _reviewed_mixed_cycle_second_component(data)
+    predecessor = original["declaration"]["component_id"]
+    previous_rows = data.options["successor_rows"][len(data.rows):]
+    initial = review._time(data.options["admission_inputs"][predecessor]["at_time_utc"])
+
+    def clock(delay):
+        return (initial + timedelta(seconds=delay)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    data.options["admission_inputs"][predecessor]["at_time_utc"] = clock(10)
+    _reviewed_mixed_cycle_rebind(data)
+    parent = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+
+    output = tmp_path / "corrected-stage"
+    options = _reviewed_successor_options(data, data.options, data.registry, parent, output)
+    history = data.deepcopy(options["history"])
+    revised = _reviewed_mixed_cycle_second_component(data, namespace="mixed-revised-harbor-v1")
+    successor = revised["declaration"]["component_id"]
+    new_rows = options["successor_rows"][len(data.rows):]
+    new_ids = {row["id"] for row in new_rows}
+    history["records"].extend(item for item in options["history"]["records"] if item["id"] in new_ids)
+    options["history"] = history
+    options["split_manifest"] = splits.LegalIRSplitManifest(
+        examples=tuple(splits.LegalIRSplitExample.from_mapping(record["split_example"])
+                       for record in history["records"]),
+        assignments={record["id"]: record["assignment"] for record in history["records"]},
+        config_digest=splits.LegalIREvalSplitConfig(**options["split_config"]).digest).to_dict()
+    reason = _reviewed_reason(data.registry, tmp_path)
+    options["transition"].update(added=[], corrected=[
+        {"parent_id": before["id"], "successor_id": after["id"], "reason_ref": reason}
+        for before, after in zip(previous_rows, new_rows, strict=True)
+    ])
+    options["admission_inputs"][successor]["at_time_utc"] = clock(successor_delay)
+    _reviewed_mixed_cycle_rebind(data)
+
+    if successor_delay < 10:
+        calls = data.registry.stage_calls
+        with pytest.raises(ValueError, match="assessment predates the archived reviewed stage"):
+            inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **options)
+        assert data.registry.stage_calls == calls
+        assert not output.exists()
+        return
+
+    stage = _reviewed_doc(data.registry, inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **options))
+    observations = _reviewed_doc(data.registry, stage["admission_assessment_artifact"])
+    assert observations[successor]["review_authority"]["evaluation_time_utc"] == clock(successor_delay)
+    assert observations[data.key]["review_authority"]["evaluation_time_utc"] == clock(0)
+    assert all(entry["receipt"]["training_mask"] == 0 for entry in stage["consumer_receipt"]["components"])
+
+
+def test_reviewed_decoder_refuses_archived_stage_with_predecessor_clock_rollback(tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
+
+    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=False)
+    admitted = data.options["admission_inputs"][data.key]
+    older = admitted["at_time_utc"]
+    newer = review._time(older) + timedelta(seconds=10)
+    admitted["at_time_utc"] = newer.strftime("%Y-%m-%dT%H:%M:%SZ")
+    _reviewed_mixed_cycle_rebind(data)
+    parent = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+    _reviewed_successor_options(data, data.options, data.registry, parent, tmp_path / "archived-stage")
+    admitted["at_time_utc"] = older
+    _reviewed_mixed_cycle_rebind(data)
+    # Give the replay owner unchanged, fully committed historical output.
+    with monkeypatch.context() as historical:
+        historical.setattr(inputs, "_reviewed_assessment_floor", lambda *args, **kwargs: None)
+        archived = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+
+    class NoTokenizer:
+        def __getattribute__(self, name):
+            pytest.fail("stale archived admission reached tokenizer: " + name)
+
+    with pytest.raises(inputs.ReviewedDecoderInputValidationError,
+                       match="staged admission assessment predates the archived reviewed stage"):
+        inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry,
+            **dict(data.kwargs, stage_artifact=archived, expected_stage_sha256=archived["sha256"],
+                   tokenizer=NoTokenizer()))
 
 
 @pytest.mark.parametrize("damage,diagnostic", [(None, None),
