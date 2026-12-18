@@ -48,6 +48,7 @@ except ImportError:
 from ..formalization.compiler import FormalizationArtifact
 from ..ir_core.identity import cid_v1_from_digest
 from ..ir_core.claims import FrozenMap, IRClaim, stable_digest
+from ..ir_core.provenance import SourceReviewStatus
 from ..ir_core.protocols import (
     AuthorityKind,
     BackendAttempt,
@@ -400,6 +401,23 @@ def _binding_authority_matches_context(
     return binding["result"]["authority"].get("configuration_digest") == stable_digest(context)
 
 
+def _binding_matches_source_scope(
+    artifact: FormalizationArtifact, binding: Mapping[str, Any],
+) -> bool:
+    """Keep explicitly fictional proof evidence inside fixture provenance."""
+    payload = binding["result"]["payload"]
+    identity = payload["kernel_receipt"]["native_identity"]
+    fixture_evidence = (
+        payload.get("fixture_only") is True
+        or identity["observation_kind"] == "trusted_fictional_identity_fixture"
+    )
+    sources = artifact.source_map.sources
+    return not fixture_evidence or (
+        bool(sources)
+        and all(source.review_status is SourceReviewStatus.TRUSTED_FIXTURE for source in sources)
+    )
+
+
 def _validate_proof_binding(
     artifact: FormalizationArtifact,
     receipt: ProofReceipt,
@@ -522,6 +540,8 @@ def _validate_proof_binding(
     )
     if kernel.compiled_source_digest != content_digest(compiled):
         raise LegalProofIntegrityError("instrumented compiler input identity differs")
+    if not retain_archived_profile and not _binding_matches_source_scope(artifact, binding):
+        raise LegalProofIntegrityError("fictional Lean evidence requires fixture source scope")
     binding["context"] = context
     return binding
 
@@ -714,11 +734,13 @@ class LegalProofRecord:
         if expected_context is None:
             raise LegalProofCacheError("proof reuse requires an explicit expected_context")
         context = _proof_context(expected_context)
+        artifact = self.formalization_artifact()
         bindings = {item["receipt_digest"]: item for item in self.proof_bindings}
         matches = tuple(receipt for receipt in headers
                         if (obligation_id is None or receipt.obligation_id == obligation_id)
                         and _verification_profile(bindings[receipt.digest]["context"]) == _CURRENT_LEAN_VERIFICATION_PROFILE
                         and _binding_authority_matches_context(bindings[receipt.digest], context)
+                        and _binding_matches_source_scope(artifact, bindings[receipt.digest])
                         and _canonical_bytes(_json_ready(bindings[receipt.digest]["context"])) == _canonical_bytes(context))
         if not matches:
             raise LegalProofIntegrityError("no proved obligation matches the expected reuse context")
@@ -731,14 +753,16 @@ class LegalProofRecord:
         """Project complete contexts from an already verified bound record."""
         from ..common.duckdb_proof_store import LEGAL_FORMAL_OBLIGATION_COVERAGE
 
-        required = {obligation.obligation_id for obligation in self.formalization_artifact().proof_obligations}
+        artifact = self.formalization_artifact()
+        required = {obligation.obligation_id for obligation in artifact.proof_obligations}
         obligation_by_receipt = {receipt.digest: receipt.obligation_id for receipt in self._theorem_receipt_headers()}
         coverage: dict[bytes, set[str]] = {}
         for binding in self.proof_bindings:
             context = _json_ready(binding["context"])
             if (_verification_profile(context) != _CURRENT_LEAN_VERIFICATION_PROFILE
                     or not _context_has_digest_pins(context)
-                    or not _binding_authority_matches_context(binding, context)):
+                    or not _binding_authority_matches_context(binding, context)
+                    or not _binding_matches_source_scope(artifact, binding)):
                 continue
             # The declaration and proposition are checked per receipt. All
             # other context identities must agree for their proofs to combine.
@@ -884,7 +908,7 @@ class LegalProofRecord:
                 raise LegalProofCacheError(
                     "theorem receipt declaration_id does not match proof record"
                 )
-        return cls(
+        record = cls(
             source_id=_require_text(resolved_source_id, "source_id"),
             source_digest=_require_digest(
                 resolved_source_digest, "source_digest"
@@ -898,6 +922,9 @@ class LegalProofRecord:
             schema_version=(LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION if receipt_payloads else LEGAL_PROOF_RECORD_SCHEMA_VERSION),
             jurisdiction=_require_jurisdiction(jurisdiction),
         )
+        if any(not _binding_matches_source_scope(produced, binding) for binding in record.proof_bindings):
+            raise LegalProofIntegrityError("fictional Lean evidence requires fixture source scope")
+        return record
 
 
 @dataclass

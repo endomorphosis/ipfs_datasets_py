@@ -1575,6 +1575,7 @@ def test_artifact_coverage_requires_one_proof_context(variant, projection):
     ("bound-v2-coherent-coverage/v5", True),
     ("bound-v2-coherent-coverage/v6", True),
     ("bound-v2-coherent-coverage/v7", True),
+    ("bound-v2-coherent-coverage/v8", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
@@ -3907,3 +3908,47 @@ def test_offline_rebuild_checks_each_declared_sample_identity_before_put(tmp_pat
     rebuilt = rebuild_offline_from_fixture_dir(directory, root=root)
     assert set(rebuilt.cids()) == {first["content_cid"], record.content_cid}
     assert rebuilt.get(record.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("operation", ("bind", "store", "reuse", "coverage"))
+def test_fictional_lean_evidence_stays_in_fixture_source_scope(operation):
+    sample = _reviewed_fixture(sample_id="fictional-source-scope",
+                               citation="FICTIONAL Test Act 1", section="1")
+    artifact = LegalIRFormalizationAdapter(
+        source_review_status=SourceReviewStatus.HUMAN_REVIEWED,
+    ).adapt_artifact(sample)
+    artifact, receipt, binding, context = _bound_fixture(
+        artifact=artifact, retained_wire=True,
+    )
+    assert {source.review_status for source in artifact.source_map.sources} == {
+        SourceReviewStatus.HUMAN_REVIEWED,
+    }
+
+    if operation == "bind":
+        with pytest.raises(LegalProofIntegrityError, match="fixture source scope"):
+            build_legal_proof_binding(artifact, receipt, claim=binding["claim"],
+                request=binding["request"], attempt=binding["attempt"],
+                result=binding["result"], context=context)
+        return
+
+    fields = dict(profile="fictional-source-scope", jurisdiction="fictional",
+                  proof_bindings=(binding,))
+    if operation == "store":
+        with pytest.raises(LegalProofIntegrityError, match="fixture source scope"):
+            LegalProofRecord.build(artifact, theorem_receipts=(receipt,), **fields)
+        return
+
+    # Simulate reopening a record retained from before the scope check.
+    record = LegalProofRecord(
+        source_id=artifact.declaration_id, source_digest=artifact.declaration_digest,
+        artifact=artifact.to_dict(), theorem_receipts=(receipt.to_dict(),),
+        schema_version=LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION, **fields,
+    )
+    wire = record.to_dict()
+    reopened = LegalProofRecord.from_dict(wire)
+    assert reopened.to_dict() == wire
+    if operation == "reuse":
+        with pytest.raises(LegalProofIntegrityError, match="expected reuse context"):
+            reopened.theorem_receipt_results(expected_context=context)
+    else:
+        assert reopened._formal_obligation_coverage()["complete_proof_contexts"] == []

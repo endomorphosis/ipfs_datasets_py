@@ -16,6 +16,23 @@ original results. Check the full eligible roster before attributing a
 top result to a particular ranker. No learned quality or legal authority
 follows from these arithmetic checks.
 
+## Keep fictional Lean evidence in fixture scope
+
+For LIR-14 and LIR-15, a receipt marked as fictional by the Lean identity
+or result payload can support fixture proofs only when every artifact
+source reference is marked `trusted_fixture`. Four authored controls
+previously allowed a source marked human-reviewed to bind a fictional
+receipt, build a bound record, reuse a retained receipt, or count it
+toward whole-artifact coverage. The cache now refuses all four uses.
+Existing record bytes stay readable by their original content ID.
+
+Current aggregate coverage uses `bound-v2-coherent-coverage/v9`.
+Historical v8 summary rows stay retained and fail current authority lookup.
+Reprojecting a retained record checks each binding before producing current
+coverage. This qualification exercises fictional evidence and local cache
+operations. Live proof issuance and independently reviewed statutory
+admission remain open.
+
 ## Replay the eligible comparison population
 
 For LIR-20 and LIR-23, a new ranking digest alone can still describe the
@@ -848,8 +865,10 @@ no new native qualification, managed SQL approval or statutory review.
 
 ## One Lean version observation per proof
 
-LIR-14 and LIR-15 use `lean-kernel-verification/v8` for new proofs and
-`bound-v2-coherent-coverage/v8` for current whole-artifact proof coverage.
+LIR-14 and LIR-15 selected `lean-kernel-verification/v8` for new proofs
+and then used `bound-v2-coherent-coverage/v8` for whole-artifact proof
+coverage. Current aggregate coverage follows the
+[fixture scope checks](#keep-fictional-lean-evidence-in-fixture-scope).
 The generic adapter requires one complete version banner before dispatch
 and checks the same observation when replaying an accepted receipt.
 Four software controls previously let conflicting or split observations
