@@ -1,5 +1,150 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "nested_proof_exports": {
+    "tag": "tree-public-03",
+    "suffix": "tree-policy-77436879",
+    "proof": "e927c68ea767db7cfe615a205b8bccd125ff2a674e774f0a24dd7087ac416733",
+    "model": "6079bf4ce7f6c15d611ba7259c9f32a3a87bed680a738d13b8821df2a977a1b2",
+    "receipt": "publication-14-tree-policy",
+    "fp_proof": "371d3db948227eb2952bae23d6cb606c6168387efeb2147a691ef06ac1f39e2e",
+    "fp_model": "52170238c4ae2b66ba330d3bddf81cf4bc380b25a258ea40ce41b5ef6b7aa673",
+    "rev_proof": "a097e1cf78cc4ed571edac9bd95c141210f7b172",
+    "rev_model": "68ced4523f4964e688a87a2acb53a1c42b6e87e8"
+  },
+  "nested_adjacent_update": {
+    "report_sha256": "bc5b79b91fefc9a3fc0b6597a137971f4d568c6b2f10d628cedca7bf60247c64",
+    "cases": 9584,
+    "summary": {
+      "and": 3679,
+      "mixed": 722,
+      "or": 1113,
+      "unavailable_alphabet": 4,
+      "used": 2396
+    },
+    "seconds": 448.861,
+    "certificates_sha256": "ad4aee407597b82c21cf3305fa00abfe302ce95821778aeffbee2278b14c4c3e",
+    "parent": "7eb47aec11231766e211433dfdc38dd93d79389e73781198e13dde3d927faca1",
+    "arms": {
+      "checked": {
+        "state": "ccd9b98d17ea09bf70a801974612d1c7e32f78c4a7c72073ec772d3ae5b3dd0c",
+        "checkpoint_sha256": "786801ec655bef3d06264cd6cbe9d72a07812d3810a2e20bbb58bf0559b878c8",
+        "loss": {
+          "decode": 0.02742024,
+          "encode": 0.02449253
+        },
+        "counts": {
+          "parsed": 96,
+          "text_preserved": 96,
+          "encode_exact": 96,
+          "decode_exact": 96,
+          "both_exact": 96,
+          "mixed:both": 28,
+          "deep:both": 11,
+          "preserved_text_wrong_roles": 0
+        },
+        "before": {
+          "choice_probability_by_control": [
+            0.8108890061958605,
+            0.7994017047879095
+          ],
+          "comparisons": 9584,
+          "correctly_ranked": 9584,
+          "mean_margin_by_control": [
+            2.4091970762937565,
+            2.2238714011317624
+          ],
+          "mean_reward": 0.8051453559147894
+        },
+        "after": {
+          "choice_probability_by_control": [
+            0.8805235003514561,
+            0.8715257651743188
+          ],
+          "comparisons": 9584,
+          "correctly_ranked": 9584,
+          "mean_margin_by_control": [
+            3.87810362514749,
+            3.7571762701673728
+          ],
+          "mean_reward": 0.8760246337952717
+        }
+      },
+      "half": {
+        "state": "cf0012a8441f1bd0268cf358ef6ce1eae32c4f780c42a173ff2a7ef7b228a167",
+        "checkpoint_sha256": "6877ae71d29030c3cdcd73715d79be0a35a63ec1b94d3d770b36c218729962ef",
+        "loss": {
+          "decode": 0.02684478,
+          "encode": 0.02443404
+        },
+        "counts": {
+          "parsed": 96,
+          "text_preserved": 96,
+          "encode_exact": 96,
+          "decode_exact": 96,
+          "both_exact": 96,
+          "mixed:both": 28,
+          "deep:both": 11,
+          "preserved_text_wrong_roles": 0
+        },
+        "before": null,
+        "after": null
+      },
+      "matched": {
+        "state": "4cfe94cc0904225b4dc43a10a46d5e1b71bb5b153b8c63f556870843d5ea8f71",
+        "checkpoint_sha256": "55eea3adb04d2401b945ad94d120a65048af3d074aea25c53abac5fa4ec28bd4",
+        "loss": {
+          "decode": 0.026637,
+          "encode": 0.02458873
+        },
+        "counts": {
+          "parsed": 96,
+          "text_preserved": 96,
+          "encode_exact": 96,
+          "decode_exact": 96,
+          "both_exact": 96,
+          "mixed:both": 28,
+          "deep:both": 11,
+          "preserved_text_wrong_roles": 0
+        },
+        "before": {
+          "choice_probability_by_control": [
+            0.8108890061958605,
+            0.7994017047879095
+          ],
+          "comparisons": 9584,
+          "correctly_ranked": 9584,
+          "mean_margin_by_control": [
+            2.4091970762937565,
+            2.2238714011317624
+          ],
+          "mean_reward": 0.8051453559147894
+        },
+        "after": {
+          "choice_probability_by_control": [
+            0.812837597100882,
+            0.8006063578572615
+          ],
+          "comparisons": 9584,
+          "correctly_ranked": 9584,
+          "mean_margin_by_control": [
+            2.4142698495336288,
+            2.2311296026301703
+          ],
+          "mean_reward": 0.8067219786731548
+        }
+      }
+    },
+    "version": {
+      "tag": "tree-public-04",
+      "suffix": "tree-updates-cee767c7",
+      "model": "019b6c10d0b579d67189cd1c5afb115bfb2ab553003fed1c2fe5d7800356ae48",
+      "receipt": "publication-15-tree-updates",
+      "fp_model": "f63cc1d37c83b6101d4537d85f1bbbef657b30753272fdc13b0d1cd7b5795b00",
+      "rev_model": "3319e4eefc2826c3a811e97f3b8fed258d736288"
+    },
+    "checkpoints": 13,
+    "validation_only": true
+  },
   "nested_proof_strategies": {
     "cohort_sha256": "27d175f25f43e1775306f208f4aed55f22eb0290e269ba5d3c326b9a42c6b2b6",
     "parent_report": "7eb47aec11231766e211433dfdc38dd93d79389e73781198e13dde3d927faca1",

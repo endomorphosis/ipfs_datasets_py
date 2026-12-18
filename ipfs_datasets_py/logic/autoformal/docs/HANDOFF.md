@@ -592,6 +592,10 @@ separate. Use `--adjacent` at every stage of that lineage.
 from the second release and compare theorem reuse with induction via
 `prove-tree-strategies` and `learn-tree-strategies`. These choose a
 proof for an exact generated tree. They cannot decide a word sense.
+[Compare eight frozen candidates](guides/uscode_source_coordinates.md#evaluating-nested-reconstructions)
+with `evaluate-trees`. The checked update raised the preference for
+training targets. The additional ordinary training arm had the lowest
+summed validation loss among the candidates tied on exactness.
 
 [Reproduce the noun experiments](guides/uscode_source_coordinates.md#replaying-the-four-noun-snapshots-offline)
 with `check-noun-snapshots`. The four public releases reproduced the

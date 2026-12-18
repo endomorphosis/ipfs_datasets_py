@@ -8989,11 +8989,47 @@ def _compare_nouns(loaded,rows):
 
 def evaluate_noun_models(directory,*,manifest_sha256,partitions,models,out,updates=(),proof_policy=None,**local):
     """Freeze one validation choice, then check every distinct exact forward occurrence in Lean."""
+    return _evaluate_outline("noun",directory,manifest_sha256,partitions,models,out,updates,proof_policy,local)
+
+
+def evaluate_tree_models(directory,*,manifest_sha256,partitions,models,out,updates=(),proof_policy=None,
+                         adjacent=False,**local):
+    """Select only after replay, then check held-out tree predictions against both control arms."""
+    from . import uscode_proof_feedback as feedback
+    return _evaluate_outline(feedback._nested_family(adjacent),directory,manifest_sha256,partitions,
+                             models,out,updates,proof_policy,local)
+
+
+def _evaluate_outline(family,directory,manifest_sha256,partitions,models,out,updates,proof_policy,local):
     from . import uscode_proof_feedback as feedback
     import time
 
+    from functools import partial
+
     started=time.monotonic()
-    read,train,valid,parents,replays=_noun_lineup(directory,manifest_sha256,partitions,models,updates,local)
+    profile=_outline_profile(family)
+    tree=family!="noun"
+    if tree:
+        strata,spec,search=_tree_strata,"legal-uslm-nested-evaluation/v1",_TREE_SEARCH
+        criteria="mixture/depth/head/root"
+        bodies,goal=_TREE_BODIES,_TREE_GOAL
+        adjacent=family=="tree-adjacent"
+        extra={"family":family,"nominals_sha256":local["nominals_sha256"]}
+        compare=partial(_compare_trees,adjacent=adjacent)
+        emit=partial(_tree_module,adjacent=adjacent)
+        scope=("One proof per exact forward occurrence across arms. Concrete parsing and relational translation "
+               "are checked for every optional switch and interpretation. The grouping and printed "
+               "endings are supplied. Predicates, statutory scope and force remain unresolved.")
+    else:
+        strata,spec,search=_noun_strata,"legal-uslm-noun-evaluation/v1",_NOUN_SEARCH
+        criteria="relation/reading/kind"
+        bodies,goal=_NOUN_BODIES,_NOUN_GOAL
+        extra={}
+        compare,emit=_compare_nouns,_noun_module
+        scope=("Shared native check per exact forward occurrence. Keep predictions and abstentions by arm. The "
+               "stability theorem covers every offered reading under an explicit predicate agreement assumption. "
+               "References are grammar hypotheses. The property, attachment and statutory meaning remain open.")
+    read,train,valid,parents,replays=_noun_lineup(directory,manifest_sha256,partitions,models,updates,local,family=family)
     inputs,exe,binaries=feedback._noun_compiler(local)
     recipe,policy="reuse",None
     if proof_policy is not None:
@@ -9003,30 +9039,27 @@ def evaluate_noun_models(directory,*,manifest_sha256,partitions,models,out,updat
         require(target in parents,"unknown noun proof parent")
         location,=[p for p,v in models if v==target]
         data=feedback._noun_strategy_data(directory,manifest_sha256,partitions,location,target,local,
-                                            verified=(train,valid,inputs,exe,binaries))
-        rebuilt=feedback._cached_list_policy(data,Path(evidence),cache_pin,nouns=True)
+                                            verified=(train,valid,inputs,exe,binaries),family=family)
+        rebuilt=feedback._cached_list_policy(data,Path(evidence),cache_pin,nouns=not tree,trees=tree)
         require(wire(rebuilt)==wire(wanted) and digest==sha(wire(rebuilt)),"noun strategy mismatch")
         recipe=rebuilt["preferred"]
         policy=dict(cache=cache_pin,policy=digest,parent=target,updates=rebuilt["updates"])
-    groups=sorted({label for row in valid for label in _noun_strata(row)})
+    groups=sorted({label for row in valid for label in strata(row)})
     selected=_rank_definition_models([r for _,_,r,_ in replays],groups=groups)
-    lock=_freeze(replays,selected,schema="legal-uslm-noun-evaluation/v1",search_policy=_NOUN_SEARCH,
-        models=models,updates=updates,manifest_sha256=manifest_sha256,library_sha256=local["nominals_sha256"],
-        policy="validation both, minimum relation/reading/kind rate, bound, cycles, summed NLL, smaller model",
-        extra={"validation_groups":groups,"proof_strategy":recipe,"proof_policy":policy,
+    lock=_freeze(replays,selected,schema=spec,search_policy=search,
+        models=models,updates=updates,manifest_sha256=manifest_sha256,library_sha256=local[profile.library+"_sha256"],
+        policy=f"validation both, minimum {criteria} rate, bound, cycles, summed NLL, smaller model",
+        extra={**extra,"validation_groups":groups,"proof_strategy":recipe,"proof_policy":policy,
                "source_archive":feedback._pinned(directory/"manifest.json",manifest_sha256)["source_archive_sha256"],
-               "rebuilt_sha256":local["rebuilt_sha256"],"proof_body_bytes":len(_NOUN_BODIES[recipe].encode()),
-               "proof_goal_sha256":sha(_NOUN_GOAL.encode()),"selection_uses_free_generation_only":False,
+               "rebuilt_sha256":local["rebuilt_sha256"],"proof_body_bytes":len(bodies[recipe].encode()),
+               "proof_goal_sha256":sha(goal.encode()),"selection_uses_free_generation_only":False,
                "loss_breaks_ties":True,"independent_review_required":False})
     rows,forecasts,results=_evaluate_locked(read,valid,replays,selected,out=out,lock=lock,
-             evaluate=lambda model,rs,report:_noun_metrics(model,rs),compare=_compare_nouns)
-    code,paths,attempts,expected=_noun_module(rows,forecasts,recipe=recipe)
+             evaluate=lambda model,rs,report:profile.metrics(model,rs),compare=compare)
+    code,paths,attempts,expected=emit(rows,forecasts,recipe=recipe)
     (out/"attempts.json").write_bytes(wire(attempts))
-    checked=_packet_check(inputs,exe,binaries,code,paths,expected,out=out,quantity=False,nouns=True)
-    return _finish_evaluation(out,lock,checked,results,attempts,started,
-        "Shared native check per exact forward occurrence. Keep predictions and abstentions by arm. The "
-        "stability theorem covers every offered reading under an explicit predicate agreement assumption. "
-        "References are grammar hypotheses. The property, attachment and statutory meaning remain open.")
+    checked=_packet_check(inputs,exe,binaries,code,paths,expected,out=out,quantity=False,nouns=not tree,trees=tree)
+    return _finish_evaluation(out,lock,checked,results,attempts,started,scope)
 
 
 # Typed grouping of indented, normalized USLM passages. A slot remains a
@@ -9563,3 +9596,60 @@ def _tree_declaration(row,term,*,strategies=False,recipe="reuse"):
 
 def _tree_module(rows,forecasts,*,adjacent=False,strategies=False,recipe="reuse"):
     return _packet_module(rows,forecasts,strategies,recipe,*_tree_codec(adjacent),quantity=False,trees=True)
+
+
+_TREE_SEARCH="local-nested-connectives/v1"
+
+
+def _tree_language(value,direction,*,adjacent=False):
+    """Contrast group connectives without observing the other half of the example.
+
+    Propose all settings for at most four sites. On larger trees include the
+    visible reading and up to fifteen one-site switches, spread through the
+    document in pre-order. The separate rule control always copies the visible
+    cues, even if a supplied typed operator contradicts its printed suffix.
+    """
+    stream,emit=_tree_codec(adjacent)
+    encoded,table=stream(value,direction)
+    forward=direction=="encode"
+    levels,stems,tails=(_tree_parts(value) if forward else parse_tree_term(value)[:3])
+    fields=[levels,stems,tails]
+    labels=_tree_controls(fields)
+    sites=[i for i,s in enumerate(labels) if s]
+    children=_tree_levels(levels)
+    inputs={s:k for k,s in table.items()}
+    if len(sites)<=4:
+        masks=range(1<<len(sites))
+    else:
+        n=min(15,len(sites))
+        masks=[0,*(1<<(j*(len(sites)-1)//(n-1)) for j in range(n))]
+    options=set()
+    for mask in masks:
+        ops,endings=labels.copy(),tails.copy()
+        for j,k in enumerate(sites):
+            if mask & (1<<j):
+                before=labels[k]
+                after="and" if before=="or" else "or"
+                pos=children[k][-1]-1
+                ops[k]=after
+                endings[pos]=tails[pos][:-len(before)]+after
+        candidate=tree_term([*fields,ops]) if forward else _tree_text([levels,stems,endings])
+        tokens,_=stream(candidate,"decode" if forward else "encode",inputs=inputs)
+        require(emit(tokens.split(),direction,table)==candidate,"non-reversible nested candidate")
+        options.add(tokens)
+        if not mask:
+            direct=candidate
+    require(2<=len(options)==len(masks)<=16,"ambiguous nested alternatives")
+    return encoded,table,sorted(options),direct
+
+
+def _compare_trees(loaded,rows,*,adjacent=False):
+    from functools import partial
+    stream,emit=_tree_codec(adjacent)
+    def generate(value,direction):
+        return _constrained_local(loaded,value,direction,language=partial(_tree_language,adjacent=adjacent),
+                stream_for=stream,emit=emit,policy=_TREE_SEARCH,observable_only=True,maximum=192)
+    result=_compare_local(loaded,rows,policy=_TREE_SEARCH,generate=generate,keys=_tree_strata)
+    result["scope"]=("Given hierarchy and field boundaries, score alternatives to printed connectors. "
+                     "The rule control reads literal cues which also define the paired references.")
+    return result

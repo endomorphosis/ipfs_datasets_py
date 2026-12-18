@@ -628,7 +628,8 @@
         "read_tree_pairs",
         "train_tree_model",
         "package_tree_models",
-        "recover_tree_parent"
+        "recover_tree_parent",
+        "evaluate_tree_models"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"

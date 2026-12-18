@@ -5142,6 +5142,63 @@ took 4.96 seconds and readback 0.79 seconds, excluding input verification.
 After 62 comparisons the probability of reuse rose from 0.5 to 0.9011.
 The bodies used 53 bytes for reuse and 190 bytes for induction.
 
+### Evaluating nested reconstructions
+
+The [training cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/a097e1cf78cc4ed571edac9bd95c141210f7b172/releases/20261218-uslm-119-102-tree-policy-77436879)
+and [proof policy](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/68ced4523f4964e688a87a2acb53a1c42b6e87e8/releases/20261218-uslm-119-102-tree-policy-77436879)
+preserve the matched parent and both unsuccessful attempts.
+The [second numerical roster](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/3319e4eefc2826c3a811e97f3b8fed258d736288/releases/20261218-uslm-119-102-tree-updates-cee767c7)
+includes the three new arms with their parent lineage. All 13 checkpoint
+members are development states. A new worker needs its own native receipts for the commands below.
+All enrolled models use the operator-adjacent spelling. The earlier
+postorder experiments have separate validation records.
+
+```bash
+"${usc[@]}" update-trees "${tree_parent[@]}" --epochs 2 --seed 1769 \
+  --reward-weight 0.15 --out "$WORK/tree-update-03"
+nested_entries=()
+for id in 07 08 09 10 11; do
+  result="$WORK/tree-fit-$id/report.json"
+  nested_entries+=(--entry "$result" "$(file_pin "$result")")
+done
+result="$WORK/tree-update-03/report.json"
+nested_entries+=(--updates "$result" "$(file_pin "$result")")
+nested_test=(--adjacent "${tree_pairs[@]}" "${tree_ground[@]}" "${nested_entries[@]}")
+"${usc[@]}" evaluate-trees "${nested_test[@]}" --out "$WORK/tree-scores" \
+  --proof-policy "$WORK/tree-strategies" "$(file_pin "$WORK/tree-strategies/receipt.json")" \
+    "$WORK/tree-policy/policy.json" "$(file_pin "$WORK/tree-policy/policy.json")"
+```
+
+| Validation model | Forward nats/token | Reverse nats/token | Both of 97 | Mixed of 28 | Deeper of 12 |
+|---|---:|---:|---:|---:|---:|
+| Fit 11 | 0.027140 | 0.029566 | 96 | 28 | 11 |
+| Ordinary additional training | 0.024589 | 0.026637 | 96 | 28 | 11 |
+| Checked switch reward | 0.024493 | 0.027420 | 96 | 28 | 11 |
+| Equal weight blend | 0.024434 | 0.026845 | 96 | 28 | 11 |
+
+The parent already preferred the observed target for every one of the
+9,584 training comparisons. Mean preference rose from 0.8051 to 0.8760
+with the checked reward, and to 0.8067 in the ordinary arm. Four
+last-stage groups remained in reconstruction only for lack of rival
+vocabulary. This comparison took 448.86 seconds including replay.
+The additional margin did not improve validation exactness.
+
+The runner replays every validation forecast and freezes the choice
+before loading either reserved split. It ranks exact two-way count,
+worst observed stratum, bound terms, cycles, summed token losses and
+parameter count in that order. Only the validation loss broke the tie
+among the four leading models. Keep the training parent of the proof
+policy separate from the selected numerical model.
+
+The secondary arms score two to sixteen complete alternatives or
+read the printed connectors directly. Up to four sites, the search
+covers every switch combination. Above four it uses the literal
+reading and at most fifteen single switches spread over the tree.
+Each direction constructs its alternatives from its own input only.
+The rules read the same cues as the deterministic labels and supply
+a control for that reason. None of these scores establishes statutory
+correctness or resolves an ambiguous reference.
+
 ### Learning noun alternatives in both directions
 
 Use the pinned `hf` source and split options from the classification

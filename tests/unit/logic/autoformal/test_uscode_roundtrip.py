@@ -1524,13 +1524,18 @@ def test_noun_language_keeps_all_observable_choices_and_resolves_only_local_poin
         p._noun_language("If any member shall act.","encode")
 
 
-def test_noun_evaluation_does_not_open_holdout_when_validation_replay_fails(monkeypatch,tmp_path):
+@pytest.mark.parametrize("task",["noun","tree","tree-adjacent"])
+def test_noun_evaluation_does_not_open_holdout_when_validation_replay_fails(monkeypatch,tmp_path,task):
     from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
     unexpected=lambda *a,**k:pytest.fail("opened protected population")
     selection={"weights":"f"*64,"checkpoint":{"sha256":"e"*64}}
     model,plan=tmp_path/"rep","a"*64
-    monkeypatch.setattr(p,"_noun_lineup",lambda *a:(unexpected,[],[dict(kind="f",relation="bare",choice="allIn")],
-                       {},[(model,{},selection,plan)]))
+    def lineup(*args,family):
+        assert family==task
+        example=(dict(kind="f",relation="bare",choice="allIn") if task=="noun" else
+                 dict(mixed=True,depth=3,root_program=["-"],modes=["and","or"]))
+        return unexpected,[],[example],{},[(model,{},selection,plan)]
+    monkeypatch.setattr(p,"_noun_lineup",lineup)
     monkeypatch.setattr(feedback,"_noun_compiler",lambda *a:({},None,{}))
     monkeypatch.setattr(feedback,"_pinned",lambda *a:{"source_archive_sha256":"b"*64})
     monkeypatch.setattr(p,"_rank_definition_models",lambda rows,groups:selection)
@@ -1539,8 +1544,10 @@ def test_noun_evaluation_does_not_open_holdout_when_validation_replay_fails(monk
     monkeypatch.setattr(p,"_fit_replay",deny)
     out=tmp_path/"results"
     with pytest.raises(ValueError,match="replay refused"):
-        p.evaluate_noun_models(tmp_path,manifest_sha256="c"*64,partitions=None,models=[(model,plan)],out=out,
-                              nominals_sha256="d"*64,rebuilt_sha256="1"*64)
+        run=p.evaluate_noun_models if task=="noun" else p.evaluate_tree_models
+        extra={} if task=="noun" else dict(adjacent=task=="tree-adjacent",items_sha256="e"*64)
+        run(tmp_path,manifest_sha256="c"*64,partitions=None,models=[(model,plan)],out=out,
+            nominals_sha256="d"*64,rebuilt_sha256="1"*64,**extra)
     assert not (out/"lock.json").exists()
 
 
@@ -1704,3 +1711,80 @@ def test_nested_lean_parser_requires_a_concrete_parse_and_a_bound_forward_term(a
     assert len(paths)==1 and not empty
     _,paths,_,forward=emit(broken,False)
     assert len(paths)==2 and forward==expected
+
+
+@pytest.mark.parametrize("adjacent",[False,True])
+def test_local_tree_options_observe_only_the_supplied_text_or_term(adjacent):
+    fields=_nested_sample()
+    term=p.tree_term(fields)
+    prose=p._tree_text(fields)
+    def options(value,direction):
+        _,table,strings,direct=p._tree_language(value,direction,adjacent=adjacent)
+        generated=[p._tree_output(s.split(),direction,table,adjacent=adjacent) for s in strings]
+        assert direct in generated and len(set(generated))==len(strings)==4 and sorted(strings)==strings
+        return generated,direct
+    enc,correct=options(prose,"encode")
+    dec,text=options(term,"decode")
+    assert correct==term and text==prose
+    assert all(p.tree_prose(t)==prose for t in enc)
+    assert {tuple(p.parse_tree_term(t)[3]) for t in enc}=={tuple(p._tree_controls(p._tree_parts(t))) for t in dec}
+    assert len(set(dec))==4
+    for choice in enc:
+        assert options(choice,"decode")==(dec,text)
+    with pytest.raises(ValueError):
+        options(prose.replace("; and",";"),"encode")
+
+
+def test_nested_grammar_bounds_both_directions_on_long_outlines():
+    n=19
+    levels=[0]+[1]*n+[2,2]
+    fields=[levels,["Item "+str(i) for i in range(len(levels))],
+            ["—"]+[";"]*(n-2)+["; or","—","; and","."],["or"]+[""]*(n-1)+["and","",""]]
+    assert p._tree_controls(fields)==fields[-1]
+    # A wide root with many leaf children still has just two operator choices per site.
+    assert len(p._tree_language(p._tree_text(fields),"encode")[2])==4
+    n=16
+    fields=[[0],["Top"],["—"],["and"]]
+    for i in range(n):
+        fields[0].extend([1,2,2])
+        fields[1].extend(["head","l","r"])
+        fields[2].extend([":","; or","." if i==n-1 else "; and" if i==n-2 else ";"])
+        fields[3].extend(["or","",""])
+    assert p._tree_controls(fields)==fields[-1]
+    for direction,fn in (("encode",p._tree_text),("decode",p.tree_term)):
+        _,_,options,direct=p._tree_language(fn(fields),direction,adjacent=True)
+        assert len(options)==len(set(options))==16
+        assert direct==(p.tree_term(fields) if direction=="encode" else p._tree_text(fields))
+
+
+def test_tree_evaluation_cli_preserves_all_parent_and_proof_pins(tmp_path,monkeypatch):
+    from contextlib import nullcontext
+    import torch
+    from scripts.ops.legal_ir import run_uscode_formal_logic as cli
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_source_lease as leases
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as scheduler
+
+    monkeypatch.setattr(leases,"source_lease",lambda *a,**kw:nullcontext())
+    monkeypatch.setattr(scheduler,"acquire_resource_lease",lambda *a,**kw:nullcontext())
+    monkeypatch.setattr(torch,"set_num_threads",lambda n:None)
+    monkeypatch.setattr(p.source,"reopen_partitions",lambda *a,**kw:(None,"split"))
+    called={}
+    class Received(Exception):
+        pass
+    def receive(directory,**kwargs):
+        called.update(directory=directory,**kwargs)
+        raise Received
+    monkeypatch.setattr(p,"evaluate_tree_models",receive)
+    command=["evaluate-trees","--adjacent","--proof-policy","old-cache","checksum","policy","pin"]
+    for key in ("proof","coordinates","projections","rebuilt","nominals","items","partitions","pairs",
+                "corpus","source-census","lake","out"):
+        command.extend(["--"+key,str(tmp_path/key)])
+    for key in ("proof","coordinates","projections","rebuilt","nominals","items","partitions","pairs","source"):
+        command.extend(["--"+key+"-sha256",key])
+    command.extend(["--entry",str(tmp_path/"original"),"fit","--updates",str(tmp_path/"controls"),"all"])
+    with pytest.raises(Received):
+        cli.release_main(command)
+    assert called["directory"]==tmp_path/"pairs" and called["items_sha256"]=="items"
+    assert called["models"]==[(tmp_path/"original","fit")] and called["adjacent"] is True
+    assert called["updates"]==[(tmp_path/"controls","all")] and called["partitions"]=="split"
+    assert list(called["proof_policy"])==["old-cache","checksum","policy","pin"]

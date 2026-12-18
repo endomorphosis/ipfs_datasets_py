@@ -334,7 +334,8 @@ def release_main(argv: list[str]) -> int:
     tree_recover = commands.add_parser("recover-tree-parent", help="rebind an exact nested reconstruction checkpoint")
     tprove=commands.add_parser("prove-tree-strategies",help="check two proofs for generated nested expressions")
     tlearn=commands.add_parser("learn-tree-strategies",help="learn proof length preferences on verified trees")
-    tree_supervised = (tree_update, tree_pack, tree_recover, tprove, tlearn)
+    teval=commands.add_parser("evaluate-trees",help="freeze nested checkpoints and check predictions in Lean")
+    tree_supervised = (tree_update, tree_pack, tree_recover, tprove, tlearn, teval)
     for selector in tree_supervised:
         selector.add_argument("--adjacent",action="store_true",help="use operator-adjacent nested checkpoints")
     for selector in (trees_in,*tree_supervised):
@@ -1140,10 +1141,10 @@ def release_main(argv: list[str]) -> int:
                              help="all validation.json files in frozen replay order, including the winner")
     class_eval=commands.add_parser("evaluate-classes",help="check frozen class readings and source roles in Lean")
     class_inputs(class_eval)
-    for cmd in (class_eval,npackage,tree_pack,neval):
+    for cmd in (class_eval,npackage,tree_pack,neval,teval):
         cmd.add_argument("--entry",nargs=2,action="append",required=True,metavar=("REPORT","SHA256"))
         cmd.add_argument("--updates",nargs=2,action="append",default=[],metavar=("REPORT","SHA256"))
-    for cmd in (class_eval,neval):
+    for cmd in (class_eval,neval,teval):
         cmd.add_argument("--proof-policy",nargs=4,metavar=("CACHE","CACHE_SHA256","POLICY","POLICY_SHA256"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
@@ -1918,7 +1919,7 @@ def release_main(argv: list[str]) -> int:
                        "comparisons":result["comparisons"],"both_exact":{k:v["validation"]["counts"]["both_exact"]
                        for k,v in result["arms"].items()}}))
             return 0
-        if args.command in ("evaluate-actions","evaluate-attributions","evaluate-quantities","evaluate-chains","evaluate-classes","evaluate-nouns"):
+        if args.command in ("evaluate-actions","evaluate-attributions","evaluate-quantities","evaluate-chains","evaluate-classes","evaluate-nouns","evaluate-trees"):
             from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
                                         child_process_slots=2,timeout=180):
@@ -1933,8 +1934,9 @@ def release_main(argv: list[str]) -> int:
                     "evaluate-chains":(pairs.evaluate_chain_models,chain_options),
                     "evaluate-classes":(pairs.evaluate_class_models,class_options),
                     "evaluate-nouns":(pairs.evaluate_noun_models,noun_options),
+                    "evaluate-trees":(pairs.evaluate_tree_models,outline_options),
                 }[args.command]
-                alphabet={} if args.command in ("evaluate-quantities","evaluate-chains","evaluate-classes","evaluate-nouns") else dict(
+                alphabet={} if args.command in ("evaluate-quantities","evaluate-chains","evaluate-classes","evaluate-nouns","evaluate-trees") else dict(
                         alphabet_check=args.alphabet_check,alphabet_sha256=args.alphabet_sha256)
                 result = evaluate(args.pairs,manifest_sha256=args.pairs_sha256,
                         partitions=partitions,models=[(Path(p),pin) for p,pin in args.entry],

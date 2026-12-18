@@ -13,6 +13,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Reproduce nested expression training and evaluation](docs/guides/uscode_source_coordinates.md#evaluating-nested-reconstructions).
+Use the links for the pinned weights, training proof cache and policy.
+Keep the two operator orderings separate and check every recovered
+checkpoint against its input population.
+
 [Check list implications](docs/guides/uscode_source_coordinates.md#checking-necessary-and-sufficient-items)
 with `group-items`. The checked graph keeps all parent links, explicit
 and unspecified connectors, counterexamples and pivotal assignments.
