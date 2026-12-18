@@ -149,7 +149,7 @@ def inconsistencies_for_section(
 ) -> list[dict[str, str]]:
     """Compare one section neighborhood with its spans. Not an admit."""
 
-    from .lean_units import MAX_CLAUSES, MAX_TERM_STATUTES
+    from .lean_units import MAX_CLAUSES, MAX_TERM_STATUTES, _statute_ids
 
     legal_id = str(context.get("span_legal_id") or "")
     contained = {str(item) for item in context.get("contained_span_ids") or []}
@@ -235,11 +235,11 @@ def inconsistencies_for_section(
     for term in terms or []:
         if not isinstance(term, Mapping):
             continue
-        statute_ids = [str(item) for item in term.get("statute_ids") or [] if str(item)]
+        statute_ids = _statute_ids(term.get("statute_ids") or [])
         if not statute_ids or (legal_id not in statute_ids and not (set(statute_ids) & targets)):
             continue
         overflow_ids = statute_ids[MAX_TERM_STATUTES:]
-        if overflow_ids and statute_ids[0] == legal_id:
+        if overflow_ids and (statute_ids[0] == legal_id or legal_id in overflow_ids):
             found.append(
                 _finding(
                     context,
@@ -292,7 +292,7 @@ def proof_sources_for_section(
 ) -> dict[str, Any]:
     """Statute Lean from sealed clauses. Term Lean from term groups inside the closure."""
 
-    from .lean_units import statute_lean_unit, term_lean_unit
+    from .lean_units import _statute_ids, statute_lean_unit, term_lean_unit
 
     legal_id = str(context.get("span_legal_id") or "")
     contained = {str(item) for item in context.get("contained_span_ids") or []}
@@ -312,7 +312,7 @@ def proof_sources_for_section(
     for term in terms or []:
         if not isinstance(term, Mapping):
             continue
-        statute_ids = [str(item) for item in term.get("statute_ids") or [] if str(item)]
+        statute_ids = _statute_ids(term.get("statute_ids") or [])
         if legal_id not in statute_ids and not (set(statute_ids) & set(targets)):
             continue
         restricted = [item for item in statute_ids if item in allowed]
