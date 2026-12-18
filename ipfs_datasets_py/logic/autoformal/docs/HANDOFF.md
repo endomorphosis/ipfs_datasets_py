@@ -1,5 +1,32 @@
 # Current handoff
 
+## Prepare the expanded note-marker source cohort
+
+The pinned OLRC 119-102 survey rechecked 473 main-section anchors
+that had been held by documentary notes. It found 466 with complete
+operative selections under the current parser. Of those, 446 fit
+existing caps and completed physical preparation across 99 batches.
+The independent readback verified 3,547 pending source requests and
+10,150 paired clips against the measured geometry. It reopened the
+saved artifacts without reading the archive again.
+
+The distinct physical census now covers 50,742 main anchors and
+454,366 paired clips. The remaining 9,702 main anchors include
+9,660 without complete structural selections and 42 beyond the
+current artifact caps. This census includes status-marked entries.
+The new source batches contain zero formal goals and no legal
+review decisions.
+
+[Updated source census](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/typed-gated-compiled-reconstruction-LWzcpJ24/CLOSED-pinned-OLRC-source-50742-after-note-only-99.json)
+[Independent 99-batch readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-note-only-current-survey-Uon586EL/CLOSED-note-only-physical99-independent-readback.json)
+
+## Check a local fit on action and object boundary contrasts
+
+The existing CPU owner ran matched supervised and checked-reward fits
+on 25 fictional TRAIN sources. Neither fit changed any selection on
+the two retained 12-source panels. The trial preserves the earlier
+checkpoint and is recorded in the [training history](TRAINING_HISTORY.md#fit-checked-boundary-contrasts-on-the-existing-local-router).
+
 ## Retire pending proof work on exact-key invalidation
 
 The in-memory verification cache now removes the selected key and

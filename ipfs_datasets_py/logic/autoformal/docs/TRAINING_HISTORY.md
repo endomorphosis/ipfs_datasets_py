@@ -1,5 +1,25 @@
 # Training and experiment history
 
+## Fit checked boundary contrasts on the existing local router
+
+Select TRAIN rows that have both exact and inexact checked full-IR
+alternatives and variation in at least one existing boundary feature.
+This retains 25 fictional sources and all 121 of their candidates.
+The existing CPU worker fits three residual coefficients for each
+objective using 96 Adam steps. Both arms share the fit settings and
+keep all 25 parent weights fixed. The preposition feature has no
+support in the selected TRAIN rows and its coefficient stays zero.
+
+Mean TRAIN probability on an exact alternative went from 0.93195 to
+0.93858 in the supervised arm and 0.93852 with expected checked
+reward. Top-1 remained 25 of 25. Neither refit changed a selected
+candidate on either retained 12-source panel. Those exact decisions
+already have compiled readback evidence, so the comparison needed no
+new kernel calls. The experiment establishes no new transfer accuracy
+and did not change the deployed weights.
+
+[Exact TRAIN fit, frozen choices, and retained outcomes](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/action-object-boundary-train-slice-n4lg9u_2/actual-checked-contrast-training/CLOSED-train-only-fit-and-retrospective-no-selection-change.json)
+
 ## Compare bounded role-boundary weight edits on two frozen panels
 
 Two local fits each updated three lexical-boundary weights while
