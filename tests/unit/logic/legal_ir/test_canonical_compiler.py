@@ -188,6 +188,60 @@ def test_projection_rejects_unmapped_qualifier_values() -> None:
         project_legal_norms((norm,), _vocabulary())
 
 
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "specified",
+        "specified in section 121",
+        "specified in article 120",
+        "specified in section 120(a)",
+        "specified in section 120 and archived",
+    ],
+)
+def test_damaged_citation_condition_is_not_reported_as_complete(condition: str) -> None:
+    text = "Company A shall submit form 120 if specified in section 120."
+    vocabulary = _vocabulary(objects=("form 120",), qualifiers=(condition,))
+    compiler = TypedDeonticCanonicalCompiler()
+
+    strict = compiler.compile(_request(text, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    assert {
+        issue.code for issue in strict.unsupported_semantics
+    } >= {"typed_deontic.unrepresented_cross_references"}
+
+    partial = compiler.compile(
+        _request(text, vocabulary=vocabulary, allow_explicit_partial=True)
+    )
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir is not None
+    assert partial.canonical_ir.rules[0].conditions == (condition,)
+    assert any(
+        issue.code == "typed_deontic.unrepresented_cross_references"
+        and issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+        for issue in partial.unsupported_semantics
+    )
+
+
+@pytest.mark.parametrize(
+    "condition",
+    ["specified in section 120", "specified_in_section_120"],
+)
+def test_exact_citation_condition_remains_available(condition: str) -> None:
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(
+            "Company A shall submit a notice if specified in section 120.",
+            vocabulary=_vocabulary(qualifiers=(condition,)),
+        )
+    )
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir is not None
+    assert result.canonical_ir.rules[0].conditions == (condition,)
+
+
 def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
     request = _request()
     compiler = TypedDeonticCanonicalCompiler()
