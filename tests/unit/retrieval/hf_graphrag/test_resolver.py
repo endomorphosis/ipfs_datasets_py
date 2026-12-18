@@ -647,3 +647,78 @@ def test_transport_error_does_not_echo_token(tmp_path: Path) -> None:
     with pytest.raises(ResolverError) as exc_info:
         resolver.resolve("missing.json")
     assert token not in str(exc_info.value)
+
+
+def test_read_only_snapshot_rechecks_local_files_without_transport_or_cache(tmp_path, monkeypatch):
+    from ipfs_datasets_py.retrieval.hf_graphrag import resolver as module
+
+    target = tmp_path / "published" / "doc"
+    target.parent.mkdir()
+    target.write_bytes(b"alpha")
+    descriptor = build_descriptor_for_bytes("doc", b"alpha", row_count=1)
+    def forbidden(*args, **kwargs):
+        pytest.fail("a read-only lookup attempted staging or transport")
+    monkeypatch.setattr(module.RevisionScopedCache, "__init__", forbidden)
+    monkeypatch.setattr(module.LocalRootTransport, "fetch", forbidden)
+    monkeypatch.setattr(module.HuggingFaceHubTransport, "fetch", forbidden)
+    client = ImmutableHubResolver(REPO_ID, PINNED_REVISION, local_root=tmp_path, path_prefix="published",
+                                  read_only_local=True)
+    with pytest.raises(SchemaMismatchError):
+        client.resolve("doc")
+    item = client.resolve("doc", descriptor=descriptor)
+    assert item.path == target and item.verified and not item.cache_hit
+    assert item.row_count == 1
+    assert client.resolve_bytes("doc", descriptor=descriptor) == b"alpha"
+    target.write_bytes(b"bravo")
+    with pytest.raises(DigestDriftError):
+        item.read_verified()
+    with pytest.raises(DigestDriftError):
+        client.resolve("doc", descriptor=descriptor)
+    target.unlink()
+    with pytest.raises(ResolverError):
+        client.resolve("doc", descriptor=descriptor)
+    assert list(tmp_path.rglob("*")) == [target.parent]
+
+
+@pytest.mark.parametrize("conflict", ["transport", "cache", "no_root", "not_bool", "root_link"])
+def test_read_only_snapshot_requires_unambiguous_real_root(tmp_path, conflict):
+    options = {"local_root": tmp_path, "read_only_local": True}
+    if conflict == "transport":
+        options["transport"] = MappingTransport({})
+    elif conflict == "cache":
+        options["cache_dir"] = tmp_path / "should-not-exist"
+    elif conflict == "no_root":
+        del options["local_root"]
+    elif conflict == "root_link":
+        options["local_root"] = tmp_path / "alias"
+        options["local_root"].symlink_to(tmp_path, target_is_directory=True)
+    else:
+        options["read_only_local"] = 1
+    with pytest.raises(ResolverError):
+        ImmutableHubResolver(REPO_ID, PINNED_REVISION, **options)
+    assert not (tmp_path / "should-not-exist").exists()
+
+
+def test_read_only_snapshot_honors_file_identity_and_limits(tmp_path):
+    from dataclasses import replace
+
+    folder = tmp_path / "data"
+    folder.mkdir()
+    (folder / "a").write_bytes(b"alpha")
+    (tmp_path / "other").symlink_to(folder, target_is_directory=True)
+    (folder / "b").symlink_to(folder / "a")
+    client = ImmutableHubResolver(REPO_ID, PINNED_REVISION, local_root=tmp_path,
+                                  max_artifact_bytes=5, max_rows_per_artifact=2, read_only_local=True)
+    item = build_descriptor_for_bytes("data/a", b"alpha")
+    for name in ("data/b", "other/a"):
+        with pytest.raises(SymlinkRejectedError):
+            client.resolve(name, descriptor=replace(item, relative_path=name))
+    with pytest.raises(DigestDriftError):
+        client.resolve("data/a", descriptor=replace(item, cid=raw_sha256_cid(bytes(32))))
+    with pytest.raises(OversizedArtifactError):
+        client.resolve("data/a", descriptor=replace(item, size_bytes=6))
+    with pytest.raises(OversizedArtifactError):
+        client.resolve("data/a", descriptor=replace(item, row_count=3))
+    (folder / "a").write_bytes(b"longer")
+    with pytest.raises((OversizedArtifactError, DigestDriftError)):
+        client.resolve("data/a", descriptor=item)

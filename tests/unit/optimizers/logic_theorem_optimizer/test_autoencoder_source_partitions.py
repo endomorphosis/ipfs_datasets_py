@@ -536,3 +536,22 @@ def test_offline_cli_materialization_preserves_frozen_nondefault_import_limits(t
     assert receipt["bindings"][0]["input_id"] == report["selected_input_ids"][0]
     assert receipt["bindings"][0]["entry_cid"] == expected
     assert receipt["admitted"] is receipt["training_eligible"] is False
+
+
+def test_graphrag_train_population_requires_matching_verified_release(tmp_path):
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import _training_population
+
+    inventory = _build(_release(tmp_path))
+    release = inventory.summary()["release_id"]
+    parts = _parts(inventory, policy=_only_split("train"))
+    entries, evidence = _training_population(parts, release)
+    assert entries == parts.entry_cids_for("train")
+    assert evidence["partitions_sha256"] == parts.sha256
+    assert evidence["inventory_sha256"] == inventory.sha256
+    assert evidence["split"] == "train" and not evidence["training_qualified"]
+    with pytest.raises(ValueError, match="release"):
+        _training_population(parts, release + "-other")
+    with pytest.raises(ValueError, match="SourcePartitions"):
+        _training_population(parts.to_dict(), release)
+    with pytest.raises(sp.SourcePartitionError, match="empty"):
+        _training_population(_parts(inventory, policy=_only_split("holdout")), release)

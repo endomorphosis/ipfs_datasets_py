@@ -662,3 +662,99 @@ def test_inventory_loader_checks_expected_bytes_sha_and_regular_file(tmp_path):
     with pytest.raises(inv.USCodeInventoryError):
         inv.load_uscode_source_inventory(saved["path"], expected_sha256=saved["sha256"],
             expected_size_bytes=saved["bytes"], limits=inv.InventoryLimits(max_rows=1))
+
+
+def test_complete_shard_review_preserves_aliases_and_reads_one_file(tmp_path):
+    fixture = _release(tmp_path, [[_row(1), _row(2, legal_id="usc:us:5:1", section="1")], [_row(3)]])
+    inventory = _build(fixture)
+    first, second = fixture.release.corpus_shards
+    reads = []
+
+    def resolver(ref):
+        reads.append(ref["sha256"])
+        return fixture.resolve(ref)
+
+    records = inv.read_complete_inventory_shard(
+        inventory, first.relative_path, release=fixture.release, resolver=resolver)
+    assert len(records) == 2 and records[0].legal_id == records[1].legal_id
+    assert [r.entry_cid for r in records] == [_row(i)["entry_cid"] for i in (1, 2)]
+    assert [r.row_index for r in records] == [0, 1]
+    assert first.sha256 in reads and second.sha256 not in reads
+    assert set(reads) == {fixture.release.manifest_reference["sha256"], first.sha256}
+
+
+@pytest.mark.parametrize("issue", ["path", "manifest", "shard", "missing", "duplicate", "blank", "other"])
+def test_complete_shard_review_refuses_ineligible_drift_and_wrong_release(tmp_path, issue):
+    second = {"entry_cid": _row(1)["entry_cid"]} if issue == "duplicate" else {}
+    fixture = _release(tmp_path / "first", [[_row(1, text=" " if issue == "blank" else "X.")], [_row(2, **second)]])
+    first, other = fixture.release.corpus_shards
+    if issue == "missing":
+        fixture.resolve(other.reference).unlink()
+    inventory = _build(fixture)
+    name = first.relative_path
+    if issue == "path":
+        name = "../" + name
+    elif issue == "manifest":
+        fixture.resolve(fixture.release.manifest_reference).write_bytes(b"{}")
+    elif issue == "shard":
+        fixture.resolve(first.reference).write_bytes(b"!changed!")
+    elif issue == "other":
+        fixture = _release(tmp_path / "other")
+    with pytest.raises(ValueError):
+        inv.read_complete_inventory_shard(inventory, name, release=fixture.release, resolver=fixture.resolve)
+
+
+@pytest.mark.parametrize("issue", ["missing", "order", "text", "record", "entry", "release", "partial"])
+def test_complete_shard_review_never_returns_partially_verified_rows(tmp_path, monkeypatch, issue):
+    fixture = _release(tmp_path)
+    inventory = _build(fixture)
+    first = fixture.release.corpus_shards[0]
+    original = imp._decode_corpus_shard
+
+    def partial(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if issue == "missing":
+            return replace(result, records=result.records[:1])
+        if issue == "order":
+            return replace(result, records=result.records[::-1])
+        if issue == "partial":
+            return replace(result, complete=False)
+        key = {"text":"text", "record":"record_sha256", "entry":"entry_cid", "release":"release_id"}[issue]
+        first, second = result.records
+        return replace(result, records=(replace(first, **{key: "changed"}), second))
+
+    monkeypatch.setattr(imp, "_decode_corpus_shard", partial)
+    with pytest.raises(inv.USCodeInventoryError):
+        inv.read_complete_inventory_shard(inventory, first.relative_path, release=fixture.release, resolver=fixture.resolve)
+
+
+def test_wrapped_inventory_replay_for_export_is_identical_to_builder(tmp_path):
+    # The full export walks wrapped rows, even for records excluded from embedding.
+    fixture = _release(tmp_path, [[_row(1), _row(2, text=" ")]])
+    sealed = _build(fixture)
+    shard, = fixture.release.corpus_shards
+    wrapped, verified, failed = imp._read_wrapped_shard_with_rows(
+        fixture.release, shard.relative_path, resolver=fixture.resolve, batch_size=1)
+    rows = inv._shard_rows(fixture.release, wrapped, verified, failed,
+                           metadata_budget=sealed.limits.max_metadata_bytes)
+    assert rows == sealed.to_dict()["shards"][0]["rows"]
+    assert rows[0]["status"] == "ready_published_text"
+    assert rows[1]["status"] != "ready_published_text"
+
+
+def test_complete_shard_review_decodes_one_time(tmp_path, monkeypatch):
+    fixture = _release(tmp_path, [[_row(1), _row(2)]])
+    inventory = _build(fixture)
+    shard, = fixture.release.corpus_shards
+    calls = []
+    decode = imp._decode_corpus_shard
+
+    def observe(release, wrapped):
+        calls.append(wrapped.artifact)
+        return decode(release, wrapped)
+
+    monkeypatch.setattr(imp, "_decode_corpus_shard", observe)
+    rows = inv.read_complete_inventory_shard(
+        inventory, shard.relative_path, release=fixture.release, resolver=fixture.resolve)
+    assert calls == [shard]
+    assert [row.text for row in rows] == [_row(1)["text"], _row(2)["text"]]

@@ -214,6 +214,80 @@ def validate_deadline_qualified_unit_evidence(evidence, receipt, proposal_receip
     return _copy(expected)
 
 
+DATE_EVIDENCE_SCHEMA = "legal-temporal-deadline-date-evidence/v1"
+
+
+def build_deadline_date_evidence(receipt, proposal_receipt, *, source_text,
+                                 document_text=None, rule_rows=()):
+    """Retain a printed year across the v4 event scanner's comma boundary.
+
+    Only extend an exact month and day in an excluded numeric after-request.
+    Keep its original event and reasons. This evidence never reopens an
+    exclusion or chooses a deadline, unit conversion or calendar convention.
+    """
+    from . import legal_canonical_calendar as calendar
+
+    inventory = build_deadline_requests(receipt, proposal_receipt, source_text=source_text,
+                                        document_text=document_text, rule_rows=rule_rows)
+    document_text = source_text if document_text is None else document_text
+    pins = inventory["producer_pins"] | calendar.producer_pins()
+    observations = []
+
+    def anchor(start, end):
+        return until._source_anchor({"char_start": start, "char_end": end},
+                                    receipt, source_text, document_text)
+
+    for request in inventory["requests"]:
+        if request["status"] != "excluded" or request["deadline_surface"] is None:
+            continue
+        event = request["event_source"]
+        position = event["source_span"]
+        match = calendar.MONTH_DAY_YEAR.match(source_text, position["char_start"])
+        if match is None or match.end("day") != position["char_end"]:
+            continue
+        # Treat the printed year as a whole token. Never read a year
+        # from the parent document, a nearby occurrence, a range or a suffix.
+        if match.end() != len(source_text) and not re.match(
+                r"[\s,;:!?)]|\.(?!\d)", source_text[match.end():]):
+            continue
+        try:
+            civil = calendar.parse_month_day_year_literal(match[0])
+        except ValueError:
+            civil = None
+        start = request["temporal_source"]["source_span"]["char_start"]
+        observations.append({
+            "status": "complete_date_literal" if civil is not None else "invalid_date_literal",
+            "civil": civil,
+            "request_id": request["request_id"], "request_sha256": request["request_sha256"],
+            "request_status": request["status"], "original_event_source": event,
+            "deadline_surface": request["deadline_surface"],
+            "boundary_reason_codes": request["adapter_eligibility"]["boundary_reason_codes"],
+            "time_source": anchor(start, match.end()), "date_source": anchor(*match.span()),
+            **{name + "_source": anchor(*match.span(name)) for name in ("month", "day", "year")},
+        })
+    _require((producer_pins() | calendar.producer_pins()) == pins,
+             "deadline or calendar producer changed during date observation")
+    return _seal({
+        "schema": DATE_EVIDENCE_SCHEMA, "deadline_request_inventory_sha256": inventory["receipt_sha256"],
+        "source_binding": inventory["source_binding"],
+        "occurrence_receipt_sha256": inventory["occurrence_receipt_sha256"],
+        "proposal_receipt_sha256": inventory["proposal_receipt_sha256"],
+        "observations": observations, "model_calls": 0,
+        "authority": {**_FALSE, "deadline_date_computed": False}, "producer_pins": pins,
+    })
+
+
+def validate_deadline_date_evidence(evidence, receipt, proposal_receipt, *, source_text,
+                                    document_text=None, rule_rows=()):
+    """Regenerate the printed date observations from the exact input receipts."""
+    _require(type(evidence) is dict and evidence.get("schema") == DATE_EVIDENCE_SCHEMA,
+             "versioned deadline date evidence required")
+    expected = build_deadline_date_evidence(receipt, proposal_receipt, source_text=source_text,
+                                            document_text=document_text, rule_rows=rule_rows)
+    _require(_wire(evidence) == _wire(expected), "deadline date evidence differs from exact replay")
+    return _copy(expected)
+
+
 def _expanded_formulas(trigger, response, ticks):
     action = TemporalFormula(operator="atom", proposition=response)
     native_action = native.Predicate(response, ())
@@ -255,14 +329,19 @@ def _event_ltl_expression(formula):
     return "(fun t => (" + children[0] + " t) " + {"or": "∨", "implies": "→"}[op] + " (" + children[1] + " t))"
 
 
+LEAN_BOUNDED_RESPONSE = (
+    "def boundedResponse (response : Nat → Prop) : Nat → Nat → Prop\n"
+    "  | 0, t => response t\n"
+    "  | n + 1, t => response t ∨ boundedResponse response n (t + 1)\n\n"
+)
+
+
 def _lean_declarations(trigger, response, ticks, formula):
     trigger_lean, response_lean = until.lean.string(trigger), until.lean.string(response)
     return (
         "structure DeadlineEventInterpretation where\n"
         "  occurs : String → Nat → Prop\n\n"
-        "def boundedResponse (response : Nat → Prop) : Nat → Nat → Prop\n"
-        "  | 0, t => response t\n"
-        "  | n + 1, t => response t ∨ boundedResponse response n (t + 1)\n\n"
+        + LEAN_BOUNDED_RESPONSE +
         "def deadlineTemporalProperty (trace : DeadlineEventInterpretation) (origin : Nat) : Prop :=\n"
         "  ∀ triggerTick, origin ≤ triggerTick → trace.occurs " + trigger_lean + " triggerTick →\n"
         "    ∃ responseTick, triggerTick ≤ responseTick ∧ responseTick ≤ triggerTick + " + str(ticks) +
@@ -401,4 +480,5 @@ __all__ = ["build_deadline_requests", "prepare_deadline_interpretation", "valida
            "producer_pins", "digest", "REQUEST_SCHEMA", "DECLARATION_SCHEMA", "ARTIFACT_SCHEMA", "PROFILE",
            "MAX_DEADLINE_TICKS", "MAX_AST_DEPTH", "MAX_AST_NODES",
            "QUALIFIED_UNIT_EVIDENCE_SCHEMA", "build_deadline_qualified_unit_evidence",
-           "validate_deadline_qualified_unit_evidence"]
+           "validate_deadline_qualified_unit_evidence", "DATE_EVIDENCE_SCHEMA",
+           "build_deadline_date_evidence", "validate_deadline_date_evidence"]

@@ -148,3 +148,43 @@ example : ¬ Case1.formula_0 permitOnly 0 := by
     result = subprocess.run([str(Path(executable).resolve()), "build", "legal"], cwd=tmp_path,
                             text=True, capture_output=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("force", ["O", "P", "F"])
+@pytest.mark.parametrize("guard", ["Allowed(Term)", "not(Allowed(Term))"])
+def test_opted_in_dcec_guard_reparses_to_prefix_ast_and_keeps_polarity(guard, force):
+    text = f"{guard} -> {force}(Disclose(Office, File))"
+    expected = _ast(parse_dcec_string(f"implies({guard}, {force}(Disclose(Office, File)))"))
+    with pytest.raises(ValueError):
+        routes.prepare_native_fragment(family="dcec", formula=text, expected_ast=expected)
+    result = routes.prepare_native_fragment(family="dcec", formula=text, expected_ast=expected,
+                                            dcec_literal_guard=True)
+    assert result["printed"] == result["formula"] == text
+    assert result["native_ast"] == expected
+    assert result["parse_receipt"]["parser_ast_parity"] and result["printed_parse_receipt"]["parser_ast_parity"]
+    assert result["guard_shape_verified"]
+    body = result["lean_body"]
+    assert ("¬" in body) is guard.startswith("not(")
+    assert body.index("i.atom") < body.index("→ (") < body.index("i.modal")
+    assert f'"deontic:{force}"' in body
+    assert result["admitted"] is result["source_semantics_verified"] is False
+
+
+@pytest.mark.parametrize("text", [
+    "Allowed(Payload) -> O(Release(Office, File))",  # Reserved temporal operator.
+    "O(Disclose(Office, File))", "Allowed(Payload) -> Disclose(Office, File)",
+    "Allowed(One, Two) -> O(Disclose(Office, File))", "Allowed(Payload) -> O(Disclose(Office))",
+    "Allowed(x) -> O(Disclose(Office, File))", "Allowed(Payload) -> O(Disclose(office, File))",
+    "not(not(Allowed(Payload))) -> O(Disclose(Office, File))",
+    "Allowed(Payload) -> O(Disclose(Office, File)) and Trivial(X)",
+    "Allowed(Payload) -> O(Disclose(Office, File)) -> P(Reset(Office, File))",
+    "Allowed(Payload) -> O(Disclose(Office, File), Reset(Office, File))",
+    "Allowed(Payload) -> O(Agent, Moment, Disclose(Office, File))",
+])
+def test_dcec_single_guard_route_refuses_nonfragment_even_with_parser_ast(text):
+    try:
+        ast = _ast(parse_dcec_string(text))
+    except DCECParsingError:
+        ast = {}
+    with pytest.raises(ValueError):
+        routes.prepare_native_fragment(family="dcec", formula=text, expected_ast=ast, dcec_literal_guard=True)

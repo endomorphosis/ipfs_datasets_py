@@ -51,13 +51,14 @@ def test_local_sparse_graphrag_searcher_uses_pinned_local_release(tmp_path, monk
         def __init__(self, resolver):
             seen["resolver"] = resolver
 
-    monkeypatch.setattr(
-        "ipfs_datasets_py.retrieval.hf_graphrag.query.BoundedRemoteQueryEngine",
-        FakeEngine,
-    )
+    # Bind remote_search to the real engine before substituting this local fake.
     monkeypatch.setattr(
         "ipfs_datasets_py.retrieval.hf_graphrag.remote_search.bm25_search",
         lambda engine, query, **kwargs: SimpleNamespace(results=({"entry_cid": "a", "title": "5", "section": "552", "text": "Each agency shall make records available."},)),
+    )
+    monkeypatch.setattr(
+        "ipfs_datasets_py.retrieval.hf_graphrag.query.BoundedRemoteQueryEngine",
+        FakeEngine,
     )
     (tmp_path / "release").mkdir()
     searcher = local_sparse_graphrag_searcher(
@@ -89,6 +90,11 @@ def test_hub_sparse_graphrag_searcher_uses_hub_transport(monkeypatch) -> None:
     class FakeHub:
         pass
 
+    # Bind remote_search to the real engine before substituting this local fake.
+    monkeypatch.setattr(
+        "ipfs_datasets_py.retrieval.hf_graphrag.remote_search.bm25_search",
+        lambda engine, query, **kwargs: SimpleNamespace(results=({"entry_cid": "a", "title": "5", "section": "552", "text": "Each agency shall make records available."},)),
+    )
     monkeypatch.setattr(
         "ipfs_datasets_py.retrieval.hf_graphrag.query.BoundedRemoteQueryEngine",
         FakeEngine,
@@ -96,10 +102,6 @@ def test_hub_sparse_graphrag_searcher_uses_hub_transport(monkeypatch) -> None:
     monkeypatch.setattr(
         "ipfs_datasets_py.retrieval.hf_graphrag.resolver.HuggingFaceHubTransport",
         FakeHub,
-    )
-    monkeypatch.setattr(
-        "ipfs_datasets_py.retrieval.hf_graphrag.remote_search.bm25_search",
-        lambda engine, query, **kwargs: SimpleNamespace(results=({"entry_cid": "a", "title": "5", "section": "552", "text": "Each agency shall make records available."},)),
     )
     searcher = hub_sparse_graphrag_searcher(repo_id="justicedao/ipfs_uscode", revision="b" * 40)
     hits = retrieve_uscode_hits(searcher, "FOIA")
@@ -206,3 +208,83 @@ def test_census_names_gaps_and_does_not_mark_formalized() -> None:
     assert report["ledger"]["compiled"] is False
     assert report["ledger"]["formalized"] is False
     assert report["ledger"]["admitted"] is False
+
+
+def test_published_uscode_revision_pins_reject_substitution(tmp_path):
+    import pytest
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import (
+        published_uscode_manifest, retrieve_uscode_sections,
+    )
+
+    name = "justicedao/ipfs_uscode"
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+    pin = published_uscode_manifest(name, rev)
+    assert published_uscode_manifest(name, "5700d4d428fe014148fcfd5bcd9ba3dd48a501c5") == pin
+    assert pin.size_bytes == 852161 and pin.relative_path == "manifest.json"
+    assert published_uscode_manifest("other/ipfs_uscode", rev) is None
+    assert published_uscode_manifest(name, "main") is None
+    with pytest.raises(ValueError, match="pinned"):
+        pinned_sparse_graphrag_searcher(repo_id=name, revision=rev, release_root=tmp_path,
+                                         published_manifest=replace(pin, sha256="0" * 64))
+    with pytest.raises(ValueError, match="recognized"):
+        retrieve_uscode_sections(["usc:us:1:8"], repo_id=name, revision="a" * 40, release_root=tmp_path)
+
+
+def test_recognized_local_release_needs_no_writable_cache(tmp_path):
+    import pytest
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+    search = pinned_sparse_graphrag_searcher(repo_id="justicedao/ipfs_uscode", revision=rev,
+                                             release_root=tmp_path)
+    with pytest.raises(QueryIntegrityError, match="manifest.json"):
+        search("officer")
+    assert not list(tmp_path.iterdir())
+
+
+def test_shared_literal_scan_rejects_conflicts_before_resolving(monkeypatch) -> None:
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    def deny(*args):
+        pytest.fail("lookup before validation")
+
+    monkeypatch.setattr(ingest, "published_uscode_manifest", deny)
+    for shared, phrases in [(1, None), (None, None), ("yes", None), (True, []), (True, ["to"])]:
+        with pytest.raises(ValueError, match="shared_scan"):
+            ingest.retrieve_uscode_quotes(["x"], repo_id="id", revision="r",
+                                          shared_scan=shared, insert_phrases=phrases)
+
+
+def test_shared_lookup_retains_split_and_limits(monkeypatch) -> None:
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from ipfs_datasets_py.processors.legal_data import uscode_query as query
+
+    pin, part, ids = SimpleNamespace(sha256="a"*64), object(), ["c1", "c2"]
+    release = "hf:id@r#manifest-sha256:" + pin.sha256
+    calls = []
+
+    class FakeClient:
+        def __init__(self, resolver, *, limits):
+            assert (limits.max_bytes, limits.max_rows, limits.max_time_ms) == (256 * 1024**2, 5000000, 300000)
+
+        def published_quotes(self, quotes, **options):
+            assert options["manifest"] is pin and options["eligible_entry_cids"] == ids
+            assert options["with_graph"] is True and options["insert_phrases"] is None
+            calls.append(options.get("shared_scan", False))
+            return {"release_id": release, "population": {}, "quotes": quotes}
+
+    def split(token, rid):
+        assert token is part and rid == release
+        return ids, {"split": "train"}
+
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+    monkeypatch.setattr(ingest, "_training_population", split)
+    monkeypatch.setattr(ingest, "_uscode_resolver", lambda *_: object())
+    monkeypatch.setattr(query, "UscodeQueryClient", FakeClient)
+    for options in ({}, {"shared_scan": True}):
+        page = ingest.retrieve_uscode_quotes(["X"], repo_id="id", revision="r", with_graph=True,
+                                             train_partitions=part, **options)
+        assert page["population"]["split"] == "train" and page["quotes"] == ["X"]
+    assert calls == [False, True]

@@ -560,3 +560,42 @@ def test_next_rejects_missing_extra_or_malformed_operands(expression):
 def test_direct_next_tokens_require_exactly_one_operand(alias, args):
     with pytest.raises(DCECParsingError, match="exactly one"):
         token_to_formula(ParseToken(alias, args))
+
+
+@pytest.mark.parametrize("modal", ["O", "P", "F"])
+@pytest.mark.parametrize("negated", [False, True])
+@pytest.mark.parametrize("space", ["", " "])
+def test_atomic_guard_arrow_preserves_entire_norm_and_no_implicit_conjunction(modal, negated, space):
+    guard = "Allowed(Record)"
+    if negated:
+        guard = "not(" + guard + ")"
+    norm = f"{modal}(Release(Agency, Record))"
+    text = guard + space + "->" + space + norm
+    token = parse_expression_to_token(text)
+    assert token.func_name == "implies" and len(token.args) == 2
+    parsed = parse_dcec_string(text)
+    assert parsed == parse_dcec_string(f"implies({guard}, {norm})")
+    assert parsed.connective is LogicalConnective.IMPLIES
+    left, right = parsed.formulas
+    if negated:
+        assert left.connective is LogicalConnective.NOT
+        left, = left.formulas
+    assert left.predicate.name == "Allowed"
+    assert left.arguments[0].function.name == "Record"
+    assert right.operator is DeonticOperator(modal)
+    assert right.formula.predicate.name == "Release"
+    assert [a.function.name for a in right.formula.arguments] == ["Agency", "Record"]
+    assert parsed.get_free_variables() == set()
+    assert validate_formula(parsed) == (True, [])
+
+
+@pytest.mark.parametrize("text", [
+    "Allowed(Record) -> O(Release(Agency, Record)) trailing",
+    "not(Allowed(Record)) -> P(Release(Agency, ))",
+    "Allowed(Record) -> F(Release(Agency, Record)",
+    "Allowed(Record)) -> F(Release(Agency, Record))",
+    "not(Allowed(Record), Refused(Record)) -> O(Release(Agency, Record))",
+])
+def test_malformed_atomic_guard_cannot_change_the_scope_or_drop_arguments(text):
+    with pytest.raises(DCECParsingError):
+        parse_dcec_string(text)

@@ -14,6 +14,7 @@ from ipfs_datasets_py.huggingface.autoformal_todo import (
     publish_observation_todos,
     publish_repair_item_todos,
     upload_autoformal_todos,
+    verified_package_pointer,
 )
 from ipfs_datasets_py.huggingface.publication_profile import (
     AUTOFORMAL_TODO_DEFAULT_REPOSITORY_ID,
@@ -89,6 +90,26 @@ def test_package_writes_parquet_board_and_locator_not_jsonl(tmp_path: Path) -> N
     board = (root / "board.md").read_text(encoding="utf-8")
     assert "## AFTD-" in board
     assert "- Preserve:" in board
+
+
+def test_queue_pointer_is_local_to_its_release(tmp_path: Path) -> None:
+    first = build_autoformal_todo_package(_tasks(), tmp_path / "one")
+    second = build_autoformal_todo_package(_tasks(), tmp_path / "two")
+    assert verified_package_pointer(first, tmp_path / "one") == tmp_path / "one" / "pointer.json"
+    with pytest.raises(AutoformalTodoError, match="different package"):
+        verified_package_pointer(first, second["package_root"])
+    with pytest.raises(AutoformalTodoError, match="identity"):
+        verified_package_pointer({**first, "pointer": second["pointer"]}, first["package_root"])
+
+
+@pytest.mark.parametrize("name", ["locator.json", "board.md", "todos.parquet", "pointer.json", "release-manifest.json"])
+def test_queue_pointer_refuses_relinked_package_inputs(tmp_path: Path, name: str) -> None:
+    package = build_autoformal_todo_package(_tasks(), tmp_path / "one")
+    original = tmp_path / "one" / name
+    original.rename(tmp_path / name)
+    original.symlink_to(tmp_path / name)
+    with pytest.raises(AutoformalTodoError, match="local todo"):
+        verified_package_pointer(package, tmp_path / "one")
 
 
 def test_upload_dry_run_plans_without_write_contact(tmp_path: Path) -> None:

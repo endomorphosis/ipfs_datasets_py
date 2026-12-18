@@ -73,7 +73,42 @@ def _print_ground_dcec(node):
     return node.predicate.name + "(" + ", ".join(terms) + ")"
 
 
-def prepare_native_fragment(*, family, formula, expected_ast):
+def _print_dcec_literal_guard(node):
+    """A positive or negated unary atom implies a complete binary O/P/F norm.
+
+    Require one concrete spelling. In addition to native print/reparse, compare
+    its full operator and argument order with the independent infix parser.
+    """
+    d = dcec_core
+    if (type(node) is not d.ConnectiveFormula or node.connective is not d.LogicalConnective.IMPLIES
+            or len(node.formulas) != 2):
+        raise ValueError("expected one implication to a DCEC norm")
+    guard, norm = node.formulas
+    negative = type(guard) is d.ConnectiveFormula
+    if negative:
+        if guard.connective is not d.LogicalConnective.NOT or len(guard.formulas) != 1:
+            raise ValueError("a single negative guard is required")
+        guard, = guard.formulas
+    if (type(guard) is not d.AtomicFormula or len(guard.arguments) != 1
+            or type(norm) is not d.DeonticFormula or type(norm.formula) is not d.AtomicFormula
+            or len(norm.formula.arguments) != 2):
+        raise ValueError("a unary guard and a binary DCEC action are required")
+    left = _print_ground_dcec(guard)
+    text = (f"not({left})" if negative else left) + " -> " + _print_ground_dcec(norm)
+
+    def predicate(atom):
+        return ("predicate", atom.predicate.name,
+                tuple(("atom", arg.function.name) for arg in atom.arguments))
+
+    condition = ("not", (predicate(guard),)) if negative else predicate(guard)
+    expected = ("implies", (condition, ("deontic", norm.operator.value, predicate(norm.formula))))
+    independent, _ = qualification._strict_tdfol(text)
+    if qualification._dcec_fragment_shape(independent, shared=False) != expected:
+        raise ValueError("DCEC guard differs from independent parse")
+    return text
+
+
+def prepare_native_fragment(*, family, formula, expected_ast, dcec_literal_guard=False):
     """Check a caller's full native AST against strict original/printed parses.
 
     This result is a syntax and declared-structure receipt. It is not a learned
@@ -83,6 +118,8 @@ def prepare_native_fragment(*, family, formula, expected_ast):
     pins = producer_pins()
     if type(family) is not str or family not in _FAMILIES:
         raise ValueError("unsupported native fragment family")
+    if type(dcec_literal_guard) is not bool or (dcec_literal_guard and family != "dcec"):
+        raise ValueError("explicit DCEC literal guard selection required")
     if type(formula) is not str or not formula.strip() or len(formula.encode()) > 262144 or type(expected_ast) is not dict:
         raise ValueError("bounded formula and exact supplied native AST required")
     try:
@@ -96,7 +133,9 @@ def prepare_native_fragment(*, family, formula, expected_ast):
     try:
         if family == "dcec":
             parsed = dcec_integration.parse_dcec_string(formula)
-            printed = _print_ground_dcec(parsed)
+            printed = _print_dcec_literal_guard(parsed) if dcec_literal_guard else _print_ground_dcec(parsed)
+            if dcec_literal_guard and printed != formula:
+                raise ValueError("noncanonical DCEC literal guard spelling")
             reparsed = dcec_integration.parse_dcec_string(printed)
         else:
             parsed = qualification._strict_tdfol(formula)[0]
@@ -112,6 +151,7 @@ def prepare_native_fragment(*, family, formula, expected_ast):
     except (TypeError, KeyError, IndexError, dcec_integration.DCECParsingError) as error:
         raise ValueError("native fragment cannot be lowered losslessly") from error
     return {"schema": SCHEMA, "family": family, "formula": formula,
+        **({"guard_shape_verified": True} if dcec_literal_guard else {}),
         "formula_sha256": hashlib.sha256(formula.encode()).hexdigest(), "native_ast": ast,
         "native_ast_sha256": calendar.digest(ast), "printed": printed,
         "parse_receipt": syntax, "printed_parse_receipt": printed_syntax,
@@ -132,7 +172,8 @@ def capability_matrix():
             "deontic_fol": "Same plus parameterized O/P/F; no temporal operators.",
             "temporal_fol": "Same plus unbounded discrete Nat temporal operators; no deontic operators.",
             "tdfol": "Combined quantified/deontic/unbounded-temporal typed AST; annotations must survive exact parse/print/reparse.",
-            "dcec": "Ground Object predicate or O/P/F over it, with strict parser checks and a lossless ground printer."},
+            "dcec": ("Ground Object predicate or O/P/F over it. Explicit dcec_literal_guard additionally "
+                     "requires a single unary guard on a binary norm. Both use strict independent parses.")},
         "unsupported_routes": ["calendar_to_FOL_or_LTL_without_clock_translation", "bounded_native_temporal_annotations",
             "multisorted_native_carriers", "free_native_variables", "DCEC_quantified_or_cognitive_or_event_semantics",
             "frame_logic_legal_translation", "transition_system_legal_translation", "higher_order_legal_translation"],

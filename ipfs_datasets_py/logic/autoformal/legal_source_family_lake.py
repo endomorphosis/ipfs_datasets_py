@@ -86,6 +86,19 @@ def _inputs(requests):
     return json.loads(raw)
 
 
+def _prelude():
+    return "namespace LegalSourceFamily\n" + emitters.PRELUDE + "\nend LegalSourceFamily\n"
+
+
+def _regenerate_adapter(entry, *, dcec_literal_guard=False):
+    report = bridge.prepare_source_family(**entry, dcec_literal_guard=dcec_literal_guard)
+    bridge.validate_source_family(report, **entry, dcec_literal_guard=dcec_literal_guard)
+    body = report["lean_body"]
+    if type(body) is not str or not body.strip() or shared._REFUSED.search(body):
+        raise ValueError("refused Lean keyword or placeholder in emitted source")
+    return report
+
+
 def prepare_source_family_legal(requests, *, toolchain):
     """Regenerate each family adapter; unsupported entries block the whole batch."""
     if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
@@ -95,7 +108,7 @@ def prepare_source_family_legal(requests, *, toolchain):
     inputs = _inputs(requests)
     files = {
         "lakefile.toml": _LAKEFILE, "lean-toolchain": toolchain + "\n",
-        "LegalSourceFamily/Prelude.lean": "namespace LegalSourceFamily\n" + emitters.PRELUDE + "\nend LegalSourceFamily\n",
+        "LegalSourceFamily/Prelude.lean": _prelude(),
     }
     candidates, imports = [], []
     for index, entry in enumerate(inputs):
@@ -109,12 +122,8 @@ def prepare_source_family_legal(requests, *, toolchain):
             "request_sha256": _sha(_json(entry)), "status": "unsupported", "module": None,
         }
         try:
-            result = bridge.prepare_source_family(candidate, entry["interpretation"],
-                entry["occurrence_bindings"], family=entry["family"])
-            bridge.validate_source_family(result, **entry)
+            result = _regenerate_adapter(entry)
             body = result["lean_body"]
-            if type(body) is not str or not body.strip() or shared._REFUSED.search(body):
-                raise ValueError("refused Lean keyword or placeholder in emitted source")
             module = f"LegalSourceFamily.Candidate{index:04d}"
             content = f"import LegalSourceFamily.Prelude\nnamespace {module}\n{body}\nend {module}\n"
             files[module.replace(".", "/") + ".lean"] = content
@@ -216,5 +225,1458 @@ def build_source_family_legal(requests, *, toolchain, lake_executable,
     return SourceFamilyReceipt(_json(receipt))
 
 
-__all__ = ["prepare_source_family_legal", "validate_preparation", "build_source_family_legal",
+_GROUND_VIEWS = ("Deontic", "TemporalGround", "Dcec")
+
+
+def _ground_aliases(rule, reports, *, guarded=False):
+    """Map only constants attested in each of the three exact symbol tables."""
+    mappings = [{row["value"]: row["symbol"] for row in report["symbol_table"] if row["kind"] == "constant"}
+                for report in reports]
+    result = []
+    literals = [rule["actor"], rule["object"]]
+    if guarded:
+        literals.extend(rule["conditions"] + rule["exceptions"])
+        if len(literals) != 3 or any(set(row) != set(literals) for row in mappings):
+            raise ValueError("DCEC conversion needs exactly the referenced ground literals")
+    for value in dict.fromkeys(literals):
+        if not value:
+            continue
+        constant, temporal, function = [mapping.get(value) for mapping in mappings]
+        if (not isinstance(function, str) or not re.fullmatch(r"S[0-9a-f]{64}", function)
+                or constant != temporal or constant != "entity:" + function[1:]):
+            raise ValueError("ground entity symbols disagree")
+        result.append({"function": function, "constant": constant})
+    if not 1 <= len(result) <= len(literals):
+        raise ValueError("a ground actor and optional object are required")
+    return result
+
+
+def _ground_conversion(aliases):
+    # Only content addresses from _ground_aliases may enter code, never user literals.
+    clauses = "".join(f'if k = "{pair["function"]}" then i.constant "{pair["constant"]}" else '
+                      for pair in aliases)
+    return ("def adaptGround {E A : Type} (i : Interpretation E A) : Interpretation E A :=\n"
+            "  { i with function := fun k args => match args with\n"
+            "    | [] => " + clauses + "i.function k []\n"
+            "    | _ :: _ => i.function k args }")
+
+
+def _ground_content_theorem(rule, deontic_report):
+    """Compare both content profiles and exhibit a countermodel to dropping force."""
+    views = bridge._ground_content_fragments(rule, deontic_report)
+    parts, receipts = [], []
+    for label, view in zip(("FolContent", "TemporalContent"), views, strict=True):
+        parts.append(f"namespace {label}\n{view['lean_body']}\nend {label}")
+        receipts.append({"family": view["family"], "formula": view["formula"],
+                         "formula_sha256": view["formula_sha256"], "native_ast_sha256": view["native_ast_sha256"],
+                         "body_sha256": _sha(view["lean_body"]), "fragment_sha256": _sha(_json(view))})
+    # Only the three checked operator tags reach this literal. The witness
+    # changes both arbitrary interpretation fields. No such model is imposed
+    # on legal meaning, and the atom is not asserted of any legal subject.
+    force = rule["modality"]
+    parts.append(
+        "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
+        "    FolContent.formula_0 i = TemporalContent.formula_0 i ∧\n"
+        f'    Deontic.Occurrence0000.formula_0 i = i.modal "deontic:{force}" [] none (FolContent.formula_0 i) ∧\n'
+        "    Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i ∧\n"
+        "    TemporalGround.Occurrence0000.formula_0 i = Dcec.Occurrence0000.formula_0 (adaptGround i) ∧\n"
+        "    ∃ j : Interpretation E A, FolContent.formula_0 j 0 ∧ ¬ Deontic.Occurrence0000.formula_0 j 0 :=\n"
+        "  ⟨rfl, rfl, rfl, rfl,\n"
+        "    ⟨{ i with atom := fun _ _ _ => True, modal := fun _ _ _ _ _ => False },\n"
+        "     True.intro, fun h => h⟩⟩")
+    return parts, {"content": receipts, "modality": force, "content_is_complete_norm": False}
+
+
+def _ceiling_theorem(projection, deontic_report):
+    """Interpret just this native binary atom. Leave the modal operator arbitrary."""
+    symbols = {s["symbol"]: s for s in deontic_report["symbol_table"]}
+    subject, obj, predicate = (projection[k + "_symbol"] for k in ("subject", "object", "predicate"))
+    if not (re.fullmatch("S[0-9a-f]{64}", predicate)
+            and all(re.fullmatch("entity:[0-9a-f]{64}", s) for s in (subject, obj))
+            and set(symbols) == {subject, obj, predicate}
+            and symbols[predicate]["kind"] == "predicate" and symbols[predicate]["arity"] == 2
+            and symbols[predicate]["value"] == "exceed"
+            and all(symbols[s]["kind"] == "constant" and symbols[s]["value"] == projection[k]
+                    for s, k in ((subject, "subject"), (obj, "object")))):
+        raise ValueError("literal ceiling differs from native symbols")
+    literal = projection["literal"]
+    if type(literal) is not int or not 0 <= literal < 10**12:
+        raise ValueError("literal ceiling requires a bounded natural")
+    base = projection["basis_symbol"]
+    if projection["unit"] == "percent":
+        if not (type(base) is str and re.fullmatch("entity:[0-9a-f]{64}", base) and literal <= 100):
+            raise ValueError("invalid percentage basis")
+        left, right = f"{literal} * basis", "100 * amount"
+        amount, basis = literal, 100
+        arguments = f'(q unit "{subject}" t) (q unit "{base}" t)'
+        second = "basis"
+    else:
+        if projection["unit"] not in ("usd_cents", "count") or base is not None:
+            raise ValueError("unsupported ceiling unit")
+        amount, basis = literal * (100 if projection["unit"] == "usd_cents" else 1), 0
+        left, right = str(amount), "amount"
+        arguments = f'(q unit "{subject}" t) 0'
+        second = "_basis"
+    if projection["boundary"] != {"amount": amount, "basis": basis if base else None}:
+        raise ValueError("arithmetic boundary differs")
+    # q is an external measurement in the declared units. The object and
+    # predicate are also checked, so other atoms keep their interpretation.
+    # Only integers and validated content addresses are spliced into Lean.
+    unit = {"percent": "common", "count": "count", "usd_cents": "usdCents"}[projection["unit"]]
+    return (
+        f"def unit : CeilingUnit := .{unit}\n\n"
+        f"def exceeds (amount {second} : Nat) : Prop := {left} < {right}\n\n"
+        "def violation (q : CeilingUnit → String → Nat → Nat) (t : Nat) : Prop :=\n"
+        f"  exceeds {arguments}\n\n"
+        "def withMeasures {A : Type} (i : Interpretation String A) (q : CeilingUnit → String → Nat → Nat) :\n"
+        "    Interpretation String A :=\n"
+        "  { i with constant := id, atom := fun k args t =>\n"
+        f'      if k == "{predicate}" && args == ["{subject}", "{obj}"] then\n'
+        "        violation q t else i.atom k args t }\n\n"
+        "theorem ceilingPreserved {A : Type} (i : Interpretation String A) (q : CeilingUnit → String → Nat → Nat) :\n"
+        "    let j := withMeasures i q\n"
+        "    FolContent.formula_0 j = violation q ∧\n"
+        "    TemporalContent.formula_0 j = violation q ∧\n"
+        '    Deontic.Occurrence0000.formula_0 j = i.modal "deontic:F" [] none (violation q) ∧\n'
+        '    TemporalGround.Occurrence0000.formula_0 j = i.modal "deontic:F" [] none (violation q) ∧\n'
+        '    Dcec.Occurrence0000.formula_0 (adaptGround j) = i.modal "deontic:F" [] none (violation q) ∧\n'
+        f"    (∀ amount {second} : Nat, ¬ exceeds amount {second} ↔ {right} ≤ {left}) ∧\n"
+        f"    ¬ exceeds {amount} {basis} ∧ exceeds {amount+1} {basis} :=\n"
+        "  ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => Nat.not_lt,\n"
+        "   by unfold exceeds; decide +kernel, by unfold exceeds; decide +kernel⟩")
+
+
+def _reading_options(arithmetic, basis):
+    """Invert the bounded integer expressions. No float conversion or value search."""
+    fixed = re.match(
+        r"def unit : CeilingUnit := \.(usdCents|count)\n\n"
+        r"def exceeds \(amount _basis : Nat\) : Prop := ([0-9]{1,14}) < amount\n", arithmetic)
+    if fixed and basis is None:
+        unit, threshold = fixed.groups()
+        n = int(threshold)
+        if unit == "usdCents":
+            n, fraction = divmod(n, 100)
+            if fraction:
+                raise ValueError("expected a whole dollar amount in cents")
+        prefix = "$" if unit == "usdCents" else ""
+        return list(dict.fromkeys((prefix + str(n), prefix + format(n, ","))))
+    share = re.match(
+        r"def unit : CeilingUnit := \.common\n\n"
+        r"def exceeds \(amount basis : Nat\) : Prop := ([0-9]{1,3}) \* basis < 100 \* amount\n", arithmetic)
+    if share and type(basis) is str and 0 < len(basis) <= 4096:
+        return [f"{prefix}{share[1]} {spelling} of {basis}"
+                for prefix in ("", "an amount equal to ") for spelling in ("percent", "per centum")]
+    raise ValueError("expected a literal ceiling expression and matching unit")
+
+
+def recover_ceiling_terms(*, arithmetic, family_bodies, subject, basis):
+    """Rebuild three symbol tables from Lean and just the external measure labels.
+
+    Recover the number and unit from the generated arithmetic. Only the bound
+    object whose content address matches all terms can survive. The original
+    cue spelling and location still require a separate lookup. This verifies
+    structural consistency only. Callers must authenticate and check the
+    original Lean artifact independently before relying on a proof.
+    """
+    if (type(arithmetic) is not str or len(arithmetic) > 8192 or type(subject) is not str
+            or not 0 < len(subject) <= 4096 or type(family_bodies) is not list or len(family_bodies) != 3
+            or any(type(body) is not str or len(body) > 1024 for body in family_bodies)):
+        raise ValueError("bounded measure label, arithmetic and three family bodies required")
+    matches = []
+    for obj in _reading_options(arithmetic, basis):
+        payload, _ = bridge._ceiling_measure(subject, obj)
+        if not payload or payload.get("basis") != basis:
+            continue
+        terms = []
+        for family, body in zip(bridge.SUPPORTED_FAMILIES, family_bodies, strict=True):
+            symbols = bridge._Symbols(family)
+            symbols.predicate("exceed", [subject, obj])
+            table = [symbols.rows[k] for k in sorted(symbols.rows)]
+            terms.append({"family": family, "lean_body": body, "symbol_table": table})
+        if _ceiling_theorem(payload, terms[0]) != arithmetic:
+            continue
+        rule = {"actor": subject, "modality": "F", "action": "exceed", "object": obj,
+                "conditions": [], "exceptions": [], "temporal": []}
+        if all(bridge.read_ground_lean_rule(**term).to_dict() == {"rules": [rule]} for term in terms):
+            matches.append(terms)
+    if len(matches) != 1:
+        raise ValueError("expected one consistent literal ceiling reconstruction")
+    return matches[0]
+
+
+def prepare_ground_family_comparison(requests, *, toolchain, include_content=False, include_ceilings=False):
+    """Generate one self-contained Lean file for ordered, source-identical triples.
+
+    Each triple must use deontic FOL, ground TDFOL and DCEC, in that order.
+    The first two expressions use constants. The third is evaluated under
+    an explicit interpretation that gives the corresponding nullary functions
+    those same values. No assumption about an arbitrary unmodified DCEC
+    interpretation is introduced. The caller still has to check the generated
+    Lean file and its named axiom reports separately.
+
+    With include_content=True, check two additional native projections
+    (FOL and the non-temporal part of temporal FOL). They denote the action
+    under the original operator. The theorem also separates that action from
+    the entire norm using an explicit interpretation. With include_ceilings=True
+    also check literal arithmetic for each supported "not exceed" prohibition.
+    A declined projection retains its ordinary content and norm comparison.
+    """
+    if type(include_content) is not bool:
+        raise ValueError("explicit Boolean content selection required")
+    if type(include_ceilings) is not bool:
+        raise ValueError("explicit Boolean ceiling selection required")
+    return _family_comparison(requests, toolchain, guarded=False, include_content=include_content or include_ceilings,
+                              include_ceilings=include_ceilings)
+
+
+def prepare_literal_guard_comparison(requests, *, toolchain, include_dcec=False):
+    """Generate two ground views with one explicit literal activation or exception.
+
+    Under an arbitrary interpretation the active branch is equivalent to
+    the consequent. When inactive the implication holds without asserting
+    the consequent or its negation. With include_dcec=True, also require
+    the third view under the declared conversion of zero-argument functions.
+    """
+    if type(include_dcec) is not bool:
+        raise ValueError("explicit Boolean DCEC choice required")
+    return _family_comparison(requests, toolchain, guarded=True, include_dcec=include_dcec)
+
+
+def _guard_theorem(rule, report, *, include_dcec=False):
+    """Give the modal body and literal separate names and check both branches."""
+    field, _, guard, consequent = bridge._literal_guard_parts(report["lean_body"])
+    # read_literal_guard_lean_rule already matched the entire grammar and the
+    # dictionary. Guard and consequent contain only terms from that grammar.
+    waiver = field == "exceptions"
+    positive = guard[len("(fun t => ¬ ("):-4] if waiver else guard
+    if rule[field] == [] or bool(rule["conditions"]) == bool(rule["exceptions"]):
+        raise ValueError("one condition or exception is required")
+    active, inactive = ("¬ payload i t", "payload i t") if waiver else ("payload i t", "¬ payload i t")
+    clash = "activation blocked" if waiver else "blocked activation"
+    dcec = ("    TemporalGround.Occurrence0000.formula_0 i = "
+            "Dcec.Occurrence0000.formula_0 (adaptGround i) ∧\n") if include_dcec else ""
+    equalities = "rfl, rfl" if include_dcec else "rfl"
+    return (field, (
+        f"def payload {{E A : Type}} (i : Interpretation E A) : Nat → Prop := {positive}",
+        f"def consequent {{E A : Type}} (i : Interpretation E A) : Nat → Prop := {consequent}",
+        "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
+        "    Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i ∧\n"
+        f"{dcec}    ∀ t : Nat,\n"
+        f"      ({active} → (Deontic.Occurrence0000.formula_0 i t ↔ consequent i t)) ∧\n"
+        f"      ({inactive} → Deontic.Occurrence0000.formula_0 i t) :=\n"
+        f"  ⟨{equalities}, fun _ => ⟨fun h => ⟨fun f => f h, fun p _ => p⟩,\n"
+        f"    fun blocked activation => False.elim ({clash})⟩⟩",
+    ))
+
+
+def _family_comparison(requests, toolchain, *, guarded, include_dcec=False, include_content=False,
+                       include_ceilings=False):
+    if include_ceilings and (guarded or not include_content):
+        raise ValueError("ceiling comparison requires unguarded content")
+    if include_content and guarded:
+        raise ValueError("content comparison requires an unguarded ground triple")
+    if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
+        raise ValueError("explicit version-pinned Lean toolchain required")
+    if _pins() != _IMPORTED_PINS:
+        raise ValueError("source family gate producer changed since import")
+    inputs = _inputs(requests)
+    pair = guarded and not include_dcec
+    families = ("deontic_fol", "tdfol") if pair else bridge.SUPPORTED_FAMILIES
+    size = len(families)
+    inverse_reader = bridge.read_literal_guard_lean_rule if guarded else bridge.read_ground_lean_rule
+    if len(inputs) % size:
+        raise ValueError("complete literal guard pairs required" if pair else "complete ground family triples required")
+
+    parts = [_prelude(), "namespace LegalSourceFamily"]
+    if include_ceilings:
+        parts.append("inductive CeilingUnit where\n  | usdCents\n  | count\n  | common")
+    comparisons = []
+    for offset in range(0, len(inputs), size):
+        group = inputs[offset:offset + size]
+        if tuple(entry["family"] for entry in group) != families:
+            raise ValueError("expected an ordered pair of deontic_fol and tdfol" if pair
+                             else "expected an ordered triple of deontic_fol, tdfol and dcec")
+        first = group[0]
+        if any(_json({**entry, "family": first["family"]}) != _json(first) for entry in group[1:]):
+            raise ValueError("ground comparisons require the same source, interpretation and bindings")
+        if type(first["occurrence_bindings"]) is not list or len(first["occurrence_bindings"]) != 1:
+            raise ValueError("a single occurrence is required")
+        candidate = first["candidate"]
+        namespace = f"OccurrenceView{offset // size:04d}"
+        parts.append(f"namespace {namespace}")
+        reports = []
+        rows = []
+        for view, entry in zip(_GROUND_VIEWS[:size], group, strict=True):
+            report = _regenerate_adapter(entry, dcec_literal_guard=include_dcec and entry["family"] == "dcec")
+            body = report["lean_body"]
+            inverse = inverse_reader(body, family=entry["family"], symbol_table=report["symbol_table"])
+            if _json(inverse.to_dict()) != _json(candidate["canonical_ir"]):
+                raise ValueError("ground Lean inverse differs from source-bound rule")
+            reports.append(report)
+            rows.append({"family": entry["family"], "body_sha256": _sha(body),
+                         "bridge_sha256": _sha(_json(report)), "request_sha256": _sha(_json(entry))})
+            parts.append(f"namespace {view}\n{body}end {view}")
+
+        rule = candidate["canonical_ir"]["rules"][0]
+        if guarded:
+            field, branches = _guard_theorem(rule, reports[0], include_dcec=include_dcec)
+            extra = {"guard_field": field}
+            if include_dcec:
+                extra["aliases"] = _ground_aliases(rule, reports, guarded=True)
+                parts.append(_ground_conversion(extra["aliases"]))
+            parts.extend(branches)
+        else:
+            aliases = _ground_aliases(rule, reports)
+            parts.append(_ground_conversion(aliases))
+            extra = {"aliases": aliases}
+            if include_content:
+                content_parts, content_record = _ground_content_theorem(rule, reports[0])
+                parts.extend(content_parts)
+                extra.update(content_record)
+                if include_ceilings:
+                    projection = bridge.project_literal_ceiling(candidate, first["occurrence_bindings"])
+                    goal = arithmetic = None
+                    if projection["status"] == "projected":
+                        arithmetic = _ceiling_theorem(projection, reports[0])
+                        parts.append(arithmetic)
+                        goal = f"LegalSourceFamily.{namespace}.ceilingPreserved"
+                    extra.update(ceiling=projection, ceiling_goal=goal, ceiling_lean=arithmetic,
+                                 ceiling_lean_sha256=_sha(arithmetic) if arithmetic is not None else None)
+            else:
+                parts.append(
+                    "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
+                    "    Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i ∧\n"
+                    "    TemporalGround.Occurrence0000.formula_0 i = Dcec.Occurrence0000.formula_0 (adaptGround i) :=\n"
+                    "  ⟨rfl, rfl⟩")
+        parts.append(f"end {namespace}")
+        comparisons.append({"candidate_id": candidate["candidate_id"], "source_sha256": candidate["source_sha256"],
+                            "canonical_ir_sha256": reports[0]["canonical_ir_sha256"],
+                            "goal": f"LegalSourceFamily.{namespace}.preserved", **extra, "families": rows})
+    parts.append("end LegalSourceFamily")
+    parts.extend("#print axioms " + row["goal"] for row in comparisons)
+    parts.extend("#print axioms " + row["ceiling_goal"] for row in comparisons if row.get("ceiling_goal"))
+    source = "\n\n".join(parts) + "\n"
+    if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source):
+        raise ValueError("unsafe or oversized ground comparison")
+    if _pins() != _IMPORTED_PINS:
+        raise ValueError("source family gate producer changed during preparation")
+    if include_ceilings:
+        schema = "legal-source-ground-ceiling-comparison/v1"
+        scope = ("Ground content plus conditional arithmetic for literal prohibitions only. Subjects and "
+                 "percentage bases denote externally supplied natural measures. No applicability, unit "
+                 "resolution, reference resolution, temporal interpretation or legal judgment.")
+    elif include_content:
+        schema = "legal-source-ground-content-comparison/v1"
+        scope = ("FOL and temporal FOL share only the action atom. The norm retains its original operator "
+                 "in deontic FOL, ground TDFOL and ground DCEC under explicit nullary conversion. "
+                 "No temporal operators or legal meaning asserted.")
+    elif include_dcec:
+        schema = "legal-source-literal-guard-triple/v1"
+        scope = ("One declared literal guards the complete modal expression. Active and inactive cases in "
+                 "deontic FOL, non-temporal TDFOL and ground DCEC under the attested nullary conversion. "
+                 "Legal meaning is unreviewed.")
+    elif guarded:
+        schema = "legal-source-literal-guard-comparison/v1"
+        scope = ("A single declared literal guards the complete modal expression. Active and inactive "
+                 "cases in deontic FOL and non-temporal TDFOL only. Legal meaning is unreviewed.")
+    else:
+        schema = "legal-source-ground-family-comparison/v1"
+        scope = "Equality of ground denotations under explicit nullary conversion. Legal meaning is unreviewed."
+    return {**_SCOPE, "schema": schema, "toolchain": toolchain,
+            "input_sha256": _sha(_json(inputs)), "comparisons": comparisons, "lean_source": source,
+            "lean_sha256": _sha(source), "producer_pins": dict(_IMPORTED_PINS), "backend_executed": False,
+            "scope": scope}
+
+
+def validate_ground_family_comparison(report, requests, *, toolchain, include_content=False, include_ceilings=False):
+    """Verify by regeneration from the original requests. A report cannot authorize its own source."""
+    expected = prepare_ground_family_comparison(requests, toolchain=toolchain, include_content=include_content,
+                                                include_ceilings=include_ceilings)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("ground comparison differs from authoritative regeneration")
+    return True
+
+
+def validate_literal_guard_comparison(report, requests, *, toolchain, include_dcec=False):
+    """Recreate the selected guarded terms and the exact active/inactive theorem."""
+    expected = prepare_literal_guard_comparison(requests, toolchain=toolchain, include_dcec=include_dcec)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("literal guard comparison differs from authoritative regeneration")
+    return True
+
+
+
+# Share these functions only after recovering every specialized term from
+# the authoritative native family comparison. All arguments are opaque.
+_CONTENT_ATOM = "(fun t => i.atom r.pred [(i.constant r.actor), (i.constant r.obj)] t)"
+_MODAL_FRAME = "(i.modal r.force [] none " + _CONTENT_ATOM + ")"
+_COGNITIVE_FRAME = ("(i.modal r.force [] none (fun t => i.atom r.pred "
+                    "[(i.function r.fnActor []), (i.function r.fnObj [])] t))")
+_SHARED_BODIES = (("deontic", _MODAL_FRAME), ("temporalNorm", _MODAL_FRAME),
+                  ("dcec", _COGNITIVE_FRAME), ("fol", _CONTENT_ATOM), ("temporal", _CONTENT_ATOM))
+_ROW_HEADERS = """namespace LegalSourceFamily
+namespace Indexed
+set_option autoImplicit false
+
+structure Frame where
+  source : String
+  request : String
+  force : String
+  pred : String
+  fnActor : String
+  fnObj : String
+  actorName : String
+  objName : String
+
+def Frame.constantOf (r : Frame) (key : String) :=
+  if key = r.fnActor then r.actorName else r.objName
+
+def Frame.actor (r : Frame) := r.constantOf r.fnActor
+def Frame.obj (r : Frame) := r.constantOf r.fnObj
+"""
+_AGREEMENT = """def adapt {E A : Type} (r : Frame) (i : Interpretation E A) : Interpretation E A :=
+  { i with function := fun k args => match args with
+    | [] => if k = r.fnActor ∨ k = r.fnObj then i.constant (r.constantOf k) else i.function k []
+    | _ :: _ => i.function k args }
+
+theorem convert {E A : Type} (r : Frame) (i : Interpretation E A) (k : String)
+    (h : k = r.fnActor ∨ k = r.fnObj) :
+    (adapt r i).function k [] = i.constant (r.constantOf k) :=
+  ite_eq_left h
+
+def Preserves (r : Frame) : Prop :=
+  ∀ {E A : Type} (i : Interpretation E A),
+    fol r i = temporal r i ∧
+    deontic r i = i.modal r.force [] none (fol r i) ∧
+    deontic r i = temporalNorm r i ∧
+    temporalNorm r i = dcec r (adapt r i) ∧
+    ∃ j : Interpretation E A, fol r j 0 ∧ ¬ deontic r j 0
+
+theorem agreement {E A : Type} (r : Frame) (i : Interpretation E A) :
+    temporalNorm r i = dcec r (adapt r i) :=
+  let body := fun (a b : E) => i.modal r.force [] none (fun t => i.atom r.pred [a, b] t)
+  let f := (adapt r i).function
+  let ha := convert r i r.fnActor (Or.inl rfl)
+  let hb := convert r i r.fnObj (Or.inr rfl)
+  Eq.trans (congrArg (fun a => body a (i.constant r.obj)) ha.symm)
+           (congrArg (fun b => body (f r.fnActor []) b) hb.symm)
+
+theorem liftAgreement (r : Frame) : Preserves r :=
+  fun {_ _} i => ⟨rfl, rfl, rfl, agreement r i,
+    ⟨{ i with atom := fun _ _ _ => True, modal := fun _ _ _ _ _ => False },
+     True.intro, fun h => h⟩⟩
+"""
+
+
+def _specialize_frame(symbols):
+    keys = {"force", "pred", "actor", "obj", "fnActor", "fnObj"}
+    if (type(symbols) is not dict or set(symbols) != keys or any(type(v) is not str for v in symbols.values())
+            or symbols["force"] not in ("deontic:O", "deontic:P", "deontic:F")
+            or any(not re.fullmatch("S[0-9a-f]{64}", symbols[k]) for k in ("pred", "fnActor", "fnObj"))
+            or symbols["actor"] != "entity:" + symbols["fnActor"][1:]
+            or symbols["obj"] != "entity:" + symbols["fnObj"][1:]):
+        raise ValueError("expected a complete addressed binary ground frame without source fields")
+    return [re.sub(r"\br\.([A-Za-z]+)\b", lambda m: _json(symbols[m[1]]), body)
+            for _, body in _SHARED_BODIES]
+
+
+def recover_shared_ground_terms(symbols, *, symbol_table):
+    """Recover the three normative terms from six frame symbols and one constant dictionary.
+
+    Supply the deontic dictionary in any order. The predicate and two
+    argument roles come from the frame. No position, source hash, cue
+    spelling or candidate identity is consulted. This checks structural
+    consistency only. Validate the source binding and Lean run separately.
+    """
+    bodies = _specialize_frame(symbols)
+    if type(symbol_table) is not list or len(symbol_table) not in (2, 3):
+        raise ValueError("expected one deontic binary symbol dictionary")
+    terms, recovered = [], None
+    for family, expression in zip(bridge.SUPPORTED_FAMILIES, bodies[:3], strict=True):
+        body = bridge._GROUND_PREFIX + expression + "\nend Occurrence0000\n"
+        if family == "dcec":
+            table = [dict(x, symbol="S" + x["symbol"][7:]) if x["kind"] == "constant" else x
+                     for x in symbol_table]
+        else:
+            table = symbol_table
+        rule = bridge.read_ground_lean_rule(body, family=family, symbol_table=table).to_dict()
+        if recovered is not None and recovered != rule:
+            raise ValueError("shared ground inverses disagree")
+        recovered = rule
+        terms.append({"family": family, "lean_body": body,
+                      "symbol_table": sorted(map(dict, table), key=lambda x: x["symbol"])})
+    return terms
+
+
+def _frame_entry(direct, row, index, triple):
+    candidate = triple[0]["candidate"]
+    rule, = candidate["canonical_ir"]["rules"]
+    if not rule["object"]:
+        raise ValueError("shared ground comparison requires a binary atom")
+    symbols = bridge._Symbols("deontic_fol")
+    values = {
+        "source": candidate["source_sha256"], "request": _sha(_json(triple)),
+        "force": "deontic:" + rule["modality"], "pred": symbols.bind("predicate", rule["action"], 2),
+        "actor": symbols.bind("constant", rule["actor"]), "obj": symbols.bind("constant", rule["object"]),
+    }
+    values.update(fnActor="S" + values["actor"][7:], fnObj="S" + values["obj"][7:])
+    if not re.fullmatch("[0-9a-f]{64}", values["source"]):
+        raise ValueError("invalid ground source digest")
+    prefix = f"OccurrenceView{index:04d}"
+    _, start, chunk = direct.partition("namespace " + prefix + "\n")
+    block, end, _ = chunk.partition("\nend " + prefix + "\n")
+    expressions = re.findall(
+        r"^def formula_0 \{Entity Agent : Type\} \(i : Interpretation Entity Agent\) : Nat → Prop := (.*)$",
+        block, re.MULTILINE)
+    restored = _specialize_frame({k: v for k, v in values.items() if k not in ("source", "request")})
+    if (not start or not end or restored != expressions or _ground_conversion(row["aliases"]) not in block or
+            row["candidate_id"] != candidate["candidate_id"] or row["source_sha256"] != values["source"] or
+            row["canonical_ir_sha256"] != bridge.digest(candidate["canonical_ir"])):
+        raise ValueError("shared expressions differ from the five regenerated native terms")
+    return values
+
+
+def prepare_shared_ground_comparison(requests, *, toolchain):
+    """Factor identical functions across binary ground clauses, retaining a named proof per request triple.
+
+    This is a transport format for structural comparisons. Regenerate the
+    ordinary native representations first. Accept only exact specialization
+    of the three normative and two action bodies. A caller must still check
+    the emitted source and all named declarations. No source interpretation
+    follows from equality of the functions.
+    """
+    requests = _inputs(requests)
+    original = prepare_ground_family_comparison(requests, toolchain=toolchain, include_content=True)
+    parts = [_prelude(), _ROW_HEADERS]
+    parts.extend(f"def {name} (r : Frame) {{E A : Type}} (i : Interpretation E A) : Nat → Prop := {body}"
+                 for name, body in _SHARED_BODIES)
+    parts.append(_AGREEMENT)
+    frames = []
+    for index, row in enumerate(original["comparisons"]):
+        triple = requests[3 * index:3 * index + 3]
+        values = _frame_entry(original["lean_source"], row, index, triple)
+        key = values["request"]
+        fields = ("source", "request", "force", "pred", "fnActor", "fnObj", "actor", "obj")
+        literals = ", ".join(_json(values[name]) for name in fields)
+        parts.append(f"def row_{key} : Frame := ⟨{literals}⟩")
+        parts.append(f'#guard row_{key}.actor == "{values["actor"]}" && row_{key}.obj == "{values["obj"]}"')
+        parts.append(f"theorem preserved_{key} : Preserves row_{key} :=\n"
+                     f"  liftAgreement row_{key}")
+        frames.append({**row, "original_goal": row["goal"], "frame": values,
+                       "goal": f"LegalSourceFamily.Indexed.preserved_{key}"})
+    parts.append("end Indexed\nend LegalSourceFamily")
+    parts.extend("#print axioms " + entry["goal"] for entry in frames)
+    source = "\n\n".join(parts) + "\n"
+    if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source):
+        raise ValueError("unsafe or oversized shared comparison")
+    if _pins() != _IMPORTED_PINS:
+        raise ValueError("source family gate producer changed during sharing")
+    return {**original, "schema": "legal-source-shared-ground-comparison/v1", "lean_source": source,
+            "lean_sha256": _sha(source), "unshared_lean_sha256": original["lean_sha256"],
+            "comparisons": frames, "unshared_lean_bytes": len(original["lean_source"].encode())}
+
+
+def validate_shared_ground_comparison(report, requests, *, toolchain):
+    """Rebuild from the requests. A saved report cannot select formulas or theorems."""
+    expected = prepare_shared_ground_comparison(requests, toolchain=toolchain)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("shared comparison differs from authoritative regeneration")
+    return True
+
+
+
+# The five declared formulas below are produced by the ordinary compact,
+# relational, native-parser and Lean emitters. These proofs compare their
+# meanings as functions, without assuming any law of modal duality.
+_COUNTERMODEL = """def emptyModal : Interpretation Unit Unit where
+  agent := fun _ => ()
+  cognitive := fun _ _ _ _ => False
+  constant := fun _ => ()
+  function := fun _ _ => ()
+  atom := fun _ _ _ => True
+  modal := fun _ _ _ _ _ => False
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => ()
+  member := fun _ _ => False
+  subclass := fun _ _ => False"""
+
+_NEGATIVE_PROOFS = """theorem redistribute {Entity Agent : Type} (i : Interpretation Entity Agent) (t : Nat) :
+    Outer.formula_0 i t ↔ Point.formula_0 i t :=
+  ⟨fun h x hx hp => h ⟨x, hx, hp⟩,
+   fun h ⟨x, hx, hp⟩ => h x hx hp⟩
+
+theorem distinguish :
+    Outer.formula_0 emptyModal 0 ∧
+    ¬ Force.formula_0 emptyModal 0 ∧
+    ¬ Inner.formula_0 emptyModal 0 ∧
+    ¬ Dropped.formula_0 emptyModal 0 :=
+  ⟨fun ⟨_, _, hf⟩ => hf, fun h => h () True.intro, fun h => h () True.intro, fun h => h () True.intro⟩
+
+theorem withDuality {Entity Agent : Type} (i : Interpretation Entity Agent) (t : Nat)
+    (dual : ∀ (p : Nat → Prop) (s : Nat),
+      i.modal "deontic:F" [] none p s ↔ ¬ i.modal "deontic:P" [] none p s) :
+    Outer.formula_0 i t ↔ Force.formula_0 i t :=
+  (redistribute i t).trans
+    ⟨fun h x hx => (dual _ t).mpr (h x hx),
+     fun h x hx => (dual _ t).mp (h x hx)⟩"""
+
+
+def prepare_negative_subject_comparison(requests, *, toolchain):
+    """Declare a testable quantified hypothesis from each exact pair of source readings.
+
+    Input uses the unmodified literal layout. Its class and whole verb
+    phrase remain uninterpreted. Neither the old ground interpretation
+    nor a different use of permission is claimed equivalent to this one.
+    A separate kernel execution must check all the named declarations.
+    """
+    if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
+        raise ValueError("explicit version-pinned Lean toolchain required")
+    if _pins() != _IMPORTED_PINS:
+        raise ValueError("source family gate producer changed since import")
+    inputs = _inputs(requests)
+    if len(inputs) % 2:
+        raise ValueError("complete negative subject pairs required")
+    families = ("deontic_fol", "tdfol")
+    pins = dict(_IMPORTED_PINS)
+    parts = [_prelude(), "namespace LegalSourceFamily.NegativeSubject", _COUNTERMODEL]
+    goals, comparisons = [], []
+    for offset in range(0, len(inputs), 2):
+        left, right = inputs[offset:offset + 2]
+        if (left["family"], right["family"]) != families:
+            raise ValueError("expected an ordered pair of deontic_fol and tdfol")
+        if _json(left) != _json({**right, "family": left["family"]}):
+            raise ValueError("same negative subject, interpretation and occurrence required")
+        projection = bridge.project_negative_subject_permission(left["candidate"], left["occurrence_bindings"])
+        if projection["status"] != "reading_proposed":
+            raise ValueError("outside negative subject profile: " + projection["reason"])
+        ground = []
+        for entry in (left, right):
+            adapter = _regenerate_adapter(entry)
+            ground.append({"family": entry["family"], "bridge_sha256": _sha(_json(adapter)),
+                           "request_sha256": _sha(_json(entry))})
+        symbols = projection["symbols"]
+        vocabulary = bridge._scope_context(symbols)
+        formulas = bridge._scope_fragments(vocabulary, ("Outer", "Point", "Force", "Inner", "Dropped"))
+        identity = _sha(_json([left, right]))
+        name = "Case_" + identity
+        parts.append("namespace " + name)
+        for label, row in formulas.items():
+            for path, checksum in row.pop("producer_pins").items():
+                if pins.setdefault(path, checksum) != checksum:
+                    raise ValueError("producer mismatch between declarations")
+            parts.append(f"namespace {label}\n" + row["lean_body"] + f"\nend {label}")
+        recovered = bridge.recover_negative_subject_terms(formulas["Outer"]["lean_body"], symbols=symbols)
+        if recovered["option"] != left["candidate"]["source_text"]:
+            raise ValueError("outer reading did not recover the exact surface wording")
+        parts.extend((_NEGATIVE_PROOFS, "end " + name))
+        current = [f"LegalSourceFamily.NegativeSubject.{name}.{key}"
+                   for key in ("redistribute", "distinguish", "withDuality")]
+        goals.extend(current)
+        comparisons.append({"goals": current, "request_sha256": identity, "literal_requests": ground,
+                            "projection": projection, "context": vocabulary, "readings": formulas,
+                            "inverse_sha256": _sha(_json(recovered))})
+
+    parts.append("end LegalSourceFamily.NegativeSubject")
+    parts.extend("#print axioms " + name for name in goals)
+    source = "\n\n".join(parts) + "\n"
+    if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source):
+        raise ValueError("unsafe or oversized negative subject comparison")
+    if _pins() != _IMPORTED_PINS or any(_sha(Path(k).read_bytes()) != h for k, h in pins.items()):
+        raise ValueError("negative subject producer changed")
+    return {**_SCOPE, "schema": "legal-negative-subject-comparison/v1", "input_sha256": _sha(_json(inputs)),
+            "scope": "Hypothetical denial of permission for the full verb phrase. Subject is grammatical. "
+                     "The counterexample uses one object and false modalities. Only withDuality assumes F iff not P.",
+            "unsupported": ["quantified_dcec", "agent_identification", "inner_qualifiers", "source_meaning"],
+            "backend_executed": False, "training_qualified": False, "original_reading_equivalence_verified": False,
+            "toolchain": toolchain, "producer_pins": pins, "families": list(families),
+            "comparisons": comparisons, "lean_source": source, "lean_sha256": _sha(source)}
+
+
+def validate_negative_subject_comparison(report, requests, *, toolchain):
+    """Regenerate the original source bindings, all alternatives and all proof obligations."""
+    expected = prepare_negative_subject_comparison(requests, toolchain=toolchain)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("negative subject comparison differs from authoritative regeneration")
+    return True
+
+
+# Keep the interval declaration, the typed LTL expansion and the strict
+# native TDFOL rendering separate. The only new interpretation maps nullary
+# atoms to the caller's event trace. No modality follows from an interval.
+_WINDOW_LEMMAS = """theorem window (p : Nat → Prop) (n t : Nat) :
+    boundedResponse p n t ↔ ∃ u, t ≤ u ∧ u ≤ t + n ∧ p u := by
+  induction n generalizing t with
+  | zero =>
+    constructor
+    · intro h
+      exact ⟨t, Nat.le_refl _, Nat.le_refl _, h⟩
+    · intro h
+      obtain ⟨u, lo, hi, hu⟩ := h
+      have eq : u = t := Nat.le_antisymm hi lo
+      exact eq ▸ hu
+  | succ n ih =>
+    have step : t.succ + n = t + n.succ := Nat.succ_add t n
+    change (p t ∨ boundedResponse p n t.succ) ↔ _
+    constructor
+    · intro h
+      cases h with
+      | inl h => exact ⟨t, Nat.le_refl _, Nat.le_add_right _ _, h⟩
+      | inr h =>
+        obtain ⟨u, lo, hi, hu⟩ := (ih t.succ).mp h
+        exact ⟨u, Nat.le_trans (Nat.le_succ t) lo, step ▸ hi, hu⟩
+    · intro h
+      obtain ⟨u, lo, hi, hu⟩ := h
+      cases Nat.eq_or_lt_of_le lo with
+      | inl same => exact Or.inl (same.symm ▸ hu)
+      | inr later => exact Or.inr ((ih t.succ).mpr ⟨u, later, step.symm ▸ hi, hu⟩)
+
+theorem endpoints (n t : Nat) :
+    boundedResponse (fun u => u = t) n t ∧
+    boundedResponse (fun u => u = t + n) n t ∧
+    ¬ boundedResponse (fun u => u = t + n + 1) n t := by
+  refine ⟨(window _ n t).mpr ⟨t, Nat.le_refl _, Nat.le_add_right _ _, rfl⟩,
+          (window _ n t).mpr ⟨t + n, Nat.le_add_right _ _, Nat.le_refl _, rfl⟩, ?_⟩
+  intro h
+  obtain ⟨u, _, hi, hu⟩ := (window _ n t).mp h
+  have bad : t + n + 1 ≤ t + n := hu ▸ hi
+  exact Nat.not_succ_le_self (t + n) bad"""
+
+
+_DEADLINE_WINDOW = """def onEvents {E A : Type} (i : Interpretation E A) (trace : DeadlineEventInterpretation) :
+    Interpretation E A :=
+  { i with atom := fun k args t => match args with
+    | [] => trace.occurs k t
+    | _ :: _ => i.atom k args t }
+
+""" + _WINDOW_LEMMAS + """
+
+theorem preserved {E A : Type} (i : Interpretation E A) (trace : DeadlineEventInterpretation) (origin : Nat) :
+    nativeDeadline (onEvents i trace) origin = deadlineNativeLTLProperty trace origin ∧
+    deadlineNativeLTLProperty trace origin = deadlineExpandedProperty trace origin ∧
+    (deadlineExpandedProperty trace origin ↔ deadlineTemporalProperty trace origin) :=
+  ⟨rfl, rfl,
+    ⟨fun h t lower event => (window _ _ t).mp (h t lower event),
+     fun h t lower event => (window _ _ t).mpr (h t lower event)⟩⟩"""
+
+
+def recover_deadline_lean_terms(lean_declarations, *, native_expression):
+    """Recover only the two atom names and tick count from the bounded Lean fragment.
+
+    Keep the spelling, source unit, tick scale and event bindings separately.
+    Two different source declarations can have identical formulas.
+    """
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    values = (lean_declarations, native_expression)
+    if any(type(v) is not str or not 0 < len(v) <= 65536 for v in values):
+        raise ValueError("bounded deadline declarations and native expression required")
+    match = re.search(
+        r'trace\.occurs "([a-z][a-z0-9_]{0,63})" triggerTick →\n'
+        r'    ∃ responseTick, triggerTick ≤ responseTick ∧ responseTick ≤ triggerTick \+ ([1-9][0-9]?)'
+        r' ∧ trace\.occurs "([a-z][a-z0-9_]{0,63})" responseTick\n', lean_declarations)
+    if not match or match[1] == match[3] or int(match[2]) > deadline.MAX_DEADLINE_TICKS:
+        raise ValueError("expected a closed deadline with two distinct event names")
+    trigger, ticks, response = match[1], int(match[2]), match[3]
+    formula, native = deadline._expanded_formulas(trigger, response, ticks)
+    if (deadline._lean_declarations(trigger, response, ticks, formula) != lean_declarations
+            or emitters.FormulaRenderer().formula(deadline.modal_projections._ast(native)) != native_expression):
+        raise ValueError("deadline declarations differ from the reconstructed interval or native AST")
+    return {"trigger_atom": trigger, "response_atom": response, "deadline_ticks": ticks}
+
+
+def prepare_deadline_comparison(requests, *, toolchain):
+    """Regenerate declared event windows and compare their four readings in Lean.
+
+    Each request supplies the original arguments to prepare_deadline_interpretation,
+    including the full document and ordered rule_rows. No caller-provided Lean or
+    prebuilt interpretation is accepted. Checking the generated proof is a separate step.
+    """
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
+        raise ValueError("explicit version-pinned Lean toolchain required")
+    if _pins() != _IMPORTED_PINS:
+        raise ValueError("source family gate producer changed since import")
+    if type(requests) not in (list, tuple) or not 0 < len(requests) <= MAX_ROWS:
+        raise ValueError("bounded deadline comparison list required")
+    keys = {"receipt", "proposal_receipt", "declaration", "source_text", "document_text", "rule_rows"}
+    for request in requests:
+        if (type(request) is not dict or set(request) != keys
+                or any(type(request[k]) is not dict for k in ("receipt", "proposal_receipt", "declaration"))
+                or any(type(request[k]) is not str or not request[k] for k in ("source_text", "document_text"))
+                or type(request["rule_rows"]) is not list):
+            raise ValueError("complete original deadline arguments required")
+    try:
+        raw = _json(requests)
+        if len(raw.encode()) > shared.MAX_INPUT_BYTES:
+            raise ValueError("input too large")
+        inputs = json.loads(raw)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ValueError("bounded finite JSON deadline arguments required") from error
+
+    pins = dict(_IMPORTED_PINS)
+    for path, checksum in deadline.producer_pins().items():
+        if pins.setdefault(path, checksum) != checksum:
+            raise ValueError("deadline producer pin mismatch")
+    parts = [_prelude(), "namespace LegalSourceFamily"]
+    comparisons = []
+    identities = set()
+    for item in inputs:
+        artifact = deadline.prepare_deadline_interpretation(**item)
+        declaration = artifact["declaration"]
+        identity = declaration["request_id"]
+        if identity in identities:
+            raise ValueError("duplicate deadline request")
+        identities.add(identity)
+        expression = artifact["native_renderer_diagnostic"]["expression"]
+        body = artifact["lean_declarations"]
+        terms = recover_deadline_lean_terms(body, native_expression=expression)
+        if (terms["trigger_atom"] != declaration["trigger_atom"]
+                or terms["response_atom"] != declaration["response_atom"]
+                or terms["deadline_ticks"] != artifact["deadline_ticks"]
+                or any(artifact["authority"].values())
+                or artifact["producer_pins"] != deadline.producer_pins()):
+            raise ValueError("deadline reconstruction or producer mismatch")
+        label = "Deadline_" + artifact["declaration_sha256"]
+        goals = [f"LegalSourceFamily.{label}.{name}" for name in ("window", "endpoints", "preserved")]
+        parts.extend((f"namespace {label}", body,
+                      "def nativeDeadline {E A : Type} (i : Interpretation E A) : Nat → Prop :=\n  " + expression,
+                      _DEADLINE_WINDOW, f"end {label}"))
+        comparisons.append({
+            "request_id": identity, "source_binding": artifact["source_binding"],
+            "declaration_sha256": artifact["declaration_sha256"], "artifact_sha256": deadline.digest(artifact),
+            "declarations_sha256": _sha(body), "native_expression_sha256": _sha(expression),
+            "ticks": terms["deadline_ticks"], "goals": goals,
+        })
+    parts.append("end LegalSourceFamily")
+    parts.extend("#print axioms " + goal for row in comparisons for goal in row["goals"])
+    source = "\n\n".join(parts) + "\n"
+    if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source):
+        raise ValueError("unsafe or oversized deadline comparison")
+    if _pins() != _IMPORTED_PINS or _IMPORTED_PINS | deadline.producer_pins() != pins:
+        raise ValueError("deadline comparison producer changed")
+    return {**_SCOPE, "schema": "legal-source-deadline-comparison/v1", "toolchain": toolchain,
+            "input_sha256": _sha(raw), "producer_pins": pins, "comparisons": comparisons,
+            "lean_source": source, "lean_sha256": _sha(source), "backend_executed": False,
+            "scope": ("Caller-declared closed event windows over natural-number ticks. Each trigger at or "
+                      "after the evaluation origin requires a response in its window. One response may be "
+                      "reused. No event occurrence, legal obligation, calendar rule or applicability inferred.")}
+
+
+def validate_deadline_comparison(report, requests, *, toolchain):
+    """Rebuild all source bindings and every statement before sending to the existing native gate."""
+    expected = prepare_deadline_comparison(requests, toolchain=toolchain)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("deadline comparison differs from authoritative regeneration")
+    return True
+
+
+# The single additional assumption is that the response event denotes the
+# action CONTENT. Keep the modal operator outside and inside the interval as
+# two distinct possibilities. An admissible interpretation distinguishes them.
+_GROUND_DEADLINE = """namespace LegalSourceFamily.TimedResponse
+open OccurrenceView0000
+open @clock
+
+def eventTrace {E A : Type} (i : Interpretation E A) (incoming : Nat → Prop) :
+    DeadlineEventInterpretation :=
+  ⟨fun k t => if k = "@trigger" then incoming t
+               else if k = "@response" then FolContent.formula_0 i t else False⟩
+
+def actionWithin {E A : Type} (i : Interpretation E A) (incoming : Nat → Prop) (origin : Nat) : Prop :=
+  ∀ u, origin ≤ u → incoming u → ∃ v, u ≤ v ∧ v ≤ u + @ticks ∧ FolContent.formula_0 i v
+
+def requireWindow {E A : Type} (i : Interpretation E A) (incoming : Nat → Prop) : Nat → Prop :=
+  alwaysTime (fun t => incoming t →
+    i.modal "deontic:O" [] none (boundedResponse (FolContent.formula_0 i) @ticks) t)
+
+def windowOfNorm {E A : Type} (i : Interpretation E A) (incoming : Nat → Prop) : Nat → Prop :=
+  alwaysTime (fun t => incoming t →
+    boundedResponse (Deontic.Occurrence0000.formula_0 i) @ticks t)
+
+theorem joined {E A : Type} (i : Interpretation E A) (incoming : Nat → Prop) (origin : Nat) :
+    deadlineExpandedProperty (eventTrace i incoming) origin =
+      alwaysTime (fun t => incoming t → boundedResponse (TemporalContent.formula_0 i) @ticks t) origin ∧
+    (nativeDeadline (onEvents i (eventTrace i incoming)) origin ↔ actionWithin i incoming origin) := by
+  have h := @clock.preserved i (eventTrace i incoming) origin
+  refine ⟨rfl, ?_⟩
+  rw [h.1, h.2.1]
+  exact h.2.2
+
+theorem lifted {E A : Type} (i : Interpretation E A) (incoming : Nat → Prop) :
+    requireWindow i incoming =
+      alwaysTime (fun t => incoming t →
+        i.modal "deontic:O" [] none (boundedResponse (TemporalContent.formula_0 i) @ticks) t) ∧
+    windowOfNorm i incoming =
+      alwaysTime (fun t => incoming t →
+        boundedResponse (TemporalGround.Occurrence0000.formula_0 i) @ticks t) ∧
+    windowOfNorm i incoming =
+      alwaysTime (fun t => incoming t →
+        boundedResponse (Dcec.Occurrence0000.formula_0 (adaptGround i)) @ticks t) :=
+  ⟨rfl, rfl, rfl⟩
+
+def pulse (t : Nat) : Prop := t = 0
+
+theorem scopeOrder {E A : Type} (i : Interpretation E A) :
+    ∃ j : Interpretation E A, requireWindow j pulse 0 ∧ ¬ windowOfNorm j pulse 0 := by
+  let j := { i with atom := fun _ _ v => v = 1, modal := fun _ _ _ p t => p t ∧ p (t + 1) }
+  refine ⟨j, ?_, ?_⟩
+  · intro u _ eq
+    change u = 0 at eq
+    subst u
+    change boundedResponse (fun v => v = 1) @ticks 0 ∧ boundedResponse (fun v => v = 1) @ticks 1
+    exact ⟨(window _ @ticks 0).mpr ⟨1, Nat.zero_le _, by decide, rfl⟩,
+           (window _ @ticks 1).mpr ⟨1, Nat.le_refl _, Nat.le_add_right _ _, rfl⟩⟩
+  · intro h
+    have bad := h 0 (Nat.le_refl 0) rfl
+    change boundedResponse (fun v => v = 1 ∧ v + 1 = 1) @ticks 0 at bad
+    obtain ⟨v, _, _, eq, later⟩ := (window _ @ticks 0).mp bad
+    subst v
+    exact Nat.succ_ne_self 1 later
+
+theorem noForce {E A : Type} (i : Interpretation E A) :
+    ∃ j : Interpretation E A, actionWithin j pulse 0 ∧ ¬ requireWindow j pulse 0 :=
+  ⟨{ i with atom := fun _ _ _ => True, modal := fun _ _ _ _ _ => False },
+   fun u _ _ => ⟨u, Nat.le_refl _, Nat.le_add_right _ _, True.intro⟩,
+   fun h => h 0 (Nat.le_refl _) rfl⟩
+
+end LegalSourceFamily.TimedResponse"""
+
+
+def is_deadline_response_anchor(prefix):
+    """Shared lexical filter for the response projection and its proposed inverse."""
+    return (
+        type(prefix) is str
+        and re.fullmatch(r"[A-Z][A-Za-z]*(?: [A-Za-z]+)* (?:must|shall) [A-Za-z]+(?: [A-Za-z]+)+", prefix) is not None
+        and len(re.findall(r"\b(?:must|shall)\b", prefix, re.I)) == 1
+        and not re.search(r"\b(?:if|when|may|unless|except|prior|before|after|subject|permitted|no|and|or|not|"
+                          r"neither|nor|without|during|until|upon|provided|whenever|only|but|whether)\b", prefix, re.I)
+    )
+
+
+def deadline_response_source(arguments):
+    """Project one exact response anchor with a synthetic full stop for the ground decoder.
+
+    The submitted source remains whole in the temporal request. Never assign the
+    derived string a publisher entry or use this lexical filter to infer scope.
+    """
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    required = {"receipt", "proposal_receipt", "declaration", "source_text", "document_text", "rule_rows"}
+    if type(arguments) is not dict or set(arguments) != required:
+        raise ValueError("complete deadline interpretation arguments required")
+    artifact = deadline.prepare_deadline_interpretation(**arguments)
+    request = artifact["request"]
+    binding = artifact["response_source"]
+    prefix = binding["source_text"]
+    tail = request["temporal_source"]["source_text"]
+    # Require a continuous single-cue surface. Do not turn an initial, interrupted,
+    # conditional or coordinated reading into a detached action.
+    if (binding["source_span"] != {"char_start": 0, "char_end": len(prefix)}
+            or request["temporal_source"]["source_span"]["char_start"] != len(prefix) + 1
+            or arguments["source_text"] != prefix + " " + tail + "."
+            or not is_deadline_response_anchor(prefix)):
+        raise ValueError("single positive response followed by the complete terminal deadline required")
+    text = prefix + "."
+    return {"id": "deadline-response-" + request["request_sha256"],
+            "source_text": text, "source_sha256": _sha(text), "anchored_interval": binding["source_span"],
+            "derived": True, "published_occurrence": False, "publisher_span_sha256": _sha(arguments["source_text"]),
+            "event_source": artifact["trigger_source"], "request_id": request["request_id"]}
+
+
+def prepare_ground_deadline_comparison(arguments, response_requests, *, toolchain):
+    """Join a regenerated event window and a separately declared, ground response triple.
+
+    Name each response candidate with a producer, two colons and the ID from
+    deadline_response_source. This links submissions without authenticating
+    a model. The response event denotes the action in this comparison alone.
+    The countermodels use arbitrary interpretations of the operator.
+    """
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    if type(response_requests) not in (tuple, list) or len(response_requests) != 3:
+        raise ValueError("one ordered response triple required")
+    temporal = prepare_deadline_comparison([arguments], toolchain=toolchain)
+    item = json.loads(_json(arguments))
+    inputs = _inputs(response_requests)
+    projected = deadline_response_source(item)
+    ground = prepare_ground_family_comparison(inputs, toolchain=toolchain, include_content=True)
+    time_row, = temporal["comparisons"]
+    action, = ground["comparisons"]
+    response = inputs[0]
+    candidate = response["candidate"]
+    occurrence, = response["occurrence_bindings"]
+    producer, _, identity = candidate["candidate_id"].rpartition("::")
+    if (not producer.strip() or identity != projected["id"] or action["modality"] != "O"
+            or candidate["source_text"] != projected["source_text"]
+            or candidate["source_sha256"] != projected["source_sha256"]
+            or occurrence["start_char"] != 0 or occurrence["source_text"] != projected["source_text"]
+            or projected["request_id"] != time_row["request_id"]
+            or temporal["input_sha256"] != _sha(_json([item]))):
+        raise ValueError("ground response does not match the declared window")
+    cursor = 0
+    for name in ("actor", "modality", "action", "object"):
+        field = occurrence["facets"][name]
+        if not field or field["start_char"] != cursor:
+            raise ValueError("contiguous positive response required")
+        if name == "modality" and field["source_text"] not in ("must", "shall"):
+            raise ValueError("unsupported response force")
+        if name == "action" and " " in field["source_text"]:
+            raise ValueError("single head required for the response projection")
+        cursor = field["end_char"] + 1
+    if cursor != len(projected["source_text"]):
+        raise ValueError("response must cover the complete anchor")
+
+    d = item["declaration"]
+    # Only the fixed, validated identifier alphabet ever reaches Lean.
+    code = (_GROUND_DEADLINE.replace("@clock", "Deadline_" + time_row["declaration_sha256"])
+            .replace("@trigger", d["trigger_atom"]).replace("@response", d["response_atom"])
+            .replace("@ticks", str(time_row["ticks"])))
+    extra = ["LegalSourceFamily.TimedResponse." + k for k in ("joined", "lifted", "scopeOrder", "noForce")]
+    prelude = _prelude()
+    if not all(r["lean_source"].startswith(prelude) for r in (ground, temporal)):
+        raise ValueError("deadline comparison prelude differs")
+    goals = [action["goal"], *time_row["goals"], *extra]
+    src = "\n\n".join((ground["lean_source"], temporal["lean_source"][len(prelude):], code,
+                       "\n".join("#print axioms " + k for k in extra))) + "\n"
+    if (len(src.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(src)
+            or [line[14:] for line in src.splitlines() if line.startswith("#print axioms ")] != goals
+            or _pins() != ground["producer_pins"]
+            or _pins() | deadline.producer_pins() != temporal["producer_pins"]):
+        raise ValueError("deadline response source, goals or producer changed")
+    return {**_SCOPE, "schema": "legal-source-ground-deadline-comparison/v1", "toolchain": toolchain,
+            "producer_pins": temporal["producer_pins"], "temporal_sha256": _sha(_json(temporal)),
+            "ground_sha256": _sha(_json(ground)), "response_source": projected,
+            "deadline_ticks": time_row["ticks"], "goals": goals, "lean_source": src, "lean_sha256": _sha(src),
+            "modal_scope_selected": False, "backend_executed": False,
+            "scope": ("Relate the declared response event to the ground action alone. Compare both orders of "
+                      "interval and modal operators. Neither legal scope nor legal force is established.")}
+
+
+def validate_ground_deadline_comparison(report, arguments, response_requests, *, toolchain):
+    """Rebuild the temporal argument, ground triple and exact scope comparison."""
+    expected = prepare_ground_deadline_comparison(arguments, response_requests, toolchain=toolchain)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("ground deadline comparison differs from authoritative regeneration")
+    return True
+
+
+# Arithmetic hypothesis for one printed date and an integer number of days.
+# It leaves the original excluded event, calendar policy and norm untouched.
+_DAY_CONVENTION = {
+    "calendar": "proleptic_gregorian", "epoch": "0001-01-01", "epoch_ordinal": 1,
+    "origin": "printed_date", "tick": "one_civil_day", "lower_inclusive": True,
+    "upper_inclusive": True, "adjustments": "none", "response": "arbitrary_predicate",
+}
+
+_DAY_ARITHMETIC = """def leap (y : Nat) : Bool :=
+  y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+
+def monthLength (y m : Nat) : Nat :=
+  if m = 2 then (if leap y then 29 else 28)
+  else if m = 4 ∨ m = 6 ∨ m = 9 ∨ m = 11 then 30 else 31
+
+def civil (y m d : Nat) : Bool :=
+  1 ≤ y && y ≤ 9999 && 1 ≤ m && m ≤ 12 && 1 ≤ d && d ≤ monthLength y m
+
+def ordinal (y m d : Nat) : Nat :=
+  let a := y - 1
+  let past := a * 365 + a / 4 - a / 100 + a / 400
+  let adjust := if m ≤ 2 then 0 else if leap y then 1 else 2
+  past + ((367 * m - 362) / 12 - adjust) + d
+
+theorem translate (p : Nat → Prop) (n start stop : Nat) (bound : start + n = stop) :
+    boundedResponse p n start ↔ ∃ u, start ≤ u ∧ u ≤ stop ∧ p u := by
+  rw [← bound]
+  exact window p n start"""
+
+
+def _printed_day_row(item, deadline):
+    from datetime import date
+
+    identity = item["request_id"]
+    evidence = deadline.build_deadline_date_evidence(**{
+        k: item[k] for k in ("receipt", "proposal_receipt", "source_text", "document_text", "rule_rows")})
+    matches = [row for row in evidence["observations"] if row["request_id"] == identity]
+    if len(matches) != 1 or matches[0]["request_sha256"] != item["request_sha256"]:
+        raise ValueError("expected one exact printed-date observation")
+    row = matches[0]
+    surface = row["deadline_surface"]
+    n = surface["quantity"]
+    # In v4 the entire event here is exactly "Month D". The literal "May"
+    # also matches the modal-verb scanner. Retain that flag for the caller.
+    reasons = ["unsupported_event_shape"]
+    if row["month_source"]["source_text"] == "May":
+        reasons.insert(0, "ambiguous_unpunctuated_clause_boundary")
+    if (row["status"] != "complete_date_literal" or row["request_status"] != "excluded"
+            or row["boundary_reason_codes"] != reasons
+            or surface["source_unit"] != "day" or type(n) is not int or not 1 <= n <= 999
+            or surface["unit_source"]["source_text"].lower() != ("day" if n == 1 else "days")
+            or any(evidence["authority"].values()) or evidence["model_calls"] != 0):
+        raise ValueError("one valid printed date with plain days and no other boundary issues required")
+    for name in ("date_source", "time_source"):
+        anchor = row[name]
+        if not anchor["document_translation_resolved"] or anchor["document_text"] != anchor["source_text"]:
+            raise ValueError("exact printed day and time text in the original document required")
+    start = row["civil"]
+    upper = date.fromordinal(start["date_ordinal"] + n)
+    return {
+        "request_id": identity, "request_sha256": item["request_sha256"], "request_status": row["request_status"],
+        "boundary_reason_codes": row["boundary_reason_codes"],
+        "date_evidence_sha256": evidence["receipt_sha256"], "source_binding": evidence["source_binding"],
+        "time_source": row["time_source"], "date_source": row["date_source"], "deadline_surface": surface,
+        "days": n, "origin": start, "upper": {"date": upper.isoformat(), "date_ordinal": upper.toordinal()},
+    }
+
+
+def _printed_day_lemma(name, row):
+    start, stop = row["origin"], row["upper"]
+    a, b, n = start["date_ordinal"], stop["date_ordinal"], row["days"]
+    first, last = [" ".join(str(int(x)) for x in obj["date"].split("-")) for obj in (start, stop)]
+    return f"""theorem {name} (p : Nat → Prop) :
+    civil {first} = true ∧ civil {last} = true ∧
+    ordinal {first} = {a} ∧ ordinal {last} = {b} ∧ {a} + {n} = {b} ∧
+    (boundedResponse p {n} {a} ↔ ∃ u, {a} ≤ u ∧ u ≤ {b} ∧ p u) :=
+  ⟨by decide, by decide, by decide, by decide, by decide, translate p {n} {a} {b} (by decide)⟩"""
+
+
+def prepare_printed_day_comparison(requests, *, convention, toolchain):
+    """Check literal-date arithmetic under one explicitly supplied convention.
+
+    Regenerate all date observations. Each result stays bound to an excluded
+    source proposal. The quantified response is abstract. No recurrence,
+    officeholder, calendar adjustment, obligation or legal effect is inferred.
+    """
+    from . import legal_canonical_calendar as calendar
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
+        raise ValueError("explicit version-pinned Lean toolchain required")
+    if (type(convention) is not dict or convention.keys() != _DAY_CONVENTION.keys()
+            or any(type(convention[k]) is not type(v) or convention[k] != v for k, v in _DAY_CONVENTION.items())):
+        raise ValueError("explicit printed-day convention required")
+    if type(requests) not in (tuple, list) or not 0 < len(requests) <= MAX_ROWS:
+        raise ValueError("bounded printed-day request list required")
+    keys = {"receipt", "proposal_receipt", "source_text", "document_text", "rule_rows", "request_id", "request_sha256"}
+    for item in requests:
+        if (type(item) is not dict or set(item) != keys
+                or any(type(item[k]) is not dict for k in ("receipt", "proposal_receipt"))
+                or any(type(item[k]) is not str or not item[k]
+                       for k in ("request_id", "request_sha256", "source_text", "document_text"))
+                or type(item["rule_rows"]) is not list):
+            raise ValueError("complete original printed-day inputs required")
+    try:
+        raw = _json(requests)
+        if len(raw.encode()) > shared.MAX_INPUT_BYTES:
+            raise ValueError("input too large")
+        items = json.loads(raw)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ValueError("bounded finite JSON for printed days required") from error
+    if len({r["request_id"] for r in items}) != len(items):
+        raise ValueError("duplicate printed-day request")
+
+    def current():
+        if _pins() != _IMPORTED_PINS:
+            raise ValueError("source family gate producer changed")
+        return _IMPORTED_PINS | deadline.producer_pins() | calendar.producer_pins()
+
+    pins = current()
+    ns = "LegalSourceFamily.PrintedDays"
+    parts = ["namespace " + ns, deadline.LEAN_BOUNDED_RESPONSE.rstrip(), _WINDOW_LEMMAS, _DAY_ARITHMETIC]
+    goals = [ns + "." + k for k in ("window", "endpoints", "translate")]
+    rows = []
+    for item in items:
+        row = _printed_day_row(item, deadline)
+        name = "day_" + _sha(_json(row))
+        parts.append(_printed_day_lemma(name, row))
+        row["goal"] = ns + "." + name
+        goals.append(row["goal"])
+        rows.append(row)
+    parts.append("end " + ns)
+    parts.extend("#print axioms " + goal for goal in goals)
+    source = "\n\n".join(parts) + "\n"
+    if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source) or pins != current():
+        raise ValueError("unsafe, oversized or changed calendar comparison")
+    return {
+        **_SCOPE, "schema": "legal-printed-day-comparison/v1", "toolchain": toolchain,
+        "input_sha256": _sha(raw), "producer_pins": pins, "convention": dict(_DAY_CONVENTION),
+        "comparisons": rows, "goals": goals, "lean_source": source, "lean_sha256": _sha(source),
+        "backend_executed": False, "legal_authority": False, "legal_deadline_computed": False,
+        "event_occurrence_attested": False,
+        "scope": ("Literal date arithmetic and a symbolic day interval under the supplied convention. "
+                  "All original exclusions remain. No legal start date, adjustment policy or obligation selected."),
+    }
+
+
+def validate_printed_day_comparison(report, requests, *, convention, toolchain):
+    """Reconstruct the original date observations and every checked statement."""
+    expected = prepare_printed_day_comparison(requests, convention=convention, toolchain=toolchain)
+    try:
+        matches = type(report) is dict and _json(report) == _json(expected)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ValueError("bounded finite printed-day comparison required") from error
+    if not matches:
+        raise ValueError("printed-day comparison differs from exact regeneration")
+    return True
+
+
+def recover_printed_day_lean_terms(declaration):
+    """Extract civil interval terms from one exact emitted statement.
+
+    Ignore the opaque theorem suffix. Compare every character with a fresh
+    rendering from the start date and day count. Never run supplied Lean.
+    This checks the shape of a declaration, not its origin or a build.
+    """
+    from datetime import date
+
+    if type(declaration) is not str or not 0 < len(declaration) <= 4096:
+        raise ValueError("one printed-day statement required")
+    match = re.match(
+        r"theorem (day_[0-9a-f]{64}) \(p : Nat → Prop\) :\n"
+        r"    civil ([1-9][0-9]{0,3}) ([1-9][0-9]?) ([1-9][0-9]?) = true ∧ ", declaration)
+    duration = re.search(r"\(boundedResponse p ([1-9][0-9]{0,2}) ", declaration)
+    if not match or not duration:
+        raise ValueError("invalid printed-day statement")
+    start = date(int(match[2]), int(match[3]), int(match[4]))
+    n = int(duration[1])
+    stop = date.fromordinal(start.toordinal() + n)
+    row = {"origin": {"date": start.isoformat(), "date_ordinal": start.toordinal()}, "days": n,
+           "upper": {"date": stop.isoformat(), "date_ordinal": stop.toordinal()}}
+    if _printed_day_lemma(match[1], row) != declaration:
+        raise ValueError("printed-day statement differs from arithmetic")
+    return {"start": start.isoformat(), "days": n, "stop": stop.isoformat()}
+
+
+__all__ = ["recover_printed_day_lean_terms", "prepare_printed_day_comparison", "validate_printed_day_comparison",
+           "prepare_ground_printed_day_comparison", "validate_ground_printed_day_comparison",
+           "is_deadline_response_anchor", "deadline_response_source",
+           "prepare_ground_deadline_comparison", "validate_ground_deadline_comparison",
+           "recover_deadline_lean_terms", "prepare_deadline_comparison", "validate_deadline_comparison",
+           "prepare_negative_subject_comparison", "validate_negative_subject_comparison",
+           "recover_shared_ground_terms", "prepare_shared_ground_comparison", "validate_shared_ground_comparison",
+           "recover_ceiling_terms", "prepare_ground_family_comparison", "validate_ground_family_comparison",
+           "prepare_literal_guard_comparison", "validate_literal_guard_comparison",
+           "prepare_source_family_legal", "validate_preparation", "build_source_family_legal",
            "SourceFamilyPreparation", "SourceFamilyReceipt", "SCHEMA", "MAX_ROWS"]
+
+
+# The clock still belongs to the date evidence. The five native expressions
+# cover a derived response, never a second, free-standing legal proposition.
+_DATED_ACTION = """namespace LegalSourceFamily.DatedAction
+open Indexed PrintedDays
+set_option autoImplicit false
+
+def requireWithin (r : Frame) {E A : Type} (i : Interpretation E A) (n t : Nat) : Prop :=
+  i.modal r.force [] none (boundedResponse (fol r i) n) t
+
+def normWithin (r : Frame) {E A : Type} (i : Interpretation E A) (n t : Nat) : Prop :=
+  boundedResponse (deontic r i) n t
+
+theorem distinctOrders (r : Frame) {E A : Type} (i : Interpretation E A) (n t : Nat)
+    (positive : 1 ≤ n) :
+    ∃ j : Interpretation E A, requireWithin r j n t ∧ ¬ normWithin r j n t := by
+  let j := { i with atom := fun _ _ v => v = t + 1, modal := fun _ _ _ p u => p u ∧ p (u + 1) }
+  refine ⟨j, ?_, ?_⟩
+  · change boundedResponse (fun v => v = t + 1) n t ∧
+           boundedResponse (fun v => v = t + 1) n (t + 1)
+    exact ⟨(window _ n t).mpr ⟨t + 1, Nat.le_succ _, Nat.add_le_add_left positive t, rfl⟩,
+           (window _ n (t + 1)).mpr ⟨t + 1, Nat.le_refl _, Nat.le_add_right _ _, rfl⟩⟩
+  · intro h
+    change boundedResponse (fun v => v = t + 1 ∧ v + 1 = t + 1) n t at h
+    obtain ⟨v, _, _, here, later⟩ := (window _ n t).mp h
+    subst v
+    exact Nat.succ_ne_self _ later
+
+def Compares (r : Frame) (n t stop : Nat) : Prop :=
+  r.force = "deontic:O" ∧ t + n = stop ∧
+  ∀ {E A : Type} (i : Interpretation E A),
+    (boundedResponse (fol r i) n t ↔ ∃ u, t ≤ u ∧ u ≤ stop ∧ temporal r i u) ∧
+    (requireWithin r i n t ↔
+      i.modal r.force [] none (boundedResponse (temporal r i) n) t) ∧
+    (normWithin r i n t ↔ ∃ u, t ≤ u ∧ u ≤ stop ∧ temporalNorm r i u) ∧
+    (normWithin r i n t ↔ ∃ u, t ≤ u ∧ u ≤ stop ∧ dcec r (adapt r i) u) ∧
+    (∃ j : Interpretation E A, requireWithin r j n t ∧ ¬ normWithin r j n t) ∧
+    ∃ j : Interpretation E A, boundedResponse (fol r j) n t ∧ ¬ requireWithin r j n t
+
+theorem compareResponses (r : Frame) (n t stop : Nat)
+    (force : r.force = "deontic:O") (positive : 1 ≤ n)
+    (shared : Preserves r)
+    (date : ∀ p : Nat → Prop, t + n = stop ∧
+      (boundedResponse p n t ↔ ∃ u, t ≤ u ∧ u ≤ stop ∧ p u)) :
+    Compares r n t stop := by
+  refine ⟨force, (date (fun _ => True)).1, ?_⟩
+  intro E A i
+  obtain ⟨action, _, norm, cog, _⟩ := shared i
+  refine ⟨?_, ?_, ?_, ?_, distinctOrders r i n t positive, ?_⟩
+  · rw [action]
+    exact (date _).2
+  · unfold requireWithin
+    rw [action]
+  · unfold normWithin
+    rw [norm]
+    exact (date _).2
+  · unfold normWithin
+    rw [norm, cog]
+    exact (date _).2
+  · let j := { i with atom := fun _ _ _ => True, modal := fun _ _ _ _ _ => False }
+    exact ⟨j, (window _ n t).mpr ⟨t, Nat.le_refl _, Nat.le_add_right _ _, True.intro⟩,
+           fun h => h⟩"""
+
+
+def _dated_response(item, calendar):
+    """Validate every interval in the full candidate before extracting its suffix."""
+    candidate = item["candidate"]
+    source = item["day"]["source_text"]
+    identity = candidate["candidate_id"]
+    producer, sep, address = identity.partition("::")
+    binding = calendar["source_binding"]
+    rules = candidate["canonical_ir"]["rules"]
+    if (not sep or not re.fullmatch("[a-f0-9]{64}", producer) or address != binding["source_id"]
+            or candidate["source_text"] != source or candidate["source_sha256"] != binding["source_text_sha256"]
+            or len(rules) != 1 or item["day"]["rule_rows"]):
+        raise ValueError("expected one dated candidate for the original source address")
+    rule, = rules
+    clock = calendar["time_source"]
+    if (set(rule) != bridge._FACETS or rule["modality"] != "O" or rule["conditions"] or rule["exceptions"]
+            or rule["temporal"] != [clock["source_text"]] or not rule["object"]):
+        raise ValueError("expected the complete printed timing qualifier and one positive response")
+    occurrence, = bridge._occurrences(item["occurrence_bindings"], candidate)
+    if (occurrence["occurrence_id"] != identity + "::whole-view-candidate"
+            or occurrence["start_char"] or occurrence["end_char"] != len(source)):
+        raise ValueError("expected one complete dated occurrence")
+    facets = occurrence["facets"]
+    timing, = facets["temporal"]
+    a, b = timing["start_char"], timing["end_char"]
+    if {"char_start": a, "char_end": b} != clock["source_span"]:
+        raise ValueError("calendar and prediction refer to different occurrences")
+    prefix = source[:a]
+    begin = b + 3
+    if (len(prefix) >= 280 or ("\n" not in prefix and a >= 60)
+            or not re.fullmatch(r"(?:\([A-Za-z0-9]+\) )*", prefix.rsplit("\n", 1)[-1])
+            or "\n" in source[a:] or "\r" in source
+            or not timing["source_text"].startswith(("No later than ", "Not later than "))
+            or source[b:begin] != " , " or not source.endswith(".")
+            or re.findall(r"\b(?:shall|must|may)\b", source, re.I) != ["shall"]
+            or facets["modality"]["source_text"] != "shall"
+            or not re.fullmatch(r"the [A-Z][a-zA-Z]+(?: (?:of|the|for|[A-Z][A-Za-z]+)){0,12}", rule["actor"])
+            or not re.fullmatch(r"[a-z]{2,48}", rule["action"])
+            or rule["action"] in {"be", "by", "each", "competitively", "jointly", "not", "never"}
+            or rule["object"] != rule["object"].strip()):
+        raise ValueError("expected a single printed clock, nominal and literal shall response")
+    copied = {"conditions": [], "exceptions": [], "temporal": []}
+    pos = begin
+    for key in ("actor", "modality", "action", "object"):
+        field = facets[key]
+        end = field["end_char"]
+        if field["start_char"] != pos or source[end:end + 1] != ("." if key == "object" else " "):
+            raise ValueError("uncovered or overlapping response source")
+        copied[key] = dict(field, start_char=pos - begin, end_char=end - begin)
+        pos = end + 1
+    if pos != len(source):
+        raise ValueError("response does not cover the dated suffix")
+    # Hash the complete submission into the derived identity, including the
+    # original date, document, occurrence, predicted IR and model reference.
+    text = source[begin:]
+    key = _sha(_json(item))
+    response = {"candidate_id": "dated-response-" + key, "source_text": text, "source_sha256": _sha(text),
+                "canonical_ir": {"rules": [dict(rule, temporal=[])]}}
+    positions = {"occurrence_id": "response-" + key, "rule_index": 0, "start_char": 0,
+                 "end_char": len(text), "source_text": text, "facets": copied}
+    proposed = bridge.interpretation_skeleton(response)
+    proposed.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+    triple = [dict(candidate=response, occurrence_bindings=[positions], interpretation=proposed, family=name)
+              for name in bridge.SUPPORTED_FAMILIES]
+    return triple, {
+        "input_sha256": key, "checkpoint_label": producer, "source_id": address,
+        "source_sha256": _sha(source), "complete_candidate_sha256": bridge.digest(candidate),
+        "complete_ir_sha256": bridge.digest(candidate["canonical_ir"]), "timing": timing,
+        "response_interval": [begin, len(source)], "body_interval": [a, len(source)],
+        "header_interval": [0, a], "header_sha256": _sha(prefix), "calendar": calendar,
+        "response_sha256": _sha(text), "response_is_derived": True, "independent_norm": False,
+        "header_interpreted": False, "object_is_opaque": True,
+    }
+
+
+def _dated_lemma(action, clock):
+    # Only fixed identifiers, digest suffixes and validated natural numbers.
+    key = action["frame"]["request"]
+    name = "compared_" + _sha(_json([key, clock["goal"]]))
+    n, t, stop = clock["days"], clock["origin"]["date_ordinal"], clock["upper"]["date_ordinal"]
+    return name, f"""theorem {name} : Compares row_{key} {n} {t} {stop} :=
+  compareResponses row_{key} {n} {t} {stop} rfl (by decide)
+    preserved_{key} (fun p => ({clock["goal"]} p).2.2.2.2)"""
+
+
+def prepare_ground_printed_day_comparison(requests, *, convention, toolchain):
+    """Compare explicit modal placements at the same printed date.
+
+    Each request contains the complete original day question, a canonical
+    candidate with one temporal field, and its exact occurrence bindings.
+    Project only the response suffix to the existing five native expressions.
+    Keep the original, excluded clock and the full source in the joint input
+    digest. The caller supplies the civil-day convention. No external graph
+    node, model identity, guard interpretation or legal meaning is attested.
+    """
+    from . import legal_canonical_calendar as calendar
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    if type(requests) not in (list, tuple) or not 1 <= len(requests) <= MAX_ROWS // 3:
+        raise ValueError("bounded dated response batch required")
+    for item in requests:
+        bridge._closed(item, {"day", "candidate", "occurrence_bindings"}, "dated submission")
+        bridge._closed(item["candidate"], {"candidate_id", "source_sha256", "source_text", "canonical_ir"},
+                       "dated candidate")
+        if type(item["occurrence_bindings"]) is not list or len(item["occurrence_bindings"]) != 1:
+            raise ValueError("exactly one original dated occurrence required")
+    raw = bridge._wire(requests, bound=shared.MAX_INPUT_BYTES)
+    shared._bounded_rows([r["candidate"] for r in requests])
+    clocks = prepare_printed_day_comparison([r["day"] for r in requests],
+                                             convention=convention, toolchain=toolchain)
+    actions, rows = [], []
+    for item, clock in zip(requests, clocks["comparisons"], strict=True):
+        triple, row = _dated_response(item, clock)
+        actions.extend(triple)
+        rows.append(row)
+    grounded = prepare_shared_ground_comparison(actions, toolchain=toolchain)
+    ns = "LegalSourceFamily.DatedAction"
+    parts = [grounded["lean_source"], clocks["lean_source"], _DATED_ACTION]
+    extra = [ns + "." + n for n in ("distinctOrders", "compareResponses")]
+    goals = [a["goal"] for a in grounded["comparisons"]] + clocks["goals"]
+    for row, action in zip(rows, grounded["comparisons"], strict=True):
+        name, lemma = _dated_lemma(action, row["calendar"])
+        parts.append(lemma)
+        extra.append(ns + "." + name)
+        row.update(response=action, goal=extra[-1])
+    goals.extend(extra)
+    parts.append("end " + ns)
+    parts.extend("#print axioms " + goal for goal in extra)
+    source = "\n\n".join(parts) + "\n"
+    if (len(set(goals)) != len(goals) or len(source.encode()) > MAX_PROJECT_BYTES
+            or shared._REFUSED.search(source) or raw != bridge._wire(requests, bound=shared.MAX_INPUT_BYTES)
+            or [s[14:] for s in source.splitlines() if s.startswith("#print axioms ")] != goals
+            or _pins() != grounded["producer_pins"]
+            or _pins() | deadline.producer_pins() | calendar.producer_pins() != clocks["producer_pins"]):
+        raise ValueError("dated response source, goals or producer changed")
+    return {
+        **_SCOPE, "schema": "legal-source-ground-printed-day-comparison/v1", "toolchain": toolchain,
+        "input_sha256": _sha(raw), "producer_pins": clocks["producer_pins"], "convention": clocks["convention"],
+        "calendar_sha256": _sha(_json(clocks)), "response_family_sha256": _sha(_json(grounded)),
+        "comparisons": rows, "goals": goals, "lean_source": source, "lean_sha256": _sha(source),
+        "backend_executed": False, "legal_authority": False, "legal_deadline_computed": False,
+        "event_occurrence_attested": False, "modal_scope_selected": False, "checkpoint_authenticated": False,
+        "scope": ("The indexed words supply a proposed response. Compare a duty on the window with a duty "
+                  "during the window under arbitrary modal interpretations. No officeholder, start date, "
+                  "adjustment, legal force, citation or temporal attachment is resolved."),
+    }
+
+
+def validate_ground_printed_day_comparison(report, requests, *, convention, toolchain):
+    """Regenerate the clock, native frame and conditional comparisons from the original inputs."""
+    expected = prepare_ground_printed_day_comparison(requests, convention=convention, toolchain=toolchain)
+    try:
+        matches = type(report) is dict and _json(report) == _json(expected)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ValueError("finite dated response report required") from error
+    if not matches:
+        raise ValueError("dated response comparison differs from exact regeneration")
+    return True
