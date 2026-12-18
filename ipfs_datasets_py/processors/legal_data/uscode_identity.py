@@ -27,7 +27,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Union
@@ -599,6 +599,25 @@ def parse_legal_id(legal_id: str, *, strict_qualifiers: bool = False) -> LegalId
         schedule=qualifiers.get("schedule"),
         kind=qualifiers.get("kind", DEFAULT_KIND),
     )
+
+
+def logical_occurrence_provision_id(provision_id):
+    """Compare source occurrences while retaining the original signed identity."""
+    if not provision_id.lower().startswith("usc:"):
+        return provision_id
+    try:
+        identity = parse_legal_id(provision_id, strict_qualifiers=True)
+        # Move only the final lowercase label into the separate qualifier.
+        # Keep any earlier components, including their case and repeated labels.
+        embedded = re.fullmatch(
+            r"([0-9][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*(?:\([A-Za-z0-9]+\))*)\(([a-z0-9]+)\)",
+            identity.section,
+        )
+        if embedded and identity.subsection in (None, embedded[2]):
+            identity = replace(identity, section=embedded[1], subsection=embedded[2])
+        return identity.legal_id
+    except ValueError as error:
+        raise ValueError("invalid U.S. Code provision identity") from error
 
 
 def naive_truncated_section_token(section: Any) -> str:

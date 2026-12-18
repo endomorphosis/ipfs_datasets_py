@@ -743,17 +743,22 @@ OFFICIAL_REQUEST_FIELDS = (REQUEST_FIELDS - {
 
 
 def _official_pins(owners):
+    from ...processors.legal_data import uscode_identity
     from . import corpus_source
+
     result = _pins(owners)
-    path = Path(corpus_source.__file__).resolve()
-    result[str(path)] = _sha(path.read_bytes())
+    for module in (corpus_source, uscode_identity):
+        path = Path(module.__file__).resolve()
+        result[str(path)] = _sha(path.read_bytes())
     return result
 
 
 def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations, bounds,
         expected_document_population_sha256, expected_occurrence_population_sha256,
         expected_pending_interpretations_sha256):
+    from ...processors.legal_data import uscode_identity
     from . import corpus_source
+
     if type(document_inputs) is not list or not 1 <= len(document_inputs) <= 10:
         _fail("complete bounded official document population required")
     if type(occurrence_inputs) is not list or not 1 <= len(occurrence_inputs) <= bounds["max_requests"]:
@@ -761,6 +766,7 @@ def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations
     # Bound and detach every non-byte input before validation or retention.
     documents, bindings, by_version, total = [], [], {}, 0
     extracted_by_raw: dict[str, str] = {}
+    logical_revisions = {}
     fields = {"source_version", "raw_bytes", "extracted_text", "expected_raw_sha256", "expected_extracted_sha256"}
     for original in document_inputs:
         contracts.require_keys(original, fields, "original official source input")
@@ -784,6 +790,11 @@ def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations
         if extracted_by_raw.setdefault(raw_sha, extracted_sha) != extracted_sha:
             _fail("same raw official source has a different extracted view without alignment")
         by_version[version["record_cid"]] = item
+        try:
+            provision = uscode_identity.logical_occurrence_provision_id(version["provision_id"])
+        except ValueError as error:
+            raise contracts.CorpusContractError(str(error)) from error
+        logical_revisions[version["record_cid"]] = (version["release_id"], version["edition"], provision)
         documents.append(item)
         bindings.append({k: item[k] for k in fields - {"raw_bytes", "extracted_text"}})
     for expected in (expected_document_population_sha256, expected_occurrence_population_sha256,
@@ -818,7 +829,7 @@ def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations
                 codecs=("dag-json",))
     if _digest(occurrences) != expected_occurrence_population_sha256:
         _fail("independent complete official occurrence population differs")
-    seen, physical, used_versions = set(), set(), set()
+    seen, physical, logical, used_versions = set(), set(), set(), set()
     for item in occurrences:
         contracts.require_keys(item, {"source_occurrence", "context", "retained_unit_label", "unanswered_question_ids"},
             "original official occurrence/context input")
@@ -844,6 +855,10 @@ def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations
         if physical_key in physical:
             _fail("source-version repackaging cannot duplicate a physical official occurrence")
         physical.add(physical_key)
+        logical_key = (*logical_revisions[version_id], *physical_key[1:])
+        if logical_key in logical:
+            _fail("source repackaging cannot duplicate a logical official occurrence")
+        logical.add(logical_key)
         seen.add(checked["record_cid"])
         used_versions.add(version_id)
     if used_versions != set(by_version):

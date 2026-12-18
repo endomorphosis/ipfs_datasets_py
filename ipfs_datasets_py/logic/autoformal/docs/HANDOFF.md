@@ -1,5 +1,27 @@
 # Current handoff
 
+## Verify distinct official review requests and decoder outcomes
+
+The official source review intake now uses the reviewed-admission
+provision identity when checking occurrences in the same exact
+extracted view. Different raw files or alternate spellings of a
+nested U.S. Code citation cannot create duplicate requests for a
+single span. Disjoint spans, distinct provisions and editions keep
+their original records and signed IDs.
+
+A replay of the retained Title 10 inputs preserved all five original
+request bodies. The new producer lineage has five blank guides, 45
+unanswered active slots and 35 deferred questions. The original
+packets remain valid as historical evidence. Independent review and
+governing-use decisions are still pending.
+
+The grouped decoder score verifier now replays a completed token
+trace before accepting a current abstention. A valid terminal decode
+cannot be omitted from the results by recording it as an abstention.
+Incomplete generations and rejected decodes retain their existing
+statuses.
+
+
 ## Keep decoder evidence and Lake observations attached to their spans
 
 In LIR-13, LIR-14 and LIR-23 the census now reads the full measured

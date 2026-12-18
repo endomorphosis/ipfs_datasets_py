@@ -253,6 +253,55 @@ def test_frozen_comparison_refuses_unreplayable_saved_tokens(
         comparison.summarize(saved_comparison)
 
 
+def test_frozen_comparison_refuses_completed_trace_reported_as_abstention(saved_comparison):
+    name, panel = "existing_latent", "heldout"
+    path = saved_comparison / name / (panel + ".json")
+    report = _read(path)
+    generation = report["generation"]
+    predictions = generation["rows"]
+    row = predictions[0]
+    plan = _read(saved_comparison / "plan.json")
+    checkpoint = _read(Path(plan["latent_package"]["path"]))["formula_checkpoint"]
+    tokens = row["generated_token_ids"]
+    assert tokens[-1] == legal_formula_codec.TARGET_EOS
+    assert legal_formula_codec.decode_target(checkpoint["codec"], tokens) == row["canonical_ir"]
+
+    row.update(status="abstained", canonical_ir=None, reason="generation_length_limit")
+    corpus = _read(saved_comparison.parent / "prepared/corpus.json")["splits"]
+    metrics = producer.score(predictions, corpus[panel], corpus[panel])
+    assert (metrics["decoded"], metrics["abstained"], metrics["exact"]) == (0, 2, 0)
+    generation["reports"][0].update(rows=deepcopy(predictions), status="abstained", decoded_count=0)
+    report["metrics"] = metrics
+    _write(path, report)
+    summary_path = saved_comparison / "summary.json"
+    summary = _read(summary_path)
+    entry = next(entry for entry in summary["runs"] if entry["name"] == name)
+    entry["scores"][panel] = {key: value for key, value in metrics.items() if key != "rows"}
+    _write(summary_path, summary)
+
+    with pytest.raises(ValueError, match="saved abstention carries a complete codec-valid token trace"):
+        comparison.summarize(saved_comparison)
+
+
+def test_saved_abstention_trace_retains_incomplete_rejected_and_historical_rows(saved_comparison):
+    plan = _read(saved_comparison / "plan.json")
+    codec = _read(Path(plan["source_checkpoint"]["path"]))["codec"]
+    row = _read(saved_comparison / "existing_source/challenge.json")["generation"]["rows"][0]
+    complete = row["generated_token_ids"]
+    rejected = [legal_formula_codec.TARGET_BOS, legal_formula_codec.TARGET_EOS]
+    with pytest.raises(legal_formula_codec.CodecError):
+        legal_formula_codec.decode_target(codec, rejected)
+    abstained = {"status": "abstained", "canonical_ir": None}
+    comparison._validate_saved_token_traces([
+        {**abstained, "reason": "zero_output_head"},
+        {**abstained, "reason": "generation_length_limit", "generated_token_ids": complete[:-1]},
+        {**abstained, "reason": "generated_ir_rejected", "generated_token_ids": rejected},
+    ], codec, require_decoded_tokens=True)
+    comparison._validate_saved_token_traces(
+        [{**abstained, "generated_token_ids": complete}], codec, require_decoded_tokens=False,
+    )
+
+
 @pytest.mark.parametrize(("panel", "damage"), [
     ("challenge", "wrong-projection"),
     ("challenge-zero_latent", "wrong-projection"),

@@ -315,14 +315,18 @@ def _validate_saved_token_traces(rows, codec, *, require_decoded_tokens):
                 and tokens[0] == legal_formula_codec.TARGET_BOS
                 and all(type(token) is int and token >= 0 for token in tokens),
                 "saved generation token trace is malformed or exceeds the codec limit")
-        if decoded:
-            require(codec is not None, "saved generation token trace lacks its checkpoint codec")
-            try:
-                replayed = legal_formula_codec.decode_target(codec, tokens)
-            except legal_formula_codec.CodecError as error:
+        if not decoded and (not require_decoded_tokens or tokens[-1] != legal_formula_codec.TARGET_EOS):
+            continue
+        require(codec is not None, "saved generation token trace lacks its checkpoint codec")
+        try:
+            replayed = legal_formula_codec.decode_target(codec, tokens)
+        except legal_formula_codec.CodecError as error:
+            if decoded:
                 raise ValueError("saved generation token trace does not decode with its checkpoint codec") from error
-            require(replayed == row.get("canonical_ir"),
-                    "saved generation token trace differs from the recorded canonical IR")
+            continue
+        require(decoded, "saved abstention carries a complete codec-valid token trace")
+        require(replayed == row.get("canonical_ir"),
+                "saved generation token trace differs from the recorded canonical IR")
 
 
 def _generation_rows(report, name, checkpoint_sha256, control, *, latent_enabled,
