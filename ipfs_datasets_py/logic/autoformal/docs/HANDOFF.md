@@ -1,5 +1,20 @@
 # Current handoff
 
+## Replay physical corpus evidence in held-out scoring
+
+The reviewed evaluator can bind a physical V4 handoff to the exact review
+selection and held-out component. It replays the request before the
+producer call and after the final policy check. The producer still
+receives only the selected source text and permitted context. The
+verified receipt forms part of the evaluation cache key.
+
+Saved retention comparisons validate the receipt's typed review and row
+commitments and require both panels to use the same physical evidence.
+The fixture uses fictional signed reviews, real Parquet rows and
+authored outputs. Title 10 admission and measured model quality remain
+pending.
+
+
 ## Check the committed child repository during outbox publication
 
 The [existing outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
