@@ -1172,7 +1172,12 @@ class LegalProofCache:
                     raise LegalProofCacheError(
                         "jurisdiction argument conflicts with the supplied record"
                     )
-                record = artifact.verify_integrity()
+                if self.root is None:
+                    record = artifact.verify_integrity()
+                else:
+                    # Verify the detached bytes that will be committed under
+                    # the CID. The caller still owns the nested artifact data.
+                    record = type(artifact).from_dict(artifact.to_dict())
             else:
                 if profile is None:
                     raise LegalProofCacheError(
