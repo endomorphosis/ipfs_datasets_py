@@ -1,5 +1,22 @@
 # Current handoff
 
+## Retain an external-law preamble before flat lowering
+
+The checked flat route now defers an unquoted “for purposes of any
+provision of law” preamble before rule composition. A fictional positive
+control keeps the same words when they occur inside a printed label.
+Lean 4.34.1 preserved a fictional label as a literal object and recovered
+its typed rule and controlled prose from compiled artifacts alone.
+
+An exact probe across both linked §6914a source ranges now records the
+unresolved reference and the necessary-condition cue. A checked target
+still needs a typed representation of both the external applicability
+condition and the exact label, plus independent legal review.
+
+[Exact linked-source probe](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-6914a-exact-unclassified-child-W8Cvm4Vm/CLOSED-linked-6914a-external-law-scope-deferral.json)
+[363 ordinary checks](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/fictional-quoted-label-integration-NnPDo0ze/green-external-scope.xml)
+[Four installed Lean checks](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/fictional-quoted-label-integration-NnPDo0ze/green-external-scope-native.xml)
+
 ## Keep an introduced printed label with its chapeau
 
 The U.S. Code XML reader now recognizes a plain quoted heading in a
@@ -43,7 +60,7 @@ For the structural hold at 42 U.S.C. §6914a, the printed label is
 inside the `heading` of a direct `level` immediately after its
 introducing `chapeau`. The documentary reader preserved both adjacent
 occurrences in one exact source version and reopened both pending
-review requests. The strict body selector still holds this shape.
+review requests before the linked-label fix.
 
 [Documentary review requests and readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-6914a-exact-unclassified-child-W8Cvm4Vm/CLOSED-6914a-two-pending-documentary-review-requests.json)
 

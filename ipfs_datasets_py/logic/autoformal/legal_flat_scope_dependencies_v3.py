@@ -47,7 +47,12 @@ TEMPORAL = re.compile(r'\b(?:within\s+\d+(?:\.\d+)?\s+(?:days?|hours?)|(?:before
 ABBREVIATION = re.compile(r'\b(?:U\.S\.C\.|U\.S\.|Dept\.|Sec\.|No\.|Co\.|Corp\.|Inc\.|Ltd\.|Jr\.|Sr\.|Art\.)', re.I)
 DECIMAL = re.compile(r'\b\d+(?:\.\d+)+\b')
 MAY_DATE = re.compile(r'\bMay\s+\d{1,2}(?:,\s*\d{4})?\b')
-REFERENCE = re.compile(r'\b(?:section|subsection|paragraph|chapter)\s+\d|\b(?:subject\s+to|pursuant\s+to|as\s+defined\s+in|in\s+accordance\s+with)\b', re.I)
+REFERENCE = re.compile(
+    r'\b(?:section|subsection|paragraph|chapter)\s+\d'
+    r'|\b(?:subject\s+to|pursuant\s+to|as\s+defined\s+in|in\s+accordance\s+with)\b'
+    r'|\bfor\s+(?:the\s+)?purposes\s+of\s+(?:a|any|another|the)\s+provisions?\s+of\s+law\b',
+    re.I,
+)
 ANAPHORA = re.compile(r'\b(?:the\s+foregoing|as\s+above|such\s+(?:condition|exception|requirement)|following\s+(?:rules|requirements))\b', re.I)
 HEADING_PATTERNS = (
     re.compile(r'\(\d{1,3}\)\s+[A-Z][A-Za-z -]{0,60}:\s*'),

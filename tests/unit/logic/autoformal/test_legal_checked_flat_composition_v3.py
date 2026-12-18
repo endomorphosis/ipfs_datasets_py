@@ -1009,3 +1009,130 @@ def test_explicit_copular_states_survive_compiled_prose_replay(tmp_path):
     assert replay['execution']['equivalence']['axiom_free_theorems'] == [
         'calendarReadback0000_00', 'calendarReadback0000_01',
     ]
+
+
+_QUOTED_LABEL = 'NORTH—only if OPEN'
+
+
+def _quoted_label_inputs(qualifier=''):
+    return _flat_phrase_inputs([
+        (f'Quenvar Registry shall print “{_QUOTED_LABEL}”{qualifier}.',
+         {'modality': 'O', 'actor': 'Quenvar Registry', 'action': 'print', 'object': _QUOTED_LABEL}),
+    ])
+
+
+def test_quoted_label_object_preserves_literal_and_defers_external_only_if(monkeypatch):
+    source, plan, predictions = _quoted_label_inputs()
+    report = _check_flat_phrases(source, plan, predictions)
+    assert report['status'] == 'composed', report['dependency_evidence']['reasons']
+    assert report['dependency_evidence']['unclassified_cue_findings'] == []
+
+    quote, = [span for span in report['dependency_evidence']['protected_spans']
+              if span['kind'] == 'quoted_literal']
+    occurrence, = report['composition']['occurrences']
+    pointer, = occurrence['attachments']['object']
+    assert quote['source_text'] == f'“{_QUOTED_LABEL}”'
+    assert pointer['char_start'] == quote['char_start'] + 1
+    assert pointer['char_end'] == quote['char_end'] - 1
+    text = source['source_text']
+    start_byte = len(text[:pointer['char_start']].encode('utf-8'))
+    end_byte = len(text[:pointer['char_end']].encode('utf-8'))
+    assert text.encode('utf-8')[start_byte:end_byte] == _QUOTED_LABEL.encode('utf-8')
+    rule, = report['canonical_ir']['rules']
+    assert rule['object'] == _QUOTED_LABEL and rule['conditions'] == []
+
+    substituted = deepcopy(predictions)
+    substituted[0]['rule']['object'] = _QUOTED_LABEL.replace('NORTH', 'SOUTH')
+    with pytest.raises(ValueError, match='atom must equal its exact token-aligned source occurrence'):
+        _check_flat_phrases(source, plan, substituted)
+
+    source, plan, predictions = _quoted_label_inputs(' only if labeling is required under section 7')
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('An unresolved necessary condition reached the flat composer')
+
+    monkeypatch.setattr(composition, 'compose_rule_list', forbidden)
+    report = _check_flat_phrases(source, plan, predictions)
+    assert report['status'] == 'deferred'
+    assert report['reason'] == 'source_dependency_outside_declared_flat_profile'
+    assert report['composition'] is report['canonical_ir'] is None
+    evidence = report['dependency_evidence']
+    assert {'unclassified_necessary_condition_cue', 'unresolved_semantic_reference'} <= set(evidence['reasons'])
+    cue, = [finding for finding in evidence['unclassified_cue_findings']
+            if finding['kind'] == 'unclassified_necessary_condition_cue']
+    assert cue['char_start'] == source['source_text'].rindex('only if')
+
+
+def test_quoted_label_object_survives_compiled_only_prose_replay(tmp_path):
+    import hashlib
+    import os
+    from shutil import rmtree
+
+    from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate
+    from ipfs_datasets_py.logic.autoformal import legal_canonical_calendar as calendar
+
+    lake = os.environ.get('IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE')
+    if not lake:
+        pytest.skip('set explicit installed Lake executable')
+    toolchain = 'leanprover/lean4:v4.34.1'
+    source, plan, predictions = _quoted_label_inputs()
+    report = _check_flat_phrases(source, plan, predictions)
+    assert report['status'] == 'composed', report['dependency_evidence']['reasons']
+    commitment = plan['plan_sha256']
+    candidate = composition.calendar_candidate(report['composition'], expected_plan_sha256=commitment)
+    interpretation = calendar.flat_action_interpretation_skeleton(
+        candidate, plan, predictions, expected_plan_sha256=commitment)
+    formula, = interpretation['formulas']
+    formula.update(activation_scope='all_conditions_at_evaluation_origin',
+                   exception_scope='activation_time_waiver')
+
+    build = tmp_path / 'build'
+    receipt = gate.build_qualified_legal([{'candidate': candidate, 'interpretation': interpretation}],
+        toolchain=toolchain, lake_executable=lake, output_directory=build, retain_compiled_modules=True).to_dict()
+    assert receipt['build_passed'] and receipt['compiled_module_artifacts_retained'], receipt['candidates']
+    emitted = (build / 'LegalCalendar' / 'Candidate0000.lean').read_text(encoding='utf-8')
+    assert f'i.atom "print" [i.constant "Quenvar Registry", i.constant "{_QUOTED_LABEL}"]' in emitted
+    compiled = build / 'compiled'
+    artifacts = {path.relative_to(compiled).as_posix(): path.read_bytes() for path in compiled.rglob('*.olean')}
+    assert {path: hashlib.sha256(raw).hexdigest() for path, raw in artifacts.items()} == receipt['artifact_sha256']
+    rmtree(build)
+
+    replay = gate.readback_compiled_calendar(
+        artifacts, expected_artifact_sha256=receipt['artifact_sha256'], lake_executable=lake,
+        toolchain=toolchain, profile='compiled-flat-deontic-prose-replay/v1')
+    assert replay['status'] == 'passed'
+    assert replay['source_text_staged'] is replay['source_semantics_verified'] is False
+    assert replay['admitted'] is replay['proof_authority'] is False
+    recovered, = replay['rows']
+    assert recovered['typed_ir'] == candidate['canonical_ir']
+    assert recovered['controlled_prose'] == f'Norm: "Quenvar Registry" must "print" "{_QUOTED_LABEL}".'
+    assert replay['execution']['equivalence']['axiom_free_theorems'] == ['calendarReadback0000_00']
+
+
+def test_external_law_preamble_defers_only_outside_quoted_label(monkeypatch):
+    preamble = 'For purposes of any provision of law'
+    quoted_label = f'NORTH—{preamble}'
+    source, plan, predictions = _flat_phrase_inputs([
+        (f'Quenvar Registry shall print “{quoted_label}”.',
+         {'modality': 'O', 'actor': 'Quenvar Registry', 'action': 'print', 'object': quoted_label}),
+    ])
+    report = _check_flat_phrases(source, plan, predictions)
+    assert report['status'] == 'composed', report['dependency_evidence']['reasons']
+    assert report['dependency_evidence']['reasons'] == []
+    rule, = report['canonical_ir']['rules']
+    assert rule == predictions[0]['rule'] and rule['object'] == quoted_label
+
+    source, plan, predictions = _flat_phrase_inputs([
+        (f'{preamble}, Quenvar Registry shall print “{_QUOTED_LABEL}”.',
+         {'modality': 'O', 'actor': 'Quenvar Registry', 'action': 'print', 'object': _QUOTED_LABEL}),
+    ])
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('The external-law preamble reached the flat composer')
+
+    monkeypatch.setattr(composition, 'compose_rule_list', forbidden)
+    report = _check_flat_phrases(source, plan, predictions)
+    assert report['status'] == 'deferred'
+    assert report['reason'] == 'source_dependency_outside_declared_flat_profile'
+    assert report['composition'] is report['canonical_ir'] is None
+    assert report['dependency_evidence']['reasons'] == ['unresolved_semantic_reference']
