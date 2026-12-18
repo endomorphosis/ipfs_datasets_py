@@ -3330,7 +3330,7 @@ def test_reviewed_source_bound_v5_binds_citation_policy_to_split_history(tmp_pat
 
 
 def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_decoder(tmp_path, monkeypatch):
-    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings, legal_norm_interpretation_review_v1
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path)
@@ -3385,11 +3385,26 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
     admissions = []
     admitted = []
     change_parent_after_reuse = False
+    change_detached_during_review = False
+    active_source = None
+    fingerprints = []
     validate_admission = corpus_source_bindings.validate_bound_norm_component_for_admission_v1
+    fingerprint = legal_norm_interpretation_review_v1._parent_review_fingerprint
 
-    def observe_admission(*args, **kwargs):
+    def observe_fingerprint(value):
+        if active_source is not None and type(value) is dict and value.keys() == active_source.keys():
+            fingerprints[-1].append(value is active_source)
+        return fingerprint(value)
+
+    def observe_admission(source, *args, **kwargs):
+        nonlocal active_source
         admissions.append([])
-        result = validate_admission(*args, **kwargs)
+        fingerprints.append([])
+        active_source = source
+        try:
+            result = validate_admission(source, *args, **kwargs)
+        finally:
+            active_source = None
         admitted.append(result)
         if change_parent_after_reuse and len(admitted) == 2:
             with parent.open("r+b") as handle:
@@ -3404,11 +3419,21 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
 
         def observed(*args, **kwargs):
             admissions[-1].append(name)
-            return check(*args, **kwargs)
+            result = check(*args, **kwargs)
+            if (change_detached_during_review and len(admissions) == 2
+                    and name == "_require_current_binding_reviews"):
+                replay = args[1]["binding_replay_inputs"]["history_replay_inputs"]
+                original_replay = active_source["preparation_inputs"]["binding_replay_inputs"]["history_replay_inputs"]
+                assert replay is not original_replay
+                original_time = replay["at_time_utc"]
+                replay["at_time_utc"] = original_time[:-1] + " "
+                assert original_replay["at_time_utc"] == original_time
+            return result
 
         monkeypatch.setattr(corpus_source_bindings, name, observed)
 
     monkeypatch.setattr(corpus_source_bindings, "validate_bound_norm_component_for_admission_v1", observe_admission)
+    monkeypatch.setattr(legal_norm_interpretation_review_v1, "_parent_review_fingerprint", observe_fingerprint)
     final = "_recheck_final_source_readback"
     checks = ["_recheck_bound_alignment_files", "_require_current_binding_reviews", final]
     full_opening = ["validate_source_bindings", "_build_final_source_readback", *checks]
@@ -3422,6 +3447,7 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
     assert data.registry.stage_calls == before
     assert admissions == [full_opening, *([reused_opening] * 4)]
     first_admission = admitted[0]
+    opening_fingerprints = list(fingerprints)
     assert admitted == [first_admission] * 5
     assert prepared["schema"] == "reviewed-decoder-training-inputs/v5"
     receipt = prepared["receipt"]
@@ -3482,6 +3508,26 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
     assert "independent complete parent SHA256 differs" in causes
     assert parent.read_bytes() == original
     assert data.registry.stage_calls == before
+
+    admissions.clear()
+    admitted.clear()
+    change_parent_after_reuse = False
+    change_detached_during_review = True
+    with pytest.raises(consumer.SourceSpanConsumerBindingError) as detached_refusal:
+        inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+            data.registry, **data.kwargs, current_bound_component_inputs=dict(bound),
+            expected_bound_component_inputs_sha256=bound_sha)
+    assert "bound component replay inputs changed during validation" in str(detached_refusal.value.__cause__)
+    assert admissions == [full_opening, reused_opening[:-1]]
+    assert admitted == [first_admission]
+    assert consumer.reviewed_admission_inputs_sha256(bound) == bound_sha
+    assert parent.read_bytes() == original
+    assert data.registry.stage_calls == before
+
+    # Warm admissions compare against their own detached reference. The independent
+    # fingerprint of the live caller input remains mandatory.
+    assert opening_fingerprints[0].count(True) == 1
+    assert opening_fingerprints[1:] == [[True]] * 4
 
 
 def test_source_bound_v5_successor_keeps_source_trust_through_staging_and_decoder(tmp_path, monkeypatch):
@@ -3835,8 +3881,14 @@ def _reviewed_mixed_cycle_second_component(data, *, damage=None, namespace="mixe
     return other
 
 
-@pytest.mark.parametrize("successor_delay", [0, 10, 20], ids=["older", "same", "newer"])
-def test_reviewed_correction_inherits_linked_component_assessment_time(tmp_path, successor_delay):
+@pytest.mark.parametrize("successor_delay,changed_endpoint", [
+    pytest.param(0, None, id="older"),
+    pytest.param(10, None, id="same"),
+    pytest.param(20, None, id="newer"),
+    pytest.param(10, "parent", id="relabel-parent"),
+    pytest.param(10, "current", id="relabel-current"),
+])
+def test_reviewed_correction_inherits_linked_component_assessment_time(tmp_path, successor_delay, changed_endpoint):
     from datetime import timedelta
 
     from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
@@ -3854,6 +3906,9 @@ def test_reviewed_correction_inherits_linked_component_assessment_time(tmp_path,
     data.options["admission_inputs"][predecessor]["at_time_utc"] = clock(10)
     _reviewed_mixed_cycle_rebind(data)
     parent = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+    if changed_endpoint:
+        parent_receipt = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry,
+            **dict(data.kwargs, stage_artifact=parent, expected_stage_sha256=parent["sha256"]))["receipt"]
 
     output = tmp_path / "corrected-stage"
     options = _reviewed_successor_options(data, data.options, data.registry, parent, output)
@@ -3885,11 +3940,46 @@ def test_reviewed_correction_inherits_linked_component_assessment_time(tmp_path,
         assert not output.exists()
         return
 
-    stage = _reviewed_doc(data.registry, inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **options))
+    current = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **options)
+    stage = _reviewed_doc(data.registry, current)
     observations = _reviewed_doc(data.registry, stage["admission_assessment_artifact"])
     assert observations[successor]["review_authority"]["evaluation_time_utc"] == clock(successor_delay)
     assert observations[data.key]["review_authority"]["evaluation_time_utc"] == clock(0)
     assert all(entry["receipt"]["training_mask"] == 0 for entry in stage["consumer_receipt"]["components"])
+    if changed_endpoint is None:
+        return
+
+    contexts = data.deepcopy(data.kwargs["source_contexts"])
+    active_ids = {row["id"] for row in options["successor_rows"]}
+    contexts["rows"] = [row for row in contexts["rows"] if row["id"] in active_ids]
+    del contexts["component_selection_contexts"][predecessor]
+    current_receipt = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry,
+        **dict(data.kwargs, stage_artifact=current, expected_stage_sha256=current["sha256"],
+               source_contexts=contexts, expected_source_contexts_sha256=data.fixtures.digest(contexts)))["receipt"]
+    assert set(current_receipt["training_record_ids"]) == active_ids
+    assert not active_ids.intersection(row["id"] for row in previous_rows)
+    args = _reviewed_stage_ancestry_kwargs(data, (parent, parent_receipt), (current, current_receipt))
+    proof = inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
+    assert proof["successor_stage"] == current and proof["weights_or_optimizer_loaded"] is False
+
+    component_id = predecessor if changed_endpoint == "parent" else successor
+    for field in ("component_id", "declaration_sha256", "component_split_guard", "order"):
+        endpoint = data.deepcopy(args[f"{changed_endpoint}_training_binding"])
+        components = endpoint["current_consumer_receipt"]["components"]
+        component = next(item for item in components if item["component_id"] == component_id)
+        if field == "order":
+            components.reverse()
+        elif field == "declaration_sha256":
+            component["receipt"][field] = "0" * 64
+        elif field == "component_split_guard":
+            component[field] = {}
+        else:
+            component[field] += ":different-component"
+        changed = dict(args, **{f"{changed_endpoint}_training_binding": endpoint,
+            f"expected_{changed_endpoint}_training_binding_sha256": data.fixtures.digest(endpoint)})
+        with pytest.raises(inputs.ReviewedDecoderInputValidationError,
+                           match="continuation endpoint reviewed component differs from staged component"):
+            inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **changed)
 
 
 def test_reviewed_decoder_refuses_archived_stage_with_predecessor_clock_rollback(tmp_path, monkeypatch):

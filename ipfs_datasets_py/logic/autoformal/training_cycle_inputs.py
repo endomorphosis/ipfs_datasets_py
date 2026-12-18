@@ -3336,21 +3336,30 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
             need(binding["staged_bound_component_inputs_sha256"]
                  == binding["current_bound_component_inputs_sha256"] == bound_sha,
                  "source-bound continuation endpoint bound transport commitment differs")
-            staged_components = stage["consumer_receipt"]["components"]
-            need(len(staged_components) == len(current_receipt["components"]),
-                 "source-bound continuation endpoint component population differs")
-            for stored, offered in zip(staged_components, current_receipt["components"], strict=True):
-                selected = offered["receipt"]
-                need(offered["component_id"] == stored["component_id"]
-                     and offered["row_ids"] == stored["row_ids"]
-                     and offered["component_split_guard"] == stored["component_split_guard"]
-                     and selected.get("declaration_sha256") == stored["receipt"].get("declaration_sha256")
+        else:
+            check_v4_split(current_receipt, stage, "binding")
+        # A corrected component can change between stages. Each decoder receipt
+        # still has to describe the component population prepared at its endpoint.
+        staged_components = stage["consumer_receipt"]["components"]
+        need(len(staged_components) == len(current_receipt["components"]),
+             "source-bound continuation endpoint component population differs" if source_bound
+             else "continuation endpoint reviewed component population differs from staged components")
+        for stored, offered in zip(staged_components, current_receipt["components"], strict=True):
+            selected = offered["receipt"]
+            same_staged_component = (
+                offered["component_id"] == stored["component_id"]
+                and offered["row_ids"] == stored["row_ids"]
+                and offered["component_split_guard"] == stored["component_split_guard"]
+                and selected.get("declaration_sha256") == stored["receipt"].get("declaration_sha256"))
+            if source_bound:
+                need(same_staged_component
                      and selected["input_sha256s"].get("split_manifest") == stage["split_manifest_artifact"]["sha256"]
                      and (selected.get("bound_component_identity"), selected.get("bound_component_inputs_sha256"))
                          == components[stored["component_id"]],
                      "source-bound continuation endpoint component differs from staged transport or split")
-        else:
-            check_v4_split(current_receipt, stage, "binding")
+            else:
+                need(same_staged_component,
+                     "continuation endpoint reviewed component differs from staged component")
         commitments = binding.get("row_commitments")
         need(type(commitments) is list and len(commitments) == len(rows),
              "continuation binding full row commitments are required")

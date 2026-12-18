@@ -3329,10 +3329,17 @@ def test_reviewed_rich_heldout_checks_logical_subsections_before_producer(same_i
 
 
 @pytest.mark.parametrize("version", ["v2", "v3"])
-@pytest.mark.parametrize("subsection", ["2", "3"], ids=["same-subsection", "different-subsection"])
-def test_reviewed_rich_heldout_groups_usc_occurrences_across_editions(version, subsection):
-    train_id = "usc:us:10:9999(b)(2);edition=2023"
-    holdout_id = f"usc:us:10:9999(b);subsection={subsection};edition=2024"
+@pytest.mark.parametrize(("train_provision", "holdout_provision", "overlap"), [
+    pytest.param("9999(b)(2)", "9999(b);subsection=2", True, id="same-subsection"),
+    pytest.param("9999(b)(2)", "9999(b);subsection=3", False, id="distinct-siblings"),
+    pytest.param("9999(b)(A)", "9999(b);subsection=a", False, id="case-distinct-siblings"),
+    pytest.param("9999(b)", "9999(b);subsection=2", True, id="train-parent"),
+    pytest.param("9999(b)(2)", "9999;subsection=b", True, id="holdout-parent"),
+])
+def test_reviewed_rich_heldout_groups_usc_occurrences_across_editions(
+        version, train_provision, holdout_provision, overlap):
+    train_id = f"usc:us:10:{train_provision};edition=2023"
+    holdout_id = f"usc:us:10:{holdout_provision};edition=2024"
     ch, options, _, _, components = _rich_v3_heldout_case(
         version=version, provision_ids={"train": train_id, "holdout": holdout_id},
         provision_revisions={
@@ -3359,10 +3366,12 @@ def test_reviewed_rich_heldout_groups_usc_occurrences_across_editions(version, s
         calls.append(arguments)
         return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
 
-    if subsection == "2":
-        with pytest.raises(ValueError, match="heldout and TRAIN share a reviewed U.S. Code provision across editions"):
-            _producer_evaluate(options, producer)
-        assert calls == []
+    if overlap:
+        try:
+            with pytest.raises(ValueError, match="heldout and TRAIN share a reviewed U.S. Code provision across editions"):
+                _producer_evaluate(options, producer)
+        finally:
+            assert calls == [], "overlapping reviewed provision reached the producer"
     else:
         artifact = _producer_evaluate(options, producer)
         assert len(calls) == 1

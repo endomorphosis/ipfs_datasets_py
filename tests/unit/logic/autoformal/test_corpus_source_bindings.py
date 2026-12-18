@@ -1630,7 +1630,7 @@ def _lir02_repin(arguments):
 
 def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_lead=False,
                          fixture_namespace="lir02-handoff", source_texts=None, section=1,
-                         predicate_prefix=None, editorial_last=False):
+                         predicate_prefix=None, last_region="statute"):
     from ipfs_datasets_py.logic.autoformal import corpus_source
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
     application_fixture = helper().helper()
@@ -1672,14 +1672,24 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
         unit_ids = [unit["unit_id"] for unit in units]
     else:
         unit_ids = [f"{instrument_id}/unit-{i + 1}" for i in range(len(texts))]
+    section_texts = texts if last_region == "statute" else texts[:-1]
+    region_tags = {
+        "statutory_notes": ("notes", '<h4 class="note-head">Statutory Notes and Related Subsidiaries</h4>'),
+        "editorial_notes": ("notes", '<h4 class="note-head">Editorial Notes</h4>'),
+        "source_credit": ("sourcecredit", ""),
+        "historical_revision_notes": ("historicalandrevision-note", ""),
+    }
+    final_block = ""
+    if last_region != "statute":
+        field, heading = region_tags[last_region]
+        final_block = f"<!-- field-start:{field} -->{heading}<p>{texts[-1]}</p><!-- field-end:{field} -->"
     document = alignment_fixture.redocument(alignment_fixture.document(section), (
         '<html><head><meta charset="utf-8"><title>Fictional component</title></head><body>'
         f'<h3 class="section-head">§{section}. Fictional covered officers</h3><!-- field-start:statute -->'
         + ("<p>Except during an emergency, the following provisions apply.</p>" if unselected_lead else "")
-        + "".join("<p>" + text + "</p>" for text in (texts[:-1] if editorial_last else texts))
+        + "".join("<p>" + text + "</p>" for text in section_texts)
         + '<!-- field-end:statute -->'
-        + ('<!-- field-start:notes --><h4 class="note-head">Editorial Notes</h4><p>'
-           + texts[-1] + '</p><!-- field-end:notes -->' if editorial_last else "")
+        + final_block
         + '<h4 class="notes-head">Historical and Revision Notes</h4>'
         '<p>Authored engineering fixture only.</p></body></html>').encode("utf-8"))
     data = source_fixture.signed_case(
@@ -2963,15 +2973,17 @@ def test_bound_mixed_norm_graph_requires_process_evidence_separate_from_preparat
             graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **graph_options)
 
 
-@pytest.mark.parametrize("editorial", [False, True], ids=["statute-field", "editorial-note"])
-def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path, editorial):
+@pytest.mark.parametrize("region", [
+    "statute", "statutory_notes", "editorial_notes", "source_credit", "historical_revision_notes",
+])
+def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path, region):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
     from ipfs_datasets_py.logic.autoformal import corpus_parent_alignment_adapter as alignment
     from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed_fixture
 
-    case = _lir02_complete_case(tmp_path, owner, mixed=True, editorial_last=editorial)
+    case = _lir02_complete_case(tmp_path, owner, mixed=True, last_region=region)
     chosen = case["choices"][-1]
     assert chosen["declared_region_role"] == "operative_body"
     occurrence_cid = chosen["source_occurrence_ref"]["record_cid"]
@@ -2982,7 +2994,7 @@ def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path,
         and row["source_occurrence_cid"] == occurrence_cid
         and row["related_records"]["document_record_cid"] == document_cid
     ]
-    assert observation["observations"]["region_kind"] == ("editorial_notes" if editorial else "statute")
+    assert observation["observations"]["region_kind"] == region
     arguments = _lir02_arguments(case)
     reviewed_case = case["case"]
     mixed_fixture.assert_signatures_valid(reviewed_case)
@@ -3000,8 +3012,9 @@ def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path,
             bound_component_inputs=bound, expected_bound_component_inputs_sha256=_lir02_commit(bound), **options,
         )
 
-    if editorial:
-        with pytest.raises(ValueError, match="operative source role conflicts with replayed block region"):
+    if region in {"editorial_notes", "source_credit", "historical_revision_notes"}:
+        diagnostic = "operative source role conflicts with replayed block region: " + region.replace("_", " ")
+        with pytest.raises(ValueError, match=diagnostic):
             build()
     else:
         graph = build()

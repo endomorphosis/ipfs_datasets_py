@@ -1,5 +1,14 @@
 # Current handoff
 
+## Reuse the canonical detached source at warm decoder fences
+
+Warm mixed-source V3 admission creates a bounded working copy and verifies its canonical commitment before downstream callbacks can reach it. The original detached tree stays private. Admission compares the working tree at the existing custody checks and uses the original fingerprint when the copy is unavailable or a comparison differs. The live caller input, file readbacks, review decisions, and provider pins keep their existing checks.
+
+A paired three-row V5 software fixture produced identical prepared output. CPU time fell from 12.03 to 11.10 seconds in this pair. Each arm completed ten source readback passes and five current-review checks. The final code passed 12 distinct focused cases across its tested bases, including a mutation confined to the detached working tree and a same-inode, same-size source change.
+
+The original V12 physical fixture reached 193 acknowledged callbacks at the unchanged 120-second work limit. The original child was reaped and the scheduler released its lease. Physical qualification remains open.
+
+
 ## Bind the compiler input and reservation to each checked Lean request
 
 Keep historical proof caches and their source pins. Current reuse needs
@@ -2376,6 +2385,20 @@ passed across two invocations after restoring the tracked documentary
 fixture for the ten cases that needed it. This measures review
 commitments only. Managed Lean capture and detached replay have separate
 qualification.
+
+Source-bound V4 realization now seals and reads back its context within
+one physical observation of the original law and entity files. A fresh
+byte replay still follows the readback, and the closing report must
+match the opening report before the original descriptors close. The
+coordinator rechecks caller-owned source inputs after descriptor closure.
+
+The 16 selected software cases on the current signed fictional fixture
+included a replacement of the held law file with identical bytes and a
+change to the caller input at final descriptor close. Both changes were
+refused. The positive trace observed two complete byte replays around
+one detached context readback within the same physical observation.
+This establishes software custody for the selected replay. Statutory
+review and corpus admission have separate requirements.
 
 ### Preserve the assumptions of a definition inside a permission
 
@@ -12314,13 +12337,25 @@ Saved rich retention replay requires a valid lowercase SHA-256 for the prepared 
 
 Reviewed checkpoint restore checks recorded optimizer progress against the same input-consistency rule used by the fitter. Opposite reviewed labels on identical source and formal objective inputs cause refusal when the checkpoint claims training steps. Seed-only diagnostics and consistent fitted checkpoints have passing controls.
 
-The signed source-history path now checks the claimed operative role against replayed block regions. A source occurrence that overlaps observed editorial notes in the same document and version is refused. The fictional statutory-field control still builds with zero training and evaluation-gold masks.
+The signed source-history path checks the claimed operative role against
+replayed block regions. Editorial notes, source credits, and historical
+revision notes cannot supply the operative text when the selected span
+overlaps those blocks in the same document and version. Signed fictional
+statute and statutory-note controls pass this check with zero training
+and evaluation-gold masks.
 
 The source-bound preparation checks each explicit governing-definition context reference against the exact definition occurrence selected by the typed unit. The signed fictional controls pass with matching references and refuse an unrelated but genuinely authenticated title-scope reference.
 
 A reviewed incompatible label on the source and formal view of the same currently admitted unit blocks both training masks. Signed V2, V3 and V4 controls retain the conflict for inspection and leave explicitly unknown relations outside the objective.
 
 Held-out context checks keep each normalized U.S. Code provision in one split across source editions, releases, and governing instruments. Signed fictional V2 and V3 controls refuse cross-edition overlap before the producer runs and preserve distinct subsection identities.
+
+The current rich-context replay also groups a parent U.S. Code provision
+with its operative descendants in both TRAIN and held-out directions.
+Separate source views can still cover the same subdivision path. The
+check keeps case-sensitive labels, distinct siblings, and signed source
+identities intact. The signed fictional V2 and V3 controls exercise both
+orders before dispatch to the existing producer.
 
 DuckDB proof-cache lookup and insertion also check the supplemental
 assumption and premise slots in a projected legal proof key. A proof
@@ -12332,6 +12367,16 @@ review inputs even if separately attached. Signed fictional V2 and V3
 replays now require independent process evidence before dispatching a
 training or held-out evaluation consumer. Positive fixtures with
 independent process evidence still pass.
+
+Semantic recompilation checks that quoted names and literals match their
+canonical rendering. A changed quoted literal makes the gate abstain even
+when recompilation yields the same IR. Ordinary prose normalization and
+rule reordering still pass the owning controls.
+
+Decoder continuation checks each endpoint against its own staged
+component IDs, ordered rows, declaration digests, and dependency split
+guards. The current fictional tests cover component corrections, source
+withdrawal, and readmission.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

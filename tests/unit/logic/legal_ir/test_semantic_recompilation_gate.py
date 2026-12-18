@@ -167,6 +167,43 @@ def test_gate_admits_only_after_successful_semantic_recompilation() -> None:
     assert "A4-CNL-001" in encoded["recorded_directions"]
 
 
+@pytest.mark.parametrize("change_title", [False, True], ids=("original-title", "changed-title"))
+def test_measured_gate_does_not_accept_quoted_title_collision(change_title):
+    from ipfs_datasets_py.utils.cid_utils import cid_for_bytes
+
+    class TitleCaseDecompiler(SourceWithheldCanonicalDecompiler):
+        def decompile(self, request):
+            result = super().decompile(request)
+            if not change_title:
+                return result
+            assert result.status is OperationStatus.SUCCESS and result.text is not None
+            altered = result.text.replace('"Permit A"', '"permit A"')
+            assert altered != result.text
+            output_cid = cid_for_bytes(altered.encode("utf-8"))
+            trace = tuple(replace(row, output_cid=output_cid) for row in result.component_trace)
+            return replace(result, text=altered, text_cid=output_cid, component_trace=trace)
+
+    request = measured_parity_compiler_request(
+        'Clerk must file notice titled "Permit A".',
+        request_id="fictional-quoted-title",
+        atom_vocabulary=CanonicalAtomVocabulary(
+            actors=("clerk",), actions=("file",), objects=('notice titled "Permit A"',),
+        ),
+    )
+    cycle = CanonicalSemanticRoundTrip(decompiler=TitleCaseDecompiler()).run(request)
+    assert cycle.status is OperationStatus.SUCCESS
+    assert cycle.l1_result.canonical_ir == cycle.l2_result.canonical_ir
+    assert '"permit A"' in cycle.t1_result.text if change_title else '"Permit A"' in cycle.t1_result.text
+
+    gate = evaluate_semantic_recompilation_gate(cycle)
+    assert gate.admitted is (not change_title)
+    assert (gate.receipt is None) is change_title
+    if change_title:
+        assert gate.status is OperationStatus.ABSTAINED
+        assert gate.differences == ({"kind": "changed_quoted_literal"},)
+        _assert_comparison_cid_matches_public_payload(gate)
+
+
 def test_incomplete_cycle_is_not_admitted() -> None:
     request = CompilerRequest(
         source_text="This paragraph contains no normative rule.",

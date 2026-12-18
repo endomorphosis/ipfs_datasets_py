@@ -11,6 +11,8 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
+from itertools import groupby
+from operator import itemgetter
 from typing import Final
 
 from ipfs_datasets_py.logic.bridge.translation import (
@@ -42,6 +44,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import (
     _UnsupportedQualifierSurface,
     decompile_rule,
 )
+from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import _quoted_mask
 from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 
 
@@ -52,6 +55,7 @@ CANONICAL_CONTROLLED_RECONSTRUCTION_INTERFACE: Final = "CanonicalControlledRecon
 DOMAIN_NEUTRAL_DECOMPILER_INTERFACE: Final = "DomainNeutralCanonicalDecompiler@1"
 
 _UNSUPPORTED_FROZEN_SURFACE_REASON = "unsupported_frozen_surface"
+_CHANGED_QUOTED_LITERAL = "changed_quoted_literal"
 
 def decompiler_identity_payload() -> dict[str, object]:
     """Return the frozen PGIR-022 decompiler identity without runtime state."""
@@ -200,6 +204,17 @@ def _normalized_surface(text: str) -> str:
     return " ".join(text.lower().split())
 
 
+def _quoted_literals(text: str) -> tuple[str, ...]:
+    if not any(delimiter in text for delimiter in ('"', "'", "“", "‘")):
+        return ()
+    masked = zip(text, _quoted_mask(text, include_unclosed=False), strict=True)
+    return tuple(
+        "".join(character for character, _ in span)
+        for quoted, span in groupby(masked, key=itemgetter(1))
+        if quoted
+    )
+
+
 def _unmatched_surface_explanations(
     rule: CanonicalRule,
     surface: str,
@@ -262,10 +277,10 @@ def detect_surface_semantic_differences(
     if not isinstance(text, str):
         raise CanonicalContractError("semantic difference text must be a string")
     normalized = _normalized_surface(text)
-    rendered = []
+    rendered_units = []
     for rule in canonical_ir.rules:
         try:
-            rendered.append(_normalized_surface(decompile_rule(rule)))
+            rendered_units.append(decompile_rule(rule))
         except _UnsupportedQualifierSurface as exc:
             return ({
                 "kind": "unresolved_rule_association",
@@ -275,11 +290,16 @@ def detect_surface_semantic_differences(
                 "delimiter": exc.delimiter,
                 "scope": "frozen_surface_heuristic",
             },)
-    if normalized == " ".join(rendered):
+    rendered = [_normalized_surface(unit) for unit in rendered_units]
+    exact_order = normalized == " ".join(rendered)
+    if exact_order and _quoted_literals(text) == _quoted_literals(" ".join(rendered_units)):
         return ()
+    quoted_difference = ({"kind": _CHANGED_QUOTED_LITERAL},)
     if any("." in unit[:-1] for unit in rendered):
         # Open-vocabulary atoms can contain periods. Do not guess which periods
         # separate rules when the complete canonical rendering did not match.
+        if exact_order:
+            return quoted_difference
         return (
             {
                 "kind": "unresolved_rule_association",
@@ -289,13 +309,14 @@ def detect_surface_semantic_differences(
             },
         )
 
-    sentences = tuple(
-        _normalized_surface(item) + "." for item in text.split(".") if item.strip()
-    )
+    observed_units = [item.strip() + "." for item in text.split(".") if item.strip()]
+    sentences = [_normalized_surface(item) for item in observed_units]
     expected, observed = Counter(rendered), Counter(sentences)
     canonical_separators = normalized == " ".join(sentences)
     if canonical_separators and expected == observed:
-        return ()
+        expected_literals = Counter(zip(rendered, map(_quoted_literals, rendered_units), strict=True))
+        observed_literals = Counter(zip(sentences, map(_quoted_literals, observed_units), strict=True))
+        return () if expected_literals == observed_literals else quoted_difference
 
     # Count occurrences, not rule CIDs: identical rules remain distinct entries.
     # Cancellation is linear in the input size and never recursively matches a

@@ -1520,7 +1520,8 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
 def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_request_sha256: str,
         reviewed_version: int, _observe_checked_context=None, _native_transport="chunk-index/v1",
         original_parent_handle=None, replay_retained_artifacts=False, _retained_paired_cache_files=None,
-        _observe_law_viewer=None, _bound_source_options=None, _include_verified_corpus_row_bindings=False) -> dict:
+        _observe_law_viewer=None, _bound_source_options=None, _include_verified_corpus_row_bindings=False,
+        _observe_realization_report=None) -> dict:
     """Replay a reviewed, exact physical law/span/entity-to-IR component.
 
     Crosswalk bytes are versioned cross-reference dependencies of every reviewed
@@ -1578,7 +1579,15 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     if _observe_law_viewer is not None:
         _need(reviewed_version == 4 and type(_observe_law_viewer) is _types.FunctionType,
               "one finite internal V4 viewer observer required")
-    has_observer = _observe_checked_context is not None or _observe_law_viewer is not None
+    if _observe_realization_report is not None:
+        _need(type(_observe_realization_report) is _types.FunctionType
+              and reviewed_version == 4 and direct and _bound_source_options is not None
+              and original_parent_handle is None and not replay_retained_artifacts
+              and _retained_paired_cache_files is None and not _include_verified_corpus_row_bindings
+              and _observe_checked_context is None and _observe_law_viewer is None,
+              "one internal live source-bound V4 realization report observer required")
+    has_observer = (_observe_checked_context is not None or _observe_law_viewer is not None
+                    or _observe_realization_report is not None)
     if has_observer:
         _joined_release_guard()
     joined_guard = _joined_release_guard
@@ -2240,6 +2249,48 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             _need(node_cids == {node["record_cid"] for node in graph_nodes}
                   and edge_cids == {edge["record_cid"] for edge in graph_edges},
                   "materialized entity mapping must exhaust the complete reviewed graph node and edge populations")
+
+            def physical_report(core_report):
+                report = dict(core_report)
+                report.update(schema=report_schema,
+                    profile=CLOSURE_PARENT_PROFILE_V3 if parent_context is not None else profile,
+                    request_sha256=expected_request_sha256,
+                    artifacts=[{key: row[key] for key in ("artifact_id", "family", "sha256", "bytes")} for row in rows],
+                    blockers=[blocker for blocker in core_report["blockers"]
+                        if blocker != "independent_law_span_entity_to_reviewed_source_crosswalk_missing"],
+                    local_source_cache_entity_bindings_verified=True,
+                    independent_reviewed_crosswalk_verified=True,
+                    physical_owner_pins={path: row["sha256"] for path, row in physical_generation.items()},
+                    physical_owner_pin_scope=("named_physical_and_dual_view_sources_only_not_complete_execution_attestation"
+                        if dual_view else "four_named_physical_delegate_sources_only_not_complete_execution_attestation"),
+                    reviewed_crosswalk_sha256=pins["reviewed_crosswalk"],
+                    physical_crosswalk={"profile": crosswalk_profile,
+                        "scope": "complete_declared_reviewed_component_and_selected_physical_cache_population",
+                        "law": law_selection, "entity": entity_selection, "unit_bindings": unit_bindings,
+                        "span_bindings": span_bindings, "entity_bindings": entity_bindings,
+                        "counts": {"law_rows": len(captured["documents"]), "reviewed_units": len(unit_bindings),
+                            "paired_cache_rows": len(span_bindings), "entity_rows": len(observed),
+                            "graph_nodes": len(node_cids), "graph_edges": len(edge_cids)},
+                        "candidate_formal_outputs_semantically_reviewed": False,
+                        "surface_labels_used_as_semantic_identity": False,
+                        "legacy_boolean_flags_used_as_admission": False,
+                        "remote_revision_authenticated": False},
+                    release_ready=False, closure_complete=False, admitted=False, formalized=False, proof_verified=False)
+                if _include_verified_corpus_row_bindings:
+                    law_dataset = request["datasets"][0]
+                    report["verified_corpus_row_bindings"] = [{
+                        **corpus_rows[key],
+                        "repository_id": law_dataset["repository_id"],
+                        "revision": law_dataset["revision"],
+                        **{field: unit[field] for field in (
+                            "unit_id", "source_version_cid", "source_occurrence_cid", "document_revision")},
+                    } for unit, key in zip(unit_bindings, unit_corpus_keys, strict=True)]
+                if dual_view and replay_retained_artifacts:
+                    report.update(physical_input_replay="embedded-reviewed-artifacts",
+                                  original_physical_custody_reestablished=False)
+                wire.encode_parent_replay_value_v1(report, max_bytes=MAX_CLOSURE_REQUEST_BYTES)
+                return report
+
             if not has_observer:
                 # Close the original generation, not a freshly repinned replacement.
                 if reviewed_version in (3, 4):
@@ -2291,9 +2342,18 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                         _need(_physical_replay_context_snapshot(context) == context_snapshot,
                               "complete current replay inputs changed during physical observation")
 
+                def close_realization_report():
+                    if (_observe_realization_report is not None and observer_error is None
+                            and "report" in closed_state):
+                        report = physical_report(closed_state["report"])
+                        _observe_realization_report(_canonical(report), closing=True)
+                        closed_state["realization_report"] = report
+
                 observer_error = None
                 try:
-                    # The return is deliberately ignored; observation grants no authority.
+                    # Observer results stay private until the independent closing checks pass.
+                    if _observe_realization_report is not None:
+                        _observe_realization_report(_canonical(physical_report(opened)), closing=False)
                     if _observe_checked_context is not None:
                         _observe_checked_context(context)
                     if _observe_law_viewer is not None:
@@ -2314,49 +2374,14 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                         ("complete core replay", close_core),
                         ("physical Source generation", physical_owner_fence),
                         ("complete observer inputs", close_context),
+                        ("realization report equality", close_realization_report),
                         ("loaded owners", observer_owner_fence)),
                         primary=observer_error, _closing_failures=closing_failures)
                 if observer_error is not None:
                     raise observer_error
                 closed = closed_state["report"]
-            report = dict(closed)
-            report.update(schema=report_schema,
-                profile=CLOSURE_PARENT_PROFILE_V3 if parent_context is not None else profile,
-                request_sha256=expected_request_sha256,
-                artifacts=[{key: row[key] for key in ("artifact_id", "family", "sha256", "bytes")} for row in rows],
-                blockers=[blocker for blocker in closed["blockers"]
-                    if blocker != "independent_law_span_entity_to_reviewed_source_crosswalk_missing"],
-                local_source_cache_entity_bindings_verified=True,
-                independent_reviewed_crosswalk_verified=True,
-                physical_owner_pins={path: row["sha256"] for path, row in physical_generation.items()},
-                physical_owner_pin_scope=("named_physical_and_dual_view_sources_only_not_complete_execution_attestation"
-                    if dual_view else "four_named_physical_delegate_sources_only_not_complete_execution_attestation"),
-                reviewed_crosswalk_sha256=pins["reviewed_crosswalk"],
-                physical_crosswalk={"profile": crosswalk_profile,
-                    "scope": "complete_declared_reviewed_component_and_selected_physical_cache_population",
-                    "law": law_selection, "entity": entity_selection, "unit_bindings": unit_bindings,
-                    "span_bindings": span_bindings, "entity_bindings": entity_bindings,
-                    "counts": {"law_rows": len(captured["documents"]), "reviewed_units": len(unit_bindings),
-                        "paired_cache_rows": len(span_bindings), "entity_rows": len(observed),
-                        "graph_nodes": len(node_cids), "graph_edges": len(edge_cids)},
-                    "candidate_formal_outputs_semantically_reviewed": False,
-                    "surface_labels_used_as_semantic_identity": False,
-                    "legacy_boolean_flags_used_as_admission": False,
-                    "remote_revision_authenticated": False},
-                release_ready=False, closure_complete=False, admitted=False, formalized=False, proof_verified=False)
-            if _include_verified_corpus_row_bindings:
-                law_dataset = request["datasets"][0]
-                report["verified_corpus_row_bindings"] = [{
-                    **corpus_rows[key],
-                    "repository_id": law_dataset["repository_id"],
-                    "revision": law_dataset["revision"],
-                    **{field: unit[field] for field in (
-                        "unit_id", "source_version_cid", "source_occurrence_cid", "document_revision")},
-                } for unit, key in zip(unit_bindings, unit_corpus_keys, strict=True)]
-            if dual_view and replay_retained_artifacts:
-                report.update(physical_input_replay="embedded-reviewed-artifacts",
-                              original_physical_custody_reestablished=False)
-            wire.encode_parent_replay_value_v1(report, max_bytes=MAX_CLOSURE_REQUEST_BYTES)
+            report = (closed_state["realization_report"] if _observe_realization_report is not None
+                      else physical_report(closed))
             physical_owner_fence()
     except BaseException as error:
         pending_error = error
@@ -4556,93 +4581,116 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
                   and norm._snapshot(bound_snapshot)[1] == bound_pin,
                   "bound component inputs changed during physical realization context validation")
 
-    def replay_physical():
-        if source_options is None:
-            return validate_uscode_release_closure_v4(request_raw, expected_request_sha256=expected_request_sha256)
-        return _validate_uscode_release_physical_closure(request_raw,
-            expected_request_sha256=expected_request_sha256, reviewed_version=4,
-            _native_transport="direct-packet/v1", _bound_source_options=source_options)
-
     fence()
     request = wire.decode_parent_replay_value_v1(request_raw,
         expected_payload_sha256=expected_request_sha256, max_bytes=MAX_CLOSURE_REQUEST_BYTES_V3)
     _need(type(request) is dict and request.get("schema") == CLOSURE_REQUEST_SCHEMA_V4
         and request.get("profile") == CLOSURE_PROFILE_V4 and request.get("native") is None,
         "explicit physical V3 request without native authority required")
-    # The existing owner checks the complete population, signed reviews,
-    # dependency manifest and every physical source/cache/graph selector.
-    physical = replay_physical()
-    fence()
-    opening_physical_raw = _canonical(physical)
-    physical = contracts.load_json_bytes(opening_physical_raw,
-        expected_sha256=hashlib.sha256(opening_physical_raw).hexdigest())
-    _need(_canonical(physical) == opening_physical_raw, "opening physical replay snapshot changed")
-    fence()
-    _need(physical.get("request_sha256") == expected_request_sha256
-        and physical.get("local_source_cache_entity_bindings_verified") is True
-        and physical.get("independent_reviewed_crosswalk_verified") is True,
-        "complete current physical replay required for evidence dependency")
-    rows = {row["artifact_id"]: row for row in request["artifacts"]}
-    component, pins = request["component"], request["pins"]
-    replay_row = rows[component["replay"]]
-    replay = wire.decode_parent_replay_value_v1(replay_row["payload"],
-        expected_payload_sha256=replay_row["sha256"], max_bytes=MAX_CLOSURE_REQUEST_BYTES_V3)
-    declaration = replay["admission_kwargs"]["preparation_inputs"]["declaration"]
-    references = declaration["cross_references"]
-    unit_ids = [unit["unit_id"] for unit in declaration["units"]]
-    crosswalk_id = component["reviewed_crosswalk"]
-    # Do not infer an evidence role from a version label or caller-supplied ID.
-    # The complete physical replay above ties this exact body to the selected
-    # law/span/entity population. No other declared dependency is classified.
-    _need(len(references) == len(unit_ids)
-        and [ref["from_unit_id"] for ref in references] == unit_ids
-        and all(ref["dependency_artifact_id"] == crosswalk_id
-            and ref["dependency_sha256"] == pins["reviewed_crosswalk"]
-            and ref["version"] == physical["physical_crosswalk"]["profile"] for ref in references),
-        "only the complete ordered physical evidence dependencies are supported")
-    admission = _reviewed_json_artifact_v3(rows[component["admission"]]["payload"])
-    source_custody = {}
-    schema = "legal-reviewed-physical-realization-context/v2"
-    profile = "source-use-whole-norm-physical-crosswalk-evidence-only/v1"
+    def assemble(opening_physical_raw):
+        fence()
+        physical = contracts.load_json_bytes(opening_physical_raw,
+            expected_sha256=hashlib.sha256(opening_physical_raw).hexdigest())
+        _need(_canonical(physical) == opening_physical_raw, "opening physical replay snapshot changed")
+        fence()
+        _need(physical.get("request_sha256") == expected_request_sha256
+            and physical.get("local_source_cache_entity_bindings_verified") is True
+            and physical.get("independent_reviewed_crosswalk_verified") is True,
+            "complete current physical replay required for evidence dependency")
+        rows = {row["artifact_id"]: row for row in request["artifacts"]}
+        component, pins = request["component"], request["pins"]
+        replay_row = rows[component["replay"]]
+        replay = wire.decode_parent_replay_value_v1(replay_row["payload"],
+            expected_payload_sha256=replay_row["sha256"], max_bytes=MAX_CLOSURE_REQUEST_BYTES_V3)
+        declaration = replay["admission_kwargs"]["preparation_inputs"]["declaration"]
+        references = declaration["cross_references"]
+        unit_ids = [unit["unit_id"] for unit in declaration["units"]]
+        crosswalk_id = component["reviewed_crosswalk"]
+        # Do not infer an evidence role from a version label or caller-supplied ID.
+        # The complete physical replay above ties this exact body to the selected
+        # law/span/entity population. No other declared dependency is classified.
+        _need(len(references) == len(unit_ids)
+            and [ref["from_unit_id"] for ref in references] == unit_ids
+            and all(ref["dependency_artifact_id"] == crosswalk_id
+                and ref["dependency_sha256"] == pins["reviewed_crosswalk"]
+                and ref["version"] == physical["physical_crosswalk"]["profile"] for ref in references),
+            "only the complete ordered physical evidence dependencies are supported")
+        admission = _reviewed_json_artifact_v3(rows[component["admission"]]["payload"])
+        source_custody = {}
+        schema = "legal-reviewed-physical-realization-context/v2"
+        profile = "source-use-whole-norm-physical-crosswalk-evidence-only/v1"
+        if source_options is not None:
+            _need(physical.get("bound_component_inputs_sha256") == bound_pin,
+                  "physical replay does not bind the independently pinned source history")
+            schema = "legal-reviewed-source-bound-physical-realization-context/v3"
+            profile = ("source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1"
+                if replay["definition_application_profile"] == "modal-whole-norm-definition-expansion/v1"
+                else "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1")
+            source_custody = {"bound_component_identity": physical["bound_component_identity"],
+                "bound_component_inputs_sha256": bound_pin}
+        context = contracts.seal_record(dict(
+            schema=schema, profile=profile,
+            physical_request_sha256=expected_request_sha256,
+            declaration_sha256=admission["declaration_sha256"],
+            admission_sha256=pins["admission"], graph_sha256=pins["graph"],
+            preservation_sha256=pins["preservation"], crosswalk_artifact_id=crosswalk_id,
+            instance_identity_profile=replay["instance_identity_profile"],
+            definition_application_profile=replay["definition_application_profile"],
+            crosswalk_sha256=pins["reviewed_crosswalk"],
+            ordered_unit_ids=unit_ids, cross_references=references,
+            physical_source_bindings=physical["physical_crosswalk"],
+            physical_owner_pins=physical["physical_owner_pins"],
+            dependency_role="physical-source-cache-crosswalk-evidence-only/v1",
+            external_legal_dependencies_supported=False,
+            dependency_meaning_proved=False, realization_prepared=False,
+            native_execution_performed=False, original_success_authenticated=False,
+            source_kernel_receipt_authenticated=False, proof_verified=False,
+            release_ready=False, admitted=False, formalized=False,
+            training_mask=0, evaluation_gold_mask=0, **source_custody))
+        return context
+
+    def detach(context):
+        # Return detached JSON containers and fence the final serialization too.
+        raw = _canonical(context)
+        detached = contracts.load_json_bytes(raw, expected_sha256=hashlib.sha256(raw).hexdigest())
+        _need(_canonical(detached) == raw, "detached physical context bytes changed")
+        fence()
+        return detached
+
     if source_options is not None:
-        _need(physical.get("bound_component_inputs_sha256") == bound_pin,
-              "physical replay does not bind the independently pinned source history")
-        schema = "legal-reviewed-source-bound-physical-realization-context/v3"
-        profile = ("source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1"
-            if replay["definition_application_profile"] == "modal-whole-norm-definition-expansion/v1"
-            else "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1")
-        source_custody = {"bound_component_identity": physical["bound_component_identity"],
-            "bound_component_inputs_sha256": bound_pin}
-    context = contracts.seal_record(dict(
-        schema=schema, profile=profile,
-        physical_request_sha256=expected_request_sha256,
-        declaration_sha256=admission["declaration_sha256"],
-        admission_sha256=pins["admission"], graph_sha256=pins["graph"],
-        preservation_sha256=pins["preservation"], crosswalk_artifact_id=crosswalk_id,
-        instance_identity_profile=replay["instance_identity_profile"],
-        definition_application_profile=replay["definition_application_profile"],
-        crosswalk_sha256=pins["reviewed_crosswalk"],
-        ordered_unit_ids=unit_ids, cross_references=references,
-        physical_source_bindings=physical["physical_crosswalk"],
-        physical_owner_pins=physical["physical_owner_pins"],
-        dependency_role="physical-source-cache-crosswalk-evidence-only/v1",
-        external_legal_dependencies_supported=False,
-        dependency_meaning_proved=False, realization_prepared=False,
-        native_execution_performed=False, original_success_authenticated=False,
-        source_kernel_receipt_authenticated=False, proof_verified=False,
-        release_ready=False, admitted=False, formalized=False,
-        training_mask=0, evaluation_gold_mask=0, **source_custody))
-    # Re-run the original physical owner at closure; a saved context is no authority.
-    closing = replay_physical()
+        opening_physical_raw = None
+        detached = None
+        closed_context = False
+
+        def observe_realization_report(raw, *, closing):
+            nonlocal opening_physical_raw, detached, closed_context
+            if closing:
+                fence()
+                _need(detached is not None and raw == opening_physical_raw,
+                      "physical replay changed during realization context validation")
+                closed_context = True
+            else:
+                opening_physical_raw = raw
+                detached = detach(assemble(raw))
+
+        _validate_uscode_release_physical_closure(request_raw,
+            expected_request_sha256=expected_request_sha256, reviewed_version=4,
+            _native_transport="direct-packet/v1", _bound_source_options=source_options,
+            _observe_realization_report=observe_realization_report)
+        fence()
+        _need(closed_context, "complete held physical realization context required")
+        return detached
+
+    physical = validate_uscode_release_closure_v4(request_raw,
+        expected_request_sha256=expected_request_sha256)
+    opening_physical_raw = _canonical(physical)
+    context = assemble(opening_physical_raw)
+    closing = validate_uscode_release_closure_v4(request_raw,
+        expected_request_sha256=expected_request_sha256)
     fence()
     _need(_canonical(closing) == opening_physical_raw,
-        "physical replay changed during realization context validation")
-    # Return detached JSON containers and fence the final serialization too.
-    raw = _canonical(context)
-    detached = contracts.load_json_bytes(raw, expected_sha256=hashlib.sha256(raw).hexdigest())
-    _need(_canonical(detached) == raw, "detached physical context bytes changed")
-    fence()
-    return detached
+          "physical replay changed during realization context validation")
+    return detach(context)
 
 
 
