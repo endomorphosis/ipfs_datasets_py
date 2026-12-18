@@ -1216,6 +1216,11 @@ def _published_export(root, *, defect=None, vectors=False, graph=False, split_ve
                              "Agency shall decide appeals. Agency shall publish the decision.")
         corpus[1]["text"] = ("Agency shall not establish a registry no" + when + ". Agency must act no" + when + ".")
         corpus[2]["text"] = ("Agency may submit a copy not" + when + ". Agency shall resubmit but not" + when + ".")
+    if defect == "dated_action":
+        line = "No later than 90 days after February 29, 2000 , the Registrar shall retain records."
+        corpus[0]["text"] = "(a) Requests\n" + line
+        corpus[1]["text"] = line.replace("No later", "Not later").replace("shall", "must")
+        corpus[2]["text"] = "(c) Écologie 📆\n" + line
     if defect == "deadline_dates":
         line = "Board shall submit notice no later than 90 days after February 29, 2000 ."
         corpus[0]["text"] = "Résumé 𝄞. " + line + " " + line.replace("2000", "1900")

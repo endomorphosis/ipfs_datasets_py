@@ -120,7 +120,7 @@ def request_for_prediction(source, prediction, model_name):
     return _bind_prediction(source, prediction, model_name, positions=None)
 
 
-def _bind_prediction(source, prediction, model_name, *, positions):
+def _candidate_and_occurrence(source, prediction, model_name, *, positions, printed=False):
     text = source["source_text"]
     _require(hashlib.sha256(text.encode()).hexdigest() == source["source_sha256"] == prediction.get("source_sha256"),
              "source_prediction_hash_disagreement")
@@ -133,7 +133,10 @@ def _bind_prediction(source, prediction, model_name, *, positions):
              "malformed_canonical_rule")
     for facet in ("conditions", "exceptions", "temporal"):
         _require(type(rule[facet]) is list, "malformed_canonical_qualifier_list")
-        if positions and facet == positions["field"]:
+        if printed and facet == "temporal":
+            _require(len(rule[facet]) == 1 and type(rule[facet][0]) is str and rule[facet][0].strip(),
+                     "one_predicted_printed_timing_literal_required")
+        elif positions and facet == positions["field"]:
             _require(rule[facet] == [text[slice(*positions["guard"])]], "missing_or_changed_guard_literal")
         else:
             _require(not rule[facet], "unreviewed_qualifier_interpretation:" + facet)
@@ -161,14 +164,41 @@ def _bind_prediction(source, prediction, model_name, *, positions):
     identity = model_name + "::" + source["id"]
     candidate = {"candidate_id": identity, "source_text": text, "source_sha256": source["source_sha256"],
                  "canonical_ir": deepcopy(ir)}
+    occurrence = {"occurrence_id": identity + "::whole-view-candidate", "rule_index": 0,
+                  "start_char": 0, "end_char": len(text), "source_text": text, "facets": facets}
+    return candidate, occurrence
+
+
+def _bind_prediction(source, prediction, model_name, *, positions):
+    candidate, occurrence = _candidate_and_occurrence(source, prediction, model_name, positions=positions)
     interpretation = bridge.interpretation_skeleton(candidate)
     interpretation.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
     if positions:
         declaration, = interpretation["rules"][0][positions["field"]]
         declaration["expression"] = bridge.literal_guard_expression(declaration["literal"])
-    occurrence = {"occurrence_id": identity + "::whole-view-candidate", "rule_index": 0,
-                  "start_char": 0, "end_char": len(text), "source_text": text, "facets": facets}
     return {"candidate": candidate, "interpretation": interpretation, "occurrence_bindings": [occurrence]}
+
+
+def indexed_printed_day_request_for_prediction(source, prediction, checkpoint_sha256, *, day):
+    """Bind the original evidence to one unchanged candidate for the dated-action comparison.
+
+    This step checks source identity and predicted spans. The preparation
+    function regenerates and validates the date before extracting a response.
+    This function neither authenticates the checkpoint nor selects a duty.
+    """
+    _require(type(checkpoint_sha256) is str and re.fullmatch(r"[0-9a-f]{64}", checkpoint_sha256),
+             "checkpoint_digest_required")
+    _require(type(source) is dict and all(type(source.get(k)) is str and source[k].strip()
+             for k in ("id", "source_text", "source_sha256")), "missing_printed_day_source")
+    _require(type(day) is dict and day.get("source_text") == source["source_text"]
+             and type(day.get("receipt")) is dict and type(day["receipt"].get("source_binding")) is dict
+             and day["receipt"]["source_binding"].get("source_id") == source["id"],
+             "printed_day_source_address_disagrees")
+    _require(type(prediction) is dict and type(prediction.get("span_diagnostics")) is dict,
+             "missing_predicted_facet_diagnostics")
+    candidate, occurrence = _candidate_and_occurrence(
+        source, prediction, checkpoint_sha256, positions=None, printed=True)
+    return {"day": deepcopy(day), "candidate": candidate, "occurrence_bindings": [occurrence]}
 
 
 def partition_requests(requests):
@@ -837,6 +867,33 @@ def printed_day_wording_options(declaration):
     return [f"{cue} later than {n} {noun} after {literal}" for cue in ("Not", "not", "No", "no")]
 
 
+def dated_action_wording_options(view):
+    """Invert a date lemma and response frames with only the supplied symbol dictionary.
+
+    Preserve uncertainty in the opening word and modal. The submitted date
+    statement has no heading. A unique suffix may locate an enclosing passage.
+    A literal match cannot attest the pairing or qualify a date interpretation.
+    """
+    _require(type(view) is dict and set(view) == {"day_statement", "symbols", "symbol_table"},
+             "expected_unlocated_date_and_response_terms")
+    dates = printed_day_wording_options(view["day_statement"])
+    terms = gate.recover_shared_ground_terms(view["symbols"], symbol_table=view["symbol_table"])
+    _require(view["symbols"]["force"] == "deontic:O", "expected_positive_dated_response")
+    responses = ground_wording_options(terms)
+    return [date + " , " + text for date in dates for text in responses]
+
+
+def recover_indexed_dated_action_wording(views, *, release_root, partitions, revision, section_node_cids=None):
+    """Search exact time-plus-response fragments without known positions or source hashes.
+
+    Supply one view per reading. The symbol dictionary carries the words.
+    The optional external graph keys are used separately from global retrieval.
+    """
+    return _recover_wording(views, release_root, partitions, revision, trailing_guard=False,
+                            printed_day=True, dated_action=True, shared_scan=True,
+                            section_node_cids=section_node_cids)
+
+
 def _printed_action_locations(candidates, queries):
     """Index co-occurring words for this one replay, never for other pages."""
     modal = re.compile(r"(?<!\w)(?:shall|must|may)(?: not)? ([A-Za-z]{1,48})(?!\w)")
@@ -894,7 +951,8 @@ def recover_indexed_printed_day_wording(declarations, *, release_root, partition
 
 
 def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False,
-                     shared_scan=False, section_node_cids=None, deadline=False, printed_day=False, action_words=None):
+                     shared_scan=False, section_node_cids=None, deadline=False, printed_day=False, action_words=None,
+                     dated_action=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     _require(release_root is not None and partitions is not None, "local_root_and_train_split_required")
@@ -903,10 +961,11 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
     _require(not deadline or (shared_scan and not trailing_guard and not include_dcec), "deadline_scope_differs")
     _require(not printed_day or (shared_scan and not deadline and not trailing_guard and not include_dcec),
              "printed_day_scope_differs")
-    limit = 1000 if shared_scan and not deadline else 64
+    _require(not dated_action or (printed_day and action_words is None), "dated_action_scope_differs")
+    limit = 512 if dated_action else 1000 if shared_scan and not deadline else 64
     unit = "deadline_views" if deadline else "pairs" if families == GUARD_FAMILIES else "triples"
     if printed_day:
-        unit = "printed_day_declarations"
+        unit = "dated_action_views" if dated_action else "printed_day_declarations"
     _require(type(views) in (tuple, list) and 1 <= len(views) <= limit, f"expected_1_to_{limit}_{unit}")
     if action_words is not None:
         _require(printed_day and type(action_words) in (tuple, list) and len(action_words) == len(views)
@@ -922,7 +981,7 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
     enumerate_options = deadline_wording_options if deadline else (
         guard_wording_options if trailing_guard else ground_wording_options)
     if printed_day:
-        enumerate_options = printed_day_wording_options
+        enumerate_options = dated_action_wording_options if dated_action else printed_day_wording_options
     options = {"include_dcec": True} if include_dcec else {}
     choices = [enumerate_options(terms, **options) for terms in views]
     queries = dict.fromkeys(text for options in choices for text in options)
@@ -994,7 +1053,11 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
             context["section_action_rows"] = [
                 _printed_action_result(v, opts, word, matches, node)
                 for v, opts, word, node in zip(views, choices, action_words, section_node_cids, strict=True)]
-    if printed_day:
+    if dated_action:
+        schema = "legal-uscode-indexed-dated-action-wording/v1"
+        scope = ("One timing and response fragment in the training split. The lexical dictionary is supplied. "
+                 "Headings, attachment, legal force and effect remain unverified.")
+    elif printed_day:
         schema = "legal-uscode-indexed-printed-day-wording/v1"
         scope = ("Single exact printed-day phrase in one enclosing span of the selected training split. "
                  "No source occurrence, year of effect or legal deadline certified.")

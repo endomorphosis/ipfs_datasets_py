@@ -1550,6 +1550,81 @@ only the section kept those global matches and lost all five scoped
 matches. The lexical dictionaries, supplied assumptions and previously
 seen passages limit these results to a reconstruction diagnostic.
 
+## Recover a dated response
+
+Keep the day observation, the source and the prediction separate. A
+time expression can disappear when a model copies a subject. An
+accurate date can also occur in the wrong section. Test both errors
+against this [fixed release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9).
+
+The following example uses an original day request from the next
+section, including the complete `source_text`, `document_text`, occurrence
+and proposal receipts, empty `rule_rows`, `request_id` and `request_sha256`.
+Use `source` with the physical passage ID in `id` and the two fields
+`source_text` and `source_sha256`. Supply a blind grounded prediction
+on that exact text and the digest of its frozen checkpoint.
+
+```python
+from scripts.ops.legal_ir import check_legal_uscode_family_bridge as pilot
+from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as lake
+
+submission = pilot.indexed_printed_day_request_for_prediction(
+    source, prediction, checkpoint_sha256, day=request,
+)
+prepared = lake.prepare_ground_printed_day_comparison(
+    [submission], convention=convention, toolchain=toolchain,
+)
+lake.validate_ground_printed_day_comparison(
+    prepared, [submission], convention=convention, toolchain=toolchain,
+)
+```
+
+Allow up to 42 submissions per call within the byte limit. Preparation
+regenerates the clock from the original text. The original temporal
+exclusion stays in the record. One rule must contain the date as a
+single temporal field and cover the actor, literal `shall`, action and
+object contiguously. A preceding heading remains opaque. Conditions,
+exceptions, overlapping spans and missing or incompatible times are
+outside this comparison. Authenticate the checkpoint independently.
+
+Pass the exact resulting project to the existing Lean owner. Require
+the same source digest, a successful process and empty axiom reports
+for every named declaration. Deontic FOL, TDFOL and DCEC share the
+response content through an explicit interpretation adapter. FOL and
+temporal FOL alone describe the action. The formula compares an
+obligation to act within a window with an obligation at a time during
+that window. A counterexample distinguishes the orders. Neither gets
+priority from the proof.
+
+For the return trip, keep only the `day_statement` with its identifying
+suffix masked, the six `symbols` for the response and its `symbol_table`.
+The dictionary contains words copied from the prediction. Never supply
+the answer hash, coordinates or the full frame to the reverse search.
+
+```python
+answer = pilot.recover_indexed_dated_action_wording(
+    views, release_root=release_root, partitions=partitions,
+    revision=revision, section_node_cids=section_node_cids,
+)
+```
+
+This is one local search of the training partition, with up to 512
+views. Preserve both `rows` and `section_rows`. The digest of a node
+is additional information. Compare the exact host selector, quote,
+relative and absolute character and byte intervals. Refuse a missing
+or ambiguous answer. For an unambiguous match, use the returned
+`containment.selector` with `materialize_local_uscode_train_spans`
+to reopen the complete passage, keeping the heading out of the
+generated word score. Deduplicate identical selectors before that call.
+
+In 69 previously examined Title 42 examples, three local starts agreed
+on the exact timing and all other layout positions 64 times. Lean checked
+all 64 conditional comparisons. The index recovered all 64 locations.
+It supplied 2,957 omitted heading characters. A wrong action yielded a
+real passage in another section. Checking the section rejected that match.
+The five disagreements remain part of the evaluation. This does not
+estimate legal fidelity on unseen examples.
+
 ## Find a date phrase using a section node
 
 The phrase “December 18, 2025” occurs three times in one passage of the

@@ -22,6 +22,11 @@ training-section lookup with `--with-graph` and `--retrieve-only`.
 Keep the external graph key separate from the corpus entry selector.
 Inspect the pending request before supplying any interpretation.
 
+For [dated responses](guides/uscode_source_coordinates.md#recover-a-dated-response),
+preserve the original request, proof file, checkpoint digest and both
+reverse scopes. Restore a heading only from the returned physical
+location. Keep copied vocabulary and generated text costs separate.
+
 For [printed dates](guides/uscode_source_coordinates.md#find-a-date-phrase-using-a-section-node),
 inspect the optional `date_evidence` in the passage lookup. Keep all
 event exclusions. Supply the day convention explicitly and verify the

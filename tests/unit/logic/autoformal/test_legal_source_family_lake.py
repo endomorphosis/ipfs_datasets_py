@@ -1620,3 +1620,226 @@ def test_printed_day_inverse_rejects_drift(before, after):
 def test_printed_day_inverse_requires_one_bounded_declaration(invalid):
     with pytest.raises(ValueError):
         gate.recover_printed_day_lean_terms(invalid)
+
+
+def _dated_response_fixture(*, uid="test", lead="(2) Fictional file 📆\n(a) ", word="Not",
+                            literal="February 28, 2000", quantity="1 day", actor="the Registrar",
+                            verb="record", obj="the café numbers", joiner=" , ", cue="shall"):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as proposer
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_occurrence_provenance as occurrence
+
+    time = f"{word} later than {quantity} after {literal}"
+    text = lead + time + joiner + f"{actor} {cue} {verb} {obj}."
+    document = "📖\n" + text + "\nEnd."
+    receipt = occurrence.build_occurrence_receipt(text, source_id=uid, document_id="doc-" + uid,
+                                                  document_text=document, clause_start=2)
+    day = dict(receipt=receipt, proposal_receipt=proposer.propose(text),
+               source_text=text, document_text=document, rule_rows=[])
+    q = deadline.build_deadline_requests(**day)["requests"][0]
+    day.update(request_id=q["request_id"], request_sha256=q["request_sha256"])
+    fields = {"actor": actor, "action": verb, "object": obj, "modality": "O",
+              "temporal": [time], "conditions": [], "exceptions": []}
+    identity = "d" * 64 + "::" + uid
+    c = dict(candidate_id=identity, source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest(),
+             canonical_ir={"rules": [fields]})
+
+    def span(literal, minimum, value=None):
+        left = text.index(literal, minimum)
+        return dict(start_char=left, end_char=left + len(literal), source_text=literal,
+                    canonical_value=value if value is not None else literal)
+
+    start = len(lead) + len(time) + len(joiner)
+    trigger = span(cue, start + len(actor), "O")
+    operation = span(verb, trigger["end_char"])
+    facets = dict(actor=span(actor, start), modality=trigger, action=operation,
+                  object=span(obj, operation["end_char"]), conditions=[], exceptions=[],
+                  temporal=[span(time, len(lead))])
+    o = dict(occurrence_id=identity + "::whole-view-candidate", rule_index=0, start_char=0,
+             end_char=len(text), source_text=text, facets=facets)
+    return dict(day=day, candidate=c, occurrence_bindings=[o])
+
+
+def _joint_days(*items):
+    return gate.prepare_ground_printed_day_comparison(
+        items, convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+
+
+def test_dated_action_replays_the_full_claim_and_two_unselected_orders():
+    items = [_dated_response_fixture(),
+             _dated_response_fixture(uid="another", word="No", lead="", literal="January 1, 2025",
+                                     quantity="90 days", actor="the Secretary of Energy",
+                                     obj="a duplicate record if the office agrees")]
+    prev = deepcopy(items)
+    r = _joint_days(*items)
+    assert items == prev and len(r["goals"]) == len(set(r["goals"])) == 11
+    assert r["goals"] == [s[14:] for s in r["lean_source"].splitlines() if s.startswith("#print axioms ")]
+    assert r["lean_sha256"] == hashlib.sha256(r["lean_source"].encode()).hexdigest()
+    assert r["input_sha256"] == bridge.digest(prev)
+    assert gate.validate_ground_printed_day_comparison(
+        r, prev, convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+    for key in ("admitted", "formalized", "source_semantics_verified", "proof_authority", "backend_executed",
+                "modal_scope_selected", "event_occurrence_attested", "checkpoint_authenticated",
+                "legal_deadline_computed", "legal_authority", "cross_family_equivalence_verified"):
+        assert r[key] is False
+    assert "requireWithin r j n t ∧ ¬ normWithin r j n t" in r["lean_source"]
+    assert "temporalNorm r i u" in r["lean_source"] and "dcec r (adapt r i) u" in r["lean_source"]
+    assert "café" not in r["lean_source"] and "Secretary" not in r["lean_source"]
+    for item, row in zip(items, r["comparisons"], strict=True):
+        candidate = item["candidate"]
+        text = candidate["source_text"]
+        fields, = candidate["canonical_ir"]["rules"]
+        response = row["response"]
+        assert row["complete_candidate_sha256"] == bridge.digest(candidate)
+        assert row["complete_ir_sha256"] == bridge.digest(candidate["canonical_ir"])
+        assert row["timing"]["source_text"] == fields["temporal"][0]
+        assert row["calendar"]["request_status"] == "excluded" and row["response_is_derived"]
+        assert not row["independent_norm"] and not row["header_interpreted"] and row["object_is_opaque"]
+        body = text[slice(*row["body_interval"])]
+        head = text[slice(*row["header_interval"])]
+        phrase = text[slice(*row["response_interval"])]
+        assert head + body == text and body == fields["temporal"][0] + " , " + phrase
+        assert row["response_sha256"] == response["source_sha256"] == hashlib.sha256(phrase.encode()).hexdigest()
+        assert response["canonical_ir_sha256"] == bridge.digest({"rules": [dict(fields, temporal=[])]})
+        assert response["frame"]["force"] == "deontic:O"
+        assert row["calendar"]["goal"] + " p).2.2.2.2" in r["lean_source"]
+        assert response["goal"] in r["goals"] and row["goal"] in r["goals"]
+        with pytest.raises(ValueError, match="another explicit profile"):
+            bridge.interpretation_skeleton(candidate)
+    assert r["comparisons"][0]["calendar"]["upper"]["date"] == "2000-02-29"
+
+
+@pytest.mark.parametrize("changes", [
+    {"lead": "Unless otherwise directed, "}, {"word": "not"}, {"joiner": ", "}, {"joiner": " ; "},
+    {"actor": "the registrar"}, {"verb": "not"}, {"verb": "never"}, {"verb": "issue an"},
+    {"verb": "be"}, {"cue": "must"}, {"obj": "the records and shall report"},
+    {"obj": "the records\nif necessary"}, {"obj": "the records "},
+])
+def test_dated_action_unsupported_layout_or_modal_is_refused(changes):
+    with pytest.raises(ValueError):
+        _joint_days(_dated_response_fixture(**changes))
+
+
+@pytest.mark.parametrize("field", [
+    "extra", "wrong_id", "unknown_model", "bad_subrecord", "missing", "qualifier", "wrong_date_request",
+    "displaced", "duplicate", "source", "wrong_day", "no_cue", "not_complete", "boolean", "rule_rows",
+    "short_tail", "swapped", "wrong_model", "partial_clock", "no_date", "wrong_scope", "wrong_role",
+])
+def test_dated_action_requires_exact_full_original_submission(field):
+    item = _dated_response_fixture()
+    c = item["candidate"]
+    r = c["canonical_ir"]["rules"][0]
+    o = item["occurrence_bindings"][0]
+    f = o["facets"]
+    if field == "extra":
+        item["frame"] = {}
+    elif field == "wrong_id":
+        c["candidate_id"] += "x"
+        o["occurrence_id"] = c["candidate_id"] + "::whole-view-candidate"
+    elif field == "unknown_model":
+        c["candidate_id"] = "invalid::test"
+    elif field == "bad_subrecord":
+        c["trusted"] = True
+    elif field == "missing":
+        del item["day"]
+    elif field == "qualifier":
+        r["conditions"] = ["always"]
+    elif field == "wrong_date_request":
+        item["day"] = _dated_response_fixture(uid="other")["day"]
+    elif field == "displaced":
+        f["temporal"][0]["end_char"] += 1
+    elif field == "duplicate":
+        item["occurrence_bindings"].append(deepcopy(o))
+    elif field == "source":
+        c["source_text"] += "x"
+        c["source_sha256"] = hashlib.sha256(c["source_text"].encode()).hexdigest()
+    elif field == "wrong_day":
+        item["day"]["request_sha256"] = "0" * 64
+    elif field == "no_cue":
+        del f["modality"]
+    elif field == "not_complete":
+        o["start_char"] = 1
+        o["source_text"] = o["source_text"][1:]
+    elif field == "boolean":
+        o["rule_index"] = False
+    elif field == "rule_rows":
+        item["day"]["rule_rows"] = [{}]
+    elif field == "short_tail":
+        f["object"]["end_char"] -= 1
+        r["object"] = f["object"]["source_text"] = f["object"]["canonical_value"] = r["object"][:-1]
+    elif field == "swapped":
+        f["actor"], f["object"] = f["object"], f["actor"]
+        r["actor"], r["object"] = r["object"], r["actor"]
+    elif field == "wrong_model":
+        o["occurrence_id"] = "d" * 64
+    elif field == "partial_clock":
+        f["temporal"][0]["start_char"] += 4
+        r["temporal"][0] = f["temporal"][0]["canonical_value"] = f["temporal"][0]["source_text"] = r["temporal"][0][4:]
+    elif field == "no_date":
+        r["temporal"] = []
+        f["temporal"] = []
+    elif field == "wrong_scope":
+        r["modality"] = f["modality"]["canonical_value"] = "P"
+    elif field == "wrong_role":
+        f["actor"]["start_char"] += 1
+    with pytest.raises(ValueError):
+        _joint_days(item)
+
+
+@pytest.mark.parametrize("drift", ["date", "mode", "frame", "formula", "time", "regeneration", "label",
+                                   "projection", "derived", "branch", "goal", "occurrence"])
+def test_dated_action_regeneration_checks_both_parents_and_every_joint_claim(drift):
+    inputs = [_dated_response_fixture()]
+    report = _joint_days(*inputs)
+    row = report["comparisons"][0]
+    if drift == "date":
+        row["calendar"]["days"] += 1
+    elif drift == "mode":
+        report["modal_scope_selected"] = True
+    elif drift == "frame":
+        row["response"]["frame"]["force"] = "deontic:F"
+    elif drift == "formula":
+        report["lean_source"] = report["lean_source"].replace("¬ normWithin", "normWithin")
+        report["lean_sha256"] = hashlib.sha256(report["lean_source"].encode()).hexdigest()
+    elif drift == "time":
+        row["timing"]["end_char"] -= 1
+    elif drift == "regeneration":
+        report["calendar_sha256"] = report["response_family_sha256"]
+    elif drift == "label":
+        row["checkpoint_label"] = "0" * 64
+    elif drift == "projection":
+        row["body_interval"][0] += 1
+    elif drift == "derived":
+        row["response_is_derived"] = False
+    elif drift == "branch":
+        report["comparisons"].clear()
+    elif drift == "goal":
+        report["goals"].pop()
+    elif drift == "occurrence":
+        inputs[0] = _dated_response_fixture(uid="other")
+    with pytest.raises(ValueError, match="differs"):
+        gate.validate_ground_printed_day_comparison(
+            report, inputs, convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("bad", ["empty", "extra", "duplicate", "nested", "scope", "version", "nonfinite"])
+def test_dated_action_batch_and_calendar_contracts(bad):
+    r = _dated_response_fixture()
+    opts = dict(convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+    items = [r]
+    if bad == "empty":
+        items.clear()
+    elif bad == "extra":
+        items *= gate.MAX_ROWS // 3 + 1
+    elif bad == "duplicate":
+        items.append(deepcopy(r))
+    elif bad == "nested":
+        r["day"]["calendar_accepted"] = True
+    elif bad == "scope":
+        opts.update(convention=dict(PRINTED_DAY_HYPOTHESIS, upper_inclusive=1))
+    elif bad == "version":
+        opts.update(toolchain="nightly")
+    elif bad == "nonfinite":
+        r["day"]["rule_rows"] = [float("nan")]
+    with pytest.raises(ValueError):
+        gate.prepare_ground_printed_day_comparison(items, **opts)

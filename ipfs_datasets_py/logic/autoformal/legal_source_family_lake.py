@@ -1457,3 +1457,225 @@ __all__ = ["recover_printed_day_lean_terms", "prepare_printed_day_comparison", "
            "prepare_literal_guard_comparison", "validate_literal_guard_comparison",
            "prepare_source_family_legal", "validate_preparation", "build_source_family_legal",
            "SourceFamilyPreparation", "SourceFamilyReceipt", "SCHEMA", "MAX_ROWS"]
+
+
+# The clock still belongs to the date evidence. The five native expressions
+# cover a derived response, never a second, free-standing legal proposition.
+_DATED_ACTION = """namespace LegalSourceFamily.DatedAction
+open Indexed PrintedDays
+set_option autoImplicit false
+
+def requireWithin (r : Frame) {E A : Type} (i : Interpretation E A) (n t : Nat) : Prop :=
+  i.modal r.force [] none (boundedResponse (fol r i) n) t
+
+def normWithin (r : Frame) {E A : Type} (i : Interpretation E A) (n t : Nat) : Prop :=
+  boundedResponse (deontic r i) n t
+
+theorem distinctOrders (r : Frame) {E A : Type} (i : Interpretation E A) (n t : Nat)
+    (positive : 1 ≤ n) :
+    ∃ j : Interpretation E A, requireWithin r j n t ∧ ¬ normWithin r j n t := by
+  let j := { i with atom := fun _ _ v => v = t + 1, modal := fun _ _ _ p u => p u ∧ p (u + 1) }
+  refine ⟨j, ?_, ?_⟩
+  · change boundedResponse (fun v => v = t + 1) n t ∧
+           boundedResponse (fun v => v = t + 1) n (t + 1)
+    exact ⟨(window _ n t).mpr ⟨t + 1, Nat.le_succ _, Nat.add_le_add_left positive t, rfl⟩,
+           (window _ n (t + 1)).mpr ⟨t + 1, Nat.le_refl _, Nat.le_add_right _ _, rfl⟩⟩
+  · intro h
+    change boundedResponse (fun v => v = t + 1 ∧ v + 1 = t + 1) n t at h
+    obtain ⟨v, _, _, here, later⟩ := (window _ n t).mp h
+    subst v
+    exact Nat.succ_ne_self _ later
+
+def Compares (r : Frame) (n t stop : Nat) : Prop :=
+  r.force = "deontic:O" ∧ t + n = stop ∧
+  ∀ {E A : Type} (i : Interpretation E A),
+    (boundedResponse (fol r i) n t ↔ ∃ u, t ≤ u ∧ u ≤ stop ∧ temporal r i u) ∧
+    (requireWithin r i n t ↔
+      i.modal r.force [] none (boundedResponse (temporal r i) n) t) ∧
+    (normWithin r i n t ↔ ∃ u, t ≤ u ∧ u ≤ stop ∧ temporalNorm r i u) ∧
+    (normWithin r i n t ↔ ∃ u, t ≤ u ∧ u ≤ stop ∧ dcec r (adapt r i) u) ∧
+    (∃ j : Interpretation E A, requireWithin r j n t ∧ ¬ normWithin r j n t) ∧
+    ∃ j : Interpretation E A, boundedResponse (fol r j) n t ∧ ¬ requireWithin r j n t
+
+theorem compareResponses (r : Frame) (n t stop : Nat)
+    (force : r.force = "deontic:O") (positive : 1 ≤ n)
+    (shared : Preserves r)
+    (date : ∀ p : Nat → Prop, t + n = stop ∧
+      (boundedResponse p n t ↔ ∃ u, t ≤ u ∧ u ≤ stop ∧ p u)) :
+    Compares r n t stop := by
+  refine ⟨force, (date (fun _ => True)).1, ?_⟩
+  intro E A i
+  obtain ⟨action, _, norm, cog, _⟩ := shared i
+  refine ⟨?_, ?_, ?_, ?_, distinctOrders r i n t positive, ?_⟩
+  · rw [action]
+    exact (date _).2
+  · unfold requireWithin
+    rw [action]
+  · unfold normWithin
+    rw [norm]
+    exact (date _).2
+  · unfold normWithin
+    rw [norm, cog]
+    exact (date _).2
+  · let j := { i with atom := fun _ _ _ => True, modal := fun _ _ _ _ _ => False }
+    exact ⟨j, (window _ n t).mpr ⟨t, Nat.le_refl _, Nat.le_add_right _ _, True.intro⟩,
+           fun h => h⟩"""
+
+
+def _dated_response(item, calendar):
+    """Validate every interval in the full candidate before extracting its suffix."""
+    candidate = item["candidate"]
+    source = item["day"]["source_text"]
+    identity = candidate["candidate_id"]
+    producer, sep, address = identity.partition("::")
+    binding = calendar["source_binding"]
+    rules = candidate["canonical_ir"]["rules"]
+    if (not sep or not re.fullmatch("[a-f0-9]{64}", producer) or address != binding["source_id"]
+            or candidate["source_text"] != source or candidate["source_sha256"] != binding["source_text_sha256"]
+            or len(rules) != 1 or item["day"]["rule_rows"]):
+        raise ValueError("expected one dated candidate for the original source address")
+    rule, = rules
+    clock = calendar["time_source"]
+    if (set(rule) != bridge._FACETS or rule["modality"] != "O" or rule["conditions"] or rule["exceptions"]
+            or rule["temporal"] != [clock["source_text"]] or not rule["object"]):
+        raise ValueError("expected the complete printed timing qualifier and one positive response")
+    occurrence, = bridge._occurrences(item["occurrence_bindings"], candidate)
+    if (occurrence["occurrence_id"] != identity + "::whole-view-candidate"
+            or occurrence["start_char"] or occurrence["end_char"] != len(source)):
+        raise ValueError("expected one complete dated occurrence")
+    facets = occurrence["facets"]
+    timing, = facets["temporal"]
+    a, b = timing["start_char"], timing["end_char"]
+    if {"char_start": a, "char_end": b} != clock["source_span"]:
+        raise ValueError("calendar and prediction refer to different occurrences")
+    prefix = source[:a]
+    begin = b + 3
+    if (len(prefix) >= 280 or ("\n" not in prefix and a >= 60)
+            or not re.fullmatch(r"(?:\([A-Za-z0-9]+\) )*", prefix.rsplit("\n", 1)[-1])
+            or "\n" in source[a:] or "\r" in source
+            or not timing["source_text"].startswith(("No later than ", "Not later than "))
+            or source[b:begin] != " , " or not source.endswith(".")
+            or re.findall(r"\b(?:shall|must|may)\b", source, re.I) != ["shall"]
+            or facets["modality"]["source_text"] != "shall"
+            or not re.fullmatch(r"the [A-Z][a-zA-Z]+(?: (?:of|the|for|[A-Z][A-Za-z]+)){0,12}", rule["actor"])
+            or not re.fullmatch(r"[a-z]{2,48}", rule["action"])
+            or rule["action"] in {"be", "by", "each", "competitively", "jointly", "not", "never"}
+            or rule["object"] != rule["object"].strip()):
+        raise ValueError("expected a single printed clock, nominal and literal shall response")
+    copied = {"conditions": [], "exceptions": [], "temporal": []}
+    pos = begin
+    for key in ("actor", "modality", "action", "object"):
+        field = facets[key]
+        end = field["end_char"]
+        if field["start_char"] != pos or source[end:end + 1] != ("." if key == "object" else " "):
+            raise ValueError("uncovered or overlapping response source")
+        copied[key] = dict(field, start_char=pos - begin, end_char=end - begin)
+        pos = end + 1
+    if pos != len(source):
+        raise ValueError("response does not cover the dated suffix")
+    # Hash the complete submission into the derived identity, including the
+    # original date, document, occurrence, predicted IR and model reference.
+    text = source[begin:]
+    key = _sha(_json(item))
+    response = {"candidate_id": "dated-response-" + key, "source_text": text, "source_sha256": _sha(text),
+                "canonical_ir": {"rules": [dict(rule, temporal=[])]}}
+    positions = {"occurrence_id": "response-" + key, "rule_index": 0, "start_char": 0,
+                 "end_char": len(text), "source_text": text, "facets": copied}
+    proposed = bridge.interpretation_skeleton(response)
+    proposed.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+    triple = [dict(candidate=response, occurrence_bindings=[positions], interpretation=proposed, family=name)
+              for name in bridge.SUPPORTED_FAMILIES]
+    return triple, {
+        "input_sha256": key, "checkpoint_label": producer, "source_id": address,
+        "source_sha256": _sha(source), "complete_candidate_sha256": bridge.digest(candidate),
+        "complete_ir_sha256": bridge.digest(candidate["canonical_ir"]), "timing": timing,
+        "response_interval": [begin, len(source)], "body_interval": [a, len(source)],
+        "header_interval": [0, a], "header_sha256": _sha(prefix), "calendar": calendar,
+        "response_sha256": _sha(text), "response_is_derived": True, "independent_norm": False,
+        "header_interpreted": False, "object_is_opaque": True,
+    }
+
+
+def _dated_lemma(action, clock):
+    # Only fixed identifiers, digest suffixes and validated natural numbers.
+    key = action["frame"]["request"]
+    name = "compared_" + _sha(_json([key, clock["goal"]]))
+    n, t, stop = clock["days"], clock["origin"]["date_ordinal"], clock["upper"]["date_ordinal"]
+    return name, f"""theorem {name} : Compares row_{key} {n} {t} {stop} :=
+  compareResponses row_{key} {n} {t} {stop} rfl (by decide)
+    preserved_{key} (fun p => ({clock["goal"]} p).2.2.2.2)"""
+
+
+def prepare_ground_printed_day_comparison(requests, *, convention, toolchain):
+    """Compare explicit modal placements at the same printed date.
+
+    Each request contains the complete original day question, a canonical
+    candidate with one temporal field, and its exact occurrence bindings.
+    Project only the response suffix to the existing five native expressions.
+    Keep the original, excluded clock and the full source in the joint input
+    digest. The caller supplies the civil-day convention. No external graph
+    node, model identity, guard interpretation or legal meaning is attested.
+    """
+    from . import legal_canonical_calendar as calendar
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    if type(requests) not in (list, tuple) or not 1 <= len(requests) <= MAX_ROWS // 3:
+        raise ValueError("bounded dated response batch required")
+    for item in requests:
+        bridge._closed(item, {"day", "candidate", "occurrence_bindings"}, "dated submission")
+        bridge._closed(item["candidate"], {"candidate_id", "source_sha256", "source_text", "canonical_ir"},
+                       "dated candidate")
+        if type(item["occurrence_bindings"]) is not list or len(item["occurrence_bindings"]) != 1:
+            raise ValueError("exactly one original dated occurrence required")
+    raw = bridge._wire(requests, bound=shared.MAX_INPUT_BYTES)
+    shared._bounded_rows([r["candidate"] for r in requests])
+    clocks = prepare_printed_day_comparison([r["day"] for r in requests],
+                                             convention=convention, toolchain=toolchain)
+    actions, rows = [], []
+    for item, clock in zip(requests, clocks["comparisons"], strict=True):
+        triple, row = _dated_response(item, clock)
+        actions.extend(triple)
+        rows.append(row)
+    grounded = prepare_shared_ground_comparison(actions, toolchain=toolchain)
+    ns = "LegalSourceFamily.DatedAction"
+    parts = [grounded["lean_source"], clocks["lean_source"], _DATED_ACTION]
+    extra = [ns + "." + n for n in ("distinctOrders", "compareResponses")]
+    goals = [a["goal"] for a in grounded["comparisons"]] + clocks["goals"]
+    for row, action in zip(rows, grounded["comparisons"], strict=True):
+        name, lemma = _dated_lemma(action, row["calendar"])
+        parts.append(lemma)
+        extra.append(ns + "." + name)
+        row.update(response=action, goal=extra[-1])
+    goals.extend(extra)
+    parts.append("end " + ns)
+    parts.extend("#print axioms " + goal for goal in extra)
+    source = "\n\n".join(parts) + "\n"
+    if (len(set(goals)) != len(goals) or len(source.encode()) > MAX_PROJECT_BYTES
+            or shared._REFUSED.search(source) or raw != bridge._wire(requests, bound=shared.MAX_INPUT_BYTES)
+            or [s[14:] for s in source.splitlines() if s.startswith("#print axioms ")] != goals
+            or _pins() != grounded["producer_pins"]
+            or _pins() | deadline.producer_pins() | calendar.producer_pins() != clocks["producer_pins"]):
+        raise ValueError("dated response source, goals or producer changed")
+    return {
+        **_SCOPE, "schema": "legal-source-ground-printed-day-comparison/v1", "toolchain": toolchain,
+        "input_sha256": _sha(raw), "producer_pins": clocks["producer_pins"], "convention": clocks["convention"],
+        "calendar_sha256": _sha(_json(clocks)), "response_family_sha256": _sha(_json(grounded)),
+        "comparisons": rows, "goals": goals, "lean_source": source, "lean_sha256": _sha(source),
+        "backend_executed": False, "legal_authority": False, "legal_deadline_computed": False,
+        "event_occurrence_attested": False, "modal_scope_selected": False, "checkpoint_authenticated": False,
+        "scope": ("The indexed words supply a proposed response. Compare a duty on the window with a duty "
+                  "during the window under arbitrary modal interpretations. No officeholder, start date, "
+                  "adjustment, legal force, citation or temporal attachment is resolved."),
+    }
+
+
+def validate_ground_printed_day_comparison(report, requests, *, convention, toolchain):
+    """Regenerate the clock, native frame and conditional comparisons from the original inputs."""
+    expected = prepare_ground_printed_day_comparison(requests, convention=convention, toolchain=toolchain)
+    try:
+        matches = type(report) is dict and _json(report) == _json(expected)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ValueError("finite dated response report required") from error
+    if not matches:
+        raise ValueError("dated response comparison differs from exact regeneration")
+    return True

@@ -2287,3 +2287,146 @@ def test_printed_day_action_never_claims_the_verb_is_linked(tmp_path, monkeypatc
     assert not result["action_context"]["attachment_verified"]
     assert not result["action_context"]["legal_authority"]
     assert result["action_context"]["words_sha256"] == pilot._digest(["submit"])
+
+
+def _clock_prediction(word="Not"):
+    timing = word + " later than 90 days after February 29, 2000"
+    text = "(a) " + timing + " , the Registrar shall retain records."
+    src, pred = example(text=text.replace("the Registrar", "The agency"))
+    src["source_text"] = text
+    src["source_sha256"] = pred["source_sha256"] = hashlib.sha256(text.encode()).hexdigest()
+    rule = pred["canonical_ir"]["rules"][0]
+    rule.update(actor="the Registrar", temporal=[timing])
+    facets = pred["span_diagnostics"]["facets"]
+    for name in ("actor", "action", "object", "temporal"):
+        literal = timing if name == "temporal" else rule[name]
+        pos = text.index(literal)
+        facets[name] = dict(char_start=pos, char_end=pos + len(literal), text=literal, present=True)
+    g = pred["grounding_diagnostics"]
+    pos = text.index("shall")
+    g.update(trigger=dict(char_start=pos, char_end=pos+5, text="shall"), trigger_span=[pos, pos+5])
+    day = {"source_text": text, "receipt": {"source_binding": {"source_id": src["id"]}}}
+    return src, pred, day
+
+
+def _response_view():
+    symbol = pilot.bridge._Symbols("deontic_fol")
+    pred = symbol.bind("predicate", "retain", 2)
+    actor = symbol.bind("constant", "the Registrar")
+    obj = symbol.bind("constant", "records")
+    fields = dict(actor=actor, obj=obj, pred=pred, force="deontic:O",
+                  fnActor="S" + actor[7:], fnObj="S" + obj[7:])
+    return dict(symbols=fields, symbol_table=[symbol.rows[k] for k in sorted(symbol.rows)], day_statement=_day_statement())
+
+
+@pytest.mark.parametrize("word", ["No", "Not"])
+def test_dated_action_pointer_binding_keeps_the_unchanged_temporal_field(word):
+    src, prediction, day = _clock_prediction(word)
+    before = deepcopy((src, prediction, day))
+    request = pilot.indexed_printed_day_request_for_prediction(src, prediction, "8"*64, day=day)
+    assert (src, prediction, day) == before
+    assert set(request) == {"candidate", "occurrence_bindings", "day"}
+    assert request["candidate"]["canonical_ir"] == prediction["canonical_ir"]
+    bound, = request["occurrence_bindings"]
+    clock, = bound["facets"]["temporal"]
+    assert clock["start_char"] == 4 and clock["source_text"].startswith(word + " later than ")
+    day["source_text"] = ""
+    assert request["day"] == before[2]
+    with pytest.raises(pilot.Refusal):
+        pilot.indexed_request_for_prediction(src, prediction, "8"*64)
+    # The synthetic address is sufficient to test the prediction binding.
+    # The actual comparison still needs a complete regenerated day question.
+    with pytest.raises(ValueError):
+        pilot.gate.prepare_ground_printed_day_comparison(
+            [request], toolchain="leanprover/lean4:v4.34.1", convention=dict(pilot.gate._DAY_CONVENTION))
+
+
+@pytest.mark.parametrize("change", ["digest", "extra", "clock", "diagnostic", "model", "rule",
+                                    "cue", "status", "address", "text", "pair"])
+def test_dated_action_pointer_binding_refuses_repairs(change):
+    source, prediction, day = _clock_prediction()
+    rule = prediction["canonical_ir"]["rules"][0]
+    model = "a"*64
+    if change == "digest":
+        prediction["source_sha256"] = "f"*64
+    elif change == "extra":
+        rule["exceptions"] = ["unless"]
+    elif change == "clock":
+        rule["temporal"] = []
+    elif change == "diagnostic":
+        prediction["span_diagnostics"]["facets"]["temporal"]["char_start"] -= 1
+    elif change == "model":
+        model = "latest"
+    elif change == "rule":
+        rule["actor"] = "the Board"
+    elif change == "cue":
+        prediction["grounding_diagnostics"]["annotations_accessed"] = True
+    elif change == "status":
+        prediction["status"] = "abstained"
+    elif change == "address":
+        day["receipt"]["source_binding"]["source_id"] = "another"
+    elif change == "text":
+        day["source_text"] += "."
+    elif change == "pair":
+        rule["temporal"] *= 2
+    with pytest.raises(pilot.Refusal):
+        pilot.indexed_printed_day_request_for_prediction(source, prediction, model, day=day)
+
+
+def test_dated_action_inverse_preserves_trigger_uncertainty_in_both_factors():
+    view = _response_view()
+    expected = [lead + " later than 90 days after February 29, 2000 , the Registrar " + word + " retain records."
+                for lead in ("Not", "not", "No", "no") for word in ("must", "shall")]
+    assert pilot.dated_action_wording_options(view) == expected
+    assert pilot.dated_action_wording_options(dict(view, day_statement=_day_statement(marker="0"))) == expected
+
+
+@pytest.mark.parametrize("issue", ["id", "word", "symbol", "clock", "dictionary", "bounds", "force"])
+def test_dated_action_inverse_rejects_malformed_terms_before_read(monkeypatch, issue):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **k: pytest.fail("unexpected lookup"))
+    view = _response_view()
+    items = [view]
+    if issue == "id":
+        view["source_id"] = "training-example"
+    elif issue == "word":
+        view["trigger"] = "shall"
+    elif issue == "symbol":
+        del view["symbols"]["obj"]
+    elif issue == "clock":
+        view["day_statement"] += "\n#check Nat"
+    elif issue == "dictionary":
+        view["symbol_table"] = view["symbol_table"][:-1]
+    elif issue == "bounds":
+        items *= 513
+    elif issue == "force":
+        view["symbols"]["force"] = "deontic:P"
+    with pytest.raises(ValueError):
+        pilot.recover_indexed_dated_action_wording(items, release_root="fixture", revision="a"*40, partitions=object())
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+def test_dated_action_inverse_counts_whole_phrases_and_wrong_section(tmp_path, monkeypatch, scoped):
+    args = _wording_graph(tmp_path, monkeypatch, scenario="dated_action")
+    v = _response_view()
+    keys = [f"sha256:{i:064x}" for i in (4, 5, 6, 5)]
+    views = [v, v, v, dict(v, day_statement=_day_statement(days=91))]
+    answer = pilot.recover_indexed_dated_action_wording(
+        views, section_node_cids=keys if scoped else None, **args)
+    assert answer["schema"] == "legal-uscode-indexed-dated-action-wording/v1"
+    assert answer["unique_queries"] == 16 and [r["alignments"] for r in answer["rows"]] == [3, 3, 3, 0]
+    assert all(not r["containment"] and not r["text"] for r in answer["rows"])
+    assert not any(answer[k] for k in ("formalized", "semantic_acceptance", "legal_authority", "proof_authority"))
+    if not scoped:
+        assert "section_rows" not in answer
+        return
+    duplicate, found, wrong, none = answer["section_rows"]
+    assert [r["alignments"] for r in (duplicate, found, wrong, none)] == [2, 1, 0, 0]
+    assert found["status"] == "unique_fragment" and found["selector"] is None
+    assert found["text"] == "No later than 90 days after February 29, 2000 , the Registrar shall retain records."
+    location = found["containment"]
+    assert location["selector"]["entry_cid"] == f"sha256:{3:064x}"
+    assert location["document"]["char_start"] == len("(c) Écologie 📆\n")
+    assert location["document"]["byte_start"] == len("(c) Écologie 📆\n".encode())
+    assert not answer["section_context"]["original_position_verified"]

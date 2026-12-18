@@ -22,6 +22,17 @@ checks failed. Ordinary and native suites passed 3,710 distinct tests
 after removing 755 shared identities. Keep the original interpretations
 open and the evaluation split sealed.
 
+## Keep the time field separate from the actor
+
+[Recover a dated response](guides/uscode_source_coordinates.md#recover-a-dated-response)
+using a saved source-only prediction, the original date observation
+and a pinned section. Adding explicit time spans helped resist a
+wording change. The reversible rank-one edit lost ordinary cases.
+No update was promoted. Keep all three training starts and the five
+disagreements. The 64 complete returns require a separate index read.
+The conditional comparisons and 4,360 distinct passing software checks
+leave interpretation, held-out performance and operational use open.
+
 ## Trace the date in a repeated phrase
 
 Follow [the 50 U.S.C. example](guides/uscode_source_coordinates.md#find-a-date-phrase-using-a-section-node).
