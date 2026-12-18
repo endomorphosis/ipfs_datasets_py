@@ -11425,3 +11425,14 @@ The non-modal release CLI also checks a saved retained-type handoff against
 any explicitly replayed current review. A current observation must reach
 the saved observation time and bind the same signed review set. The actual
 CLI regression used the existing fictional source-only release fixture.
+
+### Separate original-review and modal probe preparation
+
+Source-bound modal capture accepts an independent probe digest via
+`expected_modal_preparation_sha256`. The original
+`expected_preparation_sha256` then reaches both review observations.
+The legacy probe-only call retains its input and receipt shape. An
+altered probe digest refuses before dispatch. The original signed
+fictional build checked ten Lean modules and 30 axiom-free obligations.
+Its first managed call stopped on the overlapping argument before
+capture, so that build supplies only original proof evidence.

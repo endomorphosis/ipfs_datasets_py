@@ -1545,6 +1545,9 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
         assert (selected_handle, selected_packet, selected_realization) == (handle, packet, realization)
         assert kwargs["modal_planned_request"] == case["request"]
         assert kwargs["expected_modal_request_sha256"] == case["request"].digest
+        if "expected_review_preparation" in calls:
+            assert kwargs["expected_preparation_sha256"] == calls["expected_review_preparation"]
+            assert "expected_modal_preparation_sha256" not in kwargs
         calls["observer"] += 1
         if calls["observer"] == 2 and calls["damage"] == "replay-drift":
             return {**report, "fixture_only": False}
@@ -1721,6 +1724,29 @@ def test_managed_physical_modal_capture_uses_original_observer_and_exact_retaine
     with pytest.raises(ValueError, match="fresh physical modal"):
         f.build()
     assert f.calls["runner"] == 1
+
+
+@pytest.mark.parametrize("valid_modal_pin", [True, False])
+def test_managed_modal_capture_routes_distinct_review_and_probe_pins(
+        physical_modal_managed_fixture, valid_modal_pin):
+    f = physical_modal_managed_fixture
+    review_pin = sha(b"original reviewed preparation")
+    probe_pin = owner.preparation_sha256(f.case["prepared"])
+    assert review_pin != probe_pin
+    f.calls["expected_review_preparation"] = review_pin
+    options = dict(expected_preparation_sha256=review_pin,
+                   expected_modal_preparation_sha256=probe_pin if valid_modal_pin else review_pin)
+
+    if valid_modal_pin:
+        result = f.build(**options)
+        assert result["capture_passed"] is True
+        assert result["probe_preparation_sha256"] == probe_pin
+        assert (f.calls["observer"], f.calls["runner"]) == (2, 1)
+    else:
+        with pytest.raises(ValueError, match="independent physical modal preparation pin differs"):
+            f.build(**options)
+        assert (f.calls["observer"], f.calls["runner"]) == (1, 0)
+        assert not f.output.exists()
 
 
 def _select_managed_modal_original_sdk_custody(f, monkeypatch, *, drift=False):

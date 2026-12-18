@@ -4772,3 +4772,40 @@ The historical dependency body and failure receipts remain available under their
 ## Evidence690 — Validate direct unified proof cache time inputs
 
 Collection, execution and JUnit case order agreed exactly. Both test processes and Source read leases closed. The result covers the selected in-memory software fixtures. [Exact qualification evidence](/tmp/Guide689-P1-unified-entry-ordinary-rv89hcus/actual-composed-qualification-Evidence690.json)
+
+### One-epoch CPU proof-feedback continuation, 18 December 2026
+
+The fixed 70,541-parameter normalized USLM parent replayed all 76
+training examples. Lean accepted 152 proofs of the retained readings
+and rejected 152 modality or duplicate-argument controls. A separate
+one-row recipe-policy update favored the shorter of two proofs of the
+same proposition. The 33-byte proof scored 0.969 and the 128-byte proof
+scored 0.889.
+
+The matched and checked translation arms each took four Adam updates
+from the same parent at learning rate 0.00075. The checked arm used
+binary validity feedback. The weight-space arm took the parameter
+midpoint between the two donors. All four arms reconstructed 76/76
+training examples in both directions.
+
+| Arm | Validation round trips | Encode NLL | Decode NLL |
+| --- | ---: | ---: | ---: |
+| Parent | 7/8 | 0.05778 | 0.07892 |
+| Matched | 7/8 | 0.05429 | 0.07816 |
+| Checked | 8/8 | 0.05562 | 0.07408 |
+| Weight midpoint | 8/8 | 0.05422 | 0.07591 |
+
+The losses are teacher-forced nats per token. The existing selection
+gate retained the checked arm. Its frozen pass reported 8/8 validation,
+2/3 canary and 3/3 holdout examples with exact conditional proof checks.
+Lean rejected both attempted proofs for the mismatched canary. The
+reserved splits were opened after selection, with zero further updates.
+Only the selected arm was evaluated on reserved examples. These checks
+use weak syntactic readings and carry no statutory admission or gold
+authority.
+
+Fit report SHA-256 `bbf6882772d385a967a8a5e7177c5dd11be273a1ffa31f8f3190e137f01e17ac`.
+Frozen evaluation report SHA-256
+`2e7ecf114ba8d2be05b70d9405569256c0996e88c7ddbbb92fc3037833e988c4`.
+[Proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/3f4c054517427d23df78e2cc1ea5b51f07c8e8a8/releases/20261218-uslm-checked-train76-proof-cache-v1)
+· [Model checkpoints and validation evidence](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/45eb7796ef7682b100e99d75cbb40108719cfd03/releases/20261218-uslm-checked-train76-matched-fit-v1)

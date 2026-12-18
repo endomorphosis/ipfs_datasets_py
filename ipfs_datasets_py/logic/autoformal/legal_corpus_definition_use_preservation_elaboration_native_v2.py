@@ -1372,8 +1372,9 @@ def _managed_modal_replay_receipt_fields(state, inputs, observation_raw):
 
 def build_source_bound_physical_modal_type_capture_native_v2(
         handle, packet_files, realization, preservation, graph, admission, *review_args,
-        modal_planned_request, expected_modal_request_sha256, expected_preparation_sha256,
-        parent_lease, output_directory, timeout_seconds=60, cancellation=None, kernel_replay=None,
+        modal_planned_request, expected_modal_request_sha256, parent_lease, output_directory,
+        expected_preparation_sha256, expected_modal_preparation_sha256=None,
+        timeout_seconds=60, cancellation=None, kernel_replay=None,
         require_original_sdk_custody=False, **review_inputs):
     """Build the regenerated V7 probe under an existing same-process reservation.
 
@@ -1386,6 +1387,10 @@ def build_source_bound_physical_modal_type_capture_native_v2(
     a projection, retained stdout/stderr, an independent kernel request pin and
     the existing request planner inputs. The report then requires a fresh body
     recheck in addition to the original type capture.
+
+    With expected_modal_preparation_sha256, expected_preparation_sha256 binds
+    the original review preparation, and the new keyword binds the probe.
+    Existing probe-only callers can supply just expected_preparation_sha256.
 
     With require_original_sdk_custody, the original build and probe must
     share the exact live SDK parent. This is a live check in the issuing
@@ -1405,7 +1410,12 @@ def build_source_bound_physical_modal_type_capture_native_v2(
               "live parent resource lease for a Lake build with compiler children required")
 
     _pin(expected_modal_request_sha256, "selected physical modal request")
-    _pin(expected_preparation_sha256, "selected physical modal preparation")
+    modal_preparation_sha256 = expected_preparation_sha256
+    if expected_modal_preparation_sha256 is not None:
+        _pin(expected_preparation_sha256, "selected original review preparation")
+        review_inputs["expected_preparation_sha256"] = expected_preparation_sha256
+        modal_preparation_sha256 = expected_modal_preparation_sha256
+    _pin(modal_preparation_sha256, "selected physical modal preparation")
     _need(type(require_original_sdk_custody) is bool,
           "original SDK custody selection must be Boolean")
     _need(type(timeout_seconds) in (int, float) and 0 < timeout_seconds <= 60,
@@ -1437,7 +1447,7 @@ def build_source_bound_physical_modal_type_capture_native_v2(
     report_raw = _wire(report)
     originals = realization.files
     bounds = modal_planned_request.bounds
-    capture_preparation_sha256 = expected_preparation_sha256
+    capture_preparation_sha256 = modal_preparation_sha256
     replay_args, replay_inputs = (), {}
     if kernel_replay is None:
         prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
@@ -1449,7 +1459,7 @@ def build_source_bound_physical_modal_type_capture_native_v2(
         manifest = prepared.to_dict()
         capture_preparation_sha256 = manifest["source_probe_preparation_sha256"]
         bounds = _managed_modal_replay_bounds(bounds, manifest)
-    _need(preparer.preparation_sha256(prepared) == expected_preparation_sha256,
+    _need(preparer.preparation_sha256(prepared) == modal_preparation_sha256,
           "independent physical modal preparation pin differs")
     state = prepared.to_dict()
     whole = report["checked_whole_project_observation"]
@@ -1500,7 +1510,7 @@ def build_source_bound_physical_modal_type_capture_native_v2(
             "schema": schema,
             **replay_receipt,
             "planned_request_sha256": expected_modal_request_sha256,
-            "probe_preparation_sha256": expected_preparation_sha256,
+            "probe_preparation_sha256": modal_preparation_sha256,
             "observer_report_sha256": _sha(report_raw),
             "original_receipt_sha256": whole["retained_receipt_sha256"],
             "original_packet_sha256": whole["retained_packet_sha256"],
@@ -1572,7 +1582,7 @@ def build_source_bound_physical_modal_type_capture_native_v2(
         if replay_args:
             observed = read_retained_source_bound_modal_kernel_replay_v2(
                 *replay_args, stdout, stderr,
-                expected_replay_preparation_sha256=expected_preparation_sha256,
+                expected_replay_preparation_sha256=modal_preparation_sha256,
                 expected_report_stdout_sha256=stdout_pin, expected_report_stderr_sha256=stderr_pin,
                 **replay_inputs)
         captured = read_retained_source_bound_modal_type_capture_v2(
