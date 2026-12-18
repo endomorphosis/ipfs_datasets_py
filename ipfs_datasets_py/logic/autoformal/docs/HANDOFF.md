@@ -11474,3 +11474,29 @@ altered probe digest refuses before dispatch. The original signed
 fictional build checked ten Lean modules and 30 axiom-free obligations.
 Its first managed call stopped on the overlapping argument before
 capture, so that build supplies only original proof evidence.
+
+### Check the authored counted implication and expose reviewed row bindings
+
+The existing native preservation owner now checks the exact 114-node
+pointwise counted conditional with Lean. The ordered Detail arguments
+remain actor, object, event, and time. Both the Member bound and
+Detail-to-Member inclusion remain explicit premises for the same frame.
+The installed build checked the single theorem with an empty axiom
+report and retained the project, input readback, and compiled modules.
+
+The physical V4 CLI accepts an independently pinned reviewed graph CID and
+SHA-256. A current signed source-only replay can return the exact ordered
+occurrence-to-row bindings for the verified corpus package without a
+retained Native attachment. The output records the selected review
+observation. The exercised replay uses signed fictional evidence.
+
+Proof-feedback V3 requires the candidate to preserve each parent success
+on the same validation case and protected metric before TRAIN exactness
+can influence selection. Archived V1 and V2 selections keep their
+original rules. The held-out report now separates per-case retained,
+lost, gained, and neither counts for each facet and includes a joint
+typed-expression and source-binding match against the frozen panel.
+
+The source-conditioned pipeline still needs independent signed statutory
+review for the real Title 10 occurrences. The mathematical proof supplies
+only the authored conditional.

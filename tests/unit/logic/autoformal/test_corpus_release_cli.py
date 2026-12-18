@@ -4141,10 +4141,6 @@ def test_modal_closure_review_cannot_predate_retained_observation(seconds):
 @pytest.mark.parametrize("revoke", [None, "source", "meaning"])
 def test_source_bound_physical_closure_attaches_only_current_modal_component(
         source_bound_physical_modal_retained_handoff, tmp_path, capsys, revoke):
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
-    from ipfs_datasets_py.processors.legal_data import uscode_hf_release as hf
     from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
 
     selection = source_bound_physical_modal_retained_handoff
@@ -4182,7 +4178,16 @@ def test_source_bound_physical_closure_attaches_only_current_modal_component(
     assert selection["handoff"]["proof_usable"] is False
     assert hashlib.sha256(selection["saved_path"].read_bytes()).hexdigest() == selection["saved_sha256"]
 
-    request = selection["packet"]["request"]
+    _assert_verified_corpus_rows(closure, selection["packet"])
+
+
+def _assert_verified_corpus_rows(closure, packet):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from ipfs_datasets_py.processors.legal_data import uscode_hf_release as hf
+
+    request = packet["request"]
     package_row, = [row for row in request["artifacts"] if row["artifact_id"] == request["component"]["hf_package"]]
     package = wire.decode_parent_replay_value_v1(
         package_row["payload"], expected_payload_sha256=package_row["sha256"])
@@ -4201,16 +4206,76 @@ def test_source_bound_physical_closure_attaches_only_current_modal_component(
         "parquet_path": path, "parquet_sha256": hashlib.sha256(parquet).hexdigest(),
         **{name: request["datasets"][0][name] for name in ("repository_id", "revision")},
     }
-    units = selection["packet"]["control"]["kwargs"]["preparation_inputs"]["declaration"]["units"]
+    units = packet["control"]["kwargs"]["preparation_inputs"]["declaration"]["units"]
     assert closure["verified_corpus_row_bindings"] == [{
         **release_row, "unit_id": unit["unit_id"], "document_revision": unit["document_revision"],
         "source_version_cid": unit["source_version"]["record_cid"],
         "source_occurrence_cid": unit["occurrence"]["record_cid"],
     } for unit in units]
-    use_ids = {use["use_unit_id"] for use in selection["packet"]["control"]["graph"]["definition_use_records"]}
+    use_ids = {use["use_unit_id"] for use in packet["control"]["graph"]["definition_use_records"]}
     uses = [binding for binding in closure["verified_corpus_row_bindings"] if binding["unit_id"] in use_ids]
     assert len(uses) == len({binding["source_occurrence_cid"] for binding in uses}) == 2
     assert len({(binding["entry_cid"], binding["record_sha256"]) for binding in uses}) == 1
+
+
+@pytest.mark.parametrize("selection", ["current", "wrong-graph-cid"])
+def test_source_bound_physical_cli_projects_reviewed_corpus_rows_without_native(
+        source_bound_physical_context_packet, tmp_path, capsys, selection):
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    packet = source_bound_physical_context_packet
+    control = packet["control"]
+    selected_cid = (cid("other reviewed graph") if selection == "wrong-graph-cid"
+                    else control["graph"]["record_cid"])
+    args = _source_bound_modal_closure_args(packet, tmp_path)
+    code = cli.main([*args, "--include-declared-eligibility",
+                     "--reviewed-corpus-graph-sha256", control["graph_sha"],
+                     "--reviewed-corpus-graph-cid", selected_cid])
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert captured.err == ""
+    if selection == "wrong-graph-cid":
+        assert code == 1
+        assert "reviewed corpus selection belongs to a different reviewed graph CID or digest" in result["error"]
+        assert "closure" not in result
+        return
+
+    assert code == 0 and result["status"] == "success", result
+    closure = result["closure"]
+    assert closure["request_sha256"] == packet["request_sha256"]
+    assert closure["graph_sha256"] == control["graph_sha"]
+    assert closure["declared_eligibility"]["views"]["reviewed_graph"]["declared_eligible"] is True
+    current = closure["current_review_observation"]
+    assert current["bound_component_identity"] == control["graph"]["admission_record"]["bound_component_identity"]
+    assert closure["reviewed_corpus_graph"] == {
+        "graph_sha256": control["graph_sha"], "graph_cid": selected_cid,
+        "current_review_observation_cid": current["record_cid"],
+    }
+    assert closure["local_source_cache_entity_bindings_verified"] is True
+    assert closure["native_receipt_replayed"] is closure["remote_readback_verified"] is False
+    assert closure["proof_verified"] is closure["admitted"] is closure["release_ready"] is False
+    assert closure["training_mask"] == closure["evaluation_gold_mask"] == 0
+    assert "retained_type_eligibility" not in result
+    _assert_verified_corpus_rows(closure, packet)
+
+
+@pytest.mark.parametrize("selection, reason", [
+    ("partial", "reviewed corpus graph CID and SHA256 must be supplied together"),
+    ("legacy", "reviewed corpus graph selection requires the physical V4 profile"),
+    ("no-current", "reviewed corpus graph selection requires current source-bound review"),
+])
+def test_reviewed_corpus_graph_selection_refuses_incomplete_cli_inputs(tmp_path, capsys, selection, reason):
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    profile = "reviewed-norm-v3-direct" if selection == "legacy" else cli._WHOLE_NORM_V4_PROFILE
+    args = ["validate-closure", "--profile", profile, "--request", str(tmp_path / "unopened"),
+            "--request-sha256", "0" * 64, "--reviewed-corpus-graph-cid", cid("reviewed graph")]
+    if selection != "partial":
+        args += ["--reviewed-corpus-graph-sha256", "0" * 64]
+    assert cli.main(args) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert reason in result["error"]
+    assert "closure" not in result
 
 
 def test_source_bound_physical_closure_refuses_valid_foreign_modal_handoff(

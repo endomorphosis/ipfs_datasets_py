@@ -3344,7 +3344,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         replay_retained_artifacts=False, retained_paired_cache_files=None,
         whole_project_artifact_sha256s=None, law_viewer_readback=None,
         verify_original_law_viewer_readback=None, bound_component_inputs=None,
-        expected_bound_component_inputs_sha256=None, expected_retained_modal_graph=None):
+        expected_bound_component_inputs_sha256=None, expected_retained_modal_graph=None,
+        expected_reviewed_corpus_graph=None):
     """Replay source-only V4 bytes, optionally joining two live observations.
 
     A caller may independently select current trust digests, evaluation time
@@ -3362,8 +3363,11 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
 
     A retained modal handoff can supply its selected graph SHA256 and record
     CID as a pair. Both must match the graph replayed under current review.
-    This selection also returns the verified default-viewer row for each
-    reviewed occurrence, in reviewed unit order.
+    For source-only use, expected_reviewed_corpus_graph takes the same pair
+    independently of any retained modal handoff. Either selection returns the
+    locally verified default-viewer row for each reviewed occurrence, in
+    reviewed unit order. This evidence does not establish remote readback,
+    proof, or corpus admission.
 
     With current review, checked_native may supply an original V5 handle and
     its exact planned whole-norm request, realization, packet and independent
@@ -3395,15 +3399,23 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(checked_native is None, "source-bound physical replay requires its separate Native observer")
     source_options = _physical_bound_source_selection(
         bound_component_inputs, expected_bound_component_inputs_sha256)
-    if expected_retained_modal_graph is not None:
+    graph_selection = None
+    for selected_graph, graph_label in (
+            (expected_retained_modal_graph, "retained modal graph"),
+            (expected_reviewed_corpus_graph, "reviewed corpus graph")):
+        if selected_graph is None:
+            continue
         from . import corpus_contracts as contracts
 
         _need(source_options is not None and current_review is not None
-              and type(expected_retained_modal_graph) is tuple and len(expected_retained_modal_graph) == 2,
-              "a retained modal graph selection requires current source-bound review")
-        graph_sha256, graph_cid = expected_retained_modal_graph
-        contracts.require_sha256(graph_sha256, "selected retained modal graph")
+              and type(selected_graph) is tuple and len(selected_graph) == 2,
+              f"a {graph_label} selection requires current source-bound review")
+        graph_sha256, graph_cid = selected_graph
+        contracts.require_sha256(graph_sha256, "selected " + graph_label)
         contracts.require_cid(graph_cid, "selected reviewed graph CID", codecs=("dag-json",))
+        _need(graph_selection is None or graph_selection == selected_graph,
+              "reviewed corpus and retained modal graph selections differ")
+        graph_selection = selected_graph
     _need((law_viewer_readback is None) == (verify_original_law_viewer_readback is None),
           "law viewer readback requires its separate original-owner verifier")
     if law_viewer_readback is not None:
@@ -3448,9 +3460,11 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         native_selection = None if checked_native is None else _physical_v4_checked_native_selection(checked_native)
 
         def observer(context):
-            if expected_retained_modal_graph is not None:
-                _need((context["pins"]["graph"], context["graph"]["record_cid"]) == expected_retained_modal_graph,
-                      "retained modal eligibility belongs to a different reviewed graph CID or digest")
+            if graph_selection is not None:
+                description = ("reviewed corpus selection" if expected_reviewed_corpus_graph is not None
+                               else "retained modal eligibility")
+                _need((context["pins"]["graph"], context["graph"]["record_cid"]) == graph_selection,
+                      description + " belongs to a different reviewed graph CID or digest")
             review = _observe_physical_v4_current_review(context, selection, source_options=source_options)
             checked = whole_project = None
             if native_selection is not None:
@@ -3473,13 +3487,19 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _native_transport="direct-packet/v1", _observe_checked_context=observer,
         replay_retained_artifacts=replay_retained_artifacts,
         _retained_paired_cache_files=retained_paired_cache_files, _observe_law_viewer=viewer_observer,
-        _include_verified_corpus_row_bindings=expected_retained_modal_graph is not None,
+        _include_verified_corpus_row_bindings=graph_selection is not None,
         **({"_bound_source_options": source_options} if source_options is not None else {}))
     whole_project = None
     if observer is not None:
         _need(len(observations) == 1, "exactly one closed current review observation required")
         review, checked, whole_project = observations[0]
         report["current_review_observation"] = review
+        if expected_reviewed_corpus_graph is not None:
+            report["reviewed_corpus_graph"] = {
+                "graph_sha256": graph_selection[0],
+                "graph_cid": graph_selection[1],
+                "current_review_observation_cid": review["record_cid"],
+            }
         if checked is not None:
             report["checked_native_observation"] = checked
         if whole_project is not None:
