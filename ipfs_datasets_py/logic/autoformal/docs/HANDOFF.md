@@ -12121,6 +12121,11 @@ observed paired estimate visible while leaving promotion and
 noninferiority unavailable. Each scored case is checked against the
 scheduled case identity. These local checks use authored fixtures.
 
+The frozen pilot recheck also requires a score for every scheduled case
+and checks both the case identifier and its content CID. A timed-out
+pilot keeps its terminal record and the mean of completed pilots
+visible while preventing promotion.
+
 ### Preserve proviso scope and bound retained evaluation
 
 The flat compiler now withholds a rule when the typed source marks a
@@ -12211,6 +12216,11 @@ dispatch. Current receipts and retained coverage summaries require a
 consistent command, source file, managed thread count and runtime module.
 The installed Lean fixture retained its exact disk-reuse path.
 
+Proof reuse rechecks the selected context after replaying the cached
+evidence. A changed interpretation or dependency pin withholds the
+receipt. A final envelope check detects any record change during the
+closing context read.
+
 Reviewed training and held-out evaluation can replay a V4 corpus from
 archived physical files. The independent request, graph and review pins
 select the same typed corpus rows after the original Parquet files are
@@ -12269,6 +12279,12 @@ Direct physical V4 release checks now recheck the selected review, viewer
 receipt and archived paired tables at the closing boundary. This keeps
 the returned observation tied to the current caller selection when file
 close or a viewer verifier changes the supplied evidence during replay.
+
+Retained checked corpus replay recomputes the full preparation digest
+from the manifest and executed files. The compiler toolchain and ordered
+obligations must agree with the original preparation and build receipt.
+The archived signed fictional Lean build still replays all 30 conditional
+declarations. Its proof and corpus admission decisions remain pending.
 
 The mixed-sort reconstruction diagnostics replay both retained §7214
 alternatives through the existing sorted relational validator. Each

@@ -3389,6 +3389,7 @@ def _physical_bound_source_selection(bound_component_inputs, expected_bound_comp
 
 def _read_retained_checked_corpus_occurrences(archive):
     from . import corpus_contracts as contracts, legal_corpus_definition_use_native_v2 as native
+    from . import legal_corpus_shared_lake as lake
 
     contracts.require_keys(archive, {"occurrences_raw", "expected_occurrences_sha256", "review_raw",
                                    "checked_project_raw", "packet_files"}, "checked corpus archive")
@@ -3448,11 +3449,36 @@ def _read_retained_checked_corpus_occurrences(archive):
           "retained checked corpus build receipt scope differs")
     sources = {path.removeprefix("executed-inputs/"): raw for path, raw in contents.items()
                if path.startswith("executed-inputs/")}
+    manifest_raw = contents.get("project/corpus-manifest.json")
     _need({name: native._sha(raw) for name, raw in sources.items()}
           == receipt["executed_project_sha256"] == checked["executed_source_sha256"]
-          and all(contents.get("project/" + name) == raw for name, raw in sources.items())
-          and native._sha(contents.get("project/corpus-manifest.json", b"")) == receipt["preparation_manifest_sha256"],
+          and all(contents.get("project/" + name) == raw for name, raw in sources.items()),
           "retained checked corpus executed project bytes differ")
+    manifest = contracts.load_record_bytes(manifest_raw, expected_sha256=receipt["preparation_manifest_sha256"])
+    schema, profile = native._reviewed_physical_realization_preparation_domain(
+        source_bound=True, definition_application_profile=receipt["definition_application_profile"])
+    manifest = contracts.validate_record(manifest, schema=schema,
+        fields=set(manifest) - {"schema", "record_cid", "cid_scope"})
+    preparation = lake.ReviewedPreservationCorpusPreparation(
+        manifest_raw.decode("utf-8"),
+        tuple((name, raw.decode("utf-8")) for name, raw in sorted(sources.items())))
+    _need(lake.reviewed_preservation_corpus_sha256(preparation)
+          == receipt["preparation_full_canonical_sha256"] == checked.get("realization_sha256")
+          == review.get("realization_sha256"), "retained checked corpus preparation commitment differs")
+    toolchain = receipt["toolchain"]
+    _need(manifest["profile"] == profile and manifest["record_cid"] == receipt["preparation_cid"]
+          and type(toolchain) is str and toolchain == checked.get("toolchain") == manifest.get("toolchain")
+          and sources.get("lean-toolchain") == (toolchain + "\n").encode("utf-8")
+          and manifest.get("file_sha256") == checked["executed_source_sha256"]
+          and all(manifest.get(key) == receipt[key] for key in (
+              "units", "module_imports", "expected_modules", "instance_identity_profile",
+              "definition_application_profile")),
+          "retained checked corpus manifest differs from the compiler observation")
+    _need([row["declaration"] for row in checked["obligations"]] == receipt["conditional_theorems"]
+          == receipt["preservation_obligations"] == manifest.get("preservation_obligations")
+          and checked.get("definition_application_obligations") == receipt["definition_application_obligations"]
+          == manifest.get("definition_application_obligations"),
+          "retained checked corpus ordered obligations differ")
     artifacts = {port["path"]: port for port in inventory if port["path"].startswith("compiled/")}
     expected_artifacts = {".lake/build/lib/lean/" + module.replace(".", "/") + ".olean":
                           "compiled/" + module.replace(".", "/") + ".olean" for module in checked["compiled_modules"]}

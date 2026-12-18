@@ -823,41 +823,43 @@ def score_pilot_non_regression(
 
     score_fn = scorer or score_deterministic_case
     records: list[dict[str, object]] = []
+    per_case: dict[str, object] = {}
+    e2e_values: list[float] = []
     for case in ordered:
         if scorer is None:
             raw = score_fn(case, constructor=constructor, realizer=realizer)
         else:
             raw = score_fn(case)
         record = dict(_mapping(raw, "pilot score"))
+        _require(
+            record.get("case_id") == case.case_id and record.get("case_cid") == case.case_cid,
+            f"pilot score does not match scheduled case {case.case_id!r}",
+        )
         for private_key in _PRIVATE_CONTENT_KEYS:
             record.pop(private_key, None)
         records.append(record)
 
-    _unique_case_ids(record.get("case_id") for record in records)
-    e2e_values = [
-        float(_mapping(item.get("losses"), "losses")["end_to_end"])  # type: ignore[index]
-        for item in records
-        if item.get("evaluation_status") == EVAL_STATUS_SEMANTIC_SCORED
-    ]
-    mean_e2e = round(_mean(e2e_values), 12) if e2e_values else FAILURE_LOSS
-    non_regressed = abs(mean_e2e - POST_PLAT_BASELINE_E2E_MEAN) < 1e-9
-    per_case = {
-        str(item["case_id"]): {
-            "end_to_end": float(_mapping(item.get("losses"), "losses")["end_to_end"]),  # type: ignore[index]
-            "forward": float(_mapping(item.get("losses"), "losses")["forward"]),  # type: ignore[index]
-            "cycle": float(_mapping(item.get("losses"), "losses")["cycle"]),  # type: ignore[index]
-            "non_regressed": abs(
-                float(_mapping(item.get("losses"), "losses")["end_to_end"])  # type: ignore[index]
-                - 0.0
-            )
-            < 1e-9
-            or float(_mapping(item.get("losses"), "losses")["end_to_end"])  # type: ignore[index]
-            <= 0.0 + 1e-12,
-            "gates": dict(_mapping(item.get("gates"), "gates")),
-            "evaluation_status": item.get("evaluation_status"),
+        losses = _mapping(record.get("losses"), "pilot losses")
+        status = record.get("evaluation_status")
+        scored = status == EVAL_STATUS_SEMANTIC_SCORED
+        end_to_end = _finite_unit(losses.get("end_to_end"), "pilot losses.end_to_end")
+        if scored:
+            e2e_values.append(end_to_end)
+        per_case[case.case_id] = {
+            "end_to_end": end_to_end,
+            "forward": _finite_unit(losses.get("forward"), "pilot losses.forward"),
+            "cycle": _finite_unit(losses.get("cycle"), "pilot losses.cycle"),
+            "non_regressed": scored and abs(end_to_end) < 1e-9,
+            "gates": dict(_mapping(record.get("gates"), "gates")),
+            "evaluation_status": status,
         }
-        for item in records
-    }
+
+    mean_e2e = round(_mean(e2e_values), 12) if e2e_values else FAILURE_LOSS
+    # Retain the mean of measured pilots for diagnosis, but require all
+    # scheduled pilots to have scores before that mean can permit promotion.
+    non_regressed = (
+        len(e2e_values) == len(ordered) and abs(mean_e2e - POST_PLAT_BASELINE_E2E_MEAN) < 1e-9
+    )
     return {
         "cases": records,
         "mean_end_to_end": mean_e2e,

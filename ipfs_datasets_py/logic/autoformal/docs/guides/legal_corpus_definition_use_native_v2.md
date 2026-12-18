@@ -23,6 +23,14 @@ physical reads close. A change prevents the report from being returned.
 The signed fictional controls exercise changed review observations at file
 close and changed receipt or table selections from the viewer verifier.
 
+For a retained checked corpus, replay rebuilds the preparation digest from
+the manifest and every executed UTF-8 source file. The archived build
+receipt and both linked observations must name that preparation. Replay
+also checks the toolchain, module layout, and ordered preservation and
+definition-application obligations against the manifest. The original
+conditional observation keeps its historical scope and proof authority
+remains pending.
+
 ## Signed physical applications inside a permission
 
 Use the [signed physical V4 component](legal_corpus_graph_exchange.md#physical-graph-and-law-identity)
