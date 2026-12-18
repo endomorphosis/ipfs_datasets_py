@@ -154,6 +154,21 @@ abstain. Freeze the lexicon and predictions before opening reference
 targets. The output is an unreviewed authored-profile candidate;
 statutory qualification still requires independent evidence.
 
+#### Inspect the written clauses before resolving predicates
+
+`inspect_quoted_relational_surface_v1(source_raw, expected_source_sha256=...)`
+uses the same quote-aware scope grammar and takes only the pinned
+source bytes. It returns original character and byte ranges for the
+two binder declarations, the three written clauses, the connector,
+and the literal payload. Written participant mentions carry indices
+in declaration order. Mentions inside the quotation are ignored.
+
+Use these ranges to give a local model separate clause inputs without
+exposing the predicate lexicon or a reference action frame. A surface
+observation can include an unknown predicate phrase. It supplies no
+typed request or ordered argument roles. Apply the existing full-frame
+validator to the model's raw combined output before Lean.
+
 #### Validate decoder actions for this construction
 
 The numerical decoder can emit

@@ -8,6 +8,7 @@ import re
 
 PROFILE = "quoted-scoped-relational-source/v1"
 LEXICON_SCHEMA = "legal-quoted-relational-predicate-lexicon/v1"
+SURFACE_PROFILE = "quoted-scoped-relational-surface/v1"
 MAX_SOURCE_BYTES = 16 * 1024
 MAX_LEXICON_BYTES = 64 * 1024
 MAX_PREDICATES = 64
@@ -90,16 +91,46 @@ def _span(text, start, end):
             "utf8_bytes": [len(text[:start].encode("utf-8")), len(text[:end].encode("utf-8"))]}
 
 
-def _match_atoms(text, frame, binders, entries):
+def _quoted_frame(text):
+    opener, closer = text.find("“"), text.find("”")
+    if (_QUOTE_PLACEHOLDER in text or text.count("“") != 1 or text.count("”") != 1
+            or not 0 <= opener < closer - 1):
+        return None, "expected_one_nonempty_curly_quote"
+    literal = text[opener + 1:closer]
+    if not 0 < len(literal.encode("utf-8")) <= 512 or any(ord(char) < 32 and char not in "\n\r\t" for char in literal):
+        return None, "unsupported_quoted_value"
+    masked = text[:opener] + _QUOTE_PLACEHOLDER * (closer + 1 - opener) + text[closer + 1:]
+    frame = _FRAME.fullmatch(masked)
+    if frame is None:
+        return None, "unsupported_scoped_conditional"
+    phrases = [frame["binder1"], frame["binder2"]]
+    names = [phrase.split(" ")[-1].replace("-", "_") for phrase in phrases]
+    if len(set(names)) != 2 or any(set(phrase.split(" ")) & _LOGICAL_WORDS for phrase in phrases):
+        return None, "ambiguous_binder"
+    return (frame, phrases, names, (opener + 1, closer)), None
+
+
+def _binder_aliases(binders):
     aliases = {}
     for phrase in binders:
         head = phrase.split(" ")[-1]
         name = head.replace("-", "_")
         for alias in (head, phrase):
             if alias in aliases and aliases[alias] != name:
-                return None, "ambiguous_binder"
+                return None
             aliases[alias] = name
-    alternatives = "|".join(map(re.escape, sorted(aliases, key=lambda alias: (-len(alias), alias))))
+    return aliases
+
+
+def _alias_alternatives(aliases):
+    return "|".join(map(re.escape, sorted(aliases, key=lambda alias: (-len(alias), alias))))
+
+
+def _match_atoms(text, frame, binders, entries):
+    aliases = _binder_aliases(binders)
+    if aliases is None:
+        return None, "ambiguous_binder"
+    alternatives = _alias_alternatives(aliases)
     slots = {"{subject}": f"the (?P<subject>{alternatives})",
              "{object}": f"the (?P<object>{alternatives})",
              "{literal}": "(?P<literal>" + _QUOTE_PLACEHOLDER + "+)"}
@@ -165,6 +196,45 @@ def _candidate(atoms, names, operator, value):
     return raw.decode("utf-8"), digest, checked["typed_expression_sha256"]
 
 
+def inspect_quoted_relational_surface_v1(source_raw, *, expected_source_sha256):
+    """Locate written clauses and binder mentions without consulting a predicate lexicon.
+
+    Ranges index the pinned source in Python characters and UTF-8 bytes.
+    Mention indices refer to binder declaration order and say nothing about
+    argument roles. A surface observation carries no typed candidate or authority.
+    """
+    _need(sha256(_SELF.read_bytes()).hexdigest() == _SELF_SHA256, "quoted source owner changed since import")
+    text = _checked_text(source_raw, expected_source_sha256, MAX_SOURCE_BYTES)
+    result = {"schema": SURFACE_PROFILE, "source_sha256": expected_source_sha256,
+              "source_utf8_bytes": len(source_raw), "status": "abstained", "reason": None, "surface": None,
+              "source_semantics_verified": False, "admitted": False, "proof_authority": False,
+              "training_mask": 0, "evaluation_gold_mask": 0}
+    parsed, reason = _quoted_frame(text)
+    if parsed is None:
+        return result | {"reason": reason}
+    frame, phrases, names, payload = parsed
+    aliases = _binder_aliases(phrases)
+    if aliases is None:
+        return result | {"reason": "ambiguous_binder"}
+    mention = re.compile(rf"(?:\A| )the (?P<alias>{_alias_alternatives(aliases)})(?= |\Z)")
+    binder_indices = {name: index for index, name in enumerate(names)}
+    clauses = {}
+    for part in ("guard", "left", "right"):
+        start, end = frame.span(part)
+        mentions = [
+            {"binder_index": binder_indices[aliases[match["alias"]]],
+             "range": _span(text, start + match.start("alias"), start + match.end("alias"))}
+            for match in mention.finditer(frame[part])
+        ]
+        clauses[part] = {"range": _span(text, start, end), "participant_mentions": mentions,
+                         "contains_literal": start <= payload[0] < payload[1] <= end}
+    _need(sha256(_SELF.read_bytes()).hexdigest() == _SELF_SHA256, "quoted source owner changed during inspection")
+    return result | {"status": "observed",
+                     "surface": {"binder_ranges": [_span(text, *frame.span(f"binder{i}")) for i in (1, 2)],
+                                 "clauses": clauses, "cue_range": _span(text, *frame.span("link")),
+                                 "literal_payload_range": _span(text, *payload)}}
+
+
 def prepare_quoted_relational_candidate_v1(source_raw, lexicon_raw, *,
         expected_source_sha256, expected_lexicon_sha256):
     """Parse one exact quote-aware conditional under a reusable independent predicate lexicon.
@@ -183,25 +253,14 @@ def prepare_quoted_relational_candidate_v1(source_raw, lexicon_raw, *,
               "grounding": None, "typed_expression_sha256": None,
               "source_semantics_verified": False, "admitted": False, "proof_authority": False,
               "model_executed": False, "training_mask": 0, "evaluation_gold_mask": 0}
-    opener, closer = text.find("“"), text.find("”")
-    if (_QUOTE_PLACEHOLDER in text or text.count("“") != 1 or text.count("”") != 1
-            or not 0 <= opener < closer - 1):
-        return result | {"reason": "expected_one_nonempty_curly_quote"}
-    literal = text[opener + 1:closer]
-    if not 0 < len(literal.encode("utf-8")) <= 512 or any(ord(char) < 32 and char not in "\n\r\t" for char in literal):
-        return result | {"reason": "unsupported_quoted_value"}
-    masked = text[:opener] + _QUOTE_PLACEHOLDER * (closer + 1 - opener) + text[closer + 1:]
-    frame = _FRAME.fullmatch(masked)
-    if frame is None:
-        return result | {"reason": "unsupported_scoped_conditional"}
-    phrases = [frame["binder1"], frame["binder2"]]
-    names = [phrase.split(" ")[-1].replace("-", "_") for phrase in phrases]
-    if len(set(names)) != 2 or any(set(phrase.split(" ")) & _LOGICAL_WORDS for phrase in phrases):
-        return result | {"reason": "ambiguous_binder"}
+    parsed, reason = _quoted_frame(text)
+    if parsed is None:
+        return result | {"reason": reason}
+    frame, phrases, names, payload = parsed
     atoms, reason = _match_atoms(text, frame, phrases, entries)
     if atoms is None:
         return result | {"reason": reason}
-    raw, digest, expression_digest = _candidate(atoms, names, frame["link"], literal)
+    raw, digest, expression_digest = _candidate(atoms, names, frame["link"], text[slice(*payload)])
     _need(sha256(_SELF.read_bytes()).hexdigest() == _SELF_SHA256, "quoted source owner changed during preparation")
     return result | {"status": "candidate", "request_utf8": raw, "request_sha256": digest,
                      "typed_expression_sha256": expression_digest,
@@ -209,7 +268,8 @@ def prepare_quoted_relational_candidate_v1(source_raw, lexicon_raw, *,
                                               for i, name in enumerate(names, 1)],
                                    "atoms": atoms, "operator": frame["link"],
                                    "operator_range": _span(text, *frame.span("link")),
-                                   "literal_payload_range": _span(text, opener + 1, closer)}}
+                                   "literal_payload_range": _span(text, *payload)}}
 
 
-__all__ = ["LEXICON_SCHEMA", "PROFILE", "prepare_quoted_relational_candidate_v1"]
+__all__ = ["LEXICON_SCHEMA", "PROFILE", "SURFACE_PROFILE",
+           "inspect_quoted_relational_surface_v1", "prepare_quoted_relational_candidate_v1"]

@@ -155,6 +155,23 @@ version. The physical source totals remain at their previous values.
 
 [Same-parent documentary readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-two-exact-59j1-5329-documentary-markup-v01-InC40f8K/CLOSED-independent-5329-same-parent-documentary-requests.json)
 
+## Expose quote-safe clause inputs to local decoders
+
+The source owner now exposes binder declarations, written clause and
+connector ranges, literal location, and unquoted participant mentions
+without a predicate lexicon. Mentions must end at a space or clause
+boundary, so an accented extension of a binder head does not resolve
+to the shorter head. The surface observation has no typed request or
+semantic authority. The existing full-frame checker still validates
+model output before Lean.
+
+The owning cohort passed 166 cases with the installed Lean tests
+enabled. The old and new source owners generated exactly the same
+requests and grounding for all 56 selected fictional sources.
+A factorized model has yet to be fit with the new surface input.
+
+[Surface-only contract tests and exact legacy retention](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/quoted-compositional-learning-A31m1gF6/CLOSED-quoted-surface-inspection.json)
+
 ## Match the complete measured source roster to verified bundles
 
 The current OLRC 119-102 roster and the verified bundle readbacks agree

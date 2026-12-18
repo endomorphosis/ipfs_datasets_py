@@ -122,3 +122,75 @@ def test_independent_pins_and_predicate_only_context_are_required():
     with pytest.raises(ValueError, match="closed predicate phrase"):
         propose(lexicon=LEXICON | {"predicates": [LEXICON["predicates"][0] | {
             "pattern": "{subject} must be connected to {object}"}]})
+
+
+def inspect(source=SOURCE):
+    raw = source.encode()
+    return owner.inspect_quoted_relational_surface_v1(raw, expected_source_sha256=sha(raw))
+
+
+def text_at(source, coordinates):
+    length = coordinates["utf8_bytes"]
+    text = source.encode()[slice(*length)].decode()
+    assert text == source[slice(*coordinates["characters"])]
+    return text
+
+
+def test_surface_offsets_do_not_treat_the_quoted_text_as_syntax_or_participant_mentions():
+    payload = "the probe whenever the control rack. NÓRTH 🛰"
+    source = SOURCE[:SOURCE.index("“") + 1] + payload + SOURCE[SOURCE.index("”"):]
+    result = inspect(source)
+    assert result["schema"] == owner.SURFACE_PROFILE
+    assert result["status"] == "observed" and result["reason"] is None
+    assert result["source_utf8_bytes"] == len(source.encode())
+    assert result["source_semantics_verified"] is result["admitted"] is result["proof_authority"] is False
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+
+    surface = result["surface"]
+    assert [text_at(source, r) for r in surface["binder_ranges"]] == ["sampling probe", "control rack"]
+    assert text_at(source, surface["cue_range"]) == "whenever"
+    assert text_at(source, surface["literal_payload_range"]) == payload
+    assert [c["contains_literal"] for c in surface["clauses"].values()] == [False, True, False]
+    assert [text_at(source, c["range"]) for c in surface["clauses"].values()] == [
+        "the probe is connected to the rack", f"the rack records “{payload}” for the probe",
+        "the rack is approved for the probe",
+    ]
+    observed = [
+        [(m["binder_index"], text_at(source, m["range"])) for m in c["participant_mentions"]]
+        for c in surface["clauses"].values()
+    ]
+    assert observed == [[(0, "probe"), (1, "rack")], [(1, "rack"), (0, "probe")], [(1, "rack"), (0, "probe")]]
+
+
+@pytest.mark.parametrize("unbound", ["rack-like object", "rack\u0301"])
+def test_surface_inspection_neither_resolves_predicates_nor_assigns_argument_roles(unbound):
+    source = SOURCE.replace("the probe is connected to the rack", f"the sampling probe observes the {unbound}")
+    result = inspect(source)
+    assert result["status"] == "observed"
+    assert propose(source)["reason"] == "unmapped_predicate"
+    surface = result["surface"]
+    assert set(surface) == {"binder_ranges", "clauses", "cue_range", "literal_payload_range"}
+    guard = surface["clauses"]["guard"]
+    assert set(guard) == {"range", "participant_mentions", "contains_literal"}
+    mention, = guard["participant_mentions"]
+    assert set(mention) == {"binder_index", "range"}
+    assert mention["binder_index"] == 0 and text_at(source, mention["range"]) == "sampling probe"
+    assert "request_utf8" not in result and "typed_expression_sha256" not in result
+
+
+@pytest.mark.parametrize(("source", "reason"), [
+    (SOURCE.replace("”", ""), "expected_one_nonempty_curly_quote"),
+    (SOURCE.replace("NÓRTH.", "\x00"), "unsupported_quoted_value"),
+    (SOURCE + " Or an unrelated clause.", "unsupported_scoped_conditional"),
+    (SOURCE.replace("control rack", "station probe"), "ambiguous_binder"),
+])
+def test_surface_and_candidate_share_structural_refusals(source, reason):
+    surface = inspect(source)
+    assert surface["status"] == "abstained" and surface["surface"] is None
+    assert surface["reason"] == propose(source)["reason"] == reason
+
+
+def test_surface_requires_independent_byte_pin():
+    raw = SOURCE.encode()
+    with pytest.raises(ValueError, match="independent SHA"):
+        owner.inspect_quoted_relational_surface_v1(raw, expected_source_sha256=sha(raw + b" "))
