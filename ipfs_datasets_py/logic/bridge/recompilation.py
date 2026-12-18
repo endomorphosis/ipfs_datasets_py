@@ -15,6 +15,7 @@ from typing import Any, Final
 
 from ipfs_datasets_py.logic.bridge.decompiler import (
     CANONICAL_DECOMPILER_IDENTITY_CID,
+    _CHANGED_QUOTED_LITERAL,
     _UNSUPPORTED_FROZEN_SURFACE_REASON,
     detect_surface_semantic_differences,
     paraphrase_translation_receipt,
@@ -436,6 +437,15 @@ def _measured_gate_fields(
             preservation_class=TranslationPreservationClass.UNSUPPORTED,
             differences=surface_differences,
             loss=(_UNSUPPORTED_FROZEN_SURFACE_REASON,),
+        )
+    if any(item.get("kind") == _CHANGED_QUOTED_LITERAL for item in surface_differences):
+        return _unadmitted_gate_fields(
+            roundtrip,
+            status=OperationStatus.ABSTAINED,
+            reconstruction_mode=resolved,
+            preservation_class=TranslationPreservationClass.UNSUPPORTED,
+            differences=surface_differences,
+            loss=(_CHANGED_QUOTED_LITERAL,),
         )
 
     if resolved is ReconstructionMode.STRUCTURAL_REVIEW:

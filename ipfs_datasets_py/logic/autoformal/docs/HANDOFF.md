@@ -12331,6 +12331,13 @@ A reviewed incompatible label on the source and formal view of the same currentl
 
 Held-out context checks keep each normalized U.S. Code provision in one split across source editions, releases, and governing instruments. Signed fictional V2 and V3 controls refuse cross-edition overlap before the producer runs and preserve distinct subsection identities.
 
+The current rich-context replay also groups a parent U.S. Code provision
+with its operative descendants in both TRAIN and held-out directions.
+Separate source views can still cover the same subdivision path. The
+check keeps case-sensitive labels, distinct siblings, and signed source
+identities intact. The signed fictional V2 and V3 controls exercise both
+orders before dispatch to the existing producer.
+
 DuckDB proof-cache lookup and insertion also check the supplemental
 assumption and premise slots in a projected legal proof key. A proof
 remains tied to the assumptions in its original envelope. Existing rows
@@ -12341,6 +12348,11 @@ review inputs even if separately attached. Signed fictional V2 and V3
 replays now require independent process evidence before dispatching a
 training or held-out evaluation consumer. Positive fixtures with
 independent process evidence still pass.
+
+Semantic recompilation checks that quoted names and literals match their
+canonical rendering. A changed quoted literal makes the gate abstain even
+when recompilation yields the same IR. Ordinary prose normalization and
+rule reordering still pass the owning controls.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

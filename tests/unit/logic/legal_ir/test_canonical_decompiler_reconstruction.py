@@ -377,3 +377,32 @@ def test_unicode_casefold_collisions_do_not_satisfy_distinct_opaque_actor(actor,
     assert differences, "changed opaque actor cannot become a known frozen surface"
     assert any(item.get("kind") == "dropped_facet" and item.get("facet") == "actor"
         and item.get("value") == actor for item in differences)
+
+
+@pytest.mark.parametrize("quote", ['"', "'", "“"], ids=("double", "single", "curly"))
+@pytest.mark.parametrize("replacement", ["permit A", "Permit  A"], ids=("case", "spacing"))
+def test_surface_detector_preserves_quoted_title_literal(quote, replacement):
+    close = "”" if quote == "“" else quote
+    rule = CanonicalRule("O", "clerk", "file", f"notice titled {quote}Permit A{close}")
+    ir = CanonicalRoundTripIR((rule,))
+    rendered = decompile_rule(rule)
+    candidate = rendered.replace("Permit A", replacement)
+    assert candidate != rendered
+    assert detect_surface_semantic_differences(ir, rendered) == ()
+    assert detect_surface_semantic_differences(ir, candidate) == ({"kind": "changed_quoted_literal"},)
+    ordinary_prose_variant = rendered.replace("Clerk must file", "CLERK  MUST FILE")
+    assert detect_surface_semantic_differences(ir, ordinary_prose_variant) == ()
+
+
+def test_quoted_literal_counts_survive_rule_reordering_and_prose_apostrophes():
+    rules = tuple(
+        CanonicalRule("O", "officer", "file", f"the clerk's copy of '{title}'")
+        for title in ("Permit A", "permit A")
+    )
+    ir = CanonicalRoundTripIR(rules)
+    swapped = " ".join(decompile_rule(rule) for rule in reversed(rules))
+    swapped = swapped.replace("clerk's", "CLERK'S")
+    assert detect_surface_semantic_differences(ir, swapped) == ()
+    duplicated = swapped.replace("'Permit A'", "'permit A'")
+    assert duplicated != swapped
+    assert detect_surface_semantic_differences(ir, duplicated) == ({"kind": "changed_quoted_literal"},)

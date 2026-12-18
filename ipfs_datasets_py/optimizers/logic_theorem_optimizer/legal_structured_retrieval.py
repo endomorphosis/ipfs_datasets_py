@@ -274,6 +274,7 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
         require=_require):
     """Compare signed dependency and source identities independently of split row IDs."""
     from dataclasses import replace
+    import re
 
     from ...processors.legal_data.uscode_identity import logical_occurrence_provision_id, parse_legal_id
     from . import legal_span_consumer_binding as bound
@@ -327,14 +328,38 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
         heldout_sources.add(logical_provision_key(identity[key] for key in source_fields))
     require(not training_sources.intersection(heldout_sources),
              "heldout and TRAIN share a reviewed declared legal source identity")
-    # A U.S. Code citation identifies a provision independently of the source
-    # release and the governing instrument selected for the reviewed use.
+    # A parent provision can disclose a descendant's text even when the
+    # source releases and archived views differ.
     def usc_provisions_without_edition(identities):
-        return {replace(parse_legal_id(provision, strict_qualifiers=True), edition=None).legal_id
-                for *_, provision in identities if provision.startswith("usc:")}
+        exact = set()
+        subdivisions = {}
+        for *_, provision in identities:
+            if not provision.startswith("usc:"):
+                continue
+            identity = replace(parse_legal_id(provision, strict_qualifiers=True), edition=None)
+            exact.add(identity.legal_id)
+            if identity.kind not in ("section", "subsection"):
+                continue
+            section = re.fullmatch(
+                r"([0-9][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*)((?:\([A-Za-z0-9]+\))*)",
+                identity.section,
+            )
+            subsection = identity.subsection or ""
+            if section is None or not re.fullmatch(r"[A-Za-z0-9]*", subsection):
+                continue
+            base, path = section.groups()
+            if subsection:
+                path += f"({subsection})"
+            key = replace(identity, section=base, subsection=None, kind="section").legal_id
+            subdivisions.setdefault(key, set()).add(path)
+        return exact, subdivisions
 
-    require(usc_provisions_without_edition(training_sources).isdisjoint(
-                usc_provisions_without_edition(heldout_sources)),
+    training_exact, training_paths = usc_provisions_without_edition(training_sources)
+    heldout_exact, heldout_paths = usc_provisions_without_edition(heldout_sources)
+    require(training_exact.isdisjoint(heldout_exact) and not any(
+                left.startswith(right) or right.startswith(left)
+                for key in training_paths.keys() & heldout_paths.keys()
+                for left in training_paths[key] for right in heldout_paths[key]),
              "heldout and TRAIN share a reviewed U.S. Code provision across editions or releases")
     # Different raw encodings and nonoverlapping spans can still belong to
     # the same reviewed document. Keep the complete extracted view together.
