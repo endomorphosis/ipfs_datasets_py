@@ -816,6 +816,34 @@ def test_operative_materializer_refuses_a_repeated_section_under_nonoperative_an
         )
 
 
+@pytest.mark.parametrize("nested", [False, True], ids=["repeated-main-identifier", "nested-main-section"])
+def test_physical_source_review_requires_an_unambiguous_main_section(tmp_path, nested):
+    first = f'<section identifier="{SECTION_ID}"><content>Keep the log.</content>'
+    if nested:
+        source = first + '<section identifier="/us/usc/t1/s2"><content>Close the log.</content></section></section>'
+        message = "operative USLM section is nested inside another section"
+    else:
+        source = first + f'</section><section identifier="{SECTION_ID}"><content>Close the log.</content></section>'
+        message = "operative USLM section identifier is repeated in the main text"
+    inputs = _write_inputs(tmp_path, [("usc01.xml", _document(source))])
+    member, = inventory_official_xml_archive(**inputs)["member_inventory"]
+    selectors = [_review_selector(member, row, ("content", None)) for row in member["sections"]]
+    archive = {key: inputs[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")}
+    prepare = corpus_source_review.prepare_olrc_xml_source_review_requests
+    selection_hash = corpus_source_review.olrc_xml_selection_sha256
+    documentary = prepare(**archive, selectors=selectors, expected_selection_sha256=selection_hash(selectors))
+    requests = documentary["preparation"]["requests"]
+    assert [request["source_occurrence"]["span_text"] for request in requests] == ["Keep the log.", "Close the log."]
+    assert len({request["source_occurrence_cid"] for request in requests}) == 2
+    assert all(request["governing_edition"] is request["applicability"] is None for request in requests)
+
+    physical_selectors = selectors[1:] if nested else selectors
+    for selector in physical_selectors:
+        with pytest.raises(UscodeReleaseCatalogError, match=message):
+            prepare(**archive, selectors=[selector], expected_selection_sha256=selection_hash([selector]),
+                    prepare_physical_source=True)
+
+
 def test_review_materializer_keeps_exact_self_closing_lexical_end(tmp_path):
     empty_id = SECTION_ID + "/empty"
     empty = f'<u:content identifier="{empty_id}" data-test=">" />'

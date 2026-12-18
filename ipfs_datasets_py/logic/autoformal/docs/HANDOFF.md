@@ -1,5 +1,24 @@
 # Current handoff
 
+## Keep ambiguous main sections in documentary review
+
+The pinned OLRC reader now checks a selected main section's identifier against
+all main sections in its XML member before preparing operative source. A
+section nested inside another section also requires documentary review. A
+single offered selector cannot resolve a repeated identifier elsewhere in
+the member. The two new physical-preparation tests reproduced the previous
+acceptance, and the full archive suite passed all 133 cases after correction.
+
+The original OLRC 119-102 archive yielded 14 distinct pending documentary
+occurrences for seven repeated identifiers, plus the held parent of §5329.
+The source-review owner replayed all 15 against their original character and
+byte identities. Direct operative replay refused both §3598 occurrences and
+the nested §1 occurrence in Title 25. These packets still require independent
+source and context review. The complete source roster remains 50,847 main
+sections out of 60,444.
+
+[Pending review packets and original byte evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-residual-occurrences-Ozphggz8/held-main-section-review-v01/CLOSED-held-main-section-documentary-review.json) · [Archive suite](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-residual-occurrences-Ozphggz8/identity-gate-green.xml)
+
 ## Publish sealed progress on a recurring schedule
 
 The user timer `autoformalization-progress-backup.timer` checks the durable

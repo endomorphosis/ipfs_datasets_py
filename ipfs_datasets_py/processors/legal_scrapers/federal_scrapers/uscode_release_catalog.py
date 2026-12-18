@@ -2959,6 +2959,10 @@ class _XmlReviewSelection:
                 raise UscodeReleaseCatalogError("operative USLM provision is inside notes or quotation")
             if self.require_operative and any(node[3] is not None for node in self.nodes):
                 raise UscodeReleaseCatalogError("operative USLM provision is status-marked")
+            if (self.require_operative and provision["context"] == "main"
+                    and "section_start_byte" in provision
+                    and any(node[0] == _USLM + "section" for node in self.nodes[:-1])):
+                raise UscodeReleaseCatalogError("operative USLM section is nested inside another section")
             if occurrence in self.documents:
                 raise UscodeReleaseCatalogError("ambiguous physical XML provision")
             span = _XmlReviewRange.start(parser, 0, 0)
@@ -3115,7 +3119,8 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
     concatenation of XML character data for that provision, including whitespace
     and any notes. Select a specific child to isolate a smaller text region.
     Operative selection requires a section body child, with documentary and
-    status-marked scopes excluded.
+    status-marked scopes excluded. A main-section identifier must identify one
+    section throughout the member, and that section must not be nested.
     """
     batch = _xml_review_batch(selectors, require_operative)
     with _open_official_xml_review_archive(release_point, xml_archive, expected_archive_sha256) as replay:
@@ -3222,6 +3227,22 @@ def _materialize_xml_review_batches(archive, entries, archive_ref, canonical, ve
         with archive.open(entry) as xml:
             report = _xml_provisions(xml, entry, archive_sha256=archive_ref["sha256"], title_code=code,
                 version=version, remaining_provisions=_MAX_PROVISIONS, selection=selection)
+        operative_section_ids = {
+            doc.provision["identifier"]
+            for state, selected in groups if state.require_operative
+            for doc in selected.documents.values()
+            if doc.provision["context"] == "main" and "section_start_byte" in doc.provision
+            and doc.provision["identifier"]
+        }
+        if operative_section_ids:
+            # A single offered selector cannot establish uniqueness. Use the
+            # complete parsed member, including main sections outside the batch.
+            counts = Counter(
+                row["identifier"] for row in report["sections"]
+                if row["context"] == "main" and row["identifier"] in operative_section_ids
+            )
+            if any(count > 1 for count in counts.values()):
+                raise UscodeReleaseCatalogError("operative USLM section identifier is repeated in the main text")
         _read_xml_review_member(archive, entry, groups=groups, member_sha256=report["xml_sha256"])
     return [_xml_review_batch_result(state, canonical, archive_ref) for state in states]
 
