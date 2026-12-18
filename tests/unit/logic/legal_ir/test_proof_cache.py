@@ -574,6 +574,8 @@ def _bound_fixture(*, extra_obligation: bool = False,
                    sample: LegalSample | None = None,
                    obligation_id: str = "obligation:fictional-cache",
                    reuse_context_overrides: dict[str, Any] | None = None,
+                   claim_refs: tuple[str, ...] | None = None,
+                   obligation_refs: tuple[str, ...] | None = None,
                    retained_wire: bool = False,
                    artifact: FormalizationArtifact | None = None):
     if sample is None:
@@ -583,7 +585,8 @@ def _bound_fixture(*, extra_obligation: bool = False,
     source_ref = artifact.source_map.sources[0].ref_id
     assumption = Assumption("assumption:fictional-premise", "An explicitly fictional premise.", source_refs=(source_ref,))
     obligation = ProofObligation(obligation_id, "True", assumption_ids=(assumption.assumption_id,),
-                                 logic_family="lean4", source_refs=(source_ref,), metadata={"fixture_only": True})
+                                 logic_family="lean4", metadata={"fixture_only": True},
+                                 source_refs=(source_ref,) if obligation_refs is None else obligation_refs)
     obligations = (obligation,)
     if extra_obligation:
         obligations += (replace(obligation, obligation_id="obligation:unproved-second"),)
@@ -601,7 +604,8 @@ def _bound_fixture(*, extra_obligation: bool = False,
     if reuse_context_overrides is not None:
         context.update(reuse_context_overrides)
     claim = IRClaim(claim_id="claim:fictional-cache", declaration_id=artifact.declaration_id, statement="True",
-        assumptions=artifact.assumptions, obligations=(obligation,), domain="legal", source_refs=(source_ref,),
+        assumptions=artifact.assumptions, obligations=(obligation,), domain="legal",
+        source_refs=(source_ref,) if claim_refs is None else claim_refs,
         metadata={"artifact_digest": artifact.digest, "source_digest": artifact.declaration_digest,
                   "proof_context_digest": stable_digest(context)})
     request_context = deepcopy(context)
@@ -638,6 +642,84 @@ def _bound_fixture(*, extra_obligation: bool = False,
                                           result=result, context=context)
     return artifact, receipt, binding, context
 
+
+
+@pytest.mark.parametrize("entry", ["issue", "cold", "shadow", "migration"])
+@pytest.mark.parametrize("selection", [
+    "selected", "with-context", "foreign-only", "foreign-extra", "context-only", "missing",
+    "two-sources", "partial",
+])
+def test_bound_claim_source_references_follow_the_selected_obligation(tmp_path, entry, selection):
+    """Reissue the entire fictional chain. No stale digest explains a refusal."""
+    sample = _reviewed_fixture(sample_id="fictional-cache-provision", citation="FICTIONAL Test Act 1", section="1")
+    original = _legal_artifact(sample)
+    selected = original.source_map.sources[0]
+    other = replace(selected, ref_id="source:other", source_id="other", source_revision="other",
+                    source_uri="fictional:other", content_sha256="4" * 64)
+    artifact = replace(original, source_map=replace(
+        original.source_map, sources=(*original.source_map.sources, other)))
+    refs = {
+        "selected": (selected.ref_id,),
+        "with-context": (other.ref_id, selected.ref_id),
+        "foreign-only": ("source:unknown",),
+        "foreign-extra": (selected.ref_id, "source:unknown"),
+        "context-only": (other.ref_id,),
+        "missing": (),
+        "two-sources": (other.ref_id, selected.ref_id),
+        "partial": (selected.ref_id,),
+    }[selection]
+    required = (selected.ref_id, other.ref_id) if selection in {"two-sources", "partial"} else (selected.ref_id,)
+    artifact, receipt, binding, context = _bound_fixture(
+        sample=sample, artifact=artifact, claim_refs=refs, obligation_refs=required, retained_wire=True)
+    claim = IRClaim.from_dict(binding["claim"])
+    assert claim.source_refs == refs
+    assert claim.obligations[0].source_refs == required
+    assert claim.digest == receipt.claim_digest == binding["request"]["claim_digest"]
+    assert claim.metadata["artifact_digest"] == artifact.digest
+    supported = selection in {"selected", "with-context", "two-sources"}
+    if entry == "issue":
+        kwargs = {key: binding[key] for key in ("claim", "request", "attempt", "result", "context")}
+        if supported:
+            assert build_legal_proof_binding(artifact, receipt, **kwargs) == binding
+        else:
+            with pytest.raises(LegalProofIntegrityError, match="claim source"):
+                build_legal_proof_binding(artifact, receipt, **kwargs)
+        return
+    record = LegalProofCache(root=tmp_path).put(
+        artifact, profile="claim-source", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,))
+    loaded = LegalProofCache.read_exact(tmp_path, record.content_cid)
+    assert loaded.to_dict() == record.to_dict()
+    if entry == "shadow":
+        spy = _ShadowObservation()
+        cache = LegalProofCache()
+        cache.bind_shadow_repository(spy)
+        cache.put(loaded)
+        row, = spy.writes
+        assert row["legacy_payload"] == record.to_dict()
+        assert row["status"] == ("proved" if supported else "unknown")
+        assert row["kernel_accepted"] is supported
+        return
+    if entry == "migration":
+        from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
+            ProofCacheFamily, RawLegacyRecord, normalize_legacy_record,
+        )
+
+        migrated = normalize_legacy_record(
+            RawLegacyRecord(record_index=1, line_number=1, payload=loaded.to_dict()),
+            family=ProofCacheFamily.LEGAL_IR,
+        )
+        assert migrated.result_payload["proof_bindings"] == record.to_dict()["proof_bindings"]
+        assert migrated.status.value == ("proved" if supported else "candidate")
+        assert migrated.trust_level.value == ("independently_checkable" if supported else "none")
+        return
+    if supported:
+        assert loaded.theorem_receipt_results(expected_context=context) == (receipt,)
+        assert len(loaded._formal_obligation_coverage()["complete_proof_contexts"]) == 1
+    else:
+        with pytest.raises(LegalProofIntegrityError, match="no proved obligation"):
+            loaded.theorem_receipt_results(expected_context=context)
+        assert loaded._formal_obligation_coverage()["complete_proof_contexts"] == []
 
 
 @pytest.mark.parametrize("alias", ["lean", "source", "checked_source"])
@@ -1575,6 +1657,7 @@ def test_artifact_coverage_requires_one_proof_context(variant, projection):
     ("bound-v2-coherent-coverage/v5", True),
     ("bound-v2-coherent-coverage/v6", True),
     ("bound-v2-coherent-coverage/v7", True),
+    ("bound-v2-coherent-coverage/v8", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (

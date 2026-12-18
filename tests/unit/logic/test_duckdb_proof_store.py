@@ -1848,14 +1848,15 @@ def test_legal_shadow_keeps_its_own_source_when_obligation_names_repeat(legal_pr
     _expect_withheld_coverage(damaged)
 
 
-def test_retired_aggregate_cannot_be_relabelled_as_a_standalone_summary(legal_projection_rows):
+@pytest.mark.parametrize("version", ["bound-v2-coherent-coverage/v7", "bound-v2-coherent-coverage/v8"])
+def test_retired_aggregate_cannot_be_relabelled_as_a_standalone_summary(legal_projection_rows, version):
     from dataclasses import replace
 
     row = legal_projection_rows["shadow"]
     scope = row.result_payload.to_dict()
     for name in ("legacy_digest", "content_cid", "content_digest", "profile"):
         del scope[name]
-    old_key = replace(row.key, backend_version="bound-v2-coherent-coverage/v7",
+    old_key = replace(row.key, backend_version=version,
                       property_digest=content_digest(scope))
     _expect_withheld_coverage(replace(row, key=old_key, result_payload=scope, envelope=None, entry_digest=""))
 

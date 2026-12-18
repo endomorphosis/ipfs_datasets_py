@@ -1,5 +1,28 @@
 # Current handoff
 
+## Check the sources of a cached legal claim
+
+For LIR-14 and LIR-15, each new legal proof binding must name every
+source of its selected obligation in the claim. Extra context must come
+from the same artifact's source map. The same rule applies to exact
+receipt reuse, live coverage and migration. Retain the original record
+for inspection if its references are missing or inconsistent.
+
+A fictional obligation depended on two sources. A claim that named
+only one still earned proof credit after the entire chain was reissued.
+Another claim named a source outside the artifact. The selected baseline
+had 20 source failures and two checks for retiring the old aggregate.
+The new coverage version is `bound-v2-coherent-coverage/v9`. Regenerate
+coverage from the underlying record. Keep prior summaries under their
+original keys.
+
+The software selection passed 1,392 cases after restoring 11 tracked
+fixture files. An earlier run had 20 failures from the missing files
+and skipped nine native cases. It exercised one temporary DuckDB test
+under the software runner. The final selection excluded that case and
+the nine native cases. Managed SQL qualification and a new native proof
+remain open. No statutory decision follows from these checks.
+
 ## Compare proof styles on fixed list statements
 
 The [dated list API](guides/uscode_source_coordinates.md#measuring-proof-length-for-dated-lists)
@@ -2135,8 +2158,10 @@ no new native qualification, managed SQL approval or statutory review.
 
 ## One Lean version observation per proof
 
-LIR-14 and LIR-15 use `lean-kernel-verification/v8` for new proofs and
-`bound-v2-coherent-coverage/v8` for current whole-artifact proof coverage.
+LIR-14 and LIR-15 introduced `lean-kernel-verification/v8` for new proofs
+and `bound-v2-coherent-coverage/v8` for whole-artifact proof coverage.
+[Claim source checks](#check-the-sources-of-a-cached-legal-claim) have
+since advanced the aggregate policy independently.
 The generic adapter requires one complete version banner before dispatch
 and checks the same observation when replaying an accepted receipt.
 Four software controls previously let conflicting or split observations

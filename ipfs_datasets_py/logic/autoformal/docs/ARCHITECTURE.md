@@ -406,9 +406,17 @@ stores. Either way the worker and coordinator must agree on both.
 For current reuse the authority configuration in the proved result must
 match the digest of the selected context. Validate and compare a single
 snapshot of the dependency revisions. The coverage projection uses
-`bound-v2-coherent-coverage/v8`. A retained receipt can still be opened
-under its original identity. A missing or different configuration earns
-no current coverage, including after migration.
+`bound-v2-coherent-coverage/v9`. For each binding, the claim's reference
+IDs must contain every source of the selected obligation and all must
+resolve in the same artifact. A claim can also cite a governing definition
+in the artifact's source map. A reference to that definition alone cannot
+stand in for the clause being proved.
+
+A retained receipt can still be opened under its original identity.
+A missing or different configuration or a source mismatch prevents
+current proof credit, including after migration. Regenerate the aggregate
+from the original record. A prior aggregate alone cannot establish
+this check.
 
 The [unified proof store](../../common/duckdb_proof_store.py) checks
 the formal scope both when storing and when reading a positive legal
@@ -1534,7 +1542,10 @@ receipt determines the actual executable and compiler version.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v8` and a result authority configuration digest matching the exact proof context. See [current acceptance rules](HANDOFF.md#one-lean-version-observation-per-proof) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v9`.
+The claim must cover the selected obligation's sources within the artifact.
+The result authority configuration digest must match the exact proof context.
+See [claim source checks](HANDOFF.md#check-the-sources-of-a-cached-legal-claim) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
 
 The Lean request reader passes translation fields to
 `KernelTranslationBinding` with their original JSON types. When supplied,
