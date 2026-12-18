@@ -2183,14 +2183,18 @@ def _attr_controls(rows,frames,vocab):
     return choices,certs,counts
 
 
-def _witness_data(train,validation,parent,frames,local,*,quantities,chain=False,classes=False):
+def _witness_data(train,validation,parent,frames,local,*,quantities,chain=False,classes=False,nouns=False):
     """Share the matched control, per-stage enrollment and trace hashes across decoder tasks."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
 
     def digest(v):
         return feedback.sha(feedback.raw(v))
-    require(sum((chain,quantities,classes))<=1,"ambiguous feedback profile")
-    if classes:
+    require(sum((chain,quantities,classes,nouns))<=1,"ambiguous feedback profile")
+    if nouns:
+        schema,schedule,examples,compare=pairs._NOUN_FIT,pairs._noun_schedule,pairs._noun_examples,_noun_controls
+        assumptions=("All views select the same nonempty bearers. Keep the outer property fixed. "
+                     "A lost or added possible answer differs from opposite truth values.")
+    elif classes:
         schema,schedule,examples,compare=pairs._CLASS_FIT,pairs._class_schedule,pairs._class_examples,_class_controls
         frames=_class_links(local,train)
         assumptions=("Compare opposite reading sets on one proposed shared subject and property, with both "
@@ -2228,11 +2232,15 @@ def _train_witnesses(directory,*,manifest_sha256,partitions,parent_report,parent
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
 
     started=time.monotonic()
-    require(family in ("chain","quantity","attribution","class"),"unknown witness family")
+    require(family in ("chain","quantity","attribution","class","noun"),"unknown witness family")
     chain=family=="chain"
     quantities=family=="quantity"
     classes=family=="class"
-    if classes:
+    nouns=family=="noun"
+    if nouns:
+        spec,read,metrics=pairs._NOUN_FIT,pairs.read_noun_pairs,pairs._noun_metrics
+        key,schema="nominals",_NOUN_UPDATE
+    elif classes:
         spec,read,metrics=pairs._CLASS_FIT,pairs.read_class_pairs,pairs._class_metrics
         key,schema="class_contexts",_CLASS_UPDATE
     elif chain:
@@ -2248,7 +2256,9 @@ def _train_witnesses(directory,*,manifest_sha256,partitions,parent_report,parent
                 split=k,operation=pairs._OPERATIONS[k]) for k in ("train","validation")]
     parent,_=pairs._reopen_copy(parent_report,parent_sha256,manifest_sha256=manifest_sha256,schema=spec)
     require(parent["checkpoint"]["schema"]==aligned.SCHEMA,"choose an aligned continuation")
-    if classes:
+    if nouns:
+        frames=_noun_evidence(directory,manifest_sha256,local,train,valid)
+    elif classes:
         _class_evidence(directory,manifest_sha256,local)
         frames=None
     elif chain:
@@ -2260,7 +2270,7 @@ def _train_witnesses(directory,*,manifest_sha256,partitions,parent_report,parent
     else:
         _,objects,_,frames=_attribution_evidence(directory,manifest_sha256,local)
         del objects
-    batch,choices,certs,summary=_witness_data(train,valid,parent,frames,local,quantities=quantities,chain=chain,classes=classes)
+    batch,choices,certs,summary=_witness_data(train,valid,parent,frames,local,quantities=quantities,chain=chain,classes=classes,nouns=nouns)
     return _train_paired_updates(batch,choices,summary,valid,parent,started=started,library=local[key],
         evidence_sha256=local[key+"_sha256"],parent_sha256=parent_sha256,manifest_sha256=manifest_sha256,
         epochs=epochs,seed=seed,reward_weight=reward_weight,schema=schema,evaluate=metrics,out=out,certificates=certs)
@@ -2279,14 +2289,14 @@ def train_quantity_updates(directory,**inputs):
     return _train_witnesses(directory,family="quantity",**inputs)
 
 
-def _reopen_witnesses(path,digest,*,frames,local,manifest_sha256,train,validation,parents,quantities,chain=False,classes=False):
+def _reopen_witnesses(path,digest,*,frames,local,manifest_sha256,train,validation,parents,quantities,chain=False,classes=False,nouns=False):
     report=_pinned(path,digest)
-    pin=local["class_contexts_sha256" if classes else "modal_chains_sha256" if chain else
+    pin=local["nominals_sha256" if nouns else "class_contexts_sha256" if classes else "modal_chains_sha256" if chain else
               "quantities_sha256" if quantities else "status_arguments_sha256"]
     require(report["evidence_sha256"]==pin,"changed proof feedback")
     parent=_check_update_design(path,report,manifest_sha256,pin,validation,parents,
-                                _CLASS_UPDATE if classes else _CHAIN_UPDATE if chain else _QUANTITY_UPDATE if quantities else _ATTR_MATCHED)
-    batch,_,certs,summary=_witness_data(train,validation,parent,frames,local,quantities=quantities,chain=chain,classes=classes)
+                                _NOUN_UPDATE if nouns else _CLASS_UPDATE if classes else _CHAIN_UPDATE if chain else _QUANTITY_UPDATE if quantities else _ATTR_MATCHED)
+    batch,_,certs,summary=_witness_data(train,validation,parent,frames,local,quantities=quantities,chain=chain,classes=classes,nouns=nouns)
     require(_pinned(path.parent/"certificates.json",summary["certificates_sha256"])==certs,
             "changed contrast witnesses")
     result=_load_update_models(path,report,summary,parent,batch)
@@ -3037,3 +3047,185 @@ def replay_snapshot_feedback(proof, *, proof_sha256, model, model_sha256, coordi
         counts=forecast["counts"], teacher_forced=forecast["teacher_forced"], checked_recipes=positive,
         rejected_controls=negative, policy_updates_reproduced=policy["updates"], native_rerun=False,
         proof_reuse_granted=False, training_authority=False, **pairs._LIMITS)
+
+
+_NOUN_UPDATE = "legal-uslm-open-noun-feedback/v1"
+
+
+def _noun_evidence(directory, manifest_sha256, local, train, validation):
+    """Bind two learning splits to the regenerated source, exclusions and native truth tables."""
+    from collections import Counter
+    from . import uscode_definitions as defs
+    from . import legal_relational_contrast as contrast
+
+    m = _pinned(directory/"manifest.json", manifest_sha256)
+    parents = {k:v for k,v in local.items() if k.endswith("_sha256")}
+    require(m["schema"] == pairs._NOUN_COHORT and m["independent_review_required"] is False
+            and m["parents"] == parents and m["dependencies"] ==
+            {p.__name__:file_sha(Path(p.__file__)) for p in (pairs.source,defs,contrast)},
+            "different noun proof inputs")
+    header,_ = defs.local_nominals(**local)
+    require(header["dispatch"]["observed_sha256"] == m["observed_sha256"]
+            and header["source_archive_sha256"] == m["source_archive_sha256"], "different native noun observations")
+    library = local["nominals"]
+    # Use the same clustering and alias vetoes as preparation. Recompute
+    # exclusions from source occurrences. Never open a held-out split here.
+    pool, streams, counts = [], {}, Counter()
+    def pair(item, direction):
+        key = item["id"],direction
+        if key not in streams:
+            streams[key] = pairs._noun_pair(item,direction)
+        return streams[key]
+    for row in pairs._bound_nouns(library,header):
+        pairs._screen_modal_pair(row,counts,pair,"nominal token budget")
+        pool.append(row)
+    _noun_roster(pool, pair, train, validation, m["decisions"])
+    models = _pinned(library/"models.json", header["files"]["models.json"])
+    require(file_sha(library/"receipt.json")==parents["nominals_sha256"]
+            and file_sha(directory/"manifest.json")==manifest_sha256, "noun evidence changed during replay")
+    return _noun_frames(models)
+
+
+def _noun_roster(pool, pair, train, validation, decisions):
+    import hashlib
+
+    remaining = {"train":iter(train), "validation":iter(validation)}
+    digest = hashlib.sha256()
+    for row,reason in pairs._definition_roster(pool,pair=pair,exposure=pairs._NOUN_EXPOSURE):
+        split = row["split"]
+        digest.update(wire(dict(id=row["id"],split=split,cluster=row["cluster"],decision=reason or "selected")))
+        if not reason and split in remaining:
+            require(wire(next(remaining[split],None))==wire(row), "different selected noun observation")
+    require(train and validation and all(next(rows,None) is None for rows in remaining.values())
+            and digest.hexdigest()==decisions, "incomplete noun exclusions")
+
+
+def _noun_frames(models):
+    """Check the entire finite table before seeking witnesses. Keep vacuous cases out of rewards."""
+    from itertools import product
+    from . import legal_relational_contrast as contrast
+
+    trials = iter(models["trials"])
+    require(models["views"]==list(contrast._NOMINAL_VIEWS)
+            and models["categories"]==list(contrast._CATEGORY_KEYS) and models["meaning_selected"] is False
+            and models["cases"]==len(models["trials"])==1040, "unexpected noun control scope")
+    for n in (1,2):
+        masks = range(1<<n)
+        for h,i,e in product(masks,masks,range(1<<(n*n))):
+            extensions = contrast._nominal_denotations(n,h,i,e)
+            for p in masks:
+                expected = ["".join(str(int(x)) for x in
+                    (not v & ~p, not v & p, bool(v & p), bool(v & ~p))) for v in extensions]
+                record = dict(inputs=[n,h,i,e,p],case=f"n{n}h{h}i{i}r{e}p{p}",extensions=extensions,readings=expected)
+                require(wire(next(trials,None))==wire(record), "different noun finite witness")
+    return {k:models[k] for k in ("categories","views","trials")}
+
+
+def _noun_witness(frames, views, kept, rival):
+    """Separate whole answer sets using a single inhabited selection and the same outer predicate.
+
+    A mixed two-bearer case can expose a dropped or added possibility.
+    Neither that change nor an opposite singleton answer is an unconditional conflict.
+    """
+    require(views in pairs._NOUN_VIEWS.values() and kept!=rival
+            and {kept,rival} <= {"allIn","allOut","someIn","inPossible"}, "unsupported noun comparison")
+    indices = [frames["views"].index(v) for v in views]
+    fields = [[frames["categories"].index(q) for q in pairs._CLASS_READINGS[c]] for c in (kept,rival)]
+    found = {}
+    for trial in frames["trials"]:
+        selected = {trial["extensions"][i] for i in indices}
+        if len(selected)!=1 or 0 in selected:
+            continue
+        a,b = ({trial["readings"][i][j] for i in indices for j in cols} for cols in fields)
+        if a==b:
+            role = "agree_true" if a=={"1"} else "agree_false" if a=={"0"} else "agree_open"
+        elif a>b:
+            role = "lost_alternative"
+        elif b>a:
+            role = "added_alternative"
+        else:
+            role = "only_original" if a=={"1"} else "only_intervention"
+        found.setdefault(role,dict(case=trial["case"],original=sorted(a),intervention=sorted(b)))
+    require(set(found)-{"agree_true","agree_false","agree_open"}, "undistinguished noun readings")
+    return dict(kept=kept, rival=rival, views=views, cases=found, unconditional_conflict=False,
+                governing_predicate_selected=False)
+
+
+def _noun_interventions(row, fields, vocab):
+    """Change only the reading on the way in and only the determiner on the way back."""
+    params = {k:row[k] for k in ("kind","flags","container")}
+    enc,dec = [pairs._noun_stream(row[k],d)[1] for k,d in (("wording","encode"),("term","decode"))]
+    for spelling in ("no ", "each ", "one ", "the "):
+        if fields[0][0].isupper():
+            spelling=spelling.capitalize()
+        text = spelling+"".join(fields[1:5])
+        proposal = pairs.source.nominal_segment(text,**params)
+        if not proposal or proposal["status"]!="hypothesis":
+            continue
+        other = pairs._noun_fields(text,proposal)
+        if other[1:6]!=fields[1:6] or other[-1]==fields[-1]:
+            continue
+        term = pairs.noun_term(fields[:-1]+[other[-1]])
+        try:
+            words = []
+            for value,table,direction,reverse in ((term,enc,"encode","decode"),(text,dec,"decode","encode")):
+                stream,_ = pairs._noun_stream(value,reverse,inputs={s:k for k,s in table.items()})
+                require(pairs._noun_output(stream.split(),direction,table)==value,"changed noun counterfactual")
+                words.append(stream)
+        except ValueError as exc:
+            if str(exc) not in ("nominal token budget","unavailable nominal wording"):
+                raise
+            continue
+        if all(set(s.split())<=vocab for s in words):
+            yield other[-1], dict(term_sha256=sha(term.encode()),wording_sha256=sha(text.encode())), words
+
+
+def _noun_controls(rows, frames, vocab):
+    from collections import Counter
+
+    certs, choices, cache, counts = {}, [], {}, Counter()
+    for row in rows:
+        key = row["id"]
+        kept = row["choice"]
+        fields = pairs.parse_noun_term(row["term"])
+        params = {k:row[k] for k in ("kind","flags","container")}
+        proposal = pairs.source.nominal_segment(row["wording"],**params)
+        require(row["split"]=="train" and key==row["source"] and key not in certs
+                and proposal and proposal["status"]=="hypothesis" and pairs._noun_fields(row["wording"],proposal)==fields
+                and fields[-2:]==[row["relation"],kept] and row["negative"] is (kept=="allOut")
+                and row["views"]==pairs._NOUN_VIEWS[fields[-2]] and row["readings"]==pairs._CLASS_READINGS[kept],
+                "unbound training noun")
+        counts["screened"]+=1
+        certs[key]=entry=dict(row_sha256=sha(wire(row)),comparisons=[])
+        candidates=[]
+        for rival,pins,words in _noun_interventions(row,fields,vocab):
+            slot = tuple(row["views"]),kept,rival
+            if slot not in cache:
+                cache[slot]=_noun_witness(frames,row["views"],kept,rival)
+            candidates.append((dict(cache[slot],**pins),words))
+        # Prefer a polarity contrast and one scope contrast over two changes
+        # of scope. The order of the latter is independent of model scores.
+        chosen=sorted(candidates,key=lambda x:(x[0]["rival"]!="allOut",sha(wire([key,x[0]["rival"]]))))[:2]
+        if len(chosen)<2:
+            entry.update(status="insufficient_witnesses",available=len(chosen))
+            counts["insufficient_witnesses"]+=1
+            continue
+        require(len({c["rival"] for c,_ in chosen})==2, "duplicate noun semantics")
+        entry.update(status="checked",comparisons=[c for c,_ in chosen])
+        counts["used"]+=1
+        counts["negative"]+=int(row["negative"])
+        counts["ambiguous"]+=int(len(row["readings"])>1)
+        counts["multiple_views"]+=int(len(row["views"])>1)
+        for certificate,_ in chosen:
+            counts.update(certificate["cases"].keys())
+        for i,sample in enumerate(pairs._noun_examples([row])):
+            bad=[words[i] for _,words in chosen]
+            require(len({sample["target"],*bad})==3,"duplicate noun intervention")
+            choices.append(dict(id=sample["id"],target=sample["target"],rejected=bad,reward=1.0))
+    require(choices and len(choices)==2*counts["used"],"no witnessed noun interventions")
+    return choices,certs,counts
+
+
+def train_noun_updates(directory, **inputs):
+    """Give feedback for preserving all readings. Governing context remains unresolved."""
+    return _train_witnesses(directory,family="noun",**inputs)

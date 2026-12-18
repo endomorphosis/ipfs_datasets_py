@@ -4764,6 +4764,13 @@ done <<'EOF'
 01 8 1 1729 once -
 02 8 3 1739 once 01
 03 8 9 1749 once 02
+04 16 3 1729 once -
+05 16 6 1739 once 04
+06 16 8 1749 once 05
+07 32 3 1729 once -
+08 32 6 1739 once 07
+09 32 4 1749 uniform 08
+10 32 4 1749 relations 08
 EOF
 ```
 
@@ -4789,8 +4796,90 @@ protected split covers it. Use separate controlled polarity checks.
 The first three width-8 fits used 28,681 parameters. Validation matched
 0, 39 and 82 of 158 examples jointly. Forward matches stayed at 83 over
 the last two fits. Each model retains its failed attempts and two
-32-case controls. A larger model can be compared on this validation set
-before any protected evaluation.
+32-case controls.
+
+The width-16 sequence reached 93, 93 and 122 joint matches. Width 32
+reached 146 then 152. Runs 09 and 10 continued 08 with matched
+exposure counts, both reaching 153. The uniform schedule had
+153 exact forward and 155 reverse. Balancing relation and reading
+types yielded 154 forward and 154 reverse. Respectively 1/3 and 2/3
+topic relations survived both directions. These are validation numbers
+for the open noun constructor. Matching a spelling can leave a wrong
+relation in the term.
+
+[Proof bundle](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/893f86f4bc02f4bb293fdb5a0380c9266601bd96/releases/20261218-uslm-119-102-nominals2-6dbafac4)
+preserves all 16,577 observations and 36 axiom reports. Three portable
+derivatives have distinct hashes. Restoring and reading all 15,537
+occurrences reproduced the source assignments. Use the original
+locally checked receipt for training. The archived proof bundle does
+not silently restore authority to run binaries.
+
+[First eight checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/79882c28de79c6846bb6146f81b389b43c805da6/releases/20261218-uslm-119-102-nouns-13a4f0de)
+and [all twenty fit checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/e34281dccbe4bd5799293364c27a68152990b75f/releases/20261218-uslm-119-102-nouns10-13a4f0de)
+were downloaded at their commit IDs. All ten final states reproduced
+the original predictions, counts and per-direction validation losses.
+The second release includes the first eight without counting them as
+additional fits. Restore by exact digest with `restore-snapshot` and
+`uscode_roundtrip.load_snapshot_checkpoint`. Each continuation starts
+fresh Adam moments. No checkpoint was set as a default.
+
+### Learning from opposite answers and missing alternatives
+
+Use a fixed outer property and the same nonempty set of bearers across
+every applicable view of a phrase. For a single bearer, inclusion and
+existential inclusion agree. For two bearers, exactly one satisfying
+the property makes the answers differ. Replacing a packet containing
+both answers with just one drops an alternative. It does not refute the
+remaining interpretation. Exclusion and existential inclusion give
+opposite answers for a shared property. A shift of context or referent
+could make both accounts consistent. Keep the interpretation open.
+
+`update-nouns` checks the source inventory and all 1,040 finite cases
+against the saved Lean outputs. It rebuilds the exclusion decisions
+before using the same final training batch as each parent. The only
+feedback targets are training occurrences. Each intervention changes
+a reading in an emitted term or changes a determiner in reconstructed
+text. A witness names the same finite assignment for each comparison.
+Every arm uses a fixed seed and order. The control has zero reward
+weight. A third state interpolates the two matched weight sets by half.
+Proof recipes and property bindings are fixed outside this learner.
+It has no proof text channel to exploit with verbosity.
+
+```bash
+noun_updates=()
+while read -r run parent epochs; do
+  report="$WORK/noun-fit-$parent/report.json"
+  dest="$WORK/noun-updates-$run"
+  "${usc[@]}" update-nouns "${noun_pairs[@]}" "${ground[@]}" \
+    --nominals "$WORK/nominals" --nominals-sha256 "$(file_pin "$WORK/nominals/receipt.json")" \
+    --parent-report "$report" --parent-sha256 "$(file_pin "$report")" \
+    --epochs "$epochs" --seed 1769 --reward-weight 0.25 --out "$dest" || exit 1
+  noun_updates+=(--updates "$dest/report.json" "$(file_pin "$dest/report.json")")
+done <<'EOF'
+01 10 2
+02 01 3
+EOF
+```
+
+The final training batch used 3,899 source occurrences, including
+3,542 ambiguous quantifiers, 2,886 multiple-view cases and just two
+negative determiners. Two witnesses in each direction give 15,596
+comparisons. The counts overlap. No independent review is required.
+All feedback is conditional on the grammar, its source cut and the
+fixed finite assignments.
+
+The width-32 parent already ranked all 15,596 pairs correctly.
+The mean training reward increased from 0.98284 to 0.99451 in
+the checked arm and fell to 0.98171 in the matched control. All three
+states reproduced 153 of 158 validation examples jointly. Neither
+the larger training reward nor weight interpolation increased that count.
+
+The earlier width-8 parent ranked 15,413 comparisons correctly and
+had 0 joint validation matches. All three states kept the same ranking
+count. The checked arm increased mean training reward from 0.86011 to
+0.91572. Its joint validation count was 13, compared with 14 for both
+the control and the blend. Report these as two distinct development
+comparisons. The higher reward does not establish a general improvement.
 
 ## Training on quantitative expressions
 

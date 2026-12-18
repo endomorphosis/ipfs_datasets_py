@@ -325,14 +325,24 @@ def release_main(argv: list[str]) -> int:
     offline = commands.add_parser("check-snapshot-feedback", help="reconstruct archived train forecasts and rewards")
     nominals = commands.add_parser("nominals", help="compare noun restrictions in the locally rebuilt corpus")
     nouns = commands.add_parser("noun-pairs", help="join the locally rebuilt noun alternatives to source splits")
-    for selector in (nominals,nouns):
+    nupdate = commands.add_parser("update-nouns", help="learn from checked counterfactual noun readings")
+    for selector in (nominals,nouns,nupdate):
         selector.add_argument("--rebuilt", type=Path, required=True)
         selector.add_argument("--rebuilt-sha256", required=True)
         selector.add_argument("--lake", type=Path, required=True)
-    nouns.add_argument("--nominals", type=Path, required=True)
-    nouns.add_argument("--nominals-sha256", required=True)
+    for selector in (nouns,nupdate):
+        selector.add_argument("--nominals", type=Path, required=True)
+        selector.add_argument("--nominals-sha256", required=True)
+    nupdate.add_argument("--pairs",type=Path,required=True)
+    nupdate.add_argument("--pairs-sha256",required=True)
+    def noun_options():
+        return dict(proof=args.proof, proof_sha256=args.proof_sha256, coordinates=args.coordinates,
+                    coordinates_sha256=args.coordinates_sha256, projections=args.projections,
+                    projections_sha256=args.projections_sha256, rebuilt=args.rebuilt,
+                    rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
+                    nominals=args.nominals, nominals_sha256=args.nominals_sha256)
     nominals.add_argument("--out", type=Path, required=True)
-    for selector in (join, offline, nominals, nouns):
+    for selector in (join, offline, nominals, nouns, nupdate):
         for kind in ("proof", "coordinates", "projections"):
             selector.add_argument("--" + kind, type=Path, required=True)
             selector.add_argument("--" + kind + "-sha256", required=True)
@@ -577,7 +587,7 @@ def release_main(argv: list[str]) -> int:
         cmd.add_argument("--seed",type=int,default=1729)
     cfit.add_argument("--schedule",choices=("once","uniform","alternatives","length"),default="once")
     gfit.add_argument("--schedule",choices=("once","uniform","polarity","readings","articles","verbs"),default="once")
-    for command in (nouns, nfit, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
+    for command in (nouns, nfit, nupdate, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
                     apairs, afit, aruns, spairs, sfit, sruns):
         command.add_argument("--corpus", type=Path, required=True)
         command.add_argument("--source-census", type=Path, required=True)
@@ -1066,11 +1076,12 @@ def release_main(argv: list[str]) -> int:
                  prepare=True)
     class_update=commands.add_parser("update-classes",help="learn from conditional class conflicts and witnesses")
     class_inputs(class_update)
-    class_update.add_argument("--parent-report",type=Path,required=True)
-    class_update.add_argument("--parent-sha256",required=True)
-    class_update.add_argument("--epochs",type=int,default=1)
-    class_update.add_argument("--seed",type=int,default=1729)
-    class_update.add_argument("--reward-weight",type=float,default=0.1)
+    for cmd in (class_update,nupdate):
+        cmd.add_argument("--parent-report",type=Path,required=True)
+        cmd.add_argument("--parent-sha256",required=True)
+        cmd.add_argument("--epochs",type=int,default=1)
+        cmd.add_argument("--seed",type=int,default=1729)
+        cmd.add_argument("--reward-weight",type=float,default=0.1)
     for name in ("prove-class-strategies","learn-class-strategies"):
         cmd=commands.add_parser(name,help="check or reuse alternative proofs for classification expressions")
         class_inputs(cmd)
@@ -1795,7 +1806,7 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"counts":result["counts"],
                     "passed":result["passed"],"axiom_reports":result["axiom_reports"]}))
                 return int(not result["passed"])
-        if args.command in ("update-actions","update-attributions","update-quantities","update-chains","update-classes"):
+        if args.command in ("update-actions","update-attributions","update-quantities","update-chains","update-classes","update-nouns"):
             from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
             with acquire_resource_lease(ResourceLane.TRAINER,cpu_slots=1,memory_mb=13500,
                                         child_process_slots=1,timeout=180):
@@ -1803,7 +1814,8 @@ def release_main(argv: list[str]) -> int:
                 torch.set_num_threads(1)
                 _,partitions = uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
                         inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
-                update,options={"update-classes":(feedback.train_class_updates,class_options),
+                update,options={"update-nouns":(feedback.train_noun_updates,noun_options),
+                                "update-classes":(feedback.train_class_updates,class_options),
                                 "update-chains":(feedback.train_chain_updates,chain_options),
                                 "update-quantities":(feedback.train_quantity_updates,quantity_options),
                                 "update-actions":(feedback.train_action_updates,action_options),
@@ -2053,11 +2065,7 @@ def release_main(argv: list[str]) -> int:
                                         child_process_slots=0,timeout=600):
                 _,partitions=uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
                     inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
-                result=pairs.prepare_noun_pairs(proof=args.proof, proof_sha256=args.proof_sha256,
-                    coordinates=args.coordinates, coordinates_sha256=args.coordinates_sha256,
-                    projections=args.projections, projections_sha256=args.projections_sha256,
-                    rebuilt=args.rebuilt, rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
-                    nominals=args.nominals, nominals_sha256=args.nominals_sha256,partitions=partitions,out=args.out)
+                result=pairs.prepare_noun_pairs(**noun_options(),partitions=partitions,out=args.out)
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"manifest.json"),"counts":result["counts"]}))
                 return 0
         if args.command=="class-pairs":

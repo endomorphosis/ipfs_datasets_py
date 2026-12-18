@@ -313,8 +313,11 @@ Keep the source rebuild separate from rederiving projections in a newer checkout
 
 [Train the noun constructor](guides/uscode_source_coordinates.md#learning-noun-alternatives-in-both-directions)
 using `noun-pairs` and `fit-nouns` on the frozen split. Keep all fits
-and the proof receipt together. The first width-8 runs reached 82/158
-joint validation matches. The second isolated checkout regenerated
+and the proof receipt together. The ten fits reached 153/158 joint
+validation matches. The pinned releases in the guide restored all
+twenty checkpoint stages. [Compare the checked updates](guides/uscode_source_coordinates.md#learning-from-opposite-answers-and-missing-alternatives)
+using `update-nouns`. Dropping a possible interpretation differs from a
+contradiction. The second isolated checkout regenerated
 identical sources and native observation hashes for the 16,577-row
 proof input. This was a replay of the evidence without a fresh compile.
 

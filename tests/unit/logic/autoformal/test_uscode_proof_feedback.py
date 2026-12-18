@@ -1000,3 +1000,110 @@ def test_snapshot_policy_respects_source_bound_and_order():
         replay([observations[0], observations[0]])
     with pytest.raises(ValueError, match="foreign"):
         replay([(dict(observations[0][0], split="holdout"), votes, [])])
+
+
+def _noun_case(text="A tomato of a plant;", key="n"):
+    p=pr.pairs
+    context=dict(kind="f",flags=0,container="content")
+    q=p.source.nominal_segment(text,**context)
+    assert q["status"]=="hypothesis"
+    fields=p._noun_fields(text,q)
+    kind,choice=fields[-2:]
+    return dict(id=key,source=key,member="eligible.xml",split="train",wording=text,normalized=text,
+                term=p.noun_term(fields),views=p._NOUN_VIEWS[kind],choice=choice,negative=choice=="allOut",
+                readings=q["readings"],relation=kind,**context)
+
+
+@pytest.fixture(scope="module")
+def noun_models():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    records={k:dict(request_sha256=c.sha(c._attachment_request(k)),description_logic=c._ATTACHMENT_CLASSES.get(k))
+             for k in (*c._NOMINAL_LINKS,"restrict","subtract")}
+    return c._nominal_controls(records)
+
+
+def test_noun_witness_rejects_altered_native_table(noun_models):
+    from copy import deepcopy
+    for field,value in (("cases",1039),("meaning_selected",True),("views",noun_models["views"][::-1])):
+        with pytest.raises(ValueError):
+            pr._noun_frames(dict(noun_models,**{field:value}))
+    for field, value in (("readings",["0000"]*6),("case","synthetic"),("extensions",[0]*6),("inputs",[1]*5)):
+        changed=deepcopy(noun_models)
+        changed["trials"][-1][field]=value
+        with pytest.raises(ValueError,match="finite witness"):
+            pr._noun_frames(changed)
+
+
+@pytest.mark.parametrize("relation",["bare","relative","excepted","complement","topic","agent"])
+def test_noun_witness_preserves_agreement_scope_and_nonempty_selection(noun_models,relation):
+    p=pr.pairs
+    frames=pr._noun_frames(noun_models)
+    views=p._NOUN_VIEWS[relation]
+    indices=[frames["views"].index(k) for k in views]
+    table={c["case"]:c for c in frames["trials"]}
+    def compare(a,b):
+        c=pr._noun_witness(frames,views,a,b)
+        assert not c["unconditional_conflict"] and not c["governing_predicate_selected"]
+        for record in c["cases"].values():
+            t=table[record["case"]]
+            assert len({t["extensions"][i] for i in indices})==1 and t["extensions"][indices[0]]>0
+        return c["cases"]
+    for choice in ("allIn","someIn"):
+        drop=compare("inPossible",choice)
+        assert set(drop)=={"agree_true","agree_false","lost_alternative"}
+        assert drop["lost_alternative"]["original"]==["0","1"]
+        assert compare(choice,"inPossible")["added_alternative"]["intervention"]==["0","1"]
+    assert set(compare("allIn","allOut"))=={"only_original","only_intervention","agree_false"}
+    assert set(compare("someIn","allOut"))=={"only_original","only_intervention"}
+    with pytest.raises(ValueError):
+        pr._noun_witness(frames,views,"allIn","allIn")
+    with pytest.raises(ValueError,match="undistinguished"):
+        pr._noun_witness(dict(frames,trials=frames["trials"][:1]),views,"allIn","allOut")
+
+
+def test_noun_choices_change_only_the_checked_reading_or_determiner(noun_models):
+    p=pr.pairs
+    frames=pr._noun_frames(noun_models)
+    rows=[_noun_case(),_noun_case("No vegetable other than the tomato;","x"),
+          _noun_case("One tomato;","y"),_noun_case("Any fruit of a tree;","z")]
+    vocab=set(p._NOUN_WORDS.values())|{"read"+k for k in p._CLASS_READINGS}
+    for pair in p._noun_examples(rows):
+        vocab.update(pair["source"].split()+pair["target"].split())
+    samples,certs,counts=pr._noun_controls(rows,frames,vocab)
+    assert counts["used"]==len(rows) and counts["negative"]==counts["ambiguous"]==1
+    assert len(samples)==2*len(rows) and len(certs)==len(rows)
+    for i,row in enumerate(rows):
+        cert=certs[row["id"]]
+        assert cert["status"]=="checked" and cert["row_sha256"]==pr.sha(pr.wire(row))
+        for j,triple in enumerate(samples[i*2:i*2+2]):
+            assert len({triple["target"],*triple["rejected"]})==3
+            for bad,c in zip(triple["rejected"],cert["comparisons"],strict=True):
+                assert c["kept"]!=c["rival"]
+                if j:
+                    assert bad.split()[1:]==triple["target"].split()[1:]
+                else:
+                    assert bad.split()[:-1]==triple["target"].split()[:-1]
+    for field,value in (("id","x"),("split","holdout"),("negative",True),("views",["base"]),
+                        ("readings",["inside"]),("wording","A tomato."),("relation","topic")):
+        with pytest.raises(ValueError):
+            pr._noun_controls([dict(rows[0],**{field:value})],frames,vocab)
+    with pytest.raises(ValueError):
+        pr._noun_controls(rows[:1]*2,frames,vocab)
+    with pytest.raises(ValueError,match="no witnessed"):
+        pr._noun_controls(rows,frames,set())
+
+
+def test_noun_reward_recomputes_exclusions_and_order():
+    p=pr.pairs
+    first=_noun_case()
+    second=dict(_noun_case("Every vessel;","u"),split="validation")
+    excluded=dict(first,id="m",source="m")
+    pool=[first,second,excluded]
+    decisions=[pr.wire(dict(id=r["id"],split=r["split"],cluster=r["cluster"],decision=why or "selected"))
+               for r,why in p._definition_roster(pool,pair=p._noun_pair,exposure=p._NOUN_EXPOSURE)]
+    pin=pr.sha(b"".join(decisions))
+    pr._noun_roster(pool,p._noun_pair,[first],[second],pin)
+    for rows,expected in (([excluded],pin),([first,first],pin),([first],"0"*64),([],pin),
+                          ([dict(first,source_sha256="unbound")],pin)):
+        with pytest.raises(ValueError):
+            pr._noun_roster(pool,p._noun_pair,rows,[second],expected)

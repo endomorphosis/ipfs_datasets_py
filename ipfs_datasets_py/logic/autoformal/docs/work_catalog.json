@@ -674,7 +674,8 @@
         "train_class_updates",
         "prove_class_strategies",
         "learn_class_strategies",
-        "replay_snapshot_feedback"
+        "replay_snapshot_feedback",
+        "train_noun_updates"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"
