@@ -1,0 +1,12 @@
+[Unit]
+Description=Publish sealed legal autoformalization backups
+
+[Service]
+Type=oneshot
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=GIT_TERMINAL_PROMPT=0
+Environment=PATH=/usr/local/bin:/usr/bin:/bin:%h/.local/bin
+EnvironmentFile=%h/.config/autoformalization-progress-backup.env
+ExecStart=%h/.local/bin/python %h/.local/share/autoformalization-progress-backup/scripts/ops/legal_ir/backup_autoformalization_progress.py --state ${BACKUP_STATE} --github-lock ${BACKUP_GITHUB_LOCK} --execute
+TimeoutStartSec=45min
