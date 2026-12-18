@@ -2479,3 +2479,53 @@ def test_reviewed_v2_aliased_extracted_view_cannot_create_second_use(owner, revi
         owner.prepare_reviewed_norm_admission_v2(case["declaration"], **reviewed_prepare_arguments_v2(case))
     with pytest.raises(ValueError, match="unsupported source-view alignment"):
         assess_reviewed_fixture_v2(owner, case)
+
+
+def assert_reviewed_dependency_evidence_observation(case, assess_case, artifact_field, observation):
+    """Exercise the signed review with matching, missing, and contradictory bytes."""
+    selected, donor = case["declaration"]["units"][1], case["declaration"]["units"][0]
+    identity = selected[artifact_field]
+    if artifact_field == "source_artifact_id":
+        expected = norm._wire(selected["source_version"])
+        other = norm._wire(donor["source_version"])
+    else:
+        expected = case["relational_inputs"][selected["unit_id"]]["request_raw"]
+        other = case["relational_inputs"][donor["unit_id"]]["request_raw"]
+    assert sha(expected) == case["observed_artifacts"][identity]
+    assert sha(other) == case["observed_artifacts"][donor[artifact_field]]
+    assert sha(other) != sha(expected)
+
+    evidence = dict(case["evidence"])
+    assert identity not in evidence
+    if observation == "matching":
+        evidence[identity] = expected
+    elif observation == "different_reviewed_unit":
+        evidence[identity] = other
+    report = assess_case(evidence_artifacts=evidence)
+    authority = report["review_authority"]
+    assert all(review["status"] == "authenticated" for review in authority["reviews"])
+    assert authority["evidence_artifact_sha256s"].get(identity) == (
+        sha(evidence[identity]) if identity in evidence else None
+    )
+    assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+    assert not report["Lean_admitted"] and not report["proof_authority"]
+    if observation == "different_reviewed_unit":
+        assert report["semantic_use_eligible"] is False
+        assert report["permitted_uses"] == []
+        assert report["blockers"] == ["supplied_source_or_ir_dependency_bytes_changed"]
+    else:
+        assert report["semantic_use_eligible"] is True
+        assert report["permitted_uses"] == case["declaration"]["permitted_uses"]
+        assert report["blockers"] == []
+
+
+@pytest.mark.parametrize("artifact_field", ["source_artifact_id", "ir_artifact_id"])
+@pytest.mark.parametrize("observation", ["matching", "omitted", "different_reviewed_unit"])
+def test_reviewed_v2_reconciles_supplied_source_or_ir_dependency_bytes(
+    owner, reviewed_case_v2, artifact_field, observation,
+):
+    case = reviewed_case_v2
+    assert_reviewed_dependency_evidence_observation(
+        case, lambda **kwargs: assess_reviewed_fixture_v2(owner, case, **kwargs),
+        artifact_field, observation,
+    )

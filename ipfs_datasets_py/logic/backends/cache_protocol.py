@@ -587,6 +587,12 @@ class VerificationCacheEntry:
             raise VerificationCacheError(
                 "from_typed_result requires a TypedBackendResult"
             )
+        if not isinstance(key, VerificationCacheKey):
+            raise VerificationCacheError("entry.key must be a VerificationCacheKey")
+        if result.backend_id != key.backend_id:
+            raise VerificationCacheIntegrityError("result backend_id does not match the cache key")
+        if result.backend_version != key.backend_version:
+            raise VerificationCacheIntegrityError("result backend_version does not match the cache key")
         ceiling = result.translation_ceiling
         if evidence_authority is None:
             resolved_evidence = ceiling

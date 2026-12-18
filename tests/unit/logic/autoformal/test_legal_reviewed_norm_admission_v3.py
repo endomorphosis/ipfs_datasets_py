@@ -2194,3 +2194,15 @@ def test_reviewed_v3_checks_supplied_cross_reference_dependency_bytes(sibling, m
         assert assessment["blockers"] == []
     assert assessment["fixture_only"]
     assert assessment["training_mask"] == assessment["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize("artifact_field", ["source_artifact_id", "ir_artifact_id"])
+@pytest.mark.parametrize("observation", ["matching", "omitted", "different_reviewed_unit"])
+def test_reviewed_v3_reconciles_supplied_source_or_ir_dependency_bytes(
+    sibling, mixed_case, artifact_field, observation,
+):
+    case = mixed_case
+    fixture.assert_reviewed_dependency_evidence_observation(
+        case, lambda **kwargs: assess(sibling, case, **kwargs),
+        artifact_field, observation,
+    )

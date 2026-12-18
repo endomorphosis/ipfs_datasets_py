@@ -78,8 +78,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-and-purpose/v27"
-"""Preserve supported modal forms and purpose clauses, with source-bound quoted cues."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-and-purpose/v28"
+"""Preserve quoted cues and refuse terminal coordinated predicates."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -832,9 +832,7 @@ def _unrepresented_actor_coordination(
     )
 
 
-def _unrepresented_action_coordination(
-    value: object, first_verb: object, actions: Sequence[str],
-) -> bool:
+def _unrepresented_action_coordination(value: object, actions: Sequence[str]) -> bool:
     """Locate an additional predicate in the typed action under one modal."""
     text = _clean_text(" ".join(_flatten_strings(value)))
     connectors = tuple(_ACTION_COORDINATION_RE.finditer(text))
@@ -845,15 +843,14 @@ def _unrepresented_action_coordination(
 
     quoted = _quoted_mask(text)
     verbs = {_readable_atom_key(action) for action in actions}
-    first = _readable_atom_key(_clean_text(first_verb))
     for match in connectors:
         if any(quoted[match.start():match.end()]):
             continue
         tail = _readable_atom_key(text[match.end():])
         if tail and (
             match["sequence"]
+            or tail in verbs
             or any(tail.startswith(verb + " ") for verb in verbs)
-            or (tail in verbs and _readable_atom_key(text[:match.start()]) == first)
         ):
             return True
     return False
@@ -1084,7 +1081,7 @@ def _project_legal_norms(
             ))
             continue
         action_verb = data.get("action_verb")
-        if _unrepresented_action_coordination(action_text, action_verb, action_atoms):
+        if _unrepresented_action_coordination(action_text, action_atoms):
             unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             unsupported.append(_UnsupportedProjection(
                 code="typed_deontic.unrepresented_action_coordination",
