@@ -21,6 +21,14 @@ structural holds. Independent source and context review remains pending.
 [Section 1395ww readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-1395ww-scoped-streaming-7MEntBS3/CLOSED-independent-1395ww-complete-custody-and-eight-row-transports.json)
 [Test results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-1395ww-scoped-streaming-7MEntBS3/ordinary-v03-junit.xml)
 
+For the structural hold at 42 U.S.C. §6914a, the printed label is
+inside the `heading` of a direct `level` immediately after its
+introducing `chapeau`. The documentary reader preserved both adjacent
+occurrences in one exact source version and reopened both pending
+review requests. The strict body selector still holds this shape.
+
+[Documentary review requests and readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-6914a-exact-unclassified-child-W8Cvm4Vm/CLOSED-6914a-two-pending-documentary-review-requests.json)
+
 ## Preserve ranked proof authority through later failures
 
 Installed Lean accepted the 67-byte fictional LegalIR proof, rejected
