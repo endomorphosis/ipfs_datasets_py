@@ -1284,14 +1284,16 @@ class DaemonResourceReservation:
         if self._record is not None and self._record["status"] != "released":
             try:
                 try:
-                    self._retain("context_failed" if exc_type else "explicit_release_required")
+                    with self._admission_cleanup_scope():
+                        self._retain("context_failed" if exc_type else "explicit_release_required")
                 except BaseException as cleanup:
                     self._remember_cleanup_failure('failure_retention', cleanup)
                     raise
                 finally:
                     try:
                         if self._lease is not None and not _group_usage(self._child)["live_processes"]:
-                            self._lease.release()
+                            with self._admission_cleanup_scope():
+                                self._lease.release()
                     except BaseException as cleanup:
                         self._remember_cleanup_failure('native_release', cleanup)
                         raise

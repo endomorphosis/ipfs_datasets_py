@@ -1,5 +1,16 @@
 # Current handoff
 
+## Close timed-out decoder leases within their original cleanup window
+
+When decoder work reaches its deadline, the reservation context uses its
+existing cleanup window to retain failed outputs and release a stopped
+child's native lease. The original work deadline still governs execution.
+The context preserves the primary failure and records cleanup errors if the
+cleanup window has also expired.
+
+The regression cases cover ordinary exit, a primary failure, and an
+expired cleanup window. They use temporary scheduler and disk ledgers.
+
 ## Verify physical corpus provenance in normal V12 inference
 
 Source-bound heldout evaluation accepts an optional
