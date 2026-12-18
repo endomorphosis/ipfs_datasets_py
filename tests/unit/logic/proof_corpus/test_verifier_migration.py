@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,7 @@ from ipfs_datasets_py.logic.proof_corpus.verifier import (
     SELECTED_EVIDENCE_PACK_INTERFACE,
     AttestedProofVerifier,
     ConsumerVerificationReceipt,
+    ProofVerifierIntegrityError,
     SelectedEvidenceItem,
     SelectedEvidencePack,
     VerificationStatus,
@@ -308,6 +310,77 @@ def test_honest_pack_receipt_grants_authority() -> None:
     assert bound.receipt.content_cid == receipt.content_cid
     receipt.verify_integrity()
     bound.verify_integrity()
+
+
+@pytest.mark.parametrize("attachment", ["typed", "wire"])
+def test_pack_receipt_binding_refuses_a_receipt_for_another_selection(attachment: str) -> None:
+    context = _context()
+    verifier = AttestedProofVerifier(context=context)
+    first = SelectedEvidencePack(items=(_honest_item(),), context=context)
+    second = SelectedEvidencePack(
+        items=(_honest_item(native_proof_bytes=_native_proof("second-selection")),),
+        context=context,
+    )
+    bound, first_receipt = verifier.verify_pack(first)
+    _, second_receipt = verifier.verify_pack(second)
+    assert first_receipt.grants_authority and second_receipt.grants_authority
+    assert first_receipt.pack_digest != second_receipt.pack_digest
+    assert first_receipt.item_results[0].envelope_cid != second_receipt.item_results[0].envelope_cid
+    assert first.with_receipt(first_receipt).to_dict() == bound.to_dict()
+    assert SelectedEvidencePack.from_dict(bound.to_dict()).verify_integrity().to_dict() == bound.to_dict()
+
+    with pytest.raises(ProofVerifierIntegrityError, match="receipt pack_digest"):
+        if attachment == "typed":
+            first.with_receipt(second_receipt)
+        else:
+            SelectedEvidencePack.from_dict({
+                "items": [item.to_dict() for item in first.items],
+                "context": context.to_dict(),
+                "receipt": second_receipt.to_dict(),
+            })
+
+
+def test_pack_receipt_binding_requires_exact_ordered_item_results() -> None:
+    context = _context()
+    items = (_honest_item(), _honest_item(native_proof_bytes=_native_proof("second-item")))
+    pack = SelectedEvidencePack(items=items, context=context)
+    _, receipt = AttestedProofVerifier(context=context).verify_pack(pack)
+    assert receipt.grants_authority
+    reversed_results = replace(
+        receipt, item_results=receipt.item_results[::-1], content_digest="", content_cid="",
+    )
+    assert reversed_results.pack_digest == pack.content_digest
+
+    with pytest.raises(ProofVerifierIntegrityError, match="receipt item results"):
+        pack.with_receipt(reversed_results)
+
+
+def test_pack_receipt_binding_reverification_keeps_the_original_selection_identity() -> None:
+    context = _context()
+    pack = SelectedEvidencePack(items=(_honest_item(),), context=context)
+    verifier = AttestedProofVerifier(context=context)
+    bound, first_receipt = verifier.verify_pack(pack)
+    restored = SelectedEvidencePack.from_dict(bound.to_dict())
+    rebound, second_receipt = verifier.verify_pack(restored)
+
+    assert first_receipt.pack_digest == second_receipt.pack_digest == pack.content_digest
+    assert first_receipt == second_receipt
+    assert rebound.to_dict() == bound.to_dict()
+
+
+def test_pack_receipt_binding_preserves_the_independent_consumer_context() -> None:
+    presented_context = _context()
+    consumer_context = _context(at_time="2026-07-01T00:00:00Z")
+    pack = SelectedEvidencePack(items=(_honest_item(),), context=presented_context)
+    _, presented_receipt = AttestedProofVerifier(context=presented_context).verify_pack(pack)
+    bound, consumer_receipt = AttestedProofVerifier(context=consumer_context).verify_pack(pack)
+
+    assert consumer_receipt.grants_authority
+    assert consumer_receipt.context_digest != presented_receipt.context_digest
+    assert consumer_receipt.pack_digest == presented_receipt.pack_digest == pack.content_digest
+    restored = SelectedEvidencePack.from_dict(bound.to_dict()).verify_integrity()
+    assert restored.context == presented_context
+    assert restored.receipt == consumer_receipt
 
 
 def test_verifier_binds_all_required_authority_fields() -> None:

@@ -2688,9 +2688,35 @@ def _fixture_reprofile_unicode_split(splits, manifest, rows):
     return resolved.to_dict()
 
 
+def _rich_heldout_provision_alias_bindings(texts, prefix, provision_id):
+    from ipfs_datasets_py.logic.autoformal import corpus_source
+
+    instrument = "fixture:rich-mixed-" + prefix.lower()
+    source_bindings = {}
+    for index, text in enumerate(texts):
+        unit_id = f"{instrument}/unit-{index + 1}"
+        selected = index == 2
+        raw = text.encode("utf-8")
+        sha256 = hashlib.sha256(raw).hexdigest()
+        source = corpus_source.build_source_version(
+            source_id="fixture:shared-permission" if selected else unit_id,
+            release_id="fixture:shared-release" if selected else instrument,
+            edition="fictional-edition-1", provision_id=provision_id if selected else unit_id,
+            raw_bytes=raw, expected_raw_sha256=sha256, extracted_text=text,
+            expected_extracted_sha256=sha256, extraction_profile="identity/v1",
+            normalization_profile="identity/v1", media_type="text/plain",
+        )
+        occurrence = corpus_source.build_source_occurrence(source,
+            expected_raw_sha256=sha256, extracted_text=text, expected_extracted_sha256=sha256,
+            start_char=0, end_char=len(text), start_utf8=0, end_utf8=len(raw))
+        source_bindings[unit_id] = dict(source_version=source, occurrence=occurrence,
+            raw_bytes=raw, extracted_text=text)
+    return source_bindings
+
+
 def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source_identity=False,
         defer_heldout_check=False, training_prefix="T", split_overlap=None, shared_extracted_view=False,
-        source_bound_training=None):
+        source_bound_training=None, provision_ids=None, governing_instrument_id=None):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as ch
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
@@ -2726,7 +2752,9 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
         if partition == "holdout" and split_overlap == "unicode_second_alias":
             texts[2] = "SECXND permits inspectors to examine inventzries with assistants at a specified event and time."
         source_bindings = None
-        if shared_extracted_view:
+        if provision_ids is not None:
+            source_bindings = _rich_heldout_provision_alias_bindings(texts, prefix, provision_ids[partition])
+        elif shared_extracted_view:
             from ipfs_datasets_py.logic.autoformal import corpus_source
             # The selected passages are independent text samples. The full
             # extracted document is the same, with different raw encodings.
@@ -2782,8 +2810,8 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
         case = mixed.fixture.reviewed_norm_fixture_v2(mixed.legacy, fixture_namespace="rich-mixed-"+prefix.lower(),
             source_texts=texts, predicate_prefix=prefix, permitted_uses=["formalization", operation],
             source_bindings=source_bindings,
-            **(dict(governing_instrument_id="fixture:common-instrument",
-                    definition_provision_id="fixture:common-instrument/definition") if shared_provision else {}))
+            governing_instrument_id="fixture:common-instrument" if shared_provision else governing_instrument_id,
+            definition_provision_id="fixture:common-instrument/definition" if shared_provision else None)
         if version == "v3":
             case["declaration"]["schema"] = admission.REVIEWED_DECLARATION_SCHEMA
             for unit in case["declaration"]["units"]: unit["relational_profile"] = mixed.relational.PROFILE
@@ -3082,6 +3110,50 @@ def test_reviewed_rich_heldout_original_provision_guard_precedes_source_identity
     with pytest.raises(ValueError, match="heldout and TRAIN share a reviewed statutory provision identity"):
         _producer_evaluate(options, lambda arguments: calls.append(arguments))
     assert calls == []
+
+
+@pytest.mark.parametrize("same_instrument,same_occurrence", [
+    (True, True), (False, True), (True, False),
+], ids=["same-governing-instrument", "different-governing-instrument", "distinct-sibling"])
+def test_reviewed_rich_heldout_checks_logical_subsections_before_producer(same_instrument, same_occurrence):
+    from ipfs_datasets_py.processors.legal_data.uscode_identity import logical_occurrence_provision_id
+
+    provision_ids = {"train": "usc:us:10:9999(b)(2)",
+        "holdout": "usc:us:10:9999(b);subsection=" + ("2" if same_occurrence else "3")}
+    ch, options, _, _, components = _rich_v3_heldout_case(
+        provision_ids=provision_ids,
+        governing_instrument_id="fixture:shared-governing-instrument" if same_instrument else None,
+        defer_heldout_check=True,
+    )
+    left, right = [components[partition]["declaration"]["units"][2]
+                   for partition in ("train", "holdout")]
+    train, heldout = left["source_version"], right["source_version"]
+    assert train["provision_id"] == provision_ids["train"]
+    assert heldout["provision_id"] == provision_ids["holdout"]
+    assert (logical_occurrence_provision_id(train["provision_id"])
+            == logical_occurrence_provision_id(heldout["provision_id"])) is same_occurrence
+    assert all(train[field] == heldout[field] for field in ("source_id", "release_id", "edition"))
+    assert train["raw_artifact"]["sha256"] != heldout["raw_artifact"]["sha256"]
+    assert train["extracted_view"]["sha256"] != heldout["extracted_view"]["sha256"]
+    assert left["occurrence"]["record_cid"] != right["occurrence"]["record_cid"]
+    assert ch.splits.require_legal_ir_split_guard(options["reviewed_training_context"]["split_manifest"]).passed
+    calls = []
+
+    def producer(arguments):
+        calls.extend(arguments)
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    if same_occurrence:
+        diagnostic = ("heldout and TRAIN share a reviewed statutory provision identity" if same_instrument
+                      else "heldout and TRAIN share a reviewed declared legal source identity")
+        try:
+            with pytest.raises(ValueError, match=diagnostic):
+                _producer_evaluate(options, producer)
+        finally:
+            assert calls == [], "same reviewed occurrence reached the producer"
+    else:
+        artifact = _producer_evaluate(options, producer)
+        assert len(calls) == artifact.to_dict()["metrics"]["complete_norm_payload"]["denominator"] == 3
 
 
 def _ranked_mixed_context_join(mode, *, capture=None):

@@ -1432,6 +1432,48 @@ def test_opaque_timing_suffix_cannot_become_a_typed_temporal_facet(
     assert refused.component_trace == () and receipt is None
 
 
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("qualifier", "object_atom"), [
+    ("annually", "notice_annually_in_the_registry"),
+    ("for_10_days", "notice_for_10_days_in_the_registry"),
+])
+def test_opaque_object_cannot_hide_recognized_medial_timing(calendar_profile, qualifier, object_atom):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    opaque = CanonicalRule("O", "clerk", "file", object_atom)
+    ir = CanonicalRoundTripIR((opaque,))
+    request = _calendar_request(ir) if calendar_profile else _request(opaque)
+    rendered = "Clerk must file " + object_atom.replace("_", " ") + "."
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("file",), objects=(object_atom,), qualifiers=(qualifier,),
+    )
+    rebuilt = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(rendered, "medial-object-timing", vocabulary)
+    )
+    assert rebuilt.status is OperationStatus.SUCCESS
+    assert rebuilt.unsupported_semantics == ()
+    assert rebuilt.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("O", "clerk", "file", object_atom, temporal=(qualifier,)),
+    ))
+    assert rebuilt.canonical_ir != ir
+
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "temporal", "delimiter": "opaque_object_timing"}
+    assert result.request_cid == request.request_cid
+    assert result.text is None and result.text_cid is None and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+def test_quoted_medial_timing_retains_its_literal_object(calendar_profile):
+    rule = CanonicalRule("O", "clerk", "file", 'notice_titled_"annually_in_the_registry"')
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == 'Clerk must file notice titled "annually in the registry".'
+
+
 @pytest.mark.parametrize("object_atom", ["files_weekly_schedule", "files_for10_days"])
 def test_non_suffix_or_unrecognized_timing_remains_in_its_opaque_facet(object_atom):
     rule = CanonicalRule("O", "clerk", "retain", object_atom)
