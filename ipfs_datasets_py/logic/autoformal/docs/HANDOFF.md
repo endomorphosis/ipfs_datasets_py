@@ -1,5 +1,21 @@
 # Current handoff
 
+## Retain purpose evidence through partial compilation
+
+The compiler now distinguishes a filing from applicability and a decision
+from a purpose cue. Use the original occurrence and the final action when
+checking a purpose clause. Preserve the review requirement when replaying a
+typed norm, even if its saved quality flags once allowed a proof.
+
+Local software verification passed 549 cases, including 13 that failed on
+the prior implementation. The retained waiver and quoted amendment fixtures
+check the current exact reasons for abstaining. A separate six-file
+comparison on the preceding modal compiler revision had the same 54 failures
+before and after the changes, with all 199 earlier passes retained and
+seven new passes. Coordination, exception boundaries and older rendering
+expectations still need separate investigation. These runs made no new
+Lean, training or statutory claims.
+
 ## Bind reviews, evidence selections, and source identities
 
 Declared corpus qualification and processing records can support a review.

@@ -363,7 +363,7 @@ def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
         IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID
     )
     assert provenance["compiler_config_cid"] == (TYPED_DEONTIC_COMPILER_CONFIG_CID)
-    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_and_modal_forms_v2"
+    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_modal_forms_and_purpose_v3"
     assert provenance["atom_projection_revision"] == ATOM_PROJECTION_REVISION
     assert provenance["selection_lineage_is_historical"] is True
     assert provenance["fallback_used"] is False
@@ -2334,3 +2334,49 @@ def test_flat_compiler_rejects_modal_alternatives_across_wrapped_explicit_subjec
     issue, = result.unsupported_semantics
     assert issue.code == "source.unrepresented_modal_disjunction"
     assert source[issue.start:issue.end] == source[:-1]
+
+
+@pytest.mark.parametrize("mutation", ["omit", "span", "spelling", "different_action", "empty_body"])
+def test_only_an_exact_projected_purpose_occurrence_matches_the_action(mutation):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    body = "in order to keep records"
+    source = "The agency shall publish the notice " + body + "."
+    element, = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(element)
+    vocabulary = _vocabulary(actions=("publish",), objects=("the_notice_in_order_to_keep_records",))
+    rule, = project_legal_norms((norm,), vocabulary).rules
+    assert rule.action == "publish" and rule.object == "the_notice_in_order_to_keep_records"
+    altered = deepcopy(norm.to_dict())
+    if mutation == "omit":
+        altered.pop("purpose_adjuncts")
+    elif mutation == "span":
+        altered["purpose_adjuncts"][0]["span"][0] += 1
+    elif mutation == "spelling":
+        altered["purpose_adjuncts"][0]["raw_text"] = body.replace("keep", "hide")
+    elif mutation == "different_action":
+        altered["field_spans"]["action"][1] -= 1
+    else:
+        incomplete, = extract_normative_elements("The agency shall publish the notice in order to.")
+        altered = LegalNormIR.from_parser_element(incomplete).to_dict()
+        vocabulary = _vocabulary(actions=("publish",), objects=("the_notice_in_order_to",))
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms((_Norm(altered),), vocabulary)
+
+
+def test_a_fronted_purpose_and_an_embedded_purpose_are_different_compiler_inputs():
+    prefix = "In order to keep records, the agency shall publish the notice."
+    vocab = _vocabulary(actions=("publish",), objects=("the_notice",))
+    compiler = CanonicalCompiler()
+    strict = compiler.compile(_request(prefix, vocabulary=vocab))
+    assert strict.canonical_ir is None
+    assert [d.code for d in strict.diagnostics] == ["typed_deontic.unrepresented_purpose_adjuncts"]
+    partial = compiler.compile(_request(prefix, vocabulary=vocab, allow_explicit_partial=True))
+    assert partial.canonical_ir is not None
+    issue, = partial.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_purpose_adjuncts"
+    assert issue.source_cid == strict.unsupported_semantics[0].source_cid
+    assert partial.canonical_ir.rules[0].object == "the_notice"
