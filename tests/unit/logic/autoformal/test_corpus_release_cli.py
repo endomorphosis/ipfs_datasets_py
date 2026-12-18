@@ -3857,22 +3857,24 @@ def source_bound_physical_context_packet(tmp_path_factory):
     return _source_bound_physical_context_packet(tmp_path_factory.mktemp("physical-bound-source-history"))
 
 
-def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=False):
+def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=False, source_history_case=None):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
         legal_release_coordinator_v1 as release,
     )
     from tests.unit.logic.autoformal import test_corpus_source_bindings as bound_fixture
 
-    history_dir = root / "history"
-    history_dir.mkdir()
-    if modal:
-        from tests.unit.logic.autoformal.test_legal_corpus_shared_lake import _reviewed_source_bound_modal_case
+    if source_history_case is None:
+        history_dir = root / "history"
+        history_dir.mkdir()
+        if modal:
+            from tests.unit.logic.autoformal.test_legal_corpus_shared_lake import _reviewed_source_bound_modal_case
 
-        case = _reviewed_source_bound_modal_case(history_dir, bindings)
-    else:
-        case = bound_fixture._lir02_complete_case(history_dir, bindings, mixed=True)
-    material = _physical_source_material(root / "physical", official_dual_view=True, source_history_case=case)
+            source_history_case = _reviewed_source_bound_modal_case(history_dir, bindings)
+        else:
+            source_history_case = bound_fixture._lir02_complete_case(history_dir, bindings, mixed=True)
+    material = _physical_source_material(
+        root / "physical", official_dual_view=True, source_history_case=source_history_case)
     profiles = dict(instance_identity_profile="reviewed-source-use/v1",
                     definition_application_profile=("modal-whole-norm-definition-expansion/v1"
                         if modal else "whole-norm-definition-expansion/v1"))
@@ -4656,6 +4658,50 @@ def test_reviewed_consumers_replay_physical_archive_after_workspace_cleanup(
             "sha256": original["expected_handoff_sha256"], "receipt": handoff,
         }
         assert observed["metrics"]["complete_norm_payload"]["metric_numerators"]["full_nine_payload_exact"] == 3
+
+
+def test_normal_v12_parent_replays_exact_physical_handoff_before_reporting(tmp_path, physical_bound_heldout_evaluation):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+
+    options, physical, handoff = physical_bound_heldout_evaluation
+    live = {
+        "query_admission": options["admission_inputs"],
+        "query_bound_component_inputs": options["bound_component_inputs"],
+        "checkpoint_admission": {"fictional-train": {"review": "distinct training review"}},
+        "checkpoint_bound_component_inputs": {"fictional-train": {"source": "distinct training source"}},
+    }
+    commitments = {role: consumer.reviewed_admission_inputs_sha256(value) for role, value in live.items()}
+
+    def pin(name):
+        path = tmp_path / (name + ".json")
+        path.write_bytes(canonical_dag_json_bytes(options[name]))
+        return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "bytes": path.stat().st_size}
+
+    request = {
+        "operation": "heldout_evaluation", "allow_fictional_fixture": True,
+        "heldout_evaluation_purpose": consumer.REVIEWED_HELDOUT_PURPOSE,
+        "physical_corpus_handoff_sha256": physical["expected_handoff_sha256"],
+        "rows_artifact": pin("rows"), "split_manifest_artifact": pin("split_manifest"),
+        "exposure_artifact": pin("exposure_records"), "admission_inputs_sha256": commitments["query_admission"],
+        "source_bound_replay": {
+            "query_bound_component_inputs_sha256": commitments["query_bound_component_inputs"],
+            "checkpoint_admission_inputs_sha256": commitments["checkpoint_admission"],
+            "checkpoint_bound_component_inputs_sha256": commitments["checkpoint_bound_component_inputs"],
+        },
+    }
+    offered = {name: physical[name] for name in ("request_raw", "expected_request_sha256", "current_review",
+                                                 "expected_reviewed_corpus_graph")}
+    offered["evaluation_binding"] = options["binding"]
+    assert inference._replay_parent_physical_corpus(request, offered, live) == {
+        "receipt": handoff, "sha256": physical["expected_handoff_sha256"],
+    }
+    with pytest.raises(ValueError, match="consumer permissions differ"):
+        inference._replay_parent_physical_corpus(dict(request, allow_fictional_fixture=False), offered, live)
+    with pytest.raises(ValueError, match="current source-bound evaluation input differs: query_admission"):
+        inference._replay_parent_physical_corpus(request, offered,
+            dict(live, query_admission={"fictional-query": "different selected review"}))
 
 
 @pytest.mark.parametrize("selection", ["current", "resealed-row", "after-callback"])

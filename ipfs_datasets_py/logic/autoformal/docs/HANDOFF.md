@@ -1,5 +1,25 @@
 # Current handoff
 
+## Verify physical corpus provenance in normal V12 inference
+
+Source-bound heldout evaluation accepts an optional
+`physical_corpus_handoff_sha256` in the request. Select the digest of the
+canonical V4 evaluation handoff independently. The already admitted parent
+must also supply `current_physical_corpus_provider`. It returns the exact
+V4 request bytes and digest, the selected reviewed consumer binding, the
+current review observations, and the independent reviewed graph digest and CID.
+
+The parent checks the physical selection before dispatch. After collecting
+the child, it replays the physical rows against the selected heldout split,
+exposure, and reviewed source. Parent receipt v4 links that handoff to
+the verified child cycle, evaluation artifact, and evaluation cache key. The child retains its
+original cache identity and checkpoint source pins. The supervisor verifies
+the joined evidence before returning its receipt.
+
+Local tests cover physical replay and the supervisor closeout. The full
+offline decoder fixture reached its original deadline before emitting an
+evaluation. Independent legal review and model comparison remain pending.
+
 ## Compare typed proof feedback on cloned state
 
 The research runner compares an untouched clone, verified typed feedback,
