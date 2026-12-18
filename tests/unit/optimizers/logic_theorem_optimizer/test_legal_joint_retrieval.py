@@ -1352,7 +1352,8 @@ def test_reviewed_v4_tiny_joint_updates_restore_and_rank_current_index(steps, tm
 
 
 def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_out=None,
-                                  split_metadata=None, exclude_artifact=False, retain_formal_lane=False, query=None):
+                                  split_metadata=None, exclude_artifact=False, retain_formal_lane=False, query=None,
+                                  random_checkpoint_out=None):
     """Run the signed producer with fixed vectors and no learned-model execution."""
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
@@ -1399,6 +1400,9 @@ def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_
         "implementation": retrieval._reviewed_implementation("v4"),
         "config": {"temperature": 0.1},
     }
+    if random_checkpoint_out is not None:
+        producer._checkpoint["config"]["seed"] = 2718
+        random_checkpoint_out.update(copy.deepcopy(producer._checkpoint))
     producer._checkpoint_sha256 = retrieval.checkpoint_digest(producer._checkpoint)
     producer._model, producer._torch = UnusedProjection(), torch
     producer._state_sha256 = retrieval.checkpoint_digest({})
@@ -1831,6 +1835,99 @@ def test_reviewed_v4_posthoc_lexical_budget_precedes_ranking(budget, monkeypatch
         rows["B"] = "a b c"
     with pytest.raises(ValueError, match="budget exceeded"):
         metrics._check_lexical_ranking(row, "pilot order", eligible, profile, rows)
+
+
+@pytest.fixture(scope="module")
+def reviewed_v4_random_comparison():
+    evidence, checkpoint = {}, {}
+    retrieve, refs, bank, index, _ = _reviewed_v4_fixed_comparison(
+        share_first_statute_family=True, evidence_out=evidence, retain_formal_lane=True,
+        random_checkpoint_out=checkpoint)
+    return refs, bank, index, evidence, checkpoint, retrieve(("random", "lexical", "raw"), 2), retrieve(("random",), 5)
+
+
+@pytest.mark.parametrize("change", [
+    None, "reported", "abstained", "reversed", "different-pair", "bad-pin", "missing-pin", "missing-checkpoint",
+    "without-eligibility", "without-random", "unmatched-checkpoint", "other-history", "stale-history",
+    "ranker-changed", "v3", "negative", "large", "boolean", "fraction", "no-seed", "late-seed",
+])
+def test_reviewed_v4_posthoc_random_order(reviewed_v4_random_comparison, change, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    refs, bank, index, evidence, checkpoint, actual, blocked = copy.deepcopy(reviewed_v4_random_comparison)
+    rankings, depth = (blocked, 5) if change == "abstained" else (actual, 2)
+    if change == "abstained":
+        del evidence["formal_lane"], evidence["expected_formal_lane_bindings"]
+    digest = retrieval.checkpoint_digest
+    arm = rankings["random"]
+    row, = arm["rows"]
+    if change == "reversed":
+        for name in ("retrieved_ids", "retrieved_endpoint_refs", "scores"):
+            row[name].reverse()
+    elif change == "different-pair":
+        # Preserve exact query, current index, uniform weights, endpoints and context.
+        # All eligible candidates can pass exclusion checks, even with the wrong draw.
+        other = next(rankings[mode]["rows"][0] for mode in ("raw", "lexical")
+                     if set(rankings[mode]["rows"][0]["retrieved_ids"]) != set(row["retrieved_ids"]))
+        assert row["weights"] == other["weights"]
+        for name in ("retrieved_ids", "retrieved_endpoint_refs", "context", "context_sha256"):
+            row[name] = copy.deepcopy(other[name])
+    elif change == "without-random":
+        del rankings["random"]
+    elif change == "unmatched-checkpoint":
+        checkpoint["config"]["seed"] += 1
+    elif change == "other-history":
+        arm["historical_training_handoff_sha256"] = "0" * 64
+    elif change == "stale-history":
+        checkpoint["training_handoff"]["formal_endpoints"].reverse()
+    elif change == "ranker-changed":
+        checkpoint["implementation"]["legacy_numerical_owner"]["files"]["legal_joint_retrieval.py"] = "0" * 64
+    elif change == "v3":
+        checkpoint["schema"] = retrieval.REVIEWED_V3_SCHEMA
+    elif change in ("negative", "large", "boolean", "fraction"):
+        checkpoint["config"]["seed"] = {"negative": -1, "large": 2**31, "boolean": True, "fraction": 2718.0}[change]
+    elif change == "no-seed":
+        del checkpoint["config"]["seed"]
+    elif change == "late-seed":
+        evaluate = metrics.evaluate_complete_norm_payloads
+
+        def swap(*args, **kwargs):
+            result = evaluate(*args, **kwargs)
+            checkpoint["config"]["seed"] += 1
+            return result
+
+        monkeypatch.setattr(metrics, "evaluate_complete_norm_payloads", swap)
+    if change != "unmatched-checkpoint":
+        for producer in rankings.values():
+            producer["checkpoint_sha256"] = digest(checkpoint)
+    kwargs = dict(eligibility_evidence=evidence, expected_eligibility_evidence_sha256=digest(evidence))
+    if change == "without-eligibility":
+        kwargs.clear()
+    if change not in ("reported", "missing-pin"):
+        kwargs["expected_random_order_checkpoint_sha256"] = "0" * 64 if change == "bad-pin" else digest(checkpoint)
+    if change not in ("reported", "missing-checkpoint"):
+        kwargs["random_order_checkpoint"] = checkpoint
+
+    def score():
+        return _score_v4_fixed_comparison(
+            rankings, refs, bank, ranking_depth=depth, current_index_handoff=index,
+            expected_current_index_handoff_sha256=digest(index), **kwargs)
+
+    if change not in (None, "reported", "abstained"):
+        message = ("seeded order" if change in ("reversed", "different-pair") else
+                   "input changed" if change == "late-seed" else "random")
+        with pytest.raises(ValueError, match=message):
+            score()
+        return
+    result = score()
+    assert result["random_order_replayed"] is (change is None)
+    assert result["lexical_ranking_replayed"] is (change != "abstained")
+    assert result["input_commitments"].get("random_order_checkpoint") == (
+        None if change == "reported" else digest(checkpoint))
+    assert result["methods"]["random"]["abstention_count"] == int(change == "abstained")
+    assert result["producer_authenticity_verified"] is False
+    assert result["semantic_relevance_metrics"] is None
+    assert "training_handoff" not in json.dumps(result)
 
 
 @pytest.fixture(scope="module")
