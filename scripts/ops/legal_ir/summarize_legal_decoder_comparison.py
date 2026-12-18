@@ -18,7 +18,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
-from scripts.ops.legal_ir.compare_legal_decoder_architectures import ARMS as PRODUCER_ARMS
+from scripts.ops.legal_ir.compare_legal_decoder_architectures import (
+    ARMS as PRODUCER_ARMS,
+    SCHEMA as PRODUCER_SCHEMA,
+)
 
 
 FACETS = ("modality", "actor", "action", "object", "conditions", "exceptions", "temporal")
@@ -73,6 +76,68 @@ def read(path):
     return _read_artifact(path)[0]
 
 
+def _frozen_fit_anchor(plan):
+    """Capture the versioned producer's shared fitting inputs before targets."""
+    options = plan.get("options")
+    require(type(options) is dict and set(options) == {"learning_rate", "batch_size", "projection_width"},
+            "frozen comparison requires the recorded fit options")
+    counts = plan.get("counts")
+    require(type(counts) is dict and all(type(counts.get(key)) is int and counts[key] >= 0
+            for key in ("train", "development", "tuning")),
+            "frozen comparison requires the recorded fit populations")
+    contract = plan.get("latent_contract")
+    require(type(contract) is dict and type(contract.get("dimension")) is int
+            and contract["dimension"] == 384, "comparison latent width must be 384")
+    latent_ref = plan.get("latent_package")
+    require(type(latent_ref) is dict and type(latent_ref.get("sha256")) is str
+            and _SHA256.fullmatch(latent_ref["sha256"]) is not None
+            and contract.get("encoder_sha256") == latent_ref["sha256"],
+            "comparison latent contract differs from the pinned package")
+    ref = plan.get("source_checkpoint")
+    require(type(ref) is dict and type(ref.get("path")) is str, "frozen source checkpoint reference required")
+    source, _ = _read_artifact(Path(ref["path"]), expected_sha256=ref.get("sha256"))
+    steps = plan.get("source_parent_optimizer_steps")
+    progress = source.get("progress") if type(source) is dict else None
+    require(type(progress) is dict and type(steps) is int and steps >= 0
+            and type(progress.get("optimizer_steps")) is int and progress["optimizer_steps"] == steps
+            and digest(source) == ref["sha256"],
+            "frozen source checkpoint or optimizer progress differs from the plan")
+    require(type(source.get("codec")) is dict and type(source.get("config")) is dict,
+            "frozen source checkpoint lacks a codec or configuration")
+    return {
+        "source_sha256": ref["sha256"], "source_steps": steps,
+        "codec_sha256": digest(source["codec"]), "source_config_sha256": digest(source["config"]),
+        "latent_contract_sha256": digest(contract), "options_sha256": digest(options),
+        "training_count": counts["train"] + counts["development"], "tuning_count": counts["tuning"],
+    }
+
+
+def _branch_fitting_commitment(checkpoint, config, anchor):
+    require(checkpoint.get("source_parent_checkpoint_sha256") == anchor["source_sha256"]
+            and type(checkpoint.get("source_parent_optimizer_steps")) is int
+            and checkpoint["source_parent_optimizer_steps"] == anchor["source_steps"],
+            "frozen branch parent source checkpoint differs")
+    require(digest(checkpoint.get("codec")) == anchor["codec_sha256"]
+            and digest(config.get("source_config")) == anchor["source_config_sha256"],
+            "frozen branch source codec differs from its parent configuration or vocabulary")
+    require(checkpoint.get("latent_contract_sha256") == anchor["latent_contract_sha256"]
+            and digest(checkpoint.get("latent_contract")) == anchor["latent_contract_sha256"],
+            "frozen branch latent contract differs")
+    require(digest({name: config.get(name) for name in ("learning_rate", "batch_size", "projection_width")})
+            == anchor["options_sha256"], "frozen branch options differ from the plan")
+    require(all(type(checkpoint.get(name)) is int and checkpoint[name] == anchor[name]
+                for name in ("training_count", "tuning_count")), "frozen branch fitting counts differ")
+    fit = {}
+    for name in ("training_manifest_sha256", "tuning_manifest_sha256"):
+        pin = checkpoint.get(name)
+        require(type(pin) is str and _SHA256.fullmatch(pin) is not None, "frozen branch needs fitting input digests")
+        fit[name] = pin
+    # Only the selected seed, architecture switch and loss may vary.
+    fit["configuration"] = {key: value for key, value in config.items()
+                            if key not in ("seed", "latent_enabled", "loss_mode")}
+    return digest(fit)
+
+
 def frozen_run(directory):
     """Authenticate completion before any sealed-reference access."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import SCHEMA as HYBRID_CHECKPOINT_SCHEMA
@@ -82,6 +147,10 @@ def frozen_run(directory):
     summary, summary_ref = _read_artifact(directory / "summary.json")
     plan, plan_ref = _read_artifact(directory / "plan.json", expected_sha256=summary["plan_sha256"])
     require(summary["new_challenge_target_access_after_all_training"] is True, "completed freeze boundary missing")
+    versioned = "schema" in plan or "schema" in summary
+    require(not versioned or plan.get("schema") == summary.get("schema") == PRODUCER_SCHEMA,
+            "saved comparison plan and summary schema differ")
+    anchor = _frozen_fit_anchor(plan) if versioned else None
     requested_steps = plan.get("new_steps_per_arm")
     require(type(requested_steps) is int and requested_steps > 0, "positive requested step count required")
     frozen, frozen_ref = _read_artifact(frozen_path, expected_sha256=summary["frozen_heads"]["sha256"])
@@ -89,7 +158,8 @@ def frozen_run(directory):
     require(len(frozen) == len(expected) and {(r["arm"], r["seed"]) for r in frozen} == expected,
             "frozen branch coverage differs")
     by_name = {f"{row['arm']}-{row['seed']}": row for row in frozen}
-    observed_steps = set()
+    observed_steps, observed_fit = set(), set()
+    initial_by_seed = {}
     for name, row in by_name.items():
         checkpoint, _ = _read_artifact(directory / name / "checkpoint.json",
                                        expected_sha256=row["checkpoint"]["sha256"])
@@ -108,7 +178,14 @@ def frozen_run(directory):
                 and type(row["seed"]) is int and config["seed"] == row["seed"]
                 and config.get("latent_enabled") is enabled and config.get("loss_mode") == loss,
                 "frozen checkpoint branch configuration differs: " + name)
+        if anchor is not None:
+            initial = row.get("initial_model_sha256")
+            require(type(initial) is str and _SHA256.fullmatch(initial) is not None
+                    and initial_by_seed.setdefault(row["seed"], initial) == initial,
+                    "frozen branches differ in initial model commitments")
+            observed_fit.add(_branch_fitting_commitment(checkpoint, config, anchor))
     require(len(observed_steps) == 1, "saved decoder comparison requires equal observed optimizer counts")
+    require(anchor is None or len(observed_fit) == 1, "frozen branch fitting inputs differ")
     expected_kinds = {**dict.fromkeys(by_name, "hybrid"), **{name: kind for name, (kind, _) in BASELINES.items()}}
     require({row["name"]: row["kind"] for row in summary["runs"]} == expected_kinds
             and len(summary["runs"]) == len(expected_kinds),
@@ -472,6 +549,7 @@ def summarize(directory, *, corpus_path=None, target_path=None):
     return {"schema": "legal-decoder-comparison-summary/v1", "inputs": {
             **frozen_inputs, "corpus": corpus_ref, "sealed_targets": target_ref},
         "frozen_checkpoints_verified_before_reference_access": True,
+        "declared_frozen_fit_commitments_matched": plan.get("schema") == PRODUCER_SCHEMA,
         "challenge_count": len(challenge), "family_group_count": len({r["family_group"] for r in challenge}),
         "actor_action_group_count": len({r["actor_action_group"] for r in challenge}),
         "training_steps": step_counts, "requested_steps_per_branch": plan["new_steps_per_arm"],
