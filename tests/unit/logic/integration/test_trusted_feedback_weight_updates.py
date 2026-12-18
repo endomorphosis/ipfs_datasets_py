@@ -1241,6 +1241,8 @@ def test_current_target_metadata_without_checked_receipt_never_reaches_update(sa
         ("same_receipt_id", "exact checked receipt and formal obligation"),
         ("stale_raw_source", "checked obligation does not bind the current sample source"),
         ("relabelled_citation", "checked obligation does not bind the current sample citation"),
+        ("relabelled_title", "checked obligation does not bind the current sample source location"),
+        ("relabelled_section", "checked obligation does not bind the current sample source location"),
         ("missing_source_citation", "checked obligation does not bind the current sample citation"),
         ("changed_interpretation", "failed current receipt replay"),
         ("changed_dependency", "failed current receipt replay"),
@@ -1340,6 +1342,18 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
     elif scenario == "relabelled_citation":
         selected_sample = replace(train, citation=train.citation + " (different cited authority)")
         assert selected_sample.sample_id == train.sample_id and selected_sample.text == train.text
+        assert selected_sample.modal_ir.to_dict() == train.modal_ir.to_dict()
+        assert proof_feedback_sample_digest(selected_sample) != target.sample_sha256
+        target = replace(
+            target,
+            current_sample=selected_sample,
+            sample_sha256=proof_feedback_sample_digest(selected_sample),
+        )
+    elif scenario in {"relabelled_title", "relabelled_section"}:
+        field = scenario.removeprefix("relabelled_")
+        selected_sample = replace(train, **{field: getattr(train, field) + "A"})
+        assert selected_sample.sample_id == train.sample_id
+        assert selected_sample.text == train.text and selected_sample.citation == train.citation
         assert selected_sample.modal_ir.to_dict() == train.modal_ir.to_dict()
         assert proof_feedback_sample_digest(selected_sample) != target.sample_sha256
         target = replace(

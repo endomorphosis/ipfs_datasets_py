@@ -236,6 +236,16 @@ input commitments and token digest formats. It uses the recorded tokens
 without repeating tokenization, generation or training. Compare output
 limits only after checking that each trace stopped for the reported reason.
 
+When both held-out artifacts select `canonical-typed-expression-wire/v1`,
+`compare_reviewed_source_span_retention` checks the evaluation cache keys
+and rebuilds both typed-structure audits from the saved candidate outputs.
+The audits must match the saved results in the evaluation payload and the
+metrics map. Canonical-formula coverage and its before/after counts use
+the full frozen population, including incomplete and abstained outputs.
+The paired counts record which observations contain a canonical formula.
+Literal agreement with the reviewed reference remains in the exactness
+report. This is a saved structural comparison with zero proof authority.
+
 The screen also checks JSON in text, including quoted examples, object keys,
 nested strings and examples surrounded by annotations. It leaves accepted
 source bytes unchanged. Ordinary quotations and citations can pass. Duplicate

@@ -461,6 +461,41 @@ def test_exact_rule_multiplicity_preserves_one_unmatched_occurrence() -> None:
     assert dropped[1]["rule_cid"] == rule.rule_cid
     assert [row["kind"] for row in added] == ["ir_cid_mismatch", "added_rule"]
     assert added[1]["rule_cid"] == rule.rule_cid
+    assert classify_ir_preservation(before, after) == (
+        TranslationPreservationClass.UNDER_APPROXIMATION, (rule.rule_cid,),
+    )
+    assert classify_ir_preservation(after, before) == (
+        TranslationPreservationClass.OVER_APPROXIMATION, (rule.rule_cid,),
+    )
+
+
+def test_duplicate_calendar_rule_replaced_by_business_rule_is_not_a_pure_addition():
+    calendar = CanonicalRule("O", "agency", "file", "notice", conditions=("licensed",),
+                             exceptions=("closed_office",), temporal=("within_5_calendar_days",))
+    business = CanonicalRule("O", "agency", "file", "notice", conditions=("licensed",),
+                             exceptions=("closed_office",), temporal=("within_5_business_days",))
+    before = CanonicalRoundTripIR((calendar, calendar))
+    after = CanonicalRoundTripIR((calendar, business))
+    for original, changed in ((before, after), (after, before)):
+        classification, loss = classify_ir_preservation(original, changed)
+        assert classification is TranslationPreservationClass.HEURISTIC
+        assert "changed_qualifiers" in loss
+
+
+def test_deadline_occurrence_loss_keeps_each_dropped_rule_in_the_comparison():
+    rule = CanonicalRule("O", "agency", "file", "notice", temporal=("within_5_calendar_days",))
+    before = CanonicalRoundTripIR((rule, rule, rule))
+    after = CanonicalRoundTripIR((rule,))
+    assert classify_ir_preservation(before, after) == (
+        TranslationPreservationClass.UNDER_APPROXIMATION, (rule.rule_cid,),
+    )
+    assert classify_ir_preservation(after, before) == (
+        TranslationPreservationClass.OVER_APPROXIMATION, (rule.rule_cid,),
+    )
+    dropped = compare_canonical_semantics(before, after)
+    added = compare_canonical_semantics(after, before)
+    assert [row["rule_cid"] for row in dropped if row["kind"] == "dropped_rule"] == [rule.rule_cid] * 2
+    assert [row["rule_cid"] for row in added if row["kind"] == "added_rule"] == [rule.rule_cid] * 2
 
 
 def _assert_comparison_cid_matches_public_payload(gate) -> None:

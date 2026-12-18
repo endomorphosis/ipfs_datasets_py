@@ -1173,6 +1173,7 @@ class ProofFeedbackTrainingTarget:
 
         from ...ir_core.claims import stable_digest
         from ...ir_core.provenance import SourceReviewStatus
+        from ...legal_ir.adapter import us_code_sample_source_uri
         from ...legal_ir.proof_cache import LegalProofCacheError, LegalProofRecord
 
         if type(proof) is not LegalProofRecord:
@@ -1224,10 +1225,17 @@ class ProofFeedbackTrainingTarget:
         reviewed_statuses = {SourceReviewStatus.HUMAN_REVIEWED, SourceReviewStatus.TRUSTED_FIXTURE}
         if any(source.review_status not in reviewed_statuses for source in selected_sources):
             raise ProofFeedbackTrustError("checked obligation requires a reviewed sample source")
-        if type(sample.citation) is not str or not any(
-            source.metadata.get("citation") == sample.citation for source in selected_sources
-        ):
+        citation = sample.citation
+        cited_sources = [
+            source for source in selected_sources if source.metadata.get("citation") == citation
+        ] if type(citation) is str else []
+        if not cited_sources:
             raise ProofFeedbackTrustError("checked obligation does not bind the current sample citation")
+        location = us_code_sample_source_uri(
+            title=sample.title, section=sample.section, sample_id=sample.sample_id
+        )
+        if not any(source.source_uri == location for source in cited_sources):
+            raise ProofFeedbackTrustError("checked obligation does not bind the current sample source location")
         legacy_identity = artifact.metadata.get("legacy_modal_ir_canonical_hash")
         if (legacy_identity != sample.modal_ir.canonical_hash()
                 or artifact.declaration_digest != f"sha256:{legacy_identity}"):

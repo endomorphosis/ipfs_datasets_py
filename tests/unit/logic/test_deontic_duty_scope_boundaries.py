@@ -366,3 +366,121 @@ def test_inverted_modal_cannot_be_buried_in_an_earlier_action():
     norm = LegalNormIR.from_parser_element(row)
     assert not norm.proof_ready
     assert "inverted_modal_unresolved" in build_deontic_formula_record_from_ir(norm)["blockers"]
+
+
+@pytest.mark.parametrize("case", [
+    "unchanged", "actor", "action", "verb", "object", "recipient", "mental_state",
+    "support_text", "truncated_support", "wrong_subject", "actor_alias", "wrong_action",
+    "modality_alias", "operator_alias", "verb_offset", "object_offset", "absent_subject",
+    "bool_offset", "absent_span", "late_actor",
+])
+def test_negative_inversion_replays_the_whole_retained_head(case):
+    source = "Nor shall the clerk deny access to the clerk."
+    [row] = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(row)
+    fields = norm.field_spans
+    edits = {
+        "actor": {"actor": "officer"}, "action": {"action": "grant access to the clerk"},
+        "verb": {"action_verb": "grant"}, "object": {"action_object": "entry"},
+        "recipient": {"recipient": "officer"}, "mental_state": {"mental_state": "knowingly"},
+        "support_text": {"support_text": "Nor shall the officer deny access to the clerk"},
+    }
+    spans = {"wrong_subject": "subject", "wrong_action": "action", "modality_alias": "modality",
+             "operator_alias": "deontic_operator", "verb_offset": "action_verb", "object_offset": "action_object"}
+    if case in edits:
+        norm = replace(norm, **edits[case])
+    elif case in spans:
+        fields[spans[case]][1] -= 1
+    elif case == "actor_alias":
+        fields["actor"] = list(fields["action_verb"])
+    elif case == "late_actor":
+        start = source.rindex("clerk")
+        fields["subject"] = [start, start + 5]
+    elif case == "bool_offset":
+        fields["subject"][0] = True
+    elif case == "absent_subject":
+        del fields["subject"]
+    elif case == "absent_span":
+        fields["action_verb"] = []
+    elif case == "truncated_support":
+        end = norm.support_span.end - 1
+        norm = replace(norm, support_span=replace(norm.support_span, end=end), support_text=source[:end])
+        fields["action"][1] = end
+    norm = replace(norm, quality=replace(
+        norm.quality, parser_warnings=[], promotable_to_theorem=True,
+        export_readiness={"blockers": [], "formula_proof_ready": True},
+    ))
+    before = deepcopy(norm)
+    formula = build_deontic_formula_record_from_ir(norm)
+    ready = case == "unchanged"
+    assert norm.proof_ready is ready
+    assert formula["proof_ready"] is ready
+    assert norm.decoder_requires_validation is not ready
+    if not ready:
+        assert "inverted_modal_unresolved" in norm.blockers
+        assert "inverted_modal_unresolved" in formula["blockers"]
+    assert norm == before
+
+
+@pytest.mark.parametrize("clause", [
+    "Nor shall be compelled to file, be held liable.",
+    "Neither shall grant a permit, deny access.",
+    "Nor may issue the permit, enter the premises.",
+    "Nor shall the clerk be compelled to not deny access.",
+    "Neither shall the clerk be required never to enter.",
+])
+def test_negative_inversion_rejects_an_elided_actor_or_inner_negation(clause):
+    assert not extract_normative_elements(clause)
+
+
+@pytest.mark.parametrize("source, actor, action", [
+    ("Nor shall Vessels bound to, or from, one State, be obliged to enter.",
+     "Vessels bound to, or from, one State", "be obliged to enter"),
+    ("Neither shall the clerk, deny access.", "clerk", "deny access"),
+    ("Nor may the grant officer grant access to the grant officer.",
+     "grant officer", "grant access to the grant officer"),
+    ("Nor shall the clerk issue a permit to the person.", "clerk", "issue a permit to the person"),
+])
+def test_negative_inversion_preserves_the_supplied_actor(source, actor, action):
+    [row], [norm] = checked_rows(source, [actor])
+    assert norm.action == action
+    assert norm.proof_ready and not norm.has_unresolved_inverted_modal
+    assert build_deontic_formula_record_from_ir(norm)["proof_ready"]
+    start, end = norm.field_spans["subject"]
+    assert source[start:end] == actor
+    assert start == source.index(actor)
+
+
+@pytest.mark.parametrize("case", [
+    "support_after_cue", "lost_source", "swapped_source", "verb_with_object", "quoted_not",
+    "coordinated", "two_distinct_duties",
+])
+def test_negative_inversion_preserves_the_connector_and_local_evidence(case):
+    if case == "verb_with_object":
+        assert not extract_normative_elements("Nor shall file a notice, deny access.")
+        return
+    if case == "quoted_not":
+        [row] = extract_normative_elements('Nor shall the clerk issue a notice labelled "not effective".')
+        assert not LegalNormIR.from_parser_element(row).has_unresolved_inverted_modal
+        return
+    if case == "coordinated":
+        [row] = extract_normative_elements("And shall the clerk grant access.")
+        assert not LegalNormIR.from_parser_element(row).has_unresolved_inverted_modal
+        return
+    if case == "two_distinct_duties":
+        _, norms = checked_rows("The clerk shall grant access; nor may the officer deny entry.", ["clerk", "officer"])
+        assert not any(n.has_unresolved_inverted_modal for n in norms)
+        return
+    source = "Nor shall the clerk deny access."
+    [row] = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(row)
+    if case == "support_after_cue":
+        norm = replace(norm, support_span=replace(norm.support_span, start=10), support_text=source[10:-1])
+        for name in ("modal", "modality", "deontic_operator"):
+            norm.field_spans[name] = [10, 13]
+    elif case == "lost_source":
+        norm = replace(norm, source_text="")
+    elif case == "swapped_source":
+        norm = replace(norm, source_text="And" + source[3:])
+    assert norm.has_unresolved_inverted_modal and not norm.proof_ready
+    assert "inverted_modal_unresolved" in build_deontic_formula_record_from_ir(norm)["blockers"]

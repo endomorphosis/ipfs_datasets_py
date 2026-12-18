@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
@@ -28,11 +28,23 @@ _INVERTED_NEGATIVE = re.compile(r"\b(?:nor|neither)\s+(?P<modal>shall|may|must)\
 
 def inverted_modal_unresolved(
     source: object, support_span: object, field_spans: object, modality: object, norm_type: object,
+    *, evidence: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Recheck negative inversion even for persisted, previously cleared rows."""
+    """Bind the inverted prohibition to the original post-modal actor and predicate."""
+    reported = evidence.get("support_text") if evidence is not None else None
+    if isinstance(reported, str) and _INVERTED_NEGATIVE.search(reported):
+        # Losing the cue in the source must not disable the check on an
+        # already retained negative clause.
+        if not isinstance(source, str):
+            return True
+        support = _local_span(support_span, len(source))
+        if (not support or source[slice(*support)] != reported) and _INVERTED_NEGATIVE.search(
+            _opaque_quoted_view(reported)
+        ):
+            return True
     if not isinstance(source, str) or not _INVERTED_NEGATIVE.search(source):
         return False
-    from .utils.deontic_parser import _MODAL_RE, _split_inverted_action
+    from .utils.deontic_parser import _inverted_role_witness, _OPERATIVE_MODAL_RE
 
     quoted = _quoted_mask(source)
     support = _local_span(support_span, len(source))
@@ -48,18 +60,35 @@ def inverted_modal_unresolved(
                 and support[0] <= action[0] < action[1] <= support[1]):
             return True
         if cue.end() <= support[0] or cue.start() >= support[1]:
-            continue  # A separate clause owns this occurrence.
+            # A separate clause needs a real modal of its own. Moving both
+            # the support and the modal beyond the cue cannot hide it.
+            other = _OPERATIVE_MODAL_RE.match(source, modal[0])
+            if not other or other.span("modal") != modal:
+                return True
+            continue
         # A swallowed second head is not part of the first predicate.
         if (cue.start() < support[0] or modal != cue.span("modal")
                 or canonical_modality_operator(modality) != "F"
                 or canonical_modality_operator("", norm_type) != "F"):
             return True
-        head = _MODAL_RE.match(source, cue.start())
-        if head is None or head.span("modal") != modal:
+        if evidence is None or evidence.get("support_text") != source[slice(*support)]:
             return True
-        parts = _split_inverted_action(head["action"], head["modal"].lower())
-        if parts is None or action[0] != head.start("action") + parts.start("action"):
+        witness = _inverted_role_witness(source, cue.start())
+        if witness is None:
             return True
+        clause, expected, spans = witness
+        if clause != support or any(evidence.get(key, "") != value for key, value in expected.items()):
+            return True
+        for key in ("subject", "modal", "action", "action_verb", "action_object", "action_recipient", "mental_state"):
+            actual = fields.get(key)
+            if spans[key]:
+                if _local_span(actual, len(source)) != tuple(spans[key]):
+                    return True
+            elif actual or key in {"subject", "modal", "action", "action_verb"}:
+                return True
+        for alias, key in (("actor", "subject"), ("modality", "modal"), ("deontic_operator", "modal")):
+            if alias in fields and _local_span(fields[alias], len(source)) != tuple(spans[key]):
+                return True
     return False
 
 
@@ -2369,6 +2398,8 @@ def _enumeration_index(value: Any) -> Optional[int]:
     return roman_values.get(text.lower())
 
 
+TYPED_MODALITY_UNRESOLVED = "typed_modality_unresolved"
+FLAT_DEONTIC_NORM_TYPES = frozenset({"", "obligation", "duty", "permission", "prohibition"})
 _CANONICAL_MODALITY_OPERATORS = {"O", "P", "F", "DEF", "APP", "EXEMPT", "LIFE", "PURP"}
 _MODALITY_NORM_TYPE_MAP = {
     "O": "obligation",
@@ -2455,14 +2486,17 @@ _PERMISSION_MODALITY_RE = re.compile(
 )
 
 
+def _modality_key(text: str) -> str:
+    return " ".join(text.lower().replace("_", " ").replace("-", " ").split())
+
+
 def _modality_from_textual_value(value: Any) -> str:
     """Return a canonical modality inferred from textual modal cues."""
 
     text = str(value or "").strip()
     if not text:
         return ""
-    normalized = re.sub(r"\s+", " ", text.lower().replace("_", " ").replace("-", " ")).strip()
-    mapped = _TEXTUAL_MODALITY_MAP.get(normalized)
+    mapped = _TEXTUAL_MODALITY_MAP.get(_modality_key(text))
     if mapped:
         return mapped
     if _PROHIBITION_MODALITY_RE.search(text):
@@ -2472,6 +2506,37 @@ def _modality_from_textual_value(value: Any) -> str:
     if _PERMISSION_MODALITY_RE.search(text):
         return "P"
     return ""
+
+
+def declared_modality_operator(
+    modality: object, norm_type: object, deontic_operator: object = None,
+) -> str:
+    """Resolve the flat typed fields only when every declaration agrees.
+
+    Match complete typed aliases. The free-text recognizer can find
+    multiple cues in a single phrase and cannot settle a conflict.
+    """
+    if norm_type is not None and not isinstance(norm_type, str):
+        return ""
+    kind = (norm_type or "").strip().lower()
+    if kind not in FLAT_DEONTIC_NORM_TYPES:
+        return ""
+    operator = _NORM_TYPE_MODALITY_MAP.get(kind, "")
+    for field_value in (modality, deontic_operator):
+        if field_value is None:
+            continue
+        if not isinstance(field_value, str):
+            return ""
+        value = field_value.strip()
+        if not value:
+            continue
+        candidate = value.upper()
+        if candidate not in {"O", "P", "F"}:
+            candidate = _TEXTUAL_MODALITY_MAP.get(_modality_key(value), "")
+        if candidate not in {"O", "P", "F"} or (operator and candidate != operator):
+            return ""
+        operator = candidate
+    return operator
 
 
 def canonical_modality_operator(modality: Any, norm_type: Any = "") -> str:
@@ -3453,6 +3518,19 @@ class LegalNormIR:
             cross_references=cross_references,
         )
 
+        # The stored norm has one modality slot. Preserve disagreement
+        # between explicit aliases before hydration reduces them to one.
+        norm_type = _norm_type_from_parser_element(element)
+        if norm_type.lower() in FLAT_DEONTIC_NORM_TYPES and (
+            element.get("modality") is not None or element.get("deontic_operator") is not None
+        ) and not declared_modality_operator(
+            element.get("modality"), norm_type, element.get("deontic_operator"),
+        ):
+            warnings = list(quality.parser_warnings)
+            if TYPED_MODALITY_UNRESOLVED not in warnings:
+                warnings.append(TYPED_MODALITY_UNRESOLVED)
+            quality = replace(quality, parser_warnings=warnings, promotable_to_theorem=False)
+
         return cls(
             schema_version=str(element.get("schema_version") or ""),
             source_id=str(element.get("source_id") or ""),
@@ -3468,7 +3546,7 @@ class LegalNormIR:
             source_span=SourceSpan.from_value(source_span_value),
             support_span=support_span,
             modality=_modality_from_parser_element(element),
-            norm_type=_norm_type_from_parser_element(element),
+            norm_type=norm_type,
             actor=(
                 _instrument_lifecycle_actor_text(element)
                 or _actor_text(element)
@@ -3561,9 +3639,24 @@ class LegalNormIR:
         return DAY_COUNT_MODIFIER_UNREPRESENTED in self.unresolved_duration_blockers
 
     @property
+    def has_unresolved_typed_modality(self) -> bool:
+        """Check current fields even when a saved promotion predates the guard."""
+        if TYPED_MODALITY_UNRESOLVED in self.quality.parser_warnings:
+            return True
+        if not isinstance(self.norm_type, str):
+            return True
+        kind = self.norm_type.strip().lower()
+        if kind not in FLAT_DEONTIC_NORM_TYPES:
+            return False
+        if not kind and self.canonical_modality in {"DEF", "APP", "EXEMPT", "LIFE", "PURP"}:
+            return False
+        return not declared_modality_operator(self.modality, kind)
+
+    @property
     def has_unresolved_inverted_modal(self) -> bool:
         return inverted_modal_unresolved(
             self.source_text, self.support_span.to_list(), self.field_spans, self.modality, self.norm_type,
+            evidence=vars(self),
         )
 
     @property
@@ -3597,6 +3690,7 @@ class LegalNormIR:
             and not self.has_unrepresented_action_upper_bound
             and not self.has_unresolved_approval_necessity
             and not self.has_unresolved_purpose
+            and not self.has_unresolved_typed_modality
             and not self.has_unresolved_inverted_modal
             and not self.has_unresolved_subject_exception
             and not self.unresolved_duration_blockers
@@ -3611,6 +3705,8 @@ class LegalNormIR:
         result = _list_of_strings(blockers) if isinstance(blockers, list) else list(self.quality.parser_warnings)
         if self.has_unresolved_purpose and PURPOSE_ADJUNCT_UNREPRESENTED not in result:
             result.append(PURPOSE_ADJUNCT_UNREPRESENTED)
+        if self.has_unresolved_typed_modality and TYPED_MODALITY_UNRESOLVED not in result:
+            result.append(TYPED_MODALITY_UNRESOLVED)
         if self.has_unresolved_inverted_modal and INVERTED_MODAL_UNRESOLVED not in result:
             result.append(INVERTED_MODAL_UNRESOLVED)
         if self.has_unresolved_subject_exception and SUBJECT_EXCEPTION_UNREPRESENTED not in result:
@@ -3626,6 +3722,7 @@ class LegalNormIR:
             self.has_unrepresented_action_upper_bound
             or self.has_unresolved_approval_necessity
             or self.has_unresolved_purpose
+            or self.has_unresolved_typed_modality
             or self.has_unresolved_inverted_modal
             or self.has_unresolved_subject_exception
             or bool(self.unresolved_duration_blockers)

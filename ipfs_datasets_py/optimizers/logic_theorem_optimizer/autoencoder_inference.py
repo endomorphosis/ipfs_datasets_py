@@ -9,6 +9,7 @@ from __future__ import annotations
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import json
+from math import copysign
 import multiprocessing
 from pathlib import Path
 
@@ -562,6 +563,114 @@ def _source_bound_evaluation_commitment(request, current=_NO_CURRENT_SOURCE_BOUN
             if consumer.reviewed_admission_inputs_sha256(raw) != expected[role]:
                 raise ValueError("current source-bound evaluation input differs: " + role)
     return {"schema": "reviewed-source-bound-evaluation-input-commitment/v1", **expected}
+
+
+def _same_source_bound_role_value(current, retained):
+    kind = type(retained)
+    if type(current) is not kind:
+        return False
+    if kind is dict:
+        if len(current) != len(retained) or any(type(key) is not str for key in current):
+            return False
+        for key, value in retained.items():
+            if key not in current or not _same_source_bound_role_value(current[key], value):
+                return False
+        return len(current) == len(retained)
+    if kind is list:
+        return len(current) == len(retained) and all(
+            _same_source_bound_role_value(value, saved)
+            for value, saved in zip(current, retained, strict=True))
+    if kind is float:
+        return current == retained and (current != 0 or copysign(1, current) == copysign(1, retained))
+    return current == retained
+
+
+def _source_bound_snapshot_size(value, max_bytes):
+    """Count an ordinary role tree before retaining its independent snapshot."""
+    from sys import getsizeof
+
+    seen = set()
+    remaining = max_bytes
+
+    def charge(item, depth):
+        nonlocal remaining
+        kind = type(item)
+        if depth > 96 or not any(kind is allowed for allowed in (dict, list, str, bool, int, float, bytes, type(None))):
+            raise ValueError("ordinary bounded source-bound snapshot values required")
+        # The typed snapshot detaches every occurrence of a container.
+        # Only ordinary immutable scalars are shared with the original.
+        if kind is not dict and kind is not list:
+            identity = id(item)
+            if identity in seen:
+                return
+            seen.add(identity)
+        remaining -= getsizeof(item)
+        if remaining < 0:
+            raise OverflowError("source-bound snapshot exceeds retention budget")
+        if kind is dict:
+            for key, child in item.items():
+                charge(key, depth + 1)
+                charge(child, depth + 1)
+        elif kind is list:
+            for child in item:
+                charge(child, depth + 1)
+
+    charge(value, 0)
+    return max_bytes - remaining
+
+
+def _retain_current_source_bound_roles(current, commitment):
+    from ...logic.autoformal import training_cycle_inputs as inputs
+    from . import legal_span_consumer_binding as consumer
+
+    remaining = inputs.MAX_REVIEWED_ARTIFACT_BYTES
+    retained = {}
+    try:
+        for role in _SOURCE_BOUND_DIGEST_KEYS:
+            value = current[role]
+            _source_bound_snapshot_size(value, remaining)
+            detached, digest = consumer._reviewed_snapshot(value)
+            if digest != commitment[role]:
+                return None
+            remaining -= _source_bound_snapshot_size(detached, remaining)
+            retained[role] = detached
+    except (ValueError, KeyError, TypeError, OverflowError, RuntimeError):
+        return None
+    return retained
+
+
+def _source_bound_admission_callbacks(request, current_admission_provider):
+    """Bind one parent's callbacks to fresh roles and the exact request digests."""
+    retained_roles = retained_commitment = None
+    retention_attempted = False
+
+    def current_commitment():
+        nonlocal retained_roles, retained_commitment, retention_attempted
+        current = current_admission_provider()
+        if retained_roles is not None:
+            expected = _source_bound_evaluation_commitment(request)
+            try:
+                if (_same_source_bound_role_value(expected, retained_commitment)
+                        and _same_source_bound_role_value(current, retained_roles)):
+                    return expected
+            except (ValueError, KeyError, RuntimeError):
+                pass
+        # Use the canonical verifier for every unmatched or unsupported value.
+        commitment = _source_bound_evaluation_commitment(request, current)
+        if not retention_attempted:
+            retention_attempted = True
+            retained_roles = _retain_current_source_bound_roles(current, commitment)
+            if retained_roles is not None:
+                retained_commitment = commitment.copy()
+        return commitment
+
+    def full_after_wait():
+        nonlocal retained_roles, retained_commitment, retention_attempted
+        retained_roles = retained_commitment = None
+        retention_attempted = True
+        return _source_bound_evaluation_commitment(request, current_admission_provider())
+
+    return current_commitment, full_after_wait
 
 
 def _read_source_bound_checkpoint_job(request):
@@ -1937,15 +2046,15 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
     if physical_corpus != (current_physical_corpus_provider is not None) or (
             physical_corpus and not callable(current_physical_corpus_provider)):
         raise ValueError("physical corpus requires both a pinned request and a live original parent provider")
-    callback_admission_provider = current_admission_provider
+    callback_admission_provider = final_admission_provider = current_admission_provider
     if source_bound:
         if any(value is not None for value in (current_training_admission_provider, context_policy_guard,
                                                  typed_structure_profile, candidate_syntax_profile)):
             raise ValueError("v12 source-only evaluation requires its closed original parent profile")
         checkpoint_spec = _read_source_bound_checkpoint_job(request)
 
-        def callback_admission_provider():
-            return _source_bound_evaluation_commitment(request, current_admission_provider())
+        callback_admission_provider, final_admission_provider = _source_bound_admission_callbacks(
+            request, current_admission_provider)
 
         def checked_asset_policy(policy):
             _check_source_bound_asset_policy(request, checkpoint_spec, policy)
@@ -2155,7 +2264,7 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
             if context is not None and (last_context_policy is None
                     or context_policy_guard(json.loads(last_context_policy)) is not None):
                 raise ValueError("fresh original TRAIN context policy acknowledgement required after child completion")
-            final_admission = callback_admission_provider()
+            final_admission = final_admission_provider()
             if not source_bound and consumer.reviewed_admission_inputs_sha256(final_admission) != request["admission_inputs_sha256"]:
                 raise ValueError("current original parent admission changed after child completion")
             if context is not None:

@@ -363,7 +363,7 @@ def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
         IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID
     )
     assert provenance["compiler_config_cid"] == (TYPED_DEONTIC_COMPILER_CONFIG_CID)
-    assert provenance["parser_semantics_revision"] == "source_bound_inverted_modal_negation_v11"
+    assert provenance["parser_semantics_revision"] == "source_bound_inverted_predicate_v12"
     assert provenance["atom_projection_revision"] == ATOM_PROJECTION_REVISION
     assert provenance["selection_lineage_is_historical"] is True
     assert provenance["fallback_used"] is False
@@ -3015,3 +3015,92 @@ def test_inverted_modal_requires_its_own_actor_even_with_an_opaque_matching_atom
     assert result.status is OperationStatus.ABSTAINED
     assert result.canonical_ir is None
     assert any(d.code == "typed_deontic.inverted_modal_unresolved" for d in result.diagnostics)
+
+
+@pytest.mark.parametrize("fields, operator", [
+    ({"modality": "F"}, "F"),
+    ({"modality": "P"}, "P"),
+    ({"modality": "O"}, "O"),
+    ({"modality": "forbidden"}, "F"),
+    ({"modality": "may not"}, "F"),
+    ({"deontic_operator": "P"}, "P"),
+    ({"modality": " permitted ", "deontic_operator": "P"}, "P"),
+    ({"norm_type": "permission"}, "P"),
+    ({"norm_type": "duty", "modality": "required"}, "O"),
+    ({"norm_type": "prohibition", "modality": "not allowed"}, "F"),
+])
+def test_saved_modality_declarations_preserve_a_single_reading(fields, operator):
+    saved = _Norm({"actor": "the agency", "action": "withdraw", **fields})
+    rule, = project_legal_norms([saved], _vocabulary()).rules
+    assert (rule.modality, rule.actor, rule.action) == (operator, "agency", "withdraw")
+
+
+@pytest.mark.parametrize("fields", [
+    {},
+    {"modality": "unknown"},
+    {"modality": "may or must"},
+    {"modality": ["permission"]},
+    {"modality": {"operator": "shall"}},
+    {"modality": True},
+    {"modality": "P", "norm_type": "obligation"},
+    {"modality": "F", "norm_type": "permission"},
+    {"modality": "permission", "norm_type": "prohibition"},
+    {"modality": "may", "deontic_operator": "O"},
+    {"modality": "O", "deontic_operator": "F", "norm_type": "duty"},
+    {"modality": "P", "norm_type": "permission", "deontic_operator": "unknown"},
+    {"modality": "O", "norm_type": "duty", "quality": {"parser_warnings": ["typed_modality_unresolved"]}},
+])
+def test_saved_modality_declarations_never_guess_or_hide_conflicts(fields):
+    saved = _Norm({"actor": "the agency", "action": "withdraw", "proof_ready": True, **fields})
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms([saved], _vocabulary())
+
+
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_saved_modality_declarations_cannot_conflict_at_compiler_entry(monkeypatch, allow_partial):
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+
+    hydrate = LegalNormIR.from_parser_element
+
+    def conflicting(row):
+        assert row["deontic_operator"] == "O"
+        return hydrate({**row, "modality": "P"})
+
+    monkeypatch.setattr(LegalNormIR, "from_parser_element", staticmethod(conflicting))
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request("Company A shall submit backup report.", allow_explicit_partial=allow_partial)
+    )
+    assert result.canonical_ir is None
+    assert any(d.code == "typed_deontic.typed_modality_unresolved" for d in result.diagnostics)
+
+
+@pytest.mark.parametrize("fault", [
+    "unchanged", "actor", "predicate", "support_text", "subject_span",
+    "modal_alias", "action_span", "verb_span", "object_span", "missing_object",
+])
+def test_negative_inversion_binds_saved_source_roles_even_for_in_vocabulary_changes(fault):
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    [row] = extract_normative_elements("Nor shall the clerk deny access.")
+    retained = LegalNormIR.from_parser_element(row).to_dict()
+    if fault == "actor":
+        retained["actor"] = "officer"
+    elif fault == "predicate":
+        retained.update(action="grant entry", action_verb="grant", action_object="entry")
+    elif fault == "support_text":
+        retained["support_text"] = "Nor shall the officer deny access"
+    elif fault == "missing_object":
+        del retained["action_object"]
+    elif fault != "unchanged":
+        slot = {"subject_span": "subject", "action_span": "action", "verb_span": "action_verb",
+                "object_span": "action_object", "modal_alias": "deontic_operator"}[fault]
+        retained["field_spans"][slot][1] -= 1
+    vocabulary = _vocabulary(actors=("clerk", "officer"), actions=("deny", "grant"), objects=("access", "entry"))
+    if fault == "unchanged":
+        ir = project_legal_norms((_Norm(retained),), vocabulary)
+        assert ir.rules == (CanonicalRule("F", "clerk", "deny", "access"),)
+    else:
+        retained.update(proof_ready=True, blockers=[])
+        with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+            project_legal_norms((_Norm(retained),), vocabulary)

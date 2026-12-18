@@ -353,6 +353,12 @@ against replayed aligned markup. A selected occurrence overlapping a block
 classified as editorial notes is ineligible as an operative unit. The check
 is limited to the observed block region.
 
+A context reference declared as `governing definition` must identify an
+exact source occurrence selected by the same unit's typed definition links.
+The bound preparation refuses a resolution that supplies an unrelated
+occurrence or a whole source version under that role, even when the source
+context and typed review were each signed independently.
+
 ## Read a reviewed provision in document order
 
 LIR-10 and LIR-11. Call `assemble_reviewed_provision_v1` with the V4

@@ -970,6 +970,47 @@ def test_reviewed_pair_masks_refuse_conflicting_labels_for_exact_endpoint_aliase
     assert not any(map(any, report["objective_permitted_negative_mask"]))
 
 
+@pytest.mark.parametrize("version", ["v2", "v3", "v4"])
+@pytest.mark.parametrize("same_unit_relation", ["incompatible", "unknown"])
+def test_reviewed_pair_mask_cannot_contradict_current_exact_endpoint_admission(
+        request, version, same_unit_relation):
+    case = reviewed_pair_clone_v2(request.getfixturevalue("reviewed_pair_case_" + version))
+    body = case["preparation_inputs"]["body"]
+    source, other_source = body["source_endpoints"][:2]
+    formal = body["formal_endpoints"]
+    for alias in formal[:2]:
+        assert all(source[key] == alias[key] for key in ("admission_id", "unit_id",
+            "source_sha256", "formal_view_sha256", "context_sha256"))
+    assert source["unit_id"] != other_source["unit_id"]
+    assert formal[2]["unit_id"] == other_source["unit_id"]
+    references = deepcopy(body["pairs"][0]["evidence_refs"])
+    for pair in body["pairs"][:2]:
+        pair.update(relation=same_unit_relation,
+            evidence_refs=deepcopy(references) if same_unit_relation == "incompatible" else [])
+    # Relabel other pairs under the same signed ledger so the original
+    # positive coverage check and pair-alias check both still pass.
+    for index in (2, len(formal), len(formal) + 1):
+        body["pairs"][index].update(relation="corresponding", evidence_refs=deepcopy(references))
+    _refresh_reviewed_pair_ledger(case, version)
+
+    args, options = reviewed_mask_arguments_v2(case)
+    report = getattr(subject, "compile_reviewed_train_relation_masks_" + version)(*args, **options)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert not any(report["current_endpoint_blockers"].values())
+    assert "conflicting_objective_labels_for_exact_scoped_endpoint_pair" not in report["objective_blockers"]
+    assert [pair["relation"] for pair in report["pair_rows"][:2]] == [same_unit_relation] * 2
+    assert report["training_executed"] is report["model_executed"] is False
+    if same_unit_relation == "incompatible":
+        assert "incompatible_pair_contradicts_current_endpoint_admission" in report["objective_blockers"]
+        assert report["reviewed_pair_labels_authenticated"] is report["reviewed_objective_mask_ready"] is False
+        assert not any(map(any, report["objective_positive_mask"]))
+        assert not any(map(any, report["objective_permitted_negative_mask"]))
+    else:
+        assert report["reviewed_objective_mask_ready"] is True
+        assert report["objective_positive_mask"][0][:2] == [False, False]
+        assert report["objective_permitted_negative_mask"][0][:2] == [False, False]
+
+
 @pytest.mark.parametrize("jurisdiction", ["matching", "contradictory", "omitted"])
 def test_reviewed_v4_train_requires_consistent_declared_split_jurisdiction(
         reviewed_pair_case_v4, jurisdiction):

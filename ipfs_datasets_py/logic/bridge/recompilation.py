@@ -173,20 +173,20 @@ def classify_ir_preservation(
     left: CanonicalRoundTripIR,
     right: CanonicalRoundTripIR,
 ) -> tuple[TranslationPreservationClass, tuple[str, ...]]:
-    """Classify L1 versus L2 without treating missing equality as lossless."""
+    """Classify preservation using exact IR identity and rule occurrences."""
 
     if left.ir_cid == right.ir_cid:
         return TranslationPreservationClass.LOSSLESS, ()
-    left_cids = {rule.rule_cid for rule in left.rules}
-    right_cids = {rule.rule_cid for rule in right.rules}
-    if right_cids and right_cids < left_cids:
-        return TranslationPreservationClass.UNDER_APPROXIMATION, tuple(
-            sorted(left_cids - right_cids)
-        )
-    if left_cids and left_cids < right_cids:
-        return TranslationPreservationClass.OVER_APPROXIMATION, tuple(
-            sorted(right_cids - left_cids)
-        )
+    left_counts = Counter(rule.rule_cid for rule in left.rules)
+    right_counts = Counter(rule.rule_cid for rule in right.rules)
+    dropped = left_counts - right_counts
+    added = right_counts - left_counts
+    # The comparison retains each unmatched occurrence. The receipt's loss
+    # inventory names each affected CID once.
+    if dropped and not added:
+        return TranslationPreservationClass.UNDER_APPROXIMATION, tuple(sorted(dropped))
+    if added and not dropped:
+        return TranslationPreservationClass.OVER_APPROXIMATION, tuple(sorted(added))
     differences = compare_canonical_semantics(left, right)
     loss = tuple(sorted({str(item["kind"]) for item in differences})) or (
         "undeclared_semantic_drift",

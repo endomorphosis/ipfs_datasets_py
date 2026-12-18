@@ -3009,3 +3009,19 @@ def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path,
         assert graph["source_occurrences"][-1]["record_cid"] == occurrence_cid
         assert graph["semantic_use_eligible"] is False
         assert graph["training_mask"] == graph["evaluation_gold_mask"] == 0
+
+
+def test_retained_bound_source_opening_fingerprint_has_no_encoder_callback(owner, monkeypatch):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    projection = {'manifest': {'kind': 'fictional'}, 'records': [{'id': 'one'}]}
+    readback = SimpleNamespace(signatures=(({'claim': 'fictional'}, {'key': 'fictional'}),))
+    expected = norm._parent_review_fingerprint([projection, [list(slot) for slot in readback.signatures]])
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('retained opening bookkeeping invoked the general correspondence encoder')
+
+    monkeypatch.setattr(norm.correspondence_owner, '_wire', forbidden)
+    assert owner._opening_content_fingerprint(projection, readback) == expected

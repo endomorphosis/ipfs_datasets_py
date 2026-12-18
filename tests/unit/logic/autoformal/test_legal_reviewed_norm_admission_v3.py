@@ -808,7 +808,7 @@ def bind_reviewed_occurrences(case, source_bindings):
         use["use_occurrence_cid"] = source_bindings[use["use_unit_id"]]["occurrence"]["record_cid"]
 
 
-def _official_bound_source_inputs(case, source_fixture):
+def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_context=False):
     arguments = source_fixture.official_occurrence_case()
     scope_document = arguments["document_inputs"][0]
     scope_only = arguments["occurrence_inputs"][0]
@@ -835,7 +835,9 @@ def _official_bound_source_inputs(case, source_fixture):
         arguments["occurrence_inputs"].append({"source_occurrence": occurrence, "context": context,
             "retained_unit_label": unit["unit_id"], "unanswered_question_ids": ["scope"]})
         if ordinal == 1:
-            definition = {"record_cid": units[0]["occurrence"]["record_cid"],
+            definition_cid = (scope_ref["record_cid"] if unrelated_definition_context
+                              else units[0]["occurrence"]["record_cid"])
+            definition = {"record_cid": definition_cid,
                           "record_kind": "source_occurrence", "purpose": "governing definition"}
             context = sources.build_context_declaration(occurrence, expected_occurrence_cid=occurrence["record_cid"],
                 availability="declared_context", reason="Both authored context records are supplied.",
@@ -847,7 +849,8 @@ def _official_bound_source_inputs(case, source_fixture):
     return arguments, contexts
 
 
-def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None):
+def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
+                                    unrelated_definition_context=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from tests.unit.logic.autoformal import test_corpus_source_bindings as binding_fixture
 
@@ -856,7 +859,8 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None)
     adjudication_fixture = application_fixture.helper()
     typed_fixture = adjudication_fixture.helper()
     source_fixture = typed_fixture.helper()
-    source_args, supplied_contexts = _official_bound_source_inputs(mixed_base, source_fixture)
+    source_args, supplied_contexts = _official_bound_source_inputs(
+        mixed_base, source_fixture, unrelated_definition_context=unrelated_definition_context)
     prep, registry, policy, groups, options, _ = source_fixture.official_pending_assessment(
         binding_fixture.source_owner, source_args)
     data = typed_fixture.official_v2_signed_typed_data.__wrapped__(dict(data={"arguments": source_args},
@@ -945,6 +949,28 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None)
 @pytest.fixture(scope="module")
 def official_bound_mixed_case(mixed_base):
     return _build_official_bound_mixed_case(mixed_base)
+
+
+def test_signed_governing_definition_context_must_match_selected_definition(sibling, mixed_base):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+    arguments = _build_official_bound_mixed_case(mixed_base, unrelated_definition_context=True)
+    subject = mixed_base["declaration"]
+    unit = arguments["unit_bindings"][1]
+    (selected,) = [use for use in subject["definition_uses"] if use["use_unit_id"] == unit["unit_id"]]
+    selected_definition = next(row for row in subject["units"] if row["unit_id"] == selected["definition_unit_id"])
+    (context_reference,) = [ref for ref in unit["context_declaration"]["context_references"]
+                            if ref["purpose"] == "governing definition"]
+    assert context_reference["record_cid"] != selected_definition["occurrence"]["record_cid"]
+    groups = arguments["binding_report"]["records"]
+    current = next(row for row in groups if row["request_cid"] == unit["request_cid"])
+    assert current["structured_source_binding_declared_under_selected_profile"] is True
+    assert current["binding_declaration_record"]["choice"]["resolved_context_ref"]["record_cid"] == (
+        unit["context_declaration"]["record_cid"])
+    assert_signatures_valid(mixed_base)
+    assert assess(sibling, mixed_base)["semantic_use_eligible"] is True
+    with pytest.raises(ValueError, match="governing definition context differs from selected typed definition occurrences"):
+        bindings.prepare_bound_norm_component_v2(**arguments)
 
 
 def test_direct_official_bound_norm_replays_exact_sources_context_and_current_reviews(

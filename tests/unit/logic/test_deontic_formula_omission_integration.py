@@ -649,3 +649,55 @@ def test_omission_bridge_obeys_actual_converter_batch(count, eligible):
     doc, context = adapter.encode(text)
     assert bool(context["formula_records"]) is eligible
     assert bool(doc.metadata["withheld_source_ids"]) is not eligible
+
+
+@pytest.mark.parametrize("field, value, ready", [
+    ("modality", "permission", True),
+    ("deontic_operator", "P", True),
+    ("norm_type", "permission", True),
+    ("modality", "F", False),
+    ("deontic_operator", "O", False),
+    ("norm_type", "prohibition", False),
+])
+def test_modality_declarations_gate_formula_decoder_and_prover_summaries(field, value, ready):
+    element, = extract_normative_elements("The Director may issue a permit.")
+    element[field] = value
+    before = deepcopy(element)
+    norm = LegalNormIR.from_parser_element(element)
+    tables = build_document_export_tables_from_ir([norm])
+    for name in ("canonical", "formal_logic", "proof_obligations",
+                 "decoder_reconstructions", "prover_syntax_summaries"):
+        row, = tables[name]
+        assert row["proof_ready"] is ready
+        assert row["requires_validation"] is not ready
+    proof, = tables["proof_obligations"]
+    assert proof["theorem_candidate"] is ready
+    if not ready:
+        assert "typed_modality_unresolved" in proof["blockers"]
+    for project in (parser_elements_with_ir_export_readiness, parser_elements_for_metrics):
+        projected, = project([element])
+        assert projected["export_readiness"]["formula_proof_ready"] is ready
+    assert element == before
+
+
+@pytest.mark.parametrize("field,value", [
+    ("action_verb", "grant"), ("action_object", "entry"), ("subject", ["officer"]),
+    ("support_text", "Nor shall the officer grant access"), ("subject", ["clerk"]),
+])
+def test_negative_inversion_rechecks_proof_and_decoder_exports(field, value):
+    element, = extract_normative_elements("Nor shall the clerk deny access.")
+    element[field] = value
+    before = deepcopy(element)
+    norm = LegalNormIR.from_parser_element(element)
+    ready = value == ["clerk"]
+    tables = build_document_export_tables_from_ir([norm])
+    for name in ("canonical", "formal_logic", "proof_obligations", "decoder_reconstructions",
+                 "prover_syntax_summaries"):
+        row, = tables[name]
+        assert row["proof_ready"] is ready
+        assert row["requires_validation"] is not ready
+    proof, = tables["proof_obligations"]
+    assert proof["theorem_candidate"] is ready
+    if not ready:
+        assert "inverted_modal_unresolved" in proof["blockers"]
+    assert element == before

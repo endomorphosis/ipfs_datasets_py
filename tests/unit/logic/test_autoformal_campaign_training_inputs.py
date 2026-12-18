@@ -3329,7 +3329,8 @@ def test_reviewed_source_bound_v5_binds_citation_policy_to_split_history(tmp_pat
     assert not options["output_directory"].exists()
 
 
-def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_decoder(tmp_path):
+def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_decoder(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path)
@@ -3378,10 +3379,50 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
                 expected_bound_component_inputs_sha256=consumer.reviewed_admission_inputs_sha256(current))
     assert data.registry.stage_calls == before
 
+    parent = tmp_path / "signed-source" / "laws.parquet"
+    original = parent.read_bytes()
+    initial = parent.stat()
+    admissions = []
+    admitted = []
+    change_parent_after_reuse = False
+    validate_admission = corpus_source_bindings.validate_bound_norm_component_for_admission_v1
+
+    def observe_admission(*args, **kwargs):
+        admissions.append([])
+        result = validate_admission(*args, **kwargs)
+        admitted.append(result)
+        if change_parent_after_reuse and len(admitted) == 2:
+            with parent.open("r+b") as handle:
+                handle.seek(initial.st_size - 1)
+                handle.write(bytes((original[-1] ^ 1,)))
+            current = parent.stat()
+            assert (current.st_dev, current.st_ino, current.st_size) == (initial.st_dev, initial.st_ino, initial.st_size)
+        return result
+
+    def observe_source_check(name):
+        check = getattr(corpus_source_bindings, name)
+
+        def observed(*args, **kwargs):
+            admissions[-1].append(name)
+            return check(*args, **kwargs)
+
+        monkeypatch.setattr(corpus_source_bindings, name, observed)
+
+    monkeypatch.setattr(corpus_source_bindings, "validate_bound_norm_component_for_admission_v1", observe_admission)
+    final = "_recheck_final_source_readback"
+    checks = ["_recheck_bound_alignment_files", "_require_current_binding_reviews", final]
+    full_opening = ["validate_source_bindings", "_build_final_source_readback", *checks]
+    reused_opening = [final, *checks]
+    for name in full_opening:
+        observe_source_check(name)
+
     prepared = inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
         data.registry, **data.kwargs, current_bound_component_inputs=dict(bound),
         expected_bound_component_inputs_sha256=bound_sha)
     assert data.registry.stage_calls == before
+    assert admissions == [full_opening, *([reused_opening] * 4)]
+    first_admission = admitted[0]
+    assert admitted == [first_admission] * 5
     assert prepared["schema"] == "reviewed-decoder-training-inputs/v5"
     receipt = prepared["receipt"]
     assert receipt["schema"] == "reviewed-decoder-training-input-receipt/v5"
@@ -3416,6 +3457,31 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
                              (record["target_json"], record["target_token_ids"])):
             assert tokens[0] == tokenizer.bos_token_id and tokens[-1] == tokenizer.eos_token_id
             assert tokenizer.decode(tokens[1:-1]) == wire
+
+    admissions.clear()
+    admitted.clear()
+    change_parent_after_reuse = True
+    try:
+        with pytest.raises(consumer.SourceSpanConsumerBindingError,
+                           match="final source custody refused the opened history") as refusal:
+            inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+                data.registry, **data.kwargs, current_bound_component_inputs=dict(bound),
+                expected_bound_component_inputs_sha256=bound_sha)
+    finally:
+        with parent.open("r+b") as handle:
+            handle.seek(initial.st_size - 1)
+            handle.write(original[-1:])
+
+    assert admissions == [full_opening, reused_opening, [final]]
+    assert admitted == [first_admission] * 2
+    causes = []
+    error = refusal.value
+    while error is not None:
+        causes.append(str(error))
+        error = error.__cause__
+    assert "independent complete parent SHA256 differs" in causes
+    assert parent.read_bytes() == original
+    assert data.registry.stage_calls == before
 
 
 def test_source_bound_v5_successor_keeps_source_trust_through_staging_and_decoder(tmp_path, monkeypatch):

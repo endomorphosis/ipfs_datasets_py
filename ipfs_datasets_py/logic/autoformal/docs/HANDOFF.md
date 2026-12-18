@@ -1,5 +1,47 @@
 # Current handoff
 
+## Check the actor and complete predicate of an inverted prohibition
+
+LIR-07 and LIR-23 now [replay the source roles](ARCHITECTURE.md#negative-clauses-with-an-inverted-subject)
+for saved “nor shall”, “nor may” and “neither shall” clauses. A changed
+actor or verb could reach proof and decoder exports, and a substituted
+predicate could pass projection if both predicates were in the vocabulary.
+The parser also rejects an omitted actor before a second predicate and
+holds nested negatives. Projection v36 and parser semantics v12 keep the
+earlier receipt identities separate.
+
+The first 44 fictional controls on bc328ad96 exposed 34 failures.
+Seven follow-up controls exposed four more on the first repair.
+Run the negative inversion cases in the duty scope, formula export and
+canonical compiler tests together. Five older complex-clause renderings
+in the ontology and autoformal suites still fail with the same assertions,
+including shared actors, qualifications and coordinated predicates.
+These checks establish software behavior only. Statutory review is pending.
+
+## Reuse verified inputs across live decoder admission checks
+
+V5 preparation retains one verified source opening within its preparation scope. Each reuse reopens source evidence and checks current review, producer identity and final custody. The V12 parent calls the live admission provider on each acknowledgement and matches its four exact input roles against retained, detached values. Changes use the existing full commitment check. The parent runs that complete check again after waiting for the child.
+
+All 63 selected local software cases passed. In the matched fictional V5 preparation, CPU time fell from 26.6 to 15.5 seconds with identical output. In the paired parent check, median CPU time per acknowledgement fell from 0.44 to 0.14 seconds.
+
+The physical V12 fixture on the preceding d363262f composition acknowledged 106 callbacks before reaching the existing 120-second work limit. The owner reaped the child, drained the scheduler and retained the failure receipt. Complete physical V12 qualification remains open.
+
+
+## Preserve the declared operator during replay
+
+For LIR-07 and LIR-23 the [typed operator checks](ARCHITECTURE.md#typed-operator-agreement)
+now carry a lone permission or prohibition through projection v35.
+The previous list-to-text conversion could default either one to an
+obligation. A contradictory record could also yield a permission in the
+formula and a prohibition in the compiler, both marked ready.
+
+On 8a5421f93, 35 of 47 local controls failed before the change.
+Check the saved operator, parser aliases, export tables and both
+compiler modes together. A refusal applies to the inconsistent rule.
+The diagnostic formula can still be inspected. Existing claims and
+checkpoints keep their original configuration identities. No new
+legal review, model or native proof result is implied.
+
 ## Keep “nor shall” negative
 
 LIR-07 and LIR-23 now preserve a [negative inverted clause](ARCHITECTURE.md#negative-clauses-with-an-inverted-subject)
@@ -8120,6 +8162,8 @@ Reviewed admission now checks the modal nodes returned by its typed IR replay. A
 
 The comparison first matches exact rule occurrences. It attributes a facet change only when each side has exactly one unmatched rule for that predicate. Ambiguous leftovers are reported as added or dropped rules. [Exact qualification evidence](/tmp/Guide644-reviewed-reconstruction-and-benchmark-integration-qINchfly/actual-composed-qualification-Evidence646.json)
 
+The preservation classifier also compares occurrence counts. Removing a repeated rule is an under-approximation, and adding one is an over-approximation. Replacing one repeated calendar-day rule with a business-day rule changes both sides and receives a heuristic verdict. Comparison diagnostics retain each affected occurrence and the receipt lists each affected rule CID once.
+
 
 ## Evidence647 — Compare benchmark decompiler terms in Unicode NFC
 
@@ -10249,6 +10293,12 @@ The two interleavings failed on the prior implementation and passed with
 the change. The full local feedback, training and historical replay suites
 passed 502 cases.
 
+Historical Hammer replay now publishes the first complete result for each
+execution key atomically. A concurrent identical result keeps the first
+entry. A conflicting verified replay falls into the existing cache integrity
+failure and supplies no training feedback. The local fictional controls
+keep the original refusal available to later warm replay.
+
 ### Read comparison training counts from each saved checkpoint
 
 The decoder scorer verifies the saved checkpoint digest and checks its
@@ -11758,6 +11808,11 @@ as fictional stays available for fixture workflows. The feedback guard
 checks the receipt chosen by the current proof obligation before either
 trainer can select a positive example.
 
+The same source reference must bind the current sample's raw bytes, citation,
+title, and section. Relabelling the structured title or section in an otherwise
+identical sample blocks feedback selection with the earlier proof. The adapter
+and feedback consumer use the same source URI construction.
+
 ### Preserve necessary-condition wording
 
 The controlled compiler reports an unsupported condition when a selected
@@ -12127,6 +12182,10 @@ Reviewed checkpoint restore checks recorded optimizer progress against the same 
 
 The signed source-history path now checks the claimed operative role against replayed block regions. A source occurrence that overlaps observed editorial notes in the same document and version is refused. The fictional statutory-field control still builds with zero training and evaluation-gold masks.
 
+The source-bound preparation checks each explicit governing-definition context reference against the exact definition occurrence selected by the typed unit. The signed fictional controls pass with matching references and refuse an unrelated but genuinely authenticated title-scope reference.
+
+A reviewed incompatible label on the source and formal view of the same currently admitted unit blocks both training masks. Signed V2, V3 and V4 controls retain the conflict for inspection and leave explicitly unknown relations outside the objective.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -12178,6 +12237,13 @@ The external-validity gate now applies its semantic thresholds to each
 candidate family's saved scores. The local controls cover a complete family
 report without a duplicate aggregate, a withheld family measurement, and a
 below-threshold family score hidden by a perfect aggregate.
+
+Held-out checkpoint retention now replays the saved canonical typed-structure
+audit when both artifacts select it. It binds the metric schema and both
+stored copies of the audit, then counts canonical formula coverage on the
+same complete population as literal payload agreement. The signed fictional
+control keeps the denominator at three while one formula is retained, one
+becomes invalid, and one appears after an abstention.
 
 The installed mixed-sort preservation test swaps two same-sort role labels
 in a separate Lean source witness. The original project closes five checks

@@ -960,6 +960,23 @@ example, rendering a single condition atom as “if eligible except
 emergency” would add an exception that the rule never declared. Keep
 those clauses separate in the typed input and check their scope.
 
+## Typed operator agreement
+
+In the flat duty, permission and prohibition profile, the
+[typed IR](../../deontic/ir.py) resolves each supplied operator field
+independently. A single `modality` of `P` suffices for permission. A
+`norm_type` of `prohibition` on the same record is a conflict. The
+[compiler](../../legal_ir/canonical_compiler.py) checks exact operator
+names and supported aliases in `modality`, `deontic_operator` and
+`norm_type`. It also checks a conflict recorded before the two aliases
+were combined. Projection v35 declines the affected rule if the declared
+operator is missing, malformed or contradictory.
+
+`typed_modality_unresolved` keeps the record available for inspection
+and blocks formula promotion, including when a stored readiness flag
+was positive. A coherent operator still needs its own source support,
+qualifier checks and review. The frame profiles retain their own rules.
+
 ## Negative clauses with an inverted subject
 
 For LIR-07 and LIR-23, compare “the officer shall deny access” with
@@ -978,6 +995,19 @@ checks the negative cue against the clause and action spans before
 proof promotion. The compiler also checks saved rows before projection.
 The diagnostic `inverted_modal_unresolved` prevents a second head from
 becoming part of an earlier action, even in partial mode.
+
+Projection v36 checks the whole head of the prohibition. For “Nor shall
+the clerk deny access to the clerk”, the subject span must select the
+first occurrence of “clerk”. A retained permission, a changed predicate
+or a subject shifted to the second occurrence cannot supply a proof
+candidate. The source also fixes the clause text, the verb, the object
+and any recipient. The parser derives these fields without calling the
+proof exporter or trusting the stored readiness flag.
+
+A comma can introduce another predicate. In “Nor shall grant a permit,
+deny access”, the first predicate cannot stand in for the actor.
+An unquoted second negation within the predicate also needs separate
+scope analysis. Keep these forms out of the flat prohibition profile.
 
 ## Temporal qualifiers and proof readiness
 
