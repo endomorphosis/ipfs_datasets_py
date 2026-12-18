@@ -1322,3 +1322,63 @@ def test_snapshot_checkpoint_requires_recorded_parent_weights_and_selection(tmp_
     records[child]["parent_sha256"] = alternate
     with pytest.raises(ValueError, match="parent"):
         p._audit_snapshot_checkpoints(tmp_path, index)
+
+@pytest.mark.parametrize("text,relation,choice",[
+    ("A tomato;","bare","inPossible"),("No vegetable other than the tomato;","excepted","allOut"),
+    ("Any fruit of a tree;","complement","allIn"),("Some fruits of a tree in the forest; or","complement","someIn"),
+    ("Every worker who is not a member;","relative","allIn"),
+    ("The café related to the town.","topic","inPossible"),
+    ("An act by an officer.","agent","inPossible"),("At least one person;","bare","someIn"),
+])
+def test_open_noun_grammar_copies_without_reading_a_reference(text,relation,choice,monkeypatch):
+    q=p.source.nominal_segment(text,kind="f",flags=0,container="content")
+    assert q["status"]=="hypothesis"
+    data=p._noun_fields(text,q)
+    term=p.noun_term(data)
+    assert data[-2:]==[relation,choice] and p.parse_noun_term(term)==data
+    assert p.noun_prose(term)==text
+    item={"id":"row","wording":text,"term":term}
+    monkeypatch.setattr(p.source,"nominal_segment",lambda *a,**kw:pytest.fail("teacher queried during decoding"))
+    a,b=(p._noun_pair(item,k) for k in ("encode","decode"))
+    assert a["source"]==b["target"] and b["source"]==a["target"]
+    for pair in (a,b):
+        assert pointer.tokenize(pair["source"])==pair["source"].split()
+    stream,table=p._noun_stream(text,"encode")
+    assert not any(t.startswith(("read","kind","noun")) for t in stream.split())
+    tokens=a["target"].split()
+    assert p._noun_output(tokens,"encode",table)==term
+    with pytest.raises(ValueError):
+        p._noun_output(tokens[:-1],"encode",table)
+    with pytest.raises(ValueError):
+        p._noun_output([k for k in tokens if k!="nounHead"],"encode",table)
+    with pytest.raises(ValueError):
+        p._noun_output(tokens,"encode",{})
+    altered="allIn" if choice!="allIn" else "allOut"
+    changed=p._noun_output(tokens[:-1]+["read"+altered],"encode",table)
+    assert changed!=term and p.noun_prose(changed)==text
+
+
+def test_noun_training_cannot_promote_missing_or_exposed_parents():
+    def item(i,relation):
+        text="A vegetable;" if relation=="bare" else "A vegetable other than the tomato;"
+        q=p.source.nominal_segment(text,kind="f",flags=0,container="content")
+        return dict(id=str(i),split="train",source=str(i),wording=text,normalized=text,member="usc02.xml",
+                    term=p.noun_term(p._noun_fields(text,q)),choice="inPossible",relation=relation)
+    rows=[item(i,"bare" if i else "excepted") for i in range(23)]
+    sampled=p._noun_schedule(rows,"relations")
+    assert len(sampled)==len(p._noun_schedule(rows,"uniform"))==4*len(rows)
+    assert sum(s["id"].endswith("/0/encode") for s in sampled)==4
+    for split,why in ((None,"unbound"),("holdout","exposed_title"),("train",None)):
+        example=dict(rows[0],split=split)
+        assert next(p._definition_roster([example],pair=p._noun_pair,exposure=p._NOUN_EXPOSURE))[1]==why
+    with pytest.raises(ValueError):
+        p._noun_schedule([dict(rows[0],split="canary")],"relations")
+
+
+def test_noun_packet_escapes_literals_rejects_trailing_syntax_and_requires_both_slots():
+    slots=["The ",'café "A"'," of ","the board",".","complement","inPossible"]
+    term=p.noun_term(slots)
+    assert p.parse_noun_term(term)==slots
+    for bad in (term+"\n",term+" by sorry",term.replace(".complement",".definition"),term.replace("the board","")):
+        with pytest.raises(ValueError):
+            p.parse_noun_term(bad)

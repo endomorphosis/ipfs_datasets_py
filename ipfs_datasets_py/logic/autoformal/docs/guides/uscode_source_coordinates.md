@@ -4734,6 +4734,64 @@ under explicit assumptions. A search for agreement does not choose which
 definition governs. The reader checked 15,537 occurrences and 1,040
 finite model assignments. All 36 Lean declarations had empty axiom reports.
 
+### Learning noun alternatives in both directions
+
+Use the pinned `hf` source and split options from the classification
+experiment, and the `ground` array above. The reader requires the local v2
+noun receipt and compares a new derivation with every stored output.
+The trainable target is a Lean constructor for a *set* of alternatives.
+No proposal is a label for the governing sense of a statutory noun.
+
+```bash
+usc=(python -B scripts/ops/legal_ir/run_uscode_formal_logic.py release)
+"${usc[@]}" noun-pairs "${hf[@]}" "${ground[@]}" \
+  --nominals "$WORK/nominals" --nominals-sha256 "$(file_pin "$WORK/nominals/receipt.json")" \
+  --out "$WORK/noun-pairs"
+noun_pairs=("${hf[@]}" --pairs "$WORK/noun-pairs"
+    --pairs-sha256 "$(file_pin "$WORK/noun-pairs/manifest.json")")
+noun_runs=()
+while read -r id width epochs seed schedule start; do
+  parent=()
+  if [[ "$start" != - ]]; then
+    report="$WORK/noun-fit-$start/report.json"
+    parent=(--parent-report "$report" --parent-sha256 "$(file_pin "$report")")
+  fi
+  folder="$WORK/noun-fit-$id"
+  "${usc[@]}" fit-nouns "${noun_pairs[@]}" --epochs "$epochs" --hidden "$width" \
+    --seed "$seed" --schedule "$schedule" "${parent[@]}" --out "$folder" || exit 1
+  noun_runs+=(--entry "$folder/report.json" "$(file_pin "$folder/report.json")")
+done <<'EOF'
+01 8 1 1729 once -
+02 8 3 1739 once 01
+03 8 9 1749 once 02
+EOF
+```
+
+Every model input uses visible phrase boundaries and an input-local
+dictionary. A matching literal can be copied through an input handle.
+Neither the expected link nor the quantifier is injected into the text
+encoder. The model must generate the four field boundaries, link class
+and reading set. Reverse inference gets the constructor and its literal
+dictionary. Missing readings and invalid emissions fail. Exact text with
+a different role or choice fails the joint test. This measures copying
+and classification in a restricted grammar, including the contribution
+of the pointer mechanism. It does not measure free translation.
+
+On 119-102 the cohort excluded 3,076 cross-split near or exact matches,
+1,678 unbound parents, 314 token-sequence overlaps, 1,458 exposed-title
+examples and 937 redundant occurrences. This left 7,798 training, 158
+validation, 33 canary and 85 holdout examples. Titles examined during
+development cannot supply validation or test examples. The learner
+excluded both protected splits from its optimizer and diagnostics.
+Only four training examples have the outer determiner “no” and neither
+protected split covers it. Use separate controlled polarity checks.
+
+The first three width-8 fits used 28,681 parameters. Validation matched
+0, 39 and 82 of 158 examples jointly. Forward matches stayed at 83 over
+the last two fits. Each model retains its failed attempts and two
+32-case controls. A larger model can be compared on this validation set
+before any protected evaluation.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

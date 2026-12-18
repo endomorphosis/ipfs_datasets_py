@@ -1148,6 +1148,8 @@ def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, ep
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
     if alphabet_check is not None:
         settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
+    if schema==_NOUN_FIT:
+        settings["slot_policy"]+=" with visible determiners and competing connector spellings"
     if schema==_CLASS_FIT:
         settings["slot_policy"]+=" with visible determiners, copulas and auxiliary spellings"
     if schema==_CHAIN_FIT:
@@ -4629,6 +4631,11 @@ def _save_modal_pairs(out,partitions,pool,counts,groups,pair,*,exposure=_EXPOSUR
             elif "quantity" in row:
                 counts[split+":arity:"+str(row["arity"])]+=1
                 counts[split+":continuation"]+=int(row["continuation"])
+            elif "relation" in row and "choice" in row:
+                counts[split+":relation:"+row["relation"]]+=1
+                counts[split+":choice:"+row["choice"]]+=1
+                counts[split+":negative"]+=int(row["negative"])
+                counts[split+":multiple_views"]+=int(len(row["views"])>1)
             elif "choice" in row:
                 counts[split+":choice:"+row["choice"]]+=1
                 counts[split+":negative"]+=int(row["negative"])
@@ -7150,12 +7157,17 @@ def _class_output(tokens,direction,table):
     return value
 
 
-def _class_pair(row,direction):
+def _literal_pair(row,direction,stream,output):
+    require(direction in ("encode","decode"),"unknown literal direction")
     a,b,inv = ("wording","term","decode") if direction=="encode" else ("term","wording","encode")
-    start,table = _class_stream(row[a],direction)
-    end,_ = _class_stream(row[b],inv,inputs={v:k for k,v in table.items()})
-    require(_class_output(end.split(),direction,table)==row[b],"irreversible class pair")
+    start,table = stream(row[a],direction)
+    end,_ = stream(row[b],inv,inputs={v:k for k,v in table.items()})
+    require(output(end.split(),direction,table)==row[b],"irreversible literal pair")
     return dict(id=row["id"]+"/"+direction,direction=direction,source=start,target=end)
+
+
+def _class_pair(row,direction):
+    return _literal_pair(row,direction,_class_stream,_class_output)
 
 
 def _class_rule(text, *, kind="s", flags=0, container="content", grouped=False):
@@ -7281,6 +7293,13 @@ def _class_schedule(rows,schedule):
             key = (key, verb if schedule=="verbs" else verb in ("has","have","had"),
                    (fields[5] or ("prefix" if fields[6].lower().startswith(("a ","an ")) else "")))
         queues[key].append(i)
+    return _bounded_oversample(rows,result,queues)
+
+
+def _bounded_oversample(rows,result,queues):
+    """Match uniform exposure totals while bounding the reuse of a rare occurrence."""
+    require(len(result)==2*len(rows) and sorted(i for ids in queues.values() for i in ids)==list(range(len(rows))),
+            "invalid oversampling groups")
     counts = Counter()
     for n in range(min(4096-len(rows),len(rows))):
         key = min((k for k in sorted(queues) if counts[k] < 4*len(queues[k])), key=counts.__getitem__)
@@ -7952,3 +7971,302 @@ def load_snapshot_checkpoint(directory, *, manifest_sha256, checkpoint_sha256):
             training["training_pairs_sha256"] == row["pairs_sha256"] and
             loaded["config"]["hidden_size"] == row["hidden_size"], "restored state mismatch")
     return loaded
+
+_NOUN_COHORT = "legal-uslm-noun-pairs/v1"
+_NOUN_FIT = "legal-uslm-noun-copy/v1"
+_NOUN_FIELDS = ("determiner","head","connector","complement","ending","relation","choice")
+_NOUN_PATTERN = re.compile("restrictedAs "+("("+_LIST_STR+") ")*5+r"\.([a-z]+) \.([a-zA-Z]+)\Z")
+_NOUN_VIEWS = {"bare":["base"],"relative":["restrict"],"excepted":["subtract"],
+               **{k:["hasItem","allItems","liveAll"] for k in ("agent","topic","complement")}}
+# Exclude every title in the three development samples from protected populations,
+# even when only the first few examples were inspected.
+_NOUN_EXPOSURE = _CLASS_EXPOSURE | {
+    "usc"+k+".xml" for k in "02 04 06 07 08 11 11a 15 16 17 18 18a 19 20 22 25 28a 33 38 50".split()}
+_NOUN_MARKS = ("nounHead","nounLink","nounValue","nounEnd")
+_NOUN_WORDS = {
+    **{v:k for v,k in _CLASS_LEXEMES.items() if source._PREDICATE_HEAD.fullmatch(v)},
+    **{" "+v+" ":"visible"+str(i) for i,v in enumerate(sorted(source._NOMINAL_CUES))},
+}
+
+
+def _noun_fields(text, proposal):
+    slots=proposal["positions"]
+    def word(k):
+        return text[slice(*slots[k])] if k in slots else ""
+    choice,=[k for k,v in _CLASS_READINGS.items() if v==proposal["readings"]]
+    return [word("determiner")+" ",word("head")," "+word("connector")+" " if "connector" in slots else "",
+            word("complement"),word("end"),proposal["relation"],choice]
+
+
+def noun_term(fields):
+    """A syntactic constructor. The source cut and licensed alternatives require separate checks."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+
+    require(type(fields) is list and len(fields)==len(_NOUN_FIELDS) and all(type(x) is str for x in fields)
+            and not re.search(r"[\x00-\x1f]","".join(fields)) and len("".join(fields).encode())<=40000,
+            "bounded nominal fields required")
+    det,head,cue,item,tail,kind,choice=fields
+    require(source._PREDICATE_HEAD.fullmatch(det) and head and head==head.strip()
+            and kind in _NOUN_VIEWS and choice in _CLASS_READINGS
+            and (not tail or source._ENUM_END.fullmatch(tail))
+            and ((not cue and not item) or (
+                  cue.startswith(" ") and cue.endswith(" ") and cue[1:-1].lower() in source._NOMINAL_CUES
+                  and item and item==item.strip())), "invalid nominal syntax")
+    return "restrictedAs "+" ".join(map(string,fields[:5]))+" ."+kind+" ."+choice
+
+
+def parse_noun_term(value):
+    require(type(value) is str and len(value.encode())<=85000,"bounded noun term required")
+    hit=_NOUN_PATTERN.fullmatch(value)
+    require(hit,"expected noun constructor")
+    fields=[*map(json.loads,hit.groups()[:5]),hit[6],hit[7]]
+    require(noun_term(fields)==value,"noncanonical nominal expression")
+    return fields
+
+
+def noun_prose(value):
+    return "".join(parse_noun_term(value)[:5])
+
+
+def _noun_pieces(text):
+    """Propose every visible connector boundary, even nested, protected or unlicensed spellings."""
+    require(type(text) is str and 0<len(text.encode())<=40000 and not re.search(r"[\x00-\x1f]",text),
+            "bounded source phrase required")
+    cuts={0,len(text)}
+    first=source._PREDICATE_HEAD.match(text)
+    if first:
+        cuts.add(first.end())
+    for hit in source._NOMINAL_JOIN.finditer(text):
+        if text[hit.end():hit.end()+1]==" ":
+            cuts.update((hit.start(),hit.end()+1))
+    ending=source._ENUM_END.search(text)
+    if ending:
+        cuts.add(ending.start())
+    ordered=sorted(cuts)
+    for lo,hi in zip(ordered,ordered[1:]):
+        value=text[lo:hi]
+        tag=_NOUN_WORDS.get(value)
+        if not tag:
+            tag="tail" if ending and lo==ending.start() else "literal"
+        yield lo,value,tag
+
+
+def _noun_stream(value,direction,*,inputs=None):
+    require(direction in ("encode","decode"),"unknown nominal direction")
+    fields=parse_noun_term(value) if direction=="decode" else None
+    text="".join(fields[:5]) if fields else value
+    pieces=list(_noun_pieces(text))
+    if inputs is None:
+        inputs,table=_literal_map([s for _,s,k in pieces if s not in _NOUN_WORDS],reserved=(),run_handle=True)
+    else:
+        table={v:k for k,v in inputs.items()}
+    marks=defaultdict(list)
+    if fields:
+        for i,k in enumerate(_NOUN_MARKS,1):
+            marks[len("".join(fields[:i]))].append(k)
+        marks[len(text)].extend(("kind"+fields[5],"read"+fields[6]))
+    tokens=[]
+    for i,s,k in pieces:
+        tokens.extend(marks.pop(i,()))
+        tokens.append(k)
+        if s not in _NOUN_WORDS:
+            require(s in inputs,"unavailable nominal wording")
+            tokens.append(inputs[s])
+    tokens.extend(marks.pop(len(text),()))
+    require(not marks and 0<len(tokens)<192,"nominal token budget")
+    return " ".join(tokens),table
+
+
+def _noun_output(tokens,direction,table):
+    """Resolve pointers in the current input only. No repairs from a reference term."""
+    require(direction in ("encode","decode") and 0<len(tokens)<192,"invalid noun emission")
+    raw=list(tokens)
+    encode=direction=="encode"
+    if encode:
+        require(len(raw)>=2 and raw[-2].startswith("kind") and raw[-1].startswith("read"),"missing noun readings")
+        choice=raw.pop()[4:]
+        kind=raw.pop()[4:]
+    names=_decoded_tags(_NOUN_WORDS)
+    fields=[""]
+    for_mark=0
+    while raw:
+        k=raw.pop(0)
+        if encode and k in _NOUN_MARKS:
+            require(for_mark<len(_NOUN_MARKS) and k==_NOUN_MARKS[for_mark],"misplaced nominal field")
+            fields.append("")
+            for_mark+=1
+            continue
+        if k in names:
+            part=names[k]
+        else:
+            require(k in ("literal","tail") and raw and raw[0] in table,"unknown nominal pointer")
+            part=table[raw.pop(0)]
+        require(len(fields[-1])+len(part)<=40000,"oversize nominal field")
+        fields[-1]+=part
+    value=noun_term([*fields,kind,choice]) if encode else fields[0]
+    recreated,_=_noun_stream(value,"decode" if encode else "encode",inputs={s:k for k,s in table.items()})
+    require(recreated.split()==list(tokens),"noncanonical noun output")
+    return value
+
+
+def _noun_pair(row,direction):
+    return _literal_pair(row,direction,_noun_stream,_noun_output)
+
+def _noun_row(use,native):
+    from . import uscode_definitions as defs
+
+    fields=native.decode().removesuffix("\n").split("\t")
+    parent=use["parent"]
+    gid=use["id"]
+    text=use["excerpt"]["text"]
+    q=source.nominal_segment(text,**{k:use[k] for k in ("kind","flags","container")})
+    require(q and q["status"]=="hypothesis" and all(v==use[k] for k,v in q.items())
+            and not any(use[k] for k in defs._LIMITS) and not use["surrounding_predicate_supplied"]
+            and not use["coreference_verified"] and not use["complete_clause"]
+            and len(fields)==29 and fields[:3]==["S",gid,str(use["index"])] and sha(native)==use["observed_sha256"]
+            and gid==f"{use['member']}:{parent['block']}:{use['offset']}"
+            and parent["sha256"]==use["source_sha256"] and
+            ("parent" in parent)==("split" in parent)==(parent["result"]=="unique_literal"),
+            "different nominal observation")
+    data=_noun_fields(text,q)
+    relation,choice=data[-2:]
+    require(fields[11]+" "==data[0] and fields[14]==data[1] and fields[17]==data[2].strip()
+            and fields[20]==data[3] and fields[21]==data[4] and fields[22:25]==[q["determiner"],q["cue"],relation]
+            and fields[25].split(",")==use["views"]==_NOUN_VIEWS[relation]
+            and fields[26].split(",")==q["readings"]==_CLASS_READINGS[choice]
+            and fields[27:]==[use["frame"],text],"different noun constituents")
+    rebound=dict(use)
+    _,line=defs._nominal_binding(rebound,use["index"],Counter())
+    require(native==line and wire(rebound)==wire(use),"different noun assignment")
+    return dict(id=gid,source=gid,member=use["member"],parents=[parent],split=parent.get("split"),
+                wording=text,normalized=text,term=noun_term(data),kind=use["kind"],container=use["container"],
+                flags=use["flags"],offset=use["offset"],choice=choice,negative=q["determiner"]=="no",
+                relation=relation,views=use["views"],readings=q["readings"],assumptions=q["assumptions"],
+                observed_sha256=sha(native),context_sha256=sha(wire(use)),source_sha256=parent["sha256"])
+
+
+def _bound_nouns(directory,receipt):
+    import gzip
+
+    seen=set()
+    models=(directory/"models.json").read_bytes()
+    require(sha(models)==receipt["files"]["models.json"],"different noun models")
+    from . import uscode_definitions as defs
+    with gzip.open(directory/"sites.jsonl.gz") as sites,(directory/"observed.tsv").open("rb") as observations:
+        probes=0
+        for _,expected in defs._nominal_probe_rows(json.loads(models)):
+            require(observations.readline()==expected,"changed nominal probe")
+            probes+=1
+        for i,line in enumerate(sites):
+            use=json.loads(line)
+            require(i==use["index"] and use["id"] not in seen and wire(use)==line,"invalid noun occurrence")
+            seen.add(use["id"])
+            yield _noun_row(use,observations.readline())
+        require(not observations.read(1) and len(seen)==receipt["counts"]["candidates"]
+                and probes==receipt["counts"]["tests"] and probes+len(seen)==receipt["dispatch"]["rows"]
+                and file_sha(directory/"sites.jsonl.gz")==receipt["files"]["sites.jsonl.gz"]
+                and file_sha(directory/"observed.tsv")==receipt["dispatch"]["observed_sha256"],
+                "incomplete nominal observations")
+
+
+def prepare_noun_pairs(*,partitions,out,**local):
+    """Reconstruct only proposed restrictions. Keep all hypotheses, no implicit governing law."""
+    from . import uscode_definitions as defs
+    from . import legal_relational_contrast as contrast
+
+    proof,opt=defs.local_nominals(**local)
+    cross=source.open_crosswalk(opt["crosswalk"],inventory_sha256=opt["inventory_sha256"],
+                                crosswalk_sha256=opt["crosswalk_sha256"])
+    require(cross["splits"]==partitions.verification_summary(),"unrelated noun partitions")
+    counts,groups,streams,pool=Counter(),defaultdict(list),{},[]
+    def pair(item,direction):
+        key=(item["id"],direction)
+        if key not in streams:
+            streams[key]=_noun_pair(item,direction)
+        return streams[key]
+    for item in _bound_nouns(local["nominals"],proof):
+        _screen_modal_pair(item,counts,pair,"nominal token budget")
+        pool.append(item)
+    files=_save_modal_pairs(out,partitions,pool,counts,groups,pair,exposure=_NOUN_EXPOSURE)
+    require(counts["screened"]==proof["counts"]["candidates"] and
+            file_sha(local["nominals"]/"receipt.json")==local["nominals_sha256"],"omitted nominal use")
+    result=dict(schema=_NOUN_COHORT,partitions=partitions.verification_summary(),files=files,counts=counts,
+            parents={k:v for k,v in local.items() if k.endswith("_sha256")},observed_sha256=proof["dispatch"]["observed_sha256"],
+            source_archive_sha256=proof["source_archive_sha256"],producer=file_sha(Path(__file__)),
+            decisions=file_sha(out/"decisions.jsonl"),exposure_titles=sorted(_NOUN_EXPOSURE),
+            dependencies={m.__name__:file_sha(Path(m.__file__)) for m in (source,defs,contrast)},
+            near_duplicate_threshold=_NEAR,unit="One occurrence per retained source cluster, both directions.",
+            target="The visible phrase and the entire set of local alternatives with an open property.",
+            independent_review_required=False,meaning_selected=False,**_LIMITS)
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+def read_noun_pairs(directory,*,manifest_sha256,partitions,split,operation):
+    from . import uscode_definitions as defs
+    m=defs._pinned_json(directory/"manifest.json",manifest_sha256)
+    require(m["independent_review_required"] is False and m["near_duplicate_threshold"]==_NEAR
+            and m["exposure_titles"]==sorted(_NOUN_EXPOSURE)
+            and m["decisions"]==file_sha(directory/"decisions.jsonl"),"different noun exclusions")
+    rows=_read_modal_pairs(directory,manifest_sha256,partitions,split,operation,_NOUN_COHORT)
+    for row in rows:
+        text=row["wording"]
+        parent,=row["parents"]
+        q=source.nominal_segment(text,**{k:row[k] for k in ("kind","flags","container")})
+        require(q and q["status"]=="hypothesis" and parent["sha256"]==row["source_sha256"]
+                and parent["result"]=="unique_literal" and row["split"]==parent["split"]==split
+                and row["id"]==row["source"]==f"{row['member']}:{parent['block']}:{row['offset']}"
+                and (split=="train" or row["member"] not in _NOUN_EXPOSURE)
+                and partitions.binding_for(parent["parent"])["split"]==split,"unbound nominal source")
+        data=_noun_fields(text,q)
+        require(row["normalized"]==text==noun_prose(row["term"]) and row["term"]==noun_term(data)
+                and row["negative"] is (q["determiner"]=="no") and row["relation"]==q["relation"]
+                and row["views"]==_NOUN_VIEWS[data[5]] and row["choice"]==data[6]
+                and row["assumptions"]==q["assumptions"] and row["readings"]==q["readings"],"changed noun target")
+    return rows
+
+
+def _noun_examples(rows):
+    return [_noun_pair(item,d) for item in rows for d in ("encode","decode")]
+
+
+def _noun_schedule(rows,schedule):
+    if schedule in ("once","uniform"):
+        return _repeated_pairs(rows,schedule,_noun_examples,"relations","relation",())
+    require(schedule=="relations","unknown noun schedule")
+    result=_noun_schedule(rows,"once")
+    queues=defaultdict(list)
+    for i in sorted(range(len(rows)),key=lambda i:sha(rows[i]["id"].encode())):
+        queues[rows[i]["relation"],rows[i]["choice"]].append(i)
+    return _bounded_oversample(rows,result,queues)
+
+
+def _noun_metrics(loaded,rows,*,ablation=None,cycles=True):
+    def generate(value,direction):
+        return _copy_generate(loaded,value,direction,ablation=ablation,stream_for=_noun_stream,emit=_noun_output,
+                              maximum=191)
+    result=_copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,examples=_noun_examples(rows),
+            generate=generate,parse=parse_noun_term,prose=noun_prose,roles=_NOUN_FIELDS,
+            keys=lambda r:("relation_"+r["relation"],"choice_"+r["choice"],"kind_"+r["kind"]))
+    counts=result["counts"]
+    for row,obs in zip(rows,result["predictions"],strict=True):
+        if obs["encode"]["generated"]:
+            fields=parse_noun_term(obs["encode"]["value"])
+            counts["wrong_relation"]+=fields[-2]!=row["relation"]
+            counts["wrong_views"]+=_NOUN_VIEWS[fields[-2]]!=row["views"]
+            counts["wrong_choice"]+=fields[-1]!=row["choice"]
+            counts["wrong_sign"]+=(fields[-1] in ("allOut","someOut","outPossible"))!=row["negative"]
+    return result
+
+
+def train_noun_model(directory,*,manifest_sha256,partitions,out,hidden=8,epochs=1,seed=1729,
+                     parent_report=None,parent_sha256=None,schedule="once"):
+    """Use the shared paired-copy learner. No held-out population is read in a fit."""
+    def read(split):
+        return read_noun_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                               split=split,operation=_OPERATIONS[split])
+    train,valid=read("train"),read("validation")
+    batches=[_noun_schedule(items,schedule) for items in _definition_batches(train)]
+    return _fit_copy(train,valid,batches,_noun_examples(valid),manifest_sha256=manifest_sha256,out=out,
+        hidden=hidden,epochs=epochs,seed=seed,parent_report=parent_report,parent_sha256=parent_sha256,
+        schedule=schedule,schema=_NOUN_FIT,evaluate=_noun_metrics,alphabet_check=manifest_sha256)

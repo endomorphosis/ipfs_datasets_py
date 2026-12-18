@@ -258,6 +258,13 @@ to check the recorded theorem set and book views using new local objects.
 to compare against the first matched 239-object run without executing Lean.
 Keep the source rebuild separate from rederiving projections in a newer checkout.
 
+[Train the noun constructor](guides/uscode_source_coordinates.md#learning-noun-alternatives-in-both-directions)
+using `noun-pairs` and `fit-nouns` on the frozen split. Keep all fits
+and the proof receipt together. The first width-8 runs reached 82/158
+joint validation matches. The second isolated checkout regenerated
+identical sources and native observation hashes for the 16,577-row
+proof input. This was a replay of the evidence without a fresh compile.
+
 [Recheck noun restrictions](guides/uscode_source_coordinates.md#rechecking-noun-attachments-before-training)
 before training a local model. The v2 source and Lean readers agreed
 on 15,537 occurrences and 1,040 controls. Scope checks deferred 1,414

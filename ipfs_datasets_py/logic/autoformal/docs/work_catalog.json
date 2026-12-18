@@ -609,7 +609,13 @@
         "evaluate_class_models",
         "inspect_class_prediction",
         "audit_class_predictions",
-        "load_snapshot_checkpoint"
+        "load_snapshot_checkpoint",
+        "noun_term",
+        "parse_noun_term",
+        "noun_prose",
+        "prepare_noun_pairs",
+        "read_noun_pairs",
+        "train_noun_model"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"
