@@ -246,6 +246,12 @@ The paired counts record which observations contain a canonical formula.
 Literal agreement with the reviewed reference remains in the exactness
 report. This is a saved structural comparison with zero proof authority.
 
+Source-independent held-out comparisons keep the same U.S. Code provision
+in one split across source editions, releases and governing instruments.
+Grouping uses the normalized citation without its edition qualifier.
+Distinct subsections retain separate citation identities. Receipts record
+the exact signed source versions and editions.
+
 The screen also checks JSON in text, including quoted examples, object keys,
 nested strings and examples surrounded by annotations. It leaves accepted
 source bytes unchanged. Ordinary quotations and citations can pass. Duplicate

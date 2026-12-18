@@ -12202,6 +12202,8 @@ The source-bound preparation checks each explicit governing-definition context r
 
 A reviewed incompatible label on the source and formal view of the same currently admitted unit blocks both training masks. Signed V2, V3 and V4 controls retain the conflict for inspection and leave explicitly unknown relations outside the objective.
 
+Held-out context checks keep each normalized U.S. Code provision in one split across source editions, releases, and governing instruments. Signed fictional V2 and V3 controls refuse cross-edition overlap before the producer runs and preserve distinct subsection identities.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

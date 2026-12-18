@@ -273,7 +273,9 @@ def _reviewed_source_identity_fields(declaration, unit):
 def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, training_declaration, *,
         require=_require):
     """Compare signed dependency and source identities independently of split row IDs."""
-    from ...processors.legal_data.uscode_identity import logical_occurrence_provision_id
+    from dataclasses import replace
+
+    from ...processors.legal_data.uscode_identity import logical_occurrence_provision_id, parse_legal_id
     from . import legal_span_consumer_binding as bound
 
     def logical_provision_key(identity):
@@ -325,6 +327,15 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
         heldout_sources.add(logical_provision_key(identity[key] for key in source_fields))
     require(not training_sources.intersection(heldout_sources),
              "heldout and TRAIN share a reviewed declared legal source identity")
+    # A U.S. Code citation identifies a provision independently of the source
+    # release and the governing instrument selected for the reviewed use.
+    def usc_provisions_without_edition(identities):
+        return {replace(parse_legal_id(provision, strict_qualifiers=True), edition=None).legal_id
+                for *_, provision in identities if provision.startswith("usc:")}
+
+    require(usc_provisions_without_edition(training_sources).isdisjoint(
+                usc_provisions_without_edition(heldout_sources)),
+             "heldout and TRAIN share a reviewed U.S. Code provision across editions or releases")
     # Different raw encodings and nonoverlapping spans can still belong to
     # the same reviewed document. Keep the complete extracted view together.
     training_views = {unit["source_version"]["extracted_view"]["sha256"] for unit in training_units}
