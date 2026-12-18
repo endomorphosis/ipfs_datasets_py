@@ -850,13 +850,15 @@ def consume_reviewed_source_span_binding_v3(binding, rows, *, split_manifest, ad
 
 def _consume_reviewed_source_span_binding(binding, rows, *, _admission_version,
         split_manifest, admission_inputs, exposure_records, consumer, bound_component_inputs,
-        _observe_assessment=None):
+        _observe_assessment=None, _opening_reuse=None):
     """Fence synchronous dispatch. The caller owns any work it schedules elsewhere."""
+    opening_options = {} if _opening_reuse is None else {"_opening_reuse": _opening_reuse}
+
     def replay():
         receipt, assessed_at = _validate_reviewed_source_span_consumer_binding(
             binding, rows, _admission_version=_admission_version, split_manifest=split_manifest,
             admission_inputs=admission_inputs, exposure_records=exposure_records,
-            bound_component_inputs=bound_component_inputs)
+            bound_component_inputs=bound_component_inputs, **opening_options)
         if _observe_assessment is not None:
             # Composed operations retain the authenticated snapshot time even
             # if dispatch or closeout subsequently raises.

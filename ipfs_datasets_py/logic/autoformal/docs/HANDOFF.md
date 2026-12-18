@@ -1,5 +1,14 @@
 # Current handoff
 
+## Reuse verified source openings across one decoder request
+
+The V12 child keeps one bounded verified opening for its held-out query. The T5 checkpoint loader uses a separate opening scope across its three V5 preparations. Both paths still reopen the selected files, replay current review and producer checks, and retain the original full replay for unsupported or changed inputs. The physical release coordinator continues its independent replay.
+
+The local suites passed 50 distinct selected cases. The signed query also passed on the current edition-guard base and uses one full opening across ten checks. A same-size source edit during generation is refused before the child publishes outputs. The signed checkpoint restore performs one full opening across three preparations and produces equal input receipts with zero optimizer steps.
+
+The original physical V12 fixture on bc328ad9 acknowledged 129 callbacks before reaching the existing 120-second work limit. The parent reaped the child, drained its scheduler and retained the timeout receipt. Full physical V12 qualification remains open.
+
+
 ## Check occurrence identity before rewarding a reconstruction
 
 The [ordered wording lookup](guides/uscode_source_coordinates.md#recovering-repeated-wording-in-order)
