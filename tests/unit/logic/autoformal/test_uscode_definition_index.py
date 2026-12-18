@@ -524,7 +524,8 @@ def test_force_reader_proves_direct_and_derived_paths_without_new_axioms():
             ci._force_check({**header,**change},bundle,code,names,reader)
 
 
-@pytest.mark.parametrize("command,builder", [("group-forces","build_group_forces"),("reservations","build_reservations")])
+@pytest.mark.parametrize("command,builder", [("group-forces","build_group_forces"),
+    ("group-witnesses","build_group_witnesses"),("reservations","build_reservations")])
 def test_group_forces_cli_requires_pinned_item_reader(tmp_path,monkeypatch,command,builder):
     from contextlib import nullcontext
     from scripts.ops.legal_ir import run_uscode_formal_logic as cli
@@ -539,12 +540,17 @@ def test_group_forces_cli_requires_pinned_item_reader(tmp_path,monkeypatch,comma
     monkeypatch.setattr(ci,builder,fake)
     monkeypatch.setattr(u,"file_sha",lambda p:"sample")
     args=[command,"--lake",str(tmp_path/"lake"),"--out",str(tmp_path/"out")]
-    for k in ("proof","coordinates","projections","rebuilt","nominals","items"):
+    keys=["proof","coordinates","projections","rebuilt","nominals","items"]
+    if command=="group-witnesses":
+        keys.append("forces")
+    for k in keys:
         args.extend(["--"+k,str(tmp_path/k),"--"+k+"-sha256",k])
     with pytest.raises(SystemExit):
         cli.release_main(args[:-2])
     assert not seen
     assert cli.release_main(args)==0 and seen["items"]==tmp_path/"items" and seen["items_sha256"]=="items"
+    if command=="group-witnesses":
+        assert seen["forces"]==tmp_path/"forces" and seen["forces_sha256"]=="forces"
 
 
 def _reservation_fixture(text="Nothing in this section shall be construed to require a report."):
@@ -670,3 +676,154 @@ def test_reservation_recovery_rejects_swapped_observations_or_promotions():
                 dict(files={}),dict(counts={"rows":True})):
         with pytest.raises(ValueError):
             ci._reservation_check({**result,**alt},*inputs)
+
+
+@pytest.mark.parametrize("op,scores", [("and","00101"),("or","11101")])
+@pytest.mark.parametrize("n",[2,4,48,49,63,64])
+def test_witness_free_objects_match_dl_bindings(n,op,scores):
+    layout=ci._flat_items(n)
+    programs={}
+    a,b,results=ci._witness_split(*layout,op,programs)
+    assert results==scores and len(a)==len(b)==n and "1" in a and "1" in b
+    assert all(left=="0" or right=="0" for left,right in zip(a,b,strict=True))
+    one,many=ci._witness_form(*layout,op)
+    assert one.count("Ex(")==1 and many.count("Ex(")==n
+    assert all("Item"+str(i)+"(x)" in one for i in range(1,n+1))
+    assert len(programs)==1
+    dl=next(iter(programs.values()))["description_logic"]
+    assert len(dl.get("definitions",[]))==(0 if n<=48 else 2)
+    assert all(k["formula"].count("(")<=48 for k in [dl,*dl.get("definitions",[])])
+    next(iter(programs.values()))["description_logic"]["expression"]=("atom","HeadMarker")
+    with pytest.raises(ValueError):
+        ci._witness_split(*layout,op,programs)
+
+
+def test_first_inner_conjunction_controls_a_mixed_disjunction():
+    layout=ci._item_shape("3.0.7.8,0,2.1.1.2,2.0.5.6,0,0,0,0")
+    table,expected,profiles,diagrams,operators=ci._witness_tables({"n4":layout})
+    assert b"S\tn4\tor\t01100\t00010\n" in table and len(operators)==4
+    assert len(profiles)==48 and len(expected.splitlines())==50
+    assert diagrams=={("n4","or"):"split",("n4","and"):"split"}
+    assert b"Ex(Related(b,x)&((Item1(x)|((Item4(x)|Item5(x))&Item6(x)))|Item7(x)))" in expected
+    a,b,_=ci._witness_split(*layout,"and",{})
+    assert (a,b)==("10000","01111")
+    with pytest.raises(ValueError,match="changed witness tree"):
+        ci._witness_split(layout[0],{**layout[1],0:(1,7,2)},"and",{})
+
+
+@pytest.mark.parametrize("family,name,qual,link",[
+    ("modal","required","","10"),("modal","allowed","","10"),("modal","forbidden","","01"),
+    ("modal","noDuty","","01"),("qualified","required","condition","01"),
+    ("qualified","allowed","exception","10"),("definition","inclusion","","01"),
+    ("definition","exclusion","","01"),("definition","equivalence","","00")])
+def test_witness_rule_direction_requires_live_opposite_endpoints(family,name,qual,link):
+    row=ci._witness_case(family,name,qual,False)
+    assert row["links"]==link and len(row["states"])==6
+    values=set(row["states"].values())
+    assert {"00","11"}<=values
+    assert ("01" in values)==(link[1]=="0") and ("10" in values)==(link[0]=="0")
+    pure=ci._witness_case(family,name,qual,True)
+    assert pure["links"]=="11" and set(pure["states"].values())=={"00","11"}
+    assert len(pure["states"])==4
+
+
+def test_witness_headers_keep_continuation_coordinates_and_identity():
+    site="usc05A.xml:8"
+    def body(i,text):
+        return ["B","usc05A.xml:"+str(i),"1","1","2","2",str(len(text)),str(len(text.encode())),text,""]
+    pieces=[body(8,"If a filing is"),body(9,"ready"),body(10,"complete"),
+            body(11,"then the chargé shall report")]
+    lead=[site,"a","0,1","","qualified","O","condition"]
+    fields,head=ci._witness_header("E","continuation",lead,pieces)
+    assert fields==[5,16,"the chargé",17,22,"shall",0,2,"If"," report","continuation"," a filing is","then "]
+    assert head=="usc05A.xml:11"
+    frame=ci._witness_frame("E","usc05A.xml",8,head,"continuation","qualified","O","condition","f2","")
+    assert "source -> usc05ab11" in frame and "lead -> usc05ab8" in frame
+    layout=ci._flat_items(2)
+    _,_,p,m,_=ci._witness_tables({"f2":layout})
+    result,choices=ci._witness_offers(layout,m,p,"E","f2",lead,True)
+    assert choices==(("and","required","split","01"),("or","required","pure","11"))
+    assert "E:usc05A.xml:8:Item1(x)" in result and "E:usc05A.xml:8:Item2(x)" in result
+    assert "E:usc05A.xml:8:Item3" not in result and "F:usc05A" not in result
+    with pytest.raises(ValueError,match="lost witness roles"):
+        ci._witness_header("E","continuation",lead,pieces[:-1]+[body(11,"then the chargé may report")])
+    with pytest.raises(ValueError,match="different witness owner"):
+        ci._witness_header("E","continuation",lead,pieces[1:])
+    with pytest.raises(ValueError,match="unbound"):
+        ci._witness_frame("E","usc05A.xml",8,"usc01.xml:11","continuation","qualified","O","condition","f2","")
+
+
+def test_witness_opaque_and_group_placeholders_cannot_produce_rules():
+    key="usc08.xml:55"
+    layout=ci._flat_items(2)
+    for lane,method,lead in [
+            ("E","group",[key,"a","1","or","definition","equivalence",""]),
+            ("N","opaque",[key,"-","-","and","-","-","-"])]:
+        fields,head=ci._witness_header(lane,method,lead,[["B",key]])
+        assert head is None and len(fields)==(13 if lane=="E" else 0)
+        assert ci._witness_offers(layout,{}, {},lane,"f2",lead,False)==("-",())
+    with pytest.raises(ValueError,match="named opaque"):
+        ci._witness_header("N","opaque",[key,"-","-","or","definition","inclusion",""],[["B",key]])
+
+
+def test_witness_readback_rejects_proof_and_inference_promotion():
+    code,names=ci._witness_proofs()
+    reader=ci._witness_reader()
+    assert len(names)==30 and code.count("#print axioms ")==30 and "sorry" not in code
+    assert all("USCodeWitnesses."+name in names for name in
+        ("twoObjects","uniqueAt","clashBySeparation","agreeUnderHead","reverseGate","exportProjection"))
+    assert "USCodeWitnesses.pair" in reader and "some (info.take 7)" not in reader
+    assert "recoverDescription" in reader and "forceBoth" in reader and "emitPair" in reader
+    table,expected,*_=ci._witness_tables({"f2":ci._flat_items(2)})
+    counts={"rows":len(expected.splitlines())}
+    files={name:u.sha(table) for name in ci._WITNESS_FILES}
+    receipt=dict.fromkeys(ci._WITNESS_OPEN,False)
+    receipt.update(files=files,counts=counts,axiom_reports=len(names),theorems_sha256=u.sha(u.wire(names)),
+        source_sha256=u.sha(code.encode()),dispatch=dict(rows=counts["rows"],passed=True,match=True,
+        observed_sha256=u.sha(expected),expected_sha256=u.sha(expected),source_sha256=u.sha(reader.encode())))
+    bundle=files,table,expected,counts
+    ci._witness_check(receipt,bundle,code,names,reader)
+    for changes in ({"leaf_predicates_interpreted":True},{"independent_review_required":True},
+                    {"functional_relation_assumed":True},{"axiom_reports":29},{"witness_relation_established":True},
+                    {"dispatch":dict(receipt["dispatch"],match=False)}):
+        with pytest.raises(ValueError):
+            ci._witness_check({**receipt,**changes},bundle,code,names,reader)
+    with pytest.raises(ValueError):
+        ci._witness_check(receipt,bundle,code,names,reader+" ")
+
+
+def test_witness_sweep_keeps_each_subpart_and_rejects_an_extra_link(tmp_path,monkeypatch):
+    import gzip
+    from ipfs_datasets_py.logic.autoformal.uscode_definitions import _tsv
+
+    req=tmp_path/"rows.tsv"
+    read=tmp_path/"prior.tsv"
+    book="usc01.xml"
+    req.write_bytes(_tsv("L",book,1,"g0","0,1","15,4,7",2,"intro",0,9,10,15,0,0))
+    read.write_bytes(_tsv("L",book+":1","g0","0,1","","modal","O","",
+        0,9,"The board",10,15,"shall",0,0,"","","intro","","")+
+        b"".join(_tsv("B",book+":"+str(i),i,4,8,8,len(t),len(t.encode()),t,suffix)
+            for i,(t,suffix) in enumerate([("The board shall","—"),("file",";"),("approve",".")],1)))
+    monkeypatch.setattr(ci,"_item_archive",lambda _:{"E":(req,read)})
+    parent={"counts":dict(groups=1,leaves=2,parts=4,named=2,anonymous=0,trials=4,
+                          linked=1,prior=0,with_prior=0,without_prior=1)}
+    links=b"".join(_tsv(book,1+k,"E",1,"f2",k,"intro","g0","0,1","",op,"modal","O","required","",bits,bits)
+                   for k in (1,2) for op,bits in (("and","10"),("or","01")))
+    (tmp_path/"links.tsv.gz").write_bytes(gzip.compress(links))
+    (tmp_path/"parts.tsv.gz").write_bytes(gzip.compress(
+        _tsv(book,1,0,0,"context",0,0,"","")+_tsv(book,2,0,0,"subpart",1,0,"","")+
+        _tsv(book,2,2,0,"subpart",1,0,"","")+_tsv(book,3,0,0,"one_parent",1,1,"modal","01,10")))
+    out=tmp_path/"output"
+    out.mkdir()
+    files,table,observed,counts=ci._witness_sweep({},tmp_path,parent,out)
+    assert set(files)==ci._WITNESS_FILES and observed.count(b"\n")==counts["rows"]==51
+    rows=gzip.decompress((out/"parts.tsv.gz").read_bytes()).decode().splitlines()
+    assert len(rows)==4 and [r.split("\t")[2] for r in rows[1:3]]==["0","2"]
+    assert all(r.endswith("\tsubpart\t1\t0\t\t") for r in rows[1:3])
+    assert counts["open:pure,split"]==counts["open:variable"]==1
+    assert b"Ab(Ex(E:usc01.xml:1:Related(b,x)&" in observed
+    (tmp_path/"links.tsv.gz").write_bytes(gzip.compress(links+links))
+    bad=tmp_path/"changed"
+    bad.mkdir()
+    with pytest.raises(ValueError,match="unused force readings"):
+        ci._witness_sweep({},tmp_path,parent,bad)

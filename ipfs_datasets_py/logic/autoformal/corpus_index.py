@@ -3937,3 +3937,961 @@ def local_reservations(*, reservations, reservations_sha256, **local):
     require(file_sha(folder/"receipt.json")==reservations_sha256 and _reservation_producers()==result["producers"]
             and file_sha(local["items"]/"receipt.json")==local["items_sha256"],"source reservations changed during replay")
     return result,objects,exe
+
+
+_WITNESS_LOGIC = r'''import USCode
+import USCodeForces
+import USCodeAttachments
+
+namespace USCodeWitnesses
+open LegalRelationalAstPreservation USCodeNested USCodeBody USCodeModal USCodeQualification
+set_option autoImplicit false
+
+variable {E A : Type} (p : Tree) (s : Option Nat) (edge : E → Prop) (v : Nat → E → Prop)
+
+-- The same object might be needed for the complete positive expression.
+-- A related object is required even when the expression has one item.
+def common : Prop := ∃ y, edge y ∧ p.meaning s (fun k => v k y)
+def separate : Prop := p.meaning s (fun k => ∃ y, edge y ∧ v k y)
+
+def pureOr (s : Option Nat) : Tree → Bool
+  | .atom _ => true
+  | .join k b l r => !(op s k b) && pureOr s l && pureOr s r
+
+theorem distribute (h : common p s edge v) : separate p s edge v :=
+  h.elim fun y pair =>
+    USCodeItems.project p s (fun k => v k y) _ (fun _ a => ⟨y,pair.1,a⟩) pair.2
+
+theorem combineAny (h : pureOr s p = true ∨ (∀ x y, edge x → edge y → x = y)) :
+    separate p s edge v → common p s edge v := by
+  unfold separate common
+  induction p with
+  | atom i => exact fun a => a
+  | join k b l r left right =>
+    have hl : pureOr s l = true ∨ (∀ x y, edge x → edge y → x = y) :=
+      h.elim (fun a => .inl (splitAnd (splitAnd a).1).2) Or.inr
+    have hr : pureOr s r = true ∨ (∀ x y, edge x → edge y → x = y) :=
+      h.elim (fun a => .inl (splitAnd a).2) Or.inr
+    intro z
+    change reading (op s k b) _ _ at z
+    cases he : op s k b with
+    | false =>
+      rw [he] at z
+      let a := fun y => l.meaning s (fun j => v j y)
+      let d := fun y => r.meaning s (fun j => v j y)
+      have w := (USCodeAttachments.splitEither edge a d).mpr
+        (Or.elim z (fun x => .inl (left hl x)) (fun y => .inr (right hr y)))
+      exact w.elim fun y pair =>
+        ⟨y,pair.1,by rw [Tree.meaning, he]; exact pair.2⟩
+    | true =>
+      rw [he] at z
+      have unique : ∀ x y, edge x → edge y → x = y := by
+        cases h with
+        | inr u => exact u
+        | inl u =>
+          have contra := (splitAnd (splitAnd u).1).1
+          rw [he] at contra
+          exact Bool.noConfusion contra
+      have a := USCodeAttachments.oneRelatedObject (e := edge)
+          (l := fun y => l.meaning s (fun j => v j y)) (r := fun y => r.meaning s (fun j => v j y))
+          unique ⟨left hl z.1,right hr z.2⟩
+      exact a.elim fun y pair =>
+        ⟨y,pair.1,by rw [Tree.meaning, he]; exact pair.2⟩
+
+theorem interchangeable (h : pureOr s p = true ∨ (∀ x y, edge x → edge y → x = y)) :
+    common p s edge v ↔ separate p s edge v :=
+  ⟨distribute p s edge v,combineAny p s edge v h⟩
+
+-- A second argument using the unique object at a nonempty edge.
+theorem uniqueAt (x : E) (hx : edge x) (identifies : ∀ y, edge y → y = x)
+    (h : separate p s edge v) : common p s edge v :=
+  ⟨x,hx,USCodeItems.project p s (fun k => ∃ y, edge y ∧ v k y) (fun k => v k x)
+    (fun _ w => w.elim fun y q => identifies y q.1 ▸ q.2) h⟩
+
+def observations (a b : Nat → Bool) (k : Nat) (x : Bool) : Prop :=
+  (if x then b k else a k) = true
+
+theorem twoObjects (a b : Nat → Bool)
+    (xa : p.read s a = false) (xb : p.read s b = false)
+    (joined : p.read s (fun k => a k || b k) = true) :
+    separate p s (fun _ => True) (observations a b) ∧
+    ¬common p s (fun _ => True) (observations a b) := by
+  constructor
+  · refine USCodeItems.project p s _ _ ?_ ((reflects p s _).mpr joined)
+    intro k hk
+    cases h : a k with
+    | true => exact ⟨false,True.intro,h⟩
+    | false =>
+      rw [h] at hk
+      exact ⟨true,True.intro,hk⟩
+  · intro h
+    obtain ⟨y,_,hy⟩ := h
+    cases y with
+    | false => exact Bool.noConfusion (xa.symm.trans ((reflects p s a).mp hy))
+    | true => exact Bool.noConfusion (xb.symm.trans ((reflects p s b).mp hy))
+
+theorem live (x : E) (hx : edge x) (ok : ∀ k, v k x) : common p s edge v :=
+  ⟨x,hx,USCodeItems.project p s (fun _ => true = true) (fun k => v k x)
+    (fun k _ => ok k) ((reflects p s _).mpr (stable p s true))⟩
+
+theorem missing (off : ∀ y, ¬edge y) : ¬separate p s edge v := by
+  intro h
+  have h0 := USCodeItems.project p s (fun k => ∃ y, edge y ∧ v k y) (fun _ => false = true)
+    (fun _ a => a.elim fun y pair => (off y pair.1).elim) h
+  exact Bool.noConfusion ((stable p s false).symm.trans ((reflects p s _).mp h0))
+
+-- The abstract relation has the candidate bearer as first argument.
+-- The occurrence predicates are unary, with the item slot as identity.
+variable (rel : String) (name : Nat → String)
+def joinedForm : RelationalFOL :=
+  .existential "x" (.conjunction (.predicate rel ["b","x"]) (p.form name s))
+def separateForm (s : Option Nat) (rel : String) (name : Nat → String) : Tree → RelationalFOL
+  | .atom k => .existential "x" (.conjunction (.predicate rel ["b","x"]) (.predicate (name k) ["x"]))
+  | .join k b l r => combine (op s k b) (separateForm s rel name l) (separateForm s rel name r)
+
+variable (a : Interpretation E A) (x : E) (t : Nat)
+def env := updateEnvironment emptyEnvironment "b" x
+def related (y : E) : Prop := a.atom rel [x,y] t
+def holds (j : Nat) (y : E) : Prop := a.atom (name j) [y] t
+
+theorem underBinder (y : E) :
+    relDenote a (p.form name s) (updateEnvironment (env x) "x" y) t ↔
+      p.meaning s (fun i => holds name a t i y) := by
+  induction p with
+  | atom i => exact Iff.rfl
+  | join k b l r left right =>
+    exact reduceCases (op s k b) _ _ _ _ _ left right
+
+theorem joinedProjection : relDenote a (joinedForm p s rel name) (env x) t ↔
+    common p s (related rel a x t) (holds name a t) :=
+  ⟨fun h => h.elim fun y pair => ⟨y,pair.1,(underBinder p s name a x t y).mp pair.2⟩,
+   fun h => h.elim fun y pair => ⟨y,pair.1,(underBinder p s name a x t y).mpr pair.2⟩⟩
+
+theorem separateProjection : relDenote a (separateForm s rel name p) (env x) t ↔
+    separate p s (related rel a x t) (holds name a t) := by
+  unfold separate
+  induction p with
+  | atom i => exact Iff.rfl
+  | join k b l r left right =>
+    exact reduceCases (op s k b) _ _ _ _ _ left right
+
+def via (commonObject : Bool) (y : E) (u : Nat) : Prop :=
+  relDenote a (if commonObject then joinedForm p s rel name else separateForm s rel name p) (env y) u
+
+theorem transport : via p s rel name a true x t → via p s rel name a false x t :=
+  fun h => (separateProjection p s rel name a x t).mpr (distribute p s _ _
+    ((joinedProjection p s rel name a x t).mp h))
+
+-- No time or object identity between different worlds follows.
+theorem alwaysTransport :
+    alwaysTime (via p s rel name a true x) t → alwaysTime (via p s rel name a false x) t :=
+  fun h u hu => transport p s rel name a x u (h u hu)
+
+theorem eventuallyTransport :
+    eventuallyTime (via p s rel name a true x) t → eventuallyTime (via p s rel name a false x) t :=
+  fun h => h.elim fun u pair => ⟨u,pair.1,transport p s rel name a x u pair.2⟩
+
+open USCodeForces
+variable (c : Context E) (i : Nat → Nat → Prop)
+theorem modalTransport (r : Reading) :
+    maps (positive r) (forced c i x t r (via p s rel name a true))
+                      (forced c i x t r (via p s rel name a false)) :=
+  move c i x t _ _ (transport p s rel name a) r
+
+theorem gateTransport (q : Qualifier) (r : Reading) :
+    maps (guardPositive q) (expression c (via p s rel name a true) x t q .gate r)
+                           (expression c (via p s rel name a false) x t q .gate r) :=
+  changeGate c x t _ _ (transport p s rel name a) q r
+
+theorem membershipTransport (head : Prop)
+    (introduce : via p s rel name a false x t → head) :
+    via p s rel name a true x t → head :=
+  fun h => introduce (transport p s rel name a x t h)
+
+theorem clash (head : Prop)
+    (includeCase : via p s rel name a false x t → head)
+    (excludeCase : via p s rel name a true x t → ¬head)
+    (w : via p s rel name a true x t) : False :=
+  excludeCase w (membershipTransport p s rel name a x t head includeCase w)
+
+theorem clashBySeparation (head : Prop)
+    (includeCase : via p s rel name a false x t → head)
+    (excludeCase : via p s rel name a true x t → ¬head)
+    (w : via p s rel name a true x t) : False :=
+  let positiveHead := includeCase ((separateProjection p s rel name a x t).mpr
+    (distribute p s _ _ ((joinedProjection p s rel name a x t).mp w)))
+  USCodeAttachments.sameObjectContradiction (via p s rel name a true x t)
+    (via p s rel name a true x t) head
+    ⟨fun h => ⟨h,positiveHead⟩,And.left⟩ ⟨fun h => ⟨h,excludeCase h⟩,And.left⟩ w
+
+-- Definition arrows differ from the positive implication on their bodies.
+open USCodeMeanings
+
+theorem inclusionMoves (head : Prop) :
+    Means .inclusion head (via p s rel name a false x t) →
+    Means .inclusion head (via p s rel name a true x t) :=
+  membershipTransport p s rel name a x t head
+
+theorem exclusionMoves (head : Prop) :
+    Means .exclusion head (via p s rel name a false x t) →
+    Means .exclusion head (via p s rel name a true x t) :=
+  membershipTransport p s rel name a x t (¬ head)
+
+theorem changedExtension (head : Prop)
+    (separateOnly : via p s rel name a false x t ∧ ¬via p s rel name a true x t)
+    (one : Means .equivalence head (via p s rel name a true x t))
+    (many : Means .equivalence head (via p s rel name a false x t)) : False :=
+  separateOnly.2 (one.mp (many.mpr separateOnly.1))
+
+-- Opposite claims may both hold when the two conditions refer to different
+-- objects. The common body implies the separate body, so its converse
+-- is precisely the extra condition that would rule this example out.
+theorem compatible (one many : Prop) (diff : many ∧ ¬one) :
+    ∃ head : Prop, Means .inclusion head many ∧ Means .exclusion head one :=
+  ⟨many,fun h => h,fun h _ => diff.2 h⟩
+
+-- Encode each distinct slot before applying the original n-ary
+-- conjunction/disjunction tree. No two positions are identified by spelling.
+def pair (p : Tree) (s : Option Nat) (edge : String) (name : Nat → String) :
+    RelationalFOL × RelationalFOL :=
+  (.universal "b" (joinedForm p s edge name),
+   .universal "b" (separateForm s edge name p))
+
+theorem combineClosed {l r : Bool} (a : l = true) (b : r = true) : (l && r) = true := by
+  rw [a,b]
+  rfl
+
+theorem closedTerms :
+    relClosed [] (pair p s rel name).1 = true ∧
+    relClosed [] (pair p s rel name).2 = true := by
+  have aux : relClosed ["x","b"] (p.form name s) = true ∧
+      relClosed ["b"] (separateForm s rel name p) = true := by
+    induction p with
+    | atom i => exact ⟨rfl,rfl⟩
+    | join k b l r left right =>
+      rw [Tree.form,separateForm]
+      cases h : op s k b
+      · exact ⟨(combineClosed left.1 right.1),
+               (combineClosed left.2 right.2)⟩
+      · exact ⟨(combineClosed left.1 right.1),
+               (combineClosed left.2 right.2)⟩
+  exact ⟨combineClosed rfl aux.1,aux.2⟩
+
+theorem exportProjection :
+    relDenote a (pair p s rel name).1 emptyEnvironment t →
+    relDenote a (pair p s rel name).2 emptyEnvironment t :=
+  fun h y => transport p s rel name a y t (h y)
+
+-- Functional edges may be empty. The property must hold at the
+-- relevant time and bearer in each frame where we use this direction.
+def mergesAt (y : E) (u : Nat) : Prop :=
+  pureOr s p = true ∨
+    (∀ j k, related rel a y u j → related rel a y u k → j = k)
+
+theorem reverseAt (h : mergesAt p s rel a x t) :
+    via p s rel name a false x t → via p s rel name a true x t :=
+  fun w => (joinedProjection p s rel name a x t).mpr (combineAny p s _ _ h
+    ((separateProjection p s rel name a x t).mp w))
+
+theorem agreeUnderHead (h : mergesAt p s rel a x t) (d : Direction) (head : Prop) :
+    Means d head (via p s rel name a true x t) ↔
+    Means d head (via p s rel name a false x t) := by
+  have f := transport p s rel name a x t
+  have g := reverseAt p s rel name a x t h
+  cases d
+  · exact ⟨fun m => Iff.trans m ⟨f,g⟩,fun m => Iff.trans m ⟨g,f⟩⟩
+  · exact ⟨fun m w => m (g w),fun m w => m (f w)⟩
+  · exact ⟨fun m w => m (g w),fun m w => m (f w)⟩
+
+variable (h : ∀ y u, mergesAt p s rel a y u)
+include h
+
+theorem reverseModal (r : Reading) :
+    maps (positive r) (forced c i x t r (via p s rel name a false))
+                      (forced c i x t r (via p s rel name a true)) :=
+  move c i x t _ _ (fun y u => reverseAt p s rel name a y u (h y u)) r
+
+theorem reverseGate (q : Qualifier) (r : Reading) :
+    maps (guardPositive q) (expression c (via p s rel name a false) x t q .gate r)
+                           (expression c (via p s rel name a true) x t q .gate r) :=
+  changeGate c x t _ _ (fun y u => reverseAt p s rel name a y u (h y u)) q r
+
+theorem reverseExport :
+    relDenote a (pair p s rel name).2 emptyEnvironment t →
+    relDenote a (pair p s rel name).1 emptyEnvironment t :=
+  fun w y => reverseAt p s rel name a y t (h y t) (w y)
+omit h
+
+def data : String := include_str "witnesses.tsv"
+end USCodeWitnesses
+
+'''
+
+
+def _witness_ontology(program):
+    """Keep all legal list widths within the existing per-premise parser budget."""
+    from . import legal_relational_contrast as contrast
+    from .uscode_uslm import require
+    _,n,variant,_,_,_=program
+    if n<=48:
+        return contrast._list_ontology(program)
+    op="and" if variant=="intersection" else "or"
+    require(program==contrast.local_connective(n,op),"invalid local witness definition")
+    definitions=[]
+    branches={}
+    for label,start,stop in (("LeftSlot",0,n//2),("RightSlot",n//2,n)):
+        terms=["Item"+str(k) for k in range(start,stop)]
+        body=contrast._binary_fold(terms,lambda a,b: op+"("+a+", "+b+")")
+        premise="EquivalentClasses("+label+", "+body+")"
+        expr,printed=contrast._class_formula(premise,"entity")
+        require(expr[:2]==("iff",("atom",label)) and expr[2]==contrast._binary_fold(
+                [("atom",term) for term in terms],lambda a,b:(op,a,b)),"changed witness branch")
+        definitions.append(dict(formula=premise,printed=printed))
+        branches[label]=expr[2]
+    outer="EquivalentClasses(HeadMarker, "+op+"(LeftSlot, RightSlot))"
+    parent,printed=contrast._class_formula(outer,"entity")
+    require(parent==("iff",("atom","HeadMarker"),(op,("atom","LeftSlot"),("atom","RightSlot"))),
+            "unbound description branch")
+    expanded=(*parent[:2],(parent[2][0],*(branches[k] for _,k in parent[2][1:])))
+    return dict(formula=outer,printed=printed,definitions=definitions,expression=expanded)
+
+
+def _witness_split(shape, children, join, records):
+    """Partition the first conjunction, or use two leaves of a pure OR.
+
+    Every ancestor of the first AND is an OR. Switch off its side branches,
+    split the first AND between two objects and satisfy each lower subtree
+    on the object assigned to it. The union then succeeds at the root.
+    """
+    from . import legal_relational_contrast as contrast
+    from .uscode_uslm import require
+
+    require(join in ("and","or") and shape and shape[0][0] >= 2,"invalid witness root")
+    scoped=((shape[0][0],join),*shape[1:])
+    order={k:children[k] for k in reversed(range(len(shape)))}
+    require(order==(contrast._branch_children(scoped) if any(n for n,_ in scoped[1:]) else
+            _flat_items(scoped[0][0])[1]),"changed witness tree")
+    slots=[k for k,(n,_) in enumerate(scoped) if not n]
+    pivot=next((k for k,(_,op) in enumerate(scoped) if op=="and"),None)
+    single=pivot is None
+    if single:
+        left,right={slots[0]},{slots[1]}
+    else:
+        todo=list(order[pivot])
+        border=todo[1]
+        inside=set()
+        while todo:
+            k=todo.pop()
+            if order[k]:
+                todo.extend(order[k])
+            else:
+                inside.add(k)
+        left={j for j in inside if j<border}
+        right=inside-left
+    require(left and right and not left & right,"degenerate object partition")
+
+    # Check the exact DL subexpression at each internal node in postorder.
+    for n,op in scoped:
+        if n:
+            program=contrast.local_connective(n,op)
+            if program not in records:
+                records[program]=dict(program=list(program),description_logic=_witness_ontology(program))
+
+    def valuation(group):
+        word="".join(str(int(k in group)) for k in slots)
+        out=contrast._nested_witness(scoped,order,-1,word,records=records)
+        require(out in ("00","11"),"unexpected polarity flip")
+        return word,out[0]
+
+    a,x=valuation(left)
+    b,y=valuation(right)
+    results=x+y+valuation(left|right)[1]+valuation(set())[1]+valuation(set(slots))[1]
+    require(results==("11101" if single else "00101"),"witness lost on a branch")
+    return a,b,results
+
+
+def _witness_form(shape, children, join, link="Related", item="Item"):
+    """Ordered closed formulas with one shared binder or local binders."""
+    from .uscode_uslm import require
+    require(join in ("and","or") and link!=item,"no witness operator")
+
+    def exists(expr):
+        return "Ex("+link+"(b,x)&"+expr+")"
+
+    def render(separate):
+        stack={}
+        for k in reversed(range(len(shape))):
+            n,op=shape[k]
+            if n:
+                use=op if k else join
+                require(use in ("and","or") and len(children[k])==n,"bad witness connective")
+                first,*more=children[k]
+                value=stack.pop(first)
+                for j in more:
+                    value="("+value+("&" if use=="and" else "|")+stack.pop(j)+")"
+            else:
+                value=item+str(k)+"(x)"
+                if separate:
+                    value=exists(value)
+            stack[k]=value
+        require(list(stack)==[0],"unreachable child")
+        return "Ab("+(stack[0] if separate else exists(stack[0]))+")"
+    return render(False),render(True)
+
+
+def _witness_case(family, reading, qual, pure):
+    """Truth states on the whole rule in a shared one-point frame."""
+    from . import legal_relational_contrast as contrast
+    from .uscode_uslm import require
+    require(type(pure) is bool,"ambiguous tree class")
+    if family=="definition":
+        require(reading in ("equivalence","inclusion","exclusion") and not qual,"bad witness head")
+        expected="00" if reading=="equivalence" else "01"
+        variant="union"
+    else:
+        require(reading in contrast._MODAL_FORMS,"bad witness mode")
+        if family=="modal":
+            require(not qual,"gate on ordinary force")
+            letter,inner,outer=contrast._MODAL_FORMS[reading]
+            expected="01" if ((letter=="F") ^ inner ^ outer) else "10"
+            variant="whole"
+        else:
+            require(family=="qualified" and qual in ("condition","exception"),"bad witness condition")
+            expected="01" if qual=="condition" else "10"
+            variant="gate"
+    if pure:
+        expected="11"
+
+    def result(value,choice):
+        marker=lambda b:[[0,0]] if b else []
+        model={"atoms":{"CategoryMarker":marker(True),"AppliesMarker":marker(True),
+               "ConductMarker":marker(choice),"Item0":marker(value),"HeadMarker":marker(choice)},
+               "modal":{"O":[2],"F":[1],"P":[2]},"worlds":1}
+        return int(contrast._list_bits(model,(family,1,variant,reading,"and",qual),1)[0])
+
+    states={}
+    for a,b in ((0,0),(1,1),(0,1)):
+        if a!=b and pure:
+            continue
+        for choice in (0,1):
+            states[f"{a}{b}{choice}"]=str(result(a,choice))+str(result(b,choice))
+    seen=set(states.values())
+    require({"00","11"}<=seen and ("10" not in seen)==(expected[0]=="1") and
+            ("01" not in seen)==(expected[1]=="1"),"unwitnessed direction")
+    return dict(family=family,reading=reading,qualifier=qual,pure_or=pure,links=expected,states=states)
+
+
+def _witness_tables(layouts):
+    from . import legal_relational_contrast as contrast, uscode_definitions as d
+    from .uscode_uslm import require
+    table,expected,profiles,diagrams,records=bytearray(),bytearray(),{},{},{}
+    for family in ("modal","qualified","definition"):
+        for qual in (("condition","exception") if family=="qualified" else ("",)):
+            for name in (("equivalence","inclusion","exclusion") if family=="definition" else contrast._MODAL_FORMS):
+                for pure in (False,True):
+                    key=(family,name,qual,pure)
+                    row=profiles[key]=_witness_case(*key)
+                    tag="pure" if pure else "split"
+                    table.extend(d._tsv("C",family,name,qual,tag))
+                    expected.extend(d._tsv("C",family,name,qual,tag,row["links"],"".join(row["states"].values())))
+    for key,(shape,children) in sorted(layouts.items()):
+        for op in ("and","or"):
+            a,b,result=_witness_split(shape,children,op,records)
+            formulas=_witness_form(shape,children,op)
+            kind="pure" if result[0]=="1" else "split"
+            require(len(set(formulas))==2,"missing interpretation")
+            diagrams[key,op]=kind
+            table.extend(d._tsv("S",key,op,a,b))
+            expected.extend(d._tsv("S",key,op,a,b,kind,result,*formulas))
+    return bytes(table),expected,profiles,diagrams,list(records.values())
+
+
+def _witness_header(lane, method, lead, pieces):
+    """Keep byte offsets local to the correct block, including reversed continuations."""
+    from . import uscode_definitions as d
+    from .uscode_uslm import require
+    site,label,ids,join,family,mode,qual=lead
+    require(site==pieces[0][1] and lane in ("F","N","E") and (lane=="E" or method in ("intro","opaque")),
+            "different witness owner")
+    if method=="opaque":
+        require(lane=="N" and (label,ids,family,mode,qual)==("-","-","-","-","-"),"named opaque group")
+        return [],None
+    empty=[0,0,""]
+    if method=="group":
+        require(lane=="E" and (family,mode,qual)==("definition","equivalence",""),"unclassified group")
+        return empty*3+["",method,"",""],None
+    body=pieces[0][8]
+    head=pieces[-1] if method=="continuation" else pieces[0]
+    if method=="description":
+        plan=d._enumeration_description(body)
+    elif method=="continuation":
+        plan=d._continuation_rule(body,head[8])
+    else:
+        require(method=="intro","unsupported head origin")
+        plan=d.list_lead(body)
+    require(plan and (plan.get("family"),plan.get("mode"),plan.get("qualifier",""))==(family,mode,qual)
+            and label!="-" and ids!="-","lost witness roles")
+
+    def role(name,piece):
+        if name not in plan:
+            require(name=="marker" and not qual,"missing witness slot")
+            return empty
+        field=plan[name]
+        require(field==d._span(piece[8],field["char_start"],field["char_end"]),"different witness position")
+        return [field["utf8_start"],field["utf8_end"],field["text"]]
+
+    fields=role("head" if family=="definition" else "subject",head)+role("cue",head)
+    fields+=role("marker",pieces[0])+[plan["prefix"]]
+    if lane=="E":
+        fields+=[method,plan.get("condition_stem",""),plan.get("preamble","")]
+    return fields,head[1]
+
+
+def _witness_offers(layout,diagrams,profiles,lane,key,lead,named):
+    """Offer the printed connective, or both hypotheses when no connective was printed."""
+    from .uscode_uslm import require
+    site,_,_,join,family,mode,qual=lead
+    require(join in ("and","or") or (lane=="E" and not join),"invalid witness hypothesis")
+    if not named:
+        return "-",()
+    names=_force_modes(family,mode,qual)
+    scope=lane+":"+site+":"
+    rows=[]
+    entries=[]
+    for op in (join,) if join else ("and","or"):
+        tag=diagrams[key,op]
+        require(tag in ("pure","split"),"unregistered witness class")
+        labels=[]
+        for name in names:
+            bits=profiles[family,name,qual,tag=="pure"]["links"]
+            entries.append((op,name,tag,bits))
+            labels.append(bits)
+        pair=_witness_form(*layout,op,scope+"Related",scope+"Item")
+        rows.append("~".join((op,tag,"".join(labels),*pair)))
+    return ",".join(names)+"|"+";".join(rows),tuple(entries)
+
+
+def _witness_frame(lane,member,base,head,method,family,mode,qual,key,join):
+    """A frame describes a proposed lexical binding, with no legal assertions."""
+    from . import legal_relational_contrast as contrast
+    from .uscode_uslm import require
+    require(head and head.startswith(member+":") and re.fullmatch(r"usc[0-9]+[A-Za-z]?\.xml",member),
+            "unbound lexical frame")
+    book=member[:-4].lower()
+    site=book+"b"+str(base)
+    edge=site+lane.lower()
+    # Keep operator names case-sensitive by using the same fixed prefix.
+    attrs=dict(lead=site,source=book+"b"+head.split(":")[1],layout=key,method=method,family=family,
+               mode="m"+mode,guard=qual or "absent",join=join or "absent",edge=edge+"related")
+    return contrast._slot_frame(edge,attrs)[0]
+
+
+def _witness_sweep(local, forces, parent, out):
+    """Check the witness hypothesis separately for every occurrence and every printed reading."""
+    import gzip
+    from collections import Counter,defaultdict
+    from itertools import groupby
+    from . import uscode_definitions as d, uscode_uslm as u
+    from .uscode_uslm import file_sha, require, wire
+
+    sources=_item_archive(local)
+    layouts=_item_layouts(sources)
+    table,expected,profiles,diagrams,dl=_witness_tables(layouts)
+    (out/"witnesses.tsv").write_bytes(table)
+    (out/"profiles.json").write_bytes(wire(list(profiles.values())))
+    (out/"operators.json").write_bytes(wire(dl))
+    streams={lane:groupby(_item_groups(lane,paths,layouts),key=lambda r:r[0]) for lane,paths in sources.items()}
+    cases={key:{j:_item_cases(*layout,j) for j in ("and","or")} for key,layout in layouts.items()}
+    stored=_force_cases()[2]
+    counts=Counter(profiles=len(profiles),diagrams=len(diagrams),expressions=len(dl))
+    books={}
+    with gzip.open(forces/"links.tsv.gz","rb") as links, gzip.open(forces/"parts.tsv.gz","rt",encoding="utf-8") as previous, \
+            d._gzip_output(out/"bindings.tsv.gz") as groups, d._gzip_output(out/"slots.tsv.gz") as slots, \
+            d._gzip_output(out/"parts.tsv.gz") as parts:
+        titles=groupby((line.removesuffix("\n").split("\t") for line in previous),key=lambda x:x[0])
+        for member in u.member_names():
+            stats=books[member]=Counter()
+            scope=defaultdict(list)
+            for lane,stream in streams.items():
+                batch=next(stream,None)
+                if batch is None:
+                    continue
+                if batch[0]!=member:
+                    streams[lane]=_prepend_batch(batch,stream)
+                    continue
+                for _,base,key,method,lead,pieces in batch[1]:
+                    site,label,ids,join,family,mode,qual=lead
+                    shape,children=layouts[key]
+                    fields,head=_witness_header(lane,method,lead,pieces)
+                    value,offers=_witness_offers(layouts[key],diagrams,profiles,lane,key,lead,head is not None)
+                    expected.extend(d._tsv("G",lane,key,method,*lead,*fields,value))
+                    _,kind,linked=_force_links(stored,key,cases[key],method,lead)
+                    require(bool(offers)==bool(linked)==bool(head),"anonymous witness assigned")
+                    stats["groups"]+=1
+                    stats["method:"+method]+=1
+                    stats["groups:"+kind]+=1
+                    stats["segments"]+=len(pieces)
+                    stats["extra"]+=len(pieces)-len(shape)
+                    frame="-"
+                    if head:
+                        frame=_witness_frame(lane,member,base,head,method,family,mode,qual,key,join)
+                        stats["frames"]+=1
+                        stats["unnamed_connector"]+=not join
+                        stats["prefix"]+=bool(fields[9].strip())
+                        for op,name,tag,bits in offers:
+                            stats["offers"]+=1
+                            stats["offers:"+tag]+=1
+                            stats["rule:"+family+":"+bits]+=1
+                        stats["changing"]+=len({e[3] for e in offers})>1
+                    else:
+                        stats["unassigned"]+=1
+                    labels=",".join(":".join(e) for e in offers)
+                    groups.write(d._tsv(member,base,lane,key,method,label,ids,join,kind,
+                        mode if head else "-",qual if head else "-",head or "-",
+                        *(fields[:10] if fields else [0,0,""]*3+[""]),
+                        *(fields[11:13] if len(fields)==13 else ["",""]),labels,frame))
+                    parents={j:k for k,x in children.items() for j in x}
+                    for j,piece in enumerate(pieces):
+                        role=_item_position(j,shape)
+                        stats["roles:"+role]+=1
+                        code=lane+":"+site+":Item"+str(j) if head and role=="item" else "-"
+                        connector=(join or "?") if j==0 else (shape[j][1] if role=="branch" else "-")
+                        slots.write(d._tsv(member,base+j,lane,base,j,key,parents.get(j,"-"),role,connector,code,
+                            *piece[2:8],u.sha(piece[8].encode()),u.sha(piece[9].encode())))
+                        if role!="item":
+                            require(j not in linked,"a branch cannot be an object predicate")
+                            continue
+                        stats["leaves"]+=1
+                        slot=scope[base+j]
+                        if not head:
+                            stats["anonymous"]+=1
+                            slot.append(())
+                            continue
+                        stats["named"]+=1
+                        matched=[]
+                        for op,item,arrows in linked[j]:
+                            for name,arrow in zip(_force_modes(family,mode,qual),arrows,strict=True):
+                                require(next(links,None)==d._tsv(member,base+j,lane,base,key,j,method,
+                                    label,ids,join,op,family,mode,name,qual,item,arrow),"broken prior force link")
+                                matched.append((op,name))
+                        require(matched==[offer[:2] for offer in offers],"reordered group alternatives")
+                        stats["trials"]+=len(matched)
+                        slot.append(offers)
+            title,rows=next(titles,(None,()))
+            if title!=member:
+                require(not scope and not stats["groups"],"missing witness book")
+                if title is not None:
+                    titles=_prepend_batch((title,rows),titles)
+                continue
+            visited=set()
+            for _,number,offset,prior,status,total,named,_,_ in rows:
+                stats["parts"]+=1
+                stats["prior"]+=int(prior)
+                # Several subparts may share one source block.
+                sites=scope.get(int(number),[])
+                if sites:
+                    visited.add(int(number))
+                active=[s for s in sites if s] if status in ("one_parent","multiple_parents") else []
+                require(len(sites)==int(total) and len(active)==int(named) and
+                        (status!="anonymous_only" or (sites and not any(sites))),"lost witness parent")
+                tags=sorted({row[2] for s in active for row in s})
+                answers=sorted({row[3] for s in active for row in s})
+                if active:
+                    require((status=="one_parent")==(len(sites)==1),"different occurrence multiplicity")
+                    stats["linked"]+=1
+                    stats["with_prior" if prior=="1" else "without_prior"]+=1
+                    if prior=="0":
+                        stats["open:"+status]+=1
+                        stats["open:"+",".join(tags)]+=1
+                        stats["open:variable"]+=len(answers)>1
+                        stats["open:arrows:"+",".join(answers)]+=1
+                elif prior=="0" and status=="anonymous_only":
+                    stats["open:anonymous"]+=1
+                parts.write(d._tsv(member,number,offset,prior,status,total,named,",".join(tags),",".join(answers)))
+            require(visited==set(scope),"unaccounted leaf site")
+            counts.update(stats)
+        require(next(titles,None) is next(links,None) is None and all(next(it,None) is None for it in streams.values()),
+                "unused force readings")
+    for field in ("groups","leaves","parts","named","anonymous","trials","linked","prior","with_prior","without_prior"):
+        require(counts[field]==parent["counts"][field],"lost witness denominator "+field)
+    counts["rows"]=counts["profiles"]+counts["diagrams"]+counts["groups"]
+    require(counts["groups"]==counts["frames"]+counts["unassigned"] and
+            counts["offers"]==counts["offers:pure"]+counts["offers:split"] and counts["offers:pure"]>0
+            and counts["offers:split"]>0 and counts["without_prior"]==counts["open:pure"]+
+            counts["open:split"]+counts["open:pure,split"],"missing witness classification")
+    columns=dict(bindings="member base lane key method label programs printed family mode qualifier head_block "
+                          "head_start head_end head cue_start cue_end cue guard_start guard_end marker prefix "
+                          "condition_stem preamble hypotheses frame",
+                 slots="member block lane base position key parent role connective predicate node owner char byte "
+                       "length_chars length_bytes body_sha256 tail_sha256",
+                 parts="member block offset prior status occurrences named classes directions")
+    summary=dict(schema=_WITNESS_SCHEMA,books=books,counts=counts,columns={k:v.split() for k,v in columns.items()},
+        declarations="Predicate keys name distinct occurrences. A lexical frame is a nomination only.",
+        pairs="Ab and Ex are universal and existential binders. The hypothetical relation is scoped by lane and site.",
+        offsets="Half-open UTF-8 intervals on the head block, except the marker on the lead.",
+        hypotheses="operator:reading:class:directions. A missing printed operator keeps both roots.",
+        directions=["common implies separate","separate implies common"],
+        diagrams="Truth under object A, object B, their itemwise union, no items and all items.",
+        states="Common body, separate body, head or conduct choice. Values give truth of both rules.",
+        scopes="Same frame and interpretation. Whole expression for modals, external gate for conditions and exceptions.",
+        prior="Previous direct or query/nominal union in the force receipt.",
+        functional_relation_assumed=False,independent_review_required=False,meaning_selected=False)
+    (out/"summary.json").write_bytes(wire(summary))
+    return {name:file_sha(out/name) for name in _WITNESS_FILES},table,bytes(expected),dict(counts)
+
+
+def _witness_reader():
+    """Use the original source parser and expose every recognised head, cue and gate."""
+    from .uscode_uslm import require
+    base=_force_reader().split("def auditCase (")[0]
+    require(base.count("some (info.take 7)")==1 and base.startswith("import USCodeForces\n"),
+            "lost source header")
+    return (base.replace("import USCodeForces","import USCodeWitnesses").replace("some (info.take 7)","some info")
+            + r'''open LegalRelationalAstPreservation USCodeWitnesses
+
+-- Serialize the AST, never use a default for an unsupported operation.
+def emitPair : RelationalFOL → Option String
+  | .predicate key vars => some (key ++ "(" ++ String.intercalate "," vars ++ ")")
+  | .existential n t => do return "E" ++ n ++ (← emitPair t)
+  | .universal n t => do return "A" ++ n ++ "(" ++ (← emitPair t) ++ ")"
+  | .conjunction l r => do return "(" ++ (← emitPair l) ++ "&" ++ (← emitPair r) ++ ")"
+  | .disjunction l r => do return "(" ++ (← emitPair l) ++ "|" ++ (← emitPair r) ++ ")"
+  | _ => none
+
+def interpretRoot (v : Vertex) (opName : String) : Option (Option Nat) := do
+  guard (opName == "and" || opName == "or")
+  return if (opName == "and") == v.conj then none else some 0
+
+def oneObject (tree : Outline) (s : Option Nat) (word : List Bool) : Option Bool := do
+  let top ← tree[0]?
+  let mut values := Array.replicate tree.size false
+  let mut xs := word
+  for v in tree do
+    if v.kids.isEmpty then
+      let h :: t := xs | none
+      values := values.set! v.key h
+      xs := t
+  guard xs.isEmpty
+  let answer := top.body.read s (fun k => values[k]?.getD false)
+  guard (evaluate (constantFacts values false) (top.body.form slotOf s) 0 == answer)
+  return answer
+
+def layoutCase (tree : Outline) (opName a b : String) : Option String := do
+  let top ← tree[0]?
+  let s ← interpretRoot top opName
+  let left ← a.toList.mapM binary
+  let right ← b.toList.mapM binary
+  let both := List.zipWith (· || ·) left right
+  let width := left.length
+  guard (width ≥ 2 && width == right.length && left.contains true && right.contains true &&
+    !(List.zipWith (· && ·) left right).contains true)
+  let results ← [left,right,both,List.replicate width false,List.replicate width true].mapM (oneObject tree s)
+  let isAny := pureOr s top.body
+  guard (results == [isAny,isAny,true,false,true])
+  let forms := USCodeWitnesses.pair top.body s "Related" slotOf
+  guard (relClosed [] forms.1 && relClosed [] forms.2)
+  return String.intercalate "\t" [if isAny then "pure" else "split",String.join (results.map encodeBit),
+                           ← emitPair forms.1, ← emitPair forms.2]
+
+def bodyLink (family name qual : String) (isAny : Bool) : Option (Bool × Bool) := do
+  if family == "definition" then
+    guard qual.isEmpty
+    let d ← directionOf name
+    return (isAny,d != .equivalence || isAny)
+  forceCase family name qual true isAny
+
+def forceBoth (family name qual tag : String) : Option String := do
+  let isAny := tag == "pure"
+  guard (isAny || tag == "split")
+  let mut states := #[]
+  for (one,many) in [(false,false),(true,true),(false,true)] do
+    if isAny && one != many then continue
+    for choice in [false,true] do
+      if family == "definition" then
+        let d ← directionOf name
+        let holds := fun x => match d with
+          | .equivalence => x == choice
+          | .inclusion => !x || choice
+          | .exclusion => !x || !choice
+        states := states.push (holds one,holds many)
+      else
+        let some r := [Reading.required,.allowed,.forbidden,.requiredOmission,.noDuty,.allowedOmission,
+                       .noPermission].find? (fun r => readingName r == name) | none
+        states := states.push (← exampleOutcome family qual r one choice, ← exampleOutcome family qual r many choice)
+  let links ← bodyLink family name qual isAny
+  guard (states.contains (false,false) && states.contains (true,true) &&
+         links == (!states.contains (true,false),!states.contains (false,true)))
+  return bothBits links ++ "\t" ++ String.join (states.toList.map bothBits)
+
+def checkRow (shapes : ShapeMap) (line : String) : Option String := do
+  let out ← match line.splitOn "\t" with
+    | ["C",family,name,qual,tag] => forceBoth family name qual tag
+    | ["S",key,j,a,b] => do layoutCase (← shapes[key]?) j a b
+    | _ => none
+  return line ++ "\t" ++ out
+
+-- Bind the hypothetical edge and item slots at the original occurrence.
+-- The universal closures test scope. They assert no universal law.
+def scopedOffer (tree : Outline) (lane id family mode qual join : String) : Option String := do
+  if ["opaque","group"].contains family then return "-"
+  let names ← if family == "definition" then some [mode] else do
+    some ((alternatives (← readMode mode)).map readingName)
+  guard (!names.isEmpty)
+  let top ← tree[0]?
+  let scopeName := lane ++ ":" ++ id ++ ":"
+  let mut out := #[]
+  for j in (if join.isEmpty then ["and","or"] else [join]) do
+    let s ← interpretRoot top j
+    let isAny := pureOr s top.body
+    let tag := if isAny then "pure" else "split"
+    let answers ← names.mapM fun name => bodyLink family name qual isAny
+    let pair := USCodeWitnesses.pair top.body s (scopeName ++ "Related") (fun k => scopeName ++ slotOf k)
+    guard (relClosed [] pair.1 && relClosed [] pair.2)
+    out := out.push (String.intercalate "~"
+      [j,tag,String.join (answers.map bothBits),← emitPair pair.1,← emitPair pair.2])
+  return String.intercalate "," names ++ "|" ++ String.intercalate ";" out.toList
+
+def main : IO Unit := do
+  let (nested,rows) ← registry
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut shapes := nested
+    for raw in USCodeItems.layouts.toSlice.split '\n' do
+      if raw.isEmpty then continue
+      let key := raw.toString
+      if key.startsWith "f" then
+        let some n := (key.drop 1).toString.toNat? | throw (IO.userError "invalid arity")
+        let some body := shallow n | throw (IO.userError "invalid group")
+        shapes := shapes.insert key body
+    for raw in USCodeWitnesses.data.toSlice.split '\n' do
+      if raw.isEmpty then continue
+      let some result := checkRow shapes raw.toString | throw (IO.userError ("invalid diagram " ++ raw.toString))
+      h.putStrLn result
+    let mut groups := rows
+    for book in books do
+      let parts ← book.foldM #[] appendPart
+      for (lane,line) in groups.getD book.member #[] do
+        let some proof := attached shapes parts lane line | throw (IO.userError "different input")
+        let some front := (proof.splitOn "\n").head? | throw (IO.userError "no header")
+        let ["G",_,key,method,id,_,_,join,family,mode,qual] := (front.splitOn "\t").take 11
+          | throw (IO.userError "different header")
+        let family := if ["group","opaque"].contains method then method else family
+        let some tree := shapes[key]? | throw (IO.userError "missing shape")
+        let some result := scopedOffer tree lane id family mode qual join | throw (IO.userError id)
+        h.putStrLn (front ++ "\t" ++ result)
+      groups := groups.erase book.member
+      IO.println book.member
+    unless groups.isEmpty do throw (IO.userError "extra members")
+''')
+
+
+_WITNESS_SCHEMA="legal-uslm-group-witnesses/v1"
+_WITNESS_FILES=frozenset(("summary.json","witnesses.tsv","profiles.json","operators.json",
+                          "bindings.tsv.gz","slots.tsv.gz","parts.tsv.gz"))
+_WITNESS_OPEN=(*_FORCE_OPEN,"witness_relation_established","functional_relation_assumed","bearer_selected",
+               "deontic_conflict_inferred","meaning_selected")
+
+
+def _witness_proofs():
+    paths={"USCodeWitnesses."+name:"USCodeWitnesses.lean" for name in
+           re.findall(r"^theorem (\w+)",_WITNESS_LOGIC,re.M)}
+    return _WITNESS_LOGIC+"".join("#print axioms "+name+"\n" for name in paths),paths
+
+
+def _witness_producers():
+    import inspect
+    from pathlib import Path
+    from ..parsers import description_logic,flogic
+    from .uscode_uslm import sha,wire,file_sha
+    functions=(_witness_ontology,_witness_split,_witness_form,_witness_case,_witness_tables,_witness_header,
+               _witness_offers,_witness_frame,_witness_sweep,_witness_proofs,_witness_reader,
+               _witness_producers,_witness_parents,_witness_check,build_group_witnesses,local_group_witnesses)
+    return {**_force_producers(),**{m.__name__:file_sha(Path(m.__file__)) for m in (flogic,description_logic)},
+            __name__+".witnesses":sha(wire([_WITNESS_SCHEMA,_WITNESS_LOGIC,sorted(_WITNESS_FILES),
+                _WITNESS_OPEN,*[inspect.getsource(f) for f in functions]]))}
+
+
+def _witness_parents(local, out=None):
+    from .uscode_uslm import require
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    if out is not None:
+        dest=custody._canonical(out,existing=False)
+        require(not dest.exists() and all(p!=dest and p not in dest.parents for p in
+                (custody._canonical(local[k],directory=True) for k in
+                 ("forces","items","nominals","proof","rebuilt","coordinates","projections"))),
+                "separate witness output required")
+    src,inputs,exe=local_group_forces(**local)
+    parent={k:src[k] for k in ("items_sha256","nominals_sha256","proof_sha256","coordinates_sha256",
+            "projections_sha256","source_archive_sha256","rebuilt_sha256","toolchain")}
+    parent.update(forces_sha256=local["forces_sha256"],observations_sha256=src["dispatch"]["observed_sha256"])
+    return src,parent,inputs,exe,src["binaries"]
+
+
+def _witness_check(receipt,generated,code,names,reader):
+    from .uscode_uslm import require,sha,wire
+    files,table,expected,counts=generated
+    read=receipt["dispatch"]
+    require(set(files)==_WITNESS_FILES and files==receipt["files"] and sha(table)==files["witnesses.tsv"]
+            and sha(code.encode())==receipt["source_sha256"] and sha(wire(names))==receipt["theorems_sha256"]
+            and wire(counts)==wire(receipt["counts"]) and counts["rows"]==read["rows"]==expected.count(b"\n")
+            and sha(expected)==read["observed_sha256"]==read["expected_sha256"]
+            and sha(reader.encode())==read["source_sha256"] and all(receipt[k] is False for k in _WITNESS_OPEN)
+            and receipt["axiom_reports"]==len(names)>0 and read["match"] is read["passed"] is True,
+            "different witness, binding or assigned meaning")
+
+
+def build_group_witnesses(*, out, **local):
+    """Check two possible object bindings without asserting a relationship in the text."""
+    from . import uscode_definitions as d, uscode_uslm as u
+    producers=_witness_producers()
+    src,parent,objects,exe,binaries=_witness_parents(local,out)
+    out.mkdir(parents=True,exist_ok=False)
+    code,names=_witness_proofs()
+    reader=_witness_reader()
+    generated=_witness_sweep(local,local["forces"],src,out)
+    files,table,expected,counts=generated
+    build=d._import_local({**objects,"witnesses.tsv":table},code,names,executable=exe,binaries=binaries,
+                          module="USCodeWitnesses",out=out)
+    read=(d._compiled_replay(objects,receipt=build,script_source=reader,expected=expected,out=out,executable=exe)
+          if build["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    u._stage_checked_files(local["forces"],src["files"],keep=False)
+    u.require(_witness_producers()==producers and u.file_sha(local["forces"]/"receipt.json")==local["forces_sha256"],
+              "witness dependencies changed")
+    receipt={**build,**parent,**d._LIMITS,**dict.fromkeys(_WITNESS_OPEN,False),"schema":_WITNESS_SCHEMA,
+             "objects":len(objects),"producers":producers,"files":files,"counts":counts,"dispatch":read,
+             "import_passed":build["passed"],"passed":build["passed"] and read["passed"] and read["rows"]==counts["rows"]}
+    if receipt["passed"]:
+        _witness_check(receipt,generated,code,names,reader)
+    (out/"receipt.json").write_bytes(u.wire(receipt))
+    return receipt
+
+
+def local_group_witnesses(*, witnesses, witnesses_sha256, **local):
+    """Rederive operator diagrams, lexical frames, scope and evidence before reuse."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from . import uscode_definitions as d
+    from .uscode_uslm import require,file_sha
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    folder=custody._canonical(witnesses,directory=True)
+    for name in (*_WITNESS_FILES,"USCodeWitnesses.lean","USCodeWitnesses.olean","Replay.lean",
+                 "theorems.json","observed.tsv","replay.json","process.json","receipt.json"):
+        custody._canonical(folder/name)
+    result=d._pinned_json(folder/"receipt.json",witnesses_sha256)
+    require(result["producers"]==_witness_producers() and set(result["files"])==_WITNESS_FILES
+            and set(result["compiled"])=={"USCodeWitnesses.olean"},"different witness producers")
+    src,parent,objects,exe,binaries=_witness_parents(local)
+    checked=d._checked_capture(folder,witnesses_sha256,parent=parent,schema=_WITNESS_SCHEMA,
+                               module="USCodeWitnesses",binaries=binaries,inputs=objects)
+    require(checked==result and d._rebuild_process(folder/"process.json",result["process_sha256"],
+            [str(exe),"./USCodeWitnesses.lean","-o","USCodeWitnesses.olean"])==result["native_seconds"]
+            and d._rebuild_process(folder/"replay.json",result["dispatch"]["process_sha256"],
+            [str(exe),"--run","Replay.lean"],reader=True)==result["dispatch"]["seconds"],
+            "different witness processes")
+    with TemporaryDirectory(prefix="uslm-check-witnesses-") as tmp:
+        generated=_witness_sweep(local,local["forces"],src,Path(tmp))
+        _witness_check(result,generated,*_witness_proofs(),_witness_reader())
+    require(file_sha(folder/"receipt.json")==witnesses_sha256 and _witness_producers()==result["producers"]
+            and file_sha(local["forces"]/"receipt.json")==local["forces_sha256"],
+            "witness inputs changed during replay")
+    return result,objects,exe
