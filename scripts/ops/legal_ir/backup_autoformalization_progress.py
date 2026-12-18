@@ -18,6 +18,7 @@ HUB_REPOS = {"model": "Publicus/legal-ir-autoencoder",
              "dataset": "Publicus/autoformalization-artifacts"}
 MAIN = "refs/heads/main"
 BACKUP_PREFIX = "refs/heads/backup/legal-autoformalization/"
+CI_SKIP_MARKERS = ("[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 MAX_REQUEST_BYTES = 1024 * 1024
 
@@ -68,7 +69,7 @@ def gitlinks(repository, commit):
             for row, path in (record.split("\t", 1),) if row.startswith("160000 commit ")}
 
 
-def github(job, repositories, execute):
+def github(job, repositories, execute, *, local_ci_only=False):
     repo = repositories[job["repository"]]
     worktree, url = repo["path"], repo["url"]
     commit, ref = job["commit"], job["ref"]
@@ -85,7 +86,10 @@ def github(job, repositories, execute):
         if current is None or not is_ancestor(worktree, current, commit):
             raise Deferred("main needs reconciliation with the current GitHub tip")
         before = gitlinks(worktree, current)
-        for path, child_commit in gitlinks(worktree, commit).items():
+        after = gitlinks(worktree, commit)
+        if before.keys() - after.keys():
+            raise Deferred("main candidate removes an existing gitlink")
+        for path, child_commit in after.items():
             if before.get(path) == child_commit:
                 continue
             child = repositories.get(repo.get("submodules", {}).get(path))
@@ -95,6 +99,10 @@ def github(job, repositories, execute):
         raise Deferred("the immutable backup ref already names a different commit")
     if not execute:
         return {"status": "ready", "remote_ref": ref, "candidate": commit}
+    if local_ci_only:
+        message = git(worktree, "show", "--no-notes", "--no-show-signature", "-s", "--format=%B", commit).stdout
+        if not any(marker in message for marker in CI_SKIP_MARKERS):
+            raise Deferred("selected commit message has no bracketed CI skip marker")
     push = git(worktree, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no",
                url, f"{commit}:{ref}", check=False)
     seen = remote_tip(worktree, url, ref)
@@ -177,6 +185,8 @@ def main():
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--github-lock", required=True, type=Path)
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--local-ci-only", action="store_true",
+                        help="require a bracketed CI skip marker before each GitHub push")
     args = parser.parse_args()
     state = args.state.resolve(strict=True)
     repositories = json.loads(read_request(state / "repositories.json"))
@@ -197,7 +207,7 @@ def main():
                             fcntl.flock(git_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         except BlockingIOError as error:
                             raise Deferred("the existing GitHub publisher is active") from error
-                        result = github(job, repositories, args.execute)
+                        result = github(job, repositories, args.execute, local_ci_only=args.local_ci_only)
                 elif job["kind"] == "huggingface":
                     result = huggingface(job, args.execute)
                 else:

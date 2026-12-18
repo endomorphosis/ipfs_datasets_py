@@ -1,5 +1,8 @@
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -68,3 +71,115 @@ def test_dataset_adapter_preserves_the_parent_commit_and_refuses_creation():
     with pytest.raises(app.Deferred, match="must already exist"):
         api.create_repo(repo, repo_type="dataset")
     client.create_repo.assert_not_called()
+
+
+def local_git(directory, *args):
+    return subprocess.check_output(
+        ["git", "-C", str(directory), "-c", "user.name=Fixture",
+         "-c", "user.email=fixture@example.invalid", *args],
+        text=True, stderr=subprocess.PIPE,
+    ).strip()
+
+
+@pytest.fixture
+def removed_gitlink(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    app = worker()
+    monkeypatch.setattr(app, "GITHUB", tmp_path.as_uri() + "/")
+    child = tmp_path / "child"
+    child.mkdir()
+    local_git(child, "init", "--initial-branch=main")
+    local_git(child, "commit", "--allow-empty", "-m", "child")
+    pin = local_git(child, "rev-parse", "HEAD")
+    local_git(tmp_path, "clone", "--bare", str(child), "child.git")
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    local_git(parent, "init", "--initial-branch=main")
+    child_url = (tmp_path / "child.git").as_uri()
+    (parent / ".gitmodules").write_text(
+        f'[submodule "child"]\n\tpath = external/child\n\turl = {child_url}\n'
+    )
+    local_git(parent, "add", ".gitmodules")
+    local_git(parent, "update-index", "--add", "--cacheinfo", f"160000,{pin},external/child")
+    local_git(parent, "commit", "-m", "register child")
+    base = local_git(parent, "rev-parse", "HEAD")
+    local_git(tmp_path, "clone", "--bare", str(parent), "parent.git")
+    remote = tmp_path / "parent.git"
+    local_git(parent, "update-index", "--force-remove", "--", "external/child")
+    local_git(parent, "commit", "-m", "remove existing gitlink")
+    commit = local_git(parent, "rev-parse", "HEAD")
+    repositories = {
+        "parent": {"path": str(parent), "url": remote.as_uri(), "submodules": {"external/child": "child"}},
+        "child": {"path": str(child), "url": child_url},
+    }
+    return app, repositories, remote, base, pin, {"repository": "parent", "commit": commit, "ref": app.MAIN}
+
+
+@pytest.mark.parametrize("execute", [False, True], ids=["preview", "apply"])
+def test_main_refuses_gitlink_removal(removed_gitlink, execute):
+    app, repositories, remote, base, pin, job = removed_gitlink
+    try:
+        with pytest.raises(app.Deferred, match="gitlink"):
+            app.github(job, repositories, execute=execute)
+    finally:
+        assert local_git(remote, "rev-parse", app.MAIN) == base
+        assert app.gitlinks(str(remote), base) == {"external/child": pin}
+
+
+def test_named_backup_can_retain_a_snapshot_without_the_main_gitlink(removed_gitlink):
+    app, repositories, remote, base, pin, job = removed_gitlink
+    backup = {**job, "ref": app.BACKUP_PREFIX + "removed-gitlink"}
+    assert app.github(backup, repositories, execute=False)["status"] == "ready"
+    assert app.github(backup, repositories, execute=True)["remote_commit"] == backup["commit"]
+    assert app.github(backup, repositories, execute=True)["remote_commit"] == backup["commit"]
+    with pytest.raises(app.Deferred, match="immutable backup ref"):
+        app.github({**backup, "commit": base}, repositories, execute=True)
+    assert local_git(remote, "rev-parse", app.MAIN) == base
+    assert app.gitlinks(str(remote), base) == {"external/child": pin}
+    assert local_git(remote, "rev-parse", backup["ref"]) == backup["commit"]
+    assert app.gitlinks(str(remote), backup["commit"]) == {}
+
+
+@pytest.mark.parametrize("target", ["main", "named-backup"])
+def test_local_ci_only_checks_selected_message_before_push(removed_gitlink, tmp_path, monkeypatch, capsys, target):
+    app, repositories, remote, base, _, job = removed_gitlink
+    parent = repositories["parent"]["path"]
+    destination = repositories["parent"]["url"]
+    ref = app.MAIN if target == "main" else app.BACKUP_PREFIX + "local-ci-only"
+    local_git(parent, "switch", "--detach", base)
+    local_git(parent, "commit", "--allow-empty", "-m", "prior local check [skip ci]")
+    local_git(parent, "commit", "--allow-empty", "-m", "unmarked selected commit")
+    unmarked = local_git(parent, "rev-parse", "HEAD")
+    prior_tip = app.remote_tip(str(remote), destination, ref)
+    state = tmp_path / "state"
+    (state / "ready").mkdir(parents=True)
+    (state / "published").mkdir()
+    (state / "repositories.json").write_text(json.dumps(repositories))
+    request = state / "ready" / "selected.json"
+    job = {**job, "kind": "github", "ref": ref}
+    request.write_text(json.dumps({**job, "commit": unmarked}))
+    argv = [app.__file__, "--state", str(state), "--github-lock", str(tmp_path / "git.lock"), "--local-ci-only"]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert app.main() is False
+    assert capsys.readouterr().out == "selected.json ready\n"
+    argv.append("--execute")
+    assert app.main() is True
+    assert capsys.readouterr().out == "selected.json held selected commit message has no bracketed CI skip marker\n"
+    assert app.remote_tip(str(remote), destination, ref) == prior_tip
+    assert not list((state / "published").iterdir())
+
+    local_git(parent, "commit", "--allow-empty", "-m", "checked release", "-m", "Local CI passed. [skip actions]")
+    marked = local_git(parent, "rev-parse", "HEAD")
+    local_git(parent, "commit", "--allow-empty", "-m", "unrelated worktree head")
+    request.write_text(json.dumps({**job, "commit": marked}))
+    assert app.main() is False
+    assert capsys.readouterr().out == "selected.json verified\n"
+    assert app.remote_tip(str(remote), destination, ref) == marked
+
+
+def test_local_ci_only_accepts_existing_unmarked_publication(removed_gitlink):
+    app, repositories, _, base, _, job = removed_gitlink
+    result = app.github({**job, "commit": base}, repositories, execute=True, local_ci_only=True)
+    assert result == {"status": "verified", "remote_ref": app.MAIN, "remote_commit": base}
