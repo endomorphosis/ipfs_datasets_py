@@ -1586,3 +1586,77 @@ def test_isolated_child_review_cli_needs_lookup_and_never_enters_training(tmp_pa
     value = child["interval"]
     assert target["text"][value["char_start"]:value["char_end"]] == "(a) Été."
     assert not child["training_qualified"] and not child["context_complete"]
+
+
+def test_deadline_link_cli_reuses_local_alias_group_without_scheduling(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, REPO_ID, PINNED_REVISION
+
+    cli = _module()
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="deadline_occurrences", graph=True)
+    monkeypatch.setattr(ingest, "published_uscode_manifest",
+                        lambda repo, rev: pin if (repo, rev) == (REPO_ID, PINNED_REVISION) else None)
+    entries = [f"sha256:{n:064x}" for n in (1, 2)]
+    split = ["inventory", "a"*64, "frozen", "b"*64]
+    token = SimpleNamespace(binding_for=lambda cid: {"entry_cid": cid, "split": "train"})
+
+    def authorized(parts, release_id):
+        assert parts is token and release_id.endswith(pin.sha256)
+        return entries, {"split": "train", "partitions_sha256": split[3], "inventory_sha256": split[1]}
+
+    monkeypatch.setattr(ingest, "_training_population", authorized)
+    monkeypatch.setattr(cli, "_load_train_split", lambda args: token if args == split else None)
+    monkeypatch.setattr(cli, "run_uscode_autoformal", lambda *a, **kw: pytest.fail("unexpected dispatch"))
+    args = ["--graphrag-revision", PINNED_REVISION, "--graphrag-root", str(root),
+            "--train-split", *split, "--with-graph", "--legal-id", "usc:us:5:552"]
+    ordinary = tmp_path / "section.json"
+    assert cli.main(args + ["--retrieve-only", str(ordinary)]) == 0
+    hit, alias = json.loads(ordinary.read_bytes())["results"]
+    _, selectors = ingest.uscode_occurrence_span_selectors(hit)
+    key = selectors[2]
+    out = tmp_path / "review.json"
+    command = args + ["--retrieve-only", str(out), "--deadline-span", key["entry_cid"], key["source_span_id"]]
+    assert cli.main(command) == 0
+    saved = out.read_bytes()
+    page = json.loads(saved)
+    assert page["results"] == [hit, alias] and not page["cited_documents"]
+    review = page["deadline_review"]
+    assert review["selector"] == key and review["ordinal"] == 2
+    assert review["inventory"]["counts"]["awaiting_caller_interpretation"] == 1
+    assert not review["backend_executed"] and not review["model_calls"]
+    with pytest.raises(SystemExit):
+        cli.main(command)
+    assert saved == out.read_bytes()
+    invalid = tmp_path / "wrong.json"
+    with pytest.raises(SystemExit):
+        cli.main(args + ["--retrieve-only", str(invalid), "--deadline-span", alias["entry_cid"], key["source_span_id"]])
+    assert not invalid.exists()
+
+
+def test_deadline_link_cli_rejects_scope_drift_before_split(tmp_path, monkeypatch):
+    import pytest
+    from tests.unit.processors.legal_data.test_uscode_query import PINNED_REVISION
+
+    cli = _module()
+    monkeypatch.setattr(cli, "_load_train_split", lambda *a: pytest.fail("unexpected split lookup"))
+    monkeypatch.setattr(cli, "run_uscode_autoformal", lambda *a, **kw: pytest.fail("unexpected dispatch"))
+    out = tmp_path / "review.json"
+    base = ["--graphrag-revision", PINNED_REVISION, "--retrieve-only", str(out)]
+    root = ["--graphrag-root", str(tmp_path)]
+    group = ["--train-split", "inventory", "a"*64, "frozen", "b"*64]
+    graph = ["--with-graph"]
+    section = ["--legal-id", "usc:us:5:552"]
+    lookup = ["--deadline-span", "sha256:"+"1"*64, "uscode-span-"+"2"*64]
+    flags = [root, group, graph, section]
+    common = root + group + graph + section
+    invalid = [sum((s for s in flags if s != omitted), []) + lookup for omitted in flags]
+    invalid += [common + lookup + extra for extra in (lookup, section, ["--quote", "x"], ["--top-k", "2"],
+                ["--graphrag-cache", str(tmp_path)], ["--database", "db"], ["--hits", "x"], ["--query", "x"])]
+    invalid.extend([common + lookup[:-1], common + lookup[:-1] + ["ss"], common + [lookup[0], "wrong", lookup[2]]])
+    for opts in invalid:
+        with pytest.raises(SystemExit) as exc:
+            cli.main(base + opts)
+        assert exc.value.code == 2 and not out.exists()

@@ -755,15 +755,77 @@ def recover_guarded_wording(pairs, *, release_root, partitions, revision, includ
                             shared_scan=shared_scan, section_node_cids=section_node_cids)
 
 
+def _deadline_dictionary(response_terms, trigger_literal):
+    _require(type(trigger_literal) is str and 0 < len(trigger_literal) <= 4096
+             and re.fullmatch(r"[A-Za-z]+(?: [A-Za-z]+)*", trigger_literal)
+             and not re.search(r"\b(?:if|unless|except|and|or|not|nor|until|before|after|shall|must|may)\b",
+                               trigger_literal, re.I), "expected_one_literal_trigger")
+    options = ground_wording_options(response_terms)
+    _require(all(gate.is_deadline_response_anchor(text[:-1]) for text in options),
+             "expected_positive_deadline_response")
+    # A single 64-character identifier per event. Order and spacing of the
+    # three checked term views are bound. Neither name commits to the clock.
+    return {"trigger_atom": "evt_" + _digest(trigger_literal)[:60],
+            "response_atom": "act_" + _digest(response_terms)[:60]}, options
+
+
+def deadline_atom_names(response_terms, trigger_literal):
+    """Name both lexical roles for the optional deadline wording comparison.
+
+    These content addresses link the dictionary to the native expressions.
+    They cannot authenticate the dictionary or choose a legal interpretation.
+    """
+    return _deadline_dictionary(response_terms, trigger_literal)[0]
+
+
+def deadline_wording_options(view):
+    """Invert a bounded clock and the three independent ground response terms.
+
+    No source ID, modal spelling, quantity, unit or tick scale is supplied.
+    Enumerate the exact positive integer divisors of the tick count, both
+    plain units and both deadline connectives. Do not infer a calendar.
+    """
+    _require(type(view) is dict and set(view) == {
+        "response_terms", "trigger_literal", "declarations", "native_expression"}, "expected_deadline_terms")
+    terms = gate.recover_deadline_lean_terms(view["declarations"], native_expression=view["native_expression"])
+    trigger = view["trigger_literal"]
+    names, answers = _deadline_dictionary(view["response_terms"], trigger)
+    _require(all(terms[k] == v for k, v in names.items()), "deadline_dictionary_binding_differs")
+    ticks = terms["deadline_ticks"]
+    options = []
+    for text in answers:
+        for cue in ("not", "no"):
+            for amount in range(1, ticks + 1):
+                if ticks % amount:
+                    continue
+                for unit in ("day", "hour"):
+                    noun = unit if amount == 1 else unit + "s"
+                    q = f"{text[:-1]} {cue} later than {amount} {noun} after {trigger}."
+                    _require(len(q.encode()) <= 4096, "deadline_wording_too_long")
+                    options.append(q)
+    return options
+
+
+def recover_indexed_deadline_wording(views, *, release_root, partitions, revision, section_node_cids=None):
+    """Use one local training-split literal scan over all reconstructed deadline readings.
+
+    An optional graph node is a separate, caller-supplied context key. Keep
+    the original occurrence selectors separate until comparing the result.
+    """
+    return _recover_wording(views, release_root, partitions, revision, trailing_guard=False, deadline=True,
+                            shared_scan=True, section_node_cids=section_node_cids)
+
+
 def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False,
-                     shared_scan=False, section_node_cids=None):
+                     shared_scan=False, section_node_cids=None, deadline=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     _require(release_root is not None and partitions is not None, "local_root_and_train_split_required")
     families = _review_families(trailing_guard, include_dcec)
     _require(type(shared_scan) is bool, "shared_scan_boolean_required")
-    limit = 1000 if shared_scan else 64
-    unit = "pairs" if families == GUARD_FAMILIES else "triples"
+    _require(not deadline or (shared_scan and not trailing_guard and not include_dcec), "deadline_scope_differs")
+    limit = 1000 if shared_scan and not deadline else 64
+    unit = "deadline_views" if deadline else "pairs" if families == GUARD_FAMILIES else "triples"
     _require(type(views) in (tuple, list) and 1 <= len(views) <= limit, f"expected_1_to_{limit}_{unit}")
     if section_node_cids is not None:
         _require(type(section_node_cids) in (tuple, list) and len(section_node_cids) == len(views)
@@ -771,7 +833,8 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
                          for cid in section_node_cids), "one_section_node_cid_per_view_required")
         section_node_cids = tuple(section_node_cids)
     local = dict(repo_id="justicedao/ipfs_uscode", revision=revision, release_root=release_root)
-    enumerate_options = guard_wording_options if trailing_guard else ground_wording_options
+    enumerate_options = deadline_wording_options if deadline else (
+        guard_wording_options if trailing_guard else ground_wording_options)
     options = {"include_dcec": True} if include_dcec else {}
     choices = [enumerate_options(terms, **options) for terms in views]
     queries = dict.fromkeys(text for options in choices for text in options)
@@ -820,7 +883,11 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
             "node_cids_sha256": _digest(section_node_cids), "original_position_verified": False,
             "scope": "External section node per view. All matching physical occurrences count. "
                      "A missing match does not establish whether the node exists."}}
-    if trailing_guard:
+    if deadline:
+        schema = "legal-uscode-indexed-deadline-wording/v1"
+        scope = ("One alignment across all positive integer clock divisors, ordinary days or hours, "
+                 "and lower-case lexical choices. No time or legal semantics verified.")
+    elif trailing_guard:
         schema = ("legal-uscode-indexed-guard-triple-wording/v1" if include_dcec
                   else "legal-uscode-indexed-guard-wording/v1")
         scope = "One alignment across all lower-case cue and comma options in the selected training split."

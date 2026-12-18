@@ -16,6 +16,12 @@ pinned `--compare-uslm` archive. Use unrestricted local retrieval only.
 Keep the resulting comparison outside training and scoring, including
 cases where both entries are in the training split.
 
+For [deadline inspection](guides/uscode_source_coordinates.md#check-a-deadline-against-its-physical-passage),
+add one `--deadline-span ENTRY_CID SOURCE_SPAN_ID` to a single local
+training-section lookup with `--with-graph` and `--retrieve-only`.
+Keep the external graph key separate from the corpus entry selector.
+Inspect the pending request before supplying any interpretation.
+
 For [exact training lookups](guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split),
 use the frozen source inventory and partition pins with the local release.
 An empty response preserves the requested population. Do not silently

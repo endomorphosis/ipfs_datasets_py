@@ -10,6 +10,18 @@ such as paragraph references. Do not infer completeness from a clean
 slice. The local ordinary and native runs passed 3,491 distinct tests
 after counting the 674 shared identities once.
 
+## Recheck a time phrase against its graph node
+
+Use the [deadline comparison](guides/uscode_source_coordinates.md#check-a-deadline-against-its-physical-passage)
+to inspect the exact sentence before interpreting a deadline. The
+training scan found 9,426 candidate cues. Of 142 pending requests,
+92 passed the surface check and 47 of those contained the cue inside
+the copied object. The five experimental clocks used explicit hypotheses.
+All 40 conditional Lean checks passed. The six deliberately altered
+checks failed. Ordinary and native suites passed 3,710 distinct tests
+after removing 755 shared identities. Keep the original interpretations
+open and the evaluation split sealed.
+
 ## Reproduce training section lookups
 
 Use [the filtered example](guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split)

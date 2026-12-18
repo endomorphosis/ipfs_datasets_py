@@ -1800,13 +1800,13 @@ def test_literal_ceiling_receipt_keeps_unsupported_candidates(tmp_path):
     assert pilot.gate.validate_ground_family_comparison(report, requests, toolchain=TOOLCHAIN, include_ceilings=True)
 
 
-def _wording_graph(tmp_path, monkeypatch):
+def _wording_graph(tmp_path, monkeypatch, *, scenario="section_wording"):
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
     from tests.unit.processors.legal_data.test_uscode_query import _published_export, PINNED_REVISION
 
     root = tmp_path / "release"
-    pin = _published_export(root, defect="section_wording", graph=True)
+    pin = _published_export(root, defect=scenario, graph=True)
     ids = tuple(f"sha256:{x:064x}" for x in (1, 2, 3))
     parts = SimpleNamespace(sha256="c"*64, inventory=SimpleNamespace(sha256="d"*64),
                             entry_cids_for=lambda _: ids)
@@ -2013,3 +2013,109 @@ def test_section_wording_origin_mismatch_is_never_credit(tmp_path, monkeypatch, 
         first["alignments"] = True
     with pytest.raises(pilot.Refusal, match="origin"):
         pilot.compare_section_wording_origins(answer, **opts)
+
+
+def _deadline_terms(ticks=6, event="receipt of notice", *, operation="retain", obj="records"):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    terms = _ground_terms(operation=operation, suffix=obj)
+    vocab = pilot.deadline_atom_names(terms, event)
+    a, b = vocab["trigger_atom"], vocab["response_atom"]
+    typed, raw = deadline._expanded_formulas(a, b, ticks)
+    return {"trigger_literal": event, "response_terms": terms,
+            "declarations": deadline._lean_declarations(a, b, ticks, typed),
+            "native_expression": pilot.gate.emitters.FormulaRenderer().formula(deadline.modal_projections._ast(raw))}
+
+
+@pytest.mark.parametrize("ticks,quantities", [(1, [1]), (6, [1, 2, 3, 6]), (7, [1, 7]),
+                                               (30, [1, 2, 3, 5, 6, 10, 15, 30])])
+def test_deadline_wording_inverse_has_no_cue_or_clock_hint(ticks, quantities):
+    terms = _deadline_terms(ticks)
+    before = deepcopy(terms)
+    variants = pilot.deadline_wording_options(terms)
+    assert terms == before
+    assert len(variants) == len(set(variants)) == len(quantities) * 8
+    assert set(variants) == {
+        f"The agency {cue} retain records {when} later than {n} {unit}{'s' if n != 1 else ''} after receipt of notice."
+        for cue in ("must", "shall") for when in ("not", "no") for unit in ("day", "hour") for n in quantities}
+    assert all("receipt of notice" not in terms[k] for k in ("declarations", "native_expression"))
+    assert not any("calendar" in v or "business" in v or "month" in v for v in variants)
+
+
+@pytest.mark.parametrize("error", ["actor", "mislinked", "formula", "event", "event_text", "source_id", "unit",
+                                   "input", "clock", "altered", "dcec", "extra_hint", "node", "deontic", "wrong_kind"])
+def test_deadline_wording_rejects_forged_terms_before_retrieval(monkeypatch, error):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **k: pytest.fail("premature index read"))
+    v = _deadline_terms()
+    if error == "actor":
+        v["response_terms"][0]["symbol_table"][0]["value"] += "x"
+    elif error == "mislinked":
+        v["response_terms"] = _ground_terms(operation="submit")
+    elif error == "event":
+        v["trigger_literal"] = "receipt of a new notice"
+    elif error == "event_text":
+        v["trigger_literal"] += "\n"
+    elif error == "formula":
+        v["declarations"] += " "
+    elif error == "clock":
+        v["declarations"] = v["declarations"].replace("triggerTick + 6", "triggerTick + 3")
+    elif error == "altered":
+        v["native_expression"] = _deadline_terms(5)["native_expression"]
+    elif error == "dcec":
+        v["response_terms"][2]["lean_body"] += " "
+    elif error == "deontic":
+        v["response_terms"] = _ground_terms("may")
+    elif error == "wrong_kind":
+        v = list(v)
+    else:
+        v[error] = "source hint"
+    with pytest.raises(ValueError):
+        pilot.recover_indexed_deadline_wording([v], release_root="snapshot", revision="a"*40, partitions=object())
+
+
+@pytest.mark.parametrize("event", ["", "\n", "an event.", "a" * 4097, "x and y", "receipt  of notice",
+                                   None, ["a"], " an event", "until further notice", "a or b"])
+def test_deadline_wording_narrow_literal_dictionary(event):
+    with pytest.raises(ValueError):
+        pilot.deadline_atom_names(_ground_terms(), event)
+
+
+def test_deadline_wording_needs_one_positive_response():
+    for terms in (_ground_terms("may"), _ground_terms("may not"), _ground_terms(suffix="records or receipt"),
+                  _ground_terms(suffix="records if practicable"), _ground_terms()[:2]):
+        with pytest.raises(ValueError):
+            pilot.deadline_atom_names(terms, "the call ends")
+
+
+def test_deadline_wording_same_six_ticks_multiple_days_hours_and_ambiguous_section(tmp_path, monkeypatch):
+    settings = _wording_graph(tmp_path, monkeypatch, scenario="deadline_wording")
+    one, two, absent = [f"sha256:{i:064x}" for i in (4, 5, 7)]
+    terms = [_deadline_terms() for _ in range(3)] + [_deadline_terms(7)]
+    result = pilot.recover_indexed_deadline_wording(
+        terms, section_node_cids=[one, two, absent, one], **settings)
+    assert result["schema"] == "legal-uscode-indexed-deadline-wording/v1"
+    assert result["unique_queries"] == 40 and result["index_accessed"]
+    assert not any(result[k] for k in ("model_executed", "training_qualified", "source_withheld", "formalized",
+                                       "semantic_acceptance", "proof_authority", "legal_authority", "lean_checked"))
+    assert len(result["traces"]) == 1
+    assert [x["alignments"] for x in result["rows"]] == [3, 3, 3, 0]
+    assert all(x["text"] is None and x["selector"] is None for x in result["rows"])
+    a, b, c, d = result["section_rows"]
+    assert a["alignments"] == 2 and a["status"] == "multiple_alignments"
+    assert a["text"] is a["selector"] is c["text"] is c["selector"] is None
+    assert c["status"] == d["status"] == "no_match"
+    assert b["status"] == "unique_span" and b["alignments"] == 1
+    assert b["text"] == "The agency must retain records no later than 2 hours after receipt of notice."
+    assert b["selector"]["entry_cid"] == f"sha256:{3:064x}"
+
+
+def test_deadline_wording_refuses_excess_and_does_not_accept_shape_from_another_scope(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **k: pytest.fail("unexpected lookup"))
+    v = _deadline_terms()
+    for group in ([], [v]*65, [_ground_terms()], [v, {"wrong": 1}]):
+        with pytest.raises(ValueError):
+            pilot.recover_indexed_deadline_wording(group, release_root="snapshot", revision="a"*40, partitions=object())

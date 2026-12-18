@@ -1413,3 +1413,159 @@ def test_isolated_child_review_excludes_repeated_sections_and_empty_children(mon
     assert request["child_review"]["status"] == "empty_target" and "interval" not in request["child_review"]
     repeated, = _isolated_page(monkeypatch, body * 2, "Else .", review_children=True)["references"]
     assert repeated["passage_status"] == "no_unique_section" and "child_review" not in repeated
+
+
+@pytest.fixture
+def deadline_corpus(tmp_path, monkeypatch):
+    """Real Parquet, graph, coordinate and temporal readers. The three-row split is a test stub."""
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, REPO_ID, PINNED_REVISION
+    from types import SimpleNamespace
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="deadline_occurrences", graph=True)
+    monkeypatch.setattr(ingest, "published_uscode_manifest",
+                        lambda repo, rev: pin if (repo, rev) == (REPO_ID, PINNED_REVISION) else None)
+    keys = [f"sha256:{i:064x}" for i in (1, 2, 3)]
+    rows = {key: {"split": "train", "group_id": str(i), "entry_cid": key} for i, key in enumerate(keys)}
+    partition = SimpleNamespace(binding_for=rows.__getitem__)
+
+    def grant(parts, release_id):
+        assert parts is partition and release_id.endswith(pin.sha256)
+        return list(rows), {"split": "train", "partitions_sha256": "b"*64,
+                            "inventory_sha256": "a"*64, "training_qualified": False}
+
+    monkeypatch.setattr(ingest, "_training_population", grant)
+    opts = dict(release_root=root, repo_id=REPO_ID, revision=PINNED_REVISION,
+                with_graph=True, train_partitions=partition)
+    page = ingest.retrieve_uscode_sections(["usc:us:5:552"], **opts)
+    assert "deadline_review" not in page
+    a, b = page["results"]
+    c, = page["cited_documents"]["usc:us:5:553"]
+    hits = [a, b, c]
+    assert [h["entry_cid"] for h in hits] == keys
+    locators = [[(k["entry_cid"], k["source_span_id"]) for k in ingest.uscode_occurrence_span_selectors(hit)[1]]
+                for hit in hits]
+    return opts, rows, page, locators
+
+
+def test_deadline_link_physical_alias_and_ordinal_replay(deadline_corpus):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    opts, rows, page, locators = deadline_corpus
+    hit = page["results"][0]
+    document = hit["text"]
+    coords, keys = ingest.uscode_occurrence_span_selectors(hit)
+    requests = []
+    for i in (1, 2):
+        after = ingest.retrieve_uscode_sections([hit["legal_id"]], deadline_span=locators[0][i], **opts)
+        view = after.pop("deadline_review")
+        assert set(page) == set(after)
+        assert all(page[k] == after[k] for k in page if k != "fetch_trace")
+        assert len(after["results"]) == 2
+        node, = page["graph"]["section_nodes"][hit["legal_id"]]
+        assert view["section_node_cid"] == node != hit["entry_cid"]
+        assert view["schema"] == "uscode-deadline-span-review/v1"
+        assert view["partition_binding"] == rows[hit["entry_cid"]]
+        assert view["ordinal"] == i and view["selector"] == keys[i]
+        span = view["source_span"]
+        assert span == coords["spans"][i]
+        assert span["source_char_start"] < span["source_utf8_byte_start"]
+        assert document.encode()[span["source_utf8_byte_start"]:span["source_utf8_byte_end"]] == span["source_text"].encode()
+        assert view["document_text_sha256"] == hit["text_sha256"] and view["record_sha256"] == hit["record_sha256"]
+        inv = view["inventory"]
+        assert inv == deadline.build_deadline_requests(
+            view["occurrence_receipt"], view["proposal_receipt"], source_text=span["source_text"], document_text=document)
+        assert inv["counts"]["awaiting_caller_interpretation"] == 1
+        request, = inv["requests"]
+        assert not any(view[k] for k in ("model_calls", "backend_executed", "admitted", "formalized", "legal_authority",
+                                        "proof_authority", "source_semantics_verified", "training_qualified"))
+        assert not any(inv["authority"].values()) and not inv["source_binding_is_owner_resolution"]
+        assert all(request["declaration_skeleton"][k] is None for k in deadline._MEANING_FIELDS)
+        assert request["deadline_surface"]["quantity"] == 2
+        assert request["event_source"]["source_text"] == "receipt of notice"
+        assert request["cue_source"]["document_span"]["char_start"] == (
+            span["source_char_start"] + span["source_text"].index("not later than"))
+        requests.append(request)
+    assert keys[1]["source_text_sha256"] == keys[2]["source_text_sha256"]
+    assert keys[1]["source_span_id"] != keys[2]["source_span_id"]
+    assert requests[0]["request_id"] != requests[1]["request_id"]
+
+
+@pytest.mark.parametrize("hit,ordinal,role", [(0, 0, "none"), (0, 3, "business_day"), (1, 0, "calendar_day"),
+                                                (0, 4, "unsupported_budget")])
+def test_deadline_link_reports_abstentions_without_clock_guess(deadline_corpus, hit, ordinal, role):
+    opts, _, _, keys = deadline_corpus
+    view = ingest.retrieve_uscode_sections(["usc:us:5:552"], deadline_span=keys[hit][ordinal], **opts)["deadline_review"]
+    inv = view["inventory"]
+    evidence = view["qualified_unit_evidence"]
+    assert evidence["deadline_request_inventory_sha256"] == inv["receipt_sha256"]
+    assert inv["counts"]["awaiting_caller_interpretation"] == 0
+    if role.endswith("_day"):
+        lexical, = evidence["observations"]
+        assert lexical["lexical_unit"] == role and lexical["quantity"] == 3
+        assert lexical["status"] == "unsupported_qualified_unit"
+    else:
+        assert not evidence["observations"]
+        if role == "unsupported_budget":
+            assert inv["counts"][role] == 1
+        else:
+            assert not inv["requests"]
+
+
+@pytest.mark.parametrize("bad", ["alias", "wrong_entry", "edge", "graph", "missing", "long", "wrong_split",
+                                 "wrong_binding", "duplicate", "incomplete_node", "changed_text"])
+def test_deadline_link_refuses_cross_occurrence_selection(deadline_corpus, monkeypatch, bad):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
+
+    opts, bindings, page, keys = deadline_corpus
+    a, b = page["results"]
+    key = keys[0][1]
+    if bad == "alias":
+        key = (b["entry_cid"], key[1])
+    elif bad == "wrong_entry":
+        key = (keys[2][0][0], key[1])
+    elif bad == "edge":
+        key = keys[2][0]
+    elif bad == "graph":
+        key = (page["graph"]["section_nodes"][a["legal_id"]][0], key[1])
+    elif bad == "missing":
+        key = (key[0], "uscode-span-" + "0"*64)
+    elif bad == "long":
+        key = keys[1][1]
+    elif bad == "wrong_split":
+        bindings[key[0]]["split"] = "test"
+    elif bad == "wrong_binding":
+        bindings[key[0]]["entry_cid"] = b["entry_cid"]
+    else:
+        real = UscodeQueryClient.published_sections
+
+        def changed(self, *args, **kwargs):
+            event = real(self, *args, **kwargs)
+            if bad == "duplicate":
+                event["results"].append(event["results"][0])
+            elif bad == "incomplete_node":
+                event["graph"]["section_nodes"].clear()
+            else:
+                event["results"][0]["text"] += "x"
+            return event
+
+        monkeypatch.setattr(UscodeQueryClient, "published_sections", changed)
+    with pytest.raises(ValueError):
+        ingest.retrieve_uscode_sections([a["legal_id"]], deadline_span=key, **opts)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("legal_ids", []), ("legal_ids", "usc:us:5:552"), ("legal_ids", ["X", "Y"]),
+    ("release_root", None), ("train_partitions", None), ("with_graph", 1), ("with_graph", False),
+    ("cache_dir", "/tmp"), ("deadline_span", True), ("deadline_span", []), ("deadline_span", [1, "x"]),
+    ("deadline_span", ("sha256:" + "a"*64, "uscode-span-" + "f"*64 + "\n")),
+    ("deadline_span", ("sha256:" + "a"*64, "uscode-span-" + "f"*64, "extra")),
+    ("deadline_span", ("sha256:" + "A"*64, "uscode-span-" + "f"*64)),
+])
+def test_deadline_link_requires_local_graph_and_training_group_before_io(monkeypatch, field, value):
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pytest.fail("unexpected resolver access"))
+    opts = dict(legal_ids=["usc:us:5:552"], release_root="local", train_partitions=object(), with_graph=True,
+                repo_id="x", revision="a"*40, deadline_span=("sha256:" + "a"*64, "uscode-span-" + "f"*64))
+    opts[field] = value
+    with pytest.raises(ValueError):
+        ingest.retrieve_uscode_sections(**opts)

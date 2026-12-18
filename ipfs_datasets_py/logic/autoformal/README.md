@@ -9,6 +9,9 @@ Keep each returned occurrence until its source and scope have been reviewed.
 [Inspect an intact passage in a section with gaps](docs/guides/uscode_source_coordinates.md#inspect-an-intact-passage-in-a-section-with-gaps)
 while retaining the strict result for the whole section.
 
+[Inspect a deadline in its indexed passage](docs/guides/uscode_source_coordinates.md#check-a-deadline-against-its-physical-passage)
+and compare different orders of a timing window and an obligation.
+
 [Retrieve exact sections in the training split](docs/guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split)
 and keep all physical records for each selected identifier.
 

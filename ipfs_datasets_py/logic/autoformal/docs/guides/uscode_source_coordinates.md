@@ -1450,6 +1450,106 @@ strict intervals above remain separate. Of the additional 836 links,
 training and evaluation. The adapter neither changes the published graph
 nor establishes the legal effect of a passage.
 
+## Check a deadline against its physical passage
+
+Use `--deadline-span` with the entry CID **and** the source span ID.
+The node identifying a section and the CID identifying a corpus row
+are distinct. Use a single legal ID in the local training split. Keep
+the graph enabled. For example, to retrieve the passage about removing
+wires from the pinned edition, run
+
+```bash
+ENTRY=sha256:6f0a94b1c5af2f4f0b6e5280eba28a13c17d94383d60822c6b05641e1f37d814
+SPAN=uscode-span-046b75bb19360a3b5c1eed82d91baf8d7761bacf75cdae70233fc0be91f76ba2
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --train-split "$INVENTORY" "$INVENTORY_SHA256" "$PARTITIONS" "$PARTITIONS_SHA256" \
+  --legal-id usc:us:36:505 --with-graph --deadline-span "$ENTRY" "$SPAN" \
+  --retrieve-only "$OUT/deadline.json"
+```
+
+The corresponding API is `uscode_ingest.retrieve_uscode_sections`
+with `deadline_span=[entry_cid, source_span_id]`. The optional
+`deadline_review` result holds the selected document and passage
+hashes, coordinates, proposal, occurrence receipt and request inventory.
+Read the original text using the source offsets on the chosen row.
+Both text intervals exclude their right endpoint.
+
+```python
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    page = json.load(f)
+review = page["deadline_review"]
+source = review["source_span"]
+entry = review["selector"]["entry_cid"]
+parent, = [r for r in page["results"] if r["entry_cid"] == entry]
+text = parent["text"]
+start, end = source["source_char_start"], source["source_char_end"]
+a, b = source["source_utf8_byte_start"], source["source_utf8_byte_end"]
+assert text[start:end] == source["source_text"]
+assert text.encode()[a:b] == source["source_text"].encode()
+for request in review["inventory"]["requests"]:
+    print(request["request_id"], request["status"])
+    if request["status"] == "awaiting_caller_interpretation":
+        print([k for k, v in request["declaration_skeleton"].items() if v is None])
+```
+
+In the observed example the ranges were [334, 416) in Unicode code
+points and [335, 417) in UTF-8 bytes. All thirteen interpretation fields
+remained empty. Never supply a calendar, responsible party or reference
+target from coordinates. A copy of a sentence can include an entire
+timing condition in the model's object field.
+
+### Compare an explicitly supplied response and clock
+
+The `legal_source_family_lake` owner checks a declaration against the
+receipts and exact original text. `prepare_deadline_comparison` handles
+a bounded clock. `deadline_response_source` constructs a separate short
+input from an anchored response prefix with a synthetic full stop.
+Keep it separate from the publisher occurrence.
+
+For a joined comparison, bind the same shortened prediction to three
+requests in order, for deontic FOL, TDFOL and DCEC. Supply the complete
+arguments and those requests to `prepare_ground_deadline_comparison`
+with the pinned Lean toolchain. Use `validate_ground_deadline_comparison`
+to regenerate the report before trusting a saved comparison. Preparation
+alone runs neither a compiler nor a model. An actual Lean run must
+check the expected declarations and their axiom lists separately.
+
+The five exploratory tests each took the event phrase as an opaque
+predicate. They assumed one whole tick per stated day, both endpoints
+included and reuse of a response across triggers. Each checked eight
+statements in Lean 4.34.1. Two exhibit counterexamples. An obligation
+on the whole window can differ from a window containing an obligation.
+An action occurring on time does not itself entail a duty. None of
+these choices settles the legal reading.
+
+### Look up the words from the bounded Lean terms
+
+`recover_deadline_lean_terms` reads two atom identifiers and a tick
+count from the declarations and native expression. The count alone
+cannot determine a duration and a unit. The existing
+`check_legal_uscode_family_bridge` module accepts only the declarations,
+native expression, three response terms with symbol tables and the
+event text for `deadline_wording_options`. The dictionaries must match
+the atom identifiers. No old selector or desired sentence belongs in
+these inputs.
+
+`recover_indexed_deadline_wording` searches the training split once
+for the distinct spellings. Supply `section_node_cids` separately to
+measure recovery inside the proposed sections. Preserve the results
+before using `compare_section_wording_origins` to check the physical
+selectors. Refuse an ambiguous or absent match. Legal scope, binding
+and edition decisions remain outside the inverse procedure.
+
+The experiment repeated the search with a neighboring tick count and
+a different section. The original five terms recovered all five exact
+selectors. Changing the clock lost all five global matches. Changing
+only the section kept those global matches and lost all five scoped
+matches. The lexical dictionaries, supplied assumptions and previously
+seen passages limit these results to a reconstruction diagnostic.
+
 ## Validate exact source coordinates
 
 `logic.autoformal.uscode_ingest` owns the new, explicitly selected coordinate inventory and its replay validator. Historical `inventory_uscode_documents` output and span identity recipes stay unchanged. This is a source mapping contract; it does not change sentence boundaries or qualify an interpretation.

@@ -351,16 +351,28 @@ def retrieve_uscode_training_ranks(
 def retrieve_uscode_sections(
     legal_ids: Sequence[str], *, repo_id: str, revision: str,
     release_root: Any | None = None, cache_dir: Any | None = None, with_graph: bool = False,
-    train_partitions: Any | None = None,
+    train_partitions: Any | None = None, deadline_span: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Return exact publisher occurrences and optional one-hop graph evidence.
 
     A supplied frozen split scopes both direct matches and graph endpoints
     to training sections. An absent result says nothing about other splits.
+
+    To inspect one deadline candidate, give the entry CID and source_span_id
+    from a prior span selector. This requires one local training section and
+    its graph. Every primary occurrence stays in the result. The new review
+    contains the original requests with all meaning choices still unset.
     """
     from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
     from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryLimits
 
+    locator = None
+    if deadline_span is not None:
+        locator = _deadline_span_key(deadline_span)
+        if (type(legal_ids) not in (tuple, list) or len(legal_ids) != 1
+                or type(legal_ids[0]) is not str or not legal_ids[0].strip()
+                or not release_root or cache_dir is not None or train_partitions is None or with_graph is not True):
+            raise ValueError("deadline_span requires one pinned local training section with its graph")
     manifest = published_uscode_manifest(repo_id, revision)
     if manifest is None:
         raise ValueError("exact section lookup requires a recognized immutable ipfs_uscode release")
@@ -377,6 +389,8 @@ def retrieve_uscode_sections(
         if page["release_id"] != release_id:
             raise ValueError("section lookup release changed")
         page["population"].update(selection)
+    if locator is not None:
+        page["deadline_review"] = _deadline_review(page, legal_ids[0], locator, train_partitions)
     return page
 
 
@@ -1128,6 +1142,78 @@ def _quote_section_nodes(page):
     if resolved.keys() != by_id.keys() or physical.intersection(resolved.values()):
         raise USCodeSourceCoordinatesError("section graph and matching rows differ")
     return resolved
+
+
+def _deadline_span_key(locator):
+    if (type(locator) not in (list, tuple) or len(locator) != 2
+            or any(type(field) is not str for field in locator)
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", locator[0])
+            or not re.fullmatch(r"uscode-span-[0-9a-f]{64}", locator[1])):
+        raise USCodeSourceCoordinatesError("deadline_span requires one physical entry CID and one source span ID")
+    return tuple(locator)
+
+
+def _deadline_review(page, legal_id, locator, partitions):
+    """Use the primary row, never a related node or a caller-supplied copy of the words."""
+    from . import legal_temporal_deadline_interpretation as deadline
+    from . import legal_temporal_event_proposer_v4 as proposer
+    from . import legal_temporal_occurrence_provenance as occurrence
+
+    entry, span_id = locator
+    sections = _quote_section_nodes(page)
+    hits = [row for row in page["results"] if row["entry_cid"] == entry]
+    if (len(hits) != 1 or set(sections) != {legal_id}
+            or any(row["legal_id"] != legal_id or row.get("retrieval_method") != "exact_legal_id"
+                   or row.get("release_id") != page["release_id"] for row in page["results"])
+            or any(page.get(k) is not False for k in ("training_qualified", "proof_authority", "legal_authority"))):
+        raise USCodeSourceCoordinatesError("deadline entry must be a primary occurrence in the requested section")
+    hit = hits[0]
+    binding = partitions.binding_for(entry)
+    if binding["entry_cid"] != entry or binding["split"] != "train":
+        raise USCodeSourceCoordinatesError("expected one training partition occurrence")
+    coords, selectors = uscode_occurrence_span_selectors(hit)
+    chosen = [(n, item) for n, item in enumerate(selectors) if item["source_span_id"] == span_id]
+    if len(chosen) != 1:
+        raise USCodeSourceCoordinatesError("deadline span must identify one occurrence within the selected entry")
+    ordinal, selector = chosen[0]
+    validate_uscode_span_selector(selector)
+    span = coords["spans"][ordinal]
+    text, document = span["source_text"], hit["text"]
+    start, end = span["source_char_start"], span["source_char_end"]
+    if (selector["entry_cid"] != entry or span["source_span_id"] != span_id
+            or span["source_document_sha256"] != hit["text_sha256"]
+            or hashlib.sha256(text.encode()).hexdigest() != selector["source_text_sha256"]
+            or document[start:end] != text or document.encode()[
+                span["source_utf8_byte_start"]:span["source_utf8_byte_end"]] != text.encode()):
+        raise USCodeSourceCoordinatesError("deadline source coordinates differ")
+    if len(text) > proposer.MAX_SOURCE_CHARACTERS or len(text.encode()) > proposer.MAX_SOURCE_BYTES:
+        raise USCodeSourceCoordinatesError("complete deadline span exceeds the event proposal budget")
+
+    receipt = occurrence.build_occurrence_receipt(
+        text, source_id=span_id, document_id=entry, document_text=document, clause_start=start, clause_end=end)
+    proposal = proposer.propose(text)
+    args = dict(receipt=receipt, proposal_receipt=proposal, source_text=text, document_text=document, rule_rows=[])
+    requests = deadline.build_deadline_requests(**args)
+    qualified_units = deadline.build_deadline_qualified_unit_evidence(**args)
+    if (qualified_units["deadline_request_inventory_sha256"] != requests["receipt_sha256"]
+            or requests["source_binding"] != receipt["source_binding"]
+            or requests["source_binding_is_owner_resolution"] is not False or requests["model_calls"] != 0
+            or any(any(obj["authority"].values()) for obj in (receipt, proposal, requests, qualified_units))
+            or any(any(r["authority"].values())
+                   or any(r["declaration_skeleton"][name] is not None for name in deadline._MEANING_FIELDS)
+                   for r in requests["requests"])):
+        raise USCodeSourceCoordinatesError("deadline inventory scope or binding differs")
+    return {
+        "schema": "uscode-deadline-span-review/v1", "release_id": page["release_id"],
+        "legal_id": legal_id, "section_node_cid": sections[legal_id], "partition_binding": binding,
+        "selector": selector, "ordinal": ordinal, "source_span": span,
+        "record_sha256": hit["record_sha256"], "document_text_sha256": hit["text_sha256"],
+        "occurrence_receipt": receipt, "proposal_receipt": proposal, "inventory": requests,
+        "qualified_unit_evidence": qualified_units,
+        "model_calls": 0, "backend_executed": False, "admitted": False, "formalized": False,
+        "legal_authority": False, "proof_authority": False, "source_semantics_verified": False,
+        "training_qualified": False,
+    }
 
 
 def _quote_span_locations(page: dict, quotes: Sequence[str], phrases: Sequence[str] | None, *,

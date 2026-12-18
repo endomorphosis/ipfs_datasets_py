@@ -546,7 +546,8 @@
         "ipfs-uscode-boundary-edit-20261217",
         "ipfs-uscode-section-role-20261217",
         "ipfs-uscode-exact-training-sections-20261217",
-        "ipfs-uscode-isolated-child-review-20261218"
+        "ipfs-uscode-isolated-child-review-20261218",
+        "ipfs-uscode-conditional-clock-comparison-20261218"
       ],
       "id": "source-coordinates",
       "notes": "Supplied-text coordinate and explicit cache/worker transport owners are implemented; see uscode-source-coordinates for distinct qualification scopes and portable report bytes. Raw physical-row capture/default corpus integration and automatic publication remain open. Newer opt-in raw/paired/context/join transport is separately qualified and committed on431c9c7; see selected_git_delivery. Legacy historical transport flags retain their original observation scope; default adoption/publication and semantic/crosswalk gates remain separate.",
@@ -11252,7 +11253,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-18T00:21:57+00:00",
+  "last_updated_at_utc": "2026-12-18T01:19:28+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41336,6 +41337,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Separate historical comparison placed 836 links at 641 indexed intervals, including 306 links across splits. Zero additional strict matches. Thirty new tests, 3,491 distinct passes. No graph changes, model supervision or legal determination.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 717,
+      "id": "ipfs-uscode-conditional-clock-comparison-20261218",
+      "observed_bytes": 6513,
+      "observed_sha256": "6fc2a72cd169f515593ed4361c6af372668a4703b565679c6d2e2bb9314ba3cb",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/deadline-review-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "The training scan found 9,426 timing cues and 142 pending requests. Five declared hypotheses gave 40 conditional Lean checks and five exact passage recoveries with lexical dictionaries. Six altered programs failed. 3,710 distinct software tests passed. No new training, graph edits or legal determination.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

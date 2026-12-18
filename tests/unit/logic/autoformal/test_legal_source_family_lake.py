@@ -1104,3 +1104,316 @@ def test_negative_subject_regenerates_scope_and_proof(negative_subject_snapshot,
         altered["source_semantics_verified"] = True
     with pytest.raises(ValueError, match="authoritative regeneration"):
         gate.validate_negative_subject_comparison(altered, _negative_subject_request(), toolchain=TOOLCHAIN)
+
+
+def _window_request(length=2, unit="days", *, factor=1, uid="one", trigger="notice_received",
+                    response="report_submitted", anchor="Registry shall submit the report"):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as proposer
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_occurrence_provenance as occurrence
+
+    text = f"{anchor} not later than {length} {unit} after receipt of notice."
+    prefix = "Chapter Δ.\n"
+    document = prefix + text + "\nAppendix."
+    receipt = occurrence.build_occurrence_receipt(
+        text, source_id="fictional-" + uid, document_id="section-" + uid,
+        document_text=document, clause_start=len(prefix))
+    proposal = proposer.propose(text)
+    data = dict(receipt=receipt, proposal_receipt=proposal, source_text=text, document_text=document, rule_rows=[])
+    row, = deadline.build_deadline_requests(**data)["requests"]
+    assert row["status"] == "awaiting_caller_interpretation"
+    supplied = deepcopy(row["declaration_skeleton"])
+    supplied.update(response_source_span={"char_start": 0, "char_end": len(anchor)},
+                    response_source_text=anchor, trigger_atom=trigger, response_atom=response, ticks_per_source_unit=factor,
+                    trigger_scope="each_trigger_at_or_after_evaluation_origin",
+                    deadline_origin="each_trigger_occurrence_time", lower_inclusive=True, upper_inclusive=True,
+                    time_domain="discrete_unbounded_nat", evaluation_origin="caller_supplied_evaluation_time",
+                    modal_scope="temporal_property_only", response_reuse="one_response_may_satisfy_multiple_triggers")
+    return dict(data, declaration=supplied)
+
+
+@pytest.mark.parametrize("n,unit,factor", [(1, "day", 1), (1, "hour", 3), (6, "hours", 4), (30, "days", 1)])
+def test_source_window_keeps_native_event_and_interval_readings(n, unit, factor):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    query = _window_request(n, unit, factor=factor)
+    original = deepcopy(query)
+    artifact = deadline.prepare_deadline_interpretation(**query)
+    record = gate.prepare_deadline_comparison([query], toolchain=TOOLCHAIN)
+    assert record["schema"] == "legal-source-deadline-comparison/v1"
+    assert query == original
+    assert gate.validate_deadline_comparison(record, [query], toolchain=TOOLCHAIN) is True
+    assert record["input_sha256"] == gate._sha(gate._json([query]))
+    assert record["lean_sha256"] == hashlib.sha256(record["lean_source"].encode()).hexdigest()
+    assert all(not record[k] for k in ("formalized", "admitted", "proof_authority", "backend_executed",
+               "source_semantics_verified", "all_logic_families_supported", "cross_family_equivalence_verified"))
+    row, = record["comparisons"]
+    assert row["ticks"] == n * factor
+    assert row["declaration_sha256"] == artifact["declaration_sha256"]
+    assert row["artifact_sha256"] == deadline.digest(artifact)
+    assert row["source_binding"] == artifact["source_binding"]
+    assert row["request_id"] == query["declaration"]["request_id"]
+    src = record["lean_source"]
+    assert artifact["lean_declarations"] in src
+    assert artifact["native_renderer_diagnostic"]["expression"] in src
+    assert query["source_text"] not in src and "structure Interpretation " in src
+    assert "∀" in src and "∃ responseTick" in src and "responseTick ≤ triggerTick + " + str(n * factor) in src
+    assert "i with atom" in src and "t + n + 1" in src
+    assert len(row["goals"]) == len(set(row["goals"])) == 3
+    assert [line[14:] for line in src.splitlines() if line.startswith("#print axioms ")] == row["goals"]
+    assert record["producer_pins"].items() >= artifact["producer_pins"].items()
+    assert gate.recover_deadline_lean_terms(
+        artifact["lean_declarations"], native_expression=artifact["native_renderer_diagnostic"]["expression"]
+    ) == {"trigger_atom": "notice_received", "response_atom": "report_submitted", "deadline_ticks": n * factor}
+
+
+def test_source_window_inverse_cannot_distinguish_calendars_or_duplicate_occurrences():
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    records = [_window_request(2, "hours", factor=3), _window_request(6, "days", uid="two"),
+               _window_request(6, "days", uid="three")]
+    artifacts = [deadline.prepare_deadline_interpretation(**x) for x in records]
+    assert len({x["lean_source"] for x in artifacts}) == 1
+    report = gate.prepare_deadline_comparison(records, toolchain=TOOLCHAIN)
+    assert len(set(goal for c in report["comparisons"] for goal in c["goals"])) == 9
+    assert [c["ticks"] for c in report["comparisons"]] == [6, 6, 6]
+    assert len({c["request_id"] for c in report["comparisons"]}) == 3
+    assert report["lean_source"].count("structure Interpretation ") == 1
+    with pytest.raises(ValueError):
+        gate.validate_deadline_comparison(report, list(reversed(records)), toolchain=TOOLCHAIN)
+    with pytest.raises(ValueError, match="duplicate"):
+        gate.prepare_deadline_comparison(records[:1] * 2, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("fault", ["trigger", "response", "late", "early", "origin", "expanded", "native",
+                                   "body", "identity", "length", "code", "atom", "numeric", "diagnostic", "type"])
+def test_source_window_inverse_rejects_unfaithful_expressions(fault):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    a = deadline.prepare_deadline_interpretation(**_window_request())
+    text, native = a["lean_declarations"], a["native_renderer_diagnostic"]["expression"]
+    if fault == "diagnostic":
+        native = native.replace("nextTime", "alwaysTime", 1)
+    elif fault == "type":
+        native = None
+    elif fault == "identity":
+        text = text.replace("report_submitted", "notice_received")
+        native = native.replace("report_submitted", "notice_received")
+    elif fault == "length":
+        text += " " * 500000
+    else:
+        before, after = {
+            "trigger": ("notice_received", "notice_withdrawn"),
+            "response": ("report_submitted", "report_opened"),
+            "late": ("triggerTick + 2", "triggerTick + 3"),
+            "early": ("triggerTick ≤ responseTick", "triggerTick < responseTick"),
+            "origin": ("origin ≤ triggerTick", "origin < triggerTick"),
+            "expanded": ("report_submitted\") 2 t", "report_submitted\") 1 t"),
+            "native": ("nextTime", "alwaysTime"),
+            "body": ("response t ∨", "response t ∧"),
+            "code": ("structure", "theorem malicious : True := trivial\nstructure"),
+            "atom": ("notice_received", "notice\\\"x"),
+            "numeric": ("triggerTick + 2", "triggerTick + 02"),
+        }[fault]
+        assert before in text
+        text = text.replace(before, after, 1)
+    with pytest.raises(ValueError):
+        gate.recover_deadline_lean_terms(text, native_expression=native)
+
+
+@pytest.mark.parametrize("fault", ["unknown", "missing", "not_json", "origin", "meaning", "budget", "actor",
+                                   "padding", "transferred", "event", "injected", "oversize", "clock", "unit"])
+def test_source_window_refuses_invalid_input_before_proof(fault):
+    item = _window_request()
+    if fault == "unknown":
+        item["lean_source"] = "theorem smaller : True := trivial"
+    elif fault == "missing":
+        del item["receipt"]
+    elif fault == "not_json":
+        item["rule_rows"] = {1, 2}
+    elif fault == "origin":
+        item["declaration"]["lower_inclusive"] = 1
+    elif fault == "meaning":
+        item["declaration"]["modal_scope"] = "obligation"
+    elif fault == "budget":
+        item["declaration"]["ticks_per_source_unit"] = 16
+    elif fault == "actor":
+        item["declaration"]["response_source_span"]["char_start"] = 3
+    elif fault == "padding":
+        item["document_text"] += " "
+    elif fault == "transferred":
+        item["declaration"] = _window_request(uid="other")["declaration"]
+    elif fault == "event":
+        item["proposal_receipt"]["proposals"][0]["event_span"]["char_start"] += 1
+    elif fault == "injected":
+        item["declaration"]["trigger_atom"] = 'x"\nunsafe def f'
+    elif fault == "oversize":
+        item["document_text"] = " "*gate.shared.MAX_INPUT_BYTES
+    elif fault == "clock":
+        item["declaration"]["ticks_per_source_unit"] = None
+    else:
+        item["declaration"]["deadline_surface"]["source_unit"] = "hour"
+    with pytest.raises(ValueError):
+        gate.prepare_deadline_comparison([item], toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("fault", ["force", "inequality", "zero", "tick", "event", "proof", "missing",
+                                   "name", "producer", "world", "scope", "duplicate", "reading"])
+def test_source_window_regeneration_binds_exact_proofs_and_scope(fault):
+    items = [_window_request()]
+    report = gate.prepare_deadline_comparison(items, toolchain=TOOLCHAIN)
+    c, = report["comparisons"]
+    if fault in ("force", "inequality", "zero", "tick", "event", "proof", "missing"):
+        before, after = {"force": ("→\n    ∃ responseTick", "∧\n    ∃ responseTick"),
+                         "inequality": ("responseTick ≤ triggerTick", "responseTick < triggerTick"),
+                         "zero": ("origin ≤ triggerTick", "0 ≤ triggerTick"),
+                         "tick": ("triggerTick + 2", "triggerTick + 1"),
+                         "event": ("notice_received", "replacement"),
+                         "proof": ("t + n + 1", "t + n"),
+                         "missing": ("#print axioms ", "-- #print axioms ")}[fault]
+        assert before in report["lean_source"]
+        report["lean_source"] = report["lean_source"].replace(before, after, 1)
+        report["lean_sha256"] = gate._sha(report["lean_source"])
+    elif fault == "name":
+        c["goals"].pop()
+    elif fault == "producer":
+        report["producer_pins"].clear()
+    elif fault == "world":
+        report["backend_executed"] = True
+    elif fault == "scope":
+        report["admitted"] = 0
+    elif fault == "duplicate":
+        report["comparisons"].append(deepcopy(c))
+    else:
+        c["ticks"] = 2.0
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_deadline_comparison(report, items, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("chain", [None, True, "leanprover/lean4:stable", "leanprover/lean4:v4.34.1\n"])
+def test_source_window_needs_explicit_toolchain(chain):
+    with pytest.raises(ValueError, match="toolchain"):
+        gate.prepare_deadline_comparison([_window_request()], toolchain=chain)
+
+
+@pytest.mark.parametrize("values", [None, [], [None], [{}], [1]*129])
+def test_source_window_needs_bounded_complete_inputs(values):
+    with pytest.raises(ValueError):
+        gate.prepare_deadline_comparison(values, toolchain=TOOLCHAIN)
+
+
+def test_source_window_detects_mid_generation_change(monkeypatch):
+    actual = gate._pins
+    replies = iter([actual(), {}])
+    monkeypatch.setattr(gate, "_pins", lambda: next(replies))
+    with pytest.raises(ValueError, match="producer"):
+        gate.prepare_deadline_comparison([_window_request()], toolchain=TOOLCHAIN)
+
+
+def _timed_response(*, n=2, step=1, uid="first", modality="O", obj="the report"):
+    triple = _ground_requests(modality=modality, actor="Registry", action="submit", obj=obj)
+    anchor = triple[0]["candidate"]["source_text"][:-1]
+    query = _window_request(n, "day" if n == 1 else "days", uid=uid, factor=step, anchor=anchor)
+    name = "a"*64 + "::deadline-response-" + query["declaration"]["request_sha256"]
+    for rv in triple:
+        rv["candidate"]["candidate_id"] = name
+        rv["interpretation"] = bridge.interpretation_skeleton(rv["candidate"])
+        rv["interpretation"].update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+    return query, triple
+
+
+@pytest.mark.parametrize("n,factor", [(1, 1), (2, 3), (30, 1)])
+def test_source_window_joins_action_without_treating_action_as_duty(n, factor):
+    query, triple = _timed_response(n=n, step=factor)
+    original = deepcopy((query, triple))
+    selection = gate.deadline_response_source(query)
+    assert selection["source_text"] == "Registry must submit the report."
+    assert selection["source_sha256"] == gate._sha(selection["source_text"])
+    assert selection["id"] == "deadline-response-" + query["declaration"]["request_sha256"]
+    assert selection["derived"] and not selection["published_occurrence"]
+    assert selection["anchored_interval"] == query["declaration"]["response_source_span"]
+    joined = gate.prepare_ground_deadline_comparison(query, triple, toolchain=TOOLCHAIN)
+    assert joined["schema"] == "legal-source-ground-deadline-comparison/v1"
+    assert gate.validate_ground_deadline_comparison(joined, query, triple, toolchain=TOOLCHAIN)
+    assert original == (query, triple)
+    temporal = gate.prepare_deadline_comparison([query], toolchain=TOOLCHAIN)
+    response = gate.prepare_ground_family_comparison(triple, include_content=True, toolchain=TOOLCHAIN)
+    assert joined["temporal_sha256"] == gate._sha(gate._json(temporal))
+    assert joined["ground_sha256"] == gate._sha(gate._json(response))
+    assert joined["response_source"] == selection
+    assert joined["deadline_ticks"] == n * factor
+    assert not any(joined[k] for k in ("source_semantics_verified", "proof_authority", "admitted", "formalized",
+        "cross_family_equivalence_verified", "backend_executed", "modal_scope_selected"))
+    body = joined["lean_source"]
+    assert body.count("structure Interpretation ") == 1
+    assert response["lean_source"] in body
+    assert temporal["lean_source"].removeprefix(gate._prelude()) in body
+    assert "Registry" not in body
+    assert "scopeOrder" in body and "noForce" in body and "pulse" in body
+    assert joined["lean_sha256"] == gate._sha(body)
+    assert [v[14:] for v in body.splitlines() if v.startswith("#print axioms ")] == joined["goals"]
+    assert len(set(joined["goals"])) == 8
+
+
+@pytest.mark.parametrize("drift", ["split", "binding", "foreign", "pair", "label", "action", "extra", "order",
+                                  "partial", "condition", "permission", "negation", "side", "declaration"])
+def test_source_window_join_rejects_shifted_response_and_wrong_scope(drift):
+    query, triple = _timed_response()
+    if drift == "split":
+        key = query["declaration"]
+        key["response_source_span"]["char_end"] -= 1
+        key["response_source_text"] = key["response_source_text"][:-1]
+    elif drift == "binding":
+        triple[0]["occurrence_bindings"][0]["facets"]["action"]["start_char"] -= 1
+    elif drift == "foreign":
+        other, triple = _timed_response(uid="second")
+        assert other["source_text"] == query["source_text"]
+    elif drift == "pair":
+        triple.pop()
+    elif drift == "label":
+        for item in triple:
+            item["family"] = "fol"
+    elif drift == "action":
+        for item in triple:
+            item["candidate"]["canonical_ir"]["rules"][0]["action"] = "destroy"
+    elif drift == "extra":
+        triple.append(triple[0])
+    elif drift == "order":
+        triple.reverse()
+    elif drift == "partial":
+        query["declaration"].pop("response_reuse")
+    elif drift == "condition":
+        query, triple = _timed_response(obj="the report or receipt")
+    elif drift == "permission":
+        query, triple = _timed_response(modality="P")
+    elif drift == "negation":
+        query, triple = _timed_response(modality="F")
+    elif drift == "side":
+        query["declaration"]["response_source_span"] = {"char_start": 0, "char_end": 8}
+        query["declaration"]["response_source_text"] = "Registry"
+    else:
+        query["declaration"]["trigger_atom"] = query["declaration"]["response_atom"]
+    with pytest.raises(ValueError):
+        gate.prepare_ground_deadline_comparison(query, triple, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("field", ["lean_source", "temporal_sha256", "ground_sha256", "modal_scope_selected",
+                                  "goals", "deadline_ticks", "response_source"])
+def test_source_window_join_rebuilds_both_branches_before_replay(field):
+    query, triple = _timed_response()
+    report = gate.prepare_ground_deadline_comparison(query, triple, toolchain=TOOLCHAIN)
+    if field == "lean_source":
+        report[field] = report[field].replace("requireWindow", "windowOfNorm")
+        report["lean_sha256"] = gate._sha(report[field])
+    elif field == "response_source":
+        report[field]["published_occurrence"] = True
+    elif field == "goals":
+        report[field].pop()
+    elif field == "modal_scope_selected":
+        report[field] = True
+    elif field == "deadline_ticks":
+        report[field] = 2.0
+    else:
+        report[field] = "a"*64
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_deadline_comparison(report, query, triple, toolchain=TOOLCHAIN)

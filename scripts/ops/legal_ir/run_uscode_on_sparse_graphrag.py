@@ -3,6 +3,8 @@
 
 Use --retrieve-only for a pinned occurrence export without compilation or
 queue activity. A saved query receipt enables hybrid ranking without inference.
+Use --deadline-span with one local training section and --with-graph
+to inspect a source occurrence without assigning clock or event semantics.
 Use --similar-to-entry for cosine search from one stored occurrence vector.
 Add --definition-term for a local quote-first search for possible definitions.
 Use --rank-batch with --train-split for local rankings. Only --rank-windows
@@ -329,6 +331,9 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--graphrag-revision", default="", help="Immutable 40-hex release revision.")
     parser.add_argument("--graphrag-cache", type=Path, default=None)
     parser.add_argument("--legal-id", action="append", help="Literal usc:us:<title>:<section> ID; repeatable.")
+    parser.add_argument("--deadline-span", action="append", nargs=2, metavar=("ENTRY_CID", "SOURCE_SPAN_ID"),
+                        help="Inspect one exact local training passage with --legal-id and --with-graph. "
+                             "Return temporal requests without assigning events or a clock.")
     parser.add_argument("--locate-quote-spans", action="store_true",
                         help="Return a source selector only for an unambiguous whole span per local --quote.")
     parser.add_argument("--quote", action="append", metavar="TEXT",
@@ -405,6 +410,17 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.deadline_span is not None:
+        from ipfs_datasets_py.logic.autoformal.uscode_ingest import _deadline_span_key
+
+        if (len(args.deadline_span) != 1 or len(args.legal_id or ()) != 1 or not args.with_graph
+                or not args.train_split or not args.retrieve_only or not args.graphrag_root
+                or args.graphrag_cache is not None or searcher is not None):
+            parser.error("--deadline-span requires one --legal-id, local --train-split, --with-graph and --retrieve-only")
+        try:
+            _deadline_span_key(args.deadline_span[0])
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.review_uslm_children and not args.lookup_uslm_targets:
         parser.error("--review-uslm-children requires --lookup-uslm-targets")
     if args.definition_term is not None:
@@ -511,7 +527,7 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
         from ipfs_datasets_py.logic.autoformal.uscode_ingest import published_uscode_manifest
 
         allowed = {"legal_id", "graphrag_root", "graphrag_repo_id", "graphrag_revision",
-                   "train_split", "retrieve_only", "with_graph"}
+                   "train_split", "retrieve_only", "with_graph", "deadline_span"}
         if (not args.graphrag_root or not args.retrieve_only or searcher is not None
                 or not published_uscode_manifest(args.graphrag_repo_id, args.graphrag_revision)
                 or any(v != parser.get_default(k) for k, v in vars(args).items() if k not in allowed)):
@@ -556,6 +572,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                     if parts is None:
                         parser.error("missing verified training split")
                     source["train_partitions"] = parts
+                if args.deadline_span is not None:
+                    source["deadline_span"] = args.deadline_span[0]
                 result = retrieve_uscode_sections(args.legal_id, with_graph=args.with_graph, **source)
             except (OSError, ValueError, QueryEngineError) as exc:
                 if not args.train_split:

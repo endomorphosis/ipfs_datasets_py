@@ -900,7 +900,368 @@ def validate_negative_subject_comparison(report, requests, *, toolchain):
     return True
 
 
-__all__ = ["prepare_negative_subject_comparison", "validate_negative_subject_comparison",
+# Keep the interval declaration, the typed LTL expansion and the strict
+# native TDFOL rendering separate. The only new interpretation maps nullary
+# atoms to the caller's event trace. No modality follows from an interval.
+_DEADLINE_WINDOW = """def onEvents {E A : Type} (i : Interpretation E A) (trace : DeadlineEventInterpretation) :
+    Interpretation E A :=
+  { i with atom := fun k args t => match args with
+    | [] => trace.occurs k t
+    | _ :: _ => i.atom k args t }
+
+theorem window (p : Nat → Prop) (n t : Nat) :
+    boundedResponse p n t ↔ ∃ u, t ≤ u ∧ u ≤ t + n ∧ p u := by
+  induction n generalizing t with
+  | zero =>
+    constructor
+    · intro h
+      exact ⟨t, Nat.le_refl _, Nat.le_refl _, h⟩
+    · intro h
+      obtain ⟨u, lo, hi, hu⟩ := h
+      have eq : u = t := Nat.le_antisymm hi lo
+      exact eq ▸ hu
+  | succ n ih =>
+    have step : t.succ + n = t + n.succ := Nat.succ_add t n
+    change (p t ∨ boundedResponse p n t.succ) ↔ _
+    constructor
+    · intro h
+      cases h with
+      | inl h => exact ⟨t, Nat.le_refl _, Nat.le_add_right _ _, h⟩
+      | inr h =>
+        obtain ⟨u, lo, hi, hu⟩ := (ih t.succ).mp h
+        exact ⟨u, Nat.le_trans (Nat.le_succ t) lo, step ▸ hi, hu⟩
+    · intro h
+      obtain ⟨u, lo, hi, hu⟩ := h
+      cases Nat.eq_or_lt_of_le lo with
+      | inl same => exact Or.inl (same.symm ▸ hu)
+      | inr later => exact Or.inr ((ih t.succ).mpr ⟨u, later, step.symm ▸ hi, hu⟩)
+
+theorem endpoints (n t : Nat) :
+    boundedResponse (fun u => u = t) n t ∧
+    boundedResponse (fun u => u = t + n) n t ∧
+    ¬ boundedResponse (fun u => u = t + n + 1) n t := by
+  refine ⟨(window _ n t).mpr ⟨t, Nat.le_refl _, Nat.le_add_right _ _, rfl⟩,
+          (window _ n t).mpr ⟨t + n, Nat.le_add_right _ _, Nat.le_refl _, rfl⟩, ?_⟩
+  intro h
+  obtain ⟨u, _, hi, hu⟩ := (window _ n t).mp h
+  have bad : t + n + 1 ≤ t + n := hu ▸ hi
+  exact Nat.not_succ_le_self (t + n) bad
+
+theorem preserved {E A : Type} (i : Interpretation E A) (trace : DeadlineEventInterpretation) (origin : Nat) :
+    nativeDeadline (onEvents i trace) origin = deadlineNativeLTLProperty trace origin ∧
+    deadlineNativeLTLProperty trace origin = deadlineExpandedProperty trace origin ∧
+    (deadlineExpandedProperty trace origin ↔ deadlineTemporalProperty trace origin) :=
+  ⟨rfl, rfl,
+    ⟨fun h t lower event => (window _ _ t).mp (h t lower event),
+     fun h t lower event => (window _ _ t).mpr (h t lower event)⟩⟩"""
+
+
+def recover_deadline_lean_terms(lean_declarations, *, native_expression):
+    """Recover only the two atom names and tick count from the bounded Lean fragment.
+
+    Keep the spelling, source unit, tick scale and event bindings separately.
+    Two different source declarations can have identical formulas.
+    """
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    values = (lean_declarations, native_expression)
+    if any(type(v) is not str or not 0 < len(v) <= 65536 for v in values):
+        raise ValueError("bounded deadline declarations and native expression required")
+    match = re.search(
+        r'trace\.occurs "([a-z][a-z0-9_]{0,63})" triggerTick →\n'
+        r'    ∃ responseTick, triggerTick ≤ responseTick ∧ responseTick ≤ triggerTick \+ ([1-9][0-9]?)'
+        r' ∧ trace\.occurs "([a-z][a-z0-9_]{0,63})" responseTick\n', lean_declarations)
+    if not match or match[1] == match[3] or int(match[2]) > deadline.MAX_DEADLINE_TICKS:
+        raise ValueError("expected a closed deadline with two distinct event names")
+    trigger, ticks, response = match[1], int(match[2]), match[3]
+    formula, native = deadline._expanded_formulas(trigger, response, ticks)
+    if (deadline._lean_declarations(trigger, response, ticks, formula) != lean_declarations
+            or emitters.FormulaRenderer().formula(deadline.modal_projections._ast(native)) != native_expression):
+        raise ValueError("deadline declarations differ from the reconstructed interval or native AST")
+    return {"trigger_atom": trigger, "response_atom": response, "deadline_ticks": ticks}
+
+
+def prepare_deadline_comparison(requests, *, toolchain):
+    """Regenerate declared event windows and compare their four readings in Lean.
+
+    Each request supplies the original arguments to prepare_deadline_interpretation,
+    including the full document and ordered rule_rows. No caller-provided Lean or
+    prebuilt interpretation is accepted. Checking the generated proof is a separate step.
+    """
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
+        raise ValueError("explicit version-pinned Lean toolchain required")
+    if _pins() != _IMPORTED_PINS:
+        raise ValueError("source family gate producer changed since import")
+    if type(requests) not in (list, tuple) or not 0 < len(requests) <= MAX_ROWS:
+        raise ValueError("bounded deadline comparison list required")
+    keys = {"receipt", "proposal_receipt", "declaration", "source_text", "document_text", "rule_rows"}
+    for request in requests:
+        if (type(request) is not dict or set(request) != keys
+                or any(type(request[k]) is not dict for k in ("receipt", "proposal_receipt", "declaration"))
+                or any(type(request[k]) is not str or not request[k] for k in ("source_text", "document_text"))
+                or type(request["rule_rows"]) is not list):
+            raise ValueError("complete original deadline arguments required")
+    try:
+        raw = _json(requests)
+        if len(raw.encode()) > shared.MAX_INPUT_BYTES:
+            raise ValueError("input too large")
+        inputs = json.loads(raw)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ValueError("bounded finite JSON deadline arguments required") from error
+
+    pins = dict(_IMPORTED_PINS)
+    for path, checksum in deadline.producer_pins().items():
+        if pins.setdefault(path, checksum) != checksum:
+            raise ValueError("deadline producer pin mismatch")
+    parts = [_prelude(), "namespace LegalSourceFamily"]
+    comparisons = []
+    identities = set()
+    for item in inputs:
+        artifact = deadline.prepare_deadline_interpretation(**item)
+        declaration = artifact["declaration"]
+        identity = declaration["request_id"]
+        if identity in identities:
+            raise ValueError("duplicate deadline request")
+        identities.add(identity)
+        expression = artifact["native_renderer_diagnostic"]["expression"]
+        body = artifact["lean_declarations"]
+        terms = recover_deadline_lean_terms(body, native_expression=expression)
+        if (terms["trigger_atom"] != declaration["trigger_atom"]
+                or terms["response_atom"] != declaration["response_atom"]
+                or terms["deadline_ticks"] != artifact["deadline_ticks"]
+                or any(artifact["authority"].values())
+                or artifact["producer_pins"] != deadline.producer_pins()):
+            raise ValueError("deadline reconstruction or producer mismatch")
+        label = "Deadline_" + artifact["declaration_sha256"]
+        goals = [f"LegalSourceFamily.{label}.{name}" for name in ("window", "endpoints", "preserved")]
+        parts.extend((f"namespace {label}", body,
+                      "def nativeDeadline {E A : Type} (i : Interpretation E A) : Nat → Prop :=\n  " + expression,
+                      _DEADLINE_WINDOW, f"end {label}"))
+        comparisons.append({
+            "request_id": identity, "source_binding": artifact["source_binding"],
+            "declaration_sha256": artifact["declaration_sha256"], "artifact_sha256": deadline.digest(artifact),
+            "declarations_sha256": _sha(body), "native_expression_sha256": _sha(expression),
+            "ticks": terms["deadline_ticks"], "goals": goals,
+        })
+    parts.append("end LegalSourceFamily")
+    parts.extend("#print axioms " + goal for row in comparisons for goal in row["goals"])
+    source = "\n\n".join(parts) + "\n"
+    if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source):
+        raise ValueError("unsafe or oversized deadline comparison")
+    if _pins() != _IMPORTED_PINS or _IMPORTED_PINS | deadline.producer_pins() != pins:
+        raise ValueError("deadline comparison producer changed")
+    return {**_SCOPE, "schema": "legal-source-deadline-comparison/v1", "toolchain": toolchain,
+            "input_sha256": _sha(raw), "producer_pins": pins, "comparisons": comparisons,
+            "lean_source": source, "lean_sha256": _sha(source), "backend_executed": False,
+            "scope": ("Caller-declared closed event windows over natural-number ticks. Each trigger at or "
+                      "after the evaluation origin requires a response in its window. One response may be "
+                      "reused. No event occurrence, legal obligation, calendar rule or applicability inferred.")}
+
+
+def validate_deadline_comparison(report, requests, *, toolchain):
+    """Rebuild all source bindings and every statement before sending to the existing native gate."""
+    expected = prepare_deadline_comparison(requests, toolchain=toolchain)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("deadline comparison differs from authoritative regeneration")
+    return True
+
+
+# The single additional assumption is that the response event denotes the
+# action CONTENT. Keep the modal operator outside and inside the interval as
+# two distinct possibilities. An admissible interpretation distinguishes them.
+_GROUND_DEADLINE = """namespace LegalSourceFamily.TimedResponse
+open OccurrenceView0000
+open @clock
+
+def eventTrace {E A : Type} (i : Interpretation E A) (incoming : Nat → Prop) :
+    DeadlineEventInterpretation :=
+  ⟨fun k t => if k = "@trigger" then incoming t
+               else if k = "@response" then FolContent.formula_0 i t else False⟩
+
+def actionWithin {E A : Type} (i : Interpretation E A) (incoming : Nat → Prop) (origin : Nat) : Prop :=
+  ∀ u, origin ≤ u → incoming u → ∃ v, u ≤ v ∧ v ≤ u + @ticks ∧ FolContent.formula_0 i v
+
+def requireWindow {E A : Type} (i : Interpretation E A) (incoming : Nat → Prop) : Nat → Prop :=
+  alwaysTime (fun t => incoming t →
+    i.modal "deontic:O" [] none (boundedResponse (FolContent.formula_0 i) @ticks) t)
+
+def windowOfNorm {E A : Type} (i : Interpretation E A) (incoming : Nat → Prop) : Nat → Prop :=
+  alwaysTime (fun t => incoming t →
+    boundedResponse (Deontic.Occurrence0000.formula_0 i) @ticks t)
+
+theorem joined {E A : Type} (i : Interpretation E A) (incoming : Nat → Prop) (origin : Nat) :
+    deadlineExpandedProperty (eventTrace i incoming) origin =
+      alwaysTime (fun t => incoming t → boundedResponse (TemporalContent.formula_0 i) @ticks t) origin ∧
+    (nativeDeadline (onEvents i (eventTrace i incoming)) origin ↔ actionWithin i incoming origin) := by
+  have h := @clock.preserved i (eventTrace i incoming) origin
+  refine ⟨rfl, ?_⟩
+  rw [h.1, h.2.1]
+  exact h.2.2
+
+theorem lifted {E A : Type} (i : Interpretation E A) (incoming : Nat → Prop) :
+    requireWindow i incoming =
+      alwaysTime (fun t => incoming t →
+        i.modal "deontic:O" [] none (boundedResponse (TemporalContent.formula_0 i) @ticks) t) ∧
+    windowOfNorm i incoming =
+      alwaysTime (fun t => incoming t →
+        boundedResponse (TemporalGround.Occurrence0000.formula_0 i) @ticks t) ∧
+    windowOfNorm i incoming =
+      alwaysTime (fun t => incoming t →
+        boundedResponse (Dcec.Occurrence0000.formula_0 (adaptGround i)) @ticks t) :=
+  ⟨rfl, rfl, rfl⟩
+
+def pulse (t : Nat) : Prop := t = 0
+
+theorem scopeOrder {E A : Type} (i : Interpretation E A) :
+    ∃ j : Interpretation E A, requireWindow j pulse 0 ∧ ¬ windowOfNorm j pulse 0 := by
+  let j := { i with atom := fun _ _ v => v = 1, modal := fun _ _ _ p t => p t ∧ p (t + 1) }
+  refine ⟨j, ?_, ?_⟩
+  · intro u _ eq
+    change u = 0 at eq
+    subst u
+    change boundedResponse (fun v => v = 1) @ticks 0 ∧ boundedResponse (fun v => v = 1) @ticks 1
+    exact ⟨(window _ @ticks 0).mpr ⟨1, Nat.zero_le _, by decide, rfl⟩,
+           (window _ @ticks 1).mpr ⟨1, Nat.le_refl _, Nat.le_add_right _ _, rfl⟩⟩
+  · intro h
+    have bad := h 0 (Nat.le_refl 0) rfl
+    change boundedResponse (fun v => v = 1 ∧ v + 1 = 1) @ticks 0 at bad
+    obtain ⟨v, _, _, eq, later⟩ := (window _ @ticks 0).mp bad
+    subst v
+    exact Nat.succ_ne_self 1 later
+
+theorem noForce {E A : Type} (i : Interpretation E A) :
+    ∃ j : Interpretation E A, actionWithin j pulse 0 ∧ ¬ requireWindow j pulse 0 :=
+  ⟨{ i with atom := fun _ _ _ => True, modal := fun _ _ _ _ _ => False },
+   fun u _ _ => ⟨u, Nat.le_refl _, Nat.le_add_right _ _, True.intro⟩,
+   fun h => h 0 (Nat.le_refl _) rfl⟩
+
+end LegalSourceFamily.TimedResponse"""
+
+
+def is_deadline_response_anchor(prefix):
+    """Shared lexical filter for the response projection and its proposed inverse."""
+    return (
+        type(prefix) is str
+        and re.fullmatch(r"[A-Z][A-Za-z]*(?: [A-Za-z]+)* (?:must|shall) [A-Za-z]+(?: [A-Za-z]+)+", prefix) is not None
+        and len(re.findall(r"\b(?:must|shall)\b", prefix, re.I)) == 1
+        and not re.search(r"\b(?:if|when|may|unless|except|prior|before|after|subject|permitted|no|and|or|not|"
+                          r"neither|nor|without|during|until|upon|provided|whenever|only|but|whether)\b", prefix, re.I)
+    )
+
+
+def deadline_response_source(arguments):
+    """Project one exact response anchor with a synthetic full stop for the ground decoder.
+
+    The submitted source remains whole in the temporal request. Never assign the
+    derived string a publisher entry or use this lexical filter to infer scope.
+    """
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    required = {"receipt", "proposal_receipt", "declaration", "source_text", "document_text", "rule_rows"}
+    if type(arguments) is not dict or set(arguments) != required:
+        raise ValueError("complete deadline interpretation arguments required")
+    artifact = deadline.prepare_deadline_interpretation(**arguments)
+    request = artifact["request"]
+    binding = artifact["response_source"]
+    prefix = binding["source_text"]
+    tail = request["temporal_source"]["source_text"]
+    # Require a continuous single-cue surface. Do not turn an initial, interrupted,
+    # conditional or coordinated reading into a detached action.
+    if (binding["source_span"] != {"char_start": 0, "char_end": len(prefix)}
+            or request["temporal_source"]["source_span"]["char_start"] != len(prefix) + 1
+            or arguments["source_text"] != prefix + " " + tail + "."
+            or not is_deadline_response_anchor(prefix)):
+        raise ValueError("single positive response followed by the complete terminal deadline required")
+    text = prefix + "."
+    return {"id": "deadline-response-" + request["request_sha256"],
+            "source_text": text, "source_sha256": _sha(text), "anchored_interval": binding["source_span"],
+            "derived": True, "published_occurrence": False, "publisher_span_sha256": _sha(arguments["source_text"]),
+            "event_source": artifact["trigger_source"], "request_id": request["request_id"]}
+
+
+def prepare_ground_deadline_comparison(arguments, response_requests, *, toolchain):
+    """Join a regenerated event window and a separately declared, ground response triple.
+
+    Name each response candidate with a producer, two colons and the ID from
+    deadline_response_source. This links submissions without authenticating
+    a model. The response event denotes the action in this comparison alone.
+    The countermodels use arbitrary interpretations of the operator.
+    """
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    if type(response_requests) not in (tuple, list) or len(response_requests) != 3:
+        raise ValueError("one ordered response triple required")
+    temporal = prepare_deadline_comparison([arguments], toolchain=toolchain)
+    item = json.loads(_json(arguments))
+    inputs = _inputs(response_requests)
+    projected = deadline_response_source(item)
+    ground = prepare_ground_family_comparison(inputs, toolchain=toolchain, include_content=True)
+    time_row, = temporal["comparisons"]
+    action, = ground["comparisons"]
+    response = inputs[0]
+    candidate = response["candidate"]
+    occurrence, = response["occurrence_bindings"]
+    producer, _, identity = candidate["candidate_id"].rpartition("::")
+    if (not producer.strip() or identity != projected["id"] or action["modality"] != "O"
+            or candidate["source_text"] != projected["source_text"]
+            or candidate["source_sha256"] != projected["source_sha256"]
+            or occurrence["start_char"] != 0 or occurrence["source_text"] != projected["source_text"]
+            or projected["request_id"] != time_row["request_id"]
+            or temporal["input_sha256"] != _sha(_json([item]))):
+        raise ValueError("ground response does not match the declared window")
+    cursor = 0
+    for name in ("actor", "modality", "action", "object"):
+        field = occurrence["facets"][name]
+        if not field or field["start_char"] != cursor:
+            raise ValueError("contiguous positive response required")
+        if name == "modality" and field["source_text"] not in ("must", "shall"):
+            raise ValueError("unsupported response force")
+        if name == "action" and " " in field["source_text"]:
+            raise ValueError("single head required for the response projection")
+        cursor = field["end_char"] + 1
+    if cursor != len(projected["source_text"]):
+        raise ValueError("response must cover the complete anchor")
+
+    d = item["declaration"]
+    # Only the fixed, validated identifier alphabet ever reaches Lean.
+    code = (_GROUND_DEADLINE.replace("@clock", "Deadline_" + time_row["declaration_sha256"])
+            .replace("@trigger", d["trigger_atom"]).replace("@response", d["response_atom"])
+            .replace("@ticks", str(time_row["ticks"])))
+    extra = ["LegalSourceFamily.TimedResponse." + k for k in ("joined", "lifted", "scopeOrder", "noForce")]
+    prelude = _prelude()
+    if not all(r["lean_source"].startswith(prelude) for r in (ground, temporal)):
+        raise ValueError("deadline comparison prelude differs")
+    goals = [action["goal"], *time_row["goals"], *extra]
+    src = "\n\n".join((ground["lean_source"], temporal["lean_source"][len(prelude):], code,
+                       "\n".join("#print axioms " + k for k in extra))) + "\n"
+    if (len(src.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(src)
+            or [line[14:] for line in src.splitlines() if line.startswith("#print axioms ")] != goals
+            or _pins() != ground["producer_pins"]
+            or _pins() | deadline.producer_pins() != temporal["producer_pins"]):
+        raise ValueError("deadline response source, goals or producer changed")
+    return {**_SCOPE, "schema": "legal-source-ground-deadline-comparison/v1", "toolchain": toolchain,
+            "producer_pins": temporal["producer_pins"], "temporal_sha256": _sha(_json(temporal)),
+            "ground_sha256": _sha(_json(ground)), "response_source": projected,
+            "deadline_ticks": time_row["ticks"], "goals": goals, "lean_source": src, "lean_sha256": _sha(src),
+            "modal_scope_selected": False, "backend_executed": False,
+            "scope": ("Relate the declared response event to the ground action alone. Compare both orders of "
+                      "interval and modal operators. Neither legal scope nor legal force is established.")}
+
+
+def validate_ground_deadline_comparison(report, arguments, response_requests, *, toolchain):
+    """Rebuild the temporal argument, ground triple and exact scope comparison."""
+    expected = prepare_ground_deadline_comparison(arguments, response_requests, toolchain=toolchain)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("ground deadline comparison differs from authoritative regeneration")
+    return True
+
+
+__all__ = ["is_deadline_response_anchor", "deadline_response_source",
+           "prepare_ground_deadline_comparison", "validate_ground_deadline_comparison",
+           "recover_deadline_lean_terms", "prepare_deadline_comparison", "validate_deadline_comparison",
+           "prepare_negative_subject_comparison", "validate_negative_subject_comparison",
            "recover_shared_ground_terms", "prepare_shared_ground_comparison", "validate_shared_ground_comparison",
            "recover_ceiling_terms", "prepare_ground_family_comparison", "validate_ground_family_comparison",
            "prepare_literal_guard_comparison", "validate_literal_guard_comparison",

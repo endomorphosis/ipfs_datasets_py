@@ -1205,6 +1205,18 @@ def _published_export(root, *, defect=None, vectors=False, graph=False, split_ve
         documents.append(dict(entry_cid=cid, legal_id=lid, title="5", section=sec, document_index=i,
                               field_lengths={name: 10 if name == "body" else 0 for name in FIELD_ORDER}))
         postings.append(dict(term="record", entry_cid=cid, tf=i+1))
+    if defect == "deadline_wording":
+        corpus[0]["text"] = "The agency shall retain records not later than 6 days after receipt of notice."
+        corpus[1]["text"] = "The agency shall retain records not later than 3 hours after receipt of notice."
+        corpus[2]["text"] = "The agency must retain records no later than 2 hours after receipt of notice."
+    if defect == "deadline_occurrences":
+        line = "Registry shall submit the report not later than 2 days after receipt of notice."
+        corpus[0]["text"] = (f"Café 𝄞.\r\n {line}  {line} "
+                             + line.replace("2 days", "3 business days") + " "
+                             + line.replace("2 days", "31 days"))
+        corpus[1]["text"] = (line.replace("2 days", "3 calendar days") + " "
+                             + "a" * 4096 + " " + line)
+        corpus[2]["text"] = line
     if defect == "definition_candidates":
         corpus[0]["text"] = ("Café 𝄞. The term “record” means a saved entry. "
                              "They proposed: “The term “record” means a file.” ‘aid’ means-tested.")
