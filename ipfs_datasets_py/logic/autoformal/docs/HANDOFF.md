@@ -9433,3 +9433,18 @@ Component identities in the manifest come from the checked graph. Changes
 to the caller's pin list after graph validation cannot alter them. Rebuild
 fresh review evidence with the current producer hashes. Existing reviewed
 records keep their original provenance and eligibility limits.
+
+### Keep withdrawn cached proofs and changed cross-references out of reuse
+
+The DuckDB proof store treats an existing revocation as an immediate veto
+for its exact entry digest. Regular lookups, refetched snapshots and
+coordinator handoffs withhold the evidence and stop automatic retry on that
+result. Reinserting the same digest fails before replacing the current row.
+A separately written entry with a different digest keeps its own eligibility.
+The revocation record survives replacement of the proof row.
+
+If reviewed V3 callers supply optional bytes under a selected cross-reference
+artifact ID, those bytes must match the digest in the reviewed manifest.
+A disagreement blocks semantic use even when the review signatures are
+valid. Matching bodies and digest-only dependency observations retain
+their previous eligibility.

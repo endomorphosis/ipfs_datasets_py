@@ -1983,6 +1983,16 @@ class DuckDBProofStore:
             raise DuckDBProofStoreIntegrityError("SQL normalized proof evidence differs")
         return entry
 
+    def _sql_entry_is_revoked(self, entry_digest: str) -> bool:
+        # A recorded revocation is an immediate veto, as in the catalog query.
+        # This also covers detached coordinator handoffs, which have no
+        # surrounding store transaction or lock.
+        with self._lock:
+            return self._sql(
+                "SELECT EXISTS (SELECT 1 FROM revocations WHERE entry_digest=?)",
+                [entry_digest],
+            ).fetchone()[0]
+
     def _sql_delete(self, digest):
         self._sql("DELETE FROM proof_evidence WHERE entry_digest IN (SELECT entry_digest FROM proof_entries WHERE key_digest=?)", [digest])
         for table in ("proof_entries", "proof_key_dimensions", "premises", "proof_keys", "access_statistics"):
@@ -2015,6 +2025,8 @@ class DuckDBProofStore:
         key = entry.key
         with self._sql_transaction():
             self._sql_count()
+            if self._sql_entry_is_revoked(entry.entry_digest):
+                raise DuckDBProofStoreAuthorityError("cannot store a revoked proof entry")
             self._sql_entry(key)
             self._sql_delete(key.digest)
             self._sql("INSERT INTO proof_keys VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [
@@ -2173,7 +2185,7 @@ class DuckDBProofStore:
         # be upgraded by a producer when theorem authority is required.
         return (
             lookup.usable
-            or lookup.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+            or lookup.reason in {CacheLookupReason.INSUFFICIENT_AUTHORITY, CacheLookupReason.REJECTED}
             or (
                 lookup.reason is CacheLookupReason.AUTHORITY_MISMATCH
                 and (lookup.entry is None or lookup.entry.result_authority is not ResultAuthority.CANDIDATE)
@@ -2235,6 +2247,18 @@ class DuckDBProofStore:
                 usable=False,
                 reason=CacheLookupReason.TAMPERED,
                 key_digest=key.digest,
+                single_flight_shared=single_flight_shared,
+            )
+        if self._connection is not None and self._sql_entry_is_revoked(entry.entry_digest):
+            self._stats["rejections"] += 1
+            self._access_touch(key.digest, rejection=True, now=now)
+            return VerificationCacheLookup(
+                entry=None,
+                hit=True,
+                usable=False,
+                reason=CacheLookupReason.REJECTED,
+                key_digest=key.digest,
+                age_seconds=entry.age_seconds(now=now),
                 single_flight_shared=single_flight_shared,
             )
         if _unqualified_legal_coverage(entry):
