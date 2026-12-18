@@ -5340,7 +5340,9 @@ def test_source_bound_physical_v4_refuses_source_history_drift_after_descriptors
 
 def test_source_bound_physical_context_replays_both_independent_inputs(source_bound_physical_context_packet):
     from ipfs_datasets_py.logic.autoformal import (
-        corpus_norm_definition_adapter as graphs, legal_release_coordinator_v1 as release,
+        corpus_contracts as contracts,
+        corpus_norm_definition_adapter as graphs,
+        legal_release_coordinator_v1 as release,
     )
 
     packet = source_bound_physical_context_packet
@@ -5350,8 +5352,83 @@ def test_source_bound_physical_context_replays_both_independent_inputs(source_bo
     options = dict(expected_request_sha256=packet["request_sha256"])
     with pytest.raises(ValueError):
         release.validate_reviewed_physical_realization_context_v2(packet["raw"], **options)
-    context = release.validate_reviewed_physical_realization_context_v2(
-        packet["raw"], **options, **packet["source_options"])
+
+    physical_code = release._validate_uscode_release_physical_closure.__code__
+    byte_core_code = release._validate_uscode_release_byte_closure.__code__
+    readback_code = contracts.load_json_bytes.__code__
+    bound_pin = packet["source_options"]["expected_bound_component_inputs_sha256"]
+    trace, core_request_pins, context_cids = [], [], []
+    active_scopes = {}
+    physical_count = 0
+
+    def physical_scope(frame):
+        while frame is not None:
+            if frame.f_code is physical_code:
+                return active_scopes[id(frame)]
+            frame = frame.f_back
+        return None
+
+    def entered(code, _offset):
+        nonlocal physical_count
+        frame = sys._getframe(1)
+        assert frame.f_code is code
+        assert frame.f_locals["reviewed_version"] == 4
+        assert frame.f_locals["_bound_source_options"]["expected_bound_component_inputs_sha256"] == bound_pin
+        if code is physical_code:
+            physical_count += 1
+            active_scopes[id(frame)] = physical_count
+            trace.append(("physical entry", physical_count))
+        else:
+            trace.append(("byte core entry", physical_scope(frame)))
+
+    def returned(code, _offset, value):
+        frame = sys._getframe(1)
+        assert frame.f_code is code
+        if code is physical_code:
+            trace.append(("physical return", active_scopes.pop(id(frame))))
+        elif code is byte_core_code:
+            assert value["local_replay_complete"] is True
+            assert value["bound_component_inputs_sha256"] == bound_pin
+            assert value["request_sha256"] == frame.f_locals["expected_request_sha256"]
+            core_request_pins.append(value["request_sha256"])
+            trace.append(("byte core return", physical_scope(frame)))
+        elif (type(value) is dict
+              and value.get("schema") == "legal-reviewed-source-bound-physical-realization-context/v3"
+              and value.get("physical_request_sha256") == packet["request_sha256"]):
+            assert value["bound_component_inputs_sha256"] == bound_pin
+            context_cids.append(value["record_cid"])
+            trace.append(("detached context readback", physical_scope(frame)))
+
+    monitor = sys.monitoring
+    tool = next(index for index in range(6) if monitor.get_tool(index) is None)
+    start_event, return_event = monitor.events.PY_START, monitor.events.PY_RETURN
+    monitor.use_tool_id(tool, "source-bound context physical replay order")
+    try:
+        monitor.register_callback(tool, start_event, entered)
+        monitor.register_callback(tool, return_event, returned)
+        for code in (physical_code, byte_core_code):
+            monitor.set_local_events(tool, code, start_event | return_event)
+        monitor.set_local_events(tool, readback_code, return_event)
+        context = release.validate_reviewed_physical_realization_context_v2(
+            packet["raw"], **options, **packet["source_options"])
+    finally:
+        for code in (physical_code, byte_core_code, readback_code):
+            monitor.set_local_events(tool, code, 0)
+        monitor.register_callback(tool, start_event, None)
+        monitor.register_callback(tool, return_event, None)
+        monitor.free_tool_id(tool)
+
+    assert trace == [
+        ("physical entry", 1),
+        ("byte core entry", 1),
+        ("byte core return", 1),
+        ("detached context readback", 1),
+        ("byte core entry", 1),
+        ("byte core return", 1),
+        ("physical return", 1),
+    ]
+    assert core_request_pins[0] == core_request_pins[1]
+    assert context_cids == [context["record_cid"]]
     assert context["graph_sha256"] == packet["request"]["pins"]["graph"]
     assert context["preservation_sha256"] == packet["request"]["pins"]["preservation"]
     declaration = control["kwargs"]["preparation_inputs"]["declaration"]
@@ -5362,6 +5439,93 @@ def test_source_bound_physical_context_replays_both_independent_inputs(source_bo
     assert len({row["law_row_ordinal"] for row in rows}) == 1
     assert context["dependency_role"] == "physical-source-cache-crosswalk-evidence-only/v1"
     assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
+
+
+def test_source_bound_physical_context_refuses_law_replacement_after_detached_readback(
+        source_bound_physical_context_packet, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts,
+        legal_release_coordinator_v1 as release,
+    )
+
+    packet = source_bound_physical_context_packet
+    law_path = Path(packet["request"]["physical_inputs"]["law_path"])
+    original = law_path.read_bytes()
+    original_inode = law_path.stat().st_ino
+    replacement = tmp_path / "replacement-law.parquet"
+    saved = tmp_path / "original-law.parquet"
+    replacement.write_bytes(original)
+    assert replacement.stat().st_dev == law_path.stat().st_dev
+    assert replacement.stat().st_ino != original_inode
+    context_code = release.validate_reviewed_physical_realization_context_v2.__code__
+    load_code = contracts.load_json_bytes.__code__
+    readbacks = []
+
+    def after_readback(code, _offset, value):
+        if (code is not load_code or type(value) is not dict
+                or value.get("schema") != "legal-reviewed-source-bound-physical-realization-context/v3"
+                or value.get("physical_request_sha256") != packet["request_sha256"]):
+            return
+        frame = sys._getframe(1)
+        assert frame.f_code is code
+        ancestor = frame.f_back
+        while ancestor is not None and ancestor.f_code is not context_code:
+            ancestor = ancestor.f_back
+        if ancestor is None:
+            return
+        assert not readbacks
+        assert value["bound_component_inputs_sha256"] == (
+            packet["source_options"]["expected_bound_component_inputs_sha256"])
+        assert value["dependency_role"] == "physical-source-cache-crosswalk-evidence-only/v1"
+        assert law_path.stat().st_ino == original_inode
+        os.replace(law_path, saved)
+        os.replace(replacement, law_path)
+        assert law_path.stat().st_ino != original_inode
+        assert law_path.read_bytes() == original
+        readbacks.append(value["record_cid"])
+
+    monitor = sys.monitoring
+    tool = next(index for index in range(6) if monitor.get_tool(index) is None)
+    monitor.use_tool_id(tool, "physical context detached readback custody")
+    try:
+        monitor.register_callback(tool, monitor.events.PY_RETURN, after_readback)
+        monitor.set_local_events(tool, load_code, monitor.events.PY_RETURN)
+        with pytest.raises(release.ReleaseCoordinatorError, match="retained physical file generation changed"):
+            release.validate_reviewed_physical_realization_context_v2(
+                packet["raw"], expected_request_sha256=packet["request_sha256"],
+                **packet["source_options"])
+            assert len(readbacks) == 1
+    finally:
+        monitor.set_local_events(tool, load_code, 0)
+        monitor.register_callback(tool, monitor.events.PY_RETURN, None)
+        monitor.free_tool_id(tool)
+        if saved.exists():
+            os.replace(saved, law_path)
+
+    assert len(readbacks) == 1
+    assert law_path.stat().st_ino == original_inode
+    assert law_path.read_bytes() == original
+
+def test_source_bound_physical_context_rechecks_caller_inputs_after_law_close(
+        source_bound_physical_context_packet, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    packet = source_bound_physical_context_packet
+    offered = dict(packet["source_options"]["bound_component_inputs"])
+    original = offered["expected_report_sha256"]
+    options = dict(packet["source_options"], bound_component_inputs=offered)
+
+    def change():
+        assert offered["expected_report_sha256"] == original
+        offered["expected_report_sha256"] = "0" * 64
+
+    closed = _change_input_on_physical_law_close(monkeypatch, packet, change)
+    with pytest.raises(release.ReleaseCoordinatorError,
+                       match="bound component inputs changed during physical realization context validation"):
+        release.validate_reviewed_physical_realization_context_v2(
+            packet["raw"], expected_request_sha256=packet["request_sha256"], **options)
+    assert len(closed) == 1
+    assert packet["source_options"]["bound_component_inputs"]["expected_report_sha256"] == original
 
 
 @pytest.mark.parametrize("damage", [

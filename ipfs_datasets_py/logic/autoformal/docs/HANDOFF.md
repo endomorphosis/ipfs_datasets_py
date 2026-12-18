@@ -2386,6 +2386,20 @@ fixture for the ten cases that needed it. This measures review
 commitments only. Managed Lean capture and detached replay have separate
 qualification.
 
+Source-bound V4 realization now seals and reads back its context within
+one physical observation of the original law and entity files. A fresh
+byte replay still follows the readback, and the closing report must
+match the opening report before the original descriptors close. The
+coordinator rechecks caller-owned source inputs after descriptor closure.
+
+The 16 selected software cases on the current signed fictional fixture
+included a replacement of the held law file with identical bytes and a
+change to the caller input at final descriptor close. Both changes were
+refused. The positive trace observed two complete byte replays around
+one detached context readback within the same physical observation.
+This establishes software custody for the selected replay. Statutory
+review and corpus admission have separate requirements.
+
 ### Preserve the assumptions of a definition inside a permission
 
 LIR-09, LIR-14 and LIR-21. The V4 command, validator and project builder
