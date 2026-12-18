@@ -778,6 +778,37 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
 __all__ = ["SCHEMA", "LegalTextRoundTripError", "score_legal_original_text_roundtrip"]
 
 
+_RELATIONAL_DEPENDENCY_OBSERVATIONS = ("interpretation_id", "cross_references")
+_RELATIONAL_CROSS_REFERENCE_FIELDS = {
+    "from_unit_id", "dependency_artifact_id", "dependency_sha256", "version", "evidence_refs",
+}
+
+
+def _split_relational_governing_observations(value):
+    """Keep optional dependency observations outside the typed-prose path."""
+    if type(value) is not dict:
+        return value, {}
+    governing = dict(value)
+    observations = {key: governing.pop(key) for key in _RELATIONAL_DEPENDENCY_OBSERVATIONS if key in governing}
+    interpretation = observations.get("interpretation_id")
+    _require(interpretation is None or type(interpretation) is str,
+             "interpretation identity must be a string or null")
+    references = observations.get("cross_references")
+    if references is not None:
+        _require(type(references) is list, "cross-reference observations must be an ordered list or null")
+        for row in references:
+            _require(type(row) is dict and row.keys() <= _RELATIONAL_CROSS_REFERENCE_FIELDS,
+                     "cross-reference observations must use reviewed dependency fields")
+            _require(all(item is None or type(item) is str for key, item in row.items() if key != "evidence_refs"),
+                     "cross-reference dependency fields must be strings or null")
+            evidence = row.get("evidence_refs")
+            _require(evidence is None or type(evidence) is list and all(
+                type(item) is dict and item.keys() <= {"artifact_id", "sha256"}
+                and all(value is None or type(value) is str for value in item.values())
+                for item in evidence), "cross-reference evidence must use reviewed reference fields")
+    return governing, observations
+
+
 def score_relational_legal_text_roundtrip(reference_expression, candidate_text, *,
         reference_argument_roles, profile, original_text=None,
         reference_governing_fields=None, candidate_governing_fields=None, capacity_profile=None):
@@ -788,8 +819,9 @@ def score_relational_legal_text_roundtrip(reference_expression, candidate_text, 
     reference and original source cannot influence its reconstruction. Unsupported
     candidates remain an abstention in the one-input denominator. No model, file,
     native backend or legal review operation is performed by this score path.
-    Optional governing_context and definition_uses observations are compared
-    independently and stay on the scoring side, even for unsupported prose.
+    Optional governing context, definition uses, interpretation identity and
+    versioned cross-references stay on the scoring side. The two dependency
+    measurements appear when either side supplies the respective field.
     Mutable reference/role/governing inputs are detached and fenced; changes
     during scoring refuse the report rather than mix observation epochs.
     """
@@ -844,8 +876,17 @@ def score_relational_legal_text_roundtrip(reference_expression, candidate_text, 
 
     governing_comparison = None
     if reference_governing_fields is not None or candidate_governing_fields is not None:
-        governing_comparison = compare_relational_governing_fields_v1(
-            reference_governing_fields, candidate_governing_fields)
+        reference_governing, reference_dependencies = _split_relational_governing_observations(reference_governing_fields)
+        candidate_governing, candidate_dependencies = _split_relational_governing_observations(candidate_governing_fields)
+        governing_comparison = compare_relational_governing_fields_v1(reference_governing, candidate_governing)
+        governing_comparison["reference"].update(reference_dependencies)
+        governing_comparison["candidate"].update(candidate_dependencies)
+        absent = object()
+        for key in _RELATIONAL_DEPENDENCY_OBSERVATIONS:
+            if key in reference_dependencies or key in candidate_dependencies:
+                governing_comparison["measurements"][key + "_exact"] = (
+                    reference_dependencies.get(key, absent) == candidate_dependencies.get(key, absent)
+                )
     reference_prose = decompile_relational(reference_expression,
         argument_roles=reference_argument_roles, profile=profile, **capacity_options)
     input_fence()

@@ -652,6 +652,74 @@ def test_relational_score_detects_changed_governing_fields_with_identical_prose(
     }
 
 
+@pytest.mark.parametrize("change", ["unchanged", "version", "digest", "interpretation", "omitted", "null", "order"])
+def test_relational_score_keeps_reviewed_dependency_observations_separate_from_typed_prose(change):
+    reference = {
+        "interpretation_id": "fixture:interpretation-a",
+        "cross_references": [
+            {"from_unit_id": "fixture:notice", "dependency_artifact_id": "fixture:filing",
+             "dependency_sha256": "a" * 64, "version": "edition-a",
+             "evidence_refs": [{"artifact_id": "fixture:filing-review", "sha256": "b" * 64}]},
+            {"from_unit_id": "fixture:notice", "dependency_artifact_id": "fixture:notice-scope",
+             "dependency_sha256": "c" * 64, "version": "edition-a", "evidence_refs": []},
+        ],
+    }
+    candidate = clone(reference)
+    if change == "version":
+        candidate["cross_references"][0]["version"] = "edition-b"
+    elif change == "digest":
+        candidate["cross_references"][0]["dependency_sha256"] = "d" * 64
+    elif change == "interpretation":
+        candidate["interpretation_id"] = "fixture:interpretation-b"
+    elif change == "omitted":
+        del candidate["cross_references"]
+    elif change == "null":
+        candidate["cross_references"] = None
+    elif change == "order":
+        candidate["cross_references"].reverse()
+    expression, roles = _relational_score_reference()
+    report = scorer.score_relational_legal_text_roundtrip(
+        expression, _RELATIONAL_SCORE_TEXT, reference_argument_roles=roles,
+        profile=RELATIONAL_PROSE_PROFILE, original_text=_RELATIONAL_SCORE_TEXT,
+        reference_governing_fields=reference, candidate_governing_fields=candidate,
+    )
+
+    assert report["measurements"]["complete_typed_structure_exact"] is True
+    assert report["measurements"]["canonical_prose_exact"] is True
+    assert report["measurements"]["original_utf8_exact"] is True
+    assert report["governing_fields_comparison"] == {
+        "reference": reference, "candidate": candidate,
+        "measurements": {
+            "governing_context_exact": None,
+            "definition_uses_exact": None,
+            "interpretation_id_exact": change != "interpretation",
+            "cross_references_exact": change in {"unchanged", "interpretation"},
+        },
+        "authority": {"applicability_verified": False, "governing_use_verified": False},
+    }
+
+
+@pytest.mark.parametrize("invalid", [
+    {"interpretation_id": {"id": "fixture:wrapped"}},
+    {"cross_references": {"version": "edition-b"}},
+    {"cross_references": [{"source_text": "outside the observation contract"}]},
+    {"cross_references": [{"evidence_refs": [{"original_text": "outside the reference contract"}]}]},
+])
+def test_relational_score_validates_reviewed_dependency_observations_before_realization(monkeypatch, invalid):
+    from ipfs_datasets_py.logic.legal_ir import extended_decompiler
+
+    def fail_realization(*args, **kwargs):
+        pytest.fail("invalid dependency observations must be refused before realization")
+
+    monkeypatch.setattr(extended_decompiler, "decompile_relational", fail_realization)
+    expression, roles = _relational_score_reference()
+    with pytest.raises(scorer.LegalTextRoundTripError, match="interpretation|cross-reference"):
+        scorer.score_relational_legal_text_roundtrip(
+            expression, _RELATIONAL_SCORE_TEXT, reference_argument_roles=roles,
+            profile=RELATIONAL_PROSE_PROFILE, candidate_governing_fields=invalid,
+        )
+
+
 def test_relational_score_governing_fields_never_reach_renderer_or_inverse(monkeypatch):
     from ipfs_datasets_py.logic.legal_ir import extended_compiler, extended_decompiler
     compile_relational = extended_compiler.compile_relational
@@ -670,7 +738,9 @@ def test_relational_score_governing_fields_never_reach_renderer_or_inverse(monke
     monkeypatch.setattr(extended_decompiler, "decompile_relational", observe_renderer)
     expression, roles = _relational_score_reference()
     reference = {"governing_context": {"instrument_id": "fixture:reference-only-instrument"},
-        "definition_uses": [{"definition_unit_id": "fixture:reference-only-definition"}]}
+        "definition_uses": [{"definition_unit_id": "fixture:reference-only-definition"}],
+        "interpretation_id": "fixture:reference-only-interpretation",
+        "cross_references": [{"dependency_artifact_id": "fixture:reference-only-cross-reference"}]}
     result = scorer.score_relational_legal_text_roundtrip(expression, _RELATIONAL_SCORE_TEXT,
         reference_argument_roles=roles, profile=RELATIONAL_PROSE_PROFILE,
         original_text="Original source appears only in the UTF-8 score.", reference_governing_fields=reference)
@@ -681,6 +751,7 @@ def test_relational_score_governing_fields_never_reach_renderer_or_inverse(monke
     assert result["governing_fields_comparison"]["candidate"] == {}
     assert result["governing_fields_comparison"]["measurements"] == {
         "governing_context_exact": False, "definition_uses_exact": False,
+        "interpretation_id_exact": False, "cross_references_exact": False,
     }
 
 
