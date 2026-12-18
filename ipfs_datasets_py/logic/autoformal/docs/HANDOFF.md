@@ -1,5 +1,19 @@
 # Current handoff
 
+## Check both officials in a dated response
+
+The [role comparison](guides/uscode_source_coordinates.md#keeping-both-named-roles)
+keeps the entire proposed actor and the source positions of both titles
+and their connector. Run it separately from the default profile.
+Together the profiles retain 425 earlier TRAIN readings and add 28.
+Another 824 questions remain unresolved. Every added case was exposed
+during development. The underlying temporal requests remain excluded.
+
+Use the original section and occurrence when scoring a reconstruction.
+Swapping two response bodies in a control produced a real quotation from
+a different passage. A match on wording alone cannot authorize a reward.
+The published cache includes that failure and its section-specific check.
+
 ## Keep fixture identities out of statutory admission
 
 The reviewed V2 and V3 profiles now check the identities in the
