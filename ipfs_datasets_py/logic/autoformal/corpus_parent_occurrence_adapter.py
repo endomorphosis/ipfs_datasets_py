@@ -120,6 +120,7 @@ def _bounded_json_size(value, maximum):
     """Check the canonical byte and structure limits before encoding."""
     remaining = MAX_JSON_NODES
     remaining_bytes = maximum
+    key_sizes = {}
 
     def consume(size):
         nonlocal remaining_bytes
@@ -169,7 +170,17 @@ def _bounded_json_size(value, maximum):
             for key, child in item.items():
                 if type(key) is not str:
                     _fail("ordinary bounded JSON keys required")
-                string(key, key=True)
+                size = key_sizes.get(key)
+                if size is None:
+                    before = remaining_bytes
+                    string(key, key=True)
+                    # Keep only validated immutable keys from this one traversal.
+                    if len(key_sizes) < 256:
+                        key_sizes[key] = before - remaining_bytes
+                elif len(key) + 2 > remaining_bytes:
+                    _fail("complete JSON string/key byte bound exceeded before encoding")
+                else:
+                    consume(size)
                 visit(child, depth + 1)
         elif type(item) is list:
             consume(2 + max(0, len(item) - 1))  # brackets and separators

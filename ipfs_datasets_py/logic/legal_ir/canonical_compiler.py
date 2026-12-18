@@ -78,8 +78,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-and-direction/v25"
-"""Preserve source-bound modal forms and refuse unresolved conditions and alternatives."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-and-purpose/v26"
+"""Preserve supported modal forms and require purpose clauses in the projected action."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -189,6 +189,7 @@ _UNREPRESENTED_SEMANTIC_FIELDS: Final = (
     "defined_terms",
     "penalty",
     "procedure",
+    "purpose_adjuncts",
     "definition_scope",
 )
 _RULE_FIELDS: Final = (
@@ -389,6 +390,41 @@ def _projected_source_atom_surfaces(
     return matching
 
 
+def _retains_purpose_in_action(
+    data: Mapping[str, object], rule: CanonicalRule | None,
+) -> bool:
+    """Require the same source occurrence in the final action, including its object."""
+    from ipfs_datasets_py.logic.deontic.ir import extract_purpose_adjunct_details
+    from .canonical_source_guards import _local_span
+
+    source = data.get("source_text")
+    declared = data.get("purpose_adjuncts")
+    observed = extract_purpose_adjunct_details(source) if isinstance(source, str) else []
+    if not observed:
+        return not _has_semantic_value(declared)
+    if rule is None or declared != observed:
+        return False
+    if any(_local_span(detail.get("span"), len(source)) is None for detail in declared):
+        return False
+    spans = data.get("field_spans")
+    action = _local_span(spans.get("action"), len(source)) if isinstance(spans, Mapping) else None
+    if action is None:
+        return False
+    start, end = action
+    original = _readable_atom_key(source[start:end])
+    if not original or original != _readable_atom_key(_clean_text(data.get("action"))):
+        return False
+    if original not in {
+        _readable_atom_key(rule.action), _readable_atom_key(f"{rule.action} {rule.object}"),
+    }:
+        return False
+    return all(
+        start <= item["span"][0] < item["span"][1] <= end
+        and item["normalized_text"].casefold() != "in order to"
+        for item in observed
+    )
+
+
 def _unrepresented_semantic_facets(
     data: Mapping[str, object],
     norm: object,
@@ -404,7 +440,10 @@ def _unrepresented_semantic_facets(
     unsupported = []
     for field_name in _UNREPRESENTED_SEMANTIC_FIELDS:
         value = data.get(field_name)
-        if not _has_semantic_value(value):
+        if field_name == "purpose_adjuncts":
+            if _retains_purpose_in_action(data, rule):
+                continue
+        elif not _has_semantic_value(value):
             continue
         if field_name in citation_fields and all(
             any(
@@ -1454,7 +1493,7 @@ def _base_provenance(
         # Deliberate residual hygiene pin of current on-disk adapter bytes
         # (distinct from the historical selection identity above).
         "measured_adapter_raw_cid": MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID,
-        "parser_semantics_revision": "structured_exceptions_numeric_hours_and_modal_forms_v2",
+        "parser_semantics_revision": "structured_exceptions_numeric_hours_modal_forms_and_purpose_v3",
         "atom_projection_revision": ATOM_PROJECTION_REVISION,
         "selection_lineage_is_historical": True,
         "implementation_representative_arm_id": (IMPLEMENTATION_REPRESENTATIVE_ARM_ID),

@@ -2006,6 +2006,64 @@ def test_reviewed_subject_material_is_not_independent_process_evidence(
     assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
 
 
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize("artifact_kind", (
+    "qualification", "declared-eligibility", "adapted-legacy-qualification", "legacy-processing-observation",
+))
+@pytest.mark.parametrize("supplemental", (False, True), ids=("only-machine-record", "supplemental"))
+def test_declared_corpus_views_do_not_substitute_for_review_process(
+        sibling, v2_saved, mixed_case, domain, artifact_kind, supplemental):
+    from ipfs_datasets_py.logic.autoformal import corpus_qualification
+    from ipfs_datasets_py.utils.cid_utils import cid_for_bytes
+
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    artifact = cid_for_bytes(norm._wire(case["declaration"]))
+    evidence = cid_for_bytes(b"fixture: declared corroboration only")
+    positive = {
+        dimension: {"status": status, "evidence_cids": [evidence]}
+        for dimension, status in {
+            "processing": "complete", "source_integrity": "verified",
+            "interpretation": "reviewed", "representation": "supported_complete",
+            "dependency": "resolved", "native_translation": "passed",
+            "lean_compilation": "passed", "proof": "discharged",
+        }.items()
+    }
+    profile = "fixture:declared-qualification"
+    record = corpus_qualification.prepare_qualification(
+        artifact_cid=artifact, profile=profile, dimensions=positive, theorem_requested=True)
+    view = corpus_qualification.derive_eligibility(record, artifact_cid=artifact, profile=profile)
+    assert view["views"]["checked_lean"]["declared_eligible"] is True
+    assert all(not view[key] for key in corpus_qualification.AUTHORITY_FIELDS)
+    adapted = corpus_qualification.adapt_legacy_qualification(
+        {"sealed": True, "formalized": True}, artifact_cid=artifact, profile=profile)
+    document = {
+        "qualification": record, "declared-eligibility": view,
+        "adapted-legacy-qualification": adapted, "legacy-processing-observation": adapted["legacy_observation"],
+    }[artifact_kind]
+    raw = json.dumps(document, indent=1, ensure_ascii=True).encode("utf-8-sig")
+    identity = "fixture:declared-corpus-view"
+    case["evidence"][identity] = raw
+    reference = {"artifact_id": identity, "sha256": fixture.sha(raw)}
+    for claim in case["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            refs = obligation["evidence_refs"]
+            if supplemental:
+                refs.append(deepcopy(reference))
+            else:
+                refs[1:] = [deepcopy(reference)]
+    fixture.reviewed_resign_v2(case)
+    assert_signatures_valid(case)
+
+    report = (fixture.assess_reviewed_fixture_v2(legacy, case) if domain == "v2"
+              else assess(sibling, case))
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert report["semantic_use_eligible"] is supplemental, report["blockers"]
+    assert report["blockers"] == ([] if supplemental else [
+        "whole_body_and_independent_process_evidence_required_for_each_review_obligation"])
+    assert bool(report["permitted_uses"]) is supplemental
+    assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+
+
 official_v2_pending_typed_data = source_responses.official_v2_pending_typed_data
 
 

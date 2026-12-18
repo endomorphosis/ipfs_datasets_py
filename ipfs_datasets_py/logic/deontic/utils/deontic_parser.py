@@ -16,6 +16,8 @@ from ipfs_datasets_py.logic.deontic.ir import (
     ACTION_UPPER_BOUND_TIME_PATTERN,
     ACTION_UPPER_BOUND_UNREPRESENTED,
     APPROVAL_NECESSITY_UNRESOLVED,
+    PURPOSE_ADJUNCT_UNREPRESENTED,
+    extract_purpose_adjunct_details,
     action_upper_bound_is_unrepresented,
     approval_requirement_span,
 )
@@ -4675,6 +4677,9 @@ def _enrich_legal_frame(element: Dict[str, Any]) -> None:
         penalty["recurrence"] = existing_penalty["recurrence"]
     element["penalty"] = _offset_source_spans(penalty, scope_offset)
     element["procedure"] = _offset_source_spans(extract_procedure_details(text, action), scope_offset)
+    purposes = extract_purpose_adjunct_details(text)
+    if purposes:
+        element["purpose_adjuncts"] = _offset_source_spans(purposes, scope_offset)
     element["kg_relationship_hints"] = build_kg_relationship_hints(element)
 
 
@@ -4863,17 +4868,24 @@ def extract_imprisonment_duration(text: str) -> Dict[str, Any]:
     }
 
 
+# Exclude only the matching word occurrence. A real filing or decision
+# elsewhere in the same sentence must keep its original source coordinates.
+_PROCEDURE_NON_EVENTS = re.compile(
+    r"\bin\s+(?P<purpose>order)(?=\s+to\b)"
+    r"|\b(?P<existing>order)\s+(?P<applies>applies)\b(?!\s+for\b)"
+    r"|\b(?:emergenc(?:y|ies)|orders|(?:rule|exception|law|section|restriction|requirement)s?)"
+    r"\s+(?P<applicability>appl(?:y|ies))\b(?!\s+for\b)",
+    re.IGNORECASE,
+)
+
+
 def extract_procedure_details(text: str, action: str = "") -> Dict[str, Any]:
     source = str(text or "")
-    lower = source.lower()
-    events = [
-        event
-        for event in _PROCEDURE_EVENT_ORDER
-        if re.search(_PROCEDURE_EVENT_PATTERNS[event], lower)
-    ]
+    event_mentions = extract_procedure_event_mentions(source)
+    present = {m["event"] for m in event_mentions}
+    events = [event for event in _PROCEDURE_EVENT_ORDER if event in present]
     if not events:
         return {}
-    event_mentions = extract_procedure_event_mentions(source)
     event_relations = extract_procedure_event_relations(source, action, events)
     unresolved_relations = _procedure_unresolved_event_relations(source, action, event_relations)
     # One verb alone is the act. An unresolved ordering cue is still evidence
@@ -4909,9 +4921,16 @@ def extract_procedure_details(text: str, action: str = "") -> Dict[str, Any]:
 def extract_procedure_event_mentions(text: str) -> List[Dict[str, Any]]:
     mentions: List[Dict[str, Any]] = []
     seen: set[tuple[str, int, int]] = set()
+    source = str(text or "")
+    ignored = {
+        match.span(name) for match in _PROCEDURE_NON_EVENTS.finditer(source)
+        for name, value in match.groupdict().items() if value is not None
+    }
     for event in _PROCEDURE_EVENT_ORDER:
         pattern = _PROCEDURE_EVENT_PATTERNS[event]
-        for match in re.finditer(pattern, str(text or ""), flags=re.IGNORECASE):
+        for match in re.finditer(pattern, source, flags=re.IGNORECASE):
+            if match.span() in ignored:
+                continue
             key = (event, match.start(), match.end())
             if key in seen:
                 continue
@@ -5007,11 +5026,11 @@ def _procedure_action_owner(
 
 def _procedure_anchor_event(phrase: str) -> str:
     """Recognize an event noun phrase without treating a later object as its head."""
-    event = _infer_event_from_phrase(phrase)
-    if not event:
+    mentions = extract_procedure_event_mentions(phrase)
+    if len({m["event"] for m in mentions}) != 1:
         return ""
-    mention = re.search(_PROCEDURE_EVENT_PATTERNS[event], phrase, re.IGNORECASE)
-    prefix = phrase[:mention.start()] if mention else phrase
+    event = mentions[0]["event"]
+    prefix = phrase[:mentions[0]["span"][0]]
     if not re.fullmatch(
         r"\s*(?:(?:a|an|the|any|such|this|that|each|its|their|public|written|oral|"
         r"complete|completed|valid|final|initial|prior|previous|required|formal|timely)\s+)*",
@@ -5111,11 +5130,7 @@ def extract_procedure_event_relations(
     """
     source = str(text or "")
     unquoted = _procedure_unquoted_source(source)
-    known_events = [
-        event
-        for event in _PROCEDURE_EVENT_ORDER
-        if re.search(_PROCEDURE_EVENT_PATTERNS[event], source, flags=re.IGNORECASE)
-    ]
+    known_events = {m["event"] for m in extract_procedure_event_mentions(source)}
     action_event, owner_start, owner_end, action_start, action_end = _procedure_action_owner(
         source, unquoted, action
     )
@@ -5223,12 +5238,8 @@ def _events_from_phrase(phrase: str) -> List[str]:
 
 
 def _infer_event_from_phrase(phrase: str) -> str:
-    normalized = str(phrase or "").lower()
-    events = [
-        event for event in _PROCEDURE_EVENT_ORDER
-        if re.search(_PROCEDURE_EVENT_PATTERNS[event], normalized)
-    ]
-    return events[0] if len(events) == 1 else ""
+    events = {m["event"] for m in extract_procedure_event_mentions(phrase)}
+    return next(iter(events)) if len(events) == 1 else ""
 
 
 def build_kg_relationship_hints(element: Dict[str, Any]) -> List[Dict[str, str]]:
@@ -6522,6 +6533,8 @@ def score_scaffold_quality(element: Dict[str, Any]) -> Dict[str, Any]:
         warnings.append(ACTION_UPPER_BOUND_UNREPRESENTED)
     if (element.get("field_spans") or {}).get("approval_requirement"):
         warnings.append(APPROVAL_NECESSITY_UNRESOLVED)
+    if element.get("purpose_adjuncts"):
+        warnings.append(PURPOSE_ADJUNCT_UNREPRESENTED)
 
     if norm_type != "purpose" and len(re.findall(r"[A-Za-z][A-Za-z0-9'’\-]*", action_text)) > 18:
         warnings.append("overlong_action_span")

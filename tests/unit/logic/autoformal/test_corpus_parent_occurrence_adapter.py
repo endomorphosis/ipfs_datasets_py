@@ -1026,6 +1026,30 @@ def test_bounded_json_rejects_oversized_key_and_unpaired_surrogate(owner):
         owner._plain(["\ud800"], 8192)
 
 
+def test_repeated_json_keys_keep_exact_byte_cost_with_one_escape_scan(owner, monkeypatch):
+    from types import SimpleNamespace
+
+    escaped = 'quoted "key"\n'
+    unicode_key = 'é"法\n\U0001f4d6'
+    value = [{escaped: 1, unicode_key: 2}, {escaped: 3, unicode_key: 4}]
+    expected = canonical(value)
+    original = owner._JSON_ASCII_ESCAPE
+    scanned = []
+
+    def search(text):
+        scanned.append(text)
+        return original.search(text)
+
+    monkeypatch.setattr(owner, "_JSON_ASCII_ESCAPE", SimpleNamespace(
+        search=search, finditer=original.finditer))
+    assert owner._plain(value, len(expected)) == expected
+    assert scanned == [escaped]
+
+    with pytest.raises(contracts.CorpusContractError, match="byte bound exceeded"):
+        owner._plain(value, len(expected) - 1)
+    assert scanned == [escaped, escaped]
+
+
 def test_report_load_checks_canonical_size_without_encoding_the_object(owner, monkeypatch):
     value = {"é\n": [[], {}, [None, False, 0.01], "quote\" and slash\\"]}
     raw = json.dumps(value, indent=2).encode("utf-8")

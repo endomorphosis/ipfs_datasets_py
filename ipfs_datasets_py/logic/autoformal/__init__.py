@@ -69,6 +69,8 @@ class RuleRow:
     decompiled: str = ""
     status: str = "abstain"
     reason: str = ""
+    # Clause diagnostics also accompany successful explicitly partial projections.
+    fields: tuple[str, ...] = ()
 
     def public(self) -> dict[str, Any]:
         return {
@@ -81,6 +83,7 @@ class RuleRow:
             "decompiled": self.decompiled,
             "status": self.status,
             "reason": self.reason,
+            **({"fields": list(self.fields)} if self.fields else {}),
             "admitted": False,
         }
 
@@ -295,6 +298,7 @@ class AutoformalSession:
                 document_id, clause_id, clause.start, clause.end, frame_id,
                 rule=rule, decompiled=str(item.get("decompiled") or ""),
                 status=str(item["status"]), reason=str(item.get("reason") or ""),
+                fields=tuple(item.get("fields") or ()),
             )
             self.rows.append(row)
             written.append(row)
@@ -1188,6 +1192,7 @@ def _compile_text(
             "status": "compiled" if rendered else "failed",
             "reason": reason,
             "rule": rule.to_dict(),
+            "fields": _diagnostic_fields(result),
             "decompiled": rendered,
         })
     return rows

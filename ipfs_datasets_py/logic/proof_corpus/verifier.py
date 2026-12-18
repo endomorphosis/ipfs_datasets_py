@@ -1080,6 +1080,16 @@ class SelectedEvidencePack:
         if self.interface != SELECTED_EVIDENCE_PACK_INTERFACE:
             raise ProofVerifierError(f"unsupported evidence pack interface: {self.interface!r}")
 
+        if self.receipt is not None:
+            if self.receipt.pack_digest != self.selection_digest:
+                raise ProofVerifierIntegrityError("receipt pack_digest does not match selected evidence")
+            selected_items = tuple((item.item_id, item.envelope.envelope_cid) for item in self.items)
+            verified_items = tuple(
+                (result.item_id, result.envelope_cid) for result in self.receipt.item_results
+            )
+            if verified_items != selected_items:
+                raise ProofVerifierIntegrityError("receipt item results do not match selected evidence")
+
         body = self._identity_payload()
         digest = _sha256_digest(_canonical_bytes(body))
         cid = cid_v1_from_digest(bytes.fromhex(digest.removeprefix("sha256:")))
@@ -1096,7 +1106,12 @@ class SelectedEvidencePack:
         if not self.pack_id:
             object.__setattr__(self, "pack_id", cid)
 
-    def _identity_payload(self) -> dict[str, Any]:
+    @property
+    def selection_digest(self) -> str:
+        """Digest of the original selection, with or without an attached receipt."""
+        return _sha256_digest(_canonical_bytes(self._identity_payload(include_receipt=False)))
+
+    def _identity_payload(self, *, include_receipt: bool = True) -> dict[str, Any]:
         assert isinstance(self.context, VerifierContext)
         # pack_id is an alias for content_cid when omitted; it is not part of
         # the content-addressed identity (avoids chicken-and-egg assignment).
@@ -1104,7 +1119,7 @@ class SelectedEvidencePack:
             "context": self.context.to_dict(),
             "interface": self.interface,
             "items": [item.to_dict() for item in self.items],
-            "receipt": (self.receipt.to_dict() if self.receipt is not None else None),
+            "receipt": (self.receipt.to_dict() if include_receipt and self.receipt is not None else None),
             "schema_version": self.schema_version,
         }
 
@@ -1665,7 +1680,7 @@ class AttestedProofVerifier:
             corpus_root_cid=self.context.corpus_root_cid,
             revocation_root_cid=self.context.revocation_root_cid,
             context_digest=context_digest,
-            pack_digest=pack.content_digest,
+            pack_digest=pack.selection_digest,
             reasons=tuple(ordered),
         )
         bound = pack.with_receipt(receipt)

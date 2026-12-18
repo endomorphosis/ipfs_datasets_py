@@ -1,5 +1,35 @@
 # Current handoff
 
+## Retain purpose evidence through partial compilation
+
+The compiler now distinguishes a filing from applicability and a decision
+from a purpose cue. Use the original occurrence and the final action when
+checking a purpose clause. Preserve the review requirement when replaying a
+typed norm, even if its saved quality flags once allowed a proof.
+
+Local software verification passed 549 cases, including 13 that failed on
+the prior implementation. The retained waiver and quoted amendment fixtures
+check the current exact reasons for abstaining. A separate six-file
+comparison on the preceding modal compiler revision had the same 54 failures
+before and after the changes, with all 199 earlier passes retained and
+seven new passes. Coordination, exception boundaries and older rendering
+expectations still need separate investigation. These runs made no new
+Lean, training or statutory claims.
+
+## Bind reviews, evidence selections, and source identities
+
+Declared corpus qualification and processing records can support a review.
+Signed V2 and V3 reviewers also need independent process evidence to establish
+semantic eligibility. Proof-corpus receipts now bind the original selection
+digest and exact ordered evidence items; re-verification keeps that selection
+identity while recording the verifier's actual consumer context.
+
+Reviewed retrieval compares equivalent nested U.S. Code subsection spellings
+for TRAIN and held-out overlap while preserving the signed identities.
+Canonical decompilation abstains when unquoted timing inside an opaque object
+would reparse as a rule-level qualifier. The local tests use authored fixtures.
+Independent statutory review and approved operator configuration remain open.
+
 ## Show term overflow in the affected sections
 
 The local entity, integrity and Lean unit software tests passed 142 cases.
@@ -11200,3 +11230,16 @@ Lean verifier v9 recognizes the exact unused-variable warning when the
 identifier is named `axioms`. Exactly one declaration-bound dependency
 report remains required. The frozen fictional v8 receipt stays readable
 for archival use, and current reuse requires the v9 verifier identity.
+
+### Reuse bounded JSON key widths and respect registered CID alphabets
+
+Parent occurrence replay reuses the measured widths of up to 256 JSON
+keys within one traversal. The same limits still apply before serialization.
+On the authored Parquet fixture with 69 projected records, median CPU
+time for the byte-accounting loop fell from 0.452 to 0.380 seconds.
+The canonical bytes and source bindings were unchanged.
+
+The stock Base32 fast path now checks the actual alphabet and its case
+behavior. A registered permutation uses the library's encoder and
+decoder. The registry test verifies the resulting CID against that
+encoder and confirms that a stock encoding is refused under the override.
