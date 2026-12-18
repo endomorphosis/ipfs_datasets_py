@@ -11200,3 +11200,16 @@ Lean verifier v9 recognizes the exact unused-variable warning when the
 identifier is named `axioms`. Exactly one declaration-bound dependency
 report remains required. The frozen fictional v8 receipt stays readable
 for archival use, and current reuse requires the v9 verifier identity.
+
+### Reuse bounded JSON key widths and respect registered CID alphabets
+
+Parent occurrence replay reuses the measured widths of up to 256 JSON
+keys within one traversal. The same limits still apply before serialization.
+On the authored Parquet fixture with 69 projected records, median CPU
+time for the byte-accounting loop fell from 0.452 to 0.380 seconds.
+The canonical bytes and source bindings were unchanged.
+
+The stock Base32 fast path now checks the actual alphabet and its case
+behavior. A registered permutation uses the library's encoder and
+decoder. The registry test verifies the resulting CID against that
+encoder and confirms that a stock encoding is refused under the override.

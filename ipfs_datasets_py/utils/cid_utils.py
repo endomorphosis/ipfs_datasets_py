@@ -84,8 +84,11 @@ def _cid_string(cid) -> str:
         if type(base) is Multibase:
             encoding = raw.get(base.name)
             standard = _standard_base32()
+            # Encoding equality can compare options without comparing alphabets.
             if (type(encoding) is type(standard)
                     and type(encoding.alphabet) is type(standard.alphabet)
+                    and encoding.alphabet.chars == standard.alphabet.chars
+                    and encoding.alphabet.case_sensitive == standard.alphabet.case_sensitive
                     and encoding == standard):
                 return "b" + b32encode(bytes(cid)).rstrip(b"=").lower().decode("ascii")
     return str(cid)

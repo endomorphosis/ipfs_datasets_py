@@ -448,6 +448,33 @@ def test_cid_formatting_and_validation_follow_a_registered_base32_override() -> 
     assert validate_cid(canonical, codecs=("raw",)) == canonical
 
 
+def test_cid_formatting_and_validation_follow_a_registered_base32_alphabet() -> None:
+    from multiformats.multibase import raw
+
+    data = b"exact source bytes"
+    codecs = ("raw", "dag-json")
+    stock = {codec: _cid_multiformats_reference(data, codec=codec) for codec in codecs}
+    previous = raw.get("base32")
+    alternate = previous.with_alphabet(previous.alphabet.chars[::-1])
+    assert type(alternate) is type(previous)
+    assert type(alternate.alphabet) is type(previous.alphabet)
+    assert alternate.alphabet != previous.alphabet
+
+    raw.register("base32", alternate, overwrite=True)
+    try:
+        for codec in codecs:
+            expected = _cid_multiformats_reference(data, codec=codec)
+            assert expected != stock[codec]
+            assert cid_for_bytes(data, codec=codec) == expected
+            assert validate_cid(expected, codecs=(codec,)) == expected
+    finally:
+        raw.register("base32", previous, overwrite=True)
+
+    for codec in codecs:
+        assert cid_for_bytes(data, codec=codec) == stock[codec]
+        assert validate_cid(stock[codec], codecs=(codec,)) == stock[codec]
+
+
 @pytest.mark.parametrize("codec", ["raw", "dag-json"])
 def test_full_sha256_cid_uses_the_existing_library_parse_once(
     monkeypatch: pytest.MonkeyPatch, codec: str,
