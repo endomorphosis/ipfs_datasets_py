@@ -17,6 +17,13 @@ compilation. The build records separate input identities, theorem counts,
 compiled book and table comparisons, and object hashes. Restore alone
 launches no process.
 
+The list graph in `corpus_index` consumes the three local Lean readers.
+[Check list implications](guides/uscode_source_coordinates.md#checking-necessary-and-sufficient-items)
+with `group-items`. The checked graph keeps all parent links, explicit
+and unspecified connectors, counterexamples and pivotal assignments.
+Use `parts.tsv.gz` for unique counts. The 195,464 whole-item links
+among previously unanchored parts still have open predicate meanings.
+
 [Reproduce the noun experiments](guides/uscode_source_coordinates.md#replaying-the-four-noun-snapshots-offline)
 from manifests pinned outside the downloads. The feedback owner joins
 source alternatives, forecasts, proofs and the policy by original receipt,

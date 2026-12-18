@@ -1799,3 +1799,793 @@ def compare_uslm_quotations(*, source, source_sha256, bodies, bodies_sha256, cac
             legacy_outputs_imported=False,cross_edition_equivalence=False,**_USLM_LIMITS)
     (out/"manifest.json").write_bytes(u.wire(result))
     return result
+
+
+# Implications inside a coordinated expression, conditional on the source
+# grouping. No distribution of an outer obligation or negation is assumed.
+_ITEM_LOGIC = r'''import USCode
+import USCodeNested
+import USCodeEnumerations
+
+namespace USCodeItems
+open USCodeNested LegalRelationalAstPreservation
+set_option autoImplicit false
+
+def same (i k : Nat) : Bool := Nat.beq i k
+
+theorem sameSelf (k : Nat) : same k k = true := by
+  induction k with
+  | zero => rfl
+  | succ k e => exact e
+
+theorem matchesSlot {i k : Nat} (h : same i k = true) : i = k := by
+  induction i generalizing k with
+  | zero =>
+    cases k
+    · rfl
+    · exact Bool.noConfusion h
+  | succ i ih =>
+    cases k
+    · exact Bool.noConfusion h
+    · exact congrArg Nat.succ (ih h)
+
+theorem negated {b : Bool} (h : (!b) = false) : b = true := by
+  cases b
+  · exact Bool.noConfusion h
+  · rfl
+
+def alone (k i : Nat) : Bool := same i k
+def missing (k i : Nat) : Bool := !(alone k i)
+
+theorem project (p : Tree) (s : Option Nat) (v w : Nat → Prop)
+    (e : ∀ i, v i → w i) : p.meaning s v → p.meaning s w := by
+  induction p with
+  | atom i => exact e i
+  | join i b l r hl hr =>
+    rw [Tree.meaning, Tree.meaning, reading, reading]
+    split
+    · exact fun h => ⟨hl h.1,hr h.2⟩
+    · exact fun h => Or.elim h (fun a => .inl (hl a)) (fun a => .inr (hr a))
+
+-- Constructive even when no decision procedure for v is supplied.
+theorem need (p : Tree) (s : Option Nat) (k : Nat) (v : Nat → Prop)
+    (h : p.read s (missing k) = false) : p.meaning s v → v k := by
+  induction p with
+  | atom i =>
+    have hi : i = k := matchesSlot (negated h)
+    cases hi
+    exact id
+  | join i b l r hl hr =>
+    rw [Tree.meaning, reading]
+    rw [Tree.read] at h
+    cases he : op s i b
+    · rw [he] at h
+      cases a : l.read s (missing k) <;> cases z : r.read s (missing k) <;>
+        rw [a,z] at h
+      · exact fun t => Or.elim t (hl a) (hr z)
+      all_goals exact Bool.noConfusion h
+    · rw [he] at h
+      cases a : l.read s (missing k)
+      · exact fun t => hl a t.1
+      · rw [a] at h
+        exact fun t => hr h t.2
+
+theorem enough (p : Tree) (s : Option Nat) (k : Nat) (v : Nat → Prop)
+    (h : p.read s (alone k) = true) (a : v k) : p.meaning s v :=
+  project p s (fun i => alone k i = true) v
+    (fun i hi => (matchesSlot hi : i = k).symm ▸ a)
+    ((reflects p s _).mpr h)
+
+theorem counterNeed (p : Tree) (s : Option Nat) (k : Nat)
+    (h : p.read s (missing k) = true) :
+    p.meaning s (fun i => missing k i = true) ∧ missing k k = false :=
+  ⟨(reflects p s _).mpr h, by unfold missing alone; rw [sameSelf]; rfl⟩
+
+theorem counterEnough (p : Tree) (s : Option Nat) (k : Nat)
+    (h : p.read s (alone k) = false) :
+    alone k k = true ∧ ¬p.meaning s (fun i => alone k i = true) :=
+  ⟨sameSelf _, fun a => Bool.noConfusion (h.symm.trans ((reflects p s _).mp a))⟩
+
+theorem necessaryIff (p : Tree) (s : Option Nat) (k : Nat) :
+    p.read s (missing k) = false ↔ ∀ v, p.meaning s v → v k := by
+  refine ⟨fun h v => need p s k v h, fun a => ?_⟩
+  cases h : p.read s (missing k)
+  · rfl
+  · obtain ⟨yes,no⟩ := counterNeed p s k h
+    exact Bool.noConfusion (no.symm.trans (a _ yes))
+
+theorem sufficientIff (p : Tree) (s : Option Nat) (k : Nat) :
+    p.read s (alone k) = true ↔ ∀ v, v k → p.meaning s v := by
+  refine ⟨fun h v => enough p s k v h, fun a => ?_⟩
+  exact (reflects p s _).mp (a _ (sameSelf k))
+
+variable {E A : Type} (i : Interpretation E A) (x : E) (t : Nat)
+         (name : Nat → String) (p : Tree) (s : Option Nat) (k : Nat)
+
+def Expression : Prop :=
+  relDenote i (p.form name s) (updateEnvironment emptyEnvironment "x" x) t
+
+theorem itemFromGroup (h : p.read s (missing k) = false) :
+    Expression i x t name p s → i.atom (name k) [x] t :=
+  fun y => need p s k _ h ((translation name p s i x t).mp y)
+
+theorem groupFromItem (h : p.read s (alone k) = true) :
+    i.atom (name k) [x] t → Expression i x t name p s :=
+  fun y => (translation name p s i x t).mpr (enough p s k _ h y)
+
+theorem definitionElim {Head : Prop} (bound : Head → Expression i x t name p s)
+    (h : p.read s (missing k) = false) : Head → i.atom (name k) [x] t :=
+  fun y => itemFromGroup i x t name p s k h (bound y)
+
+theorem definitionIntro {Head : Prop} (bound : Expression i x t name p s → Head)
+    (h : p.read s (alone k) = true) : i.atom (name k) [x] t → Head :=
+  fun y => bound (groupFromItem i x t name p s k h y)
+
+-- The two one-sided readings only conflict on a shared active assignment.
+theorem disagreement {Head : Prop} (yes : Expression i x t name p s → Head)
+    (no : Expression i x t name p s → ¬Head)
+    (h : p.read s (alone k) = true) (a : i.atom (name k) [x] t) : False :=
+  (definitionIntro i x t name p s k no h a) (definitionIntro i x t name p s k yes h a)
+
+theorem commonOff {Head : Prop} (off : ¬Expression i x t name p s) :
+    (Expression i x t name p s → Head) ∧ (Expression i x t name p s → ¬Head) :=
+  ⟨fun h => False.elim (off h),fun h => False.elim (off h)⟩
+
+def put (v : Nat → Bool) (id : Nat) (b : Bool) (j : Nat) := if same j id then b else v j
+
+theorem pivotal (v : Nat → Bool) (lo : p.read s (put v k false) = false)
+    (hi : p.read s (put v k true) = true) :
+    (∀ j, j ≠ k → put v k false j = put v k true j) ∧
+    ¬p.meaning s (fun j => put v k false j = true) ∧
+     p.meaning s (fun j => put v k true j = true) := by
+  refine ⟨?_, fun z => Bool.noConfusion (lo.symm.trans ((reflects p s _).mp z)), (reflects p s _).mpr hi⟩
+  intro j hj
+  unfold put
+  split
+  · rename_i h
+    exact False.elim (hj (matchesSlot h))
+  · rfl
+
+def layouts : String := include_str "layouts.tsv"
+end USCodeItems
+'''
+
+
+def _item_proofs():
+    paths = {"USCodeItems." + t: "USCodeItems.lean" for t in
+             re.findall(r"^theorem (\w+)", _ITEM_LOGIC, re.M)}
+    return _ITEM_LOGIC + "".join("#print axioms " + n + "\n" for n in paths), paths
+
+
+def _item_reader():
+    """Reuse the three original source decoders. Never execute archived reader code."""
+    from . import uscode_definitions as d
+
+    def between(text, start, stop):
+        return text[text.index(start):text.index(stop, text.index(start))]
+
+    def selector(text, name):
+        return between(text, "def formulaIds", "def observeList").replace("formulaIds", name)
+
+    nested = d._NESTED_READBACK
+    flat = d._LIST_READBACK
+    enum = d._ENUM_READBACK
+    reader = nested.split("def compareControl")[0].replace("import USCodeNested", "import USCodeItems")
+    reader += between(nested, "def inspectBody", "def main")
+    reader += selector(flat, "flatIds")
+    reader += between(flat, "def recoverRow", "def main").replace("formulaIds", "flatIds")
+    reader += selector(enum, "extraIds")
+    reader += between(enum, "def recoverDescription", "def main").replace("formulaIds", "extraIds")
+    return reader + r'''
+
+def shallow (n : Nat) : Option Outline := do
+  guard (2 ≤ n && n ≤ 64)
+  let mut body := Tree.atom 1
+  let mut kids := #[]
+  for j in [1:n+1] do
+    kids := kids.push j
+    if j > 1 then body := .join 0 true body (.atom j)
+  let mut tree := #[⟨0,n,kids,true,0,0,body⟩]
+  for j in kids do
+    tree := tree.push ⟨j,j,#[],false,0,0,.atom j⟩
+  return tree
+
+-- Siblings take the neutral value of their nearest common operator.
+-- This is a witness for one occurrence, including when neither
+-- implication holds in general.
+def neutral (tree : Outline) (s : Option Nat) (k : Nat) : Option (Array Bool) := do
+  let mut input := Array.replicate tree.size false
+  for v in tree do
+    if v.key < k && k ≤ v.endpoint then
+      for child in v.kids do
+        let z ← tree[child]?
+        if k < child || z.endpoint < k then
+          for j in [child:z.endpoint+1] do
+            input := input.set! j (op s v.key v.conj)
+  return input
+
+def classify (tree : Outline) (b : Bool) : Option String := do
+  let top ← tree[0]?
+  let site := if b == top.conj then none else some 0
+  let p := top.body
+  let formula := p.form slotOf site
+  let leaves := tree.filter (·.kids.isEmpty)
+  let agrees := fun (pred : Nat → Bool) =>
+    let bits := tree.map (fun v => pred v.key)
+    evaluate (constantFacts bits false) formula 0 == p.read site pred
+  guard (leaves.size ≥ 2 && agrees (fun _ => false) && agrees (fun _ => true))
+  let mut rows := #[]
+  for v in leaves do
+    let k := v.key
+    let marks ← neutral tree site k
+    let base := fun (j : Nat) => marks[j]?.getD false
+    let lo := USCodeItems.put base k false
+    let hi := USCodeItems.put base k true
+    let minus := USCodeItems.missing k
+    let plus := USCodeItems.alone k
+    guard (agrees lo && agrees hi && agrees minus && agrees plus &&
+           !p.read site lo && p.read site hi)
+    let pair := encodeBit (!p.read site minus) ++ encodeBit (p.read site plus)
+    let bits := String.join (leaves.toList.map fun j => encodeBit (lo j.key))
+    rows := rows.push (s!"{k}:{pair}:{bits}")
+  return String.intercalate "," rows.toList
+
+abbrev ShapeMap := Std.HashMap String Outline
+abbrev TaskMap := Std.HashMap String (Array (String × List String))
+
+def registry : IO (ShapeMap × TaskMap) := do
+  let mut tasks : TaskMap := {}
+  let mut shapes : ShapeMap := {}
+  for (lane,payload) in [("F",USCodeCoordination.data), ("N",USCodeNested.data),
+                         ("E",USCodeEnumerations.data)] do
+    for source in payload.toSlice.split '\n' do
+      if source.isEmpty then continue
+      let row := source.toString.splitOn "\t"
+      match row with
+      | ["S",key,w] =>
+        let some vertices := outline w | throw (IO.userError "invalid tree")
+        if lane != "N" || shapes.contains key then throw (IO.userError "duplicate shape")
+        shapes := shapes.insert key vertices
+      | "L" :: member :: _ | "X" :: member :: _ =>
+        tasks := tasks.alter member (fun rows => some ((rows.getD #[]).push (lane,row)))
+      | "C" :: _ | "W" :: _ | "E" :: _ => continue
+      | _ => throw (IO.userError "unexpected compiled request")
+  return (shapes,tasks)
+
+def attached (shapes : ShapeMap) (parts : Array Segment) (lane : String)
+    (row : List String) : Option String := do
+  let kind :: member :: base :: _ := row | none
+  let id := member ++ ":" ++ base
+  let (key,method,answer) ← match lane with
+    | "F" => do
+      let sizes ← row[5]?
+      some ("f" ++ toString ((sizes.splitOn ",").length - 1),"intro",← recoverRow parts row)
+    | "N" => do
+      let key ← row[3]?
+      let tree ← shapes[key]?
+      some (key,if kind == "X" then "opaque" else "intro",← inspectBody tree parts row)
+    | "E" => do
+      let n ← row[6]?
+      some ("f" ++ n, ← row[7]?, ← recoverEnumeration parts row)
+    | _ => none
+  let tree ← shapes[key]?
+  let root ← tree[0]?
+  let mut fields := answer.splitOn "\n"
+  if lane == "N" then
+    guard (fields.head? == some (String.intercalate "\t" ["T",id,key]))
+    fields := fields.drop 1
+  let sig ← if kind == "X" then
+      some [id,"-","-",wordOf root.conj,"-","-","-"]
+    else do
+      let front ← fields.head?
+      let "L" :: info := front.splitOn "\t" | none
+      guard (info.head? == some id)
+      some (info.take 7)
+  if kind != "X" then fields := fields.drop 1
+  let mut lines := #[String.intercalate "\t" (["G",lane,key,method] ++ sig)]
+  guard (fields.length == tree.size || (lane == "E" && fields.length == tree.size+1))
+  for piece in fields do
+    let "B" :: info := piece.splitOn "\t" | none
+    guard (info.length == 9)
+    lines := lines.push (String.intercalate "\t" (["B"] ++ info.take 7))
+  return String.intercalate "\n" lines.toList
+
+def main : IO Unit := do
+  let (nested,rows) ← registry
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut shapes := nested
+    let mut groups := rows
+    let mut listed : Std.HashMap String Bool := {}
+    for word in USCodeItems.layouts.toSlice.split '\n' do
+      if word.isEmpty then continue
+      let key := word.toString
+      if listed.contains key then throw (IO.userError "duplicate layout")
+      listed := listed.insert key true
+      if key.startsWith "f" then
+        let some n := (key.drop 1).toString.toNat? | throw (IO.userError "missing arity")
+        let some flat := shallow n | throw (IO.userError "invalid arity")
+        shapes := shapes.insert key flat
+      let some tree := shapes[key]? | throw (IO.userError "missing layout")
+      let some left := classify tree true | throw (IO.userError ("conjunction " ++ key))
+      let some right := classify tree false | throw (IO.userError ("disjunction " ++ key))
+      h.putStrLn (String.intercalate "\t" ["S",key,left,right])
+    unless listed.size == shapes.size do throw (IO.userError "undispatched layout")
+    for book in books do
+      let parts ← book.foldM #[] appendPart
+      for (lane,line) in groups.getD book.member #[] do
+        let some result := attached shapes parts lane line |
+          throw (IO.userError ("invalid item binding " ++ String.intercalate ":" (line.take 3)))
+        h.putStrLn result
+      groups := groups.erase book.member
+      IO.println book.member
+    unless groups.isEmpty do throw (IO.userError "extra members")
+'''
+
+
+_ITEM_FAMILIES = (("F", "coordinated", "lists.tsv"), ("N", "trees", "nested.tsv"),
+                  ("E", "enumerated", "enumerations.tsv"))
+_ITEM_SCHEMA = "legal-uslm-group-items/v1"
+
+
+def _item_shape(layout):
+    """Decode the recorded n-ary outline. Preserve each local operator."""
+    from . import legal_relational_contrast as contrast
+    from .uscode_uslm import require
+
+    shape = []
+    for segment in layout.split(","):
+        if segment == "0":
+            shape.append((0, ""))
+            continue
+        n, flag, a, b = segment.split(".")
+        require(flag in ("0", "1") and a != b and a.isdecimal() and b.isdecimal(),
+                "invalid local selector")
+        shape.append((int(n), "and" if flag == "1" else "or"))
+    children = contrast._branch_children(shape)
+    return tuple(shape), children
+
+
+def _flat_items(count):
+    from .uscode_uslm import require
+    require(type(count) is int and 2 <= count <= 64, "unsupported group width")
+    return (((count, "and"),) + ((0, ""),)*count,
+            {0: tuple(range(1, count+1)), **{k: () for k in range(1, count+1)}})
+
+
+def _item_cases(shape, children, join):
+    """An all-AND path is necessary, an all-OR path sufficient. Test both converses.
+
+    The proof reader evaluates each tree on Boolean inputs. Here use the
+    independent path criterion and find a pivotal context from ancestor paths.
+    """
+    from .uscode_uslm import require
+
+    require(join in ("and", "or"), "unknown reading")
+    leaves = [j for j in range(len(shape)) if not children[j]]
+    op = {i: (join if i == 0 else s) == "and" for i, (_, s) in enumerate(shape)}
+    paths = {0: ()}
+    for i in range(len(shape)):
+        for child in children[i]:
+            require(i < child and child not in paths, "duplicate item occurrence")
+            paths[child] = paths[i] + (i,)
+    require(len(paths) == len(shape) and len(leaves) >= 2, "disconnected item group")
+
+    def neutral(i, j):
+        if i == j:
+            return "0"
+        # The shared ancestor farthest from the root controls this sibling.
+        branch = next(k for k in reversed(paths[i]) if k in paths[j])
+        return str(int(op[branch]))
+
+    return {k: (int(all(op[i] for i in paths[k])), int(not any(op[i] for i in paths[k])),
+                "".join(neutral(k, other) for other in leaves)) for k in leaves}
+
+
+def _item_layout(key, shape, children):
+    from .uscode_definitions import _tsv
+    results = {join: _item_cases(shape, children, join) for join in ("and", "or")}
+    columns = [",".join(f"{k}:{need}{enough}:{bits}" for k, (need, enough, bits) in cases.items())
+               for cases in results.values()]
+    return _tsv("S", key, *columns), results
+
+
+def _item_archive(local):
+    """Require all three exact native readbacks and their matching inputs."""
+    from pathlib import Path
+    from . import uscode_definitions as d, uscode_uslm as u
+    from .uscode_uslm import require, sha, wire, file_sha
+
+    base, _, index, files = u._snapshot_plan(local["proof"], local["proof_sha256"])
+    require(local["proof_sha256"] == d._USLM_PROOF_SOURCE and sha(wire(index)) == d._USLM_PROOF_INDEX,
+            "different item corpus")
+    sources = {}
+    for lane, role, name in _ITEM_FAMILIES:
+        directory = Path(index["inputs"][role]["path"]).parent
+        req = str(directory / name)
+        obs = str(directory / "observed.tsv")
+        captured = local["rebuilt"] / role / "observed.tsv"
+        require(file_sha(base / req) == files[req]["sha256"] and
+                file_sha(captured) == files[obs]["sha256"], "changed list jobs or responses")
+        sources[lane] = (base / req, captured)
+    return sources
+
+
+def _item_layouts(sources):
+    """Keep all registered layouts, including both root interventions per shape."""
+    from .uscode_uslm import require
+    layouts = {}
+    for lane, (path, _) in sources.items():
+        with path.open("rb") as stream:
+            for line in stream:
+                if line.startswith(b"S\t"):
+                    _, key, shape = line.decode().removesuffix("\n").split("\t")
+                    require(lane == "N" and re.fullmatch(r"n[0-9]+", key) and key not in layouts,
+                            "invalid branch label")
+                    layouts[key] = _item_shape(shape)
+                elif line.startswith((b"L\t", b"X\t")):
+                    fields = line.decode().removesuffix("\n").split("\t")
+                    if lane == "N":
+                        require(fields[3] in layouts, "unregistered item layout")
+                    else:
+                        count = len(fields[5].split(","))-1 if lane == "F" else int(fields[6])
+                        key = f"f{count}"
+                        if key not in layouts:
+                            layouts[key] = _flat_items(count)
+    return layouts
+
+
+def _item_groups(lane, paths, layouts):
+    """Zip one original request stream to its recompiled occurrence records."""
+    from .uscode_uslm import require
+
+    def records(path, kinds):
+        with path.open("rb") as stream:
+            for raw in stream:
+                if raw[:2] in kinds:
+                    yield raw.decode().removesuffix("\n").split("\t")
+
+    observations = records(paths[1], (b"L\t", b"T\t", b"B\t"))
+    for row in records(paths[0], (b"L\t", b"X\t")):
+        kind, member, start, *rest = row
+        n = int(start)
+        site = member + ":" + start
+        if lane == "N":
+            key = rest.pop(0)
+            require(next(observations, None) == ["T", site, key], "different tree root")
+        label, ids, stops, *rest = rest
+        ends = [int(s) for s in stops.split(",")]
+        method = "intro"
+        if lane == "E":
+            count, method, *rest = rest
+            key = "f" + count
+            require(method in ("group", "intro", "description", "continuation"), "bad item mapping")
+        elif lane == "F":
+            key = "f" + str(len(ends)-1)
+        shape, _ = layouts[key]
+        require(len(ends) == len(shape) or (lane == "E" and len(ends) == len(shape)+1),
+                "extent differs from item group")
+        if kind == "X":
+            require(lane == "N" and (label, ids) == ("-", "-") and not rest, "unexpected opaque lead")
+            method = "opaque"
+            lead = [site, label, ids, shape[0][1], "-", "-", "-"]
+        else:
+            response = next(observations, ())
+            require(len(rest) == 6 and len(response) == (21 if lane == "E" else 18)
+                    and response[:4] == ["L", site, label, ids]
+                    and (lane != "E" or response[-3] == method), "different item parent")
+            lead = response[1:8]
+        require(lead[3] in ("and", "or") or (not lead[3] and lane == "E"), "unsupported group connective")
+        require(lane != "N" or lead[3] == shape[0][1], "different root operator")
+        blocks = []
+        for i, stop in enumerate(ends):
+            piece = next(observations, ())
+            require(len(piece) == 10 and piece[:2] == ["B", f"{member}:{n+i}"] and
+                    int(piece[6]) == stop == len(piece[8]) and int(piece[7]) == len(piece[8].encode()),
+                    "shifted item boundary")
+            blocks.append(piece)
+        yield member, n, key, method, lead, blocks
+    require(next(observations, None) is None, "unused group readback")
+
+
+def _item_position(index, shape):
+    if not index:
+        return "lead"
+    if index == len(shape):
+        return "continuation"
+    return "branch" if shape[index][0] else "item"
+
+
+def _item_book(member, streams, layouts, cases, counts, expected, edges):
+    """Keep graph edges by group identity. A single block can have multiple parents."""
+    from collections import defaultdict
+    from .uscode_definitions import _tsv
+    from .uscode_uslm import require
+
+    blocks = defaultdict(list)
+    seen = set()
+    for lane, by_member in streams.items():
+        batches = next(by_member, None)
+        if batches is None:
+            continue
+        if batches[0] != member:
+            streams[lane] = _prepend_batch(batches, by_member)
+            continue
+        for _, base, key, method, lead, pieces in batches[1]:
+            require((lane, base) not in seen, "duplicate item group")
+            seen.add((lane, base))
+            counts["groups"] += 1
+            counts["groups:" + lane] += 1
+            counts["mapping:" + method] += 1
+            counts["family:" + (method if method in ("group", "opaque") else lead[4])] += 1
+            expected.extend(_tsv("G", lane, key, method, *lead))
+            join = lead[3]
+            counts["missing_connector"] += not join
+            shape, _ = layouts[key]
+            for i, piece in enumerate(pieces):
+                expected.extend(_tsv(*piece[:8]))
+                role = _item_position(i, shape)
+                left = cases[key]["and"].get(i)
+                right = cases[key]["or"].get(i)
+                flags = tuple("".join(map(str, v[:2])) if v else "-" for v in (left, right))
+                require((role == "item") == (left is not None and right is not None), "uncovered leaf")
+                value = flags[0] if join == "and" else flags[1] if join == "or" else "-"
+                if role == "item":
+                    counts["pair:" + value] += 1
+                    counts["different_on_flip"] += left[:2] != right[:2]
+                    counts["ambiguous_pair"] += not join and left[:2] != right[:2]
+                    counts["pivots"] += 2
+                counts["blocks_with_repetition"] += 1
+                counts["positions:" + role] += 1
+                # A blank source operator has two hypotheses and no selected result.
+                edge = (lane, base, key, method, lead[1], lead[2], *lead[3:], i, role, *flags, value)
+                blocks[base+i].append((piece, edge))
+                edges.write(_tsv(member, base+i, *edge))
+    return blocks
+
+
+def _prepend_batch(batch, batches):
+    yield batch
+    yield from batches
+
+
+def _item_block(member, block, row, text, parts, sites, ledger, counts, target):
+    """Bind exactly one whole nonblank part to a leaf if the block is not subdivided.
+
+    Multiple list parents remain separate graph edges. A fragment must cover
+    the whole item including its connector before it gets even this conditional
+    occurrence-level link.
+    """
+    from .uscode_definitions import _tsv
+    from .uscode_uslm import require
+
+    leaves = []
+    for piece, edge in sites:
+        require(piece[1] == f"{member}:{block}" and
+                tuple(map(int, piece[2:6])) == parts[0][1:5] and text == piece[8] + piece[9],
+                "item from a different source occurrence")
+        require(len(edge) == 15 and block == edge[1] + edge[10] and
+                edge[-4] in ("item", "lead", "branch", "continuation"), "shifted item edge")
+        if edge[-4] == "item":
+            leaves.append(edge)
+    require(not sites or (row["owner"] and not row["status_in_path"]), "inactive group")
+    counts["blocks"] += 1
+    counts["linked_blocks"] += bool(sites)
+    counts["multiple_parents"] += len(sites) > 1
+    for part in parts:
+        if part[7] not in ("s", "f"):
+            continue
+        offset = part[5]
+        record = next(ledger, b"").decode().removesuffix("\n").split("\t")
+        require(len(record) == 7 and record[:3] == [member, str(block), str(offset)], "different part address")
+        mask, q = map(int, record[3:5])
+        require(mask >= 0 and q >= 0, "invalid prior links")
+        prior = bool(mask or q or record[6] == "candidate")
+        counts["parts"] += 1
+        counts["prior_direct"] += bool(mask)
+        counts["prior_union"] += prior
+        whole = len(parts) == 1 and offset == 0 and text == "".join(part[8:11])
+        # Do not attribute a multi-part item, surrounding clause or collective
+        # meaning to one constituent. The text after the cut is punctuation.
+        if not sites:
+            why = "outside"
+        elif not leaves:
+            why = "context"
+        elif not whole:
+            why = "subpart"
+        else:
+            why = "leaf"
+            flags = {v[-1] for v in leaves}
+            certain = len(flags) == 1 and "-" not in flags
+            named = any(v[3] not in ("group", "opaque") for v in leaves)
+            status = ("explicit:" + next(iter(flags)) if certain else "alternatives")
+            counts["leaf:" + status] += 1
+            counts["leaf_with_parent_program"] += named
+            if not prior:
+                counts["open_leaf:" + status] += 1
+                counts["open_leaf_with_parent_program"] += named
+                counts["open_leaf_multiple_parents"] += len(leaves) > 1
+        counts["scope:" + why] += 1
+        if not prior:
+            counts["open:" + why] += 1
+        target.write(_tsv(member, block, offset, int(prior), why, len(sites), len(leaves)))
+
+
+def _item_sweep(local, opt, nominal, out):
+    import gzip
+    from collections import Counter
+    from itertools import groupby
+    from . import uscode_definitions as d, uscode_uslm as u
+    from .uscode_uslm import file_sha, require, wire
+
+    sources = _item_archive(local)
+    layouts = _item_layouts(sources)
+    streams = {lane: groupby(_item_groups(lane, paths, layouts), key=lambda r: r[0])
+               for lane, paths in sources.items()}
+    table = b"".join(d._tsv(n) for n in sorted(layouts))
+    (out / "layouts.tsv").write_bytes(table)
+    expected, cases = bytearray(), {}
+    for key, (shape, children) in sorted(layouts.items()):
+        line, cases[key] = _item_layout(key, shape, children)
+        expected.extend(line)
+    prior = local["nominals"] / "parts.tsv.gz"
+    require(file_sha(prior) == nominal["files"]["parts.tsv.gz"], "shifted part ledger")
+    members = {}
+    src = d._modal_sources(opt)
+    books = groupby(d._nominal_contexts(opt, src), key=lambda x: x[0].member)
+    with gzip.open(prior, "rb") as ledger, d._gzip_output(out / "parts.tsv.gz") as parts, \
+            d._gzip_output(out / "edges.tsv.gz") as edges:
+        for entry in src.header("bodies")["members"]:
+            member = entry["member"]
+            n = entry["counts"].get("blocks", 0)
+            key, book = next(books, (None, ())) if n else (member, ())
+            require(key == member and member not in members, "shifted or repeated source book")
+            counts = members[member] = Counter(blocks=0)
+            sites = _item_book(member, streams, layouts, cases, counts, expected, edges)
+            for ctx, _, pieces in book:
+                block = ctx.row["block"]
+                _item_block(member, block, ctx.row, ctx.row["text"], pieces,
+                            sites.pop(block, []), ledger, counts, parts)
+            require(not sites and counts["blocks"] == n, "block outside source book")
+        require(next(books, None) is None and next(ledger, None) is None and
+                all(next(g, None) is None for g in streams.values())
+                and tuple(members) == u.member_names(), "unfinished item ledger")
+    totals = Counter()
+    for title in members.values():
+        totals.update(title)
+    totals["layouts"] = len(layouts)
+    totals["layout_item_pairs"] = sum(len(y) for x in cases.values() for y in x.values())
+    totals["rows"] = totals["layouts"] + totals["groups"] + totals["blocks_with_repetition"]
+    totals["open_without_whole_leaf"] = sum(totals["open:" + k] for k in ("outside", "subpart", "context"))
+    parent = nominal["counts"]
+    require(totals["parts"] == parent["parts"] and totals["prior_direct"] == parent["direct_after"] and
+            totals["prior_union"] == parent["partial_union"] and
+            totals["open_without_whole_leaf"] + totals["open:leaf"] == parent["remaining_no_anchor"] and
+            totals["rows"] == expected.count(b"\n") and totals["pivots"] == 2*totals["positions:item"] and
+            0 < totals["scope:leaf"] <= totals["positions:item"] and
+            sum(totals["scope:" + k] for k in ("outside", "subpart", "context", "leaf")) == totals["parts"],
+            "inconsistent item accounting")
+    meta = {
+        "members": members, "counts": totals,
+        "edges": ["member", "block", "lane", "base", "layout", "method", "label", "program_indices", "join",
+                  "family", "mode", "qualifier", "position", "role", "and", "or", "source"],
+        "parts": ["member", "block", "offset", "prior", "scope", "parents", "leaves"],
+        "pair": ["necessary", "sufficient"],
+        "lanes": {k: v for k, v, _ in _ITEM_FAMILIES},
+    }
+    (out / "summary.json").write_bytes(wire(meta))
+    return {name: file_sha(out/name) for name in ("summary.json", "edges.tsv.gz", "parts.tsv.gz", "layouts.tsv")}, \
+        table, bytes(expected), dict(totals)
+
+
+_ITEM_FILES = frozenset(("summary.json", "edges.tsv.gz", "parts.tsv.gz", "layouts.tsv"))
+_ITEM_OPEN = ("downloaded_objects_loaded", "independent_review_required", "credited_as_complete_clause",
+              "modal_distribution_assumed", "source_conflict_asserted", "collective_reading_eliminated",
+              "whole_parse_verified", "leaf_predicates_interpreted")
+
+
+def _item_producers():
+    """Bind the graph and its Lean reader separately from unrelated lexical indexes."""
+    import inspect
+    from pathlib import Path
+    from . import uscode_definitions as d
+    from .uscode_uslm import sha, wire, file_sha
+
+    functions = (_item_proofs, _item_reader, _item_shape, _flat_items, _item_cases, _item_layout,
+                 _item_archive, _item_layouts, _item_groups, _item_position, _item_book, _prepend_batch,
+                 _item_block, _item_sweep, _item_parents, _item_recheck, build_group_items,
+                 local_group_items, _item_producers)
+    return {**d._nominal_producers(), d.__name__: file_sha(Path(d.__file__)),
+            __name__: sha(wire([_ITEM_SCHEMA, _ITEM_FAMILIES, _ITEM_LOGIC, sorted(_ITEM_FILES),
+                                _ITEM_OPEN, *[inspect.getsource(f) for f in functions]]))}
+
+
+def _item_parents(local, out=None):
+    from . import uscode_definitions as d, uscode_proof_feedback as feedback
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    from .uscode_uslm import require
+
+    if out is not None:
+        target = custody._canonical(out, existing=False)
+        require(not target.exists() and all(p != target and p not in target.parents for p in
+                (custody._canonical(local[name], directory=True)
+                 for name in ("nominals", "proof", "rebuilt", "coordinates", "projections"))),
+                "separate group output required")
+    nominal, opt = d.local_nominals(**local)
+    objects, exe, binaries = feedback._noun_compiler(local)
+    parent = {key: local[key] for key in ("nominals_sha256", "proof_sha256", "rebuilt_sha256",
+                                           "coordinates_sha256", "projections_sha256")}
+    parent.update(toolchain=nominal["toolchain"], source_archive_sha256=nominal["source_archive_sha256"])
+    return nominal, opt, parent, objects, exe, binaries
+
+
+def _item_recheck(header, generated, names, source, reader):
+    from .uscode_uslm import require, sha, wire
+
+    files, table, expected, counts = generated
+    replay = header["dispatch"]
+    require(set(files) == _ITEM_FILES and files == header["files"] and sha(table) == files["layouts.tsv"]
+            and wire(counts) == wire(header["counts"]) and counts["rows"] == replay["rows"] == expected.count(b"\n")
+            and sha(expected) == replay["observed_sha256"] == replay["expected_sha256"]
+            and sha(source.encode()) == header["source_sha256"] and sha(wire(names)) == header["theorems_sha256"]
+            and sha(reader.encode()) == replay["source_sha256"] and all(header[k] is False for k in _ITEM_OPEN),
+            "different item proof or coverage")
+
+
+def build_group_items(*, out, **local):
+    """Check root implications, pivotal assignments and source addresses in all three list archives."""
+    from . import uscode_definitions as d, uscode_uslm as u
+    from .uscode_uslm import require, file_sha, wire
+
+    producers = _item_producers()
+    nominal, opt, parent, objects, exe, binaries = _item_parents(local, out)
+    out.mkdir(parents=True, exist_ok=False)
+    source, names = _item_proofs()
+    reader = _item_reader()
+    generated = _item_sweep(local, opt, nominal, out)
+    files, table, expected, counts = generated
+    build = d._import_local({**objects, "layouts.tsv": table}, source, names, executable=exe,
+                            binaries=binaries, module="USCodeItems", out=out)
+    replay = (d._compiled_replay(objects, receipt=build, script_source=reader, expected=expected,
+                                 out=out, executable=exe) if build["passed"] else {"passed": False})
+    u._stage_checked_files(out, files, keep=False)
+    require(_item_producers() == producers and all(local[k+"_sha256"] == file_sha(local[k]/"receipt.json")
+            for k in ("nominals", "rebuilt")), "changed upstream items")
+    result = {**build, **parent, **d._LIMITS, **dict.fromkeys(_ITEM_OPEN, False),
+              "schema": _ITEM_SCHEMA, "objects": len(objects), "producers": producers,
+              "files": files, "counts": counts, "dispatch": replay, "import_passed": build["passed"],
+              "passed": build["passed"] and replay["passed"] and replay["rows"] == counts["rows"]}
+    if result["passed"]:
+        _item_recheck(result, generated, names, source, reader)
+    (out / "receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_group_items(*, items, items_sha256, **local):
+    """Reconstruct every selector and part. Return locally checked imports and the pinned report."""
+    from tempfile import TemporaryDirectory
+    from . import uscode_definitions as d
+    from .uscode_uslm import require, file_sha
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    directory = custody._canonical(items, directory=True)
+    for name in (*_ITEM_FILES, "USCodeItems.lean", "USCodeItems.olean", "Replay.lean", "theorems.json",
+                 "observed.tsv", "replay.json", "process.json", "receipt.json"):
+        custody._canonical(directory / name)
+    header = d._pinned_json(directory / "receipt.json", items_sha256)
+    require(header["producers"] == _item_producers() and set(header["files"]) == _ITEM_FILES
+            and set(header["compiled"]) == {"USCodeItems.olean"}, "wrong group producer")
+    nominal, opt, parent, objects, exe, binaries = _item_parents(local)
+    receipt = d._checked_capture(directory, items_sha256, parent=parent, schema=_ITEM_SCHEMA,
+                                 module="USCodeItems", binaries=binaries, inputs=objects)
+    require(receipt == header and d._rebuild_process(directory/"process.json", receipt["process_sha256"],
+            [str(exe), "./USCodeItems.lean", "-o", "USCodeItems.olean"]) == receipt["native_seconds"]
+            and d._rebuild_process(directory/"replay.json", receipt["dispatch"]["process_sha256"],
+            [str(exe), "--run", "Replay.lean"], reader=True) == receipt["dispatch"]["seconds"],
+            "different group executions")
+    source, names = _item_proofs()
+    with TemporaryDirectory(prefix="uslm-check-items-") as scratch:
+        from pathlib import Path
+        _item_recheck(header, _item_sweep(local, opt, nominal, Path(scratch)), names, source, _item_reader())
+    require(file_sha(directory/"receipt.json") == items_sha256 and _item_producers() == header["producers"],
+            "group producer or receipt changed")
+    return receipt, objects, exe

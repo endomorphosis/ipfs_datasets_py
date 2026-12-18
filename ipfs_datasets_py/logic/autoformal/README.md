@@ -9,6 +9,12 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Check list implications](docs/guides/uscode_source_coordinates.md#checking-necessary-and-sufficient-items)
+with `group-items`. The checked graph keeps all parent links, explicit
+and unspecified connectors, counterexamples and pivotal assignments.
+Use `parts.tsv.gz` for unique counts. The 195,464 whole-item links
+among previously unanchored parts still have open predicate meanings.
+
 [Check noun predictions](docs/guides/uscode_source_coordinates.md#checking-noun-predictions-with-alternative-proofs)
 using two checked proofs, the training cache and a frozen evaluation.
 The scores distinguish free generation, constrained ranking and the

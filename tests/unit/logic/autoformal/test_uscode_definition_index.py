@@ -285,3 +285,160 @@ def test_exact_definition_links_reuse_every_same_frame_or_outer_spelling():
     labels[exact["lookups"][0]]["definition_ids"]*=2
     with pytest.raises(ValueError,match="repeated"):
         links()
+
+
+@pytest.mark.parametrize("layout", [2, 5, "2.1.3.6,0,2.0.3.6,0,0",
+                                    "2.0.3.6,2.1.3.6,0,0,2.0.3.6,0,0",
+                                    "3.1.4.8,0,2.0.3.6,2.1.3.6,0,0,0,0"])
+@pytest.mark.parametrize("op", ["or", "and"])
+def test_group_items_agree_with_all_worlds_and_retain_pivots(layout, op):
+    from itertools import product
+
+    shape, children = ci._flat_items(layout) if isinstance(layout, int) else ci._item_shape(layout)
+    bits = ci._item_cases(shape, children, op)
+    def value(k, env):
+        if not children[k]:
+            return env[k]
+        branch = op if k == 0 else shape[k][1]
+        return (all if branch == "and" else any)(value(j, env) for j in children[k])
+
+    leaves = [i for i in range(len(shape)) if not children[i]]
+    worlds = [dict(zip(leaves, w, strict=True)) for w in product((0, 1), repeat=len(leaves))]
+    assert list(bits) == leaves
+    for k, (necessary, sufficient, trace) in bits.items():
+        assert necessary == all(not value(0, v) or v[k] for v in worlds)
+        assert sufficient == all(not v[k] or value(0, v) for v in worlds)
+        low = dict(zip(leaves, map(int, trace), strict=True))
+        assert low[k] == 0 and not value(0, low)
+        assert value(0, {**low, k: 1})
+
+
+def test_group_item_mixed_need_neither_but_still_respond():
+    shape, children = ci._item_shape("2.1.3.6,0,2.0.3.6,0,0")
+    line, cases = ci._item_layout("n0", shape, children)
+    assert cases["and"][1] == (1, 0, "011")
+    assert cases["and"][3] == (0, 0, "100")
+    assert cases["or"][3] == (0, 1, "000")
+    assert b"2:" not in line
+    with pytest.raises(ValueError):
+        ci._item_cases(shape, children, "")
+    for malformed in ("2.1.0.1,0,0", "3.0.3.3,0,2.0.3.6,0,0,0",
+                      "2.1.3.6,0,2.0.3.6,0", "2.2.3.6,0,2.0.3.6,0,0"):
+        with pytest.raises(ValueError):
+            ci._item_shape(malformed)
+    for n in (True, 1, 65):
+        with pytest.raises(ValueError):
+            ci._flat_items(n)
+
+
+def _item_fixture(tmp_path):
+    from ipfs_datasets_py.logic.autoformal.uscode_definitions import _tsv
+
+    req, obs = tmp_path / "enum.tsv", tmp_path / "answer.tsv"
+    req.write_bytes(_tsv("L", "usc01.xml", 1, "g0", "1,2,3", "4,4,5,4", 2, "group", *([0]*6)))
+    lead = _tsv("L", "usc01.xml:1", "g0", "1,2,3", "", "definition", "equivalence", "",
+                *([""] * 10), "group", "", "")
+    texts = ["Test", "café", "pears", "tail"]
+    rows = [_tsv("B", f"usc01.xml:{i}", j, 4, 10, 15, len(t), len(t.encode()), t, "")
+            for i, (j, t) in enumerate(zip((1, 2, 3, 1), texts, strict=True), 1)]
+    obs.write_bytes(lead+b"".join(rows))
+    data = {"E": (req, obs)}
+    shapes = ci._item_layouts(data)
+    return req, obs, shapes
+
+
+def test_item_links_keep_ambiguous_join_and_no_program_for_anonymous_parent(tmp_path):
+    from itertools import groupby
+    from io import BytesIO
+    from collections import Counter
+
+    req, obs, shapes = _item_fixture(tmp_path)
+    groups = ci._item_groups("E", (req, obs), shapes)
+    result, counts, edges = bytearray(), Counter(), BytesIO()
+    cases = {"f2": ci._item_layout("f2", *shapes["f2"])[1]}
+    by_lane = {"E": groupby(groups, key=lambda row: row[0])}
+    sites = ci._item_book("usc01.xml", by_lane, shapes, cases, counts, result, edges)
+    assert counts["missing_connector"] == 1 and counts["family:group"] == 1
+    assert counts["positions:item"] == counts["ambiguous_pair"] == 2
+    lines = [x.split("\t") for x in edges.getvalue().decode().splitlines()]
+    assert [x[-4] for x in lines] == ["lead", "item", "item", "continuation"]
+    assert lines[1][-3:] == ["10", "01", "-"]
+    assert lines[1][5] == "group" and lines[1][8] == ""
+    part = (2, 2, 4, 10, 15, 0, 0, "f", "café")
+    destination = BytesIO()
+    def bind(positions, *, text="café", records=None, closing=False, pieces=(part,)):
+        ci._item_block("usc01.xml", 2, {"owner": 4, "status_in_path": closing}, text,
+                       list(pieces), positions, iter(records or (b"usc01.xml\t2\t0\t0\t0\tgap\tother_start\n",)),
+                       counts, destination)
+
+    bind(sites[2])
+    assert counts["scope:leaf"] == counts["open_leaf:alternatives"] == 1
+    assert counts["open_leaf_with_parent_program"] == 0 and counts["open:context"] == 0
+    bind(sites[2], records=[b"usc01.xml\t2\t0\t0\t0\tgap\tcandidate\n"])
+    assert counts["scope:leaf"] == 2 and counts["open:leaf"] == 1
+    bind(sites[2], pieces=(part[:-1]+("ca",), part[:5]+(2, 0, "f", "fé")),
+         records=[b"usc01.xml\t2\t0\t0\t0\tgap\tother_start\n",
+                  b"usc01.xml\t2\t2\t0\t0\tgap\tother_start\n"])
+    assert counts["open:subpart"] == 2 and counts["open:leaf"] == 1
+    assert destination.getvalue().splitlines()[0].split(b"\t")[-3:] == [b"leaf", b"1", b"1"]
+    with pytest.raises(ValueError, match="source occurrence"):
+        bind(sites[2], text="cafe")
+    with pytest.raises(ValueError, match="part address"):
+        bind(sites[2], records=[b"usc01.xml\t2\t3\t0\t0\tgap\tother_start\n"])
+    with pytest.raises(ValueError, match="inactive"):
+        bind(sites[2], closing=True)
+
+
+@pytest.mark.parametrize("wrong", ["cut", "utf8", "label", "address", "trailing", "extent", "mapping"])
+def test_item_group_refuses_cross_wired_source_records(tmp_path, wrong):
+    req, obs, layouts = _item_fixture(tmp_path)
+    if wrong == "trailing":
+        obs.write_bytes(obs.read_bytes() + b"B\textra\n")
+    else:
+        path, before, after = {
+            "cut": (req, "4,4,5,4", "4,3,5,4"),
+            "utf8": (obs, "\t5\tcafé", "\t4\tcafé"),
+            "label": (req, "g0", "g1"),
+            "address": (obs, "xml:2", "xml:1"),
+            "extent": (req, "4,4,5,4", "4,4,5,4,4"),
+            "mapping": (req, "group", "intro"),
+        }[wrong]
+        assert before in path.read_text()
+        path.write_text(path.read_text().replace(before, after))
+    with pytest.raises(ValueError):
+        list(ci._item_groups("E", (req, obs), layouts))
+
+
+def test_item_proof_schema_and_local_reader_bind_the_same_trees():
+    source, proofs = ci._item_proofs()
+    for name in ("necessaryIff", "sufficientIff", "counterNeed", "counterEnough", "pivotal",
+                 "itemFromGroup", "groupFromItem", "definitionElim", "definitionIntro",
+                 "disagreement", "commonOff"):
+        assert "USCodeItems."+name in proofs
+    assert source.count("#print axioms") == len(proofs)
+    assert all(token not in source for token in ("native_decide", "sorry", "admit"))
+    reader = ci._item_reader()
+    for name in ("recoverRow", "inspectBody", "recoverEnumeration", "USCodeItems.layouts",
+                 "USCodeNested.data", "USCodeEnumerations.data", "USCodeCoordination.data",
+                 "p.form slotOf site", "agrees minus", "agrees plus", "agrees lo", "agrees hi"):
+        assert name in reader
+
+
+def test_receipt_requires_full_counterexample_and_coverage_replay():
+    from ipfs_datasets_py.logic.autoformal.uscode_uslm import sha, wire
+    files = {n: sha(b"n1\n") for n in ci._ITEM_FILES}
+    counts, output = {"rows": 1, "open:leaf": 2}, b"one\n"
+    generated = files, b"n1\n", output, counts
+    source, names = ci._item_proofs()
+    reader = ci._item_reader()
+    meta = {"rows": 1, "observed_sha256": sha(output), "expected_sha256": sha(output),
+            "source_sha256": sha(reader.encode())}
+    header = {**dict.fromkeys(ci._ITEM_OPEN, False), "files": files, "counts": counts, "dispatch": meta,
+              "theorems_sha256": sha(wire(names)), "source_sha256": sha(source.encode())}
+    ci._item_recheck(header, generated, names, source, reader)
+    changes = [("counts", {"rows": True, "open:leaf": 2}), ("dispatch", dict(meta, rows=2)),
+               ("dispatch", dict(meta, observed_sha256=sha(b"two\n"))), ("files", {}),
+               ("theorems_sha256", sha(b""))]
+    for key, value in changes + [(x, True) for x in ci._ITEM_OPEN]:
+        with pytest.raises(ValueError):
+            ci._item_recheck({**header, key: value}, generated, names, source, reader)

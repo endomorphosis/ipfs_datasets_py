@@ -442,7 +442,9 @@
         "bridge_uslm_cache_occurrences",
         "build_list_graphs",
         "list_graph_rows",
-        "compare_uslm_quotations"
+        "compare_uslm_quotations",
+        "build_group_items",
+        "local_group_items"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definition_index.py",

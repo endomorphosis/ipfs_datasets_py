@@ -328,6 +328,8 @@ def release_main(argv: list[str]) -> int:
         noun_check.add_argument("--"+kind+"-sha256",required=True)
     offline = commands.add_parser("check-snapshot-feedback", help="reconstruct archived train forecasts and rewards")
     nominals = commands.add_parser("nominals", help="compare noun restrictions in the locally rebuilt corpus")
+    items = commands.add_parser("group-items", help="check list items, alternatives and counterexamples")
+    items.add_argument("--out", type=Path, required=True)
     nouns = commands.add_parser("noun-pairs", help="join the locally rebuilt noun alternatives to source splits")
     nupdate = commands.add_parser("update-nouns", help="learn from checked counterfactual noun readings")
     npackage=commands.add_parser("package-noun-models", help="replay and seal selected noun fits and feedback arms")
@@ -345,11 +347,11 @@ def release_main(argv: list[str]) -> int:
     nlearn.add_argument("--evidence",type=Path,required=True)
     nlearn.add_argument("--evidence-sha256",required=True)
     neval=commands.add_parser("evaluate-nouns",help="check frozen noun predictions and local stability in Lean")
-    for selector in (nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (items,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--rebuilt", type=Path, required=True)
         selector.add_argument("--rebuilt-sha256", required=True)
         selector.add_argument("--lake", type=Path, required=True)
-    for selector in (nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (items,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--nominals", type=Path, required=True)
         selector.add_argument("--nominals-sha256", required=True)
     for selector in (nupdate,npackage,nresume,nprove,nlearn,neval):
@@ -362,7 +364,7 @@ def release_main(argv: list[str]) -> int:
                     rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
                     nominals=args.nominals, nominals_sha256=args.nominals_sha256)
     nominals.add_argument("--out", type=Path, required=True)
-    for selector in (join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
+    for selector in (items,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
         for kind in ("proof", "coordinates", "projections"):
             selector.add_argument("--" + kind, type=Path, required=True)
             selector.add_argument("--" + kind + "-sha256", required=True)
@@ -1165,6 +1167,14 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"passed": result["passed"], "counts": result["counts"],
                                   "sha256": uslm.file_sha(args.out/"receipt.json")}, sort_keys=True))
                 return 0
+        if args.command == "group-items":
+            from ipfs_datasets_py.logic.autoformal import corpus_index
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=7200,
+                                        child_process_slots=2, timeout=600):
+                result = corpus_index.build_group_items(out=args.out, **noun_options())
+                print(json.dumps({"passed": result["passed"], "counts": result["counts"],
+                                  "sha256": uslm.file_sha(args.out/"receipt.json")}, sort_keys=True))
+                return 0 if result["passed"] else 1
         if args.command == "nominals":
             from ipfs_datasets_py.logic.autoformal import uscode_definitions
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=7000,

@@ -409,6 +409,12 @@ to check the recorded theorem set and book views using new local objects.
 to compare against the first matched 239-object run without executing Lean.
 Keep the source rebuild separate from rederiving projections in a newer checkout.
 
+[Check list implications](guides/uscode_source_coordinates.md#checking-necessary-and-sufficient-items)
+with `group-items`. The checked graph keeps all parent links, explicit
+and unspecified connectors, counterexamples and pivotal assignments.
+Use `parts.tsv.gz` for unique counts. The 195,464 whole-item links
+among previously unanchored parts still have open predicate meanings.
+
 [Reproduce the noun experiments](guides/uscode_source_coordinates.md#replaying-the-four-noun-snapshots-offline)
 with `check-noun-snapshots`. The four public releases reproduced the
 training forecasts and 53 updates, followed by all selected predictions

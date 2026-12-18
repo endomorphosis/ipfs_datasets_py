@@ -4734,6 +4734,96 @@ under explicit assumptions. A search for agreement does not choose which
 definition governs. The reader checked 15,537 occurrences and 1,040
 finite model assignments. All 36 Lean declarations had empty axiom reports.
 
+### Checking necessary and sufficient items
+
+Use the same `ground` variables and local noun result as above. The task
+reads the original flat, nested and enumeration selectors embedded in
+the freshly rebuilt Lean objects. It does not import downloaded objects,
+require review, invoke a model or change a training split.
+
+```bash
+"${usc[@]}" group-items "${ground[@]}" \
+  --nominals "$WORK/nominals" --nominals-sha256 "$(file_pin "$WORK/nominals/receipt.json")" \
+  --out "$WORK/group-items"
+```
+
+An item is an atomic predicate at one position in the positive list
+expression. The direction **necessary** means the group implies the item.
+**Sufficient** means the item implies the group. These directions can
+differ. For `a AND (b OR c)`, the group requires `a`. Neither implication
+holds for `b`. Still, fixing `a` to true and `c` to false makes the result
+depend on `b`. This test distinguishes a conditional contribution from
+an irrelevant or omitted item.
+
+Lean proves both characterizations for arbitrary predicates. With every
+other item true, removing a necessary item must falsify the group. With
+every other item false, a sufficient item alone must satisfy the group.
+A failed implication has that assignment as a counterexample in the
+independent occurrence model. The third test changes only the chosen
+item in a context that makes it pivotal. The reader checks each result
+against the evaluated relational FOL expression. A separate calculation
+uses only the path of n-ary conjunctions and disjunctions. One check is a
+universal Lean theorem. Agreement of the two programs on the recorded
+occurrences is an execution result.
+
+Retain the direction of any relation to a head. An implication from
+the head into the group can yield necessary items. An implication
+from the group into a head, or its negation, can use sufficient items.
+Opposite conclusions conflict under the same active premise. A shared
+inactive premise allows compatibility. Neither an actual common premise
+nor real-world independence follows from the occurrence identifiers.
+The local projection cannot distribute an outer obligation, permission
+or prohibition. Alternative attachment, negative scope, collective
+readings, the interpretation of the atomic predicates and legal effect
+remain open. In particular, `group` is an anonymous control even when
+its source template uses a definition symbol.
+
+Read the column lists in `summary.json`. Join `edges.tsv.gz` to the source
+by member and block. Preserve lane and base as part of each group identity.
+The zero-based preorder position includes the lead at zero. Interior nodes
+and continuations have no item bits. The last three fields give the pair
+of implication bits under AND, OR and the printed connector. A dash in
+the last field leaves selection open. A root change preserves the nested
+operators. The historical program indices are local to each lane. Recover
+the source bytes using the B rows of that lane's checked responses.
+
+The S rows in `observed.tsv` give the layout key followed by the AND
+and OR cases. Each entry contains position, implication bits and a low
+assignment in leaf order. Flip just that occurrence to get the high
+assignment. G and B rows record the original parent program and exact
+coordinates. To replay this local proof cache before consuming it, pass
+the same source arguments as `local_nominals` plus `items` and the SHA-256
+of its receipt as `items_sha256` to `corpus_index.local_group_items`.
+This verifies the native observations and regenerates all four side files.
+
+| 119-102 occurrence view | Count |
+|---|---:|
+| Group occurrences across the three readers | 101,970 |
+| Distinct blocks with a list link | 417,055 |
+| Blocks with multiple parents | 59,061 |
+| Item occurrences with a necessary-only reading | 233,208 |
+| Item occurrences with a sufficient-only reading | 66,244 |
+| Item occurrences with neither implication | 12,485 |
+| Item occurrences under an unspecified root | 40,621 |
+| Occurrences whose implication bits change under a root switch | 351,047 |
+
+Of 352,558 item occurrences, 40,621 come from 9,692 groups with no
+printed connector. The two readings stay separate. A switch is a
+controlled alternative where a connector is explicit. No mismatch is
+reported as a conflict in the statute. The run used 2,882 layouts and
+63,540 layout, item and operator combinations. The 17 general declarations
+had empty axiom reports. The 583,506 output rows matched byte for byte.
+
+For unique coverage, use `parts.tsv.gz`. One item can contain several
+parts and a part can have several parent groups. Of the 316,135 parts
+without a prior local anchor, 195,464 cover a whole leaf block. Of
+these, 128,064 are necessary only, 34,917 sufficient only, 225 neither
+and 32,258 have competing or unspecified results. There are 51,150
+context parts, 1,698 within subdivided items and 67,823 outside all three
+readers, leaving 120,671 without either a prior anchor or a whole-item
+link. Retain the empty `usc50A.xml` book. The direct reading count
+remains 352,937 of 771,908. Item links add no direct or legal coverage.
+
 ### Learning noun alternatives in both directions
 
 Use the pinned `hf` source and split options from the classification
