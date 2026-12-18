@@ -1,5 +1,10 @@
 # Legal autoformalization
 
+[Compare two modal clauses in one passage](docs/guides/uscode_source_coordinates.md#two-clauses-with-a-shared-subject)
+to test when two readings can share an interpretation and how to keep
+their source offsets. The narrow profile reached 491 fit examples.
+The proposed shared subject still needs independent review.
+
 [Check repeated wording against source order](docs/guides/uscode_source_coordinates.md#recovering-repeated-wording-in-order)
 when multiple passages have the same text. Keep the original position
 out of the search and compare it separately before scoring.

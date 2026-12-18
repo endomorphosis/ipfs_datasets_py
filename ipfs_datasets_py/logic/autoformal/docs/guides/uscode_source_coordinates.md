@@ -1,5 +1,74 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Two clauses with a shared subject
+
+In the fictional sentence “The clerk must record the notice and may
+archive the copy.” the two modal verbs differ. A proposed reading gives
+the clerk both actions. Changing the second verb to “must” would change
+the force of the second action. A different passage might change the
+actor, qualify an action or embed an exception inside the object.
+The shared-subject profile cannot settle those questions.
+
+Use `scripts/ops/legal_ir/check_legal_uscode_family_bridge.py` with the
+existing grounded decoder and `legal_source_family_lake.py`.
+
+1. Call `paired_modal_positions(text)` on the unmodified span. The
+   first projection takes the final period from the end. The second
+   reuses the subject. Each piece carries half-open character and UTF-8
+   intervals in the projection and source. A heading stays outside
+   both views. Keep the original source selector separately.
+2. Decode the two view strings in order with the same frozen checkpoint.
+   Give `paired_modal_requests_for_predictions` the source ID, source
+   text and SHA-256 in the source record, both unedited rows, and the
+   checkpoint hash. Authenticate the original inputs separately.
+3. Give the six ordered requests to `prepare_paired_ground_comparison`
+   with the pinned toolchain. Use `validate_paired_ground_comparison`
+   for regeneration. Run the local Lean owner to check the declarations.
+   FOL and temporal FOL compare the content only. The deontic and
+   temporal norm views retain the two forces. Both DCEC views use
+   one interpretation. The proof considers the two assertions separately
+   and exhibits a counterexample to unconditional modal distribution.
+4. Recover each triple with `recover_shared_ground_terms`. For a pair,
+   `paired_modal_wording_options` enumerates the cue and link variants
+   using the supplied lexical table. `recover_paired_indexed_wording`
+   accepts up to 75 pairs with an optional section per pair. Only after
+   freezing the answer, use `compare_paired_wording_origins` with the
+   physical documents, selectors and original intervals. Reject credit
+   for identical words at a different position.
+
+The [proof and retrieval cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/40ca526284b46d2734b3c49f64b1e5961836f03b/experiments/20261218-ipfs-uscode-paired-v1)
+uses the same [frozen model](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/e592c53f68747492d97cb1821e1c4de691b801d6/experiments/20261218-ipfs-uscode-layouts-v1)
+across 982 projected inputs. Of 57,204 earlier multiple-cue exclusions,
+40,166 belong to the fit group. The paired grammar selected 491 of these
+in 458 physical entries and 454 sections. The original single-cue
+refusal remains in place.
+
+| Search inputs | Exact positions | Entire original spans | Ambiguous | Body characters lost |
+|---|---:|---:|---:|---:|
+| Terms and TRAIN lookup | 438 | 213 | 53 | 7,795 |
+| Plus the section | 482 | 238 | 9 | 980 |
+
+The denominator is 95,910 body characters. Another 7,456 characters
+precede the subjects in 246 examples. The section is an external input.
+The inverse has access to the original index. A control swapped 52
+occurrences of identical wording. All 43 previously resolved cases lost
+credit. The other nine were already withheld.
+
+The training cache has four Lean responses per claim, three successful
+and one rejected. For equal forces the shorter checked choice was
+`reuse rfl`. For differing forces it was `decideChoice _ _`.
+Counting UTF-8 bytes of these choice terms alone gives 5,469 bytes,
+compared with 7,856 for the generic recipe throughout. The maintained
+bridge reproduced those selections on the same inputs. A short failed
+proof gets no credit. Checked force relationships leave statutory
+attachment, connective meaning and legal correctness unresolved.
+
+To check the downloaded directory offline, run
+`python3 -BIS verify.py.txt . "$EXPECTED_INDEX_SHA256"`.
+The independent index SHA-256 is
+`9e9eefc933e1f43e9ad9a67e19488a3caccc3ba464690ec345263e5161131311`.
+This verifies the recorded evidence without executing Lean or the model.
+
 ## Recovering repeated wording in order
 
 A rule can occur twice, even inside one section. Consider three queries

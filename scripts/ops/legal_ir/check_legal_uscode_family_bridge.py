@@ -562,6 +562,180 @@ def indexed_request_for_prediction(source, prediction, checkpoint_sha256):
     return request
 
 
+_PAIRED_ACTOR = re.compile(
+    r"(?:The|Each|An?|Every|Any|Such|That|This|These|Those) [A-Za-z][A-Za-z’'\-]*"
+    r"(?: [A-Za-z][A-Za-z’'\-]*){0,11}")
+_PAIRED_QUALIFIER = re.compile(
+    r"\b(?:if|only|unless|either|neither|that|which|who|whom|when|where|whatever|whenever|regardless|"
+    r"as|except|provided|whether|without|upon|notwithstanding|but|not|no|nor|before|after|since|until|"
+    r"within|wherever|while|subject to|although|otherwise|never|nothing|none|however|solely)\b", re.I)
+
+
+def _paired_projection(text, name, ranges):
+    """Offsets are half-open, in the original physical span and in the derived string."""
+    out, mapping = "", []
+    for a, b in ranges:
+        chunk = text[a:b]
+        _require(0 <= a < b <= len(text), "empty_or_outside_paired_piece")
+        start, byte = len(out), len(out.encode())
+        out += chunk
+        mapping.append({"source": [a, b, len(text[:a].encode()), len(text[:b].encode())],
+                        "projection": [start, len(out), byte, len(out.encode())]})
+    return {"name": name, "source_text": out, "source_sha256": hashlib.sha256(out.encode()).hexdigest(),
+            "pieces": mapping}
+
+
+def paired_modal_positions(text):
+    """Describe a restricted shared-actor hypothesis, never an independent legal reading.
+
+    Both results are derived views. The second reuses the first actor and
+    the first borrows the final period. Preserve the connector and any
+    preceding heading outside both views. The single-cue validator still
+    refuses the full span. Nested lists and additional conjunctions are
+    marked separately for diagnostics, not treated as disambiguated.
+    """
+    _require(type(text) is str and 0 < len(text) <= 1200 and text.endswith(".")
+             and not re.search(r"[\ud800-\udfff]", text),
+             "bounded_paired_sentence_required")
+    cues = list(_CUE_PATTERN.finditer(text))
+    _require(len(cues) == 2 and all(m[0] in CUES and m.start() >= 2
+             and text[m.start()-1] == " " and text[m.end():m.end()+1] == " " for m in cues),
+             "paired_lowercase_modal_cues_required")
+    (a, b), (u, v) = [m.span() for m in cues]
+    lead = text.rfind("\n", 0, a) + 1
+    label = re.match(r"(?:\([a-zA-Z0-9]{1,6}\) )+", text[lead:a-1])
+    start = lead + (label.end() if label else 0)
+    actor = text[start:a-1]
+    _require(_PAIRED_ACTOR.fullmatch(actor) and text[start:].isprintable()
+             and "  " not in text[start:], "paired_actor_or_layout_needs_context")
+    marker = re.search(r"[,;]? (?:and|but) \Z", text[b:u])
+    _require(marker, "paired_join_must_be_immediate")
+    stop = b + marker.start()
+    predicates = (text[b+1:stop], text[v+1:-1])
+    _require(all(re.fullmatch(r"[a-z]{2,25} \S.*", part) and part == part.strip()
+                 and not part.endswith((",", "-")) for part in predicates), "paired_action_required")
+    fields = (actor,) + predicates
+    _require(not any(_PAIRED_QUALIFIER.search(f) or re.search(r'[()[\].:!“”"?—;{}]', f)
+                     for f in fields), "paired_qualifier_or_punctuation")
+    tier = "nested" if any(re.search(r"\b(?:and|or)\b|,", f, re.I) for f in fields) else "simple"
+    views = [_paired_projection(text, "left", [(start, stop), (len(text)-1, len(text))]),
+             _paired_projection(text, "right", [(start, a-1), (u-1, len(text))])]
+    for view, match in zip(views, cues, strict=True):
+        string = view["source_text"]
+        end = len(actor) + 1 + len(match[0])
+        _validate_literal_cue(string, len(actor)+1, end, CUES[match[0]])
+        _validate_indexed_context(string, len(actor)+1, end)
+    return {"schema": "legal-source-paired-modal-positions/v1", "scope": "shared_actor_hypothesis",
+            "tier": tier, "actor": [start, a-1], "modals": [[a, b], [u, v]],
+            "prefix": [0, start], "connector": [stop, u], "views": views,
+            "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
+            "source_semantics_verified": False, "admitted": False, "formalized": False}
+
+
+def paired_modal_requests_for_predictions(source, predictions, checkpoint_sha256):
+    """Bind two unaltered projected predictions to one caller-supplied physical string.
+
+    Use the same checkpoint to decode both views from paired_modal_positions.
+    A caller hash and a complete projection leave the underlying corpus,
+    checkpoint and reading unverified.
+    """
+    _require(type(source) is dict and set(source) == {"id", "source_text", "source_sha256"}
+             and all(type(v) is str and v.strip() for v in source.values())
+             and len(source["id"]) <= 512 and not re.search(r"[\ud800-\udfff]", source["id"]),
+             "one_paired_source_required")
+    _require(type(predictions) in (list, tuple) and len(predictions) == 2
+             and all(type(p) is dict for p in predictions), "paired_predictions_required")
+    _require(type(checkpoint_sha256) is str and re.fullmatch("[a-f0-9]{64}", checkpoint_sha256),
+             "paired_checkpoint_digest_required")
+    layout = paired_modal_positions(source["source_text"])
+    _require(layout["source_sha256"] == source["source_sha256"], "paired_source_hash_disagreement")
+    requests = []
+    for view, prediction in zip(layout["views"], predictions, strict=True):
+        key = _digest([source["id"], layout["source_sha256"], view["name"]])
+        derived = dict(id="conditional-" + key, source_text=view["source_text"], source_sha256=view["source_sha256"])
+        try:
+            request = indexed_request_for_prediction(derived, prediction, checkpoint_sha256)
+            trigger = prediction["grounding_diagnostics"]["trigger_span"]
+            _require(type(trigger) is list and len(trigger) == 2 and all(type(n) is int for n in trigger),
+                     "paired_trigger_coordinates_required")
+        except Refusal:
+            raise
+        except (TypeError, KeyError, IndexError, ValueError, AttributeError) as exc:
+            raise Refusal("invalid_paired_branch_prediction") from exc
+        actor = request["occurrence_bindings"][0]["facets"]["actor"]
+        _require(actor["source_text"] == source["source_text"][slice(*layout["actor"])],
+                 "paired_actor_disagreement")
+        requests.extend(dict(deepcopy(request), family=f) for f in FAMILIES)
+    return {"schema": "legal-source-paired-modal-requests/v1", "source_id": source["id"], "layout": layout,
+            "checkpoint_sha256": checkpoint_sha256, "requests": requests, "source_binding_verified": False,
+            "checkpoint_authenticated": False, "actor_attachment_verified": False, "admitted": False,
+            "formalized": False, "source_semantics_verified": False}
+
+
+def paired_modal_wording_options(pair):
+    """Enumerate every literal spelling for two native triples in the shared-actor profile.
+
+    No heading, connector, spelling hint or position is supplied. The two
+    triples must invert independently. Only one copy of the actor is kept.
+    """
+    _require(type(pair) in (tuple, list) and len(pair) == 2, "two_ground_triples_required")
+    left, right = (ground_wording_options(branch) for branch in pair)
+    a, b = (bridge.read_ground_lean_rule(**branch[0]).to_dict()["rules"][0]["actor"] for branch in pair)
+    _require(a == b, "paired_actor_disagreement")
+    choices = []
+    for x in left:
+        for y in right:
+            for link in (" and ", ", and ", "; and ", " but ", ", but ", "; but "):
+                line = x[:-1] + link + y[len(a)+1:]
+                layout = paired_modal_positions(line)
+                _require(layout["prefix"] == [0, 0] and [v["source_text"] for v in layout["views"]] == [x, y],
+                         "paired_modal_projection_changed")
+                choices.append(line)
+    _require(len(choices) == len(set(choices)) <= 54, "paired_modal_ambiguous_vocabulary")
+    return choices
+
+
+_PAIRED_WORDING_SCOPE = (
+    "Literal paired wording under a shared-actor hypothesis. An enclosing source span can also "
+    "contain a heading or other context. Neither attachment nor original position is verified.")
+
+
+def recover_paired_indexed_wording(pairs, *, release_root, partitions, revision, section_node_cids=None):
+    """Use the existing local TRAIN index for all cue and link alternatives.
+
+    Supply one to 75 pairs of triples. Keep the enclosing span separate
+    when a prefix is present. Section node context remains untrusted.
+    """
+    return _recover_wording(pairs, release_root, partitions, revision, trailing_guard=False, shared_scan=True,
+                            paired=True, section_node_cids=section_node_cids)
+
+
+def compare_paired_wording_origins(answer, *, answer_sha256, terms, originals, hosts, release_id, partitions):
+    """Compare sealed answers with separate, caller-trusted original occurrence evidence.
+
+    Use the host records of compare_dated_action_origins. The expected
+    interval starts at the first actor and extends through the final period.
+    Charge the entire interval for any missed or substituted coordinate.
+    """
+    keys = {"schema", "release_id", "scope", "population", "traces", "unique_queries", "rows",
+            "section_context", "section_rows", "index_accessed", "source_withheld", "model_executed",
+            "lean_checked", "training_qualified", "legal_authority", "proof_authority", "formalized",
+            "semantic_acceptance"}
+    try:
+        _require(type(answer_sha256) is str and re.fullmatch(r"[0-9a-f]{64}", answer_sha256)
+                 and type(answer) is dict and set(answer) == keys and _digest(answer) == answer_sha256,
+                 "paired_answer_pin_differs")
+        trace, = answer["traces"]
+        _require(answer["scope"] == _PAIRED_WORDING_SCOPE and trace["fetch"]["verification_state"] == "verified"
+                 and trace["fetch"]["route_justified"] is True, "paired_fetch_evidence_differs")
+    except Refusal:
+        raise
+    except (KeyError, TypeError, ValueError, RecursionError) as exc:
+        raise Refusal("paired_answer_invalid") from exc
+    return _compare_fragment_origins(answer, terms=terms, originals=originals, hosts=hosts,
+                                     release_id=release_id, partitions=partitions, paired=True)
+
+
 def _indexed_generation(texts, checkpoint, checkpoint_sha256):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_grounding as ground
 
@@ -1249,10 +1423,14 @@ def recover_indexed_printed_day_wording(declarations, *, release_root, partition
 
 def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False,
                      shared_scan=False, section_node_cids=None, deadline=False, printed_day=False, action_words=None,
-                     dated_action=False, order_window=None):
+                     dated_action=False, order_window=None, paired=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     ordered = order_window is not None
+    _require(type(paired) is bool and (not paired or (shared_scan and action_words is None
+             and not any((ordered, deadline, printed_day, trailing_guard, include_dcec, dated_action)))),
+             "paired_wording_scope_differs")
+    fragments = printed_day or paired
     _require(not ordered or (shared_scan and not any((deadline, printed_day, trailing_guard, include_dcec))
                              and type(order_window) is int and 1 <= order_window <= 1000),
              "ordered_wording_scope_differs")
@@ -1268,6 +1446,8 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
     unit = "deadline_views" if deadline else "pairs" if families == GUARD_FAMILIES else "triples"
     if printed_day:
         unit = "dated_action_views" if dated_action else "printed_day_declarations"
+    if paired:
+        unit, limit = "paired_ground_views", 75
     _require(type(views) in (tuple, list) and 1 <= len(views) <= limit, f"expected_1_to_{limit}_{unit}")
     if action_words is not None:
         _require(printed_day and type(action_words) in (tuple, list) and len(action_words) == len(views)
@@ -1284,13 +1464,15 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
         guard_wording_options if trailing_guard else ground_wording_options)
     if printed_day:
         enumerate_options = dated_action_wording_options if dated_action else printed_day_wording_options
+    if paired:
+        enumerate_options = paired_modal_wording_options
     options = {"include_dcec": True} if include_dcec else {}
     choices = [enumerate_options(terms, **options) for terms in views]
     queries = dict.fromkeys(text for options in choices for text in options)
     # Validate every spelling and the complete request before the first file read.
     batches = list(_wording_batches(queries, shared_scan=shared_scan))
     scan = {"shared_scan": True} if shared_scan else {}
-    if printed_day or ordered:
+    if fragments or ordered:
         scan["locate_fragments"] = True
     locations, traces, spans = {}, [], {}
     candidates = [] if action_words is not None or ordered else None
@@ -1318,15 +1500,15 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
 
         if section_node_cids is not None:
             subset, evidence = _section_wording_locations(
-                page, batch, spans, fragments=printed_day or ordered, candidates=candidates)
+                page, batch, spans, fragments=fragments or ordered, candidates=candidates)
             scoped.update(subset)
             traces[-1].update(evidence)
-        elif printed_day or ordered:
+        elif fragments or ordered:
             replay = ingest._quote_span_locations(
                 page, batch, None, locate_fragments=True, fragment_candidates=candidates)
             _require(_wire(page["quote_locations"]) == _wire(replay), "wording_fragment_locations_differ")
 
-    rows = [_wording_result(terms, options, locations, fragments=printed_day)
+    rows = [_wording_result(terms, options, locations, fragments=fragments)
             for terms, options in zip(views, choices, strict=True)]
     context = {}
     if section_node_cids is not None:
@@ -1334,7 +1516,7 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
         missing = {"alignments": 0, "status": "no_match"}
         for terms, options, node in zip(views, choices, section_node_cids, strict=True):
             subset = {q: scoped.get((node, q), missing) for q in options}
-            selected.append(dict(_wording_result(terms, options, subset, fragments=printed_day),
+            selected.append(dict(_wording_result(terms, options, subset, fragments=fragments),
                                  section_node_cid=node))
         context = {"section_rows": selected, "section_context": {
             "schema": "legal-uscode-wording-section-context/v1",
@@ -1361,6 +1543,9 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
         context.update(_ordered_wording_results(matches, rows, choices, section_node_cids, order_window))
         schema = "legal-uscode-indexed-ordered-wording/v1"
         scope = "Whole-span ground inverse conditional on externally supplied order. Original position unverified."
+    elif paired:
+        schema = "legal-uscode-indexed-paired-wording/v1"
+        scope = _PAIRED_WORDING_SCOPE
     elif dated_action:
         schema = "legal-uscode-indexed-dated-action-wording/v1"
         scope = ("One timing and response fragment in the training split. The lexical dictionary is supplied. "
@@ -1536,10 +1721,17 @@ def compare_dated_action_origins(answer, *, terms, originals, hosts, release_id,
     unless the selector, section and both coordinate systems agree. Even exact
     text can have full loss. This diagnostic grants no semantic or proof credit.
     """
+    return _compare_fragment_origins(answer, terms=terms, originals=originals, hosts=hosts,
+                                     release_id=release_id, partitions=partitions, paired=False)
+
+
+def _compare_fragment_origins(answer, *, terms, originals, hosts, release_id, partitions, paired):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
+    expected_schema = ("legal-uscode-indexed-paired-wording/v1" if paired
+                       else "legal-uscode-indexed-dated-action-wording/v1")
     try:
-        _require(type(answer) is dict and answer["schema"] == "legal-uscode-indexed-dated-action-wording/v1"
+        _require(type(answer) is dict and answer["schema"] == expected_schema
                  and answer["release_id"] == release_id and type(release_id) is str
                  and re.fullmatch(r"hf:justicedao/ipfs_uscode@[0-9a-f]{40}#manifest-sha256:[0-9a-f]{64}", release_id)
                  and answer["index_accessed"] is True and all(answer[k] is False for k in (
@@ -1553,7 +1745,7 @@ def compare_dated_action_origins(answer, *, terms, originals, hosts, release_id,
                  and pop["semantic_isolation_verified"] is False and pop.get("training_qualified", False) is False
                  and pop["graph_policy"] == "selected_section_endpoints_only", "dated_origin_population_differs")
         scoped, rows, context = answer["section_rows"], answer["rows"], answer["section_context"]
-        _require(type(terms) in (list, tuple) and 1 <= len(terms) <= 512 and type(hosts) is dict
+        _require(type(terms) in (list, tuple) and 1 <= len(terms) <= (75 if paired else 512) and type(hosts) is dict
                  and all(type(v) in (tuple, list) and len(v) == len(terms) for v in (originals, scoped, rows)),
                  "dated_origin_length_differs")
         nodes = [r["section_node_cid"] for r in scoped]
@@ -1561,7 +1753,8 @@ def compare_dated_action_origins(answer, *, terms, originals, hosts, release_id,
                  and context["original_position_verified"] is False and context["node_cids_sha256"] == _digest(nodes)
                  and all(type(n) is str and re.fullmatch(r"sha256:[0-9a-f]{64}", n) for n in nodes),
                  "dated_origin_node_order_differs")
-        choices = [dated_action_wording_options(v) for v in terms]
+        enumerate_options = paired_modal_wording_options if paired else dated_action_wording_options
+        choices = [enumerate_options(v) for v in terms]
         batch, = _wording_batches(dict.fromkeys(q for opts in choices for q in opts), shared_scan=True)
         trace, = answer["traces"]
         _require(type(answer["unique_queries"]) is type(trace["queries"]) is int
@@ -1576,6 +1769,13 @@ def compare_dated_action_origins(answer, *, terms, originals, hosts, release_id,
             target, expected = _dated_action_position(hosts, partitions, original["selector"],
                                                        original["char_start"], original["char_end"])
             _require(original["section_node_cid"] == expected["section_node_cid"], "dated_origin_node_differs")
+            if paired:
+                host = hosts[original["selector"]["source_span_id"]]
+                binding = host["binding"]
+                full = host["document_text"][binding["char_start"]:binding["char_end"]]
+                start = paired_modal_positions(full)["actor"][0]
+                _require(original["char_start"] == start and original["char_end"] == len(full),
+                         "paired_original_body_required")
             for route, row, scope in (("global", global_row, None), ("scoped", scoped_row, node)):
                 found = _dated_action_return(row, view, opts, hosts, partitions, trace, scope)
                 signature = _digest(row)
@@ -1604,7 +1804,9 @@ def compare_dated_action_origins(answer, *, terms, originals, hosts, release_id,
         _require(type(trace["matches"]) is int and trace["matches"] == sum(x["alignments"] for x in totals.values())
                  and all(sum(x["alignments"] for x in group.values()) <= totals[q]["alignments"]
                          for q, group in subsets.items()), "dated_alignment_total_differs")
-        return dict(schema="legal-uscode-dated-action-origin-comparison/v1", release_id=release_id,
+        schema = ("legal-uscode-paired-wording-origin-comparison/v1" if paired
+                  else "legal-uscode-dated-action-origin-comparison/v1")
+        return dict(schema=schema, release_id=release_id,
                     answer_sha256=_digest(answer), originals_sha256=_digest(originals),
                     rows=results["global"], section_rows=results["scoped"],
                     counts={k: dict(Counter(r["status"] for r in v)) for k, v in results.items()},

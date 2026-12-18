@@ -1,5 +1,25 @@
 # Current handoff
 
+## Two modal clauses under one proposed subject
+
+The [source-coordinate guide](guides/uscode_source_coordinates.md#two-clauses-with-a-shared-subject)
+explains the paired calls and their limits. On 491 positions in the fit
+portion of TRAIN, the graph recovered 438 exact clause bodies. Giving
+it the section resolved 44 more. Of those 482 matches, 238 include the
+whole span. Nine positions remain ambiguous.
+
+The local replay used the same frozen predictions and 31 Lean builds.
+All 2,212 named reports had empty dependencies. The three counterchecks
+failed on the intended lines. The 4,502 ordinary and 1,705 native-enabled
+software cases overlap by 1,208 identifiers. The [published cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/40ca526284b46d2734b3c49f64b1e5961836f03b/experiments/20261218-ipfs-uscode-paired-v1)
+includes the original setup refusal in the cost history and 491 rejected
+proof alternatives. All 44 files passed anonymous byte verification.
+
+Keep both source projections together. Reserve the fit labels for training
+and withhold comparison records during inverse generation. Evaluate
+the untouched components before changing the policy. No statutory reading
+or held-out benefit has been established.
+
 ## Verify current decoder roles against their authenticated transports
 
 The V12 child retains each canonically verified transport in its own fixed role provider. The provider opens the immutable descriptor through its internal read-only registry. Every replay still asks the parent for current admission and reopens the pinned descriptor and byte leaves. The producer matches the returned detached roles to their verified values after all four provider calls. The existing canonical digest handles generic providers, missing retention and changed values. Checkpoint restore, signed review and final parent checks still run at their existing boundaries.

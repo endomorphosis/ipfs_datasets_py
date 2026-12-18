@@ -11718,7 +11718,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-18T21:33:02+00:00",
+  "last_updated_at_utc": "2026-12-18T22:20:28+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41909,6 +41909,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "The ordered TRAIN inverse recovered 174,751 of 175,766 positions including 1,259 more than the section-only comparison. It withheld 97 and kept 918 prior refusals. Lean checked 502 conditional windows in 42 builds. A direct replay of 6,431 overlapping queries gave 6,334 exact positions. Verified 45 public files and 4,419 local software cases. No statutory or held-out qualification.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 726,
+      "id": "ipfs-uscode-paired-modal-20261218-v1",
+      "observed_bytes": 16178,
+      "observed_sha256": "85426fecb6d86ed46a4862feab43c7e39d01df3a748762a92dd04afe8fa3667d",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/paired-modal-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "The two-clause fit profile bound 982 branches from 491 TRAIN positions in 458 documents. The index resolved 438 positions unaided by section and 482 with section context, including 238 entire spans. Lean replay produced 2212 empty dependency lists across 31 builds. Three altered proofs failed. Software controls covered 4999 distinct cases. Verified 44 published files. No statutory or held-out qualification.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
