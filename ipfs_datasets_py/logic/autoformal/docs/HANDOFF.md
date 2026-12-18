@@ -9196,6 +9196,35 @@ summary suites passed 62 cases. The older ordinary-cache timeout still
 has no evaluation export, so observed prefill timings leave token
 parity and end-to-end latency unmeasured.
 
+### Preserve typed citations and replay signed source custody
+
+The canonical compiler checks whether vocabulary projection retains a typed
+citation on a complete source atom in the same rule facet. Five controls
+reproduced cases where a changed or shortened qualifier previously cleared
+that check. Strict mode now abstains when the citation is lost. Explicit
+partial mode retains the existing unsupported-citation diagnostics. The
+owning suites passed 405 local cases, including the exact-surface controls
+and frozen comparisons. The sparse checkout omitted the frozen adapter.
+The final run bound its original checksum-verified Git blob to the
+existing frozen test.
+
+The direct signed official-source fixture now exercises held-out scoring
+over its three exact query rows. The callback receives source text and
+empty context. A separate case revokes a source signer during callback
+execution and confirms that the evaluator refuses to return an artifact.
+Seven local cases passed across the held-out and permitted-use controls.
+The fixture uses fictional review identities and keeps training and
+evaluation gold masks at zero.
+
+The existing physical replay shard runs both the official dual-view case
+and the direct signed-source case. Each keeps its own build receipt. Both
+passed locally with pinned ARM64 Lean 4.34.1. Each compiled ten modules
+and reported thirty named obligations with empty axiom lists under the
+fixture's explicit premises. The artifact checks reject missing, duplicate
+and swapped receipts, nonempty axiom reports and unsuccessful JUnit cases.
+These results cover the installed local toolchain and fictional fixtures.
+The real Title 10 component still awaits independent signed reviews.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
