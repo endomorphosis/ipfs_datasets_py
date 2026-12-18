@@ -57,7 +57,7 @@ def repository_preflight(repository: Path) -> None:
             raise ValueError("candidate snapshot lacks current protected harness: " + relative)
 
 
-def cycle_result(receipt: Path, expected_cycle: str, expected_code: str) -> dict:
+def cycle_result(receipt: Path, expected_cycle: str, expected_code: str, expected_job_template_sha256: str) -> dict:
     # The full metrics and source observations stay in the generated receipt.
     # The journal stores only lineage and measured aggregate outcomes.
     with receipt.open("rb") as stream:
@@ -67,6 +67,8 @@ def cycle_result(receipt: Path, expected_cycle: str, expected_code: str) -> dict
     report = json.loads(raw)
     if report.get("cycle_id") != expected_cycle or report.get("code_identity") != expected_code:
         raise ValueError("cycle receipt is bound to another execution or compiler")
+    if report.get("job_template_sha256") != expected_job_template_sha256:
+        raise ValueError("cycle receipt is bound to another job template")
     if report.get("stage") != "native_training_and_repair_queue" or any(
         report.get(key) is not False for key in ("admitted", "formalized", "production_promotion")
     ):
@@ -76,8 +78,18 @@ def cycle_result(receipt: Path, expected_cycle: str, expected_code: str) -> dict
     rows = [row for batch in report["agreement"] for row in batch["rows"]]
     if not rows:
         raise ValueError("empty compiler replay cannot qualify a training cycle")
+    verification = report.get("source_input_verification")
+    train_ids = verification.get("training_record_ids") if isinstance(verification, dict) else None
+    if (not isinstance(train_ids, list) or not train_ids
+            or any(not isinstance(record_id, str) or not record_id for record_id in train_ids)
+            or len(set(train_ids)) != len(train_ids)):
+        raise ValueError("cycle receipt has no unique verified training roster")
+    if ([row.get("id") for row in rows] != train_ids
+            or any(row.get("source_span_id", row["id"]) != row["id"] for row in rows)):
+        raise ValueError("compiler replay rows differ from the verified training roster")
     return {"receipt_path": str(receipt), "receipt_sha256": hashlib.sha256(raw).hexdigest(),
             "candidate_version_id": report["candidate_version_id"], "model_identity": report["model_identity"],
+            "job_template_sha256": expected_job_template_sha256,
             "optimizer_accepted_epochs": report["optimizer_accepted_epochs"],
             "discrepancies": sum(row.get("agrees") is not True or bool(row.get("skipped")) for row in rows),
             "compiler_records": len(rows), "admitted": False, "formalized": False}
@@ -202,11 +214,14 @@ def main(argv=None) -> int:
                            "--database", str(database), "--runtime-root", str(runtime)]
                 if phase == "train":
                     command += ["--job-template", str(template), "--cycle-id", identifier,
+                                "--expected-job-template-sha256", job_hash,
                                 "--max-training-seconds", str(args.max_training_seconds),
                                 "--max-update-families", str(args.max_update_families),
                                 "--max-line-search-attempts", str(args.max_line_search_attempts),
                                 "--storage-limit-bytes", str(args.storage_limit_bytes)]
-                    if previous:
+                    # The declared template selects the base when the previous
+                    # successful cycle cannot establish the same training input.
+                    if previous and previous.get("job_template_sha256") == job_hash:
                         command += ["--base-version", previous["candidate_version_id"]]
                     command += huggingface_child_flags(args)
                 else:
@@ -228,7 +243,7 @@ def main(argv=None) -> int:
                     if phase == "train":
                         if hashlib.sha256(template.read_bytes()).hexdigest() != job_hash or code_identity(repository) != code:
                             raise FeedbackCycleError("compiler or job template changed during training")
-                        result.update(cycle_result(runtime / identifier / "cycle.json", identifier, code))
+                        result.update(cycle_result(runtime / identifier / "cycle.json", identifier, code, job_hash))
                     else:
                         with DatabaseTaskSource(database, install_schema=False) as source:
                             result["queue_after"] = queue_observation(source)

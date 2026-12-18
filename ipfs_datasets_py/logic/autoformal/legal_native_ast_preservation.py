@@ -771,6 +771,7 @@ def _relational_source_syntax(root, roles):
             return "(." + ("universal" if kind == "forall" else "existential") + " " + _string(
                 node["binders"][0]["name"]) + " " + visit(node["arguments"][0]) + ")"
         if kind == "extension":
+            _mixed_sort(node["sort"], formula=True)
             ext = node["extension"]
             return "(.modal " + _string(ext["payload"]["letter"]) + " " + visit(ext["children"][0]) + ")"
         raise ValueError("unsupported relational typed-source preservation constructor: " + str(kind))
@@ -2024,11 +2025,12 @@ def _mixed_sort(value, *, formula=False):
     return names[value["name"]]
 
 
-def _mixed_source_witness(expression, role_rows):
+def _mixed_source_witness(expression, role_rows, *, allow_unused_declarations=False):
     """Reconstruct every typed field independently of the production lowering.
 
     Identities and digest text remain exact values, not in-kernel hash claims.
     Signature, role and sort arrays retain their actual serialized order.
+    Definition expansion can retain declarations whose uses were eliminated.
     """
     _keys(expression, {"content_digest", "expression_id", "family", "interface", "metadata",
                        "profile", "root", "schema_version", "signature"}, "mixed typed expression")
@@ -2118,7 +2120,8 @@ def _mixed_source_witness(expression, role_rows):
         _need(len(name) <= 64 and environment.get(name) == found
               and (expected_sort is None or expected_sort == found),
               "free, wrongly sorted or reordered mixed variable refused")
-        return "⟨" + node_id + ", " + _counted_string(name) + ", ." + found + "⟩"
+        rendered = "⟨" + node_id + ", " + _counted_string(name) + ", ." + found + "⟩"
+        return rendered, found
 
     def formula(value, environment, depth):
         nonlocal extension_count
@@ -2130,14 +2133,15 @@ def _mixed_source_witness(expression, role_rows):
             _need(name in domains and binders == [] and len(arguments) == len(domains[name]),
                   "exact declared mixed predicate and domain required")
             used.add(name)
-            variables = [variable(child, environment, depth + 1, sort)
+            variables = [variable(child, environment, depth + 1, sort)[0]
                          for child, sort in zip(arguments, domains[name], strict=True)]
             return "(.predicate " + node_id + " " + _counted_string(name) + " [" + ", ".join(variables) + "])"
         _need(value["symbol"] == "", "mixed connective/quantifier/equality symbol must remain empty")
         if kind == "equality":
             _need(binders == [] and len(arguments) == 2, "binary original same-sort equality required")
-            sort = _mixed_sort(arguments[0]["sort"])
-            return "(.equality " + node_id + " " + variable(arguments[0], environment, depth + 1, sort) + " " + variable(arguments[1], environment, depth + 1, sort) + ")"
+            left, sort = variable(arguments[0], environment, depth + 1)
+            right, _ = variable(arguments[1], environment, depth + 1, sort)
+            return "(.equality " + node_id + " " + left + " " + right + ")"
         if kind in {"and", "or", "implies", "iff"}:
             _need(binders == [] and len(arguments) == 2, "exact binary mixed connective required")
             name = {"and": "conjunction", "or": "disjunction", "implies": "implication", "iff": "equivalence"}[kind]
@@ -2183,7 +2187,8 @@ def _mixed_source_witness(expression, role_rows):
         raise ValueError("unsupported mixed preservation constructor: " + str(kind))
 
     source = formula(expression["root"], {}, 0)
-    _need(used == set(domains) and binder_names, "closed complete mixed predicate population required")
+    _need((allow_unused_declarations or used == set(domains)) and binder_names,
+          "closed complete mixed predicate population required")
     return {"source": source, "count": count, "extension_count": extension_count,
             "sorts": "[" + ", ".join("." + x for x in sort_order) + "]",
             "predicates": "[" + ", ".join(declarations) + "]",

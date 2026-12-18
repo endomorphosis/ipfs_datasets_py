@@ -1,6 +1,8 @@
 """Feedback control tests; stub transitions here are not native repair evidence."""
 from __future__ import annotations
 
+from contextlib import nullcontext
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -178,22 +180,174 @@ def loop_entry(monkeypatch):
     return module
 
 
+@pytest.mark.parametrize("case, expected_base", [
+    ("same-template-code-repair", "private-prior"),
+    ("changed-template", None),
+    ("legacy-changed-template", None),
+    ("legacy-same-template-code-repair", None),
+    ("legacy-unchanged", None),
+])
+def test_automatic_feedback_training_selects_base_for_current_template(tmp_path, monkeypatch, case, expected_base):
+    """Exercise phase selection and the persisted checkpoint choice with a fake child."""
+    from ipfs_datasets_py.logic.autoformal import feedback_cycle as control, repair_intake
+
+    runner = loop_entry(monkeypatch)
+    repo = tmp_path / "candidate"
+    repo.mkdir()
+    template = tmp_path / "job.json"
+    template.write_bytes(b'{"source":"current-reviewed-fixture"}')
+    current_digest = hashlib.sha256(template.read_bytes()).hexdigest()
+    changed = case in {"changed-template", "legacy-changed-template"}
+    previous_digest = (hashlib.sha256(b'{"source":"superseded-reviewed-fixture"}').hexdigest()
+                       if changed else current_digest)
+    previous_revision = "before-repair" if case.endswith("-code-repair") else "current-revision"
+    previous_identity = hashlib.sha256(json.dumps([
+        previous_revision, "unit-code", previous_digest, 600, 5, 1,
+    ]).encode()).hexdigest()
+    journal_path = tmp_path / "feedback-loop.duckdb"
+    previous_result = {"candidate_version_id": "private-prior", "discrepancies": 0, "optimizer_accepted_epochs": 0}
+    if not case.startswith("legacy-"):
+        previous_result["job_template_sha256"] = previous_digest
+    journal = PhaseJournal(journal_path)
+    try:
+        journal.start("train", previous_identity, ["fixture-child"], tmp_path / "prior.log", phase_id="prior")
+        journal.finish("prior", "finished", previous_result)
+    finally:
+        journal.close()
+
+    monkeypatch.setattr(runner, "repository_preflight", lambda _: None)
+    monkeypatch.setattr(runner, "pin_accelerate", lambda _: {})
+    monkeypatch.setattr(runner, "require_native_transition_contract", lambda: None)
+    monkeypatch.setattr(runner, "code_identity", lambda _: "unit-code")
+    monkeypatch.setattr(runner.subprocess, "check_output", lambda *a, **k: "current-revision")
+    monkeypatch.setitem(sys.modules, "ipfs_accelerate_py.agent_supervisor.task_sources.database_task_source",
+                        SimpleNamespace(DatabaseTaskSource=lambda *a, **k: nullcontext()))
+    monkeypatch.setattr(repair_intake, "route_intake_reviews", lambda *a, **k: {"review_required": 0})
+    monkeypatch.setattr(control, "queue_observation", lambda _: observation({"completed": 1}))
+    commands = []
+
+    def fake_phase(command, **kwargs):
+        commands.append(command)
+        assert case != "legacy-unchanged", "an unchanged legacy phase must stay idle"
+        assert command[1].endswith("run_autoformal_training_cycle.py")
+        assert Path(command[command.index("--job-template") + 1]) == template
+        base = command[command.index("--base-version") + 1] if "--base-version" in command else None
+        assert base == expected_base
+        assert command[command.index("--expected-job-template-sha256") + 1] == current_digest
+        cycle = command[command.index("--cycle-id") + 1]
+        receipt = tmp_path / cycle / "cycle.json"
+        receipt.parent.mkdir()
+        receipt.write_text(json.dumps({
+            "cycle_id": cycle, "code_identity": "unit-code", "stage": "native_training_and_repair_queue",
+            "admitted": False, "formalized": False, "production_promotion": False,
+            "candidate_version_id": "private-current", "model_identity": "current-weights",
+            "job_template_sha256": current_digest, "optimizer_accepted_epochs": 0,
+            "source_input_verification": {"training_record_ids": ["selected-train"]},
+            "agreement": [{"rows": [{"id": "selected-train", "agrees": True, "skipped": False}]}],
+        }))
+        return {"returncode": 0, "stop_reason": "", "launched": False, "unit_stub": True}
+
+    monkeypatch.setattr(control, "run_phase", fake_phase)
+    assert runner.main([
+        "--accelerate-root", str(tmp_path), "--repository-root", str(repo), "--runtime-root", str(tmp_path),
+        "--database", str(tmp_path / "unused-queue.duckdb"), "--job-template", str(template),
+        "--max-phases", "1", "--implement",
+    ]) == 0
+    journal = PhaseJournal(journal_path)
+    try:
+        journal.require_no_interrupted_phase()
+        saved = journal.previous_training()
+        if case == "legacy-unchanged":
+            assert not commands and saved == {**previous_result, "input_identity": previous_identity}
+        else:
+            assert len(commands) == 1
+            assert saved["candidate_version_id"] == "private-current"
+            assert saved["job_template_sha256"] == current_digest
+    finally:
+        journal.close()
+
+
 def test_cycle_receipt_requires_lineage_and_nonempty_fresh_observations(tmp_path, monkeypatch):
     runner = loop_entry(monkeypatch)
     receipt = tmp_path / "cycle.json"
+    template_sha256 = hashlib.sha256(b"fixture job").hexdigest()
     report = {"cycle_id": "cycle-1", "code_identity": "code-1", "stage": "native_training_and_repair_queue",
               "admitted": False, "formalized": False, "production_promotion": False,
               "candidate_version_id": "private-v1", "model_identity": "weights-v1",
-              "optimizer_accepted_epochs": 0, "agreement": [{"rows": [{"agrees": True}, {"agrees": False}]}]}
+              "job_template_sha256": template_sha256,
+              "optimizer_accepted_epochs": 0,
+              "source_input_verification": {"training_record_ids": ["train-a", "train-b"]},
+              "agreement": [{"rows": [{"id": "train-a", "agrees": True, "skipped": False},
+                                     {"id": "train-b", "agrees": False, "skipped": False}]}]}
     receipt.write_text(json.dumps(report))
-    result = runner.cycle_result(receipt, "cycle-1", "code-1")
+    result = runner.cycle_result(receipt, "cycle-1", "code-1", template_sha256)
     assert result["discrepancies"] == 1 and result["optimizer_accepted_epochs"] == 0
+    assert result["job_template_sha256"] == template_sha256
     with pytest.raises(ValueError, match="another execution"):
-        runner.cycle_result(receipt, "cycle-other", "code-1")
+        runner.cycle_result(receipt, "cycle-other", "code-1", template_sha256)
+    with pytest.raises(ValueError, match="another job template"):
+        runner.cycle_result(receipt, "cycle-1", "code-1", "0" * 64)
+    del report["job_template_sha256"]
+    receipt.write_text(json.dumps(report))
+    with pytest.raises(ValueError, match="another job template"):
+        runner.cycle_result(receipt, "cycle-1", "code-1", template_sha256)
+    report["job_template_sha256"] = template_sha256
     report["agreement"] = []
     receipt.write_text(json.dumps(report))
     with pytest.raises(ValueError, match="empty compiler replay"):
-        runner.cycle_result(receipt, "cycle-1", "code-1")
+        runner.cycle_result(receipt, "cycle-1", "code-1", template_sha256)
+
+
+@pytest.mark.parametrize("case", [
+    "complete",
+    "omitted-disagreement",
+    "duplicate-clean",
+    "heldout-replacement",
+    "reordered",
+    "missing-roster",
+    "duplicate-roster",
+    "conflicting-span-id",
+])
+def test_fresh_cycle_receipt_covers_exact_ordered_verified_training_members(tmp_path, monkeypatch, case):
+    runner = loop_entry(monkeypatch)
+    receipt = tmp_path / "cycle.json"
+    template_sha256 = hashlib.sha256(b"fictional training job").hexdigest()
+    # The producer emits one record per input across successive replay batches.
+    first = {"id": "train-a", "source_span_id": "train-a", "agrees": True, "skipped": False}
+    second = {"id": "train-b", "source_span_id": "train-b", "agrees": False, "skipped": False}
+    report = {
+        "cycle_id": "cycle-1", "code_identity": "code-1", "stage": "native_training_and_repair_queue",
+        "admitted": False, "formalized": False, "production_promotion": False,
+        "candidate_version_id": "private-v1", "model_identity": "weights-v1",
+        "job_template_sha256": template_sha256, "optimizer_accepted_epochs": 0,
+        "source_input_verification": {"training_record_ids": ["train-a", "train-b"]},
+        "agreement": [{"rows": [first]}, {"rows": [second]}],
+    }
+    if case == "omitted-disagreement":
+        report["agreement"].pop()
+    elif case == "duplicate-clean":
+        report["agreement"][1]["rows"] = [first]
+    elif case == "heldout-replacement":
+        report["agreement"][1]["rows"] = [{**first, "id": "heldout-c", "source_span_id": "heldout-c"}]
+    elif case == "reordered":
+        report["agreement"].reverse()
+    elif case == "missing-roster":
+        del report["source_input_verification"]
+    elif case == "duplicate-roster":
+        report["source_input_verification"]["training_record_ids"] = ["train-a", "train-a"]
+        report["agreement"][1]["rows"] = [first]
+    elif case == "conflicting-span-id":
+        second["source_span_id"] = "heldout-c"
+    receipt.write_text(json.dumps(report))
+    if case == "complete":
+        result = runner.cycle_result(receipt, "cycle-1", "code-1", template_sha256)
+        assert result["compiler_records"] == 2 and result["discrepancies"] == 1
+        # The unresolved row must prevent the automated cycle from declaring idle.
+        with pytest.raises(FeedbackCycleError, match="fresh compiler discrepancies"):
+            next_phase(observation({}), "same", {**result, "input_identity": "same"})
+    else:
+        with pytest.raises(ValueError, match="verified training roster"):
+            runner.cycle_result(receipt, "cycle-1", "code-1", template_sha256)
 
 
 def test_preflight_checks_sealed_files_outside_the_manual_protected_list(tmp_path, monkeypatch):

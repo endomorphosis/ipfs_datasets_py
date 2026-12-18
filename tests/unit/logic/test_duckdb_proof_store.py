@@ -803,6 +803,75 @@ def test_clear_discards_pending_single_flight_result(cache_type, monkeypatch):
 
 
 @pytest.mark.parametrize("cache_type", [DuckDBProofStore, ExactVerificationCache])
+@pytest.mark.parametrize(("operation", "result_id"), [
+    ("unchanged", "result:completed"),
+    ("invalidate", None),
+    ("clear", None),
+    ("replace", "result:current"),
+])
+def test_completed_flight_waiter_uses_current_proof_selection(cache_type, monkeypatch, operation, result_id):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    store, key = _clear_flight_fixture(cache_type)
+    producer_started, producer_release = Event(), Event()
+    waiter_started, waiter_release = Event(), Event()
+
+    def producer():
+        producer_started.set()
+        assert producer_release.wait(timeout=5)
+        return _theorem(result_id="result:completed")
+
+    def unexpected_producer():
+        pytest.fail("waiter should join the existing proof attempt")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        leader = pool.submit(store.get_or_compute, key, producer, now=100.0)
+        try:
+            assert producer_started.wait(timeout=5)
+            with store._lock:
+                event = store._flights[key.digest].event
+            wait = event.wait
+
+            def wait_for_selection_change():
+                waiter_started.set()
+                assert wait(timeout=5)
+                assert waiter_release.wait(timeout=5)
+
+            monkeypatch.setattr(event, "wait", wait_for_selection_change)
+            waiter = pool.submit(store.get_or_compute, key, unexpected_producer, now=101.0)
+            assert waiter_started.wait(timeout=5)
+            producer_release.set()
+            assert leader.result(timeout=5).usable
+            if operation == "invalidate":
+                assert store.invalidate(key)
+            elif operation == "clear":
+                store.clear()
+            elif operation == "replace":
+                current_result = _theorem(result_id="result:current")
+                if cache_type is DuckDBProofStore:
+                    store.put_result(key, current_result, now=101.0)
+                else:
+                    store.put(VerificationCacheEntry.from_typed_result(
+                        key, current_result, created_at=101.0), now=101.0)
+        finally:
+            producer_release.set()
+            waiter_release.set()
+        result = waiter.result(timeout=5)
+
+    assert result.single_flight_shared
+    assert result.usable is (result_id is not None)
+    current = store.lookup(key, now=101.0)
+    if result_id is None:
+        assert result.reason is current.reason is CacheLookupReason.MISS
+        assert result.entry is current.entry is None
+    else:
+        assert result.reason is CacheLookupReason.SINGLE_FLIGHT_SHARED
+        assert result.entry.entry_digest == current.entry.entry_digest
+        assert result.entry.result_id == result_id
+
+
+@pytest.mark.parametrize("cache_type", [DuckDBProofStore, ExactVerificationCache])
 @pytest.mark.parametrize("producer_fails", [False, True], ids=["late-success", "late-error"])
 def test_clear_preserves_replacement_flight(cache_type, producer_fails, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
@@ -1519,3 +1588,291 @@ def test_unified_proof_entry_direct_zero_ttl_keeps_observation_short_circuit(uno
         now=unobserved_now, positive_ttl_seconds=0, negative_ttl_seconds=5,
     ) is False
     assert entry.to_dict() == before
+
+
+@pytest.fixture(scope="module")
+def legal_projection_rows():
+    """Project one authored proof through both production writers in memory."""
+    from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
+        ProofCacheFamily, RawLegacyRecord, normalize_legacy_record,
+    )
+    from ipfs_datasets_py.logic.common.proof_cache import UnifiedProofShadowRepository
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofCache
+    from tests.unit.logic.legal_ir.test_proof_cache import _bound_record
+
+    record, *_ = _bound_record()
+    store = DuckDBProofStore()
+    cache = LegalProofCache()
+    cache.bind_shadow_repository(UnifiedProofShadowRepository(store=store, clock=lambda: 100.0))
+    cache.put(record)
+    shadow, = store._entries.values()
+    migrated = normalize_legacy_record(
+        RawLegacyRecord(record_index=1, line_number=1, payload=record.to_dict()),
+        family=ProofCacheFamily.LEGAL_IR,
+    ).to_unified_entry(created_at=100.0)
+    assert shadow.result_id == migrated.result_id == record.content_cid
+    assert shadow.key.property_digest != migrated.key.property_digest
+    return {"shadow": shadow, "migrated": migrated}
+
+
+def _expect_withheld_coverage(row):
+    # A valid entry checksum does not bind a different assertion to this key.
+    row.verify_integrity()
+    store = DuckDBProofStore()
+    store._entries[row.key.digest] = row
+    hit = store.lookup(row.key, now=101.0)
+    assert hit.hit and not hit.usable and hit.entry is None
+    assert hit.reason is CacheLookupReason.AUTHORITY_MISMATCH
+    assert store.get(row.key, now=101.0) is None
+    retry = store.get_or_compute(row.key, lambda: pytest.fail("withheld proof must not be retried"), now=101.0)
+    assert retry.reason is CacheLookupReason.AUTHORITY_MISMATCH
+    assert store._entries[row.key.digest].to_dict() == row.to_dict()
+    fresh = DuckDBProofStore()
+    with pytest.raises(DuckDBProofStoreAuthorityError, match="complete current context"):
+        fresh.put(row, now=101.0)
+    assert fresh.get(row.key, now=101.0) is None
+
+
+@pytest.mark.parametrize("route", ["shadow", "migrated"])
+@pytest.mark.parametrize("edit", [
+    "unaltered", "property", "context", "obligations", "substitute", "source", "corpus", "legal",
+    "cid", "digest", "result", "profile", "truthy", "empty", "removed", "dependence",
+])
+def test_legal_aggregate_matches_selected_property_and_result(legal_projection_rows, route, edit):
+    from dataclasses import replace
+
+    row = legal_projection_rows[route]
+    data = row.result_payload.to_dict()
+    result_id = row.result_id
+    if edit == "unaltered":
+        store = DuckDBProofStore()
+        assert store.put(row, now=100.0).usable
+        assert store.get(row.key.to_verification_cache_key(), now=101.0) == row
+        assert store.get(row.key, now=101.0) == row
+        return
+    if edit == "property":
+        del data["property"]
+    elif edit == "context":
+        data["complete_proof_contexts"][0]["interpretation_digest"] = "f" * 64
+    elif edit == "obligations":
+        del data["required_obligation_ids"]
+    elif edit == "substitute":
+        data["required_obligation_ids"] = ["obligation:foreign"]
+    elif edit in ("source", "corpus", "legal"):
+        data[edit + "_admission"] = True
+    elif edit == "cid":
+        data["content_cid"] = "bafkreieeby52sya35ulvrwcmlzbievgo47xbcqjcdrobidvduvlqrswggq"
+    elif edit == "digest":
+        data["content_digest"] = "sha256:" + "a" * 64
+    elif edit == "result":
+        result_id = "proof:foreign"
+    elif edit == "profile":
+        data["profile"] = "other-corpus"
+    elif edit == "truthy":
+        data["complete_proof_contexts"] = "true"
+    elif edit == "empty":
+        data["complete_proof_contexts"] = [{}]
+    elif edit == "removed":
+        del data["complete_proof_contexts"]
+    elif edit == "dependence":
+        data["complete_proof_contexts"][0]["dependency_versions"] = {"definition": "b" * 64}
+    _expect_withheld_coverage(replace(row, result_payload=data, result_id=result_id, entry_digest=""))
+
+
+@pytest.mark.parametrize("edit", [
+    "source", "artifact", "header", "request", "reuse", "admission", "drop", "foreign_key",
+])
+def test_migrated_legal_aggregate_replays_actual_bound_record(legal_projection_rows, edit):
+    from dataclasses import replace
+
+    row = legal_projection_rows["migrated"]
+    data = row.result_payload.to_dict()
+    key = row.key
+    if edit == "source":
+        data["source_digest"] = "sha256:" + "4" * 64
+    elif edit == "artifact":
+        data["artifact"]["declaration_id"] = "declaration:foreign"
+    elif edit == "header":
+        data["theorem_receipts"][0]["obligation_id"] = "obligation:foreign"
+    elif edit == "request":
+        data["proof_bindings"][0]["request"]["payload"]["legal_proof_context"]["expected_declaration"] = "Other"
+    elif edit == "reuse":
+        data["proof_reuse_requires_explicit_expected_context"] = 1
+    elif edit == "admission":
+        data["legal_or_statutory_admission_claimed"] = True
+    elif edit == "drop":
+        del data["proof_bindings"]
+    elif edit == "foreign_key":
+        key = replace(key, ir_digest="sha256:" + "a" * 64)
+    _expect_withheld_coverage(replace(row, key=key, result_payload=data, entry_digest=""))
+
+
+@pytest.mark.parametrize("edit", [
+    "valid", "standalone", "hidden_approval", "no_obligation", "duplicate_obligation",
+    "blank_id", "unknown_field", "duplicate_context", "label", "current",
+    "wrong_backend", "wrong_version", "wrong_policy", "absent_metadata", "empty_profile",
+    "extra_axiom", "foreign_import", "different_plane", "missing_executable", "bad_identity",
+    "wrong_schema", "old_verifier", "no_policy", "no_toolchain", "empty_context",
+])
+def test_legal_aggregate_requires_coherent_claim_even_with_new_digest(legal_projection_rows, edit):
+    from dataclasses import replace
+
+    original = legal_projection_rows["shadow"]
+    data = original.result_payload.to_dict()
+    scope = {name: data[name] for name in (
+        "property", "required_obligation_ids", "complete_proof_contexts",
+        "source_admission", "legal_admission", "corpus_admission",
+    )}
+    contexts = scope["complete_proof_contexts"]
+    ctx = contexts[0]
+    if edit == "standalone":
+        # A detached aggregate can identify a separately selected toolchain profile.
+        ctx["toolchain"] = {"profile": "fictional"}
+    elif edit == "hidden_approval":
+        scope["legal_admission"] = 0
+    elif edit == "no_obligation":
+        scope["required_obligation_ids"] = []
+    elif edit == "duplicate_obligation":
+        scope["required_obligation_ids"] *= 2
+    elif edit == "blank_id":
+        scope["required_obligation_ids"] = [" "]
+    elif edit == "unknown_field":
+        ctx["legal_admission"] = True
+    elif edit == "duplicate_context":
+        contexts *= 2
+    elif edit == "label":
+        ctx["interpretation_digest"] = "fictional-legal-approval"
+    elif edit == "current":
+        ctx["dependency_versions"] = {"draft": "current"}
+    elif edit == "wrong_schema":
+        ctx["schema_version"] = "test"
+    elif edit == "wrong_backend":
+        ctx["backend_id"] = "other-kernel"
+    elif edit == "wrong_version":
+        ctx["backend_version"] = "earlier"
+    elif edit == "wrong_policy":
+        ctx["axiom_policy_digest"] = "a" * 64
+    elif edit == "absent_metadata":
+        del ctx["toolchain"]["metadata"]
+    elif edit == "empty_profile":
+        ctx["toolchain"] = {"profile": ""}
+    elif edit == "extra_axiom":
+        ctx["toolchain"]["metadata"]["approved_axioms"] = ["Foreign"]
+    elif edit == "foreign_import":
+        ctx["toolchain"]["metadata"]["approved_imports"] = ["Other"]
+    elif edit == "different_plane":
+        ctx["toolchain"]["plane"] = "wasm"
+    elif edit == "missing_executable":
+        del ctx["toolchain"]["executable"]
+    elif edit == "bad_identity":
+        ctx["toolchain"]["metadata"]["native_identity_digest"] = "current"
+    elif edit == "old_verifier":
+        ctx["toolchain"]["metadata"]["verification_profile"] = "lean-kernel-verification/v7"
+    elif edit == "no_policy":
+        del ctx["axiom_policy_digest"]
+    elif edit == "no_toolchain":
+        ctx["toolchain"] = {}
+    elif edit == "empty_context":
+        contexts[0] = {}
+
+    key = _unified_key(backend_id="legal_ir", backend_version=original.key.backend_version, property_value=scope)
+    entry = replace(original, key=key, result_id="aggregate:fixture", envelope=None,
+                    result_payload=scope, entry_digest="")
+    if edit in ("valid", "standalone"):
+        store = DuckDBProofStore()
+        assert store.put(entry, now=100.0).usable
+        assert store.get(key, now=101.0) == entry
+    else:
+        _expect_withheld_coverage(entry)
+
+
+@pytest.mark.parametrize("edit", [
+    "unchanged", "swap", "wrong_ir", "wrong_toolchain", "missing_envelope", "envelope",
+    "envelope_size", "legacy_digest", "without_record_identity", "escalate",
+])
+def test_legal_shadow_keeps_its_own_source_when_obligation_names_repeat(legal_projection_rows, edit):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.common.proof_cache import UnifiedProofShadowRepository
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofCache, LegalProofRecord
+    from tests.unit.logic.legal_ir.test_proof_cache import _bound_fixture, _reviewed_fixture
+
+    first = legal_projection_rows["shadow"]
+    sample = _reviewed_fixture(sample_id="other-fictional-law", citation="Other Test Act 5",
+                               section="5", text="Bureau shall publish notice unless an emergency applies.")
+    artifact, receipt, binding, _ = _bound_fixture(sample=sample)
+    second = LegalProofRecord.build(artifact, profile=first.result_payload["profile"], jurisdiction="fictional",
+                                    theorem_receipts=(receipt,), proof_bindings=(binding,))
+    store = DuckDBProofStore()
+    cache = LegalProofCache()
+    cache.bind_shadow_repository(UnifiedProofShadowRepository(store=store, clock=lambda: 100.0))
+    cache.put(second)
+    other, = store._entries.values()
+    assert first.result_id != other.result_id and first.key.ir_digest != other.key.ir_digest
+    for name in ("complete_proof_contexts", "required_obligation_ids"):
+        assert first.result_payload[name] == other.result_payload[name]
+    if edit == "unchanged":
+        assert store.put(first, now=100.0).usable
+        assert store.get(first.key, now=101.0) == first
+        assert store.get(other.key, now=101.0) == other
+        return
+    if edit == "swap":
+        damaged = replace(other, key=first.key, entry_digest="")
+    elif edit == "wrong_ir":
+        damaged = replace(first, key=replace(first.key, ir_digest=other.key.ir_digest), entry_digest="")
+    elif edit == "wrong_toolchain":
+        damaged = replace(first, key=replace(first.key, toolchain_identity_digest="sha256:" + "2" * 64),
+                          entry_digest="")
+    elif edit == "missing_envelope":
+        damaged = replace(first, envelope=None, entry_digest="")
+    elif edit == "envelope":
+        envelope = replace(first.envelope, content_digest=other.envelope.content_digest)
+        damaged = replace(first, envelope=envelope, entry_digest="")
+    elif edit == "envelope_size":
+        envelope = replace(first.envelope, byte_size=first.envelope.byte_size + 1)
+        damaged = replace(first, envelope=envelope, entry_digest="")
+    elif edit == "legacy_digest":
+        data = first.result_payload.to_dict()
+        data["legacy_digest"] = other.result_payload["legacy_digest"]
+        damaged = replace(first, result_payload=data, entry_digest="")
+    elif edit == "without_record_identity":
+        data = first.result_payload.to_dict()
+        for name in ("legacy_digest", "content_cid", "content_digest", "profile"):
+            del data[name]
+        damaged = replace(first, result_payload=data, envelope=None, entry_digest="")
+    else:
+        damaged = replace(first, evidence_authority=EvidenceAuthority.AUTHORITATIVE,
+                          trust_level=ProofTrustLevel.AUTHORITATIVE, entry_digest="")
+    _expect_withheld_coverage(damaged)
+
+
+def test_retired_aggregate_cannot_be_relabelled_as_a_standalone_summary(legal_projection_rows):
+    from dataclasses import replace
+
+    row = legal_projection_rows["shadow"]
+    scope = row.result_payload.to_dict()
+    for name in ("legacy_digest", "content_cid", "content_digest", "profile"):
+        del scope[name]
+    old_key = replace(row.key, backend_version="bound-v2-coherent-coverage/v7",
+                      property_digest=content_digest(scope))
+    _expect_withheld_coverage(replace(row, key=old_key, result_payload=scope, envelope=None, entry_digest=""))
+
+
+@pytest.mark.parametrize("route", ["shadow", "migrated"])
+@pytest.mark.parametrize("status,authority", [
+    (ResultStatus.PROVED, ResultAuthority.SATISFIABILITY),
+    (ResultStatus.PROVED, ResultAuthority.AUTHORIZATION),
+    (ResultStatus.AUTHORIZED, ResultAuthority.AUTHORIZATION),
+    (ResultStatus.UNSATISFIABLE, ResultAuthority.SATISFIABILITY),
+    (ResultStatus.SATISFIED, ResultAuthority.MODEL_CHECK),
+    (ResultStatus.SECURE, ResultAuthority.PROTOCOL),
+    (ResultStatus.RECONSTRUCTED, ResultAuthority.RECONSTRUCTION),
+    (ResultStatus.ATTESTED, ResultAuthority.ATTESTATION),
+])
+def test_legal_aggregate_is_only_a_theorem_proof(legal_projection_rows, route, status, authority):
+    from dataclasses import replace
+
+    row = legal_projection_rows[route]
+    changed = replace(row, status=status, result_authority=authority, entry_digest="")
+    assert changed.outcome is ProofOutcomeKind.PROOF
+    _expect_withheld_coverage(changed)

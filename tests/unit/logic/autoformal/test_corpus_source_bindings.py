@@ -32,6 +32,7 @@ from ipfs_datasets_py.logic.profile_g import Ed25519Signer
 from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
 
 DECLARED = "2026-10-14T09:00:00Z"
+BOUND_REVIEW_EXPIRES = "2026-10-15T14:00:00Z"
 EVIDENCE_ID = "fixture:governing-source-binding-reason"
 EVIDENCE_BYTES = b"Synthetic source selection rationale; no actual governing law."
 
@@ -236,7 +237,7 @@ def authority(owner, data, *, mode="external_pinned_trust"):
     return registry, policy, data["application_signers"][:]
 
 
-def sign_group(owner, data, body, ordinal=0, *, issued=DECLARED):
+def sign_group(owner, data, body, ordinal=0, *, issued=DECLARED, expires=None):
     request, subject = (
         data["preparation"]["requests"][ordinal],
         data["preparation"]["subjects"][ordinal],
@@ -267,7 +268,7 @@ def sign_group(owner, data, body, ordinal=0, *, issued=DECLARED):
                 "registry_sha256": sha(canonical(data["binding_registry"])),
                 "policy_sha256": sha(canonical(data["binding_policy"])),
                 "issued_at_utc": issued,
-                "expires_at_utc": source_helper.EXPIRES,
+                "expires_at_utc": source_helper.EXPIRES if expires is None else expires,
                 "subject": deepcopy(subject),
                 "interpretation": {
                     "decision": "support",
@@ -502,6 +503,155 @@ def test_signed_current_binding_preserves_all_history_components_without_applyin
         validate(owner, report, baseline_binding_data, baseline_report, [baseline_step])
         == report
     )
+
+
+def official_binding_choice(data, ordinal=0):
+    request = data["preparation"]["requests"][ordinal]
+    occurrence_ref = ref(request["source_occurrence"])
+    return {
+        "source_version_ref": ref(request["source_version"]),
+        "source_occurrence_ref": occurrence_ref,
+        "context_ref": ref(request["context_declaration"]),
+        "declared_region_role": "operative_body",
+        "applicability": {
+            "scope_id": "fixture:declared-official-binding-applicability",
+            "jurisdiction_id": "fixture:jurisdiction",
+            "instrument_id": "fixture:instrument",
+            "legal_as_of_civil_date": "2026-10-14",
+            "evidence_occurrence_refs": [occurrence_ref],
+        },
+    }
+
+
+@pytest.fixture(scope="module")
+def official_binding_history():
+    fixture = helper()
+    data = fixture.official_history_case.__wrapped__()
+    at_time = data["at_time_utc"]
+    step = fixture.revision_step(history_owner, data, declared=at_time, issued=at_time)
+    history = fixture.assess(history_owner, data, [step])
+    return data, step, history
+
+
+@pytest.fixture(scope="module")
+def official_signed_binding(official_binding_history):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
+
+    data, _, history = official_binding_history
+    return signed_case(corpus_source_bindings, data, history,
+                       selected=official_binding_choice(data))
+
+
+def test_signed_direct_official_binding_replays_current_history(
+        owner, official_binding_history, official_signed_binding):
+    data, step, history = official_binding_history
+    args = step["adjudication_replay_inputs"]
+    assert "alignment_corpus_bytes" not in args
+    assert "alignment_replay_inputs" not in args
+    request = data["preparation"]["requests"][0]
+    assert request["profile"] == source_owner.OFFICIAL_PROFILE
+    assert request["governing_edition"] is request["applicability"] is None
+    assert "declared_region_role" not in request
+    report = assess(owner, official_signed_binding, history, [step])
+    group = report["records"][0]
+    body = group["binding_declaration_record"]
+    assert report["manifest"]["profile"] == body["profile"] == owner.OFFICIAL_PROFILE
+    assert body["choice"] == official_binding_choice(data)
+    assert body["current_history_group_ref"] == ref(current_group(history))
+    assert body["selected_answer_variant_refs"] == current_group(history)["current_active_answer_variant_refs"]
+    assert len(body["selected_answer_variant_refs"]) == 9
+    assert group["authority_assessment"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert all(row["status"] == "authenticated" for row in group["authority_assessment"]["reviews"])
+    assert group["structured_source_binding_declared_under_selected_profile"] is True
+    assert group["declared_binding_refs"] == [ref(body)]
+    assert group["original_contexts_remain_required_unavailable"] is True
+    assert report["manifest"]["counts"]["declared_structured_bindings"] == 1
+    assert report["manifest"]["counts"]["physical_governing_bindings_applied"] == 0
+    for component, value in history.items():
+        assert report["history_" + component] == value
+    assert_narrow(owner, report)
+    assert validate(owner, report, official_signed_binding, history, [step]) == report
+
+
+@pytest.mark.parametrize("damage", ["source_version_ref", "source_occurrence_ref", "context_ref",
+                                     "mixed_alignment_shape"])
+def test_signed_direct_official_binding_rejects_mismatched_source_references(
+        owner, official_binding_history, official_signed_binding, damage):
+    original, step, history = official_binding_history
+    data = clone_case(official_signed_binding)
+    signed = data["binding_groups"][0]
+    original_body = json.loads(signed["evidence_artifacts"][signed["binding_artifact_id"]])
+    choice = original_body["choice"]
+    requests = original["preparation"]["requests"]
+    if damage == "mixed_alignment_shape":
+        choice.update(parent_ref=None, comparison_ref=None, document_observation_ref=None)
+    elif damage == "source_version_ref":
+        other = next(row for row in requests if row["source_version_cid"] != requests[0]["source_version_cid"])
+        choice[damage] = ref(other["source_version"])
+    else:
+        # These genuine references remain in the same document, but belong to
+        # another official occurrence. Geometry alone cannot authorize the swap.
+        other = next(row for row in requests[1:] if row["source_version_cid"] == requests[0]["source_version_cid"])
+        key = {"source_occurrence_ref": "source_occurrence", "context_ref": "context_declaration"}[damage]
+        choice[damage] = ref(other[key])
+    replace_body(data, reseal(original_body))
+
+    report = assess(owner, data, history, [step])
+    group = report["records"][0]
+    assert group["authority_assessment"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert group["binding_content_status"] == "rejected" and group["content_blockers"]
+    assert group["structured_source_binding_declared_under_selected_profile"] is False
+    assert group["declared_binding_refs"] == []
+    assert_narrow(owner, report)
+
+
+@pytest.mark.parametrize("effective", [True, False], ids=["revoked-at-current-time", "future-revocation"])
+def test_signed_direct_official_binding_applies_revocation_at_selected_history_time(
+        owner, official_binding_history, official_signed_binding, effective):
+    _, step, history = official_binding_history
+    data = clone_case(official_signed_binding)
+    data["binding_registry"]["revocation_generation"] += 1
+    data["binding_registry"]["keys"][0]["revoked_at_utc"] = (
+        history["manifest"]["evaluation_time_utc"] if effective else "2026-10-14T09:00:01Z"
+    )
+    refresh_signatures(data)
+
+    report = assess(owner, data, history, [step])
+    group = report["records"][0]
+    assert group["binding_content_status"] == "valid_declared_content"
+    assert group["authority_assessment"]["review_prerequisites_satisfied_under_selected_trust"] is (not effective)
+    assert group["structured_source_binding_declared_under_selected_profile"] is (not effective)
+    assert bool(group["declared_binding_refs"]) is (not effective)
+    assert report["history_manifest"] == history["manifest"]
+    assert_narrow(owner, report)
+
+
+@pytest.mark.parametrize("change_digest", [False, True], ids=["exact-evidence", "altered-evidence"])
+def test_direct_official_applicability_can_cite_another_exact_document(
+        owner, official_binding_history, official_signed_binding, change_digest
+):
+    original, step, history = official_binding_history
+    data = clone_case(official_signed_binding)
+    signed = data["binding_groups"][0]
+    body = json.loads(signed["evidence_artifacts"][signed["binding_artifact_id"]])
+    requests = original["preparation"]["requests"]
+    other = next(row for row in requests if row["source_version_cid"] != requests[0]["source_version_cid"])
+    evidence = ref(other["source_occurrence"])
+    if change_digest:
+        evidence["sha256"] = "0" * 64
+    body["choice"]["applicability"]["evidence_occurrence_refs"].append(evidence)
+    replace_body(data, reseal(body))
+
+    report = assess(owner, data, history, [step])
+    group = report["records"][0]
+    assert group["authority_assessment"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert group["structured_source_binding_declared_under_selected_profile"] is (not change_digest)
+    if change_digest:
+        assert group["binding_content_status"] == "rejected"
+    else:
+        assert group["binding_declaration_record"]["choice"]["applicability"]["evidence_occurrence_refs"][-1] == evidence
+        assert group["binding_declaration_record"]["choice"]["source_version_ref"] == ref(requests[0]["source_version"])
+    assert_narrow(owner, report)
 
 
 def test_authoring_is_structural_without_catalog_replay_or_authentication(
@@ -1478,7 +1628,7 @@ def _lir02_repin(arguments):
     return arguments
 
 
-def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False):
+def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_lead=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
     application_fixture = helper().helper()
@@ -1521,6 +1671,7 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False):
     document = alignment_fixture.redocument(alignment_fixture.document(1), (
         '<html><head><meta charset="utf-8"><title>Fictional component</title></head><body>'
         '<h3 class="section-head">§1. Fictional covered officers</h3><!-- field-start:statute -->'
+        + ("<p>Except during an emergency, the following provisions apply.</p>" if unselected_lead else "")
         + "".join("<p>" + text + "</p>" for text in texts)
         + '<!-- field-end:statute --><h4 class="notes-head">Historical and Revision Notes</h4>'
         '<p>Authored engineering fixture only.</p></body></html>').encode("utf-8"))
@@ -1579,6 +1730,9 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False):
         occurrences.append(matches[0])
     assert len({row["record_cid"] for row in occurrences}) == len(texts) == (4 if nested else 3)
     data = signed_case(owner, data, history_report)
+    # A bound handoff uses its own signed reviews. Keep those current for
+    # the later meaning assessment while preserving the original history.
+    data["binding_policy"]["max_review_age_seconds"] = 2 * 86400
     # Select actual request/document memberships, not contiguous ordinals:
     # the complete request population can interleave different document views.
     document_cid = first_choice["document_observation_ref"]["record_cid"]
@@ -1596,7 +1750,8 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False):
                                         legal_as_of_civil_date="2026-10-15")
         choices.append(selected)
         declaration = author(owner, data, history_report, ordinal, selected=selected)
-        data["binding_groups"][ordinal] = sign_group(owner, data, declaration, ordinal)
+        data["binding_groups"][ordinal] = sign_group(
+            owner, data, declaration, ordinal, expires=BOUND_REVIEW_EXPIRES)
     binding_report = assess(owner, data, history_report, steps)
     original = data["data"]["arguments"]["alignment_replay_inputs"]
     alignment_report = json.loads(original["alignment_report_bytes"])
@@ -1735,7 +1890,6 @@ def _lir02_consumer_inputs(case, arguments, report):
 def test_bound_norm_component_fictional_positive_reaches_existing_consumer_without_adopting_source(
         owner, lir02_complete_handoff_case):
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     case = lir02_complete_handoff_case
     arguments = _lir02_arguments(case)
     report = _lir02_prepare(owner, arguments)
@@ -1765,6 +1919,170 @@ def test_bound_norm_component_fictional_positive_reaches_existing_consumer_witho
     assert binding.receipt()["bound_component_identity"]["current_epoch_id"] == report["current_epoch_id"]
     assert all(len(row["canonical_ir"]) == 9 for row in received[0])
     assert binding.receipt()["training_mask"] == binding.receipt()["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize("cross_at", ["prepare", "callback_exit"])
+def test_bound_norm_component_refuses_at_its_signed_review_expiry(
+        owner, lir02_complete_handoff_case, cross_at):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
+
+    case = lir02_complete_handoff_case
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare(owner, arguments)
+    consumer, rows, manifest, replay, exposure, options, bound_inputs = _lir02_consumer_inputs(
+        case, arguments, report)
+    seen = []
+
+    def advance_clock():
+        replay["at_time_utc"] = BOUND_REVIEW_EXPIRES
+        assert admission.assess_reviewed_norm_admission_v2(**replay)["semantic_use_eligible"]
+
+    def callback(batch):
+        seen.append(batch)
+        advance_clock()
+        return "stale bound-source result"
+
+    if cross_at == "prepare":
+        advance_clock()
+        options["expected_admission_inputs_sha256"] = consumer.reviewed_admission_inputs_sha256(replay)
+        with pytest.raises(consumer.SourceSpanConsumerBindingError, match="source binding reviews are not current"):
+            consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+        assert seen == []
+    else:
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+        assert binding.receipt()["status"] == "ready"
+        with pytest.raises(consumer.SourceSpanConsumerBindingError, match="source binding reviews are not current"):
+            consumer.consume_reviewed_source_span_binding_v2(
+                binding, rows, split_manifest=manifest, admission_inputs=replay,
+                exposure_records=exposure, bound_component_inputs=bound_inputs, consumer=callback)
+        assert seen == [rows]
+    assert _lir02_prepare(owner, arguments) == report
+
+
+def _lir02_current_source_trust(bound_inputs, at_time_utc, *, revoked=False):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review
+
+    replay = bound_inputs["preparation_inputs"]["binding_replay_inputs"]
+    registry = deepcopy(replay["binding_registry"])
+    policy = deepcopy(replay["binding_policy"])
+    registry["generation"] += 1
+    if revoked:
+        principal = replay["binding_groups"][0]["reviews"][0]["principal_id"]
+        registry["revocation_generation"] += 1
+        registry["revoked_principals"].append(
+            {"principal_id": principal, "revoked_at_utc": at_time_utc})
+    registry_pin = legal_graph_review.digest(registry)
+    policy["registry_sha256"] = registry_pin
+    return {"registry": registry, "policy": policy,
+            "expected_registry_sha256": registry_pin,
+            "expected_policy_sha256": legal_graph_review.digest(policy)}
+
+
+@pytest.mark.parametrize("change", ["none", "original", "detached"])
+def test_bound_admission_detaches_once_and_rechecks_both_trust_views(
+        owner, lir02_complete_handoff_case, monkeypatch, change):
+    """Checking the closing digest must not duplicate a complete replay input."""
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    case = lir02_complete_handoff_case
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare(owner, arguments)
+    _, _, _, replay, _, _, source = _lir02_consumer_inputs(case, arguments, report)
+    expected = owner.bound_norm_component_inputs_sha256(source)
+    trust = _lir02_current_source_trust(source, replay["at_time_utc"])
+    copies = []
+    snapshot = norm._snapshot
+    review = owner._require_current_binding_reviews
+
+    def counted(value, **kwargs):
+        result = snapshot(value, **kwargs)
+        if value is source or value is trust:
+            copies.append("source" if value is source else "trust")
+        return result
+
+    def checked(*args, trust_observations, **kwargs):
+        review(*args, trust_observations=trust_observations, **kwargs)
+        (selected,) = trust_observations
+        assert selected == trust and selected is not trust
+        if change != "none":
+            view = trust if change == "original" else selected
+            view["registry"]["generation"] += 1
+
+    monkeypatch.setattr(norm, "_snapshot", counted)
+    monkeypatch.setattr(owner, "_require_current_binding_reviews", checked)
+    options = dict(admission_version="v2", current_source_binding_trust=trust)
+    if change == "none":
+        identity, pin = owner.validate_bound_norm_component_for_admission_v1(source, replay, **options)
+        assert pin == expected
+        assert identity["bound_component_report_sha256"] == source["expected_report_sha256"]
+    else:
+        with pytest.raises(contracts.CorpusContractError, match="current source binding trust changed"):
+            owner.validate_bound_norm_component_for_admission_v1(source, replay, **options)
+    assert copies.count("source") == copies.count("trust") == 1
+
+
+@pytest.mark.parametrize("decision", ["current", "revoked", "wrong_pin"])
+def test_bound_norm_consumer_accepts_only_current_selected_source_trust(
+        owner, lir02_complete_handoff_case, decision):
+    case = lir02_complete_handoff_case
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare(owner, arguments)
+    consumer, rows, manifest, replay, exposure, options, bound_inputs = _lir02_consumer_inputs(
+        case, arguments, report)
+    trust = _lir02_current_source_trust(bound_inputs, replay["at_time_utc"], revoked=decision == "revoked")
+    if decision == "wrong_pin":
+        trust["expected_policy_sha256"] = "a" * 64
+    bound_inputs["current_source_binding_trust"] = trust
+
+    if decision != "current":
+        message = {"revoked": "current_trust_principal_revoked",
+                   "wrong_pin": "independently pinned trust input differs"}[decision]
+        with pytest.raises(consumer.SourceSpanConsumerBindingError, match=message):
+            consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+        return
+
+    binding = consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+    receipt = binding.receipt()
+    assert receipt["status"] == "ready"
+    assert receipt["bound_component_inputs_sha256"] == owner.bound_norm_component_inputs_sha256(bound_inputs)
+    assert receipt["bound_component_identity"]["bound_component_report_sha256"] == (
+        bound_inputs["expected_report_sha256"])
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+    calls = []
+    consumer.consume_reviewed_source_span_binding_v2(
+        binding, rows, split_manifest=manifest, admission_inputs=replay,
+        exposure_records=exposure, bound_component_inputs=bound_inputs, consumer=calls.append)
+    assert calls == [rows]
+
+
+@pytest.mark.parametrize("change", ["drop_before_dispatch", "revoked_during_dispatch"])
+def test_bound_norm_consumer_retains_selected_source_trust_through_dispatch(
+        owner, lir02_complete_handoff_case, change):
+    case = lir02_complete_handoff_case
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare(owner, arguments)
+    consumer, rows, manifest, replay, exposure, options, bound_inputs = _lir02_consumer_inputs(
+        case, arguments, report)
+    at_time = replay["at_time_utc"]
+    bound_inputs["current_source_binding_trust"] = _lir02_current_source_trust(bound_inputs, at_time)
+    binding = consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+    calls = []
+
+    def callback(batch):
+        calls.append(batch)
+        bound_inputs["current_source_binding_trust"] = _lir02_current_source_trust(
+            bound_inputs, at_time, revoked=True)
+        return "source review revoked during consumer callback"
+
+    if change == "drop_before_dispatch":
+        del bound_inputs["current_source_binding_trust"]
+    message = ("reviewed source/target/declaration/preparation/producer/trust identity changed"
+               if change == "drop_before_dispatch" else "current_trust_principal_revoked")
+    with pytest.raises(consumer.SourceSpanConsumerBindingError, match=message):
+        consumer.consume_reviewed_source_span_binding_v2(
+            binding, rows, split_manifest=manifest, admission_inputs=replay,
+            exposure_records=exposure, bound_component_inputs=bound_inputs, consumer=callback)
+    assert calls == ([] if change == "drop_before_dispatch" else [rows])
 
 
 @pytest.mark.parametrize("damage", [
@@ -2057,6 +2375,88 @@ def test_bound_mixed_norm_component_replays_current_source_and_exact_v3_preparat
     assert reviewed["training_mask"] == reviewed["evaluation_gold_mask"] == 0
 
 
+@pytest.mark.parametrize("when", ("after_preparation", "after_current_reviews"))
+def test_bound_mixed_admission_rechecks_file_after_replay(owner, tmp_path, monkeypatch, when):
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    case = _lir02_complete_case(tmp_path, owner, mixed=True)
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare_mixed(owner, arguments)
+    handoff = dict(report=report, expected_report_sha256=norm.norm_review_sha256(report),
+                   preparation_inputs=arguments)
+    replay = dict(preparation=report["norm_preparation"],
+                  expected_preparation_sha256=report["norm_preparation_sha256"],
+                  preparation_inputs=arguments["norm_preparation_inputs"],
+                  at_time_utc=arguments["binding_replay_inputs"]["history_replay_inputs"]["at_time_utc"])
+    file = tmp_path / "laws.parquet"
+    old = file.read_bytes()
+    inode = file.stat().st_ino
+    calls = []
+    target, method = ((admission, "prepare_reviewed_norm_admission_v3") if when == "after_preparation"
+                      else (owner, "_require_current_binding_reviews"))
+    original = getattr(target, method)
+
+    def modify(*args, **kwargs):
+        value = original(*args, **kwargs)
+        calls.append(when)
+        file.write_bytes(old[:-1] + bytes([old[-1] ^ 1]))
+        assert file.stat().st_ino == inode and file.stat().st_size == len(old)
+        return value
+
+    pin = owner.bound_norm_component_inputs_sha256(handoff)
+    monkeypatch.setattr(target, method, modify)
+    try:
+        with pytest.raises(contracts.CorpusContractError) as caught:
+            owner.validate_bound_norm_component_for_admission_v1(handoff, replay, admission_version="v3")
+    finally:
+        file.write_bytes(old)
+    assert calls == [when] and owner.bound_norm_component_inputs_sha256(handoff) == pin
+    causes = []
+    error = caught.value
+    while error is not None:
+        causes.append(str(error))
+        error = error.__cause__
+    assert "independent complete parent SHA256 differs" in causes
+
+
+def test_bound_mixed_norm_component_rechecks_parent_bytes_after_preparation(owner, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+
+    case = _lir02_complete_case(tmp_path, owner, mixed=True)
+    arguments = _lir02_arguments(case)
+    parent = tmp_path / "laws.parquet"
+    original_bytes = parent.read_bytes()
+    original_stat = parent.stat()
+    changed_bytes = original_bytes[:-1] + bytes((original_bytes[-1] ^ 1,))
+    prepare_norm = admission.prepare_reviewed_norm_admission_v3
+    prepared = []
+
+    def change_parent_after_preparation(**values):
+        report = prepare_norm(**values)
+        parent.write_bytes(changed_bytes)
+        after = parent.stat()
+        assert (after.st_ino, after.st_size) == (original_stat.st_ino, original_stat.st_size)
+        prepared.append(report)
+        return report
+
+    monkeypatch.setattr(admission, "prepare_reviewed_norm_admission_v3", change_parent_after_preparation)
+    try:
+        with pytest.raises(contracts.CorpusContractError) as refusal:
+            _lir02_prepare_mixed(owner, arguments)
+    finally:
+        parent.write_bytes(original_bytes)
+
+    assert prepared == [case["case"]["preparation"]]
+    causes = []
+    error = refusal.value
+    while error is not None:
+        causes.append(str(error))
+        error = error.__cause__
+    assert "independent complete parent SHA256 differs" in causes
+    assert parent.read_bytes() == original_bytes
+
+
 @pytest.mark.parametrize("damage", ("source_root", "trust", "norm_profile", "report"))
 def test_bound_mixed_norm_component_refuses_stale_or_mismatched_sources_and_proposals(
         owner, lir02_complete_mixed_handoff_case, damage):
@@ -2240,7 +2640,7 @@ def test_legacy_bound_norm_preparation_is_not_independent_process_evidence(
 
     assert report["schema"] == "legal-bound-norm-component-preparation/v1"
     assert report["semantic_admission_performed"] is False
-    assert admission._is_review_draft(norm._wire(report))
+    assert admission._is_review_input(norm._wire(report), set())
 
 
 @pytest.mark.parametrize(

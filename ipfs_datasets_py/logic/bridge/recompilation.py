@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 from ipfs_datasets_py.logic.bridge.decompiler import (
     CANONICAL_DECOMPILER_IDENTITY_CID,
@@ -278,6 +278,15 @@ class SemanticRecompilationGateResult:
                 "the semantic recompilation gate never issues proof authority"
             )
 
+        # Direct construction and dataclass replacement must satisfy the
+        # same decision as the public evaluator. Replay the comparison of
+        # recorded stages only. No compiler or model is launched here.
+        measured = _measured_gate_fields(self.roundtrip, self.reconstruction_mode)
+        if (type(self.admitted) is not bool
+                or self.status is not measured["status"]
+                or any(getattr(self, key) != value for key, value in measured.items())):
+            raise CanonicalContractError("decision differs from the measured IR cycle")
+
     def to_dict(self) -> dict[str, object]:
         payload = _gate_payload(
             admitted=self.admitted,
@@ -290,6 +299,9 @@ class SemanticRecompilationGateResult:
             t1_text_cid=self.t1_text_cid,
             declared_loss=self.declared_loss,
         )
+        # Nested diagnostic dictionaries can change after construction.
+        if cid_for_dag_json(payload) != self.comparison_cid:
+            raise CanonicalContractError("comparison differs from the measured IR cycle")
         return {
             **payload,
             "comparison_cid": self.comparison_cid,
@@ -301,7 +313,7 @@ class SemanticRecompilationGateResult:
         }
 
 
-def _unadmitted_recompilation_gate(
+def _unadmitted_gate_fields(
     roundtrip: CanonicalSemanticRoundTripResult,
     *,
     status: OperationStatus,
@@ -309,7 +321,7 @@ def _unadmitted_recompilation_gate(
     preservation_class: TranslationPreservationClass,
     differences: tuple[dict[str, object], ...],
     loss: tuple[str, ...],
-) -> SemanticRecompilationGateResult:
+) -> dict[str, Any]:
     l1 = None if roundtrip.l1_result is None else roundtrip.l1_result.canonical_ir
     l2 = None if roundtrip.l2_result is None else roundtrip.l2_result.canonical_ir
     t1 = roundtrip.t1_result
@@ -327,7 +339,7 @@ def _unadmitted_recompilation_gate(
         t1_text_cid=t1_cid,
         declared_loss=loss,
     ))
-    return SemanticRecompilationGateResult(
+    return dict(
         status=status,
         admitted=False,
         reconstruction_mode=reconstruction_mode,
@@ -357,6 +369,15 @@ def evaluate_semantic_recompilation_gate(
         if isinstance(reconstruction_mode, ReconstructionMode)
         else ReconstructionMode(reconstruction_mode)
     )
+    return SemanticRecompilationGateResult(**_measured_gate_fields(roundtrip, resolved))
+
+
+def _measured_gate_fields(
+    roundtrip: CanonicalSemanticRoundTripResult,
+    resolved: ReconstructionMode,
+) -> dict[str, Any]:
+    if type(roundtrip) is not CanonicalSemanticRoundTripResult:
+        raise CanonicalContractError("a measured canonical round trip is required")
     l1 = None if roundtrip.l1_result is None else roundtrip.l1_result.canonical_ir
     l2 = None if roundtrip.l2_result is None else roundtrip.l2_result.canonical_ir
     t1 = roundtrip.t1_result
@@ -368,7 +389,7 @@ def evaluate_semantic_recompilation_gate(
         or t1.text is None
         or t1.text_cid is None
     ):
-        return _unadmitted_recompilation_gate(
+        return _unadmitted_gate_fields(
             roundtrip,
             status=roundtrip.status,
             reconstruction_mode=resolved,
@@ -397,7 +418,7 @@ def evaluate_semantic_recompilation_gate(
         if result is not None and result.unsupported_semantics
     )
     if partial_stages:
-        return _unadmitted_recompilation_gate(
+        return _unadmitted_gate_fields(
             roundtrip,
             status=OperationStatus.ABSTAINED,
             reconstruction_mode=resolved,
@@ -408,13 +429,24 @@ def evaluate_semantic_recompilation_gate(
 
     surface_differences = detect_surface_semantic_differences(l1, t1.text)
     if any(item.get("reason") == _UNSUPPORTED_FROZEN_SURFACE_REASON for item in surface_differences):
-        return _unadmitted_recompilation_gate(
+        return _unadmitted_gate_fields(
             roundtrip,
             status=OperationStatus.ABSTAINED,
             reconstruction_mode=resolved,
             preservation_class=TranslationPreservationClass.UNSUPPORTED,
             differences=surface_differences,
             loss=(_UNSUPPORTED_FROZEN_SURFACE_REASON,),
+        )
+
+    if resolved is ReconstructionMode.STRUCTURAL_REVIEW:
+        # Keep more specific stage and frozen-surface failures above.
+        return _unadmitted_gate_fields(
+            roundtrip,
+            status=OperationStatus.ABSTAINED,
+            reconstruction_mode=resolved,
+            preservation_class=TranslationPreservationClass.UNSUPPORTED,
+            differences=({"kind": "structural_review_only"},),
+            loss=("structural_review_only",),
         )
 
     ir_differences = compare_canonical_semantics(l1, l2)
@@ -429,9 +461,7 @@ def evaluate_semantic_recompilation_gate(
         if admitted and resolved is ReconstructionMode.STYLE_PARAPHRASE
         else resolved
     )
-    if mode_for_receipt is ReconstructionMode.STRUCTURAL_REVIEW:
-        fidelity = FidelityClaim.NONE
-    elif admitted:
+    if admitted:
         fidelity = FidelityClaim.SEMANTIC
     elif resolved is ReconstructionMode.CONTROLLED_SEMANTIC:
         fidelity = FidelityClaim.CANDIDATE
@@ -450,8 +480,6 @@ def evaluate_semantic_recompilation_gate(
             declared_loss=declared_loss,
         )
     )
-    if mode_for_receipt is ReconstructionMode.STRUCTURAL_REVIEW:
-        mode_for_receipt = ReconstructionMode.CONTROLLED_SEMANTIC
     receipt = issue_translation_receipt(
         direction_id="PGIR-022-IR-CYCLE",
         reconstruction_mode=mode_for_receipt,
@@ -473,7 +501,7 @@ def evaluate_semantic_recompilation_gate(
             "t1_text_cid": t1.text_cid,
         },
     )
-    return SemanticRecompilationGateResult(
+    return dict(
         status=roundtrip.status,
         admitted=admitted,
         reconstruction_mode=resolved,

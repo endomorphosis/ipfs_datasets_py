@@ -1031,7 +1031,8 @@ class ReviewedLegalJointRetriever:
                 if (endpoint["id"] == query["id"] or endpoint["split_sample_id"] == sample.sample_id
                         or endpoint["source_sha256"] == raw_source_sha256 or candidate.content_hash == sample.content_hash):
                     rule = "same_source_or_identity"
-                elif endpoint["exposure_group"] == sample.lineage_group_id:
+                elif (endpoint["exposure_group"] == sample.lineage_group_id
+                        or (sample.statute_family and candidate.statute_family == sample.statute_family)):
                     rule = "reference_source_family"
                 elif endpoint["formal_view_sha256"] in exclusions[query["id"]]:
                     rule = "forbidden_reference_artifact"

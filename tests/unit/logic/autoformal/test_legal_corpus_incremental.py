@@ -573,6 +573,67 @@ def test_changed_compiler_or_native_library_closure_invalidates_every_module(
     assert all(artifacts(first)[module] != raw for module, raw in artifacts(second).items())
 
 
+def test_changed_accepted_version_probe_invalidates_every_module(
+    tmp_path, monkeypatch, independent_definitions,
+):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_incremental as incremental
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
+
+    compiler = AuthoredCompiler(tmp_path)
+    monkeypatch.setattr(incremental, "_toolchain_closure", compiler.closure)
+    commit = "a" * 40
+
+    def run(runner, request, **kwargs):
+        if request.argv[1:] != ("--version",):
+            return compiler.run(runner, request, **kwargs)
+        banner = (
+            "Lake version 5.0.0-src+fixture (Lean version 4.34.1)"
+            if request.argv[0] == str(compiler.lake)
+            else f"Lean (version 4.34.1, aarch64-unknown-linux-gnu, commit {commit}, Release)"
+        )
+        return native.process.ToolRunResult(
+            interface_version="authored-version-probe-test/v1",
+            runtime=native.process.ToolRuntime.NATIVE, command=request.argv,
+            returncode=0, stdout=banner + "\n", stderr="", elapsed_seconds=0.01,
+            pid=123, output_files={}, workspace_cleaned=True, process_tree_terminated=False,
+        )
+
+    monkeypatch.setattr(native.process.BoundedToolRunner, "run", run)
+    runtime = incremental, compiler, tmp_path
+    cases, preparation, _, _ = independent_definitions
+    first = build(runtime, cases, preparation, "version-first")
+    same = build(runtime, cases, preparation, "version-same", previous=first)
+    assert same[0]["build_passed"] is True
+    assert same[0]["compiled_modules"] == []
+
+    commit = "b" * 40
+    changed = build(runtime, cases, preparation, "version-changed", previous=same)
+    assert changed[0]["version_probes"]["lean"] != first[0]["version_probes"]["lean"]
+    assert changed[0]["build_passed"] is True
+    assert changed[0]["compiled_modules"] == first[0]["compiled_modules"]
+    assert changed[0]["reused_modules"] == []
+    assert changed[0]["execution_contract_cid"] != first[0]["execution_contract_cid"]
+    saved = cache(changed)
+    contract = saved["execution_contract"]
+    assert contract.pop("version_probes_sha256") == sha(
+        canonical_dag_json_bytes(changed[0]["version_probes"])
+    )
+
+    # Simulate a closed historical cache while leaving its artifact bytes intact.
+    previous_contract = reseal(contract)
+    saved["execution_contract"] = previous_contract
+    for row in saved["module_facts"]:
+        row["recipe"]["contract_cid"] = previous_contract["record_cid"]
+        row["output"]["recipe_cid"] = cid_for_dag_json(row["recipe"])
+    previous_raw = canonical_dag_json_bytes(reseal(saved))
+    migrated = build(runtime, cases, preparation, "version-migrated",
+        previous_cache_raw=previous_raw, expected_previous_cache_sha256=sha(previous_raw),
+        previous_artifacts=artifacts(changed))
+    assert migrated[0]["build_passed"] is True
+    assert migrated[0]["compiled_modules"] == first[0]["compiled_modules"]
+    assert migrated[0]["reused_modules"] == []
+
+
 def test_failed_changed_definition_blocks_its_norm_and_root_without_resurrecting_cached_outputs(
     runtime,
     independent_definitions,
@@ -1476,7 +1537,10 @@ def assert_parent_incremental_physical_drift_warm_refusal(control, monkeypatch):
 def assert_parent_incremental_resigned_revocation_warm_refusal(control, monkeypatch):
     lake, support = control["lake"], control["support"]
     original_data = control["data"]
-    signed = deepcopy(original_data["signed"])
+    # Reuse the fixture signers. Only the detached registry, policy and
+    # claim data change when the reviewer key is revoked and claims re-signed.
+    signed = {key: list(value) if key == "signers" else deepcopy(value)
+              for key, value in original_data["signed"].items()}
     old_reviews = deepcopy(signed["reviews"])
     signed["registry"]["keys"][0]["revoked_at_utc"] = support.signing.NOW
     # The existing real signing owner refreshes registry/policy bindings and
@@ -3539,3 +3603,172 @@ def test_incremental_realization_callback_snapshot_covers_report_parser(monkeypa
     monkeypatch.setattr(incremental.shared.joint_owner, "_empty_axiom_observations",
                         lambda *args, **kwargs: parser(*args, **kwargs))
     assert incremental._realization_callbacks() != before
+
+
+@pytest.fixture(scope="module")
+def source_bound_nested_incremental_pair(tmp_path_factory):
+    from tests.unit.logic.autoformal import test_legal_corpus_definition_use_native_v2 as witnesses
+
+    return witnesses._nested_correction_pair(tmp_path_factory.mktemp("nested-incremental"))
+
+
+def build_source_bound_nested_incremental(runtime, case, name, *, previous=None, **changes):
+    operands, options = case
+    target = runtime["directory"] / name
+    arguments = dict(options, lake_executable=str(runtime["compiler"].lake), output_directory=target)
+    if previous is not None:
+        raw = (previous[1] / "cache.json").read_bytes()
+        arguments.update(previous_cache_raw=raw, expected_previous_cache_sha256=sha(raw),
+            previous_artifacts=artifacts(previous))
+    arguments.update(changes)
+    build = runtime["incremental"].build_incremental_reviewed_source_bound_definition_realization_corpus_v2
+    return build(*operands, **arguments), target
+
+
+def test_source_bound_nested_incremental_keeps_v1_closed(
+        reviewed_incremental_runtime_v3, source_bound_nested_incremental_pair):
+    runtime = reviewed_incremental_runtime_v3
+    (operands, options), _ = source_bound_nested_incremental_pair
+    assert len(operands[0].to_dict()["preservation_obligations"]) == 40
+    with pytest.raises(contracts.CorpusContractError, match="explicit supported whole-norm"):
+        runtime["incremental"].build_incremental_reviewed_definition_realization_corpus_v1(
+            *operands, **options, lake_executable=str(runtime["compiler"].lake),
+            output_directory=runtime["directory"] / "v1")
+    assert not runtime["compiler"].calls
+
+
+def test_source_bound_nested_incremental_cold_warm_and_correction(
+        reviewed_incremental_runtime_v3, source_bound_nested_incremental_pair):
+    runtime = reviewed_incremental_runtime_v3
+    original, corrected = source_bound_nested_incremental_pair
+    manifest = original[0][0].to_dict()
+    cold = build_source_bound_nested_incremental(runtime, original, "cold")
+    assert cold[0]["build_passed"] is True
+    assert len(runtime["compiler"].calls) == len(cold[0]["compiled_modules"]) == 11
+    assert len(cold[0]["fresh_theorems"]) == 40
+    assert sorted(cold[0]["fresh_theorems"]) == sorted(manifest["preservation_obligations"])
+    warm = build_source_bound_nested_incremental(runtime, original, "warm", previous=cold)
+    assert warm[0]["build_passed"] is True
+    assert len(runtime["compiler"].calls) == 11
+    assert not warm[0]["compiled_modules"] and not warm[0]["fresh_theorems"]
+    # Execution may schedule independent modules in a different order.
+    assert warm[0]["reused_modules"] == manifest["expected_modules"]
+    assert sorted(cold[0]["compiled_modules"]) == sorted(manifest["expected_modules"])
+    assert cold[0]["artifact_root_cid"] == warm[0]["artifact_root_cid"]
+    assert warm[0]["reused_theorems"] == cold[0]["fresh_theorems"]
+    assert artifacts(warm) == artifacts(cold)
+    assert (warm[1] / "cache.json").stat().st_size <= contracts.MAX_RECORD_BYTES
+    saved = cache(warm)
+    assert "+source-bound/v2+reviewed-source-use/v1+nested-whole-norm-definition-expansion/v1+" in saved["profile"]
+    assert saved["profile"] == saved["execution_contract"]["profile"]
+    binding = saved["execution_contract"]["realization_binding"]
+    for key in ("bound_component_identity", "bound_component_inputs_sha256", "definition_applications",
+                "definition_application_obligations"):
+        assert binding["binding"][key] == manifest[key] == warm[0][key]
+    assert binding["binding"]["selection"] == manifest["selection"]
+    assert all(row["recipe"]["realization_provenance"]["realization_binding_cid"] == binding["record_cid"]
+               for row in saved["module_facts"])
+    for result in (cold, warm):
+        assert result[0]["training_mask"] == result[0]["evaluation_gold_mask"] == 0
+        for key in ("original_success_authenticated", "fresh_proof_for_reused_modules",
+                    "cross_unit_definition_application_proved", "statutory_meaning_proved", "release_ready"):
+            assert result[0][key] is False
+    changed = build_source_bound_nested_incremental(runtime, corrected, "changed", previous=warm)
+    assert changed[0]["build_passed"] is True
+    assert not changed[0]["reused_modules"] and not changed[0]["reused_theorems"]
+    assert len(changed[0]["compiled_modules"]) == 11
+    assert sorted(changed[0]["fresh_theorems"]) == sorted(corrected[0][0].to_dict()["preservation_obligations"])
+    clean = build_source_bound_nested_incremental(runtime, corrected, "clean")
+    assert artifacts(clean) == artifacts(changed)
+    assert clean[0]["artifact_root_cid"] == changed[0]["artifact_root_cid"] != cold[0]["artifact_root_cid"]
+    assert len(runtime["compiler"].calls) == 33
+
+    # A qualified cache cannot replace current trust. Carry a genuine source
+    # principal revocation with its own current registry, policy and input pins.
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
+    options = original[1]
+    bound = dict(options["bound_component_inputs"])
+    bound["current_source_binding_trust"] = sources._lir02_current_source_trust(
+        bound, options["at_time_utc"], revoked=True)
+    with pytest.raises(ValueError, match="current_trust_principal_revoked"):
+        build_source_bound_nested_incremental(runtime, original, "revoked", previous=warm,
+            bound_component_inputs=bound, expected_bound_component_inputs_sha256=sources._lir02_commit(bound))
+    assert not (runtime["directory"] / "revoked").exists()
+
+    # Re-seal the table and every recipe after omitting the governing edge.
+    forged = deepcopy(saved)
+    contract = forged["execution_contract"]
+    record = contract["realization_binding"]
+    offered = record["binding"]
+    del offered["selection"]["governing_edge"]
+    offered["selection_sha256"] = sha(canonical_dag_json_bytes(offered["selection"]))
+    contract["realization_binding"] = reseal(record)
+    forged["execution_contract"] = reseal(contract)
+    for fact in forged["module_facts"]:
+        recipe = fact["recipe"]
+        recipe["realization_provenance"]["realization_binding_cid"] = contract["realization_binding"]["record_cid"]
+        recipe["contract_cid"] = forged["execution_contract"]["record_cid"]
+        fact["output"]["recipe_cid"] = runtime["incremental"].cid_for_dag_json(recipe)
+    raw = canonical_dag_json_bytes(reseal(forged))
+    with pytest.raises(ValueError, match="realization selection"):
+        build_source_bound_nested_incremental(runtime, original, "forged", previous_cache_raw=raw,
+            expected_previous_cache_sha256=sha(raw), previous_artifacts=artifacts(warm))
+    assert len(runtime["compiler"].calls) == 33
+    assert not (runtime["directory"] / "forged").exists()
+    assert cache(warm) == saved
+
+
+@pytest.mark.parametrize("change", ["legacy-identity", "legacy-application", "no-application",
+    "wrong-source-pin", "missing-source-inputs", "different-review"])
+def test_source_bound_nested_incremental_refuses_before_compilation(
+        reviewed_incremental_runtime_v3, source_bound_nested_incremental_pair, change):
+    runtime = reviewed_incremental_runtime_v3
+    original, corrected = source_bound_nested_incremental_pair
+    changes = {
+        "legacy-identity": {"instance_identity_profile": None},
+        "legacy-application": {"definition_application_profile": "whole-norm-definition-expansion/v1"},
+        "no-application": {"definition_application_profile": None},
+        "wrong-source-pin": {"expected_bound_component_inputs_sha256": "0" * 64},
+        "missing-source-inputs": {"bound_component_inputs": None},
+        "different-review": {key: corrected[1][key] for key in (
+            "bound_component_inputs", "expected_bound_component_inputs_sha256")},
+    }
+    with pytest.raises(ValueError):
+        build_source_bound_nested_incremental(runtime, original, change, **changes[change])
+    assert runtime["compiler"].calls == []
+    assert not (runtime["directory"] / change).exists()
+
+
+@pytest.mark.parametrize("damage", ["missing-history", "prior-history", "wrong-module", "wrong-body",
+    "edge", "lost-dependent", "wrong-owner", "wrong-role", "obligation-order"])
+def test_source_bound_nested_incremental_rejects_changed_binding(
+        reviewed_incremental_runtime_v3, source_bound_nested_incremental_pair, damage):
+    runtime = reviewed_incremental_runtime_v3
+    inc = runtime["incremental"]
+    (operands, options), corrected = source_bound_nested_incremental_pair
+    profiles = {k: options[k] for k in ("instance_identity_profile", "definition_application_profile")}
+    binding = inc._realization_preparation_binding(operands[0], **profiles)
+    selected = binding["selection"]
+    governing = selected["governing_definition"]
+    if damage == "missing-history":
+        del binding["bound_component_identity"]
+    elif damage == "prior-history":
+        binding["bound_component_inputs_sha256"] = corrected[1]["expected_bound_component_inputs_sha256"]
+    elif damage == "wrong-module":
+        governing["definition_instance_module"] = selected["definition_instance_module"]
+    elif damage == "wrong-body":
+        governing["body_typed_sha256"] = selected["body_typed_sha256"]
+    elif damage == "edge":
+        selected["governing_edge"]["use"]["definition_unit_id"] = selected["definition_unit_id"]
+    elif damage == "lost-dependent":
+        binding["definition_applications"].pop(0)
+    elif damage == "wrong-owner":
+        selected["occurrences"][0]["definition_unit_id"] = governing["definition_unit_id"]
+    elif damage == "wrong-role":
+        selected["occurrences"][-1]["ordered_roles"] = ["different"]
+    else:
+        binding["definition_application_obligations"].reverse()
+    binding["selection_sha256"] = sha(canonical_dag_json_bytes(selected))
+    with pytest.raises(ValueError):
+        inc._realization_binding(binding, **profiles)
+    assert runtime["compiler"].calls == []

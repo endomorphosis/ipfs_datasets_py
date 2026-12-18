@@ -1448,3 +1448,217 @@ def test_nested_selector_requires_explicit_consistent_parent(nested_reviewed_gra
         nested = use
     with pytest.raises(contracts.CorpusContractError):
         owner.prepare_reviewed_norm_graph_entity_selectors_v1(**inputs, nested_definition_uses=nested)
+
+
+@pytest.fixture(scope="module", params=[False, True, "nested"], ids=["complete", "unmapped-lead", "nested"])
+def provision_assembly_inputs(request, tmp_path_factory):
+    """Sign a real fixture component with the two uses declared in reverse order."""
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source
+    from ipfs_datasets_py.logic.autoformal import legal_official_document_views as views
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+
+    seed = sources._lir02_complete_case(tmp_path_factory.mktemp("provision"), source,
+        mixed=True, nested=request.param == "nested", unselected_lead=request.param is True)
+    original = seed["binding_data"]["data"]["arguments"]["alignment_replay_inputs"]
+    view = json.loads(original["alignment_report_bytes"])["official_documents"][0]["view_report"]
+    inputs = sources._lir02_arguments(seed)
+    case = mixed.cloned(seed["case"])
+    declaration = case["declaration"]
+    declaration["units"][-2:] = reversed(declaration["units"][-2:])
+    inputs["unit_bindings"][-2:] = reversed(inputs["unit_bindings"][-2:])
+    case["preparation"] = mixed.prepare(admission, case)
+    mixed.refresh_signed_reviews(case, admission)
+    mixed.assert_signatures_valid(case)
+    inputs["norm_preparation_inputs"] = {"declaration": declaration,
+        **mixed.fixture.reviewed_prepare_arguments_v2(case)}
+    sources._lir02_repin(inputs)
+    report = source.prepare_bound_norm_component_v2(**inputs)
+    bound = {"report": report, "expected_report_sha256": admission.norm.norm_review_sha256(report),
+        "preparation_inputs": inputs}
+    args, options = mixed.fixture.reviewed_assessment_arguments_v2(admission, case)
+    reviewed = admission.assess_reviewed_norm_admission_v3(*args, **options)
+    assert reviewed["fixture_only"] is reviewed["semantic_use_eligible"] is True
+    options.update(expected_admission_sha256=admission.norm_content_adjudication_sha256(reviewed),
+        bound_component_inputs=bound, expected_bound_component_inputs_sha256=sources._lir02_commit(bound))
+    graph = owner.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **options)
+    starts = [row["start_char"] for row in graph["source_occurrences"]]
+    assert starts[0] < starts[-1] < starts[-2]
+    options.update(expected_graph_sha256=owner.norm_definition_graph_sha256(graph),
+        expected_source_version_cid=graph["source_versions"][0]["record_cid"],
+        view_report=view, expected_view_report_sha256=views.document_view_report_sha256(view))
+    return (graph, reviewed, *args), options, request.param is True
+
+
+def test_reviewed_provision_preserves_declaration_and_official_source_order(provision_assembly_inputs):
+    operands, options, omitted = provision_assembly_inputs
+    graph = operands[0]
+    report = owner.assemble_reviewed_provision_v1(*operands, **options)
+    nested = len(graph["unit_records"]) == 4
+    order = [0, 1, 3, 2] if nested else [0, 2, 1]
+    assert [row["declaration_ordinal"] for row in report["units"]] == order
+    assert [row["unit_record"] for row in report["units"]] == [
+        graph["unit_records"][i] for i in order]
+    assert [row["ast_record"] for row in report["units"]] == [
+        graph["ast_records"][i] for i in order]
+    assert report["statute_blocks_fully_mapped"] is (not omitted)
+    assert report["coordinate_system"] == graph["source_versions"][0]["extracted_view"]["coordinate_system"]
+    assert report["raw_html_coordinate_mapping_verified"] is False
+    supplied = options["bound_component_inputs"]["preparation_inputs"]
+    records = {row["request_cid"]: row for row in supplied["binding_report"]["records"]}
+    for link in supplied["unit_bindings"]:
+        choice = records[link["request_cid"]]["binding_declaration_record"]["choice"]
+        assert report["document_observation_ref"] == choice["document_observation_ref"]
+    blocks = options["view_report"]["document"]["blocks"]
+    body = [block for block in blocks if block["region_kind"] == "statute"]
+    assert [row["block"]["block_id"] for row in report["units"]] == [
+        block["block_id"] for block in body[int(omitted):]]
+    assert report["counts"] == {"mapped": len(order), "unmapped": int(omitted),
+        "outside_statute": len(blocks) - len(body), "external_units": 0}
+    assert {row["block_index"] for row in report["other_blocks"]} == {
+        row["block_index"] for row in blocks if row["region_kind"] != "statute"}
+    if nested:
+        definition, parent, duty, permission = [row["unit_record"] for row in report["units"]]
+        assert definition["parent_unit_ids"] == [parent["unit_id"]]
+        # The signed declaration has two direct norm uses. The third edge is
+        # the nested predicate occurrence in the two reviewed ASTs.
+        assert {(row["use_unit_id"], row["definition_unit_id"]) for row in report["definition_use_records"]} == {
+            (duty["unit_id"], definition["unit_id"]), (permission["unit_id"], parent["unit_id"])}
+        dependent, governing = report["units"][:2]
+        link, = dependent["uses_definition_edges"]
+        assert link["dst_cid"] == governing["assertion_node_cid"]
+        assert link["evidence_cids"] == [dependent["ast_record"]["record_cid"],
+            governing["ast_record"]["record_cid"], graph["admission_record"]["record_cid"]]
+    applications = [edge for unit in report["units"] for edge in unit["uses_definition_edges"]]
+    assert len(applications) == (3 if nested else 2)
+    assert all(edge["src_cid"] == row["assertion_node_cid"] for row in report["units"]
+               for edge in row["uses_definition_edges"])
+    assert sorted(edge["record_cid"] for edge in applications) == sorted(
+        edge["record_cid"] for edge in graph["graph"]["edges"] if edge["relation"] == "USES_DEFINITION")
+    if omitted:
+        lead, = report["unmapped_statute_blocks"]
+        assert lead["dom_path"] == body[0]["dom_path"]
+        assert lead["text"] == body[0]["text"] == "Except during an emergency, the following provisions apply."
+    for row in report["units"]:
+        occurrence = row["source_occurrence"]
+        block = row["block"]
+        assert occurrence["record_cid"] == row["unit_record"]["source_occurrence_cid"]
+        assert occurrence["start_utf8"] == block["utf8_byte_start"] > block["char_start"]
+        assert occurrence["end_utf8"] == block["utf8_byte_end"]
+    for key in ("scope_record", "interpretation_record", "definition_use_records", "cross_reference_records"):
+        assert report[key] == graph[key]
+    # Both arguments in the mixed permission remain in the complete typed companion.
+    mixed = json.loads(report["units"][-1]["ast_record"]["ast_json"])
+    assert any(len(row["target_typed_paths"]) == 2 for row in mixed["definition_uses"])
+    assert not any(report["authority"].values()) and report["semantic_use_eligible"] is False
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+    assert owner.norm_definition_graph_sha256(graph) == options["expected_graph_sha256"]
+
+
+def test_reviewed_provision_replays_parquet_and_refuses_changed_order_or_coverage(
+        provision_assembly_inputs, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_graph_exchange as exchange
+    operands, options, omitted = provision_assembly_inputs
+    graph, *inputs = operands
+    report = owner.assemble_reviewed_provision_v1(graph, *inputs, **options)
+    pin = owner.norm_definition_graph_sha256(report)
+    manifest = exchange.write_graph_bundle(graph["graph"], tmp_path / "graph")
+    loaded = exchange.load_graph_bundle(tmp_path / "graph",
+        expected_manifest_sha256=hashlib.sha256(canonical_dag_json_bytes(manifest)).hexdigest())
+    restored = dict(graph, graph=loaded["snapshot"])
+    assert owner.validate_reviewed_provision_v1(report, restored, *inputs,
+        expected_assembly_sha256=pin, **options) == report
+    changed = deepcopy(report)
+    if omitted:
+        changed["unmapped_statute_blocks"] = []
+        changed["counts"]["unmapped"] = 0
+        changed["statute_blocks_fully_mapped"] = True
+    else:
+        changed["units"].reverse()
+    changed = contracts.seal_record({key: value for key, value in changed.items()
+                                     if key not in ("cid_scope", "record_cid")})
+    with pytest.raises(ValueError, match="complete source-order replay"):
+        owner.validate_reviewed_provision_v1(changed, restored, *inputs,
+            expected_assembly_sha256=owner.norm_definition_graph_sha256(changed), **options)
+
+
+def test_reviewed_provision_requires_exact_official_selection(provision_assembly_inputs):
+    operands, options, _ = provision_assembly_inputs
+    with pytest.raises(ValueError, match="official view pin"):
+        owner.assemble_reviewed_provision_v1(*operands, **dict(options, expected_view_report_sha256="0" * 64))
+    with pytest.raises(ValueError, match="absent from reviewed component"):
+        owner.assemble_reviewed_provision_v1(*operands, **dict(options,
+            expected_source_version_cid=operands[0]["source_occurrences"][0]["record_cid"]))
+
+
+def test_reviewed_provision_rechecks_current_source_trust(provision_assembly_inputs):
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
+    operands, options, _ = provision_assembly_inputs
+    bound = dict(options["bound_component_inputs"])
+    bound["current_source_binding_trust"] = sources._lir02_current_source_trust(
+        bound, options["at_time_utc"], revoked=True)
+    with pytest.raises(ValueError, match="current_trust_principal_revoked"):
+        owner.assemble_reviewed_provision_v1(*operands, **dict(options,
+            bound_component_inputs=bound, expected_bound_component_inputs_sha256=sources._lir02_commit(bound)))
+
+
+def test_reviewed_provision_rejects_a_second_observation_of_the_same_html(provision_assembly_inputs):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_alignment_adapter as alignment
+    from ipfs_datasets_py.logic.autoformal import legal_official_document_views as views
+    from ipfs_datasets_py.logic.autoformal import legal_official_source_custody as custody
+
+    operands, options, _ = provision_assembly_inputs
+    view = options["view_report"]
+    uid = operands[0]["unit_records"][0]["unit_id"]
+    raw = options["preparation_inputs"]["source_inputs"][uid]["raw_bytes"]
+    descriptor = dict(view["descriptor"], retrieved_at="2026-10-14T00:01:00+00:00")
+    later = views.prepare_official_document_view(raw, descriptor=descriptor,
+        expected_descriptor_sha256=custody.acquisition_descriptor_sha256(descriptor),
+        expected_raw_bytes=len(raw), expected_raw_sha256=view["raw_sha256"], limits=view["limits"])
+    version, _ = alignment._comparison_source_version(raw, descriptor, later)
+    assert version == operands[0]["source_versions"][0]
+    assert later["normalized_view"] == view["normalized_view"]
+    pin = views.document_view_report_sha256(later)
+    assert pin != options["expected_view_report_sha256"]
+    with pytest.raises(ValueError, match="selected document observation"):
+        owner.assemble_reviewed_provision_v1(*operands, **dict(options, view_report=later,
+            expected_view_report_sha256=pin))
+
+
+def test_reviewed_provision_detects_late_caller_change(provision_assembly_inputs, monkeypatch):
+    operands, options, _ = provision_assembly_inputs
+    original = owner._provision_blocks
+    view = deepcopy(options["view_report"])
+    blocks = view["document"]["blocks"]
+
+    def changed(*args, **kwargs):
+        result = original(*args, **kwargs)
+        blocks.reverse()
+        return result
+
+    monkeypatch.setattr(owner, "_provision_blocks", changed)
+    with pytest.raises(ValueError, match="inputs changed during assembly"):
+        owner.assemble_reviewed_provision_v1(*operands, **dict(options, view_report=view))
+    assert blocks == options["view_report"]["document"]["blocks"][::-1]
+
+
+def test_reviewed_provision_keeps_context_and_civil_date_on_the_original_use(provision_assembly_inputs):
+    operands, options, _ = provision_assembly_inputs
+    result = owner.assemble_reviewed_provision_v1(*operands, **options)
+    source = options["bound_component_inputs"]["report"]
+    attached = [item["context_binding"] for item in result["units"]]
+    assert attached == [source["context_bindings"][item["declaration_ordinal"]] for item in result["units"]]
+    for item, context in zip(result["units"], attached, strict=True):
+        assert context["unit_id"] == item["unit_record"]["unit_id"]
+        assert context["original_context_availability"] == "required_unavailable"
+        assert context["declared_legal_as_of_civil_date"] == "2026-10-15"
+        assert context["supplied_context_declaration"]["availability"] == "declared_context"
+        assert context["supplied_context_declaration"]["context_references"]
+    other = deepcopy(result)
+    other["units"][-1]["context_binding"] = attached[-2]
+    changed = contracts.seal_record({key: value for key, value in other.items()
+                                     if key not in ("cid_scope", "record_cid")})
+    with pytest.raises(ValueError, match="complete source-order replay"):
+        owner.validate_reviewed_provision_v1(changed, *operands,
+            expected_assembly_sha256=owner.norm_definition_graph_sha256(changed), **options)

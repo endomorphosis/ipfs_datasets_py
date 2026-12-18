@@ -12,6 +12,7 @@ import json
 import unicodedata
 from pathlib import Path
 
+from ...processors.legal_data import uscode_identity
 from . import legal_norm_content_responses_v1 as content
 from . import legal_norm_interpretation_review_v1 as norm
 from . import legal_paired_manifest_inventory_v1 as reader
@@ -36,6 +37,8 @@ AUTHORITY = dict(content.FALSE_FLAGS, adjudicated_norm_meaning_verified=False,
 _DIRECT_PINS = {str(Path(module.__file__).resolve()): hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
                 for module in (content, norm, reader)}
 _SELF_PIN = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+_REVIEWED_IDENTITY_PATH = Path(uscode_identity.__file__).resolve()
+_REVIEWED_IDENTITY_PIN = hashlib.sha256(_REVIEWED_IDENTITY_PATH.read_bytes()).hexdigest()
 _need, _keys, _sha = norm._need, norm._keys, norm._sha
 
 
@@ -437,8 +440,12 @@ def assess_norm_content_adjudication_v1(typed_assessment, subject, source_regist
         detached["expected_adjudication_registry_sha256"], detached["expected_adjudication_policy_sha256"],
         detached["expected_adjudication_reviews_sha256"], detached["evidence_artifacts"])
     typed = _context(detached)
+    retained_evidence = detached["response_inputs"]["evidence_artifacts"]
+    current_evidence = detached["evidence_artifacts"]
+    # Apply current observations for shared evidence IDs only to the freshness replay.
     current_inputs = dict(detached["response_inputs"], at_time_utc=detached["at_time_utc"],
-        observed_artifact_sha256s=detached["observed_artifact_sha256s"], observed_pins=detached["observed_pins"])
+        observed_artifact_sha256s=detached["observed_artifact_sha256s"], observed_pins=detached["observed_pins"],
+        evidence_artifacts={key: current_evidence.get(key, raw) for key, raw in retained_evidence.items()})
     current = content.assess_norm_content_responses_v1(detached["subject"], detached["source_registry"],
         detached["source_policy"], detached["source_reviews"], detached["manifest"], **current_inputs)
     report = _assess_prepared(typed, current, detached["subject"], detached["source_registry"],
@@ -480,13 +487,62 @@ REVIEWED_USES = ("formalization", "training", "hparam_selection", "heldout_evalu
 
 
 # Recognize the wire formats without importing unrelated review domains.
-# Empty and unsigned material cannot be the independent account of a review.
-_REVIEW_DRAFT_SCHEMAS = frozenset({
+# The complete source review collections have no top-level schema. Match the
+# exact component set and its manifest so an independent report can cite one.
+_SOURCE_REVIEW_COLLECTIONS = {
+    frozenset({"manifest", "pages", "requests", "subjects", "dependency_manifests"}): (
+        "legal-corpus-source-review-manifest/v1", "legal-corpus-official-source-review-manifest/v2"),
+    frozenset({"manifest", "pages", "records"}): (
+        "legal-corpus-source-review-group-manifest/v1", "legal-corpus-official-source-review-group-manifest/v2"),
+    frozenset({"manifest", "pages", "source_views", "official_documents", "document_parts", "parent_packets",
+               "unit_packets", "response_guides", "question_catalog", "selector_projections", "comparison_evidence"}): (
+        "legal-corpus-source-review-packets-manifest/v1", "legal-corpus-official-source-review-packets-manifest/v2"),
+    frozenset({"manifest", "pages", "records", "response_results", "answer_variants", "adjudication_requests"}): (
+        "legal-corpus-typed-source-response-manifest/v1",),
+}
+
+# Source custody and source questions are inputs to the separate meaning review,
+# even if the source reviewer authenticated every answer.
+_REVIEW_INPUT_SCHEMAS = frozenset({
+    *(schema for schemas in _SOURCE_REVIEW_COLLECTIONS.values() for schema in schemas),
+    "legal-corpus-source-review-request/v1",
+    "legal-corpus-source-review-subject/v1",
+    "legal-corpus-source-review-page/v1",
+    "legal-corpus-source-context-review-signed-claim/v1",
+    "legal-corpus-source-context-review-assessment/v1",
+    "legal-corpus-source-review-group-assessment/v1",
+    "legal-corpus-source-review-group-page/v1",
+    "legal-corpus-official-source-review-request/v2",
+    "legal-corpus-official-source-review-subject/v2",
+    "legal-corpus-official-source-context-review-assessment/v2",
+    "legal-corpus-official-source-review-group-assessment/v2",
+    "legal-corpus-source-review-packets-page/v1",
+    "legal-corpus-source-review-packet-view/v1",
+    "legal-corpus-source-review-packet-document/v1",
+    "legal-corpus-source-review-document-structure-part/v1",
+    "legal-corpus-source-review-parent-packet/v1",
+    "legal-corpus-source-review-unit-packet/v1",
+    "legal-corpus-source-review-question-catalog/v1",
+    "legal-corpus-source-review-selector-projection-evidence/v1",
+    "legal-corpus-source-review-comparison-evidence/v1",
+    "legal-corpus-official-source-review-unit-packet/v2",
+    "legal-corpus-official-source-review-packet-document/v2",
+    "legal-corpus-typed-source-context-response/v1",
+    "legal-corpus-typed-source-response-result/v1",
+    "legal-corpus-source-answer-variant/v1",
+    "legal-corpus-pending-source-answer-adjudication/v1",
+    "legal-corpus-typed-source-response-group/v1",
+    "legal-corpus-typed-source-response-page/v1",
     norm.PREPARATION_SCHEMA,
     norm.COUNTED_PREPARATION_SCHEMA,
     norm.PARENT_PREPARATION_SCHEMA,
     norm.MIXED_PARENT_PREPARATION_SCHEMA,
     content.TEMPLATE_SCHEMA,
+    content.RESPONSE_SCHEMA,
+    content.ASSESSMENT_SCHEMA,
+    content.RESULT_SCHEMA,
+    content.VARIANT_SCHEMA,
+    content.PENDING_SCHEMA,
     content.PARENT_TEMPLATE_SCHEMA,
     content.MIXED_PARENT_TEMPLATE_SCHEMA,
     content.PARENT_RESPONSE_SCHEMA,
@@ -511,6 +567,11 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
     "legal-reviewed-mixed-sort-norm-preparation/v3",
     "legal-bound-norm-component-preparation/v1",
     "legal-bound-norm-component-preparation/v2",
+    "legal-olrc-uslm-source-review-custody/v1",
+    "legal-olrc-uslm-source-review-inputs/v1",
+    "legal-olrc-uslm-source-review-preparation/v1",
+    "legal-olrc-uslm-source-review-packet-delivery/v1",
+    "legal-olrc-uslm-source-review-packet-current-lineage/v1",
     "legal-corpus-source-review-blank-response-guide/v1",
     "legal-source-sampling-review-blank-guide/v1",
     "legal-corpus-legacy-source-response-template/v1",
@@ -526,27 +587,32 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
 
 def _is_review_input(raw, excluded_hashes):
     """Identify whole review inputs without changing the bytes covered by signatures."""
-    root_draft = False
-
-    def identify(pairs):
-        # The final object hook for a top-level object sees its own members,
-        # including duplicate schema keys. A nested citation is not a draft.
-        nonlocal root_draft
-        root_draft = any(key == "schema" and type(value) is str and value in _REVIEW_DRAFT_SCHEMAS
-                         for key, value in pairs)
-        return dict(pairs)
+    def bounded_integer(text):
+        # Only bounded integers can occur in the signed subject.
+        return int(text) if len(text) <= 20 else object()
 
     try:
-        # Only bounded integers can occur in the signed inputs. Avoid converting
-        # arbitrary precision literals when inspecting opaque evidence.
-        document = json.loads(raw, object_pairs_hook=identify,
-                              parse_int=lambda text: int(text) if len(text) <= 20 else object())
-        if type(document) is dict and root_draft:
-            return True
-        # Also catch re-encoded copies of the precise subject projections,
-        # including schema-less lists. Do not inspect fragments of a report.
-        return (type(document) in (dict, list)
-                and norm_content_adjudication_sha256(document) in excluded_hashes)
+        # Objects arrive as tuples of pairs and arrays remain lists. Inspect
+        # every schema and manifest key before a dict can hide duplicate keys.
+        pairs = json.loads(raw, object_pairs_hook=tuple, parse_int=bounded_integer)
+        if type(pairs) is tuple:
+            if any(key == "schema" and type(value) is str and value in _REVIEW_INPUT_SCHEMAS
+                   for key, value in pairs):
+                return True
+            schemas = _SOURCE_REVIEW_COLLECTIONS.get(frozenset(key for key, _ in pairs))
+            if schemas and any(
+                name == "schema" and schema in schemas
+                for key, manifest in pairs if key == "manifest" and type(manifest) is tuple
+                for name, schema in manifest
+            ):
+                return True
+        # Only whole documents matching a signed projection are excluded.
+        # Decode their ordinary JSON shape for the existing canonical hash.
+        if type(pairs) not in (tuple, list) or not excluded_hashes:
+            return False
+        del pairs
+        document = json.loads(raw, parse_int=bounded_integer)
+        return norm_content_adjudication_sha256(document) in excluded_hashes
     except json.JSONDecodeError as error:
         return not error.doc.strip()
     except (ValueError, RecursionError):
@@ -575,6 +641,9 @@ def _reviewed_pins():
     source, contracts, relational, dependencies = _reviewed_owners()
     pins = _pins()
     pins.update(relational._owners()[-1])
+    _need(hashlib.sha256(_REVIEWED_IDENTITY_PATH.read_bytes()).hexdigest() == _REVIEWED_IDENTITY_PIN,
+          "reviewed U.S. Code identity producer changed since import")
+    pins[str(_REVIEWED_IDENTITY_PATH)] = _REVIEWED_IDENTITY_PIN
     for module in (source, contracts, dependencies):
         path = Path(module.__file__).resolve()
         pins[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -662,7 +731,14 @@ class _ReviewedSourceUseTracker:
             _need(not any(parent == physical_parent and max(begin, start) < min(finish, end)
                 for parent, begin, finish in self.physical_norm_intervals),
                 "overlapping interpretations are not two distinct normative uses")
-        legal_revision = (version["release_id"], version["edition"], version["provision_id"])
+        # Keep the signed source spelling while comparing the recognized compact identity.
+        provision_id = version["provision_id"]
+        if provision_id.lower().startswith("usc:"):
+            try:
+                provision_id = uscode_identity.parse_legal_id(provision_id, strict_qualifiers=True).legal_id
+            except ValueError as error:
+                raise ValueError("invalid U.S. Code provision identity") from error
+        legal_revision = (version["release_id"], version["edition"], provision_id)
         _need(raw_sha not in self.raw_views or self.raw_views[raw_sha] == view_sha,
               "same raw source across different extracted views requires unsupported source-view alignment")
         _need(legal_revision not in self.logical_views or self.logical_views[legal_revision] == view_sha,
@@ -683,6 +759,16 @@ class _ReviewedSourceUseTracker:
         if unit["kind"] == "norm":
             self.physical_norm_intervals.append((physical_parent, start, end))
             self.logical_norm_intervals.append((logical_parent, start, end))
+
+
+def _require_legacy_modal_bool(expression):
+    """Check the original result sort before qualifying a legacy modal projection."""
+    from ..syntax_core import ast
+
+    root = ast.LogicNode.from_dict(expression["root"])
+    _need(all(node.sort == ast.BOOL_SORT for node in root.walk()
+              if node.kind is ast.NodeKind.EXTENSION and node.extension.payload_schema == "legacy.deontic/v1"),
+          "unsupported result sort. A legacy modal result must be exact Bool")
 
 
 def _reviewed_units(body, source_inputs, relational_inputs):
@@ -724,6 +810,7 @@ def _reviewed_units(body, source_inputs, relational_inputs):
         _keys(ir_inputs, {"request_raw", "report", "expected_report_sha256"}, "complete relational replay inputs")
         report = relational.validate_relational_norm_v1(ir_inputs["report"], ir_inputs["request_raw"],
             expected_request_sha256=unit["relational_request_sha256"], expected_report_sha256=ir_inputs["expected_report_sha256"])
+        _require_legacy_modal_bool(report["typed_expression"])
         _need(unit["kind"] != "norm" or report["counts"]["modal_nodes"] > 0,
               "reviewed normative use must retain an O/P/F modality")
         coverage = unit["coverage"]
@@ -1339,6 +1426,7 @@ def _validate_complete_norm_candidate_shape(candidate, *, known_source_binding, 
     try:
         fragment = prepare(request_raw,
             expected_request_sha256=hashlib.sha256(request_raw).hexdigest())
+        _require_legacy_modal_bool(fragment["typed_expression"])
     except ValueError as error:
         message = str(error)
         if "unsupported" in message or message.startswith("only ") and message.endswith(" supported"):

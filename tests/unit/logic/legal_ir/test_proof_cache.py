@@ -35,6 +35,7 @@ from ipfs_datasets_py.logic.legal_ir.adapter import LegalIRFormalizationAdapter
 from ipfs_datasets_py.logic.legal_ir.proof_cache import (
     LEGAL_PROOF_CACHE_INTERFACE,
     LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION,
+    LEGAL_PROOF_BINDING_SCHEMA_VERSION,
     LEGAL_PROOF_CONTEXT_SCHEMA_VERSION,
     build_legal_proof_binding,
     LEGAL_PROOF_CACHE_SCHEMA_VERSION,
@@ -550,6 +551,21 @@ def _fictional_kernel_receipt(request, *, toolchain=None):
         compiled_source_digest=lean.content_digest(compiled),approved_axioms=(),approved_imports=lean.LEAN_DEFAULT_APPROVED_IMPORTS,axiom_policy_digest=policy)
 
 
+def _fictional_cache_toolchain():
+    from ipfs_datasets_py.logic.backends.kernel import lean
+    from ipfs_datasets_py.logic.backends.kernel.wasm import CapabilityPlane, KernelToolchainBinding
+    from ipfs_datasets_py.logic.ir_core.claims import FrozenMap
+
+    policy = lean.lean_axiom_policy_digest(())
+    identity = _fictional_native_identity(version="fictional")
+    return KernelToolchainBinding(toolchain_id="fictional:lean-v3", kernel_id="lean", plane=CapabilityPlane.NATIVE,
+        executable=identity.resolved_executable, version=identity.actual_version,
+        metadata=FrozenMap({"approved_axioms": [], "approved_imports": list(lean.LEAN_DEFAULT_APPROVED_IMPORTS),
+            "axiom_policy_digest": policy, "native_identity_digest": identity.identity_digest,
+            "native_library_scope": identity.library_scope,
+            "verification_profile": lean.LEAN_KERNEL_VERIFICATION_PROFILE}))
+
+
 def _bound_fixture(*, extra_obligation: bool = False,
                    native_resource_profile: dict[str, Any] | None = None,
                    request_native_resource_profile: dict[str, Any] | None = None,
@@ -557,11 +573,9 @@ def _bound_fixture(*, extra_obligation: bool = False,
                    source_aliases: dict[str, Any] | None = None,
                    sample: LegalSample | None = None,
                    obligation_id: str = "obligation:fictional-cache",
+                   reuse_context_overrides: dict[str, Any] | None = None,
+                   retained_wire: bool = False,
                    artifact: FormalizationArtifact | None = None):
-    from ipfs_datasets_py.logic.backends.kernel import lean
-    from ipfs_datasets_py.logic.backends.kernel.wasm import CapabilityPlane, KernelToolchainBinding
-    from ipfs_datasets_py.logic.ir_core.claims import FrozenMap
-
     if sample is None:
         sample = _reviewed_fixture(sample_id="fictional-cache-provision", citation="FICTIONAL Test Act 1", section="1")
     if artifact is None:
@@ -574,14 +588,8 @@ def _bound_fixture(*, extra_obligation: bool = False,
     if extra_obligation:
         obligations += (replace(obligation, obligation_id="obligation:unproved-second"),)
     artifact = replace(artifact, assumptions=(assumption,), proof_obligations=obligations)
-    policy = lean.lean_axiom_policy_digest(())
-    identity = _fictional_native_identity(version="fictional")
-    toolchain = KernelToolchainBinding(toolchain_id="fictional:lean-v3", kernel_id="lean", plane=CapabilityPlane.NATIVE,
-        executable=identity.resolved_executable, version=identity.actual_version,
-        metadata=FrozenMap({"approved_axioms": [], "approved_imports": list(lean.LEAN_DEFAULT_APPROVED_IMPORTS),
-            "axiom_policy_digest": policy, "native_identity_digest": identity.identity_digest,
-            "native_library_scope": identity.library_scope,
-            "verification_profile": lean.LEAN_KERNEL_VERIFICATION_PROFILE}))
+    toolchain = _fictional_cache_toolchain()
+    policy = toolchain.metadata["axiom_policy_digest"]
     if native_resource_profile is not None:
         toolchain = replace(toolchain, metadata={**toolchain.metadata.to_dict(),
             "native_resource_profile": deepcopy(native_resource_profile)})
@@ -590,6 +598,8 @@ def _bound_fixture(*, extra_obligation: bool = False,
         dependency_versions={"fictional-definition": stable_digest({"definition": 1})},
         backend_id="lean", backend_version="fictional", toolchain=toolchain.to_dict(),
         expected_declaration="cache_fixture", expected_proposition="True", axiom_policy_digest=policy)
+    if reuse_context_overrides is not None:
+        context.update(reuse_context_overrides)
     claim = IRClaim(claim_id="claim:fictional-cache", declaration_id=artifact.declaration_id, statement="True",
         assumptions=artifact.assumptions, obligations=(obligation,), domain="legal", source_refs=(source_ref,),
         metadata={"artifact_digest": artifact.digest, "source_digest": artifact.declaration_digest,
@@ -619,8 +629,13 @@ def _bound_fixture(*, extra_obligation: bool = False,
             configuration_digest=stable_digest(context)), status=ResultStatus.PROVED,
         payload={"kernel_receipt": kernel.to_dict(), "fixture_only": True})
     receipt = ProofReceipt.issue(claim, request, attempt, result, receipt_id="receipt:fictional-cache", verifier="fictional-test")
-    binding = build_legal_proof_binding(artifact, receipt, claim=claim, request=request, attempt=attempt,
-                                      result=result, context=context)
+    if retained_wire:
+        binding = dict(schema_version=LEGAL_PROOF_BINDING_SCHEMA_VERSION, receipt_digest=receipt.digest,
+            artifact_digest=artifact.digest, source_digest=artifact.declaration_digest, claim=claim.to_dict(),
+            request=request.to_dict(), attempt=attempt.to_dict(), result=result.to_dict(), context=context)
+    else:
+        binding = build_legal_proof_binding(artifact, receipt, claim=claim, request=request, attempt=attempt,
+                                          result=result, context=context)
     return artifact, receipt, binding, context
 
 
@@ -659,12 +674,120 @@ def test_bound_proof_preserves_canonical_source_alias_reuse(aliases: dict[str, A
         obligation_id=receipt.obligation_id) == (receipt,)
 
 
+@pytest.mark.parametrize("overrides", [
+    pytest.param({"interpretation_digest": "latest"}, id="mutable-interpretation"),
+    pytest.param({"dependency_versions": {"fictional-definition": "current"}},
+                 id="mutable-dependency"),
+])
+def test_current_legal_proof_reuse_requires_immutable_context_identifiers(overrides: dict[str, Any]) -> None:
+    # Prepare the entire claim, request, attempt, receipt and cache record from
+    # the same offered interpretation and dependency choices. Unchanged text
+    # such as "current" must not substitute for an immutable context pin.
+    with pytest.raises(LegalProofIntegrityError, match="immutable SHA-256"):
+        artifact, receipt, binding, context = _bound_fixture(reuse_context_overrides=overrides)
+        record = LegalProofRecord.build(artifact, profile="fictional-bound", jurisdiction="fictional",
+            theorem_receipts=(receipt,), proof_bindings=(binding,))
+        assert record.theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("prefix", ("", "sha256:"), ids=("bare", "prefixed"))
+def test_current_legal_proof_reuse_preserves_digest_wire_forms(prefix: str) -> None:
+    interpretation = prefix + stable_digest({"fictional_interpretation": 1})
+    dependency_versions = {"fictional-definition": prefix + stable_digest({"definition": 1})}
+    artifact, receipt, binding, context = _bound_fixture(reuse_context_overrides={
+        "interpretation_digest": interpretation, "dependency_versions": dependency_versions,
+    })
+    record = LegalProofRecord.build(artifact, profile="fictional-bound", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,))
+    assert record.to_dict()["proof_bindings"][0]["context"] == context
+    assert context["interpretation_digest"] == interpretation
+    assert context["dependency_versions"] == dependency_versions
+    assert record.theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+def test_retained_unpinned_legal_proof_remains_readable_without_reuse_or_coverage(tmp_path: Path) -> None:
+    artifact, receipt, binding, context = _bound_fixture(
+        reuse_context_overrides={"dependency_versions": {"fictional-definition": "current"}},
+        retained_wire=True,
+    )
+    record = LegalProofRecord.build(artifact, profile="fictional-bound", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,))
+    root = tmp_path / "proof-cache"
+    cache = LegalProofCache(root=root)
+    cache.put(record)
+    reopened = LegalProofCache(root=root).get(record.content_cid)
+    assert reopened.to_dict() == record.to_dict()
+    assert reopened.theorem_receipts[0]["obligation_id"] == receipt.obligation_id
+    with pytest.raises(LegalProofIntegrityError, match="immutable SHA-256"):
+        reopened.theorem_receipt_results(expected_context=context)
+    assert reopened._formal_obligation_coverage()["complete_proof_contexts"] == []
+
+
 def _bound_record(*, extra_obligation: bool = False, native_resource_profile: dict[str, Any] | None = None):
     artifact, receipt, binding, context = _bound_fixture(extra_obligation=extra_obligation,
                                                        native_resource_profile=native_resource_profile)
     record = LegalProofRecord.build(artifact, profile="fictional-bound", jurisdiction="fictional",
                                     theorem_receipts=(receipt,), proof_bindings=(binding,))
     return record, artifact, receipt, binding, context
+
+
+@pytest.mark.parametrize("configuration", ("missing", "other"))
+@pytest.mark.parametrize("boundary", ("new", "reopen", "coverage"))
+def test_legal_proof_requires_authority_for_the_selected_context(tmp_path, configuration, boundary):
+    artifact, old_receipt, wire, context = _bound_fixture()
+    old_result = ProofResult.from_dict(wire["result"])
+    selected_digest = stable_digest(context)
+    assert old_result.authority.configuration_digest == selected_digest
+    differing_digest = "" if configuration == "missing" else stable_digest({
+        **context, "interpretation_digest": stable_digest({"interpretation": "superseded"}),
+    })
+    result = replace(old_result, authority=replace(
+        old_result.authority, configuration_digest=differing_digest,
+    ))
+    claim = IRClaim.from_dict(wire["claim"])
+    request = BackendRequest.from_dict(wire["request"])
+    attempt = BackendAttempt.from_dict(wire["attempt"])
+    receipt = ProofReceipt.issue(claim, request, attempt, result,
+        receipt_id=old_receipt.receipt_id, verifier=old_receipt.verifier)
+    assert receipt.request_digest == old_receipt.request_digest
+    assert receipt.digest != old_receipt.digest
+    assert result.payload["kernel_receipt"] == old_result.payload["kernel_receipt"]
+
+    if boundary == "new":
+        with pytest.raises(LegalProofIntegrityError, match="result authority configuration"):
+            build_legal_proof_binding(artifact, receipt, claim=claim, request=request,
+                attempt=attempt, result=result, context=context)
+        return
+
+    retained_wire = {**wire, "receipt_digest": receipt.digest, "result": result.to_dict()}
+    record = LegalProofRecord.build(artifact, profile="fictional-archived-configuration",
+        jurisdiction="fictional", theorem_receipts=(receipt,), proof_bindings=(retained_wire,))
+    cache = LegalProofCache(root=tmp_path / "cache")
+    spy = _ShadowObservation()
+    cache.bind_shadow_repository(spy)
+    cache.put(record)
+
+    if boundary == "reopen":
+        reopened = LegalProofCache(root=cache.root).get(record.content_cid)
+        assert reopened.to_dict() == record.to_dict()
+        with pytest.raises(LegalProofIntegrityError, match="no proved obligation"):
+            reopened.theorem_receipt_results(expected_context=context)
+        return
+
+    from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
+        ProofCacheFamily, RawLegacyRecord, normalize_legacy_record,
+    )
+
+    row, = spy.writes
+    assert row["status"] == "unknown"
+    assert row["kernel_accepted"] is False
+    assert row["legacy_payload"] == record.to_dict()
+    entry = normalize_legacy_record(
+        RawLegacyRecord(record_index=1, line_number=1, payload=record.to_dict()),
+        family=ProofCacheFamily.LEGAL_IR,
+    )
+    assert entry.status.value == "candidate"
+    assert entry.result_payload["complete_proof_contexts"] == []
 
 
 def _bound_feedback_fixture(
@@ -1155,7 +1278,7 @@ def test_current_lean_verification_profile_survives_bound_cache_wire_replay(tmp_
     assert reopened.theorem_receipt_results(expected_context=context) == (receipt,)
 
 
-@pytest.mark.parametrize("version", ["v2", "v3", "v4", "v5", "v6"])
+@pytest.mark.parametrize("version", ["v2", "v3", "v4", "v5", "v6", "v7"])
 def test_retired_lean_verification_receipt_remains_archival_without_cache_authority(tmp_path: Path, version: str) -> None:
     from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelError, LeanKernelReceipt
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
@@ -1449,6 +1572,9 @@ def test_artifact_coverage_requires_one_proof_context(variant, projection):
     ("legacy", False), ("bound-v2", False), ("bound-v2-coherent-coverage/v1", True),
     ("bound-v2-coherent-coverage/v2", True), ("bound-v2-coherent-coverage/v3", True),
     ("bound-v2-coherent-coverage/v4", True),
+    ("bound-v2-coherent-coverage/v5", True),
+    ("bound-v2-coherent-coverage/v6", True),
+    ("bound-v2-coherent-coverage/v7", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
@@ -1916,8 +2042,19 @@ def test_unified_get_eligibility_snapshot_after_actual_lookup(change, monkeypatc
         policy = {"max_trust_level": type(initial.trust_level).ADVISORY}
         replacement = original
     elif change == "result-authority":
-        different = next(value for value in type(original.result_authority) if value is not original.result_authority)
-        replacement = replace(original, result_authority=different, entry_digest="")
+        # Exercise the race with an admissible concurrent observation. A
+        # proved aggregate relabeled as SAT is refused by put itself.
+        from ipfs_datasets_py.logic.backends.results import (
+            CandidateResult, ResultAuthority as StoredAuthority, ResultStatus as StoredStatus,
+        )
+        from ipfs_datasets_py.logic.common.duckdb_proof_store import UnifiedProofEntry
+
+        pending = CandidateResult(
+            result_id="review:pending", backend_id=original.key.backend_id,
+            backend_version=original.key.backend_version, authority=StoredAuthority.CANDIDATE,
+            status=StoredStatus.UNKNOWN, reason="Independent recheck pending.",
+        )
+        replacement = UnifiedProofEntry.from_typed_result(original.key, pending, created_at=100.0)
     elif change == "equivalent-put":
         replacement = original
     store.put(initial, now=100.0)
@@ -2030,6 +2167,42 @@ def test_bound_cache_requires_checked_lean_translation_agreement(
 
     assert (translation_identity(kernel.translation) == translation_identity(normalized_translation)) is agrees
 
+    _check_translation_replay(
+        tmp_path, artifact, original_receipt, original, context, claim, request, kernel, agrees,
+    )
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("translation_id", None),
+    ("translation_digest", int("1" * 64)),
+    ("source_family", False),
+    ("target_family", ["lean4"]),
+    ("fidelity", {"level": "exact"}),
+])
+def test_bound_cache_rejects_stringified_translation_fields(tmp_path, field, value):
+    """Reissue all digests around the formerly accepted conversion to text."""
+    from ipfs_datasets_py.logic.backends.kernel.wasm import KernelTranslationBinding
+
+    artifact, original_receipt, original, context = _bound_fixture()
+    claim = IRClaim.from_dict(original["claim"])
+    request = BackendRequest.from_dict(original["request"])
+    translation = {
+        "translation_id": "translation:fictional", "translation_digest": "a" * 64,
+        "source_family": "software_verification", "target_family": "lean4", "fidelity": "exact",
+        field: value,
+    }
+    request = replace(request, payload={**request.payload.to_dict(), "translation": translation})
+    # The kernel receipt itself has a valid text field. The request does not.
+    recorded = KernelTranslationBinding(**{**translation, field: str(value)})
+    kernel = replace(_fictional_kernel_receipt(request), translation=recorded)
+    _check_translation_replay(
+        tmp_path, artifact, original_receipt, original, context, claim, request, kernel, agrees=False,
+    )
+
+
+def _check_translation_replay(
+    tmp_path, artifact, original_receipt, original, context, claim, request, kernel, agrees,
+):
     attempt = replace(BackendAttempt.from_dict(original["attempt"]),
         request_digest=request.digest,
         output_digest=stable_digest({"authored_kernel_fixture": kernel.to_dict()}))
@@ -2190,6 +2363,128 @@ def test_failed_index_replace_preserves_committed_proof_selection(tmp_path, monk
         assert view.get_by_source_digest(revision.source_digest, profile=revision.profile).content_cid == revision.content_cid
 
 
+def test_put_syncs_proof_directory_before_publishing_index(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("directory descriptor sync requires POSIX")
+    cache = LegalProofCache(root=tmp_path)
+    cache.put(_legal_artifact(), profile="legal-current")
+    record = LegalProofRecord.build(_legal_artifact(), profile="legal-new")
+    records = tmp_path / "records"
+    payload = records / f"{record.content_cid}.json"
+    index = tmp_path / "index.json"
+    directories = {(p.stat().st_dev, p.stat().st_ino): p for p in (tmp_path, records)}
+    events = []
+    sync_fd, replace_file = os.fsync, os.replace
+
+    def fsync(descriptor):
+        info = os.fstat(descriptor)
+        sync_fd(descriptor)
+        if stat.S_ISDIR(info.st_mode):
+            events.append(("sync", directories.get((info.st_dev, info.st_ino))))
+
+    def replace(source, target, **kwargs):
+        replace_file(source, target, **kwargs)
+        events.append(("replace", target))
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(cache, "_shadow_write", lambda record: events.append(("shadow", record.content_cid)))
+    assert cache.put(record).content_cid == record.content_cid
+    publication = events[events.index(("replace", payload)):]
+    assert publication == [
+        ("replace", payload),
+        ("sync", records),
+        ("replace", index),
+        ("sync", tmp_path),
+        ("shadow", record.content_cid),
+    ]
+
+
+@pytest.mark.parametrize("failure", ["record-directory", "index-directory"])
+def test_put_directory_sync_failure_preserves_valid_index(tmp_path, monkeypatch, failure):
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("directory descriptor sync requires POSIX")
+    cache = LegalProofCache(root=tmp_path)
+    old = cache.put(_legal_artifact(), profile="legal-strict")
+    observer = LegalProofCache(root=tmp_path)
+    new = LegalProofRecord.build(_legal_artifact(), profile=old.profile, jurisdiction="fictional-new")
+    records = tmp_path / "records"
+    payload = records / f"{new.content_cid}.json"
+    index = tmp_path / "index.json"
+    previous_index = index.read_bytes()
+    directory = records if failure == "record-directory" else tmp_path
+    dir_info = directory.stat()
+    shadow_writes = []
+    sync_fd = os.fsync
+
+    def fsync(descriptor):
+        info = os.fstat(descriptor)
+        did_replace_index = index.read_bytes() != previous_index
+        if (
+            stat.S_ISDIR(info.st_mode)
+            and (info.st_dev, info.st_ino) == (dir_info.st_dev, dir_info.st_ino)
+            and payload.is_file()
+            and did_replace_index == (failure == "index-directory")
+        ):
+            raise OSError("directory sync unavailable")
+        sync_fd(descriptor)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fsync)
+        patch.setattr(cache, "_shadow_write", shadow_writes.append)
+        with pytest.raises(OSError, match="directory sync unavailable"):
+            cache.put(new)
+    assert not shadow_writes
+    did_replace_index = failure == "index-directory"
+    assert payload.is_file() is did_replace_index
+    assert (index.read_bytes() != previous_index) is did_replace_index
+    expected = new if did_replace_index else old
+    for store in (cache, observer, LegalProofCache(root=tmp_path)):
+        assert store.get_by_profile(old.profile).content_cid == expected.content_cid
+        assert store.get(old.content_cid).to_dict() == old.to_dict()
+        if did_replace_index:
+            assert store.get(new.content_cid).to_dict() == new.to_dict()
+    assert cache.put(new).to_dict() == new.to_dict()
+
+
+def test_interrupted_first_put_does_not_create_a_proof_selection(tmp_path, monkeypatch):
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    new = LegalProofRecord.build(_legal_artifact(), profile="legal-strict")
+    payload = tmp_path / "records" / f"{new.content_cid}.json"
+    index = tmp_path / "index.json"
+    replace_file = os.replace
+    shadow_writes = []
+
+    def replace(source, target, **kwargs):
+        if target == index and payload.is_file():
+            raise KeyboardInterrupt
+        return replace_file(source, target, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", replace)
+        patch.setattr(cache, "_shadow_write", shadow_writes.append)
+        with pytest.raises(KeyboardInterrupt):
+            cache.put(new)
+    assert not shadow_writes
+    recovered = LegalProofCache(root=tmp_path)
+    assert recovered.get(new.content_cid).to_dict() == new.to_dict()
+    with pytest.raises(LegalProofCacheError, match="no proof record indexed"):
+        recovered.get_by_profile(new.profile)
+    with pytest.raises(LegalProofCacheError, match="no proof record for source_digest"):
+        recovered.get_by_source_digest(new.source_digest)
+    assert _load_json(index)["record_cids"] == []
+    assert recovered.put(new).to_dict() == new.to_dict()
+    assert LegalProofCache(root=tmp_path).get_by_profile(new.profile).to_dict() == new.to_dict()
+
+
 def test_record_metadata_error_cannot_remove_a_committed_proof(tmp_path, monkeypatch):
     import os
 
@@ -2232,6 +2527,7 @@ def test_other_cache_cannot_read_a_record_during_index_rollback(tmp_path, monkey
     cid = record.content_cid
     staged, reading = Event(), Event()
     lock = observer._disk_cache_lock
+    persist_index = writer._persist_index
 
     @contextmanager
     def observe_read_lock(*, exclusive):
@@ -2240,7 +2536,9 @@ def test_other_cache_cannot_read_a_record_during_index_rollback(tmp_path, monkey
         with lock(exclusive=False):
             yield
 
-    def fail_index(*args):
+    def fail_index(record):
+        if record is None:
+            return persist_index(record)
         assert (tmp_path / "records" / f"{cid}.json").is_file()
         staged.set()
         assert reading.wait(10)
@@ -3368,6 +3666,67 @@ def test_warm_disk_selector_observes_another_cache_commit(tmp_path: Path, lookup
 
 
 @pytest.mark.parametrize("lookup", ("profile", "source"))
+def test_warm_disk_selector_rejects_replaced_index_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookup: str
+) -> None:
+    from ipfs_datasets_py.logic.legal_ir import proof_cache
+
+    writer = LegalProofCache(root=tmp_path)
+    historical, _, old_receipt, _, old_context = _bound_record()
+    writer.put(historical)
+    reader = LegalProofCache(root=tmp_path)
+    index = tmp_path / "index.json"
+    previous_bytes = index.read_bytes()
+    artifact, new_receipt, new_binding, new_context = _bound_fixture(
+        obligation_id="obligation:replacement-cache"
+    )
+    current = writer.put(
+        artifact, profile=historical.profile, jurisdiction=historical.jurisdiction,
+        theorem_receipts=(new_receipt,), proof_bindings=(new_binding,),
+    )
+    assert current.source_digest == historical.source_digest
+    assert new_receipt.obligation_id != old_receipt.obligation_id
+    replacement = tmp_path / "next-generation.json"
+    replacement.write_bytes(index.read_bytes())
+    restored = tmp_path / "previous-generation.json"
+    restored.write_bytes(previous_bytes)
+    restored.replace(index)
+
+    decode = proof_cache._decode_disk_json
+    published = False
+
+    def publish_after_index_read(raw):
+        nonlocal published
+        parsed = decode(raw)
+        if not published and "record_cids" in parsed:
+            assert parsed["profiles"][historical.profile] == historical.content_cid
+            replacement.replace(index)
+            published = True
+        return parsed
+
+    monkeypatch.setattr(proof_cache, "_decode_disk_json", publish_after_index_read)
+    if lookup == "profile":
+        select, key = reader.get_by_profile, current.profile
+    else:
+        select, key = reader.get_by_source_digest, current.source_digest
+    with pytest.raises(LegalProofIntegrityError, match="index generation changed"):
+        select(key)
+    assert published
+    selected = select(key)
+    assert selected == current
+    assert selected.theorem_receipt_results(
+        expected_context=new_context, obligation_id=new_receipt.obligation_id,
+    ) == (new_receipt,)
+    with pytest.raises(LegalProofIntegrityError, match="no proved obligation"):
+        selected.theorem_receipt_results(
+            expected_context=old_context, obligation_id=old_receipt.obligation_id,
+        )
+    assert reader.get(historical.content_cid).theorem_receipt_results(
+        expected_context=old_context, obligation_id=old_receipt.obligation_id,
+    ) == (old_receipt,)
+
+
+@pytest.mark.parametrize("lookup", ("profile", "source"))
 def test_warm_disk_selector_refuses_new_conflicting_commit(tmp_path: Path, lookup: str) -> None:
     writer = LegalProofCache(root=tmp_path)
     artifact = _legal_artifact()
@@ -3394,18 +3753,32 @@ def test_warm_disk_selector_refuses_new_conflicting_commit(tmp_path: Path, looku
     assert select(key).to_dict() == current.to_dict()
 
 
+@pytest.mark.parametrize("operation", ("none", "source-miss", "exact-cid", "explicit-reload"))
 def test_warm_disk_selector_ignores_compatibility_index_after_cutover(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str,
 ) -> None:
     cache = LegalProofCache(root=tmp_path)
     writer = LegalProofCache(root=tmp_path)
     artifact = _legal_artifact()
     monkeypatch.setattr(cache, "_legacy_index_allowed", lambda: False)
     selected = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-local")
-    writer.put(artifact, profile=selected.profile, jurisdiction="fictional-export")
+    exported = writer.put(artifact, profile=selected.profile, jurisdiction="fictional-export")
+    assert exported.content_cid != selected.content_cid
 
-    assert cache.get_by_profile(selected.profile).content_cid == selected.content_cid
-    assert cache.get_by_source_digest(selected.source_digest).content_cid == selected.content_cid
+    expected = selected
+    if operation == "source-miss":
+        absent_digest = "sha256:" + "00" * 32
+        assert absent_digest != selected.source_digest
+        with pytest.raises(LegalProofCacheError, match="no proof record for source_digest"):
+            cache.get_by_source_digest(absent_digest)
+    elif operation == "exact-cid":
+        assert cache.get(exported.content_cid) == exported
+    elif operation == "explicit-reload":
+        cache.reload()
+        expected = exported
+
+    assert cache.get_by_profile(selected.profile).content_cid == expected.content_cid
+    assert cache.get_by_source_digest(selected.source_digest).content_cid == expected.content_cid
 
 
 @pytest.mark.parametrize("malformed_profile", [

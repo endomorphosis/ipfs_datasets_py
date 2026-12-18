@@ -4,6 +4,7 @@ from dataclasses import replace
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 
@@ -25,7 +26,10 @@ def candidate(literal="before 2000-03-01", *, conditions=(), exceptions=(), moda
 
 
 def interpreted(row):
-    value = calendar.interpretation_skeleton(row)
+    return _filled_calendar_interpretation(calendar.interpretation_skeleton(row))
+
+
+def _filled_calendar_interpretation(value):
     for declaration in value["formulas"]:
         declaration.update(activation_scope="all_conditions_at_evaluation_origin", exception_scope="activation_time_waiver")
         for binding in declaration["conditions"] + declaration["exceptions"]:
@@ -129,6 +133,171 @@ def test_noncalendar_routing_does_not_invent_missing_temporal_or_change_old_resu
         declaration = interpreted(row)
         assert calendar.interpretation_skeleton(row) == previous.interpretation_skeleton(row)
         assert calendar.prepare_canonical_qualified(row, declaration) == previous.prepare_canonical_qualified(row, declaration)
+
+
+_CONTROLLED_ABSOLUTE_NORM = (
+    'Norm: "agency" must "retain" "record". '
+    'Conditions: "requested". Exceptions: "emergency". '
+    'Temporal: "before 2000-03-01".'
+)
+
+
+def controlled_absolute_candidate(literal="before 2000-03-01", *, conditions=("requested",)):
+    row = candidate(literal, conditions=conditions, exceptions=("emergency",))
+    row["source_text"] = _CONTROLLED_ABSOLUTE_NORM
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode()).hexdigest()
+    return row
+
+
+@pytest.mark.parametrize("entry", ["skeleton", "qualification", "gate"])
+@pytest.mark.parametrize(("literal", "conditions", "source_text"), [
+    pytest.param("", ("requested",), _CONTROLLED_ABSOLUTE_NORM, id="omitted"),
+    pytest.param("before 2000-03-02", ("requested",), _CONTROLLED_ABSOLUTE_NORM, id="different-date"),
+    pytest.param("", ("before 2000-03-01", "requested"), _CONTROLLED_ABSOLUTE_NORM, id="moved-to-condition"),
+    pytest.param("before 2000-03-01", ("requested",), _CONTROLLED_ABSOLUTE_NORM.removesuffix(
+        ' Temporal: "before 2000-03-01".'), id="inserted"),
+    pytest.param("", ("requested",), _CONTROLLED_ABSOLUTE_NORM.replace(
+        '"before 2000-03-01"', r'"\u0062efore 2000-03-01"'), id="escaped-deadline"),
+])
+def test_controlled_absolute_deadline_cannot_be_changed(entry, literal, conditions, source_text):
+    row = controlled_absolute_candidate(literal, conditions=conditions)
+    row["source_text"] = source_text
+    row["source_sha256"] = hashlib.sha256(source_text.encode()).hexdigest()
+    if entry == "skeleton":
+        with pytest.raises(ValueError, match="absolute calendar source replay differs"):
+            calendar.interpretation_skeleton(row)
+        return
+    # Supply a complete structural declaration for the wrongly offered IR.
+    # The old caller could obtain this declaration without replaying its source.
+    if literal:
+        projection, mapping, _ = previous._mapping(row)
+        skeleton = calendar._interpretation_skeleton(row, projection, mapping, None)
+    else:
+        skeleton = previous.interpretation_skeleton(row)
+    sidecar = _filled_calendar_interpretation(skeleton)
+    if entry == "qualification":
+        with pytest.raises(ValueError, match="absolute calendar source replay differs"):
+            calendar.prepare_canonical_qualified(row, sidecar)
+        return
+    preparation = gate.prepare_qualified_legal([{"candidate": row, "interpretation": sidecar}],
+        toolchain="leanprover/lean4:v4.34.1")
+    manifest = preparation.to_dict()
+    assert manifest["status"] == "blocked"
+    assert manifest["candidates"][0]["reason"] == "absolute calendar source replay differs from the canonical candidate"
+    assert all(not path.endswith(".lean") for path, _ in preparation.files)
+
+
+@pytest.mark.parametrize("entry", ["skeleton", "qualification", "gate"])
+@pytest.mark.parametrize("kept_deadline", [True, False], ids=["date-kept", "date-omitted"])
+@pytest.mark.parametrize("source_text", [
+    pytest.param(_CONTROLLED_ABSOLUTE_NORM[:-1], id="incomplete-temporal-clause"),
+    pytest.param(_CONTROLLED_ABSOLUTE_NORM + ' Additional: "archive the record".', id="unconsumed-clause"),
+])
+def test_malformed_controlled_absolute_source_cannot_fall_back(entry, kept_deadline, source_text):
+    literal = "before 2000-03-01" if kept_deadline else ""
+    row = controlled_absolute_candidate(literal)
+    row["source_text"] = source_text
+    row["source_sha256"] = hashlib.sha256(source_text.encode()).hexdigest()
+    refusal = "controlled absolute calendar source did not parse completely"
+    if entry == "skeleton":
+        with pytest.raises(ValueError, match=refusal):
+            calendar.interpretation_skeleton(row)
+        return
+    if kept_deadline:
+        projection, mapping, _ = previous._mapping(row)
+        skeleton = calendar._interpretation_skeleton(row, projection, mapping, None)
+    else:
+        skeleton = previous.interpretation_skeleton(row)
+    sidecar = _filled_calendar_interpretation(skeleton)
+    if entry == "qualification":
+        with pytest.raises(ValueError, match=refusal):
+            calendar.prepare_canonical_qualified(row, sidecar)
+        return
+    preparation = gate.prepare_qualified_legal([{"candidate": row, "interpretation": sidecar}],
+        toolchain="leanprover/lean4:v4.34.1")
+    manifest = preparation.to_dict()
+    assert manifest["status"] == "blocked"
+    assert manifest["candidates"][0]["reason"] == refusal
+    assert all(not path.endswith(".lean") for path, _ in preparation.files)
+
+
+def test_controlled_absolute_deadline_retains_scope_and_exact_producer_pins():
+    row = controlled_absolute_candidate()
+    sidecar = interpreted(row)
+    assert sidecar["schema"] == calendar.INTERPRETATION_SCHEMA
+    result = calendar.prepare_canonical_qualified(row, sidecar)
+    assert result["schema"] == calendar.SCHEMA
+    assert result["original_canonical_ir"] == row["canonical_ir"]
+    assert result["lowering_details"]["calendar_interpretations"][0]["date_ordinal"] == 730180
+    formula, _ = result["lean_body"].splitlines()
+    origin_guard, witness = formula.split(' → (i.modal "deontic:O"', 1)
+    assert 'i.constant "requested"] t' in origin_guard
+    assert '¬ (((fun t => i.atom "qualifier" [i.constant "emergency"] t) t))' in origin_guard
+    assert "origin ≤ u ∧ u < 730180" in witness
+    assert '"requested"' not in witness and '"emergency"' not in witness
+    preparation = gate.prepare_qualified_legal([{"candidate": row, "interpretation": sidecar}],
+        toolchain="leanprover/lean4:v4.34.1")
+    manifest = preparation.to_dict()
+    assert manifest["status"] == "prepared"
+    assert manifest["candidates"][0]["profile"] == calendar.PROFILE
+    for path in calendar._effective_paths():
+        expected = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert result["producer_pins"][str(path.resolve())] == expected
+        assert manifest["producer_pins"][str(path.resolve())] == expected
+    gate.validate_preparation(preparation)
+
+
+@pytest.mark.parametrize("entry", ["skeleton", "qualification", "different-sidecar"])
+def test_controlled_absolute_replay_uses_the_compared_candidate_snapshot(monkeypatch, entry):
+    row = controlled_absolute_candidate()
+    longer = controlled_absolute_candidate("before 2000-03-02")
+    if entry == "different-sidecar":
+        projection, mapping, _ = previous._mapping(longer)
+        sidecar = _filled_calendar_interpretation(
+            calendar._interpretation_skeleton(longer, projection, mapping, None))
+    else:
+        sidecar = interpreted(row)
+
+    original_project = calendar._calendar_source_projection
+    original_pins = calendar._effective_producer_pins
+    ready = False
+
+    def project(typed):
+        nonlocal ready
+        value = original_project(typed)
+        ready = True
+        return value
+
+    def pins():
+        nonlocal ready
+        if ready:
+            ready = False
+            row["canonical_ir"] = deepcopy(longer["canonical_ir"])
+        return original_pins()
+
+    monkeypatch.setattr(calendar, "_calendar_source_projection", project)
+    monkeypatch.setattr(calendar, "_effective_producer_pins", pins)
+    if entry == "skeleton":
+        declaration = calendar.interpretation_skeleton(row)["formulas"][0]
+        assert declaration["temporal"]["source_text"] == "before 2000-03-01"
+    elif entry == "qualification":
+        result = calendar.prepare_canonical_qualified(row, sidecar)
+        assert "u < 730180" in result["lean_body"] and "u < 730181" not in result["lean_body"]
+    else:
+        with pytest.raises(ValueError, match="calendar interpretation candidate/source/canonical/mapping binding differs"):
+            calendar.prepare_canonical_qualified(row, sidecar)
+    assert row["canonical_ir"] == longer["canonical_ir"]
+
+
+def test_quoted_absolute_date_in_an_ordinary_condition_stays_opaque():
+    row = candidate("", conditions=("before 2000-03-01",), exceptions=("emergency",))
+    row["source_text"] = _CONTROLLED_ABSOLUTE_NORM.replace(
+        'Conditions: "requested".', 'Conditions: "before 2000-03-01".').removesuffix(
+            ' Temporal: "before 2000-03-01".')
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode()).hexdigest()
+    sidecar = interpreted(row)
+    assert calendar.interpretation_skeleton(row) == previous.interpretation_skeleton(row)
+    assert calendar.prepare_canonical_qualified(row, sidecar) == previous.prepare_canonical_qualified(row, sidecar)
 
 
 def test_mixed_calendar_duration_and_instantaneous_rules_preserve_native_routes():
@@ -246,6 +415,35 @@ def test_real_lake_gregorian_boundary_origin_and_omitted_date_countermodels(tmp_
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def controlled_absolute_semantic_source():
+    row = controlled_absolute_candidate()
+    result = calendar.prepare_canonical_qualified(row, interpreted(row))
+    return "\n".join([
+        emitters.PRELUDE,
+        "namespace ControlledCalendar\n" + result["lean_body"] + "\nend ControlledCalendar",
+        '''
+def declaredDeadline {E A : Type} (i : Interpretation E A) (today : Nat) : Prop :=
+  i.atom "qualifier" [i.constant "requested"] today ∧
+    ¬ i.atom "qualifier" [i.constant "emergency"] today →
+  i.modal "deontic:O" [] (some "explicit-calendar:proleptic-gregorian-day1")
+    (fun origin => 1 ≤ origin ∧ ∃ witness, origin ≤ witness ∧ witness < 730180 ∧
+      i.atom "retain" [i.constant "agency", i.constant "record"] witness) today
+
+theorem controlledDeadlineMatchesDeclaredDenotation {E A : Type} (i : Interpretation E A) (today : Nat) :
+    ControlledCalendar.qualifiedLegalFormula_0 i today ↔ declaredDeadline i today := Iff.rfl
+
+#print axioms controlledDeadlineMatchesDeclaredDenotation
+''',
+    ])
+
+
+def test_real_lake_controlled_absolute_deadline_matches_declared_denotation(tmp_path):
+    result = run_lake(tmp_path, controlled_absolute_semantic_source())
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = "'controlledDeadlineMatchesDeclaredDenotation' does not depend on any axioms"
+    assert sum(line.strip().endswith(report) for line in result.stdout.splitlines()) == 1, result.stdout
+
+
 def test_real_lake_rejects_false_inclusive_deadline_claim(tmp_path):
     source = semantic_source() + '''
 example : March.qualifiedLegalFormula_0 (toy (fun _ _ => True)) 730180 := by
@@ -299,6 +497,273 @@ def interpreted_effective_calendar(row):
                 lower_inclusive=True,
             )
     return sidecar
+
+
+_WINDOW_END = "effective through 2000-03-01"
+_WINDOW_DEADLINE = "before 2000-03-04"
+_WINDOW_SOURCE = (
+    _EFFECTIVE_NORM + ' Temporal: effective from 2000-02-29; ' + _WINDOW_END
+    + '; "' + _WINDOW_DEADLINE + '".'
+)
+
+
+def effective_window_candidate(source=_WINDOW_SOURCE, identifier="calendar:window"):
+    return calendar.candidate_from_effective_date_prose(source, candidate_id=identifier)
+
+
+def interpreted_effective_window(row):
+    sidecar = interpreted_effective_calendar(row)
+    for formula in sidecar["formulas"]:
+        end = formula.get("effective_through")
+        if end is not None:
+            end.update(date="2000-03-01", date_ordinal=730180,
+                       placement="activation_at_evaluation_origin_before_modality",
+                       upper_inclusive=True)
+    return sidecar
+
+
+@pytest.mark.parametrize(("modal_text", "operator"), [("must", "O"), ("may", "P"), ("must not", "F")])
+def test_effective_window_lowers_bounds_at_the_origin_and_preserves_deadline(modal_text, operator):
+    source = _WINDOW_SOURCE.replace(" must ", " " + modal_text + " ")
+    row = effective_window_candidate(source)
+    sidecar = interpreted_effective_window(row)
+    result = calendar.prepare_canonical_qualified(row, sidecar)
+    assert result["schema"] == calendar.EFFECTIVE_SCHEMA
+    assert result["source_sha256"] == hashlib.sha256(source.encode()).hexdigest()
+    assert result["typed_source_ir"]["statements"][0]["temporal"] == [
+        {"effective_from": "2000-02-29"}, {"effective_through": "2000-03-01"}, _WINDOW_DEADLINE]
+    assert previous.reconstruct_canonical(result["native_projection"], result["reversible_mapping"]) == row["canonical_ir"]
+    lowered = result["lowering_details"]
+    start, = lowered["effective_interpretations"]
+    end, = lowered["effective_through_interpretations"]
+    deadline, = lowered["calendar_interpretations"]
+    assert start["date_ordinal"] == 730179 and end["date_ordinal"] == 730180
+    assert end["source_text"] == _WINDOW_END and end["source_statement_index"] == 0
+    assert end["canonical_temporal_index"] == 2 and end["native_condition_index"] == 2
+    assert deadline["date_ordinal"] == 730183 and deadline["native_condition_index"] == 0
+    body = result["lean_body"]
+    assert "effectiveFromActive_0 t ∧ effectiveThroughActive_0 t" in body
+    assert "t ≤ 730180" in body and "u < 730183" in body
+    assert '"deontic:' + operator + '"' in body
+    assert result["source_semantics_verified"] is result["admitted"] is False
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("date", "2000-02-29"),
+    ("date_ordinal", 730179),
+    ("date_ordinal", True),
+    ("source_text", "effective from 2000-02-29"),
+    ("canonical_temporal_index", 1),
+    ("source_index", 1),
+    ("placement", "witness_date_inside_modality"),
+    ("upper_inclusive", False),
+    ("upper_inclusive", 1),
+])
+def test_effective_window_refuses_missing_or_altered_upper_boundary_evidence(field, value):
+    row = effective_window_candidate()
+    sidecar = interpreted_effective_window(row)
+    declaration = sidecar["formulas"][0]
+    declaration["effective_through"][field] = value
+    with pytest.raises(ValueError, match="explicit effective-through declaration differs"):
+        calendar.prepare_canonical_qualified(row, sidecar)
+
+
+def test_effective_window_gate_blocks_batch_with_uninterpreted_end():
+    window = effective_window_candidate()
+    legacy = effective_calendar_candidate()
+    rows = [
+        {"candidate": window, "interpretation": interpreted_effective_window(window)},
+        {"candidate": legacy, "interpretation": interpreted_effective_calendar(legacy)},
+    ]
+    assert "effective_through" not in rows[1]["interpretation"]["formulas"][0]
+    toolchain = "leanprover/lean4:v4.34.1"
+    preparation = gate.prepare_qualified_legal(rows, toolchain=toolchain)
+    assert preparation.to_dict()["status"] == "prepared"
+    gate.validate_preparation(preparation)
+    assert "LegalCalendar/Candidate0000.lean" in dict(preparation.files)
+    rows[0]["interpretation"]["formulas"][0]["effective_through"] = None
+    blocked = gate.prepare_qualified_legal(rows, toolchain=toolchain)
+    assert blocked.to_dict()["status"] == "blocked"
+    assert all(not name.endswith(".lean") for name, _ in blocked.files)
+
+
+def test_effective_through_only_is_an_origin_guard_without_an_invented_start():
+    row = effective_window_candidate(_EFFECTIVE_NORM + " Temporal: " + _WINDOW_END + ".")
+    sidecar = interpreted_effective_window(row)
+    assert sidecar["formulas"][0]["effective_from"] is None
+    result = calendar.prepare_canonical_qualified(row, sidecar)
+    assert result["lowering_details"]["effective_interpretations"] == []
+    end, = result["lowering_details"]["effective_through_interpretations"]
+    assert end["date_ordinal"] == 730180
+    assert "effectiveFromActive_" not in result["lean_body"]
+    assert "effectiveThroughActive_0 t → " in result["lean_body"]
+
+
+
+_CIVIL_TRIGGER_DATE = "2024-05-24"
+_CIVIL_WORKDAYS = {
+    "first_date": "2024-05-24",
+    "last_date": "2024-05-30",
+    "workdays": ["2024-05-24", "2024-05-28", "2024-05-29", "2024-05-30"],
+}
+
+
+def _civil_deadline_source(unit, *, window=False):
+    deadline = f'within 2 {unit} days after event "notice"'
+    prior = "effective through 2024-05-28; " if window else ""
+    return _EFFECTIVE_NORM + " Temporal: " + prior + deadline + "."
+
+
+def _authored_civil_interpretation(row, unit):
+    from datetime import date
+
+    sidecar = calendar.interpretation_skeleton(row)
+    formula, = sidecar["formulas"]
+    formula.update(activation_scope="all_conditions_at_evaluation_origin", exception_scope="activation_time_waiver")
+    temporal = formula["temporal"]
+    due = "2024-05-29" if unit == "business" else "2024-05-26"
+    temporal.update(
+        temporal_kind="inclusive_civil_event_deadline",
+        anchor_date=_CIVIL_TRIGGER_DATE, anchor_ordinal=date(2024, 5, 24).toordinal(),
+        workday_calendar=deepcopy(_CIVIL_WORKDAYS) if unit == "business" else None,
+        date=due, date_ordinal=date.fromisoformat(due).toordinal(),
+        origin="caller_supplied_evaluation_date_ordinal", lower_inclusive=False, upper_inclusive=True,
+    )
+    end = sidecar["formulas"][0].get("effective_through")
+    if end is not None:
+        end.update(date="2024-05-28", date_ordinal=date(2024, 5, 28).toordinal(),
+                   placement="activation_at_evaluation_origin_before_modality", upper_inclusive=True)
+    return sidecar
+
+
+@pytest.mark.parametrize(("unit", "due"), [("calendar", "2024-05-26"), ("business", "2024-05-29")])
+def test_typed_civil_deadline_keeps_named_anchor_units_and_inclusive_due_date(unit, due):
+    from datetime import date
+
+    source = _civil_deadline_source(unit, window=True)
+    row = calendar.candidate_from_effective_date_prose(source, candidate_id="calendar:civil-window")
+    declaration = _authored_civil_interpretation(row, unit)
+    result = calendar.prepare_canonical_qualified(row, declaration)
+    temporal, = result["lowering_details"]["calendar_interpretations"]
+    typed = result["typed_source_ir"]["statements"][0]["temporal"]
+    assert typed[0] == {"effective_through": "2024-05-28"}
+    assert typed[1]["anchor"] == "notice" and typed[1]["unit"] == unit + "_days"
+    assert temporal["date"] == due and temporal["anchor_date"] == _CIVIL_TRIGGER_DATE
+    assert temporal["native_condition_index"] == temporal["canonical_temporal_index"] == 1
+    assert temporal["interval"] == "origin_inclusive_trigger_exclusive_due_inclusive"
+    assert f"{date(2024, 5, 24).toordinal()} < u" in result["lean_body"]
+    assert f"u ≤ {date.fromisoformat(due).toordinal()}" in result["lean_body"]
+    assert result["source_semantics_verified"] is result["admitted"] is False
+    assert previous.reconstruct_canonical(result["native_projection"], result["reversible_mapping"]) == row["canonical_ir"]
+
+
+def test_typed_civil_deadline_cannot_disappear_into_an_undated_fallback():
+    row = candidate(literal=None)
+    row["source_text"] = _civil_deadline_source("business")
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode()).hexdigest()
+    with pytest.raises(ValueError):
+        calendar.interpretation_skeleton(row)
+
+
+
+@pytest.mark.parametrize("damage", [
+    "missing-calendar", "insufficient-calendar", "unordered-calendar", "fabricated-due-date",
+    "fabricated-ordinal", "other-anchor", "inclusive-trigger", "exclusive-due", "noncanonical-trigger",
+])
+def test_civil_deadline_rejects_mismatched_explicit_inputs(damage):
+    row = calendar.candidate_from_typed_calendar_prose(
+        _civil_deadline_source("business"), candidate_id="calendar:business-only")
+    declaration = _authored_civil_interpretation(row, "business")
+    date_wire = declaration["formulas"][0]["temporal"]
+    if damage == "missing-calendar":
+        date_wire["workday_calendar"] = None
+    elif damage == "insufficient-calendar":
+        date_wire["workday_calendar"]["workdays"] = ["2024-05-24", "2024-05-28"]
+    elif damage == "unordered-calendar":
+        date_wire["workday_calendar"]["workdays"].reverse()
+    elif damage == "fabricated-due-date":
+        date_wire["date"] = "2024-05-28"
+    elif damage == "fabricated-ordinal":
+        date_wire["date_ordinal"] = 739034
+    elif damage == "other-anchor":
+        date_wire["deadline"]["anchor"] = "other_event"
+    elif damage == "inclusive-trigger":
+        date_wire["lower_inclusive"] = True
+    elif damage == "exclusive-due":
+        date_wire["upper_inclusive"] = False
+    else:
+        date_wire["anchor_date"] = "20240524"
+    with pytest.raises(ValueError):
+        calendar.prepare_canonical_qualified(row, declaration)
+
+
+def test_civil_deadline_refuses_schedule_changed_during_evaluation(monkeypatch):
+    from ipfs_datasets_py.logic.TDFOL import compiler_repairs
+
+    row = calendar.candidate_from_typed_calendar_prose(
+        _civil_deadline_source("business", window=True), candidate_id="calendar:mutating-schedule")
+    declaration = _authored_civil_interpretation(row, "business")
+    supplied = declaration["formulas"][0]["temporal"]["workday_calendar"]
+    evaluate = compiler_repairs.evaluate_civil_deadline
+
+    def evaluate_while_schedule_changes(deadline, trigger_date, *, workday_calendar):
+        observed = evaluate(deadline, trigger_date, workday_calendar=workday_calendar)
+        supplied["workdays"].remove("2024-05-29")
+        return observed
+
+    monkeypatch.setattr(compiler_repairs, "evaluate_civil_deadline", evaluate_while_schedule_changes)
+    with pytest.raises(ValueError, match="calendar interpretation changed during qualification"):
+        calendar.prepare_canonical_qualified(row, declaration)
+
+
+def test_civil_calendar_day_deadline_does_not_consume_a_workday_schedule():
+    row = calendar.candidate_from_typed_calendar_prose(
+        _civil_deadline_source("calendar"), candidate_id="calendar:calendar-only")
+    declaration = _authored_civil_interpretation(row, "calendar")
+    declaration["formulas"][0]["temporal"]["workday_calendar"] = deepcopy(_CIVIL_WORKDAYS)
+    with pytest.raises(ValueError, match="calendar-day deadline requires no workday calendar"):
+        calendar.prepare_canonical_qualified(row, declaration)
+
+
+@pytest.mark.parametrize("literal", [
+    'less than 2 business days after event "notice"',
+    'within 2 calendar days before event "notice"',
+    'on or before event "notice"',
+])
+def test_civil_deadline_unsupported_relations_fail_closed(literal):
+    raw = _EFFECTIVE_NORM + " Temporal: " + literal + "."
+    with pytest.raises(ValueError, match="exact inclusive calendar or business deadline"):
+        calendar.candidate_from_typed_calendar_prose(raw, candidate_id="calendar:unsupported-deadline")
+
+
+def test_civil_deadline_current_gate_keeps_typed_standalone_rule_and_legacy_compiler():
+    typed = calendar.candidate_from_typed_calendar_prose(
+        _civil_deadline_source("business"), candidate_id="calendar:business-only")
+    legacy = candidate()
+    rows = [{"candidate": typed, "interpretation": _authored_civil_interpretation(typed, "business")},
+            {"candidate": legacy, "interpretation": interpreted(legacy)}]
+    toolchain = "leanprover/lean4:v4.34.1"
+    result = gate.prepare_qualified_legal(rows, toolchain=toolchain)
+    saved = result.to_dict()
+    assert saved["status"] == "prepared"
+    assert [item["profile"] for item in saved["candidates"]] == [calendar.EFFECTIVE_PROFILE, calendar.PROFILE]
+    assert saved["candidates"][0]["lowering"]["calendar_interpretations"][0]["deadline"]["unit"] == "business_days"
+    assert "739030 < u ∧ u ≤ 739035" in dict(result.files)["LegalCalendar/Candidate0000.lean"]
+    gate.validate_preparation(result)
+    rows[0]["interpretation"]["formulas"][0]["temporal"]["workday_calendar"] = None
+    blocked = gate.prepare_qualified_legal(rows, toolchain=toolchain)
+    assert blocked.to_dict()["status"] == "blocked"
+    assert all(not name.endswith(".lean") for name, _ in blocked.files)
+
+
+def test_unlowered_effective_window_source_does_not_become_an_undated_norm():
+    row = candidate(literal="")
+    row["source_text"] = (
+        'Norm: "agency" must "retain" "record". Temporal: effective through 2030-02-03.'
+    )
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode()).hexdigest()
+    with pytest.raises(ValueError):
+        calendar.interpretation_skeleton(row)
 
 
 def test_effective_calendar_preserves_typed_source_and_both_canonical_qualifiers():
@@ -608,6 +1073,206 @@ def effective_semantic_false_claim_source():
     return effective_semantic_source() + _EFFECTIVE_FALSE_CLAIM
 
 
+_WINDOW_DENOTATION = '''
+def declaredWindow {E A : Type} (i : Interpretation E A) (t : Nat) : Prop :=
+  0 < t ∧ (730179 ≤ t → t ≤ 730180 →
+    i.modal "deontic:O" [] (some "explicit-calendar:proleptic-gregorian-day1")
+      (fun origin => 0 < origin ∧ ∃ witness, origin ≤ witness ∧ witness < 730183 ∧
+        i.atom "retain" [i.constant "agency", i.constant "record"] witness) t)
+
+theorem windowMatchesIndependentDenotation {E A : Type} (i : Interpretation E A) (t : Nat) :
+    WindowCalendar.qualifiedLegalFormula_0 i t ↔ declaredWindow i t := by
+  unfold WindowCalendar.qualifiedLegalFormula_0 WindowCalendar.effectiveFromActive_0
+    WindowCalendar.effectiveThroughActive_0 declaredWindow
+  constructor
+  · intro actual
+    refine ⟨actual.1, ?_⟩
+    intro lower upper
+    exact actual.2 ⟨⟨actual.1, lower⟩, ⟨actual.1, upper⟩⟩
+  · intro expected
+    refine ⟨expected.1, ?_⟩
+    intro active
+    exact expected.2 active.1.2 active.2.2
+
+#print axioms windowMatchesIndependentDenotation
+
+def windowDayForward (p : String → Nat → Prop) : Interpretation Unit Unit :=
+  { toy p with modal := fun _ _ _ body t => body (t + 1) }
+
+def windowDayBack (p : String → Nat → Prop) : Interpretation Unit Unit :=
+  { toy p with modal := fun _ _ _ body t => body (t - 1) }
+
+-- The boundary day activates the rule even if the modality shifts its body.
+-- The witness after that day remains inside the separately declared deadline.
+example : WindowCalendar.qualifiedLegalFormula_0 (windowDayForward (fun _ t => t = 730181)) 730180 := by
+  refine ⟨by decide, ?_⟩
+  intro _
+  exact ⟨by decide, 730181, by decide, by decide, rfl⟩
+
+example : ¬ WindowCalendar.qualifiedLegalFormula_0 (toy (fun _ _ => False)) 730180 := by
+  intro obligation
+  have active : WindowCalendar.effectiveFromActive_0 730180 ∧ WindowCalendar.effectiveThroughActive_0 730180 := by
+    unfold WindowCalendar.effectiveFromActive_0 WindowCalendar.effectiveThroughActive_0
+    decide
+  obtain ⟨_, _, _, _, impossible⟩ := obligation.2 active
+  exact impossible
+
+-- A past modal origin cannot reopen the rule on the day after the upper bound.
+example : WindowCalendar.qualifiedLegalFormula_0 (windowDayBack (fun _ _ => False)) 730181 := by
+  refine ⟨by decide, ?_⟩
+  intro active
+  exact False.elim ((by decide : ¬ 730181 ≤ 730180) active.2.2)
+
+example : ¬ WindowCalendar.qualifiedLegalFormula_0 (toy (fun _ _ => True)) 0 := by
+  intro result
+  exact (by decide : ¬ 1 ≤ 0) result.1
+'''
+
+
+def effective_window_semantic_source():
+    row = effective_window_candidate()
+    result = calendar.prepare_canonical_qualified(row, interpreted_effective_window(row))
+    return "\n".join([emitters.PRELUDE, TOY, "namespace WindowCalendar\n" + result["lean_body"]
+                      + "\nend WindowCalendar", _WINDOW_DENOTATION])
+
+
+def test_real_lake_effective_window_matches_independent_denotation(tmp_path):
+    result = run_lake(tmp_path, effective_window_semantic_source())
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = "'windowMatchesIndependentDenotation' does not depend on any axioms"
+    logged_report = re.compile(r"(?:info: (?:[^:]*?/)?CalendarWitness\.lean:[0-9]+:[0-9]+: )?" + re.escape(report))
+    assert sum(logged_report.fullmatch(line.strip()) is not None for line in result.stdout.splitlines()) == 1, result.stdout
+    print(report)
+
+
+def test_real_lake_effective_window_detects_removed_origin_end(tmp_path):
+    source = effective_window_semantic_source()
+    body, witnesses = source.split(_WINDOW_DENOTATION)
+    clause = "effectiveFromActive_0 t ∧ effectiveThroughActive_0 t →"
+    assert body.count(clause) == 1 and not witnesses
+    mutant = body.replace(clause, "effectiveFromActive_0 t →") + _WINDOW_DENOTATION
+    result = run_lake(tmp_path, mutant)
+    assert result.returncode != 0
+    diagnostics = result.stdout + result.stderr
+    assert "error:" in diagnostics and "CalendarWitness.lean:" in diagnostics
+    theorem_line = next(i for i, line in enumerate(mutant.splitlines(), 1)
+                       if line.startswith("theorem windowMatchesIndependentDenotation"))
+    proof_diagnostics = [
+        int(match.group(1)) for match in re.finditer(r"CalendarWitness\.lean:([0-9]+):[0-9]+:", diagnostics)
+    ]
+    assert any(theorem_line <= line < theorem_line + 14 for line in proof_diagnostics), diagnostics
+
+
+def test_real_calendar_gate_builds_exact_window_without_promoting_meaning(tmp_path):
+    executable = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    if not executable:
+        pytest.skip("set explicit installed Lake executable")
+    window = effective_window_candidate()
+    old = effective_calendar_candidate()
+    rows = [
+        {"candidate": window, "interpretation": interpreted_effective_window(window)},
+        {"candidate": old, "interpretation": interpreted_effective_calendar(old)},
+    ]
+    receipt = gate.build_qualified_legal(rows, toolchain="leanprover/lean4:v4.34.1",
+        lake_executable=executable, output_directory=tmp_path / "build").to_dict()
+    assert receipt["build_passed"] and receipt["manifest_coverage_passed"]
+    assert receipt["compiled_modules"] == [
+        "LegalCalendar.Prelude", "LegalCalendar.Candidate0000", "LegalCalendar.Candidate0001", "LegalCalendar"]
+    assert receipt["candidates"][0]["lowering"]["effective_through_interpretations"][0]["date_ordinal"] == 730180
+    assert receipt["candidates"][1]["lowering"].get("effective_through_interpretations") is None
+    assert receipt["source_semantics_verified"] is receipt["proof_authority"] is receipt["admitted"] is False
+
+
+
+_CIVIL_DEADLINE_DENOTATION = """
+def eventDeadlineMeaning {E A : Type} (i : Interpretation E A) (due : Nat) (t : Nat) : Prop :=
+  i.modal "deontic:O" [] (some "explicit-calendar:proleptic-gregorian-day1")
+    (fun origin => 0 < origin ∧ ∃ u, origin ≤ u ∧ 739030 < u ∧ u ≤ due ∧
+      i.atom "retain" [i.constant "agency", i.constant "record"] u) t
+
+theorem calendarDayDeadlineMatches {E A : Type} (i : Interpretation E A) (t : Nat) :
+    CalendarDays.qualifiedLegalFormula_0 i t ↔ eventDeadlineMeaning i 739032 t := Iff.rfl
+
+theorem businessDayDeadlineMatches {E A : Type} (i : Interpretation E A) (t : Nat) :
+    BusinessDays.qualifiedLegalFormula_0 i t ↔ eventDeadlineMeaning i 739035 t := Iff.rfl
+
+#print axioms calendarDayDeadlineMatches
+#print axioms businessDayDeadlineMatches
+
+-- An occurrence on May 29 satisfies the business-day deadline but is too late
+-- for the calendar-day deadline. The obligation does not attest either event.
+example : BusinessDays.qualifiedLegalFormula_0 (toy (fun _ t => t = 739035)) 739030 := by
+  exact ⟨by decide, 739035, by decide, by decide, by decide, rfl⟩
+
+example : ¬ CalendarDays.qualifiedLegalFormula_0 (toy (fun _ t => t = 739035)) 739030 := by
+  intro h
+  obtain ⟨_, u, _, _, due, occurs⟩ := h
+  change u = 739035 at occurs
+  subst u
+  exact (by decide : ¬ 739035 ≤ 739032) due
+
+-- The trigger itself is excluded even when the action holds on that day.
+example : ¬ BusinessDays.qualifiedLegalFormula_0 (toy (fun _ t => t = 739030)) 739030 := by
+  intro h
+  obtain ⟨_, u, _, afterTrigger, _, occurs⟩ := h
+  change u = 739030 at occurs
+  subst u
+  exact (Nat.lt_irrefl 739030) afterTrigger
+"""
+
+
+def civil_deadline_semantic_source():
+    parts = [emitters.PRELUDE, TOY]
+    for unit, namespace in (("calendar", "CalendarDays"), ("business", "BusinessDays")):
+        row = calendar.candidate_from_typed_calendar_prose(
+            _civil_deadline_source(unit), candidate_id="calendar:" + unit)
+        result = calendar.prepare_canonical_qualified(row, _authored_civil_interpretation(row, unit))
+        parts.append(f"namespace {namespace}\n{result['lean_body']}\nend {namespace}")
+    return "\n".join([*parts, _CIVIL_DEADLINE_DENOTATION])
+
+
+def test_real_lake_civil_deadline_distinguishes_business_calendar_and_trigger(tmp_path):
+    result = run_lake(tmp_path, civil_deadline_semantic_source())
+    assert result.returncode == 0, result.stdout + result.stderr
+    for theorem in ("calendarDayDeadlineMatches", "businessDayDeadlineMatches"):
+        report = f"'{theorem}' does not depend on any axioms"
+        logged_report = re.compile(r"(?:info: (?:[^:]*?/)?CalendarWitness\.lean:[0-9]+:[0-9]+: )?" + re.escape(report))
+        assert sum(logged_report.fullmatch(line.strip()) is not None
+                   for line in result.stdout.splitlines()) == 1, result.stdout
+        print(report)
+
+
+def test_real_lake_civil_deadline_rejects_substitution_of_calendar_for_business_days(tmp_path):
+    body, witnesses = civil_deadline_semantic_source().split(_CIVIL_DEADLINE_DENOTATION)
+    assert body.count("u ≤ 739035") == 1 and not witnesses
+    mutant = body.replace("u ≤ 739035", "u ≤ 739032") + _CIVIL_DEADLINE_DENOTATION
+    result = run_lake(tmp_path, mutant)
+    assert result.returncode != 0
+    theorem_line = next(i for i, line in enumerate(mutant.splitlines(), 1)
+                        if line.startswith("theorem businessDayDeadlineMatches"))
+    diagnostics = result.stdout + result.stderr
+    assert f"CalendarWitness.lean:{theorem_line + 1}:" in diagnostics and "error:" in diagnostics
+
+
+def test_real_calendar_gate_builds_named_event_deadlines(tmp_path):
+    executable = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    if not executable:
+        pytest.skip("set explicit installed Lake executable")
+    selected = []
+    for unit in ("calendar", "business"):
+        row = calendar.candidate_from_typed_calendar_prose(
+            _civil_deadline_source(unit), candidate_id="calendar:" + unit)
+        selected.append({"candidate": row, "interpretation": _authored_civil_interpretation(row, unit)})
+    receipt = gate.build_qualified_legal(selected, toolchain="leanprover/lean4:v4.34.1",
+        lake_executable=executable, output_directory=tmp_path / "build").to_dict()
+    assert receipt["build_passed"] and receipt["manifest_coverage_passed"]
+    assert receipt["compiled_modules"] == [
+        "LegalCalendar.Prelude", "LegalCalendar.Candidate0000", "LegalCalendar.Candidate0001", "LegalCalendar"]
+    assert [item["lowering"]["calendar_interpretations"][0]["date"] for item in receipt["candidates"]] == [
+        "2024-05-26", "2024-05-29"]
+    assert receipt["source_semantics_verified"] is receipt["proof_authority"] is receipt["admitted"] is False
+
+
 def test_real_lake_effective_date_inclusive_start_and_outer_modal_guard(tmp_path):
     result = run_lake(tmp_path, effective_semantic_source())
     assert result.returncode == 0, result.stdout + result.stderr
@@ -655,6 +1320,7 @@ def test_explicit_effective_date_never_falls_back_when_replay_abstains(clause, e
 
 @pytest.mark.parametrize("literal", [
     "Recorded text says Temporal: effective from next Tuesday",
+    "Recorded text says Temporal: effective through next Tuesday",
     'Records quote "a label"; effective from next Tuesday',
 ])
 def test_quoted_effective_date_markers_keep_structural_route(literal):

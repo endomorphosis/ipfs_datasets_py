@@ -272,16 +272,21 @@ def _trust(value, expected):
     return base._load(raw, 8 * 1024**2)
 
 
-def _replay_inputs(values, offered, app_groups, app_pins, bounds):
+def _replay_profile(values, *, incomplete='closed complete adjudication replay input object required'):
     if type(values) is not dict:
-        _fail('closed complete adjudication replay input object required')
+        _fail(incomplete)
     preparation = values.get('preparation')
     manifest = preparation.get('manifest') if type(preparation) is dict else None
     official = type(manifest) is dict and manifest.get('schema') == source.OFFICIAL_MANIFEST_SCHEMA
     required = _OFFICIAL_REPLAY_REQUIRED if official else REPLAY_REQUIRED
     supplied = set(values)
     if not required <= supplied <= required | REPLAY_OPTIONAL:
-        _fail('closed complete adjudication replay input object required')
+        _fail(incomplete)
+    return official
+
+
+def _replay_inputs(values, offered, app_groups, app_pins, bounds):
+    official = _replay_profile(values)
     result = dict(values)
     adj_bounds = adjudication._limits(result.get('limits'))
     response_bounds = responses._limits(result.get('typed_response_limits'))

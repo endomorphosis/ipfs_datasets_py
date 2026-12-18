@@ -440,7 +440,9 @@ def test_compiler_system_replays_real_external_benchmark_report(tmp_path, capsys
         assert result.failures == []
 
 
-@pytest.mark.parametrize("evaluation", ["plain", "observation-alias", "unmeasured-arguments", "subset"])
+@pytest.mark.parametrize("evaluation", [
+    "plain", "observation-alias", "unmeasured-arguments", "absent-reference", "absent-measurement", "subset",
+])
 def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
     from dataclasses import replace
     from hashlib import sha256
@@ -456,6 +458,8 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
         reference = first.to_dict()["reference_ir"]
         reference["rules"][0]["arguments"] = ["agency", "notice"]
         first = replace(first, reference_ir=reference)
+    elif evaluation == "absent-reference":
+        first = replace(first, reference_ir={})
     selected = (first, second)
     digest_payload = json.dumps([packet.digest for packet in selected], separators=(",", ":")).encode()
     selected_population = {
@@ -482,9 +486,16 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
     benchmark = evaluate_external_legal_expert_benchmark(executed, predictions).to_dict()
     expect_complete = evaluation != "unmeasured-arguments"
     first_row = benchmark["external_validity"]["packet_results"][0]
-    assert first_row["detail"]["semantic_equivalence"]["complete"] is expect_complete
+    if evaluation == "absent-reference":
+        assert first_row["detail"]["semantic_equivalence"] == {
+            "available": False, "reason": "reference_ir_absent",
+        }
+    else:
+        assert first_row["detail"]["semantic_equivalence"]["complete"] is expect_complete
     assert first_row["scores"]["semantic_equivalence"] == (1.0 if expect_complete else 0.0)
     assert benchmark["accepted"] is expect_complete
+    if evaluation == "absent-measurement":
+        del first_row["detail"]["semantic_equivalence"]
 
     raw = _make_external_subgate_input(current=True)
     raw["expected_external_benchmark"] = selected_population
@@ -501,6 +512,10 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
     if evaluation == "unmeasured-arguments":
         assert result["failed_packet_ids"] == [first.packet_id]
         assert result["external_validity_score"] == 0.5
+    elif evaluation in {"absent-reference", "absent-measurement"}:
+        assert result["external_validity_score"] == 1.0
+        assert result["accepted_without_measured_reference_ids"] == [first.packet_id]
+        assert "external_validity:external_benchmark_scores:accepted_without_measured_reference" in gate.failures
     elif evaluation == "subset":
         assert "external_validity:external_benchmark_scores:selected_population_mismatch" in gate.failures
 

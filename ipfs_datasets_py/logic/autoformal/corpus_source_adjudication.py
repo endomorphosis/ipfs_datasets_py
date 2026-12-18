@@ -391,6 +391,7 @@ def assess_source_adjudications(preparation, source_registry, source_policy, sou
     producer_pins = _pins(official=True) if official else _pins()
     checked = responses.validate_source_review_responses(offered, detached, source_registry, source_policy, original_groups,
         **typed_response_inputs, limits=typed_response_limits)
+    responses_by_cid = {row['record_cid']: row for row in checked['response_results']}
     slots_by_cid = {row['record_cid']: row for row in checked['adjudication_requests']}
     variants_by_cid = {row['record_cid']: row for row in checked['answer_variants']}
     original_principals = {claim['principal_id'] for group in original_groups for claim in group['reviews']}
@@ -434,7 +435,10 @@ def assess_source_adjudications(preparation, source_registry, source_policy, sou
         source_assessment = typed_group['raw_source_assessment_record']['assessment']
         if source_assessment['trust_mode'] != 'external_pinned_trust':
             extra.append('original_source_review_production_trust_unavailable')
-        source_rows = [row for row in source_assessment['reviews'] if row['status'] == 'authenticated']
+        if 'required_dependency_closure_not_current' in source_assessment['blockers']:
+            extra.append('original_source_review_dependency_closure_not_current')
+        typed_results = [responses_by_cid[ref['record_cid']] for ref in typed_group['response_result_refs']]
+        source_rows = [row for row in typed_results if row['authenticated_typed_content'] is True]
         if not any(a['role'] == 'legal_review' and b['role'] == 'formal_review' and a['principal_id'] != b['principal_id']
                    for a in source_rows for b in source_rows):
             extra.append('original_authenticated_distinct_source_roles_missing')

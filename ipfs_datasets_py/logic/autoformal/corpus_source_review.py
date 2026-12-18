@@ -794,14 +794,24 @@ def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations
     candidates = json.loads(raw)
     if type(candidates) is not list or _digest(candidates) != expected_pending_interpretations_sha256:
         _fail("independent complete unselected interpretation inventory differs")
+    scopes = {"source_occurrence_cid" in candidate for candidate in candidates if type(candidate) is dict}
+    if len(scopes) > 1:
+        _fail("one complete interpretation reference scope required")
+    scoped = True in scopes
+    candidate_fields = {"alternative_id", "typed_expression_sha256"}
+    if scoped:
+        candidate_fields.add("source_occurrence_cid")
     candidate_ids = set()
     for candidate in candidates:
-        contracts.require_keys(candidate, {"alternative_id", "typed_expression_sha256"}, "unselected interpretation reference")
+        contracts.require_keys(candidate, candidate_fields, "unselected interpretation reference")
         identity = candidate["alternative_id"]
         if type(identity) is not str or not identity or identity in candidate_ids:
             _fail("distinct opaque unselected interpretation references required")
         candidate_ids.add(identity)
         contracts.require_sha256(candidate["typed_expression_sha256"], "unselected typed expression SHA256")
+        if scoped:
+            contracts.require_cid(candidate["source_occurrence_cid"], "unselected interpretation occurrence CID",
+                codecs=("dag-json",))
     if _digest(occurrences) != expected_occurrence_population_sha256:
         _fail("independent complete official occurrence population differs")
     seen, physical, used_versions = set(), set(), set()
@@ -834,6 +844,8 @@ def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations
         used_versions.add(version_id)
     if used_versions != set(by_version):
         _fail("declared official source population contains an unrepresented source")
+    if scoped and any(candidate["source_occurrence_cid"] not in seen for candidate in candidates):
+        _fail("unselected interpretation occurrence is absent from the exact official review population")
     return documents, occurrences, candidates, by_version
 
 
@@ -847,6 +859,11 @@ def prepare_official_source_review_requests_v2(*, document_inputs, occurrence_in
     documents, occurrences, candidates, by_version = _official_inputs(document_inputs, occurrence_inputs,
         pending_interpretations, bounds, expected_document_population_sha256,
         expected_occurrence_population_sha256, expected_pending_interpretations_sha256)
+    scoped_candidates = None
+    if candidates and "source_occurrence_cid" in candidates[0]:
+        scoped_candidates = {}
+        for candidate in candidates:
+            scoped_candidates.setdefault(candidate["source_occurrence_cid"], []).append(candidate)
     input_bindings = {"official_documents": {
         str(i): {"raw_sha256": _digest({k: d[k] for k in ("source_version", "expected_raw_sha256", "expected_extracted_sha256")})}
         for i, d in enumerate(documents)},
@@ -856,6 +873,7 @@ def prepare_official_source_review_requests_v2(*, document_inputs, occurrence_in
     retained = 0
     for ordinal, item in enumerate(occurrences):
         occurrence, context = item["source_occurrence"], item["context"]
+        pending = candidates if scoped_candidates is None else scoped_candidates.get(occurrence["record_cid"], [])
         version = by_version[occurrence["source_version_cid"]]["source_version"]
         originals = {"source_version": version, "source_occurrence": occurrence, "context_declaration": context}
         source_binding = _digest(originals)
@@ -867,7 +885,7 @@ def prepare_official_source_review_requests_v2(*, document_inputs, occurrence_in
             "source_observation_id": item["retained_unit_label"], "source_version_cid": version["record_cid"],
             "source_occurrence_cid": occurrence["record_cid"], "context_cid": context["record_cid"],
             **originals, "retained_unit_label": item["retained_unit_label"],
-            "unanswered_question_ids": item["unanswered_question_ids"], "pending_interpretations": candidates,
+            "unanswered_question_ids": item["unanswered_question_ids"], "pending_interpretations": pending,
             "governing_edition": None, "applicability": None,
             "related_source_records": [{"record_cid": r["record_cid"], "sha256": _digest(r), "schema": r["schema"]}
                 for r in originals.values()],

@@ -175,6 +175,8 @@ def validate_dependency_manifest(manifest, *, expected_manifest_sha256):
           "dependency manifest differs from independently expected identity")
     expected = build_dependency_manifest(manifest.get("artifacts"), manifest.get("edges"),
                                          expected_artifact_ids=manifest.get("expected_artifact_ids"))
+    _need(expected["manifest_sha256"] == expected_manifest_sha256,
+          "regenerated dependency manifest differs from independently expected identity")
     _need(_wire(manifest) == _wire(expected), "dependency manifest differs from exact regeneration")
     return expected
 
@@ -317,8 +319,12 @@ def build_component_dependency_manifest_v2(composition, *, expected_composition_
             edges.append(edge)
             seen.add(pair)
     inner = build_dependency_manifest(artifacts, edges, expected_artifact_ids=ids)
+    # Retain the exact component identities authenticated during graph replay.
+    pins = [dict(component_id=row["component_id"], snapshot_cid=row["snapshot"]["record_cid"],
+                 snapshot_sha256=row["snapshot_sha256"], review_sha256=row["review_sha256"])
+            for row in checked["components"]]
     report = dict(schema=COMPONENT_SCHEMA_V2, composition_cid=expected_composition_cid,
-        composition_sha256=composition_sha, component_pins=json.loads(_wire(expected_components)),
+        composition_sha256=composition_sha, component_pins=pins,
         import_dependencies=imports, declared_dependencies=declared, dependency_manifest=inner,
         population_complete=True, coverage_scope="exact_pinned_component_imports_and_declared_dependencies_only",
         review_state_evaluation_performed=False, **_FALSE)
@@ -336,6 +342,8 @@ def validate_component_dependency_manifest_v2(manifest, composition, *, expected
         expected_composition_cid=expected_composition_cid, expected_components=expected_components,
         declared_dependencies=manifest.get("declared_dependencies"))
     _need(_wire(manifest) == _wire(expected), "component dependency manifest differs from exact regeneration")
+    _need(expected["manifest_sha256"] == expected_manifest_sha256,
+          "regenerated component dependency manifest differs from independent identity")
     return expected
 
 

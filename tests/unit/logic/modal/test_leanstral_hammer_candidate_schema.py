@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from hashlib import sha256
+from pathlib import Path
 from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
@@ -368,6 +369,93 @@ def test_leanstral_prompt_exposes_legal_ir_proof_obligations_and_hammer_candidat
     assert shape["expected_failure_mode"]
     assert shape["source_copy_policy"] == "reject_full_span_copy"
     assert shape["source_copy_rejected"] is False
+
+
+def test_leanstral_prompt_guides_registry_proofs_without_changing_the_task() -> None:
+    task = _task()
+    prompt = json.loads(_leanstral_prompt(task))
+
+    assert task.theorem_registry["theorems"]
+    assert prompt["task"] == json.loads(json.dumps(task.to_dict()))
+    assert prompt["registry_proof_example"] == "by exact ⟨⟨rfl, rfl, rfl, by decide⟩, by decide⟩"
+    assert any("theoremEvidenceBound" in line and "registry_proof_example" in line
+               for line in prompt["instructions"])
+    assert any("main proof" in line and "by decide" in line for line in prompt["instructions"])
+
+
+def test_leanstral_shadow_retains_retry_observations_and_legacy_latest(tmp_path):
+    sample = _sample()
+    task = LegalIRLeanTask.from_sample(sample, autoencoder_guidance={})
+    latest = tmp_path / f"{task.task_id}.json"
+    prior = b'{"validation":{"accepted":false}}\n'
+    latest.write_bytes(prior)
+
+    response = json.dumps(_proposal(task).to_dict())
+    responses = iter((response, response + " ", response))
+    prompts = []
+
+    def generate(prompt, **kwargs):
+        prompts.append(prompt)
+        return next(responses)
+
+    runner = owner.LeanstralShadowRunner(
+        owner.LeanstralConfig(enabled=True, artifact_dir=str(tmp_path)),
+        llm_generate=generate,
+    )
+    encoder = SimpleNamespace(compiler_guidance_for_sample=lambda sample: {})
+    first = runner.run(sample, autoencoder=encoder)
+    second = runner.run(sample, autoencoder=encoder)
+    retry = runner.run(sample, autoencoder=encoder)
+
+    assert first.task.task_id == second.task.task_id == task.task_id
+    assert first.artifact_path == retry.artifact_path
+    assert first.artifact_path != second.artifact_path
+    first_bytes = Path(first.artifact_path).read_bytes()
+    second_bytes = Path(second.artifact_path).read_bytes()
+    assert json.loads(first_bytes)["raw_response"] == response
+    assert json.loads(second_bytes)["raw_response"] == response + " "
+    assert json.loads(first_bytes)["prompt"] == prompts[0]
+    assert json.loads(second_bytes)["prompt"] == prompts[1]
+    assert latest.read_bytes() == first_bytes
+    assert list(tmp_path.glob("*.json")) == [latest]
+    archived = {item.read_bytes() for item in tmp_path.glob("*.json.DATA")}
+    assert archived == {prior, first_bytes, second_bytes}
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_concurrent_leanstral_observers_retain_distinct_responses(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    sample = _sample()
+    task = LegalIRLeanTask.from_sample(sample, autoencoder_guidance={})
+    message = json.dumps(_proposal(task).to_dict())
+    rendezvous = Barrier(2)
+    encoder = SimpleNamespace(compiler_guidance_for_sample=lambda sample: {})
+
+    def submit(response):
+        def generate(prompt, **kwargs):
+            rendezvous.wait(timeout=10)
+            return response
+
+        runner = owner.LeanstralShadowRunner(
+            owner.LeanstralConfig(enabled=True, artifact_dir=str(tmp_path)),
+            llm_generate=generate,
+        )
+        return Path(runner.run(sample, autoencoder=encoder).artifact_path)
+
+    messages = (message, message + " ")
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        paths = tuple(executor.map(submit, messages))
+
+    assert paths[0] != paths[1]
+    for path, response in zip(paths, messages):
+        raw = path.read_bytes()
+        assert path.name.endswith(f"-{sha256(raw).hexdigest()}.json.DATA")
+        assert json.loads(raw)["raw_response"] == response
+    latest = tmp_path / f"{task.task_id}.json"
+    assert latest.read_bytes() in {path.read_bytes() for path in paths}
+    assert set(tmp_path.glob("*.json.DATA")) == set(paths)
 
 
 def test_leanstral_proposal_normalizes_hammer_candidate_fields_into_guidance_features() -> None:

@@ -387,8 +387,15 @@ def evaluate_legal_ir_semantic_equivalence(
     decompiler_right, round_trip_right = _legacy_round_trip_observation(candidate_ir)
     unsupported_left = _legacy_raw_ir_unsupported_paths(reference_ir)
     unsupported_right = _legacy_raw_ir_unsupported_paths(candidate_ir)
-    counterexamples_left = _counterexample_signature(reference, unsupported_left)
-    counterexamples_right = _counterexample_signature(candidate, unsupported_right)
+    reference_reports_scenarios = isinstance(reference, Mapping) and "counterexamples" in reference
+    candidate_reports_scenarios = isinstance(candidate, Mapping) and "counterexamples" in candidate
+    compare_scenarios = reference_reports_scenarios or candidate_reports_scenarios
+    counterexamples_left = _counterexample_signature(
+        reference, unsupported_left, require_collection=compare_scenarios,
+    )
+    counterexamples_right = _counterexample_signature(
+        candidate, unsupported_right, require_collection=compare_scenarios,
+    )
     proof_left = _proof_obligation_signature(reference)
     proof_right = _proof_obligation_signature(candidate)
     proof_delta = float(len(proof_left ^ proof_right))
@@ -470,7 +477,7 @@ def evaluate_legal_ir_semantic_equivalence(
         evidence_sources=("computed_ir_pair",),
         detail={
             "raw_input_coverage": {
-                "profile": "legacy-reported-surfaces/v1",
+                "profile": "legacy-reported-surfaces/v2",
                 "reference_unsupported_paths": list(unsupported_left),
                 "candidate_unsupported_paths": list(unsupported_right),
                 "canonical_typed_ir_validated": False,
@@ -486,6 +493,10 @@ def evaluate_legal_ir_semantic_equivalence(
             "counterexample_signature_sizes": {
                 "candidate": None if counterexamples_right is None else len(counterexamples_right),
                 "reference": None if counterexamples_left is None else len(counterexamples_left),
+            },
+            "counterexample_collections_reported": {
+                "candidate": candidate_reports_scenarios,
+                "reference": reference_reports_scenarios,
             },
             "graph_signature_sizes": {
                 "candidate": None if graph_right is None else len(graph_right),
@@ -522,6 +533,20 @@ def semantic_equivalence_from_metrics(
 
     source = dict(payload or {})
     reference_ir, candidate_ir = _reference_candidate_pair(source)
+    if reference_ir is _CONFLICTING_IR or candidate_ir is _CONFLICTING_IR:
+        error = "conflicting_raw_ir_aliases"
+    elif (reference_ir is _MISSING) != (candidate_ir is _MISSING):
+        error = "incomplete_raw_ir_pair"
+    else:
+        error = None
+    if error is not None:
+        return SemanticEquivalenceFamilyResult(
+            family=_canonical_family_or_unscoped(family),
+            scores={},
+            missing_metrics=SEMANTIC_EQUIVALENCE_METRICS,
+            evidence_sources=("reported_ir_pair",),
+            detail={"raw_pair_error": error},
+        )
     if reference_ir is not _MISSING and candidate_ir is not _MISSING:
         computed = evaluate_legal_ir_semantic_equivalence(
             reference_ir,
@@ -629,10 +654,16 @@ def compare_legal_ir_semantic_equivalence(
         if result.disagreement
     )
     descriptor = {
-        "after": {family: result.after.scores for family, result in family_results.items()},
-        "before": {family: result.before.scores for family, result in family_results.items()},
-        "families": config.families,
-        "minimum_scores": config.minimum_scores,
+        "schema_version": LEGAL_IR_SEMANTIC_METRICS_SCHEMA_VERSION,
+        "policy": {
+            "families": config.families,
+            "minimum_scores": {metric: minimum.hex() for metric, minimum in config.minimum_scores.items()},
+            "regression_tolerance": config.regression_tolerance.hex(),
+            "require_complete_metrics": config.require_complete_metrics,
+        },
+        "family_results": {family: result.to_dict() for family, result in family_results.items()},
+        "block_reasons": block_reasons,
+        "disagreements": disagreements,
     }
     return SemanticEquivalenceComparisonReport(
         family_results=family_results,
@@ -662,6 +693,7 @@ class _Missing:
 
 
 _MISSING = _Missing()
+_CONFLICTING_IR = object()
 
 
 def _extract_family_payloads(
@@ -701,7 +733,8 @@ def _merge_nested_family_payload(
     for raw_family, raw_metrics in nested.items():
         family = _canonical_family_or_empty(str(raw_family))
         if family in by_family and isinstance(raw_metrics, Mapping):
-            by_family[family].update(dict(raw_metrics))
+            for key, value in raw_metrics.items():
+                _merge_family_entry(by_family[family], key, value)
 
 
 def _merge_flat_family_payload(
@@ -724,8 +757,22 @@ def _merge_flat_family_payload(
                 for alias in aliases:
                     marker = f"{alias}_"
                     if remainder.startswith(marker):
-                        by_family[family][remainder.removeprefix(marker)] = value
+                        _merge_family_entry(by_family[family], remainder.removeprefix(marker), value)
                         break
+
+
+def _merge_family_entry(destination: dict[str, Any], key: str, value: Any) -> None:
+    # Nested raw evidence has the same standing as a flat or top-level alias.
+    if key == "semantic_equivalence":
+        if isinstance(value, Mapping):
+            reference, candidate = _reference_candidate_pair(value)
+            for alias, offered in (("reference_ir", reference), ("candidate_ir", candidate)):
+                if offered is not _MISSING:
+                    destination[alias] = _merge_reported_ir(destination.get(alias, _MISSING), offered)
+    elif key in _REFERENCE_KEYS or key in _CANDIDATE_KEYS:
+        destination[key] = _merge_reported_ir(destination.get(key, _MISSING), value)
+    else:
+        destination[key] = value
 
 
 def _explicit_semantic_scores(payload: Mapping[str, Any]) -> dict[str, float]:
@@ -751,20 +798,34 @@ def _explicit_proof_deltas(payload: Mapping[str, Any]) -> dict[str, float]:
     return {}
 
 
+def _merge_reported_ir(current: Any, offered: Any) -> Any:
+    if current is _MISSING or current is offered:
+        return offered
+    try:
+        # Compare JSON values without Python's bool/int equality or lossy
+        # score rounding. Mapping insertion order has no semantic effect.
+        options = dict(sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        if json.dumps(current, **options) == json.dumps(offered, **options):
+            return current
+    except (TypeError, ValueError, RecursionError):
+        pass
+    return _CONFLICTING_IR
+
+
 def _reference_candidate_pair(payload: Mapping[str, Any]) -> tuple[Any, Any]:
-    reference = _MISSING
-    candidate = _MISSING
-    pair = payload.get("semantic_equivalence")
-    if isinstance(pair, Mapping):
-        reference, candidate = _reference_candidate_pair(pair)
-    for key in _REFERENCE_KEYS:
-        if key in payload:
-            reference = payload[key]
-            break
-    for key in _CANDIDATE_KEYS:
-        if key in payload:
-            candidate = payload[key]
-            break
+    reference = candidate = _MISSING
+    seen = set()
+    while isinstance(payload, Mapping):
+        if id(payload) in seen:
+            return _CONFLICTING_IR, _CONFLICTING_IR
+        seen.add(id(payload))
+        for key in _REFERENCE_KEYS:
+            if key in payload:
+                reference = _merge_reported_ir(reference, payload[key])
+        for key in _CANDIDATE_KEYS:
+            if key in payload:
+                candidate = _merge_reported_ir(candidate, payload[key])
+        payload = payload.get("semantic_equivalence")
     return reference, candidate
 
 
@@ -810,6 +871,8 @@ def _semantic_block_reasons(
 ) -> list[str]:
     reasons: list[str] = []
     for family, result in family_results.items():
+        if result.before.detail.get("raw_pair_error") or result.after.detail.get("raw_pair_error"):
+            reasons.append(f"{family}:invalid_raw_ir_pair")
         if config.require_complete_metrics and result.missing_metrics:
             reasons.append(f"{family}:semantic_equivalence_evidence_missing")
         if result.threshold_failures:
@@ -1098,7 +1161,10 @@ def _obligation_signature(value: Any) -> frozenset[str]:
                     "structured:" + _stable_hash((modality or "obligation", subject, action, condition))
                 )
             for key, child in item.items():
-                if "obligation" in _normalize_token(key) and isinstance(
+                key_token = _normalize_token(key)
+                if key_token in _IGNORED_NORMALIZATION_KEYS:
+                    continue
+                if "obligation" in key_token and isinstance(
                     child,
                     (str, int, float, bool),
                 ):
@@ -1120,11 +1186,10 @@ def _obligation_signature(value: Any) -> frozenset[str]:
 
     visit(value)
 
-    # Keep every reported conditional facet attached to its direct rule.
-    # Selecting only the first condition/exception loses coexisting qualifiers
-    # and their roles. Use the existing normalization, excluding IDs, proof
-    # labels, temporal fields and unrelated metadata. Count repeated clauses
-    # before taking the set, independently of rule order.
+    # Count complete reported obligation facets per rule. The lexical
+    # signatures alone collapse repeated unconditional rules into a set.
+    # Keep all conditional roles on the same rule and omit metadata,
+    # proof labels and temporal fields from this obligation score.
     rules = value.get("rules") if isinstance(value, Mapping) else None
     if isinstance(rules, Sequence) and not isinstance(rules, (str, bytes, bytearray)):
         fields = {
@@ -1139,20 +1204,21 @@ def _obligation_signature(value: Any) -> frozenset[str]:
                 continue
             selected = {_normalize_token(key): child for key, child in rule.items()
                         if _normalize_token(key) in fields}
-            if not any(name in selected for name in ("condition", "unless", "if", "exception")):
-                continue
             signature = _stable_hash(sorted(_structural_signature(selected)))
             counts[signature] = counts.get(signature, 0) + 1
-            obligations.add(f"rule-conditional-bound:{signature}:{counts[signature]}")
+            obligations.add(f"rule-obligation-bound:{signature}:{counts[signature]}")
     return frozenset(obligations)
 
 
 def _counterexample_signature(
     value: Any, unsupported_paths: Sequence[str],
+    *, require_collection: bool,
 ) -> frozenset[str] | None:
     if any(path.startswith(("/counterexamples:", "/counterexamples/")) for path in unsupported_paths):
         return None
     if not isinstance(value, Mapping) or "counterexamples" not in value:
+        if require_collection:
+            return None
         return frozenset(_contextual_values(value, ("counterexample", "cex", "witness_model")))
     # Keep each reported obligation joined to its typed assignment. Scenario
     # order and the insertion order of variables have no scoring significance.
@@ -2649,10 +2715,406 @@ __all__ += ["COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA", "evaluate_complete_norm_payl
 
 
 
+def _check_retrieval_observations(producer, retrieved, abstained):
+    """Reject contradictions even when all methods repeat them in a pinned package."""
+    for key in ("qualified", "admitted", "proof_authority", "semantic_correctness_verified",
+                "target_access", "teacher_forcing", "training_executed", "controlling_authority",
+                "controlling_authority_selected", "legal_applicability_verified", "decoder_context_admitted",
+                "query_target_payload_accessed", "governing_definition_or_proof_context_modified",
+                "heldout_evaluation_performed", "input_embedding_runtime_computation_proven",
+                "query_source_runtime_computation_proven", "historical_training_requalification_performed"):
+        if producer.get(key, False) is not False:
+            raise ValueError(f"contradictory retrieval claim for {key}")
+    for key in ("query_split_guard_verified", "reference_identifier_exclusions_used",
+                "training_target_exemplars_accessed"):
+        if producer.get(key, True) is not True:
+            raise ValueError(f"contradictory retrieval claim for {key}")
+    expected_forward = producer["mode"] == "joint" and retrieved > 0
+    if producer.get("model_forward_executed", expected_forward) is not expected_forward:
+        raise ValueError("model execution claim differs from ranking mode or retrieval count")
+    for key, count in (("retrieved_count", retrieved), ("abstention_count", abstained)):
+        value = producer.get(key, count)
+        if type(value) is not int or value != count:
+            raise ValueError(f"{key} differs from the complete retrieval row population")
+
+
+def _retained_retrieval_vectors(index, evidence):
+    """Bind the vector order to every TRAIN endpoint before checking a context."""
+    if index is None or (evidence is None and "formal_vectors" not in index):
+        return None
+    from ...logic.formalization.autoencoder import alignment_lane_bundle as lanes
+
+    vectors = index.get("formal_vectors")
+    if (type(vectors) is not list or len(vectors) != len(index["formal_endpoints"])
+            or lanes._digest(vectors) != index.get("formal_vector_sha256")):
+        raise ValueError("ordered formal vectors differ from the reviewed index")
+    if evidence is not None:
+        prep = evidence["preparation"]
+        if (prep.get("formal_vector_sha256") != index["formal_vector_sha256"]
+                or _complete_norm_payload_wire(prep.get("formal_vectors")) != _complete_norm_payload_wire(vectors)):
+            raise ValueError("formal vectors differ from the reviewed preparation")
+    result = {}
+    for endpoint, vector in zip(index["formal_endpoints"], vectors, strict=True):
+        if (type(vector) is not list or len(vector) != 384 or not any(vector)
+                or not all(type(value) is float and abs(value) <= 1e6 for value in vector)
+                or endpoint.get("vector_sha256") != lanes._digest(vector)):
+            raise ValueError("formal vector differs from its TRAIN endpoint")
+        result[endpoint["id"]] = vector
+    return result
+
+
+def _check_retrieved_context(row, mode, vectors, *, required):
+    """Check recorded order and the weighted vector, without invoking a model."""
+    result_fields = ("context_dimension", "context_sha256", "weights", "scores")
+    if row["status"] == "abstained":
+        if row.get("context") is not None or any(field in row for field in result_fields):
+            raise ValueError("abstention carries a selected context or ranked scores")
+        return
+    if not required and not any(field in row for field in (*result_fields, "context")):
+        return  # Earlier structural-only reports can omit the entire observation.
+
+    ids = row["retrieved_ids"]
+    count = len(ids)
+    scores, weights, context = row.get("scores"), row.get("weights"), row.get("context")
+
+    def numbers(values, size):
+        return type(values) is list and len(values) == size and all(type(v) is float for v in values)
+
+    # The detached ordinary JSON check already rejected every nonfinite scalar.
+    if not 1 <= count <= 16 or not numbers(scores, count) or not numbers(weights, count):
+        raise ValueError("complete finite ranked scores and weights required")
+    if (type(row.get("context_dimension")) is not int or row["context_dimension"] != 384
+            or not numbers(context, 384)
+            or hashlib.sha256(_complete_norm_payload_wire(context)).hexdigest() != row.get("context_sha256")):
+        raise ValueError("retrieved context dimension, values or digest differ")
+    if (any(v < 0 or v > 1 for v in weights)
+            or abs(math.fsum(weights) - 1.0) > count * 2**-22):
+        raise ValueError("retrieval weights must form a probability distribution")
+    if mode == "random":
+        if any(abs(v - 1.0 / count) > 2**-24 for v in weights):
+            raise ValueError("random comparison requires uniform weights")
+    else:
+        if mode not in ("joint", "raw", "lexical"):
+            raise ValueError("unknown numeric ranking mode")
+        if mode == "lexical" and any(v < 0 for v in scores):
+            raise ValueError("lexical ranking scores cannot be negative")
+        for i in range(1, count):
+            if (-scores[i - 1], ids[i - 1]) > (-scores[i], ids[i]):
+                raise ValueError("ranked order contradicts scores or endpoint tie order")
+            if weights[i] > weights[i - 1] or (scores[i] == scores[i - 1] and weights[i] != weights[i - 1]):
+                raise ValueError("ranking weights contradict the selected score order")
+    if vectors is None:
+        return
+
+    # Compare the stored float32 mixture with an independent high-precision
+    # sum. Scale the rounding allowance by absolute terms, including when
+    # coordinates of opposite sign nearly cancel. Allow a subnormal flush.
+    selected = [vectors[key] for key in ids]
+    for recorded, column in zip(context, zip(*selected, strict=True), strict=True):
+        terms = [v * weight for v, weight in zip(column, weights, strict=True)]
+        tolerance = (count + 2) * (2**-23 * math.fsum(map(abs, terms)) + 2**-126)
+        if abs(recorded - math.fsum(terms)) > tolerance:
+            raise ValueError("context differs from the weighted selected TRAIN vectors")
+
+
+def _retrieval_split_population(evidence, index):
+    """Join the retained V4 preparation to its closed split and dependency artifact."""
+    from ...logic.autoformal import legal_graph_dependencies as dependencies
+    from ...logic.autoformal.legal_norm_content_adjudication_v1 import norm_content_adjudication_sha256 as digest
+    from ...logic.formalization.autoencoder import alignment_lane_bundle as lanes
+    from . import legal_ir_eval_splits as splits
+
+    prep, split = evidence["preparation"], evidence["split_manifest"]
+    if (prep.get("schema") != "alignment-reviewed-pair-preparation/v4"
+            or digest(prep) != index.get("preparation_sha256")
+            or type(prep.get("body")) is not dict or type(prep.get("subject")) is not dict):
+        raise ValueError("retained preparation differs from current V4 index")
+    endpoints = {side: index[side + "_endpoints"] for side in ("source", "formal")}
+    for key in ("source_endpoints", "formal_endpoints", "ordered_endpoint_sha256", "source_profile_sha256",
+                "context_set_sha256", "body_sha256", "source_representation_profile"):
+        if key not in prep or _complete_norm_payload_wire(prep[key]) != _complete_norm_payload_wire(index.get(key)):
+            raise ValueError(f"index {key} differs from retained preparation")
+    body = prep["body"]
+    split_pin = lanes._digest(split)
+    if (digest(endpoints) != index["ordered_endpoint_sha256"] or digest(body) != index["body_sha256"]
+            or type(body.get("ledger_id")) is not str or body.get("split_manifest_sha256") != split_pin):
+        raise ValueError("retained endpoint order, body or split digest differs")
+    manifest = dependencies.validate_dependency_manifest(
+        evidence["dependency_manifest"], expected_manifest_sha256=prep["subject"].get("dependency_manifest_sha256"))
+    if not any(item["artifact_id"] == body["ledger_id"] + ":split" and item["artifact_sha256"] == split_pin
+               for item in manifest["artifacts"]):
+        raise ValueError("reviewed split artifact missing from retained dependency manifest")
+
+    population = splits.LegalIRSplitManifest.from_mapping(split)
+    if not splits.validate_legal_ir_eval_splits(population).passed:
+        raise ValueError("retained retrieval split failed leakage checks")
+    examples = {example.sample_id: example for example in population.examples}
+    for side in endpoints.values():
+        for endpoint in side:
+            sample = examples.get(endpoint.get("split_sample_id"))
+            if (sample is None or population.assignments.get(sample.sample_id) != splits.TRAIN_SPLIT
+                    or endpoint.get("split") != splits.TRAIN_SPLIT or not sample.lineage_group_id
+                    or endpoint.get("exposure_group") != sample.lineage_group_id or not sample.jurisdiction
+                    or sample.jurisdiction != splits._safe_key(endpoint.get("jurisdiction"))):
+                raise ValueError("index endpoint differs from retained TRAIN split")
+    return population, examples
+
+
+def _lexical_selector_digest():
+    """Use only the installed sibling that implements the reviewed baseline."""
+    from pathlib import Path
+    from . import frame_bm25_selector as lexical
+
+    source = Path(__file__).with_name("frame_bm25_selector.py").resolve()
+    if Path(lexical.__file__).resolve() != source:
+        raise ValueError("lexical selector source differs")
+    return hashlib.sha256(source.read_bytes()).hexdigest()
+
+
+def _retained_lexical_documents(evidence, index, producer):
+    """Join the lexical profile and all TRAIN encoder texts to the reviewed preparation."""
+    from ...logic.formalization.autoencoder import alignment_lane_bundle as lanes
+
+    # Check the fixed V4 wire independently. Scoring itself belongs to the
+    # original selector. Neither a checkpoint restore nor query IR is needed.
+    profile = {
+        "schema": "reviewed-formal-lexical-baseline/v1", "owner": "frame_bm25_selector.BM25FrameSelector",
+        "source_sha256": _lexical_selector_digest(),
+        "candidate_view": "complete_TRAIN_formal_encoder_text", "query_view": "exact_source_text",
+        "fit_scope": "eligible_current_TRAIN_candidates_per_query", "k1": 1.5, "b": 0.75,
+        "matched_term_bonus": 0.05, "score_decimal_places": 6, "max_document_bytes": 2 * 1024 * 1024,
+        "max_token_comparisons": 4_000_000, "truncation_permitted": False, "legal_applicability_verified": False,
+    }
+    if (type(producer) is not dict
+            or _complete_norm_payload_wire(producer.get("lexical_profile")) != _complete_norm_payload_wire(profile)):
+        raise ValueError("retained formal documents require the exact lexical producer and profile")
+    lane, prep = evidence["formal_lane"], evidence["preparation"]
+    checked = lanes.validate_lane_bundle(lane, expected_bindings=evidence["expected_formal_lane_bindings"])
+    if (checked["bundle_sha256"] != prep["body"].get("formal_lane_sha256")
+            or _complete_norm_payload_wire(checked) != _complete_norm_payload_wire(prep.get("formal_lane_validation"))
+            or checked["profile_sha256"] != index.get("formal_profile_sha256")
+            or checked["producer_receipt_sha256"] != index.get("formal_producer_receipt_sha256")):
+        raise ValueError("formal lane differs from the reviewed preparation or index")
+    documents = {}
+    for row, endpoint in zip(lane["rows"], index["formal_endpoints"], strict=True):
+        if any(row[field] != endpoint.get(field) for field in (
+                "id", "input_sha256", "producer_row_sha256", "vector_sha256")):
+            raise ValueError("formal document differs from the ordered TRAIN endpoint")
+        documents[row["id"]] = row["encoder_text"]
+    return profile, documents
+
+
+def _check_lexical_ranking(row, text, eligible, profile, documents):
+    """Fit BM25 on every eligible TRAIN document, including the unselected alternatives."""
+    from .frame_bm25_selector import BM25FrameSelector, FrameCandidate
+
+    if sum(len(documents[key].encode("utf-8")) for key in eligible) > profile["max_document_bytes"]:
+        raise ValueError("lexical document byte budget exceeded")
+    selector = BM25FrameSelector(
+        (FrameCandidate(frame_id=key, label=value, domain="")
+         for key, value in documents.items() if key in eligible),
+        k1=profile["k1"], b=profile["b"],
+    )
+    terms = set(selector._tokenize(text))
+    if sum(map(len, selector._documents)) * len(terms) > profile["max_token_comparisons"]:
+        raise ValueError("lexical token comparison budget exceeded")
+    winners = selector.rank(text, top_k=len(row["retrieved_ids"]))
+    if ([entry.frame.frame_id for entry in winners] != row["retrieved_ids"]
+            or _complete_norm_payload_wire([entry.score for entry in winners]) != _complete_norm_payload_wire(row["scores"])):
+        raise ValueError("lexical ranking or scores differ from full eligible TRAIN replay")
+
+
+def _replay_retrieval_eligibility(evidence, index, query_ids, depth):
+    """Recompute eligibility from detached source-only inputs before consulting reference scores."""
+    from ...logic.formalization.autoencoder import alignment_lane_bundle as lanes
+    from . import legal_ir_eval_splits as splits
+
+    fields = {"preparation", "split_manifest", "dependency_manifest", "query_payload"}
+    if type(evidence) is dict and "formal_lane" in evidence:
+        fields.update(("formal_lane", "expected_formal_lane_bindings"))
+    if (type(evidence) is not dict or set(evidence) != fields | {"expected_query_split"}
+            or any(type(evidence[key]) is not dict for key in fields)
+            or evidence["expected_query_split"] not in splits.PROTECTED_LEGAL_IR_SPLITS or depth > 16):
+        raise ValueError("complete V4 eligibility evidence and a protected query split required")
+    payload = evidence["query_payload"]
+    if (set(payload) != {"query_rows", "query_source_lane", "expected_query_lane_bindings",
+                         "forbidden_reference_formal_sha256s"}
+            or type(payload["query_rows"]) is not list or len(payload["query_rows"]) != len(query_ids)
+            or type(payload["forbidden_reference_formal_sha256s"]) is not dict
+            or set(payload["forbidden_reference_formal_sha256s"]) != set(query_ids)
+            or len(_complete_norm_payload_wire(payload)) > 16 * 1024 * 1024):
+        raise ValueError("complete bounded source-only query and exclusion inputs required")
+    population, examples = _retrieval_split_population(evidence, index)
+    lane = payload["query_source_lane"]
+    checked = lanes.validate_lane_bundle(lane, expected_bindings=payload["expected_query_lane_bindings"])
+    if (checked["profile_sha256"] != index["source_profile_sha256"] or checked["dimension"] != 384
+            or checked["stage"] not in {"raw_embedding", lanes.COMPLETE_COMPOSITION_STAGE}
+            or checked["stage"] != index["source_representation_profile"]["stage"]
+            or lane["profile"]["inference_input_recipe"] != "exact_source_only/v1"
+            or len(lane["rows"]) != len(query_ids)):
+        raise ValueError("query representation differs from retained source-only index profile")
+    profiled = any(key in population.metadata for key in (
+        "near_duplicate_jaccard_threshold", "campaign_split_profile", "unicode_data_version"))
+    expected = {}
+    for query, row in zip(payload["query_rows"], lane["rows"], strict=True):
+        if (type(query) is not dict or set(query) != {"id", "source_text", "split_sample_id"}
+                or row["id"] != query["id"] or row["id"] not in query_ids or row["id"] in expected
+                or type(query["split_sample_id"]) is not str):
+            raise ValueError("ordered target-free query identities required")
+        key, text = query["id"], query["source_text"]
+        if (type(text) is not str or not 0 < len(text.encode("utf-8")) <= 262144 or not text.strip()
+                or row["input"]["source_text"] != text or row["input"]["context"] != {
+                    "role": "none_required", "text": "", "bindings": {}, "sha256": hashlib.sha256(b"").hexdigest()}):
+            raise ValueError("query text or empty source-only context differs")
+        sample = examples.get(query["split_sample_id"])
+        if (sample is None or not sample.lineage_group_id
+                or population.assignments.get(sample.sample_id) != evidence["expected_query_split"]):
+            raise ValueError("query sample is outside the retained protected split")
+        if profiled:
+            content, tokens = splits.legal_ir_split_source_fingerprint(text, metadata=population.metadata)
+            if tokens != sample.token_fingerprint:
+                raise ValueError("retained query token fingerprint differs")
+        else:
+            content = splits._content_hash(text)
+        if content != sample.content_hash:
+            raise ValueError("query text differs from retained split sample")
+        forbidden = payload["forbidden_reference_formal_sha256s"][key]
+        if (type(forbidden) is not list or len(forbidden) > 128
+                or not all(type(item) is str and re.fullmatch(r"[a-f0-9]{64}", item) for item in forbidden)
+                or len(set(forbidden)) != len(forbidden)):
+            raise ValueError("bounded unique opaque reference digests required")
+        source = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        excluded = []
+        # Independently replay the retriever's first matching rule in endpoint order.
+        for endpoint in index["formal_endpoints"]:
+            train = examples[endpoint["split_sample_id"]]
+            if (endpoint["id"] == key or train.sample_id == sample.sample_id
+                    or endpoint["source_sha256"] == source or train.content_hash == sample.content_hash):
+                reason = "same_source_or_identity"
+            elif (train.lineage_group_id == sample.lineage_group_id
+                  or (sample.statute_family and train.statute_family == sample.statute_family)):
+                reason = "reference_source_family"
+            elif endpoint["formal_view_sha256"] in forbidden:
+                reason = "forbidden_reference_artifact"
+            elif sample.jurisdiction and train.jurisdiction != sample.jurisdiction:
+                reason = "query_jurisdiction_differs"
+            else:
+                continue
+            excluded.append({"id": endpoint["id"], "reason": reason})
+        reasons = []
+        if row["status"] != "available":
+            reasons.append("query_representation_unavailable")
+        if len(index["formal_endpoints"]) - len(excluded) < depth:
+            reasons.append("insufficient_permitted_training_examples")
+        inputs = dict(query_input_sha256=row["input_sha256"], query_vector_sha256=row["vector_sha256"],
+                      source_split=evidence["expected_query_split"], split_sample_id=sample.sample_id,
+                      source_exposure_group=sample.lineage_group_id)
+        expected[key] = (source, inputs, excluded, reasons, text)
+    return hashlib.sha256(_complete_norm_payload_wire(payload)).hexdigest(), checked["bundle_sha256"], expected
+
+
+def _separating_anchor_recall_at_one(recall, has_negative):
+    """Recover integer hits from the trainer's complete float32 mean."""
+    import struct
+
+    if type(recall) is not float or not 0 <= recall <= 1:
+        raise ValueError("reviewed training recall must be a float32 proportion")
+    anchor_count = len(has_negative)
+    total_hits = round(recall * anchor_count)
+    expected_recall = struct.unpack(">f", struct.pack(">f", total_hits / anchor_count))[0]
+    if struct.pack(">d", recall) != struct.pack(">d", expected_recall):
+        raise ValueError("reviewed training recall differs from an integer float32 hit fraction")
+    separating_count = sum(has_negative)
+    # The reviewed mask guarantees a positive at every anchor. Without any
+    # permitted negative, a masked top-one result is necessarily positive.
+    separating_hits = total_hits - (anchor_count - separating_count)
+    if not 0 <= separating_hits <= separating_count:
+        raise ValueError("reviewed training recall contradicts the positive-only anchors")
+    return {
+        "anchor_count": anchor_count,
+        "separating_anchor_count": separating_count,
+        "hits_at_1": separating_hits,
+        "recall_at_1": separating_hits / separating_count if separating_count else None,
+    }
+
+
+def evaluate_reviewed_training_separation(training_report, training_handoff, *,
+        expected_training_report_sha256, expected_training_handoff_sha256):
+    """Replay separating-anchor Recall@1 from independently pinned saved TRAIN data.
+
+    Both commitments use the retriever's canonical checkpoint JSON wire. The
+    handoff supplies the exact permitted relation masks. The reported recall
+    must match an integer float32 hit fraction on the complete mask. This
+    describes training resubstitution and never replays training or establishes
+    review authority, actual model behavior, or held-out performance.
+    """
+    from . import legal_joint_retrieval as retrieval
+
+    originals = [training_report, training_handoff]
+    frozen = _complete_norm_payload_copy(originals)
+    report, handoff = frozen
+    if type(report) is not dict or type(handoff) is not dict:
+        raise ValueError("complete saved reviewed training report and handoff required")
+    report_sha = retrieval.checkpoint_digest(report)
+    handoff_sha = retrieval.checkpoint_digest(handoff)
+    if (type(expected_training_report_sha256) is not str or report_sha != expected_training_report_sha256
+            or type(expected_training_handoff_sha256) is not str or handoff_sha != expected_training_handoff_sha256):
+        raise ValueError("independent reviewed training evidence pins differ")
+
+    schema = report.get("schema")
+    if schema not in ("legal-joint-retrieval-training/v2", "legal-joint-retrieval-training/v3",
+                      "legal-joint-retrieval-training/v4"):
+        raise ValueError("supported reviewed training report required")
+    version = schema.rsplit("/", 1)[1]
+    _, _, _, negative = retrieval._reviewed_arrays(handoff, _admission_version=version)
+    relation_counts = ("unknown_pair_count", "analogy_retrieval_only_pair_count")
+    if any(type(handoff.get(key)) is not int or handoff[key] < 0 for key in relation_counts):
+        raise ValueError("complete reviewed training relation counts required")
+    expected_fields = dict(
+        recall_scope="reviewed_training_grid_resubstitution_only",
+        heldout_evaluation_performed=False,
+        training_handoff_sha256=handoff_sha,
+        handoff_content_sha256=handoff["content_sha256"],
+        source_rows=len(negative),
+        formal_rows=len(negative[0]),
+        no_separation_signal=not any(any(row) for row in negative),
+        unknown_pair_count=handoff.get("unknown_pair_count"),
+        analogy_retrieval_only_pair_count=handoff.get("analogy_retrieval_only_pair_count"),
+    )
+    if version == "v4":
+        expected_fields.update(endpoint_admission_version="v3",
+                               context_set_sha256=handoff["context_set_sha256"])
+    if _complete_norm_payload_wire({key: report.get(key) for key in expected_fields}) != _complete_norm_payload_wire(
+            expected_fields):
+        raise ValueError("reviewed training report and handoff differ")
+    coverage = {
+        "source": [any(row) for row in negative],
+        "formal": [any(column) for column in zip(*negative, strict=True)],
+    }
+    by_direction = {
+        direction: _separating_anchor_recall_at_one(
+            report.get(f"training_{direction}_positive_recall_at_1"), mask)
+        for direction, mask in coverage.items()
+    }
+    if _complete_norm_payload_wire(_complete_norm_payload_copy(originals)) != _complete_norm_payload_wire(frozen):
+        raise ValueError("reviewed training diagnostic inputs changed during replay")
+    return dict(schema="reviewed-training-separating-anchor-recall/v1",
+                scope=report["recall_scope"],
+                training_report_sha256=report_sha,
+                training_handoff_sha256=handoff_sha,
+                directions=by_direction,
+                heldout_evaluation_performed=False,
+                model_executed=False)
+
+
+__all__ += ["evaluate_reviewed_training_separation"]
+
+
 def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidate_rows, *,
         expected_rankings_sha256, expected_reference_rows_sha256, expected_candidate_rows_sha256,
         ranking_depth, cutoffs=(1, 3), current_index_handoff=None,
-        expected_current_index_handoff_sha256=None):
+        expected_current_index_handoff_sha256=None, eligibility_evidence=None,
+        expected_eligibility_evidence_sha256=None):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -2660,11 +3122,22 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     This compares literal structure/custody; it authenticates no producer,
     reference, legal relationship, syntax family, split or governing definition.
     V4 requires one shared reviewed context-set commitment and checks the
-    selected endpoint scopes against the independent formal payloads.
+    selected endpoint scopes against the independent formal payloads. The
+    complete index handoff must carry the exact source/formal context union.
     Index-conditioned availability requires the complete V4 handoff and its
     independently selected checkpoint-wire digest. Without the handoff,
     availability is measured relative to the supplied candidate bank.
-    Query eligibility uses the frozen producer's reported exclusions.
+    By default exclusions are producer reports. Supply the independently
+    pinned V4 preparation, split and dependency manifests, expected query
+    split and query payload as eligibility_evidence to recompute them. This
+    checks consistency, without authenticating the original review or run.
+    Recorded scores must agree with rank order and weights. With the
+    retained formal vectors the selected context must match their weighted
+    mixture. To reproduce lexical rankings, include both formal_lane and
+    expected_formal_lane_bindings in the pinned eligibility evidence.
+    Only this mode re-ranks the full eligible set. No model is executed.
+    Recorded query identities must agree across methods. A source-only
+    abstention needs no vector or split fields.
     Absent exact counterparts have no conditional-match denominator. Unknown
     semantic relevance remains unscored, even when payload fields match.
     """
@@ -2689,10 +3162,14 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     if has_index:
         need(type(current_index_handoff) is dict and pin(expected_current_index_handoff_sha256),
              'complete index handoff and independent digest required')
+    replay = eligibility_evidence is not None
+    need(replay == (expected_eligibility_evidence_sha256 is not None)
+         and (not replay or (has_index and pin(expected_eligibility_evidence_sha256))),
+         'eligibility replay requires the retained V4 index, evidence and independent pins')
     original = [rankings, reference_rows, candidate_rows,
-                cutoffs if type(cutoffs) is list else list(cutoffs), current_index_handoff]
+                cutoffs if type(cutoffs) is list else list(cutoffs), current_index_handoff, eligibility_evidence]
     frozen = _complete_norm_payload_copy(original)
-    ranked, references, candidates, cutoffs, index = frozen
+    ranked, references, candidates, cutoffs, index, evidence = frozen
     need(all(type(k) is int and 1<=k<=ranking_depth for k in cutoffs)
          and cutoffs==sorted(set(cutoffs)), 'explicit increasing integer cutoffs required')
     for value,pinned in zip(frozen[:3],(expected_rankings_sha256,expected_reference_rows_sha256,expected_candidate_rows_sha256),strict=True):
@@ -2741,6 +3218,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
              and type(index.get('formal_row_count')) is int
              and index['formal_row_count'] == len(endpoints),
              'complete index endpoint roster required')
+        sources = index.get('source_endpoints')
+        need(type(sources) is list and type(index.get('source_row_count')) is int
+             and index['source_row_count'] == len(sources),
+             'complete index source endpoint roster required for context verification')
         for endpoint in endpoints:
             need(type(endpoint) is dict and identity(endpoint.get('id'))
                  and endpoint['id'] in bank and endpoint['id'] not in indexed_endpoints,
@@ -2750,7 +3231,25 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                  'index endpoint formal payload differs from independent candidate')
             check_v4_context(endpoint, bank[key], 'index endpoint')
             indexed_endpoints[key] = endpoint
+        from ...logic.formalization.autoencoder import alignment_relation_declarations as relations
 
+        context_pin = relations._reviewed_context_set_sha256(
+            index.get('context_set'), {'source': sources, 'formal': endpoints},
+        )
+        need(context_pin == index['context_set_sha256'],
+             'index context-set digest differs from complete endpoint scopes')
+
+    lexical_inputs = None
+    if replay:
+        need(sha(evidence) == expected_eligibility_evidence_sha256, 'independent eligibility evidence digest differs')
+        try:
+            query_pin, lane_pin, expected_rows = _replay_retrieval_eligibility(evidence, index, refs, ranking_depth)
+            if "formal_lane" in evidence:
+                lexical_inputs = _retained_lexical_documents(evidence, index, ranked.get("lexical"))
+        except (KeyError, TypeError, IndexError, AttributeError) as exc:
+            raise ValueError("malformed retained V4 retrieval evidence") from exc
+
+    vectors = _retained_retrieval_vectors(index, evidence)
     pair_cases=[dict(case_id='pair:'+str(i)+':'+str(j),reference=ref,candidate=candidate,outcome='complete')
                 for i,ref in enumerate(refs.values()) for j,candidate in enumerate(bank.values())]
     pairs=evaluate_complete_norm_payloads(pair_cases);metric_names=list(pairs['metric_numerators'])
@@ -2761,6 +3260,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             pair=pairs['cases'][i*n+j];grid[qid][cid]=pair['scores']
             details.append(dict(query_id=qid,candidate_id=cid,candidate_payload_shape_supported=pair['candidate_payload_shape_supported'],scores=pair['scores']))
     common=None;order=None;methods={};eligible_by_query={}
+    query_sources, query_inputs = {}, {}
+    input_digest_fields = ('query_input_sha256', 'query_vector_sha256')
+    input_split_fields = ('source_split', 'split_sample_id', 'source_exposure_group')
     identity_fields=('checkpoint_sha256','current_index_handoff_sha256','query_input_sha256','query_lane_bundle_sha256')
     v4_schema = 'legal-joint-retrieval-result/v4'
     for method,producer in ranked.items():
@@ -2797,6 +3299,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         rows=producer.get('rows');need(type(rows) is list and len(rows)==len(refs),'complete enrolled query denominator required')
         ids=[row.get('id') if type(row) is dict else None for row in rows]
         need(all(identity(key) for key in ids) and len(ids)==len(set(ids)) and set(ids)==set(refs),'unique complete query population required')
+        if replay:
+            need((offered["query_input_sha256"], offered["query_lane_bundle_sha256"]) == (query_pin, lane_pin)
+                 and ids == list(expected_rows), "retained query lane, payload or row order differs")
+            need(method in ("joint", "raw", "random", "lexical"), "unknown V4 retrieval mode")
         if order is None:order=ids
         need(ids==order,'frozen query order differs between methods')
         totals={str(k):dict.fromkeys(metric_names,0) for k in cutoffs}
@@ -2806,6 +3312,30 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             need(status in ('retrieved','abstained') and type(chosen) is list
                  and all(identity(key) and key in bank for key in chosen) and len(chosen)==len(set(chosen)),
                  'complete unique known ranked candidates required')
+            source = row.get('source_sha256')
+            need('source_sha256' not in row or pin(source), 'reported query source digest is invalid')
+            need(query_sources.setdefault(qid, source) == source,
+                 'retrieval methods have different reported query sources')
+            inputs = {field: row[field] for field in input_digest_fields + input_split_fields if field in row}
+            need(all(pin(inputs[field]) for field in input_digest_fields if field in inputs)
+                 and all(identity(inputs[field]) for field in input_split_fields if field in inputs),
+                 'reported query input identities are invalid')
+            # A regular abstention omits input/vector and split details. With
+            # no reported details it participates only in the source check.
+            if status == 'retrieved' or inputs:
+                need(query_inputs.setdefault(qid, inputs) == inputs,
+                     'retrieval methods have different reported query input identities')
+            if inputs:
+                from . import legal_ir_eval_splits as splits
+
+                need(len(inputs) == len(input_digest_fields) + len(input_split_fields)
+                     and inputs["source_split"] in splits.PROTECTED_LEGAL_IR_SPLITS and source is not None,
+                     "reported query requires complete inputs and a protected source split")
+            if "abstention_reasons" in row:
+                reasons = row["abstention_reasons"]
+                need(type(reasons) is list and bool(reasons) == (status == "abstained")
+                     and all(identity(reason) and reason.strip() for reason in reasons),
+                     "reported query disposition differs from abstention reasons")
             excluded=row.get('excluded_examples');need(type(excluded) is list,'explicit query candidate exclusions required')
             excluded_ids=[]
             for item in excluded:
@@ -2815,6 +3345,18 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             need(len(excluded_ids)==len(set(excluded_ids)) and not set(chosen).intersection(excluded_ids)
                  and type(row.get('eligible_rows')) is int and row['eligible_rows']==len(bank)-len(excluded_ids),
                  'complete eligible candidate population required')
+            if replay:
+                raw_pin, observed_inputs, omissions, reasons, text = expected_rows[qid]
+                if method == "lexical" and not reasons:
+                    from .frame_bm25_selector import BM25FrameSelector
+
+                    if not BM25FrameSelector(())._tokenize(text):
+                        reasons = ["lexical_query_unscorable"]
+                need(source == raw_pin and excluded == omissions,
+                     "query source or ordered candidate exclusions differ from eligibility replay")
+                need(row.get("abstention_reasons") == reasons and (status == "abstained") == bool(reasons)
+                     and inputs == ({} if reasons else observed_inputs),
+                     "query eligibility, inputs or abstention differs from replay")
             links=row.get('retrieved_endpoint_refs',[])
             need(type(links) is list and len(links)==len(chosen),'complete ranked producer endpoint links required')
             for key,link in zip(chosen,links,strict=True):
@@ -2827,8 +3369,11 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                          'ranked producer endpoint differs from committed index endpoint')
             need((status=='abstained' and not chosen) or (status=='retrieved' and len(chosen)==ranking_depth),
                  'fixed ranking depth or explicit abstention required')
+            _check_retrieved_context(row, method, vectors, required=replay)
             abstentions+=int(status=='abstained')
             eligible=set(bank)-set(excluded_ids)
+            if lexical_inputs is not None and method == "lexical" and status == "retrieved":
+                _check_lexical_ranking(row, text, eligible, *lexical_inputs)
             need(eligible_by_query.setdefault(qid,eligible)==eligible,
                  'retrieval methods have different eligible candidate populations')
             for metric in metric_names:available[metric]+=int(any(grid[qid][key][metric] for key in eligible))
@@ -2850,16 +3395,24 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                 candidate_bank_conditional_exact_match_rates=conditional,
                 eligible_index_match_counts=dict(available) if has_index else dict.fromkeys(metric_names),
                 conditional_exact_match_rates=dict(conditional) if has_index else dict.fromkeys(metric_names))
+        _check_retrieval_observations(producer, len(refs) - abstentions, abstentions)
         methods[method] = dict(query_count=len(refs), retrieved_count=len(refs)-abstentions,
             abstention_count=abstentions, cutoffs=by_cutoff, cases=case_details)
+    if lexical_inputs is not None:
+        need(_lexical_selector_digest() == lexical_inputs[0]["source_sha256"],
+             "lexical selector source changed during replay")
     need(_complete_norm_payload_wire(_complete_norm_payload_copy(original))==_complete_norm_payload_wire(frozen),
          'retrieval comparison input changed during scoring')
     commitments = dict(rankings=expected_rankings_sha256, references=expected_reference_rows_sha256,
                        candidates=expected_candidate_rows_sha256)
     if has_index:
         commitments['current_index_handoff'] = expected_current_index_handoff_sha256
+    if replay:
+        commitments["eligibility_evidence"] = expected_eligibility_evidence_sha256
     return dict(schema='complete-norm-retrieved-example-payload-diagnostics/v1',
-        candidate_bank_bound_to_producer_index=has_index,
+        candidate_bank_bound_to_producer_index=has_index, eligibility_evidence_replayed=replay,
+        lexical_ranking_replayed=lexical_inputs is not None and methods["lexical"]["retrieved_count"] > 0,
+        exclusion_basis="retained_source_and_split_replay" if replay else "producer_reported",
         scope='posthoc_literal_structural_and_custody_payload_comparison_only',reference_count=len(refs),
         candidate_view_count=len(bank),unique_candidate_payload_count=len({sha(value) for value in bank.values()}),
         ranking_depth=ranking_depth,cutoffs=list(cutoffs),methods=methods,pair_diagnostics=details,

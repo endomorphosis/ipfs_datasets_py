@@ -193,6 +193,66 @@ def _phrase_in_text(text: str, phrase: str) -> bool:
     return f" {phrase.casefold()} " in f" {text.casefold()} "
 
 
+def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str, str]]) -> None:
+    """Keep opaque surfaces and independently typed clause boundaries separate."""
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        analyze_normative_sentence,
+        extract_condition_details,
+        extract_exception_details,
+    )
+
+    surfaces = dict(parts)
+    actor = surfaces["actor"]
+    action = surfaces["action"]
+    predicate = f"{action} {surfaces.get('object', '')}".rstrip()
+    # The full parser may keep "without" in a duty's actor or action.
+    # Permit that reading only when the whole original predicate survives.
+    literal_without = False
+    if "without" in sentence.casefold().split() and surfaces["modality"] == _MODAL_PHRASES["O"]:
+        norms = analyze_normative_sentence(sentence, "general")
+        literal_without = (
+            len(norms) == 1 and norms[0].get("deontic_operator") == "O"
+            and not norms[0].get("exceptions")
+            and norms[0].get("subject") == [sentence[:len(actor)]]
+            and norms[0].get("action") == [predicate]
+        )
+
+    for extract, qualifier in ((extract_condition_details, "condition"), (extract_exception_details, "exception")):
+        # Check the predicate alone as well. A longer clause in the rendered
+        # sentence can mask a nested match, including one across two atoms.
+        for clause in extract(predicate):
+            start = clause["clause_span"][0]
+            kind = clause["clause_type"]
+            if start > 0 and not (kind == "without" and literal_without):
+                facet = "action" if start < len(action) else "object"
+                raise _UnsupportedQualifierSurface(
+                    facet, kind, message=f"opaque {qualifier} requires a separate typed {qualifier} facet",
+                )
+
+        for clause in extract(sentence):
+            kind = clause["clause_type"]
+            if kind == "without" and literal_without:
+                continue
+            offset = clause["clause_span"][0]
+            start = 0
+            for facet, surface in parts:
+                end = start + len(surface)
+                if start <= offset < end:
+                    # A subject-to clause changes scope even when it begins
+                    # inside an independently supplied typed qualifier.
+                    crosses_qualifier = (
+                        (qualifier == "exception" and facet in {"conditions", "temporal"})
+                        or (qualifier == "condition" and facet == "exceptions")
+                    )
+                    if kind == "subject_to" or facet in {"actor", "action", "object"} or crosses_qualifier:
+                        raise _UnsupportedQualifierSurface(
+                            facet, kind, message=f"opaque {kind.replace('_', '-')} clause "
+                            f"requires a separate typed {qualifier}",
+                        )
+                    break
+                start = end + 1
+
+
 def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
     """Refuse a typed temporal facet hidden in an opaque predicate surface.
 
@@ -221,6 +281,32 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
             "temporal", "opaque_minimum_duration",
             message="opaque minimum duration requires a separate typed temporal facet",
         )
+    # Match only the parser's complete numeric comparators. Their clause
+    # boundary also keeps a label like "no later than 10 days guidance" opaque.
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        _TEMPORAL_PATTERNS,
+        extract_temporal_constraint_details,
+    )
+
+    if any(
+        kind in {"no_later_than", "not_later_than"}
+        and re.search(pattern, rendered_prior, flags=re.IGNORECASE)
+        for _, kind, pattern in _TEMPORAL_PATTERNS
+    ):
+        raise _UnsupportedQualifierSurface(
+            "temporal", "opaque_later_than_deadline",
+            message="opaque comparative deadline requires a separate typed temporal facet",
+        )
+    # A recognized terminal timing phrase gives the same prose whether
+    # embedded in a predicate or supplied as its separate temporal facet.
+    for timing in extract_temporal_constraint_details(rendered_prior):
+        if timing["span"][1] == len(rendered_prior) and (
+            timing["type"] in {"duration", "period"} or timing["temporal_kind"] == "by_numeric_date"
+        ):
+            raise _UnsupportedQualifierSurface(
+                "temporal", "opaque_temporal_suffix",
+                message="opaque timing suffix requires a separate typed temporal facet",
+            )
     return rule.temporal
 
 
@@ -267,32 +353,41 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
             "action", "not", message="canonical action cannot begin with a modal negation"
         )
     _require_unambiguous_qualifier_surface(action, "action")
-    parts = [actor, _MODAL_PHRASES[rule.modality], action]
+    parts = [("actor", actor), ("modality", _MODAL_PHRASES[rule.modality]), ("action", action)]
+    object_surface = _readable_atom(rule.object)
     if rule.object:
-        object_surface = _readable_atom(rule.object)
         _require_unambiguous_qualifier_surface(object_surface, "object")
-        parts.append(object_surface)
+        parts.append(("object", object_surface))
 
-    sentence = " ".join(parts)
     temporal = _temporal_not_already_in_object(rule)
     if temporal:
         temporal_surface = _join_atoms(
             temporal, "and", facet="temporal", named_calendar_dates=named_calendar_dates,
         )
-        sentence += " " + temporal_surface
+        parts.append(("temporal", temporal_surface))
     if rule.conditions:
-        sentence += f" {SOURCE_WITHHELD_DECOMPILER_CONFIG['condition_connector']} " + _join_atoms(
+        conditions = _join_atoms(
             rule.conditions, "and", facet="conditions"
         )
+        parts.append(("conditions", f"{SOURCE_WITHHELD_DECOMPILER_CONFIG['condition_connector']} {conditions}"))
     if rule.exceptions:
-        sentence += f" {SOURCE_WITHHELD_DECOMPILER_CONFIG['exception_connector']} " + _join_atoms(
+        exceptions = _join_atoms(
             rule.exceptions, "or", facet="exceptions"
         )
+        parts.append(("exceptions", f"{SOURCE_WITHHELD_DECOMPILER_CONFIG['exception_connector']} {exceptions}"))
+    sentence = " ".join(surface for _, surface in parts)
     if not sentence.strip():
         raise CanonicalContractError("rule cannot produce a nonblank sentence")
-    rendered = sentence[0].upper() + sentence[1:] + "."
+    initial = sentence[0]
+    uppercase_initial = initial.upper()
+    # Non-reversible casing can turn an opaque actor into another one.
+    if uppercase_initial.lower() != initial.lower():
+        uppercase_initial = initial
+    rendered = uppercase_initial + sentence[1:] + "."
     # An action ending in punctuation can split from the following object.
     _require_sentence_count(rendered, 1)
+    _require_unambiguous_clause_boundaries(rendered, parts)
+    _require_operative_clause(rendered, actor, rule.modality)
     return rendered
 
 
@@ -311,6 +406,48 @@ def _require_sentence_count(text: str, rule_count: int) -> None:
             "rule", "merged_sentences",
             message="canonical rules must retain distinct legal sentences",
         )
+
+
+def _require_operative_clause(text: str, actor: str, modality: str) -> None:
+    """Refuse a second operative clause or a reassigned modal in one sentence."""
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        _EXPLICIT_MODAL_HEAD_RE,
+        _IMPLICIT_MODAL_RE,
+        _has_leading_negated_subject,
+        analyze_normative_sentence,
+    )
+
+    if _has_leading_negated_subject(actor):
+        raise _UnsupportedQualifierSurface(
+            "actor", "negated_subject",
+            message="canonical actor begins with a subject negation",
+        )
+    modal_start = len(actor) + 1
+    # Only parse sentences with a possible competing modal. The parser may
+    # leave that modal inside an ordinary relative or dependent clause.
+    competing_head = any(
+        match.start("modal") != modal_start for match in _EXPLICIT_MODAL_HEAD_RE.finditer(text)
+    )
+    if not competing_head and _IMPLICIT_MODAL_RE.search(text) is None:
+        return
+
+    operative = [
+        norm for norm in analyze_normative_sentence(text, "general")
+        if norm.get("deontic_operator") in _MODAL_PHRASES
+    ]
+    if len(operative) > 1:
+        raise _UnsupportedQualifierSurface(
+            "rule", "multiple_operative_clauses",
+            message="one canonical rule cannot render as multiple operative clauses",
+        )
+    if operative:
+        norm = operative[0]
+        span = norm.get("field_spans", {}).get("modal")
+        if norm["deontic_operator"] != modality or (span and span[0] != modal_start):
+            raise _UnsupportedQualifierSurface(
+                "rule", "shifted_modal",
+                message="rendered modal does not belong to the selected canonical rule boundary",
+            )
 
 
 def _failure(

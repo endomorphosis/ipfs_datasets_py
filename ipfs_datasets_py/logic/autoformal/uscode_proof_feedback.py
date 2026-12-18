@@ -165,7 +165,7 @@ def _checked(receipt, *, submitted, proposition):
             and receipt.theorem_name == NAME and receipt.native_identity is not None
             and receipt.native_identity.observation_kind == "bounded_native_version_probe"
             and receipt.native_identity.actual_version == TOOLCHAIN
-            and receipt.toolchain.metadata.get("verification_profile") == "lean-kernel-verification/v7"
+            and receipt.toolchain.metadata.get("verification_profile") == lean.LEAN_KERNEL_VERIFICATION_PROFILE
             and receipt.axiom_report.axioms == (),
             "expected an axiom-free current profile native check for the exact statement")
 

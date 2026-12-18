@@ -143,7 +143,7 @@ def _inputs(request, subject, response, expected_request_sha256, expected_subjec
     if (request['review_questions'] != questions or _digest(questions) != request['questions_sha256']
             or request['context_slot_ids'] != [row['slot_id'] for row in active]):
         _fail("exact original sixteen questions and nine active slots required")
-    if official and request['deferred_review_slot_ids'] != [
+    if request['deferred_review_slot_ids'] != [
             row['slot_id'] for row in questions
             if row['assessment_scope'] != 'source_context_evidence_declaration']:
         _fail("exact original seven deferred questions required")

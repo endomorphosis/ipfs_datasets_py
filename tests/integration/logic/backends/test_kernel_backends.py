@@ -18,6 +18,7 @@ import json
 import copy
 import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -396,6 +397,8 @@ def test_lean_unsafe_axiom_is_rejected():
 
 
 def test_unavailable_lean_kernel_never_passes():
+    from dataclasses import replace
+
     backend = LeanKernelBackend(native_identity_probe=_fictional_native_identity,
         native_probe=lambda: KernelCapabilityState.unavailable(
             plane=CapabilityPlane.NATIVE,
@@ -413,6 +416,8 @@ def test_unavailable_lean_kernel_never_passes():
     assert outcome.result.authority is ResultAuthority.THEOREM
     assert outcome.result.status is not ResultStatus.PROVED
     assert "not found" in outcome.result.reason
+    assert not outcome.capability.native_available
+    assert replace(outcome).to_dict() == outcome.to_dict()
 
 
 def test_lean_wasm_plane_is_probe_only_and_not_confused_with_native_success():
@@ -815,11 +820,21 @@ def _native_registry_kernel(tmp_path):
     os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
     reason="explicit native Lean resource authorization required",
 )
-def test_lean_native_audit_checks_complete_generated_registry(tmp_path):
+def test_lean_native_audit_checks_complete_generated_registry(tmp_path, monkeypatch):
     from ipfs_datasets_py.logic.modal.leanstral_theorems import generate_legal_semantics_theorem_registry
     from tests.unit.logic.modal.test_leanstral_audit_verifier import _audit, _verify, _lean_check
 
     backend, bounds = _native_registry_kernel(tmp_path)
+    kernel_receipts = {}
+    kernel_run = backend.run
+
+    def observe(bound_request):
+        outcome = kernel_run(bound_request)
+        assert bound_request.obligation_id not in kernel_receipts
+        kernel_receipts[bound_request.obligation_id] = outcome.receipt.to_dict()
+        return outcome
+
+    monkeypatch.setattr(backend, "run", observe)
     sample, request, response = _audit("The agency shall disclose records.")
     registry = generate_legal_semantics_theorem_registry(sample)
     report = _verify(sample, request, response, kernel_options={
@@ -832,6 +847,17 @@ def test_lean_native_audit_checks_complete_generated_registry(tmp_path):
     assert set(receipts) == set(registry.theorem_ids())
     assert len({r["receipt_id"] for r in receipts.values()}) == registry.theorem_count == 9
     assert {r["toolchain_hash"] for r in receipts.values()} == {check.details["lean_toolchain_hash"]}
+    assert set(kernel_receipts) == set(receipts)
+    for theorem, wire in kernel_receipts.items():
+        receipt = LeanKernelReceipt.from_dict(wire)
+        assert receipt.accepted and receipt.expected_proposition_checked
+        assert receipt.receipt_id == receipts[theorem]["receipt_id"]
+        assert receipt.request_digest == receipts[theorem]["request_digest"]
+        assert receipt.axiom_report is not None and receipt.axiom_report.axioms == ()
+    (tmp_path / "registry-kernel-receipts.json").write_text(json.dumps({
+        "registry": registry.to_dict(), "receipts": kernel_receipts,
+        "fictional_fixture_only": True,
+    }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
 @pytest.mark.skipif(
@@ -870,15 +896,44 @@ def test_lean_native_registry_target_matches_only_its_generated_proposition(tmp_
     assert refused.result.status is ResultStatus.ERROR
     assert any("type mismatch" in message.lower() for message in refused.receipt.diagnostics)
 
+    for text, symbol, template in (
+        ("The agency may disclose records.", "P", "permission_semantics_preserved"),
+        ("The agency may not disclose records.", "F", "prohibition_semantics_preserved"),
+    ):
+        sample = build_us_code_sample(title="5", section="552", text=text)
+        assert [formula.operator.symbol for formula in sample.modal_ir.formulas] == [symbol]
+        registry = generate_legal_semantics_theorem_registry(sample)
+        theorem = next(row for row in registry.theorems if row.template_id == template)
+        outcome = backend.run(registry.kernel_request(theorem.theorem_id, bounds=bounds))
+        assert outcome.receipt.accepted and outcome.receipt.expected_proposition_checked
+        assert outcome.receipt.axiom_report is not None and outcome.receipt.axiom_report.axioms == ()
+
+    sample = build_us_code_sample(title="5", section="552", text="The agency shall disclose records.")
+    registry = generate_legal_semantics_theorem_registry(sample)
+    theorem = next(row for row in registry.theorems
+                   if row.template_id == "compiler_decompiler_round_trip_preserved")
+    request = registry.kernel_request(theorem.theorem_id, bounds=bounds)
+    source = request.payload["source"]
+    assert source.count("compilerRoundTripOk := true") == 2
+    changed = replace(request, payload={**request.payload.to_dict(),
+                     "source": source.replace("compilerRoundTripOk := true", "compilerRoundTripOk := false")})
+    refused = backend.run(changed)
+    assert not refused.receipt.accepted and refused.result.status is ResultStatus.ERROR
+    assert any("type mismatch" in message.lower() for message in refused.receipt.diagnostics)
+
+
+_NATIVE_MODAL_EVIDENCE_PROOF = "by exact ⟨⟨rfl, rfl, rfl, by decide⟩, by decide⟩"
+
 
 @pytest.mark.skipif(
     os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
     reason="explicit native Lean resource authorization required",
 )
 def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
+    from types import SimpleNamespace
     from ipfs_datasets_py.logic.modal.leanstral import (
         LEANSTRAL_PROPOSAL_SCHEMA_VERSION, LegalIRLeanTask, LeanstralProposal,
-        validate_leanstral_proposal,
+        LeanstralConfig, LeanstralShadowRunner, validate_leanstral_proposal,
     )
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
 
@@ -888,15 +943,18 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     theorem = next(row for row in task.theorem_registry["theorems"]
                    if row["template_id"] == "modal_operator_preserved")
 
-    def validate(supplement, *, main_proof="by decide"):
-        proposal = LeanstralProposal.from_mapping({
+    def proposal_wire(supplement, main_proof):
+        return {
             "schema_version": LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
             "task_id": task.task_id,
             "target_modal_ir_hash": task.modal_ir_hash,
             "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
             "proof": main_proof,
             "theorem_proofs": {theorem["theorem_id"]: supplement} if supplement is not None else {},
-        })
+        }
+
+    def validate(supplement, *, main_proof="by decide"):
+        proposal = LeanstralProposal.from_mapping(proposal_wire(supplement, main_proof))
         return validate_leanstral_proposal(
             task, proposal, proof_sample=sample,
             lean_kernel_backend=backend, lean_kernel_bounds=bounds,
@@ -905,8 +963,23 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     main_only = validate(None)
     assert main_only.accepted, main_only.reasons
     assert len(main_only.kernel_receipts) == 1
-    checked = validate("by decide")
+    def respond_to_prompt(raw_prompt, **kwargs):
+        prompt = json.loads(raw_prompt)
+        assert prompt["task"]["task_id"] == task.task_id
+        assert prompt["registry_proof_example"] == _NATIVE_MODAL_EVIDENCE_PROOF
+        return json.dumps(proposal_wire(prompt["registry_proof_example"], "by decide"))
+
+    runner = LeanstralShadowRunner(
+        LeanstralConfig(enabled=True, artifact_dir=str(tmp_path / "shadow")),
+        llm_generate=respond_to_prompt, lean_kernel_backend=backend, lean_kernel_bounds=bounds,
+    )
+    shadow = runner.run(sample, autoencoder=SimpleNamespace(compiler_guidance_for_sample=lambda sample: {}))
+    assert shadow.proposal.theorem_proofs == {theorem["theorem_id"]: _NATIVE_MODAL_EVIDENCE_PROOF}
+    checked = shadow.validation
     assert checked.accepted, checked.reasons
+    retained = json.loads(Path(shadow.artifact_path).read_bytes())
+    assert retained["raw_response"] == shadow.raw_response
+    assert retained["validation"]["kernel_receipts"] == list(checked.kernel_receipts)
     main, extra = checked.kernel_receipts
     assert main["theorem_name"] == f"LegalIR.{task.theorem_name}"
     assert extra["theorem_name"] == f"LegalIR.{theorem['theorem_name']}"
@@ -915,13 +988,15 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     assert main["request_digest"] != extra["request_digest"]
 
     verbose_proof = "by\n  -- Longer proof of the same generated goal.\n  decide"
-    verbose = validate("by decide", main_proof=verbose_proof)
+    verbose = validate(_NATIVE_MODAL_EVIDENCE_PROOF, main_proof=verbose_proof)
     assert verbose.accepted, verbose.reasons
     short_reward = checked.to_dict()["proof_reward"]
     long_reward = verbose.to_dict()["proof_reward"]
     assert short_reward["comparison_sha256"] == long_reward["comparison_sha256"]
     assert main_only.to_dict()["proof_reward"]["comparison_sha256"] != short_reward["comparison_sha256"]
-    assert long_reward["proof_utf8_bytes"] == len(verbose_proof.encode("utf-8")) + len(b"by decide")
+    assert long_reward["proof_utf8_bytes"] == (
+        len(verbose_proof.encode("utf-8")) + len(_NATIVE_MODAL_EVIDENCE_PROOF.encode("utf-8"))
+    )
     assert long_reward["reward"] < short_reward["reward"]
 
     rejected = validate("by exact Nat.zero")
@@ -966,7 +1041,7 @@ def test_lean_native_proof_policy_learns_on_a_separate_source(tmp_path):
                 "target_modal_ir_hash": task.modal_ir_hash,
                 "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
                 "proof": proof,
-                "theorem_proofs": {theorem_id: "by decide"},
+                "theorem_proofs": {theorem_id: _NATIVE_MODAL_EVIDENCE_PROOF},
             })
             for strategy, proof in recipes.items()
         }
@@ -1281,6 +1356,45 @@ def test_lean_v3_native_binary_digest_is_raw_bytes_and_detects_replacement(tmp_p
 
 
 
+@pytest.mark.parametrize(("replacement", "expected_read"), [
+    pytest.param(b"stub" + b"growth" * 200, 5, id="growth-probe-only"),
+    pytest.param(b"st", 2, id="early-eof"),
+])
+def test_lean_native_hash_read_stops_at_the_observed_size(
+    tmp_path, monkeypatch, replacement, expected_read,
+):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    executable = tmp_path / "fictional-native-bytes"
+    executable.write_bytes(b"stub")
+    real_fstat = os.fstat
+    witness_fd = None
+    native_fd = None
+
+    def change_after_size_observation(fd):
+        nonlocal witness_fd, native_fd
+        info = real_fstat(fd)
+        if witness_fd is None:
+            # The duplicate retains the file offset after the owner closes.
+            native_fd = fd
+            witness_fd = os.dup(fd)
+            executable.write_bytes(replacement)
+        return info
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(lean.os, "fstat", change_after_size_observation)
+            with pytest.raises(LeanKernelError):
+                lean._native_executable_snapshot(str(executable))
+        assert witness_fd is not None
+        assert os.lseek(witness_fd, 0, os.SEEK_CUR) == expected_read
+        with pytest.raises(OSError):
+            real_fstat(native_fd)
+    finally:
+        if witness_fd is not None:
+            os.close(witness_fd)
+
+
 def test_lean_v3_explicit_trusted_policy_applies_to_guard_dependencies():
     source="import Init.Classical\ntheorem wanted {p : Prop} [h : Nonempty (Decidable p)] : Nonempty (Decidable p) := h\n"
     proposition="Nonempty (Decidable (∀ p : Prop, p ∨ ¬p))"
@@ -1418,7 +1532,11 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before strict sequence replay and manifest checks: 9b2fbaf17aa0b8a3c6e6d22a6889020986959e27980703658bd9595805e13011
 # Before the verifier-v5 archival fixture: d62cf0e28d807b5d793a16ee5a2ecdbb8eee7b6b076c89856e3506d5850c9dd3
 # Before the verifier-v6 archival fixture: dd3b5d19cf8537f3c61ae904e51e556c94aaa44b7505897c91d6ac53f355200a
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "6e1b2be33bf690273e5885b02cee326abaf033038df1f620167f1b095e75f9cb"
+# Before index generation and publication durability tests: 6e1b2be33bf690273e5885b02cee326abaf033038df1f620167f1b095e75f9cb
+# Before the verifier-v7 archival fixture: 95b536a8f2b9c3768a030ca7661acd7228024b2ccdb1bf2233fc8527a031ef57
+# Before the v8 aggregate scope and concurrent candidate controls: 7782b857f0798b203f0231214292b73316d40b6c41b9ca1af62c003387b77fea
+# Before the live selector and historical readback controls: 32c08021f49cbbfdb05bc9cc3a67d9553c0d0cff0d95fa664210af49fbb43bb2
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "54c736e13072173e47cd3cee63d30313e629f340703de697c60659e03e3b047d"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -1574,7 +1692,7 @@ def _assert_lean_native_v3_proof_cache_round_trip(
         expected_proposition=obligation.statement, bounds=bounds))
     assert profile_outcome.result.status is ResultStatus.PROVED and profile_outcome.receipt.accepted
     assert profile_outcome.receipt.native_identity.actual_version == version
-    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v7"
+    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == lean.LEAN_KERNEL_VERIFICATION_PROFILE
     context = dict(schema_version=LEGAL_PROOF_CONTEXT_SCHEMA_VERSION, jurisdiction="fictional",
         interpretation_digest=stable_digest({"fictional_interpretation": 1}),
         dependency_versions={"fictional-definition": stable_digest({"definition": 1}),
@@ -1991,6 +2109,43 @@ def test_lean_interpolation_policy_preserves_noninterpolating_token_contexts(pre
     assert scan_lean_incomplete_or_unsafe(prefix + "\ntheorem wanted : True := True.intro\n") == ()
 
 
+@pytest.mark.parametrize("archived", ["fixed", "other", "mutable"])
+def test_checked_receipt_reuse_consumes_the_validated_dependency_snapshot(archived):
+    """An edited context must not substitute a different proof after validation."""
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofIntegrityError, LegalProofRecord
+
+    revisions = {"fixed": "c" * 64, "other": "d" * 64, "mutable": "current"}
+    # The pinned unit fixture constructs ordinary authored protocol evidence.
+    # No backend is launched and no real proof authority is conferred.
+    fixture = _load_native_proof_cache_fixture_owner()
+    artifact, receipt, binding, context = fixture._bound_fixture(
+        reuse_context_overrides={"dependency_versions": {"definition": revisions[archived]}},
+        retained_wire=True,
+    )
+    record = LegalProofRecord.build(
+        artifact, profile="fictional-bound", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,),
+    )
+
+    class ChangingDependencies(dict):
+        reads = 0
+
+        def items(self):
+            self.reads += 1
+            if self.reads > 1:
+                self["definition"] = revisions[archived]
+            return super().items()
+
+    selected = ChangingDependencies(definition=revisions["fixed"])
+    expected = dict(context, dependency_versions=selected)
+    if archived == "fixed":
+        assert record.theorem_receipt_results(expected_context=expected) == (receipt,)
+    else:
+        with pytest.raises(LegalProofIntegrityError, match="no proved obligation"):
+            record.theorem_receipt_results(expected_context=expected)
+    assert selected.reads == 1
+
+
 def test_native_cache_fixture_loader_uses_pinned_current_owner_without_invoking_helpers():
     import sys
     fixture_path = Path(__file__).resolve().parents[3] / "unit/logic/legal_ir/test_proof_cache.py"
@@ -2346,6 +2501,52 @@ def test_lean_outcome_rejects_inconsistent_evidence(mutation):
         changes = {"result": replace(outcome.result, witness=witness)}
     with pytest.raises(LeanKernelError, match="outcome (?:source|result|status)"):
         replace(outcome, **changes)
+
+
+@pytest.mark.parametrize(
+    ("kernel_id", "availability", "error"),
+    [
+        pytest.param("lean", CapabilityAvailability.AVAILABLE, "", id="available"),
+        pytest.param("rocq", CapabilityAvailability.AVAILABLE, "kernel ID", id="foreign-kernel"),
+        pytest.param("lean", CapabilityAvailability.UNAVAILABLE, "native availability", id="unavailable"),
+        pytest.param("lean", CapabilityAvailability.UNPROBED, "native availability", id="unprobed"),
+    ],
+)
+def test_lean_outcome_checks_reconstructed_capability(kernel_id, availability, error):
+    from dataclasses import replace
+
+    outcome, calls, _ = _bound_lean_outcome()
+    assert outcome.receipt.accepted and len(calls) == 1
+    receipt = LeanKernelReceipt.from_dict(outcome.receipt.to_dict())
+    assert receipt.native_identity is not None
+    original = outcome.capability
+    assert original.native.executable != receipt.native_identity.resolved_executable
+    capability = DualPlaneCapability(
+        kernel_id=kernel_id,
+        native=replace(
+            original.native,
+            kernel_id=kernel_id,
+            availability=availability,
+            version="advisory-fixture-version",
+            reason="fixture native absence" if availability is CapabilityAvailability.UNAVAILABLE else "",
+        ),
+        wasm=replace(original.wasm, kernel_id=kernel_id),
+        browser=replace(original.browser, kernel_id=kernel_id),
+    )
+    metadata = outcome.result.metadata.to_dict()
+    assert capability.native.version != receipt.native_identity.actual_version
+    metadata["capability"] = capability.to_dict()
+    result = replace(outcome.result, metadata=metadata)
+    if error:
+        with pytest.raises(LeanKernelError, match=error):
+            replace(outcome, receipt=receipt, result=result, capability=capability)
+    else:
+        restored = replace(outcome, receipt=receipt, result=result, capability=capability)
+        expected = outcome.to_dict()
+        expected["capability"] = capability.to_dict()
+        expected["result"] = result.to_dict()
+        assert restored.to_dict() == expected
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize("field", ["result_id", "assumptions", "bounds"])
@@ -3010,6 +3211,54 @@ def test_lean_translation_shape_refuses_non_mapping_before_capability(translatio
     assert not invocations
 
 
+@pytest.mark.parametrize(("field", "value"), [
+    ("translation_id", None),
+    ("translation_digest", int("1" * 64)),
+    ("source_family", False),
+    ("target_family", ["lean4"]),
+    ("fidelity", {"level": "exact"}),
+])
+def test_lean_translation_fields_require_text_before_capability(field, value):
+    request = _request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := True.intro\n",
+        expected_declaration="wanted", expected_proposition="True",
+        translation={**_translation("lean4"), field: value},
+    )
+    runner, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    probes = []
+
+    def observe():
+        probes.append("capability")
+        return _available_native("lean", "fixture")
+
+    backend = LeanKernelBackend(
+        runner=runner, native_probe=observe, native_identity_probe=_fictional_native_identity,
+    )
+    with pytest.raises(ValueError, match=field):
+        backend.run(request)
+    assert not probes and not calls
+
+
+def test_lean_translation_fields_preserve_text_defaults_and_typed_metadata():
+    request = _request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := True.intro\n",
+        expected_declaration="wanted", expected_proposition="True",
+        translation={"translation_id": "None", "translation_digest": "1" * 64,
+                     "details": {"count": 1, "enabled": False, "labels": [None]}},
+    )
+    runner, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    outcome = LeanKernelBackend(
+        runner=runner, native_probe=lambda: _available_native("lean", "fixture"),
+        native_identity_probe=_fictional_native_identity,
+    ).run(request)
+    assert outcome.receipt.accepted and len(calls) == 1
+    assert stable_digest(outcome.receipt.translation.to_dict()) == stable_digest({
+        "translation_id": "None", "translation_digest": "1" * 64,
+        "source_family": "software_verification", "target_family": "lean4", "fidelity": "exact",
+        "metadata": {"details": {"count": 1, "enabled": False, "labels": [None]}},
+    })
+
+
 @pytest.mark.parametrize("translation_fields", (
     pytest.param({}, id="omitted"),
     pytest.param({"translation": None}, id="null"),
@@ -3086,6 +3335,113 @@ def test_lean_compiler_result_requires_selected_runtime(monkeypatch, runtime, fa
         assert outcome.receipt.axiom_report is None
 
 
+def _modeled_native_lifecycle(*, leader_reaped=True):
+    from ipfs_datasets_py.logic.backends.process import NativeProcessIdentity, NativeToolLifecycleObservation
+
+    return NativeToolLifecycleObservation(
+        parent_pid=2, parent_birth_ticks=1, leader=NativeProcessIdentity(123, 4, 2, 123, 123),
+        observed_descendants=(), leader_reaped=leader_reaped, descendant_tracking_complete=True,
+        group_scan_complete=True, remaining_group_members=(), remaining_tracked_descendants=(),
+        readers_started=2, readers_joined=2, stdin_writer_started=0, stdin_writer_joined=0,
+        workspace_device=7, workspace_inode=8, workspace_removed=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("process_changes", "lifecycle_changes", "reason"),
+    [
+        pytest.param({}, {}, "", id="clean"),
+        pytest.param({"workspace_limit_exceeded": True}, {},
+                     "lean invocation exceeded a resource or output bound", id="workspace-limit"),
+        pytest.param({"workspace_cleaned": False}, {},
+                     "lean compiler workspace cleanup was not confirmed", id="workspace-cleanup"),
+        pytest.param({}, {"leader_reaped": False},
+                     "lean compiler process cleanup was not confirmed for the returned invocation", id="live-leader"),
+        pytest.param({"pid": 124}, {},
+                     "lean compiler process cleanup was not confirmed for the returned invocation", id="different-leader"),
+    ],
+)
+def test_lean_compiler_requires_clean_final_custody(monkeypatch, process_changes, lifecycle_changes, reason):
+    from dataclasses import replace
+
+    runner, invocations = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    original_run = runner.run
+    lifecycle = _modeled_native_lifecycle()
+
+    def modeled_result(tool_request, **kwargs):
+        result = original_run(tool_request, **kwargs)
+        assert result.returncode == 0 and result.command == tool_request.argv
+        return replace(result, **({"pid": lifecycle.leader.pid,
+            "native_lifecycle": replace(lifecycle, **lifecycle_changes)} | process_changes))
+
+    monkeypatch.setattr(runner, "run", modeled_result)
+    backend = LeanKernelBackend(
+        runner=runner, native_identity_probe=_fictional_native_identity,
+        native_probe=lambda: _available_native("lean", "fixture-not-an-executed-compiler"),
+    )
+    outcome = backend.run(_request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True",
+    ))
+
+    assert len(invocations) == 1
+    assert outcome.result.status is (ResultStatus.ERROR if reason else ResultStatus.PROVED)
+    assert outcome.result.reason == reason
+    assert outcome.receipt.accepted is outcome.receipt.expected_proposition_checked is (not reason)
+    assert (outcome.receipt.axiom_report is None) is bool(reason)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"),
+                    reason="owned native lifecycle observations are Linux-specific")
+@pytest.mark.parametrize("missing", [None, "version", "compile"])
+def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, missing):
+    """Exercise the managed runner's result contract without executing Lean."""
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    executable = tmp_path / "modeled-lean"
+    executable.write_bytes(b"fictional executable identity fixture")
+    executable.chmod(0o700)
+    modeled, _ = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    runner = ResourceAdmittedToolRunner()
+    stages = []
+
+    def capture(tool_request, **kwargs):
+        stage = "version" if tool_request.argv[-1] == "--version" else "compile"
+        stages.append(stage)
+        result = (_lean_output("Lean (version test)\n") if stage == "version"
+                  else modeled.run(tool_request, **kwargs))
+        lifecycle = _modeled_native_lifecycle()
+        return replace(result, command=tool_request.argv, pid=lifecycle.leader.pid,
+                       native_lifecycle=None if stage == missing else lifecycle)
+
+    monkeypatch.setattr(runner, "run", capture)
+    backend = LeanKernelBackend(runner=runner, executable=str(executable),
+        native_probe=lambda: _available_native("lean", str(executable)))
+    outcome = backend.run(_request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True",
+    ))
+
+    if missing == "version":
+        assert stages == ["version"]
+        assert outcome.result.status is ResultStatus.UNAVAILABLE
+        assert outcome.receipt.native_identity is None
+        assert outcome.result.reason == "bounded native Lean version probe failed"
+    elif missing == "compile":
+        assert stages == ["version", "compile"]
+        assert outcome.result.status is ResultStatus.ERROR
+        assert outcome.receipt.axiom_report is None
+        assert "cleanup was not confirmed" in outcome.result.reason
+    else:
+        assert stages == ["version", "compile"]
+        assert outcome.result.status is ResultStatus.PROVED
+        assert outcome.receipt.native_identity.actual_version == "test"
+
+    assert outcome.receipt.accepted is (missing is None)
+    assert outcome.receipt.expected_proposition_checked is (missing is None)
+
+
 @pytest.mark.parametrize(
     ("runtime", "output_truncated"),
     [
@@ -3138,6 +3494,108 @@ def test_lean_version_result_requires_selected_runtime(monkeypatch, tmp_path, ru
         )
         assert outcome.receipt.native_identity is None
         assert not outcome.receipt.expected_proposition_checked
+
+
+@pytest.mark.parametrize("failure", [
+    pytest.param({"error": "modeled version capture failed"}, id="runner-error"),
+    pytest.param({"workspace_limit_exceeded": True}, id="workspace-limit"),
+    pytest.param({"workspace_cleaned": False}, id="workspace-cleanup"),
+    pytest.param({"workspace_cleaned": 1}, id="nonboolean-cleanup"),
+    pytest.param({"pid": 123, "native_lifecycle": _modeled_native_lifecycle(leader_reaped=False)},
+                 id="live-leader"),
+    pytest.param({"pid": 124, "native_lifecycle": _modeled_native_lifecycle()}, id="different-leader"),
+])
+def test_lean_version_receipt_caches_only_healthy_native_observations(monkeypatch, tmp_path, failure):
+    from dataclasses import replace
+
+    executable = tmp_path / "modeled-lean"
+    executable.write_bytes(b"fictional executable identity fixture")
+    executable.chmod(0o700)
+    runner, compiler_requests = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    original_run = runner.run
+    version_requests = []
+
+    def modeled_result(tool_request, **kwargs):
+        if tool_request.argv[-1] != "--version":
+            return original_run(tool_request, **kwargs)
+        version_requests.append(tool_request)
+        lifecycle = _modeled_native_lifecycle()
+        observation = {"pid": lifecycle.leader.pid, "native_lifecycle": lifecycle}
+        return replace(_lean_output("Lean (version test)\n"), command=tool_request.argv,
+            **(observation | (failure if len(version_requests) == 1 else {})))
+
+    monkeypatch.setattr(runner, "run", modeled_result)
+    backend = LeanKernelBackend(executable=str(executable), runner=runner,
+        native_probe=lambda: _available_native("lean", str(executable)))
+    request = _request(family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True")
+
+    refused = backend.run(request)
+    assert refused.result.status is ResultStatus.UNAVAILABLE
+    assert refused.result.reason == "bounded native Lean version probe failed"
+    assert not refused.receipt.accepted and refused.receipt.native_identity is None
+    assert len(version_requests) == 1 and compiler_requests == []
+
+    healthy = backend.run(request)
+    assert healthy.receipt.accepted and healthy.receipt.native_identity.actual_version == "test"
+    assert len(version_requests) == 2 and len(compiler_requests) == 1
+
+    warm = backend.run(request)
+    assert warm.receipt.accepted and warm.receipt.native_identity == healthy.receipt.native_identity
+    assert len(version_requests) == 2 and len(compiler_requests) == 2
+
+
+@pytest.mark.parametrize("detail", [
+    "Lean (version 4.35.0)",
+    "aarch64-linux, Lake version 5.0.0 (Lean version 4.35.0)",
+    "aarch64-linux, version 4.35.0",
+    "release\u2028trailing observation",
+])
+def test_lean_current_proof_requires_one_unambiguous_version_banner(monkeypatch, tmp_path, detail):
+    from dataclasses import replace
+
+    executable = tmp_path / "modeled-lean"
+    executable.write_bytes(b"fictional executable identity fixture")
+    executable.chmod(0o700)
+    runner, compiler_requests = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    original_run = runner.run
+    banners = iter((
+        f"Lean (version 4.34.1, {detail})\n",
+        "Lean (version 4.34.1, aarch64-unknown-linux-gnu, commit 5045d005, Release)\n",
+    ))
+
+    def modeled_result(tool_request, **kwargs):
+        if tool_request.argv[-1] == "--version":
+            return replace(_lean_output(next(banners)), command=tool_request.argv)
+        return original_run(tool_request, **kwargs)
+
+    monkeypatch.setattr(runner, "run", modeled_result)
+    backend = LeanKernelBackend(executable=str(executable), backend_version="4.34.1", runner=runner,
+        native_probe=lambda: _available_native("lean", str(executable)))
+    request = _request(family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True")
+
+    refused = backend.run(request)
+    assert refused.result.status is ResultStatus.UNAVAILABLE
+    assert refused.receipt.native_identity is None
+    assert not refused.receipt.accepted and compiler_requests == []
+
+    accepted = backend.run(request)
+    assert accepted.receipt.accepted and len(compiler_requests) == 1
+    assert accepted.receipt.native_identity.actual_version == "4.34.1"
+
+
+def test_lean_current_receipt_replay_refuses_resealed_ambiguous_version():
+    outcome, _, _ = _bound_lean_outcome()
+    wire = outcome.receipt.to_dict()
+    wire["native_identity"]["version_stdout"] = "Lean (version test, Lean (version 4.35.0))"
+    metadata = wire["toolchain"]["metadata"]
+    metadata["native_identity_digest"] = stable_digest(wire["native_identity"])
+    wire["receipt_id"] = "lean-kernel-receipt:" + stable_digest({
+        key: value for key, value in wire.items() if key != "receipt_id"})
+
+    with pytest.raises(LeanKernelError, match="version observation"):
+        LeanKernelReceipt.from_dict(wire)
 
 
 @pytest.mark.parametrize("separator", [
@@ -3303,11 +3761,67 @@ def test_lean_result_must_replay_exact_receipt_scalars_and_diagnostics(field):
         replace(outcome, result=replace(outcome.result, **{field: value}))
 
 
+def test_lean_outcome_cannot_raise_translation_ceiling():
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.families.models import EvidenceAuthority
+
+    outcome, _, _ = _bound_lean_outcome()
+    assert outcome.receipt.accepted
+    assert outcome.result.translation_ceiling is EvidenceAuthority.INDEPENDENTLY_CHECKABLE
+    assert replace(outcome).result == outcome.result
+    bounded = replace(outcome.result, translation_ceiling=EvidenceAuthority.BOUNDED)
+    assert replace(outcome, result=bounded).result == bounded
+    elevated = replace(outcome.result, translation_ceiling=EvidenceAuthority.AUTHORITATIVE)
+    with pytest.raises(LeanKernelError, match="outcome result.*translation ceiling"):
+        replace(outcome, result=elevated)
+
+
+@pytest.mark.parametrize("authority, status, error", [
+    ("satisfiability", "satisfiable", "outcome result authority"),
+    ("theorem", "disproved", "outcome result status"),
+])
+def test_lean_failed_outcome_cannot_replay_as_other_conclusion(authority, status, error):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.backends.results import SatisfiabilityResult, TheoremResult
+
+    outcome, calls, _ = _bound_lean_outcome(stdout="")
+    assert calls and outcome.receipt.accepted is False
+    assert replace(outcome).result == outcome.result
+    wire = outcome.result.to_dict()
+    result_type = SatisfiabilityResult if authority == "satisfiability" else TheoremResult
+    wire.update(result_type=result_type.result_type, authority=authority, status=status)
+    unrelated = result_type.from_dict(wire)
+    with pytest.raises(LeanKernelError, match=error):
+        replace(outcome, result=unrelated)
+
+
 def test_lean_accepted_receipt_cannot_retain_failure_diagnostics():
     from dataclasses import replace
     outcome, _, _ = _bound_lean_outcome()
     with pytest.raises(LeanKernelError, match="diagnostics"):
         replace(outcome.receipt, diagnostics=("lean reported error diagnostics: fictional type mismatch",))
+
+
+@pytest.mark.parametrize("boundary", ["constructor", "wire-replay"])
+def test_lean_accepted_receipt_cannot_retain_downgraded_authority(boundary):
+    from dataclasses import replace
+
+    outcome, _, _ = _bound_lean_outcome()
+    receipt = outcome.receipt
+    assert receipt.accepted and receipt.authority_disposition is LeanAuthorityDisposition.REJECT
+    assert LeanKernelReceipt.from_dict(receipt.to_dict()) == receipt
+    if boundary == "constructor":
+        with pytest.raises(LeanKernelError, match="disposition"):
+            replace(receipt, authority_disposition=LeanAuthorityDisposition.DOWNGRADE)
+    else:
+        wire = receipt.to_dict()
+        del wire["receipt_id"]
+        wire["authority_disposition"] = LeanAuthorityDisposition.DOWNGRADE.value
+        wire["receipt_id"] = f"lean-kernel-receipt:{stable_digest(wire)}"
+        with pytest.raises(LeanKernelError, match="disposition"):
+            LeanKernelReceipt.from_dict(wire)
 
 
 @pytest.mark.parametrize("change", ["expected_proposition_digest", "axiom_policy_digest", "approved_imports"])
@@ -3534,6 +4048,7 @@ def _exercise_cold_cache_policy(tmp_path, backend, bounds, version, *, fictional
         ProofFeedbackPartition,
         ProofFeedbackPartitionPolicy,
         ProofFeedbackTrainingTarget,
+        ProofFeedbackVersions,
         build_legal_ir_proof_feedback_record,
         proof_feedback_sample_digest,
     )
@@ -3628,7 +4143,7 @@ def _exercise_cold_cache_policy(tmp_path, backend, bounds, version, *, fictional
     assert profile_outcome.result.status is ResultStatus.PROVED
     assert profile_outcome.receipt.accepted
     assert profile_outcome.receipt.native_identity.actual_version == version
-    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v7"
+    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == lean.LEAN_KERNEL_VERIFICATION_PROFILE
     context = dict(
         schema_version=LEGAL_PROOF_CONTEXT_SCHEMA_VERSION,
         jurisdiction="fictional",
@@ -3644,6 +4159,10 @@ def _exercise_cold_cache_policy(tmp_path, backend, bounds, version, *, fictional
         axiom_policy_digest=profile_outcome.receipt.axiom_policy_digest,
     )
     frozen_context = copy.deepcopy(context)
+    feedback_versions = ProofFeedbackVersions(
+        lean_toolchain_version=version,
+        checked_lean_toolchain_sha256=stable_digest(frozen_context["toolchain"]),
+    )
     claim = IRClaim(
         claim_id="claim:fictional-cache-proof-policy",
         declaration_id=artifact.declaration_id, statement="True",
@@ -3735,7 +4254,7 @@ def _exercise_cold_cache_policy(tmp_path, backend, bounds, version, *, fictional
             expected_proof_context=context,
         )
         feedback = build_legal_ir_proof_feedback_record(
-            obligation, training_target=unselected_target,
+            obligation, training_target=unselected_target, versions=feedback_versions,
             partition_policy=training_partition,
         )
         assert feedback.positive and feedback.eligible_for_training
@@ -3792,7 +4311,7 @@ def _exercise_cold_cache_policy(tmp_path, backend, bounds, version, *, fictional
         update(candidates, selected={"direct": selected_ids["direct"]})
     body, target, feedback = candidates["direct"]
     holdout_feedback = build_legal_ir_proof_feedback_record(
-        obligation, training_target=target,
+        obligation, training_target=target, versions=feedback_versions,
         partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=1.0, salt="cache-policy-holdout-control"),
     )
     assert holdout_feedback.partition is ProofFeedbackPartition.HOLDOUT

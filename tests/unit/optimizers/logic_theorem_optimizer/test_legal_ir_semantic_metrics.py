@@ -307,6 +307,56 @@ def test_raw_family_payload_can_drive_hard_promotion_gate() -> None:
     assert "deontic:semantic_equivalence_regressed" in gate["block_reasons"]
 
 
+@pytest.mark.parametrize("change_multiplicity", [False, True], ids=["reordered", "changed-counts"])
+def test_unconditional_rule_comparison_preserves_each_reported_occurrence(change_multiplicity):
+    notice = {"modality": "obligation", "subject": "Agency", "action": "provide notice"}
+    report = {"modality": "obligation", "subject": "Agency", "action": "file report"}
+    reference, candidate = _reference_ir(), _reference_ir()
+    reference["rules"] = [{**rule, "id": f"before-{index}"}
+                          for index, rule in enumerate((notice, report, report))]
+    order = (report, notice, notice) if change_multiplicity else (report, notice, report)
+    candidate["rules"] = [{**rule, "id": f"after-{index}"} for index, rule in enumerate(order)]
+
+    def payload(body):
+        return {"view_family_metrics": {"deontic": {"reference_ir": reference, "candidate_ir": body}}}
+
+    gate = compare_legal_ir_semantic_equivalence(payload(reference), payload(candidate), families=("deontic",))
+    result = gate.family_results["deontic"].after
+    assert result.complete
+    assert (result.scores[OBLIGATION_EQUIVALENCE] == 1.0) is not change_multiplicity
+    assert gate.accepted is not change_multiplicity
+
+
+def test_legacy_obligation_score_ignores_identifiers_and_nonsemantic_metadata():
+    reference, candidate = _reference_ir(), _reference_ir()
+    candidate["rules"][0]["id"] = "candidate-replay"
+    candidate["metadata"] = {"reporter_note": "The formatter must preserve indents."}
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+
+    assert result.complete
+    assert result.scores[OBLIGATION_EQUIVALENCE] == 1.0
+
+
+@pytest.mark.parametrize("policy_difference", ["tolerance", "completeness"])
+def test_semantic_gate_id_binds_policy_even_when_scores_match(policy_difference):
+    before_scores, after_scores = _all_semantic_scores(), _all_semantic_scores()
+    if policy_difference == "tolerance":
+        after_scores[OBLIGATION_EQUIVALENCE] = 0.95
+        permissive = SemanticEquivalenceConfig(families=("deontic",), regression_tolerance=0.1)
+    else:
+        after_scores.pop(COUNTEREXAMPLE_EQUIVALENCE)
+        permissive = SemanticEquivalenceConfig(families=("deontic",), require_complete_metrics=False)
+    baseline = {"view_family_metrics": {"deontic": before_scores}}
+    candidate = {"view_family_metrics": {"deontic": after_scores}}
+    strict = compare_legal_ir_semantic_equivalence(baseline, candidate, families=("deontic",))
+    optional = compare_legal_ir_semantic_equivalence(baseline, candidate, config=permissive)
+    repeat = compare_legal_ir_semantic_equivalence(baseline, candidate, config=permissive)
+    assert strict.family_results["deontic"].after.scores == optional.family_results["deontic"].after.scores
+    assert strict.accepted is False and optional.accepted is True
+    assert strict.gate_id != optional.gate_id == repeat.gate_id
+
+
 # Additive exact-payload diagnostics; no model, prover or runtime is invoked.
 from copy import deepcopy
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
@@ -494,6 +544,100 @@ def _retrieved_payload_case():
               'raw':result('raw',[('q1',['b','a','alias-a']),('q2',['a','alias-a','b'])])}
     def options():return dict(expected_rankings_sha256=hashlib.sha256(owner._complete_norm_payload_wire(rankings)).hexdigest(),expected_reference_rows_sha256=hashlib.sha256(owner._complete_norm_payload_wire(references)).hexdigest(),expected_candidate_rows_sha256=hashlib.sha256(owner._complete_norm_payload_wire(candidates)).hexdigest(),ranking_depth=3,cutoffs=(1,2,3))
     return owner,rankings,references,candidates,options
+
+
+
+def _retrieved_payload_case_with_query_rows():
+    owner, rankings, references, candidates, options = _retrieved_payload_case()
+    for producer in rankings.values():
+        for index, row in enumerate(producer["rows"]):
+            row.update(
+                source_sha256="12"[index] * 64,
+                source_split="holdout",
+                split_sample_id=f"heldout-{index}",
+                source_exposure_group=f"lineage-{index}",
+                query_input_sha256="34"[index] * 64,
+                query_vector_sha256="56"[index] * 64,
+            )
+    return owner, rankings, references, candidates, options
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("source_sha256", "e" * 64),
+    ("source_split", "validation"),
+    ("split_sample_id", "foreign-heldout-id"),
+    ("source_exposure_group", "foreign-lineage"),
+    ("query_input_sha256", "e" * 64),
+    ("query_vector_sha256", "e" * 64),
+])
+def test_retrieved_payload_metrics_refuse_inconsistent_reported_query_rows(field, value):
+    owner, rankings, references, candidates, options = _retrieved_payload_case_with_query_rows()
+    rankings["raw"]["rows"][0][field] = value
+    # Each arm still declares the same outer query/index commitments. The
+    # independent ranking package pin reflects the contradictory saved row.
+    with pytest.raises(ValueError, match="reported query"):
+        owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options())
+
+
+def test_retrieved_payload_metrics_keep_source_only_abstentions_in_matched_cohort():
+    owner, rankings, references, candidates, options = _retrieved_payload_case_with_query_rows()
+    # Lexical can abstain on a tokenless query while the same query has a
+    # vector-based return. Its observed row retains the raw source pin only.
+    lexical = deepcopy(rankings["raw"])
+    lexical["mode"] = "lexical"
+    row = lexical["rows"][0]
+    lexical["rows"][0] = {
+        "id": row["id"], "status": "abstained", "source_sha256": row["source_sha256"],
+        "retrieved_ids": [], "excluded_examples": [], "eligible_rows": row["eligible_rows"],
+        "abstention_reasons": ["lexical_query_unscorable"],
+    }
+    rankings["lexical"] = lexical
+    report = owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options())
+    assert report["methods"]["lexical"]["query_count"] == 2
+    assert report["methods"]["lexical"]["abstention_count"] == 1
+    assert report["methods"]["raw"]["retrieved_count"] == 2
+    lexical["rows"][0]["source_sha256"] = "e" * 64
+    with pytest.raises(ValueError, match="reported query"):
+        owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options())
+
+
+
+@pytest.mark.parametrize("damage", [
+    "target", "control", "meaning", "fitted", "mode", "count", "bool-count", "split",
+    "partial", "retrieval-with-reason", "empty-reason", "target-alias", "no-guard",
+])
+def test_retrieved_payload_metrics_refuse_consistent_misreporting(damage):
+    owner, rankings, references, candidates, options = _retrieved_payload_case_with_query_rows()
+    for producer in rankings.values():
+        row = producer["rows"][0]
+        if damage == "target":
+            producer["query_target_payload_accessed"] = True
+        elif damage == "control":
+            producer["controlling_authority_selected"] = True
+        elif damage == "meaning":
+            producer["semantic_correctness_verified"] = True
+        elif damage == "fitted":
+            producer["training_executed"] = True
+        elif damage == "mode":
+            producer["model_forward_executed"] = True
+        elif damage == "count":
+            producer.update(retrieved_count=1, abstention_count=1)
+        elif damage == "bool-count":
+            producer.update(retrieved_count=2, abstention_count=False)
+        elif damage == "split":
+            row["source_split"] = "train"
+        elif damage == "partial":
+            row.pop("query_vector_sha256")
+        elif damage == "retrieval-with-reason":
+            row["abstention_reasons"] = ["insufficient_permitted_training_examples"]
+        elif damage == "empty-reason":
+            row.update(status="abstained", retrieved_ids=[], retrieved_endpoint_refs=[], abstention_reasons=[])
+        elif damage == "target-alias":
+            producer["target_access"] = 0
+        elif damage == "no-guard":
+            producer["query_split_guard_verified"] = False
+    with pytest.raises(ValueError):
+        owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options())
 
 
 def test_retrieved_complete_payloads_bind_frozen_rankings_and_separate_local_matches_from_legal_relevance():
@@ -836,6 +980,67 @@ def test_explicit_metrics_without_a_raw_pair_keep_the_existing_contract():
     assert report.accepted
 
 
+@pytest.mark.parametrize("damage", [
+    "reference_only", "nested_candidate_only", "candidate_alias", "reference_alias",
+    "nested_conflict", "family_block_conflict", "flat_conflict", "typed_assignment_conflict",
+])
+@pytest.mark.parametrize("require_complete", [True, False])
+def test_raw_pair_conflict_or_missing_side_cannot_promote_explicit_scores(damage, require_complete):
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    alternative = _regressed_ir()
+    scores = _all_semantic_scores()
+    offered = {"view_family_metrics": {"deontic": {
+        **scores, "reference_ir": reference, "candidate_ir": candidate,
+    }}}
+    family = offered["view_family_metrics"]["deontic"]
+    if damage == "reference_only":
+        del family["candidate_ir"]
+    elif damage == "nested_candidate_only":
+        del family["reference_ir"]
+        family["semantic_equivalence"] = {"decoded_ir": family.pop("candidate_ir")}
+    elif damage == "candidate_alias":
+        family["predicted_ir"] = alternative
+    elif damage == "reference_alias":
+        family["expected_ir"] = alternative
+    elif damage == "nested_conflict":
+        family["semantic_equivalence"] = {"candidate_ir": alternative}
+    elif damage == "family_block_conflict":
+        offered["semantic_family_metrics"] = {"deontic": {"candidate_ir": alternative}}
+    elif damage == "flat_conflict":
+        offered["flat_metrics"] = {"legal_ir_semantic_family_deontic_candidate_ir": alternative}
+        offered["legal_ir_semantic_family_deontic_candidate_ir"] = candidate
+    else:
+        alternative = deepcopy(candidate)
+        alternative["counterexamples"][0]["assignment"]["notice"] = 0
+        assert alternative == candidate  # Python equality erases the assignment type.
+        family["predicted_ir"] = alternative
+
+    report = compare_legal_ir_semantic_equivalence(
+        {"view_family_metrics": {"deontic": scores}}, offered,
+        config=SemanticEquivalenceConfig(families=("deontic",), require_complete_metrics=require_complete),
+    )
+    observed = report.family_results["deontic"].after
+    assert observed.scores == {}
+    assert not observed.complete
+    assert report.accepted is False
+    assert "deontic:invalid_raw_ir_pair" in report.block_reasons
+    if damage not in {"family_block_conflict", "flat_conflict"}:
+        assert semantic_equivalence_from_metrics(family, family="deontic") == observed
+
+
+def test_agreeing_raw_aliases_across_family_blocks_remain_measurable():
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    report = compare_legal_ir_semantic_equivalence(
+        {"view_family_metrics": {"deontic": _all_semantic_scores()}},
+        {"semantic_family_metrics": {"deontic": {"canonical_ir": reference, "predicted_ir": candidate}},
+         "view_family_metrics": {"deontic": {"reference_ir": dict(reversed(tuple(reference.items()))),
+             "semantic_equivalence": {"candidate_ir": deepcopy(candidate)}}}},
+        families=("deontic",),
+    )
+    assert report.accepted
+    assert report.family_results["deontic"].after.complete
+
+
 @pytest.mark.parametrize('version,valid,unsupported', [('v2', 2, 1), ('v3', 3, 0)])
 def test_complete_candidate_shared_metrics_match_existing_evaluator(version, valid, unsupported):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as bridge
@@ -1075,6 +1280,23 @@ def test_malformed_raw_counterexample_cannot_supply_explicit_credit(scenario):
     assert explicit_only.scores[COUNTEREXAMPLE_EQUIVALENCE] == 1.0
 
 
+@pytest.mark.parametrize("omitted_side", ["reference", "candidate"])
+@pytest.mark.parametrize("scenarios", [[], [{"assignment": {"notice": False}, "violates": "po-notice"}]])
+def test_omitted_counterexamples_cannot_supply_explicit_credit(omitted_side, scenarios):
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    reference["counterexamples"] = deepcopy(scenarios)
+    candidate["counterexamples"] = deepcopy(scenarios)
+    del {"reference": reference, "candidate": candidate}[omitted_side]["counterexamples"]
+
+    result = semantic_equivalence_from_metrics({
+        **_all_semantic_scores(), "reference_ir": reference, "candidate_ir": candidate,
+    }, family="deontic")
+
+    assert COUNTEREXAMPLE_EQUIVALENCE in result.missing_metrics
+    assert COUNTEREXAMPLE_EQUIVALENCE not in result.scores
+    assert not result.complete
+
+
 @pytest.mark.parametrize(("reference_window", "candidate_window", "measured"), [
     pytest.param(None, None, True, id="no-temporal-constraint"),
     pytest.param({"deadline": "2026-02-01"}, {"deadline": "2026-02-01"}, True, id="reported-date"),
@@ -1185,6 +1407,144 @@ def test_retrieved_payloads_keep_unbound_bank_availability_separate_from_index_e
         assert report["semantic_relevance_metrics"] is report["legal_applicability_metrics"] is None
 
 
+@pytest.fixture(scope="module")
+def reviewed_training_separation_inputs():
+    import struct
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_joint_retrieval as retrieval
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_declarations as declarations
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as masks
+
+    handoff = masks.reviewed_mask_compile_v2(declarations.reviewed_pair_fixture_v2())
+    assert handoff["objective_positive_mask"] == [[True, True, False], [False, False, True]]
+    assert handoff["objective_permitted_negative_mask"] == [[False, False, True], [False, False, False]]
+    # Authored score grid: each negative outranks its reviewed positives.
+    # Larger UNKNOWN and analogy scores do not enter either direction.
+    # [[0.1, 0.2, 0.9], [100.0, 100.0, 0.4]] gives one source and two formal hits.
+    all_formal_recall = struct.unpack(">f", struct.pack(">f", 2 / 3))[0]
+    report = dict(
+        schema="legal-joint-retrieval-training/v2",
+        recall_scope="reviewed_training_grid_resubstitution_only",
+        heldout_evaluation_performed=False,
+        training_handoff_sha256=retrieval.checkpoint_digest(handoff),
+        handoff_content_sha256=handoff["content_sha256"],
+        source_rows=2, formal_rows=3, no_separation_signal=False,
+        unknown_pair_count=1, analogy_retrieval_only_pair_count=1,
+        training_source_positive_recall_at_1=0.5,
+        training_formal_positive_recall_at_1=all_formal_recall,
+    )
+    return report, handoff, retrieval.checkpoint_digest
+
+
+def test_saved_reviewed_training_recall_excludes_positive_only_anchors(reviewed_training_separation_inputs):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+
+    report, handoff, digest = reviewed_training_separation_inputs
+    result = owner.evaluate_reviewed_training_separation(report, handoff,
+        expected_training_report_sha256=digest(report), expected_training_handoff_sha256=digest(handoff))
+    assert result["directions"] == {
+        "source": {"anchor_count": 2, "separating_anchor_count": 1, "hits_at_1": 0, "recall_at_1": 0.0},
+        "formal": {"anchor_count": 3, "separating_anchor_count": 1, "hits_at_1": 0, "recall_at_1": 0.0},
+    }
+    assert result["heldout_evaluation_performed"] is result["model_executed"] is False
+
+
+@pytest.mark.parametrize("version", ("v3", "v4"))
+def test_reviewed_training_separation_replays_current_mask_domains(version):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_joint_retrieval import checkpoint_digest
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_declarations as declarations
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as masks
+
+    make_case = getattr(declarations, "reviewed_pair_fixture_" + version)
+    args, options = masks.reviewed_mask_arguments_v2(make_case())
+    compile_masks = getattr(masks.subject, "compile_reviewed_train_relation_masks_" + version)
+    handoff = compile_masks(*args, **options)
+    report = dict(
+        schema="legal-joint-retrieval-training/" + version,
+        recall_scope="reviewed_training_grid_resubstitution_only",
+        heldout_evaluation_performed=False, no_separation_signal=False,
+        training_handoff_sha256=checkpoint_digest(handoff),
+        handoff_content_sha256=handoff["content_sha256"],
+        source_rows=handoff["source_row_count"], formal_rows=handoff["formal_row_count"],
+        unknown_pair_count=handoff["unknown_pair_count"],
+        analogy_retrieval_only_pair_count=handoff["analogy_retrieval_only_pair_count"],
+        training_source_positive_recall_at_1=1.0, training_formal_positive_recall_at_1=1.0,
+    )
+    if version == "v4":
+        report.update(endpoint_admission_version="v3", context_set_sha256=handoff["context_set_sha256"])
+    result = owner.evaluate_reviewed_training_separation(report, handoff,
+        expected_training_report_sha256=checkpoint_digest(report),
+        expected_training_handoff_sha256=checkpoint_digest(handoff))
+    for direction in ("source", "formal"):
+        coverage = result["directions"][direction]
+        assert coverage["hits_at_1"] == coverage["separating_anchor_count"] > 0
+        assert coverage["recall_at_1"] == 1.0
+
+
+@pytest.mark.parametrize(("mask", "recall", "hits", "rate"), [
+    ([False, False], 1.0, 0, None),
+    ([False, True], 1.0, 1, 1.0),
+    ([True, True], 0.5, 1, 0.5),
+])
+def test_separating_anchor_recall_preserves_exact_integer_count(mask, recall, hits, rate):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+
+    assert owner._separating_anchor_recall_at_one(recall, mask) == {
+        "anchor_count": len(mask), "separating_anchor_count": sum(mask),
+        "hits_at_1": hits, "recall_at_1": rate,
+    }
+
+
+@pytest.mark.parametrize(("damage", "expected_error"), [
+    ("report-pin", "evidence pins differ"),
+    ("handoff-pin", "evidence pins differ"),
+    ("unpaired", "report and handoff differ"),
+    ("non-float32", "integer float32 hit fraction"),
+    ("negative-zero", "integer float32 hit fraction"),
+    ("fractional-hit", "integer float32 hit fraction"),
+    ("lost-positive-only-hit", "contradicts the positive-only anchors"),
+    ("uncovered-anchor", "positive coverage"),
+    ("overlapping-masks", "masks overlap"),
+    ("legacy-report", "supported reviewed training report required"),
+])
+def test_saved_reviewed_training_recall_refuses_unsupported_evidence(
+        reviewed_training_separation_inputs, damage, expected_error):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+
+    original_report, original_handoff, digest = reviewed_training_separation_inputs
+    report, handoff = deepcopy(original_report), deepcopy(original_handoff)
+    if damage == "unpaired":
+        report["training_handoff_sha256"] = "a" * 64
+    elif damage == "legacy-report":
+        report["schema"] = "legal-joint-retrieval-training/v1"
+    elif damage in ("non-float32", "negative-zero", "fractional-hit", "lost-positive-only-hit"):
+        report["training_formal_positive_recall_at_1"] = {
+            "non-float32": 2 / 3, "negative-zero": -0.0,
+            "fractional-hit": 0.5, "lost-positive-only-hit": 0.0,
+        }[damage]
+    elif damage in ("uncovered-anchor", "overlapping-masks"):
+        if damage == "uncovered-anchor":
+            handoff["objective_positive_mask"][1][2] = False
+        else:
+            handoff["objective_permitted_negative_mask"][0][0] = True
+        del handoff["content_sha256"]
+        handoff["content_sha256"] = admission.norm_content_adjudication_sha256(handoff)
+        report["training_handoff_sha256"] = digest(handoff)
+        report["handoff_content_sha256"] = handoff["content_sha256"]
+    report_pin = digest(report)
+    handoff_pin = digest(handoff)
+    if damage == "report-pin":
+        report["source_rows"] = 3
+    elif damage == "handoff-pin":
+        handoff["actual_fit_authorized"] = True
+
+    with pytest.raises(ValueError, match=expected_error):
+        owner.evaluate_reviewed_training_separation(report, handoff,
+            expected_training_report_sha256=report_pin, expected_training_handoff_sha256=handoff_pin)
+
+
 @pytest.mark.parametrize("missing", ("handoff", "digest"))
 def test_retrieved_payload_metrics_require_an_independent_index_handoff_pair(missing):
     owner, rankings, references, bank, options = _retrieved_payload_case()
@@ -1192,6 +1552,77 @@ def test_retrieved_payload_metrics_require_an_independent_index_handoff_pair(mis
         "expected_current_index_handoff_sha256": "a" * 64}
     with pytest.raises(ValueError, match="index handoff and independent digest must be supplied together"):
         owner.evaluate_complete_norm_retrieval_rankings(rankings, references, bank, **options(), **offered)
+
+
+@pytest.fixture(scope="module")
+def reviewed_context_index_comparison():
+    import json
+
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_declarations as declarations
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as masks
+
+    case = declarations.reviewed_pair_fixture_v4()
+    index = masks.reviewed_mask_compile_v4(case)
+    assert index["reviewed_objective_mask_ready"] is True
+    assert len(index["context_set"]) == 2
+    candidates = [
+        {"id": row["id"], "canonical_ir": json.loads(row["encoder_text"])}
+        for row in case["preparation_inputs"]["formal_lane"]["rows"]
+    ]
+    return index, candidates, masks.subject._digest
+
+
+@pytest.mark.parametrize("damage", [None, "omitted-context", "unlisted-source-scope", "wrong-context-pin"])
+def test_retrieved_payload_metrics_check_v4_index_context_set(reviewed_context_index_comparison, damage):
+    import hashlib
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+
+    saved_index, candidates, digest = reviewed_context_index_comparison
+    index = deepcopy(saved_index)
+    if damage == "omitted-context":
+        index["context_set"].pop()
+        index["context_set_sha256"] = digest(index["context_set"])
+    elif damage == "unlisted-source-scope":
+        endpoint = index["source_endpoints"][0]
+        endpoint["scope"]["interpretation_id"] = "fixture:unlisted-source-context"
+        endpoint["context_sha256"] = digest(endpoint["scope"])
+        index["ordered_endpoint_sha256"] = digest({
+            "source": index["source_endpoints"], "formal": index["formal_endpoints"],
+        })
+    elif damage == "wrong-context-pin":
+        index["context_set_sha256"] = "0" * 64
+    index["content_sha256"] = digest({key: value for key, value in index.items() if key != "content_sha256"})
+
+    # Saved ordinary abstention DATA allows checking the provenance scorer
+    # independently of the retriever's numerical execution.
+    def pin(value):
+        return hashlib.sha256(owner._complete_norm_payload_wire(value)).hexdigest()
+
+    index_pin = pin(index)
+    references = [{"id": "query", "canonical_ir": deepcopy(candidates[0]["canonical_ir"])}]
+    rankings = {"raw": {
+        "schema": "legal-joint-retrieval-result/v4", "status": "retrieval_completed", "mode": "raw",
+        "checkpoint_sha256": "a" * 64, "query_input_sha256": "b" * 64, "query_lane_bundle_sha256": "c" * 64,
+        "current_index_handoff_sha256": index_pin, "context_set_sha256": index["context_set_sha256"],
+        "endpoint_admission_version": "v3", "query_split_guard_verified": True,
+        "query_target_access": False, "inference_reference_content_forwarded": False,
+        "legal_applicability_verified": False, "controlling_authority": False,
+        "rows": [{"id": "query", "status": "abstained", "retrieved_ids": [],
+                  "excluded_examples": [], "eligible_rows": len(candidates)}],
+    }}
+    options = dict(expected_rankings_sha256=pin(rankings), expected_reference_rows_sha256=pin(references),
+                   expected_candidate_rows_sha256=pin(candidates), ranking_depth=len(candidates) + 1, cutoffs=(1,),
+                   current_index_handoff=index, expected_current_index_handoff_sha256=index_pin)
+    if damage is not None:
+        with pytest.raises(ValueError, match="context"):
+            owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options)
+        return
+
+    report = owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options)
+    assert report["candidate_bank_bound_to_producer_index"] is True
+    assert report["producer_authenticity_verified"] is False
+    assert report["methods"]["raw"]["cutoffs"]["1"]["eligible_index_match_counts"]["full_nine_payload_exact"] == 1
 
 
 def _paired_rule_window_fixture(window_kind="deadline", different_scope="subject"):

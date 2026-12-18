@@ -184,6 +184,17 @@ The evaluation functions consume persisted candidates and independent reference
 rows after generation. See the retained qualification driver and receipts below
 for an executable original-asset example.
 
+## Check saved comparison inputs
+
+For a versioned decoder comparison, the summary reader verifies the
+parent checkpoint and optimizer step, codec, latent contract, fit
+configuration and ordered training and tuning commitments before opening
+the sealed references. Branches for each seed must start from one model
+commitment. Equal step counts alone do not establish that the inputs
+match. Inspect `declared_frozen_fit_commitments_matched` in the summary.
+An older unversioned report remains descriptive and cannot establish
+these commitments. This check covers saved declarations only.
+
 ## Improvement sequence
 
 1. Preserve this original-asset regression as the baseline. Freeze source groups

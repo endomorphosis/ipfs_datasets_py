@@ -319,14 +319,317 @@ use reflexivity for literal commitments. Both paths test string
 nonemptiness by UTF-8 byte count, which avoids reducing a list of
 characters in the kernel.
 
+## Preserve source release and evaluation identity
+
+The U.S. Code scraper uses the [House catalog](https://uscode.house.gov/download.html)
+for current OLRC archives. The archive host, title, release path and
+filename tag must agree. A dated request must resolve within the
+requested Congress. An unavailable release leaves that route unavailable.
+Exported sections and filenames carry the Congress and release. The
+requested year stays separate from any publication date. Annual GovInfo
+files retain their year. Mixed title or release rows fail before the
+exporter opens the destination file.
+
+LegalIR evaluation artifacts that include a graph carry the same
+compiler payload, embedding and graph identity as the corresponding
+nodes. The runner can supply separate scores, per-view results and extra
+metadata. Graph loading, cache writes and cold reads check the shared
+fields even if the outer checksum is valid. A corrupt disk
+entry counts as a miss and can be recomputed. Older artifacts without
+a graph retain their existing format.
+
+## Bind reuse to immutable evidence
+
+The [proof cache](../../legal_ir/proof_cache.py) requires SHA-256 digests
+for the interpretation and each dependency in a current reuse context.
+Keep each original digest spelling. A historical entry with mutable
+revision labels remains readable for inspection and earns no coverage.
+
+The [reviewed-use tracker](../legal_norm_content_adjudication_v1.py)
+compares recognized U.S. Code provision identifiers in canonical form.
+It preserves each signed spelling and includes the identity parser in the
+producer pins. Overlapping spans from the same revision count as one use.
+Distinct subsections and disjoint spans can supply separate uses.
+
+The [training cycle](../../../../scripts/ops/legal_ir/run_autoformal_training_cycle.py)
+loads the worker receipt by the digest from the durable run completion.
+It checks the selected job, run, accepted epoch count and admission state
+before invoking feedback. A full checkpoint must match the registered
+artifact. A sparse run retains both the manifest and the reconstructed
+checkpoint identities. Compaction determines which one the registry
+stores. Either way the worker and coordinator must agree on both.
+
+## Check proof configuration and expanded predicates
+
+For current reuse the authority configuration in the proved result must
+match the digest of the selected context. Validate and compare a single
+snapshot of the dependency revisions. The coverage projection uses
+`bound-v2-coherent-coverage/v8`. A retained receipt can still be opened
+under its original identity. A missing or different configuration earns
+no current coverage, including after migration.
+
+The [unified proof store](../../common/duckdb_proof_store.py) checks
+the formal scope both when storing and when reading a positive legal
+aggregate. The required obligation IDs and the complete proof contexts
+must be nonempty, sorted and distinct. Every admission flag must be
+false. Three projections preserve different evidence.
+
+* A standalone summary must match the property selected by the caller.
+  A named toolchain profile supplies no executable observation.
+* The live [legal cache](../../legal_ir/proof_cache.py) commits its
+  source, IR, toolchain, record and envelope digests and byte count to
+  the property. Swapping records with identical obligations and context
+  now fails even after recomputing the entry checksum.
+* [Migration](../../common/duckdb_proof_migration.py) retains the
+  bindings. On readback, reconstruct the bound record and recompute its
+  original migration key, status, identifier and complete result payload.
+
+Keep earlier aggregates for inspection. Regenerate a current projection
+from the original proof record. Do not relabel a stored row. A coverage
+summary cannot grant theorem reuse. That still requires a verified
+record and the caller's exact expected context.
+
+The [query evaluator](../../common/duckdb_proof_queries.py) also
+checks the complete entry before reporting a legal coverage hit as
+applicable. An incompatible observation remains visible with its stored
+trust, age and digest. A raw SQL scan reports `requires_coverage_replay`
+for this family because a projection alone cannot validate the carried
+envelope or migration. Use the store's exact key lookup before reuse.
+Revoked, stale and untrusted observations retain their refusal reasons.
+
+After a whole-norm substitution, the original head predicate may have
+no remaining occurrences. The [preservation witness](../legal_native_ast_preservation.py)
+retains its signature, ordered argument carriers and roles. The generated
+equality checks the expanded expression and its role table. This allowance
+for unused declarations applies only to the expanded side. A fresh input
+formula must continue to account for its declarations.
+
+The reviewed retrieval filter traverses the supplied context including
+JSON in text. For a matching expression identifier it also checks the
+typed reader's content digest so that an ignored annotation cannot hide
+a held-out reference. This is an exact-target test. Independent split and
+legal dependency checks remain necessary.
+
+## Recheck source and trust without copying the replay
+
+[Source admission](../corpus_source_bindings.py) takes separate
+opening copies of the component, the preparation and the selected
+trust evidence. Closing checks compare the same type-sensitive
+fingerprints on both the originals and the detached copies. Only
+embedded history can reuse the detached source bytes. File-backed
+history still requires a fresh read after the current review,
+even when a file retains its name, inode and length.
+
+## Check the time of a correction
+
+Follow the links from the replaced samples to their reviewed components.
+When staging a correction, compare the new assessment with the latest
+assessment among those predecessors, including any retained component
+with the same ID. A new ID cannot erase that history. Decoder preparation
+checks the links again when replaying a saved stage. Withdrawal and
+readmission keep their separate time and trust checks.
+
+## Check saved dispositions before scoring
+
+The held-out comparison uses the same terminal check for ordinary
+decoding and both Llama cache modes. It checks the token range and the
+beginning and end markers under the recorded tokenizer contract.
+An empty end marker means abstention. A timeout or token limit requires
+an incomplete trace. The scorer checks the actual disposition before
+using any candidate. This is a structural check. Verifying decoded text
+from token IDs still depends on the separately pinned tokenizer.
+
+The release coordinator validates the selected corpus rows against
+`CorpusRecord` and the parsed legal ID. Empty or generated review
+material cannot serve as the only independent process evidence. The
+kernel receipt also checks that acceptance and authority agree before
+the proof cache can reuse a result.
+
+## Check the evidence behind a comparison
+
+The [translation receipt](../../bridge/translation.py) keeps the catalog's
+unsupported and structural directions separate from reconstruction.
+A claim about controlled text requires the semantic recompilation
+criterion. For a successful IR cycle, require lossless preservation,
+the exact IR criterion and the same source and target IR identifiers.
+The [gate](../../bridge/recompilation.py) derives the decision from the
+recorded compiler and decompiler stages. Structural review leaves the
+successful measurements visible while withholding semantic admission.
+Receipt details are immutable. Export creates a detached JSON document.
+
+When a caller waits for an in-progress proof, completion signals that
+the caller can check the cache again. It does not reserve that proof.
+An invalidation or clear can turn the wait into a miss. A replacement
+must satisfy the current caller's trust, authority and age limits.
+
+The decoder comparison plan in V2 pins the prepared inputs, the ordered
+training and tuning rows, and an exact step count. Each frozen branch
+must match those commitments. Replay checks the source text and target
+IR against the original corpus before reading sealed challenge targets.
+It does not recompute latent vectors or optimizer updates. V1 compares
+the branches to each other and reports no prepared-input verification.
+
+For reported obligations, compare repeated rules as separate occurrences.
+Include conditions and exceptions with the rule they qualify. A promotion
+decision records the complete policy and evidence so that a change to
+tolerance or completeness yields a new decision identity.
+
+The [saved comparison](../../../../scripts/ops/legal_ir/summarize_legal_decoder_comparison.py)
+compares ordered projected input digests across hybrid arms and seeds
+for the challenge, held-out, regression, tuning and transfer panels.
+For V2 the ordered source IDs and text must also agree with the
+prepared inputs on every panel. The projected vector digests must
+match those inputs even with the latent residual disabled. The existing
+latent baseline uses the raw vector digests. Challenge interventions
+keep their own checks. The result records this coverage separately
+in `prepared_evaluation_inputs_verified`.
+
+Before opening sealed challenge targets, V2 checks all seven prepared
+partitions against their declared counts. Removing only the generated
+`latent` and `raw_latent` fields must recover the entire ordered row
+sequence from the pinned corpus for each split. The per-split digests
+are in `inputs.prepared_fitting_inputs.copied_rows_sha256`. Challenge
+and transfer rows must omit the canonical target. Transfer rows cannot
+claim a target or training eligibility. An explicit claim that fitting
+read the challenge targets invalidates the comparison.
+
+These checks compare saved records. They cannot show what a historical
+training process read or rule out information encoded in source text.
+
+Matching projected inputs establishes a comparison condition. It gives
+no credit for source fidelity or learned performance.
+
+For local publication, the [release coordinator](../legal_release_coordinator_v1.py)
+rereads the linked bytes through its open descriptor after directory
+sync. The file generation must still match the selected directory entry.
+On failure it removes only its own link and preserves an independent
+replacement. This verifies the bytes at handoff. Consumers still check
+the published digests on later reads.
+
+## Compare methods on the same evidence
+
+A query with only permitted positive matches gets a hit regardless of
+the learned ranking. To see how often training distinguished candidates,
+give `evaluate_reviewed_training_separation` the saved V2, V3 or V4 report
+and reviewed mask handoff, each with an independent checkpoint digest.
+It reports hits and Recall@1 for anchors with at least one permitted
+negative, separately for source and formal retrieval. For example, three
+hits across four anchors include two guaranteed hits if only two anchors
+had a negative. That leaves one hit in two. A direction without such
+anchors has no measured rate. This is a training diagnostic. Evaluate
+generalization separately on a held-out group.
+
+In `evaluate_complete_norm_retrieval_rankings`, source identity must agree
+for each shared query. Match all supplied input, vector, split, sample and
+exposure identities across methods. A source-only abstention still counts
+in the population. It provides no vector or retrieval measurement. Older
+cohorts can omit the optional fields consistently. Rankings and scores may
+differ between methods.
+
+For V4, pass the independently pinned current index and
+`eligibility_evidence` with its `expected_eligibility_evidence_sha256`
+using the retriever's checkpoint digest. Supply the exact `preparation`,
+`split_manifest`, `dependency_manifest`, `expected_query_split` and
+`query_payload`. The payload contains the original query rows, source
+lane, expected lane bindings and opaque forbidden reference hashes. Keep
+reference text and formal targets out of it. The scorer replays source
+fingerprints, TRAIN membership, source family, jurisdiction and forbidden
+artifact exclusions in endpoint order, including queries that abstained.
+Without these inputs `exclusion_basis` is `producer_reported`. Even a
+successful replay establishes consistency only. Review authenticity,
+legal applicability and ranking quality need separate evidence.
+
+Saved numeric rows must supply scores, weights, a 384-dimensional
+context and its digest together. Eligibility replay requires these fields
+on every retrieved row. For lexical, raw and joint ranking, compare tied
+scores in ascending endpoint ID order. The random baseline instead has
+uniform weights. With retained formal vectors, check each context coordinate
+against the weighted TRAIN examples, allowing float32 rounding and
+cancellation. This checks what was recorded. It cannot establish which
+model produced the scores.
+
+To check the lexical winners against unselected alternatives, include the
+reviewed `formal_lane` and `expected_formal_lane_bindings` together in the
+pinned eligibility evidence. Use the original TRAIN encoder texts. The
+scorer verifies the complete document order and BM25 profile, then runs
+the existing selector on the permitted documents for each scored query.
+The query uses only its source text. `lexical_ranking_replayed` is true
+only when the scorer re-ranked at least one query and matched every
+reported lexical winner and score. Abstentions stay in the denominator.
+Without those two inputs, lexical scores remain producer observations.
+Raw, learned and random rankings never inherit this lexical check.
+
+A canonical round trip can only complete L2 after successful L1 and T1
+results. Each failure must agree with the completed prefix and the first
+unsuccessful result. If the request boundary discarded a response, that
+stage cannot count as complete. A genuine L2 abstention retains the L1
+measurement. It provides no L2 match.
+
+Use `evaluate_proof_auxiliary_heads` for held-out proof feedback.
+`train_proof_auxiliary_heads` and the training aliases require the TRAIN
+partition. The compatibility argument `require_train_partition` must be
+exactly true. Disabling the filter raises before any update.
+
+## Feedback comparisons on a fixed population
+
+[The ablation runner](../../../optimizers/logic_theorem_optimizer/proof_feedback_ablation.py)
+takes a single copy of committed, reusable state before cloning the
+four arms. It checks both the normalized source identity and the digest
+of each complete sample around every evaluation. The report ID includes
+the exact inputs and the baseline state. Running a comparison while
+another writer holds the state transaction raises a conflict.
+
+[The trainer](../../../optimizers/logic_theorem_optimizer/trusted_feedback_trainer.py)
+requires separate, nonempty TRAIN and holdout lists with unique IDs.
+It resolves the actual sample before writing. Two populated feedback
+aliases are ambiguous. For saved evidence, the common fields of a
+nested and outer report must match. The reported positive improvement
+can be smaller than the observed mean improvement when the least
+successful repeat determines the claim. The check allows for rounding
+to 12 decimal places. A benefit without a valid split remains diagnostic.
+
+### Replaying a four-arm comparison
+
+Pass the complete `legal-ir-proof-feedback-causal-ablation-v2` report
+to the same trainer with all its training samples in the lookup.
+Use the exact ordered feedback batch, selected versions, learning
+rate and starting state used for the comparison. The report retains
+input digests and normalized source hashes for both cohorts. Replay
+requires the current training material. It does not open holdout
+targets. The caller must select the original trusted report independently.
+A matching digest demonstrates consistency, without authenticating
+the evaluator.
+
+The runner and consumer share the calculation of per-repeat margins
+and guard checks. Each treatment must have applied all its feedback.
+Every repeat must beat all three controls, including at a zero minimum.
+Missing measurements cannot supply a favorable zero. The trainer
+checks the reusable state under transaction ownership before each
+write. If another writer advances it, later updates stop. Earlier
+committed receipts remain committed.
+
+Older causal reports and the nested summary remain readable for
+diagnosis. Repeat the comparison before applying its result. Standalone
+paired evidence retains the existing separate legacy contract. The
+current matched experiment refuses typed feedback until a matching
+typed control exists.
+
 ## Checked proof strategies
 
 [Checked feedback](../../integration/reasoning/legal_ir_proof_feedback.py)
-assigns a positive proof to the selected sample's partition key. A record
-can carry a valid digest and a consistent TRAIN label for some other key.
-The target checks the selected sample ID against that key and recomputes
-the feedback ID after reading the sample. The primary trainer and auxiliary
-heads both use this check.
+recomputes the selected sample's partition key for both successful proofs
+and negative observations. An otherwise valid counterexample cannot
+borrow a TRAIN key from another sample. The primary trainer and auxiliary
+heads check the current target before using an observation.
+
+For a checked positive, supply `ProofFeedbackVersions` with
+`checked_lean_toolchain_sha256` set to the stable digest of the complete,
+independently selected proof context's `toolchain` mapping. Use
+`stable_digest` on the plain JSON mapping, including native identity
+metadata. Both projection and consumption compare the digest. A version
+label alone cannot identify an executable. Legacy versions with the field
+absent retain their original fingerprints and remain readable. Recheck
+the proof against a selected toolchain before offering new feedback.
 
 [Leanstral](../../modal/leanstral.py) compares two to eight fixed strategy
 IDs. For fresh submissions, `train_leanstral_proof_policy` checks the
@@ -356,6 +659,43 @@ fixed comparison. It retains at most 64 unique source hashes and a single
 toolchain identity. Weights order future attempts. Every future proof
 still requires verification. A policy update supplies no statutory
 interpretation, generator training permission or corpus admission.
+
+## Preserve role order and clause boundaries
+
+For LIR-07 and LIR-23 the [typed compiler](../../legal_ir/canonical_compiler.py)
+uses projection revision v17. Ordered words distinguish an actor or
+object from a permutation with the same vocabulary. The flat profile
+declines coordinated participants and detected multiple predicates
+under one modal when it cannot preserve their roles. It can retain an
+exact institutional name or quoted document title. Approximate lexical
+matching elsewhere remains a heuristic.
+
+A condition or exception must match a complete surface. Keep raw
+clause text when supplied. To split overlapping or compound clauses,
+the controlled grammar must match the complete rule, and fresh clause
+extraction must reproduce the original records. This matters when an
+exception is also inside the parser span of a condition. If a unique
+reading cannot be recovered, strict compilation abstains. Explicit
+partial output must disclose the unsupported meaning.
+
+The [source-withheld renderer](../../legal_ir/canonical_decompiler.py)
+checks generated prose for hidden clauses, negated actors, reassigned
+modal heads and additional operative statements. Both rendering profiles
+keep their prior syntax. Reconstructing the same IR does not establish
+agreement with the original legal source.
+
+An opaque actor, action or object can introduce a clause at a word
+boundary. Check both the predicate and the rendered sentence. Preserve
+literal “without” in an affirmative duty only if the whole parser keeps
+the actor and predicate intact and identifies no exception. The legacy
+`if_compared` and `when_compared` atoms can share a spelling. Only exact
+independent recompilation can establish which atom survived.
+
+Both profiles abstain when the parser reads an exception inside a
+condition or time phrase, or a condition inside an exception. For
+example, rendering a single condition atom as “if eligible except
+emergency” would add an exception that the rule never declared. Keep
+those clauses separate in the typed input and check their scope.
 
 ## Temporal qualifiers and proof readiness
 
@@ -426,7 +766,43 @@ This English pattern covers approval, consent, authorization and permission
 with a limited set of modifiers. Quoted cues, “not only with” and a
 bare “with” do not trigger it. An unflagged source still needs review.
 
+## Reconcile external benchmark results before promotion
+
+For LIR-20 and LIR-23 the
+[benchmark evaluator](../../../optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py)
+and the [promotion gate](../../../../scripts/ops/legal_ir/hammer_leanstral_rollout_gate.py)
+distinguish three checks. They reconcile totals with dispositions, compare
+the ordered population against an independent selection and require the
+evidence to support each measured acceptance. An unmeasured reference
+still blocks promotion. A lower semantic score, missing proof label or
+conflicting citation anchor blocks even when the stated totals agree.
+The gate preserves the reported counts and lists the inconsistent IDs.
+
+For exact result replay, call `report.promotion_selection()` on the original
+trusted evaluation and keep its return value independently. Supply that
+value as `expected_external_benchmark` to the gate. Its optional
+`packet_results_digest` binds the ordered JSON rows, including the
+reported scores and observations. The gate snapshots selectors before
+reading the report and checks every selector against the same rows.
+A selection that only has `benchmark_digest` and `packet_ids` still checks
+the population. It cannot detect a consistent substitution of both the
+required and matched labels. A digest computed from the submitted file
+itself cannot provide an independent comparison.
+
+A matching result binds reported evidence. It confers no authority to
+train on the benchmark and supplies no independent proof of legal
+equivalence, executable provenance, or successful reconstruction.
+
 ## From proof eligibility to dispatch
+
+For LIR-14 and LIR-22, the [result and receipt owner](../../ir_core/protocols.py)
+checks both the original request and the returned payload. If either
+carries `dispatch_qualified` or `execution_profile_qualified`, a proved
+or disproved result requires that field to be the Boolean `true`. A
+positive flag alone supplies no authority. Requests that predate these
+flags retain their original checks. A refused execution can still
+record an unknown result or an error. Receipt issuance checks the
+request again when a detached result is supplied.
 
 For LIR-07, LIR-14 and LIR-23, the export manifest counts emitted proof
 candidates and repair rows. A parser flag alone cannot produce a candidate.
@@ -478,6 +854,16 @@ documents by canonical hash, including differently formatted JSON copies. A sepa
 can still cite those inputs. Opaque attachments retain their existing
 identity checks. A passing check alone cannot establish legal accuracy.
 
+Source review establishes what was submitted about the source. The V2
+and V3 norm checks require separate evidence of the review of meaning.
+A source request, packet, source-only assessment or typed source response
+can accompany that evidence. None can satisfy this requirement on its
+own, including for definition uses and cross-references. For collections
+without a top-level schema, the check looks for both the exact set of
+component names and its source manifest. It examines duplicate keys
+before JSON decoding can hide an earlier value. The signed bytes stay
+unchanged.
+
 Reviewed callbacks must also return control with ordinary JSON rows.
 The shared checkpoint digest intentionally treats arrays and tuples alike.
 The reviewed consumer checks row types again before accepting the result.
@@ -516,6 +902,16 @@ The [release coordinator](../legal_release_coordinator_v1.py) compares
 canonical reviewed source-version bytes. A nonblank packaged scope
 label must identify the reviewed instrument. This prevents value
 coercion and unrelated scope labels from passing a resealed release.
+
+The local coordinator snapshots the selected records, hashes their
+referenced files and records file identities under the release
+directory lock. It checks each named
+generation before linking the receipt and after synchronizing the
+directory. If a reference changes or the release directory moves, the
+coordinator refuses the seal and synchronizes removal of its own
+receipt if it can still confirm ownership. Cleanup failures accompany
+the original publication error. Verify the referenced bytes again when
+consuming the receipt from storage.
 
 The [roundtrip owner](../../legal_ir/canonical_roundtrip.py) sends the
 fixed stage name `t1_decompile` to the source-withheld decompiler.
@@ -570,6 +966,33 @@ retirement. Invalidation prevents a late producer from publishing over
 a replacement. These concurrency guarantees apply within the owning
 process.
 
+### Historical Hammer replay
+
+Use the [replay coordinator](../../../optimizers/logic_theorem_optimizer/legal_ir_proof_feedback_replay.py)
+with the current Hammer adapter to replay historical obligations. The
+adapter selects premises once per lookup, including a cache hit. It
+passes a separate copy of that selection to the router. The key binds
+the ordered statements, weights, names and metadata, the selected
+router policy when available and the trust root. Execution fingerprints
+and proof receipt IDs include the execution key. A custom detached
+executor must independently bind its inputs and echo the supplied
+execution fingerprint. The coordinator cannot inspect its private state.
+
+The [router](../../integration/reasoning/legal_ir_proof_router.py)
+compares returned goals with the selected statement, identifiers,
+proposition and reconstruction settings. A graph edge with a declared
+document digest needs the original document at dispatch and return,
+including on fallback routes and cached reuse. The edge position is
+one-based. Hashless legacy inputs retain their limited scope. A
+deterministic edge check alone cannot supply kernel feedback.
+
+Profile `strict-proof-boolean-authority-v9` requires a fresh execution
+after older profiles. Keep the original records. The cache preserves
+explicit refusals and checks the complete stored shape. Attached routes
+require matching receipt IDs and premise families before storage. An
+independent trusted executor still supplies the proof evidence. The
+local digest detects inconsistencies and does not authenticate a writer.
+
 ## Proof selection and source fingerprint replay
 
 `LegalProofCache` keeps verified CID reads separate from committed profile
@@ -584,6 +1007,20 @@ For the original and both reviewed span consumers, a declared similarity
 threshold also requires the split owner's fingerprint replay. A changed
 fingerprint fails before the consumer callback even when the submitted
 content hash matches. See [recovery and split checks](HANDOFF.md#proof-selection-after-a-restart-and-split-fingerprint-checks).
+
+## Result types of deontic operators
+
+In the legacy typed syntax, obligation, permission and prohibition return
+the atomic sort `Bool`. Check every such node in the original typed
+expression, including nested extensions. A Boolean-looking rendered
+formula loses the distinction between an atomic sort, a parameterized
+sort named Bool and a different declared result type.
+
+Complete candidate validation and reviewed V2/V3 preparation enforce
+this requirement before admitting a projection. Independent preservation
+checks the original sort for both Object and mixed profiles. Existing
+low-level relational producers remain tied to their historical source
+digests. Use the checked entry points for new evidence.
 
 ## Nested governing definitions
 
@@ -645,6 +1082,48 @@ The local component observation binds the retained compiler artifacts and
 the live result on the issuing thread. Even a clean build leaves actual
 source-definition truth, normative applicability, statutory interpretation,
 proof admission and release unresolved.
+
+## Check the source used by admission and evaluation
+
+For V2 and V3 reviewed norm admission,
+[`corpus_source_bindings.py`](../corpus_source_bindings.py) detaches and
+commits to the source, norm preparation and current trust inputs. When
+the initial version and every revision carry their own official document
+bytes, one full replay covers those immutable inputs for this operation.
+The validator checks the detached bytes again before returning. It
+also rechecks the caller's inputs, the selected review time and current
+trust. A different call needs a new replay.
+
+If any version depends on a live file, both original preparation checks
+remain in effect. Admission reopens the file after checking current
+reviews. A path, inode and byte count can all stay constant while a
+Parquet file changes. The mutation tests change one byte at each boundary.
+
+For the default V4 viewer, the release coordinator counts each advertised
+entry CID across every corpus shard before accepting a reviewed row.
+The selected entry must also be in the canonical spelling returned by
+the corpus schema validator. A position, mutable name or malformed token
+cannot identify that entry. Another row may carry unrelated text, but
+cannot reuse the reviewed CID.
+The package reader decodes each immutable control record once per check.
+Subclass readers keep their own validation calls.
+
+In a V3 rich held-out comparison, the TRAIN binding determines whether
+the evaluator needs the signed source replay. When required, carry the
+complete replay inputs and their independently selected digest together.
+The existing admission checks run outside the prediction callback. Never
+send the held-out reference to that callback.
+
+[Held-out context screening](../../../optimizers/logic_theorem_optimizer/legal_structured_retrieval.py)
+checks each typed expression's own content digest as well as the
+transport hashes. These can differ even with empty metadata. A TRAIN
+annotation that names the answer by hash can reveal which candidate
+matches it. The evaluator checks digest literals in prose and structured
+examples before invoking a producer or scoring a saved panel. When a
+computed digest is absent or incorrect, the typed reader can still
+reconstruct the same expression. Compare that identity after decoding,
+including scalar identifiers that the reader converts to strings.
+Shared signatures and predicates alone remain permissible.
 
 ## Physical release comparisons
 
@@ -726,16 +1205,33 @@ run a model. See [worker setup](HANDOFF.md#reuse-an-approved-validation-binding-
 
 ## Current Lean verifier profile
 
-New proof receipts and cache reuse require `lean-kernel-verification/v7`.
+New proof receipts and cache reuse require `lean-kernel-verification/v8`.
+The generic kernel requires one unambiguous Lean version banner before
+compilation and checks the same observation during current receipt replay.
 The backend fixes the approved axioms and imports before observing the
 toolchain. It checks that policy again before dispatch and before returning
 success. The verifier requires one bound dependency report on stdout and
 checks decoded diagnostics on both streams. LF and CRLF delimit records.
 Unicode separators in JSON strings remain data.
 
+When rebuilding a `LeanKernelOutcome`, keep the capability record for
+the same kernel as the receipt. Accepted proofs require an available
+native Lean capability. An unavailable observation can still explain a
+failed attempt. The capability probe can report a different executable
+alias or version string. The bound native identity in the checked
+receipt determines the actual executable and compiler version.
+
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
-`LeanKernelBackend@1`. Verifier v2 through v6 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v5`. See [current acceptance rules](HANDOFF.md#lean-policy-and-independent-review-evidence) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
+`LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v8` and a result authority configuration digest matching the exact proof context. See [current acceptance rules](HANDOFF.md#one-lean-version-observation-per-proof) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
+
+The Lean request reader passes translation fields to
+`KernelTranslationBinding` with their original JSON types. When supplied,
+the translation ID, digest, source and target family, and fidelity must be
+text. Missing optional fields keep their defaults. Extension metadata keeps
+its nested JSON types. The backend checks this before probing a toolchain.
+The proof cache applies the same check to the recorded request before
+returning evidence, even when the receipt contains a plausible text value.
 
 ## Exact split IDs for supervised span consumers
 
@@ -843,6 +1339,22 @@ This is an engineering score-integrity correction. It grants no legal equivalenc
 
 V4 versions the existing pair declaration, preparation, signing subject, review action/audience, mask handoff and joint checkpoint. Its endpoints are still fully replayed V3 admissions. A closed, sorted unique context set must exactly equal the endpoint scope union, with the existing endpoint context digest establishing membership. The subject and reviewer registry bind the complete context-set digest, and an additional review slot covers set completeness/membership. This permits explicitly reviewed cross-context correspondence or incompatibility without changing single-context admission or deriving legal applicability. Unknowns and analogies never become automatic negatives. The trainer/ranker dispatches through the V4 handoff before numerical allocation/current use; historical checkpoint restoration supplies integrity only. Public ranking retains an opaque set commitment and false legal-authority flags. The existing masked objective and numerical kernels are reused unchanged.
 
+Reviewed TRAIN endpoints also bind the split row's normalized jurisdiction to
+the jurisdiction in the replayed admission. The split config digest cannot
+recover a jurisdiction omitted when assigning the partitions. A missing or
+conflicting split jurisdiction therefore blocks the reviewed pair route before
+the system derives objective labels.
+
+For V2–V4 pair reviews the mask builder uses the norm reviewer's
+whole-document check alongside the original signed byte hashes. A renamed
+or reformatted copy of the ledger, endpoint report or vector profile
+cannot document an independent review. Whitespace and known preparation
+documents are excluded too. Each fixed review obligation needs the exact
+ledger and at least one independent record. Each positive or incompatible
+relationship must use independent evidence for every nominated reference.
+Any failed check leaves both training masks empty. Unknown pairs remain
+excluded and analogies retain their separate retrieval role.
+
 ## Durable operation recovery in the existing supervisor
 
 Authenticated checkpoint input connects the existing event adapters directly: the CLI verifies the prior raw digest and saved commitments before selecting its `next_frontier`. The new result records that input reference and a bounded continuation summary derived from the validated planner state. It preserves policy/custody/budget barriers and requires the original atomic claim and admission owners. This is metadata processing; it does not restart held work or mutate the host goal. The isolated extension passed 157 tests and 297 subtests. [Workflow and scope](HANDOFF.md#authenticated-checkpoint-continuation--local-software-implementation).
@@ -910,6 +1422,43 @@ The closed actual-tokenizer capacity operation covers 18 complete rows: six sour
 
 
 
+
+## Replay source-only inputs before accepting saved outputs
+
+The V11 and V12 parent reconstructs each input from the original row ID,
+source text, empty example lists and the separately pinned selection
+context. The tokenizer runs on those inputs without access to the reference
+target. The complete input receipt, arguments and prepared-record digests
+must agree. The same tokenizer decodes nonempty EOS bodies for comparison
+with the saved text. In V12, each raw row must also identify the unit in
+both the request and the reconstructed receipt. A batch exception after
+preparation still requires the receipt and cannot supply generated rows.
+
+V11 retention can compare saved observations without opening the original
+request. It checks source and tokenizer contracts, digest formats, bounded
+counts and absence of target access or asserted authority even if the two
+observations agree. Only the original parent has the inputs for a full
+replay. Neither path authenticates the producer or confers a legal review.
+
+## Explicit V11 termination and retention
+
+The V11 source-only parent accepts the existing greedy generation policy
+and the worker's opt-in `reviewed-decoder-digest-omitted-terminal-generation-policy/v1`.
+The latter requires `terminal_profile` set to
+`digest-omitted-canonical-body-eos/v1`. After a full canonical body, the
+worker constrains the next step to EOS if the execution budget permits
+another forward pass. This changes token selection. A timeout or token
+limit remains observable, and the parent never completes a partial row.
+
+The parent matches the request, producer callback and saved profile,
+including the commitment digest, one observed call and the exact input
+count. The source list includes the shared token checker in
+`legal_ir_evaluation_artifacts.py`. Capture fresh lifecycle hashes when
+preparing a new request. Keep archived evidence with its original owners.
+Retention compares only identical generation policies. It checks the
+saved boundaries for the new profile from metadata alone. The original
+parent separately verifies the tokenizer and assembled body. Neither
+check demonstrates that generated text matches the law.
 
 ## Explicit matching Qwen2 training conditioning — 2026-11-14
 

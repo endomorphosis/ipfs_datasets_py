@@ -188,6 +188,112 @@ def test_projection_rejects_unmapped_qualifier_values() -> None:
         project_legal_norms((norm,), _vocabulary())
 
 
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "specified",
+        "specified in section 121",
+        "specified in article 120",
+        "specified in section 120(a)",
+        "specified in section 120 and archived",
+    ],
+)
+def test_damaged_citation_condition_is_not_reported_as_complete(condition: str) -> None:
+    text = "Company A shall submit form 120 if specified in section 120."
+    vocabulary = _vocabulary(objects=("form 120",), qualifiers=(condition,))
+    compiler = TypedDeonticCanonicalCompiler()
+
+    strict = compiler.compile(_request(text, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    assert {
+        issue.code for issue in strict.unsupported_semantics
+    } >= {"typed_deontic.unrepresented_cross_references"}
+
+    partial = compiler.compile(
+        _request(text, vocabulary=vocabulary, allow_explicit_partial=True)
+    )
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir is not None
+    assert partial.canonical_ir.rules[0].conditions == ()
+    assert any(
+        issue.code == "typed_deontic.unrepresented_cross_references"
+        and issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+        for issue in partial.unsupported_semantics
+    )
+
+
+@pytest.mark.parametrize(
+    "condition",
+    ["specified in section 120", "specified_in_section_120"],
+)
+def test_exact_citation_condition_remains_available(condition: str) -> None:
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(
+            "Company A shall submit a notice if specified in section 120.",
+            vocabulary=_vocabulary(qualifiers=(condition,)),
+        )
+    )
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir is not None
+    assert result.canonical_ir.rules[0].conditions == (condition,)
+
+
+@pytest.mark.parametrize(
+    "action_atom,object_atom",
+    [
+        ("submit", "notice"),
+        ("submit", "article 120 notice"),
+        ("submit", "section 121 notice"),
+        ("submit", "section 120(a) notice"),
+        ("submit a section", "120 notice"),
+    ],
+)
+def test_damaged_object_citation_is_not_reported_as_complete(
+    action_atom: str, object_atom: str
+) -> None:
+    text = "Company A shall submit a section 120 notice."
+    vocabulary = _vocabulary(actions=(action_atom,), objects=(object_atom,))
+    compiler = TypedDeonticCanonicalCompiler()
+
+    strict = compiler.compile(_request(text, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    assert {
+        issue.code for issue in strict.unsupported_semantics
+    } >= {"typed_deontic.unrepresented_cross_references"}
+
+    partial = compiler.compile(
+        _request(text, vocabulary=vocabulary, allow_explicit_partial=True)
+    )
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir is not None
+    assert partial.canonical_ir.rules[0].action == action_atom
+    assert partial.canonical_ir.rules[0].object == object_atom
+    assert any(
+        issue.code == "typed_deontic.unrepresented_cross_references"
+        and issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+        for issue in partial.unsupported_semantics
+    )
+
+
+@pytest.mark.parametrize("object_atom", ["a section 120 notice", "a_section_120_notice"])
+def test_exact_object_citation_remains_available(object_atom: str) -> None:
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(
+            "Company A shall submit a section 120 notice.",
+            vocabulary=_vocabulary(objects=(object_atom,)),
+        )
+    )
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir is not None
+    assert result.canonical_ir.rules[0].object == object_atom
+
+
 def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
     request = _request()
     compiler = TypedDeonticCanonicalCompiler()
@@ -1135,3 +1241,411 @@ def test_projection_preserves_approval_warning_when_scope_is_unavailable() -> No
     })
     with pytest.raises(CanonicalContractError, match="unsupported semantics"):
         project_legal_norms((norm,), _vocabulary())
+
+
+@pytest.mark.parametrize(
+    ("actor", "modal"),
+    [
+        pytest.param("The agency and the contractor", "shall", id="separate-articles"),
+        pytest.param("The agency and contractor", "shall", id="separate-vocabulary-actors"),
+        pytest.param("Both the agency and the contractor", "shall", id="both-actors"),
+        pytest.param("The agency and contractor each", "shall", id="distributive"),
+        pytest.param("The agency or the contractor", "may", id="alternative-permission"),
+        pytest.param("Either the agency or the contractor", "may", id="explicit-alternatives"),
+        pytest.param("Neither the agency nor the contractor", "may", id="negative-alternatives"),
+    ],
+)
+def test_coordinated_actor_cannot_be_projected_to_one_actor_rule(actor, modal):
+    vocabulary = _vocabulary(actors=(
+        "agency", "contractor", "agency_and_contractor", "agency_or_contractor",
+    ))
+    source = f"{actor} {modal} file notice."
+    compiler = TypedDeonticCanonicalCompiler()
+    for allow_partial in (False, True):
+        result = compiler.compile(_request(
+            source, vocabulary=vocabulary, allow_explicit_partial=allow_partial,
+        ))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert not result.source_map
+        assert [issue.code for issue in result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_actor_coordination",
+        ]
+        issue = result.unsupported_semantics[0]
+        assert issue.source_cid == _request(source).source_cid
+        assert source[issue.start:issue.end].rstrip(".") == source.rstrip(".")
+
+
+@pytest.mark.parametrize(
+    ("source", "actors", "expected"),
+    [
+        pytest.param("The agency shall file notice.", ("agency",), "agency", id="single-actor"),
+        pytest.param(
+            "The Department of Parks and Recreation may file notice.",
+            ("department", "department_of_parks_and_recreation"),
+            "department_of_parks_and_recreation", id="exact-institutional-name",
+        ),
+        pytest.param(
+            "The research and development office shall file notice.",
+            ("research_and_development_office", "department"),
+            "research_and_development_office", id="exact-lowercase-institutional-name",
+        ),
+    ],
+)
+def test_actor_coordination_guard_preserves_exact_single_names(source, actors, expected):
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(actors=actors),
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    assert [rule.actor for rule in result.canonical_ir.rules] == [expected]
+    assert not result.unsupported_semantics
+
+
+def test_exact_compound_name_cannot_be_shortened_to_a_different_vocabulary_actor():
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        "The Department of Parks and Recreation shall file notice.",
+        vocabulary=_vocabulary(actors=("department",)),
+    ))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_actor_coordination",
+    ]
+
+
+def test_partial_projection_only_keeps_the_independent_rule_after_actor_refusal():
+    source = (
+        "The agency or the contractor may file notice. "
+        "Company A shall submit backup report."
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(actors=("agency", "contractor", "company_a")),
+        allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    assert [(rule.actor, rule.action) for rule in result.canonical_ir.rules] == [
+        ("company_a", "submit"),
+    ]
+    assert result.source_map
+    assert {entry.field_path.split("/")[2] for entry in result.source_map} == {"0"}
+    assert {
+        source[entry.start:entry.end].rstrip(".") for entry in result.source_map
+    } == {"Company A shall submit backup report"}
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_actor_coordination",
+    ]
+    issue = result.unsupported_semantics[0]
+    assert source[issue.start:issue.end].rstrip(".") == "The agency or the contractor may file notice"
+
+
+@pytest.mark.parametrize(
+    ("actor", "combined"),
+    [
+        ("The agency and contractor", "agency_and_contractor"),
+        ("The owner and operator", "owner_and_operator"),
+    ],
+)
+def test_only_combined_actor_alias_cannot_establish_a_single_institution(actor, combined):
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        f"{actor} shall file notice.",
+        vocabulary=_vocabulary(actors=(combined,)),
+    ))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_actor_coordination",
+    ]
+
+
+@pytest.mark.parametrize(
+    "predicate",
+    [
+        "file notice and notify the committee",
+        "file notice and then notify the committee",
+        "file notice and, afterward, notify the committee",
+        "file notice and submit backup report",
+        "file notice and record it",
+        "file or submit",
+    ],
+)
+def test_single_modal_coordination_cannot_lose_the_second_predicate(predicate):
+    vocabulary = _vocabulary(
+        actions=("file", "notify", "record", "submit"),
+        objects=("notice", "backup_report", "notice_and_submit_backup_report"),
+    )
+    source = f"The agency shall {predicate}."
+    compiler = TypedDeonticCanonicalCompiler()
+    for partial in (False, True):
+        out = compiler.compile(_request(
+            source, vocabulary=vocabulary, allow_explicit_partial=partial,
+        ))
+        assert out.status is OperationStatus.ABSTAINED
+        assert out.canonical_ir is None and not out.source_map
+        assert [item.code for item in out.unsupported_semantics] == [
+            "typed_deontic.unrepresented_action_coordination",
+        ]
+        item = out.unsupported_semantics[0]
+        assert source[item.start:item.end].rstrip(".") == source.rstrip(".")
+
+
+@pytest.mark.parametrize(
+    ("predicate", "expected_object"),
+    [
+        ("file books and records", "books_and_records"),
+        ("file the Health and Safety Code", "health_and_safety_code"),
+        ('file the "Notice and Submit Backup Report"', "notice_and_submit_backup_report"),
+    ],
+)
+def test_predicate_coordination_guard_keeps_complete_document_names(predicate, expected_object):
+    vocabulary = _vocabulary(actions=("file", "record", "submit"), objects=(expected_object,))
+    out = TypedDeonticCanonicalCompiler().compile(_request(
+        f"The agency shall {predicate}.", vocabulary=vocabulary,
+    ))
+    assert out.status is OperationStatus.SUCCESS
+    assert out.canonical_ir is not None
+    assert [(rule.action, rule.object) for rule in out.canonical_ir.rules] == [
+        ("file", expected_object),
+    ]
+
+
+def test_explicit_modal_heads_keep_each_predicate_and_its_object():
+    out = TypedDeonticCanonicalCompiler().compile(_request(
+        "The agency shall file notice and shall submit backup report.",
+    ))
+    assert out.status is OperationStatus.SUCCESS
+    assert out.canonical_ir is not None
+    assert [(rule.action, rule.object) for rule in out.canonical_ir.rules] == [
+        ("file", "notice"), ("submit", "backup_report"),
+    ]
+
+
+def test_partial_projection_keeps_independent_norm_after_predicate_coordination_refusal():
+    source = (
+        "The agency shall file notice and submit backup report. "
+        "Company A shall withdraw notice."
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, allow_explicit_partial=True))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    assert [(rule.actor, rule.action, rule.object) for rule in result.canonical_ir.rules] == [
+        ("company_a", "withdraw", "notice"),
+    ]
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_action_coordination",
+    ]
+    assert {
+        source[item.start:item.end].rstrip(".") for item in result.source_map
+    } == {"Company A shall withdraw notice"}
+
+
+@pytest.mark.parametrize(
+    ("source", "vocabulary", "field", "expected"),
+    [
+        pytest.param(
+            "Company A shall submit backup report.",
+            _vocabulary(actors=("a_company", "company_a")),
+            "actor", "company_a", id="exact-actor",
+        ),
+        pytest.param(
+            "The agency shall provide public notice.",
+            _vocabulary(
+                actions=("notice_provide_public", "provide_public_notice"), objects=("public_notice",),
+            ),
+            "action", "provide_public_notice", id="exact-action",
+        ),
+        pytest.param(
+            "Senior counsel shall submit signed disclosure.",
+            _vocabulary(actors=("senior_counsel",), objects=("signed_disclosure", "disclosure_signed")),
+            "object", "signed_disclosure", id="exact-object",
+        ),
+        pytest.param(
+            "The agency shall submit backup report if the trustee approves the lender.",
+            _vocabulary(qualifiers=("the_lender_approves_the_trustee", "the_trustee_approves_the_lender")),
+            "conditions", ("the_trustee_approves_the_lender",), id="condition-role-order",
+        ),
+        pytest.param(
+            "The agency shall submit backup report unless the trustee approves the lender.",
+            _vocabulary(qualifiers=("the_trustee_approves_the_lender", "the_lender_approves_the_trustee")),
+            "exceptions", ("the_trustee_approves_the_lender",), id="exception-role-order",
+        ),
+        pytest.param(
+            "The agency shall submit backup report if the lender approves the trustee.",
+            _vocabulary(qualifiers=("the_trustee_approves_the_lender", "the_lender_approves_the_trustee")),
+            "conditions", ("the_lender_approves_the_trustee",), id="other-explicit-role-order",
+        ),
+        pytest.param(
+            "The agency shall submit backup report.",
+            _vocabulary(actors=("agency_b", "agency_a")),
+            "actor", "agency_a", id="historical-fuzzy-tie",
+        ),
+    ],
+)
+def test_compiler_prefers_complete_ordered_surface_over_lexical_tie(
+    source: str, vocabulary: CanonicalAtomVocabulary, field: str,
+    expected: str | tuple[str, ...],
+) -> None:
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert getattr(rule, field) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "vocabulary", "issue_code"),
+    [
+        pytest.param(
+            "Company A shall submit backup report.",
+            _vocabulary(actors=("a_company", "company")),
+            "typed_deontic.unmapped_required_atom", id="actor-reordered-only",
+        ),
+        pytest.param(
+            "The agency shall submit backup report if the trustee approves the lender.",
+            _vocabulary(qualifiers=("the_lender_approves_the_trustee",)),
+            "typed_deontic.unmapped_condition", id="condition-reversed-only",
+        ),
+        pytest.param(
+            "The agency shall submit backup report unless the trustee approves the lender.",
+            _vocabulary(qualifiers=("the_lender_approves_the_trustee",)),
+            "typed_deontic.unmapped_exception", id="exception-reversed-only",
+        ),
+    ],
+)
+def test_compiler_does_not_use_reordered_token_bag_as_an_exact_match(
+    source: str, vocabulary: CanonicalAtomVocabulary, issue_code: str,
+) -> None:
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [issue_code]
+
+
+@pytest.mark.parametrize(
+    ("marker", "field"),
+    [("if", "condition"), ("unless", "exception")],
+)
+@pytest.mark.parametrize(
+    ("qualifier", "substitute"),
+    [
+        ("the trustee does not approve the lender", "the trustee approves the lender"),
+        ("the trustee approves the lender", "the trustee does not approve the lender"),
+        ("the trustee approves only one lender", "the trustee approves two lenders"),
+        ("the trustee approves the lender and notice is filed", "the trustee approves the lender"),
+        ("notice is filed", "notice is filed and counsel concurs"),
+        ("the threshold is 2.5 percent", "the threshold is 25 percent"),
+    ],
+    ids=("lost-negation", "added-negation", "changed-count",
+         "lost-conjunct", "added-conjunct", "changed-decimal"),
+)
+def test_compiler_preserves_the_complete_condition_or_exception_surface(
+    marker: str, field: str, qualifier: str, substitute: str,
+) -> None:
+    compiler = TypedDeonticCanonicalCompiler()
+    source = f"The agency shall submit backup report {marker} {qualifier}."
+    exact_atom = qualifier.replace(" ", "_")
+
+    accepted = compiler.compile(
+        _request(source, vocabulary=_vocabulary(qualifiers=(exact_atom,)))
+    )
+    assert accepted.status is OperationStatus.SUCCESS
+    assert accepted.canonical_ir is not None
+    [rule] = accepted.canonical_ir.rules
+    facet = "conditions" if field == "condition" else "exceptions"
+    assert getattr(rule, facet) == (exact_atom,)
+
+    changed = compiler.compile(
+        _request(source, vocabulary=_vocabulary(qualifiers=(substitute,)))
+    )
+    assert changed.status is OperationStatus.ABSTAINED
+    assert changed.canonical_ir is None
+    assert [issue.code for issue in changed.unsupported_semantics] == [
+        f"typed_deontic.unmapped_{field}",
+    ]
+
+
+def test_projection_cannot_replace_a_raw_condition_with_its_lossy_normalization() -> None:
+    norm = _Norm(
+        {
+            "norm_type": "obligation",
+            "actor": "the agency",
+            "action": "submit backup report",
+            "action_verb": "submit",
+            "action_object": "backup report",
+            "conditions": [{
+                "raw_text": "the trustee does not approve the lender",
+                "normalized_text": "the trustee approves the lender",
+                "value": "the trustee approves the lender",
+            }],
+        }
+    )
+
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms(
+            [norm], _vocabulary(qualifiers=("the trustee approves the lender",))
+        )
+
+
+def test_typed_reconstruction_retains_all_controlled_clause_boundaries() -> None:
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import DecompilerRequest
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    vocabulary = _vocabulary(qualifiers=("public_interest", "public_safety", "emergency", "legal_hold"))
+    compiler = TypedDeonticCanonicalCompiler()
+    source = "The agency must file notice if public interest and public safety unless emergency or legal hold."
+    first = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert first.canonical_ir is not None
+    [rule] = first.canonical_ir.rules
+    assert rule.conditions == ("public_interest", "public_safety")
+    assert rule.exceptions == ("emergency", "legal_hold")
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(first.canonical_ir, "withheld-compound-clause")
+    )
+    assert rendered.status is OperationStatus.SUCCESS
+    rebuilt = compiler.compile(_request(rendered.text, vocabulary=vocabulary))
+    assert rebuilt.canonical_ir == first.canonical_ir
+    assert not first.unsupported_semantics and not rebuilt.unsupported_semantics
+
+
+@pytest.mark.parametrize(("marker", "facet"), [("if", "conditions"), ("unless", "exceptions")])
+def test_controlled_reparse_cannot_override_changed_typed_clause(marker: str, facet: str) -> None:
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import _load_deontic_components
+
+    # An independently retained norm can disagree with an otherwise valid
+    # controlled sentence. Parsing the latter must not erase the former.
+    source = f"The agency shall file notice {marker} emergency."
+    converter, norm_type = _load_deontic_components()
+    typed = converter(use_cache=False, use_ipfs=False, use_ml=False, enable_monitoring=False)
+    [element] = typed.convert(source, use_cache=False).output.parser_elements
+    data = norm_type.from_parser_element(element).to_dict()
+    data[facet][0]["raw_text"] = "no emergency"
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms([_Norm(data)], _vocabulary(qualifiers=("emergency",)))
+
+
+@pytest.mark.parametrize("marker", ["if", "unless"])
+@pytest.mark.parametrize("raw", [False, ["emergency"], "   "])
+def test_nontext_or_empty_raw_qualifier_cannot_fall_through_to_value(marker, raw):
+    facet = "conditions" if marker == "if" else "exceptions"
+    norm = _Norm({
+        "norm_type": "obligation", "actor": "agency", "action": "file",
+        facet: [{"raw_text": raw, "value": "emergency"}],
+    })
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms([norm], _vocabulary())
+
+
+def test_except_when_is_not_two_independent_qualifiers() -> None:
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        "The agency may file notice except when emergency.",
+    ))
+    # The v1 parser reports both a when condition and an overlapping exception.
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [i.code for i in result.unsupported_semantics] == [
+        "typed_deontic.overlapping_qualifiers",
+    ]

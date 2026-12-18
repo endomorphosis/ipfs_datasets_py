@@ -1666,6 +1666,111 @@ def test_current_signed_v3_source_and_meaning_reach_existing_consumer(current_mi
 
 
 @pytest.fixture(scope="module")
+def direct_official_mixed_source_handoff():
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    current = fixture.mixed_base.__wrapped__(admission, None)
+    inputs = fixture.official_bound_mixed_case.__wrapped__(current)
+    report = sources.prepare_bound_norm_component_v2(**inputs)
+    assert inputs["binding_report"]["manifest"]["profile"] == sources.OFFICIAL_PROFILE
+    return current, {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+                     "preparation_inputs": inputs}
+
+
+@pytest.mark.parametrize("operation", ("training", "heldout_evaluation", "hparam_selection"))
+def test_direct_official_history_reaches_only_permitted_consumer_uses(direct_official_mixed_source_handoff, operation):
+    current, handoff = direct_official_mixed_source_handoff
+    selected = "training" if operation == "hparam_selection" else operation
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(operation=selected, current=current)
+    if operation == "hparam_selection":
+        # Give the disallowed operation the proper split and exposure while
+        # retaining the original independent signatures and their use policy.
+        options["operation"] = operation
+        options["split_manifest"] = manifest_for(rows, "validation")
+        options["expected_split_manifest_sha256"] = digest(options["split_manifest"])
+        for exposure in options["exposure_records"]:
+            exposure["target_exposure"] = "declared_validation_scoring"
+        options["expected_exposure_sha256"] = digest(options["exposure_records"])
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options, bound_component_inputs=handoff)
+    receipt = binding.receipt()
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+    observed = []
+    validation = reviewed_validation_inputs(options)
+    consume = owner.consume_reviewed_source_span_binding_v3
+    if operation == "hparam_selection":
+        assert receipt["status"] == "blocked"
+        assert {row["reason"] for row in receipt["blockers"]} == {"operation_not_reviewed_permitted"}
+        with pytest.raises(owner.SourceSpanConsumerBindingError):
+            consume(binding, rows, **validation, bound_component_inputs=handoff, consumer=observed.append)
+        assert observed == []
+    else:
+        assert receipt["status"] == "ready"
+        assert receipt["bound_component_identity"]["bound_component_report_sha256"] == handoff["expected_report_sha256"]
+        assert receipt["bound_component_identity"]["source_history_manifest_ref"] == handoff["report"]["source_history_manifest_ref"]
+        assert len(rows) == receipt["ready_row_count"] == 3
+        consume(binding, rows, **validation, bound_component_inputs=handoff, consumer=observed.append)
+        assert observed == [rows]
+
+
+@pytest.mark.parametrize("revoke_during_callback", [False, True], ids=["current-source", "revoked-at-exit"])
+def test_direct_official_heldout_evaluation_replays_source_bound_reviews(
+        direct_official_mixed_source_handoff, revoke_during_callback):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as reviews
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    current, original_handoff = direct_official_mixed_source_handoff
+    handoff = deepcopy(original_handoff)
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(operation="heldout_evaluation", current=current)
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options, bound_component_inputs=handoff)
+    receipt = binding.receipt()
+    assert receipt["status"] == "ready"
+    evaluation_options = evaluation._producer_bridge_options((binding, rows, options, None))
+    evaluation_options.update(allow_heldout_evaluation=True, bound_component_inputs=handoff)
+    outputs = evaluation._producer_exact_outputs(rows)
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        if revoke_during_callback:
+            replay = handoff["preparation_inputs"]["binding_replay_inputs"]
+            registry, policy = deepcopy(replay["binding_registry"]), deepcopy(replay["binding_policy"])
+            source_signer_ids = {claim["key_id"] for group in replay["binding_groups"] for claim in group["reviews"]}
+            assert source_signer_ids.isdisjoint(claim["key_id"] for claim in options["admission_inputs"]["reviews"])
+            key = next(key for key in registry["keys"] if key["key_id"] in source_signer_ids)
+            key["revoked_at_utc"] = options["admission_inputs"]["at_time_utc"]
+            registry["generation"] += 1
+            registry["revocation_generation"] += 1
+            policy["registry_sha256"] = reviews.digest(registry)
+            handoff["current_source_binding_trust"] = {
+                "registry": registry, "policy": policy,
+                "expected_registry_sha256": policy["registry_sha256"],
+                "expected_policy_sha256": reviews.digest(policy),
+            }
+        return outputs
+
+    if revoke_during_callback:
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="current source binding trust veto: current_trust_key_revoked"):
+            evaluation._producer_evaluate(evaluation_options, producer)
+    else:
+        artifact = evaluation._producer_evaluate(evaluation_options, producer)
+        payload = evaluation._producer_payload(artifact)
+        for outcome in (payload["admission_before"], payload["admission_after"]):
+            identity = outcome["bound_component_identity"]
+            assert identity == receipt["bound_component_identity"]
+            assert identity["source_history_manifest_ref"] == handoff["report"]["source_history_manifest_ref"]
+            assert identity["binding_manifest_sha256"] == handoff["report"]["binding_manifest_sha256"]
+            assert outcome["training_mask"] == outcome["evaluation_gold_mask"] == 0
+        metrics = artifact.to_dict()["metrics"]["complete_norm_payload"]
+        assert metrics["denominator"] == metrics["metric_numerators"]["full_nine_payload_exact"] == len(rows) == 3
+        assert payload["accepted_semantic_count"] is None and payload["corpus_admitted"] is False
+    assert calls == [tuple({"id": row["id"], "source_text": row["source_text"],
+                            "context": {"permitted": [], "retrieved": []}} for row in rows)]
+
+
+@pytest.fixture(scope="module")
 def nested_governing_correction(tmp_path_factory):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
     from tests.unit.logic.autoformal.test_corpus_source_bindings import (

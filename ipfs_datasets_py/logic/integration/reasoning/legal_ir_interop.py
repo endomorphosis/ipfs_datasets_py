@@ -1150,17 +1150,7 @@ def _normalized_legal_ir(
         == LEGAL_IR_PROOF_CARRYING_ARTIFACT_SCHEMA_VERSION
     ):
         proof_artifact = LegalIRProofCarryingArtifact.from_dict(_mapping(payload))
-        validation = validate_legal_ir_proof_carrying_artifact(
-            proof_artifact,
-            policy={
-                "require_build_manifest": False,
-                "require_hammer_guidance": False,
-                "require_hammer_receipts": False,
-                "require_source_map": False,
-                "require_source_traceability": False,
-                "require_translation_records": False,
-            },
-        )
+        validation = validate_legal_ir_proof_carrying_artifact(proof_artifact)
         payload = {
             **proof_artifact.to_dict(),
             "legal_ir_outputs": proof_artifact.legal_ir_outputs,

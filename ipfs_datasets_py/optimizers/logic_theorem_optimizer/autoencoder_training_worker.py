@@ -2983,10 +2983,23 @@ REVIEWED_GENERATION_CONTEXT_SOURCE_PROFILE = "reviewed-source-with-training-cont
 REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE = "reviewed-source-with-shared-training-context/v1"
 REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V2 = "reviewed-source-with-shared-training-context/v2"
 REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V3 = "reviewed-source-with-shared-training-context/v3"
+REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V4 = "reviewed-source-with-shared-training-context/v4"
+_REVIEWED_GENERATION_SHARED_SOURCE_PROFILES = frozenset({
+    REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE,
+    REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V2,
+    REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V3,
+    REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V4,
+})
 REVIEWED_GENERATION_CONTEXT_PROFILE = "reviewed-decoder-training-context/v1"
 REVIEWED_GENERATION_CONTEXT_MAX_RECORDS = 32
 REVIEWED_GENERATION_CONTEXT_MAX_BYTES = 16 * 1024
 REVIEWED_GENERATION_CONTEXT_MAX_TOKENS = 4096  # Includes its own BOS/EOS; no extra full-source allowance.
+REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE = "builtin-llama-shared-prefix-kv/v1"
+_LLAMA_CACHE_GENERATION_PROFILES = {
+    "builtin-llama-dynamic-kv/v1", REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE,
+}
+_SHARED_PREFIX_MIN_TOKENS = 1024
+_SHARED_PREFIX_MAX_CACHE_BYTES = 128 * 1024**2
 REVIEWED_QWEN2_CONTEXT_BUDGET_PROFILE = "qwen2-full-context-8192/v1"
 REVIEWED_QWEN2_FIELD_LAYOUTS_PROFILE = "qwen2-chatml-field-layouts/v1"
 _REVIEWED_QWEN2_CHATML_PROFILES = frozenset({"qwen2-chatml-complete-legal-ir/v1", REVIEWED_QWEN2_FIELD_LAYOUTS_PROFILE})
@@ -2996,7 +3009,7 @@ REVIEWED_QWEN2_EXPANDED_CONTEXT_MAX_TOKENS = 16384
 
 
 def _reviewed_generation_context_wire(source, query_identifiers):
-    from ...logic.autoformal.training_cycle_inputs import _reviewed_wire
+    from ...logic.autoformal import training_cycle_inputs as inputs
     # This validates transport, never review/exposure/context policy.
     # Complete TRAIN canonical_ir values are permitted DATA here;
     # only an admitted caller may decide that a model can use them.
@@ -3004,18 +3017,20 @@ def _reviewed_generation_context_wire(source, query_identifiers):
                        "source_binding", "selection_context", "context"}:
         raise TrainingJobValidationError("closed six-key context generation source required")
     context = source["context"]
-    shorttag = source.get("profile") == REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V2
-    keylayout = source.get("profile") == REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V3
-    shared = keylayout or shorttag or source.get("profile") == REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE
+    source_profile = source.get("profile")
+    shared = type(source_profile) is str and source_profile in _REVIEWED_GENERATION_SHARED_SOURCE_PROFILES
     if shared:
         # Explicit opt-in DATA transport. The codec bounds canonical expansion
         # before allocation; all record/leakage checks below use expanded data.
         # This profile grants no admission, context-use or execution authority.
-        from ...logic.autoformal.training_cycle_inputs import unpack_reviewed_context_json_v1, unpack_reviewed_context_json_v2, unpack_reviewed_context_json_v3
+        unpack_context = {
+            REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE: inputs.unpack_reviewed_context_json_v1,
+            REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V2: inputs.unpack_reviewed_context_json_v2,
+            REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V3: inputs.unpack_reviewed_context_json_v3,
+            REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V4: inputs.unpack_reviewed_context_json_v4,
+        }[source_profile]
         try:
-            expanded = (unpack_reviewed_context_json_v3(context) if keylayout else
-                        unpack_reviewed_context_json_v2(context) if shorttag
-                        else unpack_reviewed_context_json_v1(context))
+            expanded = unpack_context(context)
         except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError) as error:
             raise TrainingJobValidationError("bounded canonical shared context DATA required") from error
         if type(expanded) is not dict or set(expanded) != {"permitted", "retrieved"}:
@@ -3033,8 +3048,8 @@ def _reviewed_generation_context_wire(source, query_identifiers):
     try:
         # Existing ordinary-JSON owner checks finite values, UTF8,
         # string keys, depth/node bounds, and refuses custom objects.
-        _reviewed_wire(source)
-        raw = _reviewed_wire(source["context"] if shared else context)
+        inputs._reviewed_wire(source)
+        raw = inputs._reviewed_wire(source["context"] if shared else context)
     except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError) as error:
         raise TrainingJobValidationError("ordinary finite UTF8 context JSON required") from error
     if len(raw) > REVIEWED_GENERATION_CONTEXT_MAX_BYTES:
@@ -3816,7 +3831,7 @@ class TorchReviewedDecoderBackend:
         return result
 
     @contextmanager
-    def _preserve_readonly_state(self, *, projected_model):
+    def _preserve_readonly_state(self, *, projected_model, _guard_prefix_epoch=False):
         """Reuse generation custody for read-only operations; cleanup must verify.
 
         Caller-owned admission remains external. Snapshots are not checkpoints
@@ -3858,13 +3873,59 @@ class TorchReviewedDecoderBackend:
                     tuple(tuple(id(value) for value in group["params"])
                           for group in optimizer_owner.param_groups))
         original_owner_identity = owner_identity()
+        state = (device, owner_identity, original_owner_identity)
+        if _guard_prefix_epoch:
+            prefix_config = model_owner.config
+            prefix_config_state = copy.deepcopy(vars(prefix_config))
+            config_owners = tuple(module for module, _ in modes
+                                  if getattr(module, "config", None) is prefix_config)
+            torch_settings = (torch.get_num_threads(), torch.get_float32_matmul_precision())
+
+            def forward_controls(module):
+                # Eager Llama also reads per-layer values such as attention
+                # scaling and norm epsilon directly, outside its config.
+                return {name: value for name, value in vars(module).items()
+                        if name != "training" and not name.startswith("_")
+                        and (type(value) in (str, int, bool, float, type(None)) or callable(value))}
+
+            layer_controls = tuple((module, forward_controls(module)) for module, _ in modes)
+
+            def check_prefix_epoch():
+                # The donor and receiver must execute the same model, even
+                # when a live caller mutates a tensor without rebinding it.
+                if (owner_identity() != original_owner_identity
+                        or any(module.config is not prefix_config for module in config_owners)
+                        or not self._same(vars(prefix_config), prefix_config_state)
+                        or any(module.training for module, _ in modes)
+                        or any(not self._same(forward_controls(module), controls) for module, controls in layer_controls)
+                        or (torch.get_num_threads(), torch.get_float32_matmul_precision()) != torch_settings
+                        or not self._same(self._model_state(), model_state)
+                        or not all(self._same(value, saved) for value, saved in llama_buffers)
+                        or not all(self._same(value, saved) for _, _, value, saved in plain_rotary)):
+                    raise TrainingJobValidationError("shared prefix model state changed")
+
+            state += (check_prefix_epoch,)
         try:
-            yield device, owner_identity, original_owner_identity
+            yield state
         finally:
             # No optimizer update or gradient clearing is performed. Restore
             # original gradient objects and mixed per-module modes, not merely
             # the root flag; RNG restoration runs even if state loading fails.
             try:
+                if _guard_prefix_epoch:
+                    for module in config_owners:
+                        if module.config is not prefix_config:
+                            module.config = prefix_config
+                    if not self._same(vars(prefix_config), prefix_config_state):
+                        vars(prefix_config).clear()
+                        vars(prefix_config).update(prefix_config_state)
+                    for module, controls in layer_controls:
+                        current_controls = forward_controls(module)
+                        if not self._same(current_controls, controls):
+                            for name in current_controls.keys() - controls.keys():
+                                delattr(module, name)
+                            for name, value in controls.items():
+                                setattr(module, name, value)
                 state = OrderedDict(model_state["state"])
                 state._metadata = model_state["state_metadata"]
                 model_owner.load_state_dict(state, strict=True)
@@ -3894,6 +3955,12 @@ class TorchReviewedDecoderBackend:
                     torch.set_rng_state(cpu_rng)
                     if device_rng is not None:
                         torch.cuda.set_rng_state(device_rng, device=device)
+                    if _guard_prefix_epoch:
+                        threads, matmul_precision = torch_settings
+                        if torch.get_num_threads() != threads:
+                            torch.set_num_threads(threads)
+                        if torch.get_float32_matmul_precision() != matmul_precision:
+                            torch.set_float32_matmul_precision(matmul_precision)
             if owner_identity() != original_owner_identity:
                 raise TrainingJobValidationError("generation owned model/optimizer identity changed; exact restoration unavailable")
             # A custom load hook may return successfully without restoring.
@@ -3912,6 +3979,12 @@ class TorchReviewedDecoderBackend:
                 and all(module.training is training for module, training in modes)
                 and self._same(torch.get_rng_state(), cpu_rng)
                 and (device_rng is None or self._same(torch.cuda.get_rng_state(device), device_rng)))
+            if _guard_prefix_epoch:
+                restored = (restored
+                    and all(module.config is prefix_config for module in config_owners)
+                    and self._same(vars(prefix_config), prefix_config_state)
+                    and all(self._same(forward_controls(module), controls) for module, controls in layer_controls)
+                    and (torch.get_num_threads(), torch.get_float32_matmul_precision()) == torch_settings)
             if not restored or owner_identity() != original_owner_identity:
                 raise TrainingJobValidationError("generation numeric state did not restore exactly")
 
@@ -4121,7 +4194,7 @@ class TorchReviewedDecoderBackend:
                 self.target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC and self.model_profile == "builtin-qwen2-bfloat16/v1"):
             raise TrainingJobValidationError("generation codec and conditioning profile differ")
         if (type(generation_profile) is not str or generation_profile not in
-                {"full-prefix/v1", "builtin-llama-dynamic-kv/v1", "builtin-qwen2-dynamic-kv/v1"}):
+                (_LLAMA_CACHE_GENERATION_PROFILES | {"full-prefix/v1", "builtin-qwen2-dynamic-kv/v1"})):
             raise TrainingJobValidationError("closed explicit generation profile required")
         if (type(conditioning_profile) is not str or conditioning_profile not in
                 ({"raw-source-bos/v1", "chatml-complete-legal-ir/v1", REVIEWED_DIGEST_OMITTED_CHATML_PROFILE} | _REVIEWED_QWEN2_CHATML_PROFILES)):
@@ -4145,13 +4218,15 @@ class TorchReviewedDecoderBackend:
                 raise TrainingJobValidationError("finite positive per-row generation time budget required")
         qwen2_chatml = conditioning_profile in (_REVIEWED_QWEN2_CHATML_PROFILES | {REVIEWED_DIGEST_OMITTED_CHATML_PROFILE})
         chatml = qwen2_chatml or conditioning_profile == "chatml-complete-legal-ir/v1"
-        cached_llama = generation_profile in {"builtin-llama-dynamic-kv/v1", "builtin-qwen2-dynamic-kv/v1"}
+        share_prefix = generation_profile == REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE
+        if share_prefix and conditioning_profile != "chatml-complete-legal-ir/v1":
+            raise TrainingJobValidationError("shared prefix generation requires explicit Llama ChatML conditioning")
+        cached_llama = generation_profile in _LLAMA_CACHE_GENERATION_PROFILES or generation_profile == "builtin-qwen2-dynamic-kv/v1"
         execution_guard()
         import copy
         from collections import OrderedDict
         from ...logic.autoformal.training_cycle_inputs import (
             ReviewedDecoderInputValidationError, _reviewed_wire, _reviewed_decoder_tokens, MAX_REVIEWED_ARTIFACT_BYTES)
-        from .legal_ir_semantic_metrics import _complete_norm_payload_shape
         def bounded_source_records():
             if (type(records) is not list or not 1 <= len(records) <= 32
                     or type(self.max_sequence_tokens) is not int or not 3 <= self.max_sequence_tokens <= 262144):
@@ -4206,7 +4281,7 @@ class TorchReviewedDecoderBackend:
             type(model_owner).__module__ == "transformers.models.qwen2.modeling_qwen2" and
             type(model_owner).__qualname__ == "Qwen2ForCausalLM")
         projected_model = llama_model or qwen2_model
-        if cached_llama and ((not llama_model if generation_profile == "builtin-llama-dynamic-kv/v1" else not qwen2_model) or self.architecture != "causal_lm" or
+        if cached_llama and ((not llama_model if generation_profile in _LLAMA_CACHE_GENERATION_PROFILES else not qwen2_model) or self.architecture != "causal_lm" or
                 next(model_owner.parameters()).device.type != "cpu" or
                 next(model_owner.parameters()).dtype != torch.bfloat16 or
                 getattr(model_owner.config, "_attn_implementation", None) != "eager"):
@@ -4221,8 +4296,8 @@ class TorchReviewedDecoderBackend:
             _reviewed_builtin_llama_rotary_buffers(model_owner)
         if qwen2_model:
             _reviewed_builtin_qwen2_rotary_buffers(model_owner)
-        with self._preserve_readonly_state(projected_model=projected_model) as readonly_state:
-            device, owner_identity, original_owner_identity = readonly_state
+        with self._preserve_readonly_state(projected_model=projected_model, _guard_prefix_epoch=share_prefix) as readonly_state:
+            device, owner_identity, original_owner_identity, *prefix_epoch = readonly_state
             configuration = self._configuration()
             contract = configuration["tokenizer"]
             vocab, bos, eos = (contract[key] for key in ("vocab_size", "bos_token_id", "eos_token_id"))
@@ -4233,6 +4308,8 @@ class TorchReviewedDecoderBackend:
                 import transformers
                 from transformers.cache_utils import DynamicCache
                 legacy_cache = transformers.__version__ == "4.52.1"
+                if share_prefix and legacy_cache:
+                    raise TrainingJobValidationError("shared prefix generation requires owned DynamicLayer Llama caches")
                 if not legacy_cache:
                     from transformers.cache_utils import DynamicLayer
                 cache_layers = configuration["model_config"]["num_hidden_layers"]
@@ -4282,8 +4359,27 @@ class TorchReviewedDecoderBackend:
                                 for item in (layer.keys, layer.values))):
                             raise TrainingJobValidationError("cached Llama source/prefix tensor shape differs")
 
+            def seal_prefix(cache, tokens):
+                sealed = DynamicCache(config=model_owner.config)
+                for index, layer in enumerate(cache.layers):
+                    sealed.update(layer.keys[..., :tokens, :].detach().clone(memory_format=torch.contiguous_format),
+                                  layer.values[..., :tokens, :].detach().clone(memory_format=torch.contiguous_format), index)
+                check_cache(sealed, tokens)
+                return sealed
+
+            def check_shared_prefix(donor, sealed, tokens):
+                check_cache(sealed, tokens)
+                for previous, snapshot in zip(donor.layers, sealed.layers, strict=True):
+                    for value, reference in ((previous.keys, snapshot.keys), (previous.values, snapshot.values)):
+                        if not torch.equal(value[..., :tokens, :].contiguous().view(torch.uint8),
+                                           reference.view(torch.uint8)):
+                            raise TrainingJobValidationError("shared prefix changed before reuse")
+
             def current():
                 execution_guard()
+                if (type(self.max_sequence_tokens) is not int or
+                        self.max_sequence_tokens != configuration["max_sequence_tokens"]):
+                    raise TrainingJobValidationError("generation context limit changed after capacity check")
                 if llama_model:
                     _reviewed_builtin_llama_rotary_buffers(model_owner)
                 if qwen2_model:
@@ -4307,7 +4403,8 @@ class TorchReviewedDecoderBackend:
                 except (ValueError, UnicodeError) as error:
                     raise TrainingJobValidationError("canonical source-only generation JSON required") from error
                 context_text, transport_source = None, source
-                if type(source) is dict and source.get("profile") in {REVIEWED_GENERATION_CONTEXT_SOURCE_PROFILE, REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE, REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V2, REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V3}:
+                if type(source) is dict and source.get("profile") in (
+                        _REVIEWED_GENERATION_SHARED_SOURCE_PROFILES | {REVIEWED_GENERATION_CONTEXT_SOURCE_PROFILE}):
                     context_text = _reviewed_generation_context_wire(source, query_identifiers)
                     transport_source = {key: value for key, value in source.items() if key != "context"}
                     transport_source["profile"] = "reviewed-source-selection-context/v2"
@@ -4362,15 +4459,30 @@ class TorchReviewedDecoderBackend:
                 if used > self.max_sequence_tokens:
                     raise TrainingJobValidationError("full generation budget exceeds actual decoder context; truncation forbidden")
                 current()
+            outgoing_prefixes = [0] * len(owned)
+            if share_prefix:
+                frames = [framed_sources[row["id"]] for row in owned]
+                # Each position adds one BF16 key and value per head/layer.
+                # Allow one extra layer pair while copying and validating.
+                max_prefix = _SHARED_PREFIX_MAX_CACHE_BYTES // (4 * cache_heads * cache_dim * (cache_layers + 1))
+                for index, (left, right) in enumerate(zip(frames, frames[1:])):
+                    # Leave a token for the receiving row's own logits.
+                    limit = min(len(left), len(right) - 1, max_prefix)
+                    prefix = next((i for i in range(limit) if left[i] != right[i]), limit)
+                    if prefix >= _SHARED_PREFIX_MIN_TOKENS:
+                        outgoing_prefixes[index] = prefix
             self.model.train(False)
             current()
             results = []
+            sealed_prefix, sealed_tokens, cache_tokens = None, 0, 0
             with torch.no_grad():
-                for row in owned:
+                for row, outgoing_prefix in zip(owned, outgoing_prefixes, strict=True):
                     source = framed_sources[row["id"]] if chatml else row["source_token_ids"]
                     generated = [bos]
                     generation_started = time.monotonic() if max_generation_seconds is not None else None
-                    if cached_llama:
+                    waiting_prefix, waiting_tokens = sealed_prefix, sealed_tokens
+                    sealed_prefix, sealed_tokens, seeded_tokens = None, 0, 0
+                    if cached_llama and waiting_prefix is None:
                         cache = DynamicCache() if legacy_cache else DynamicCache(config=model_owner.config)
                         check_cache(cache, 0)
                     reason, outcome, candidate, text = "output_limit_without_eos", "incomplete", None, None
@@ -4380,10 +4492,25 @@ class TorchReviewedDecoderBackend:
                                 time.monotonic() - generation_started >= max_generation_seconds):
                             reason = "generation_time_limit_without_eos"
                             break
+                        first_forward = len(generated) == 1
                         if cached_llama:
-                            prior_tokens = 0 if len(generated) == 1 else len(source) + len(generated) - 1 - input_offset
+                            if waiting_prefix is not None:
+                                check_cache(cache, cache_tokens)
+                                check_shared_prefix(cache, waiting_prefix, waiting_tokens)
+                                cache, waiting_prefix = waiting_prefix, None
+                                seeded_tokens = waiting_tokens
+                            guarded_prefill = share_prefix and first_forward and (seeded_tokens or outgoing_prefix)
+                            if seeded_tokens or guarded_prefill:
+                                # A later continuation still consumes the
+                                # transferred K/V, even after the suffix ran.
+                                prefix_epoch[0]()
+                                if (max_generation_seconds is not None and
+                                        time.monotonic() - generation_started >= max_generation_seconds):
+                                    reason = "generation_time_limit_without_eos"
+                                    break
+                            prior_tokens = seeded_tokens if first_forward else len(source) + len(generated) - 1 - input_offset
                             check_cache(cache, prior_tokens)
-                            step_input = source + generated[input_offset:] if prior_tokens == 0 else generated[-1:]
+                            step_input = source[seeded_tokens:] + generated[input_offset:] if first_forward else generated[-1:]
                             input_ids = torch.tensor([step_input], dtype=torch.long, device=device)
                             arguments = {"input_ids": input_ids,
                                 "attention_mask": torch.ones((1, len(source) + len(generated) - input_offset), dtype=torch.long, device=device),
@@ -4402,12 +4529,23 @@ class TorchReviewedDecoderBackend:
                             # avoid retaining sequence-by-vocabulary logits.
                             arguments["logits_to_keep"] = 1
                         output = self.model(**arguments)
+                        del arguments
+                        if cached_llama and (seeded_tokens or guarded_prefill):
+                            prefix_epoch[0]()
+                            if first_forward and outgoing_prefix:
+                                if getattr(output, "past_key_values", None) is not cache:
+                                    raise TrainingJobValidationError("native cached Llama producer replaced owned cache")
+                                check_cache(cache, len(source))
+                                sealed_prefix = seal_prefix(cache, outgoing_prefix)
+                                sealed_tokens = outgoing_prefix
                         current()
                         if cached_llama:
                             if getattr(output, "past_key_values", None) is not cache:
                                 raise TrainingJobValidationError("native cached Llama producer replaced owned cache")
-                            check_cache(cache, len(source) + len(generated) - input_offset)
+                            cache_tokens = len(source) + len(generated) - input_offset
+                            check_cache(cache, cache_tokens)
                         logits = getattr(output, "logits", None)
+                        del output
                         positions = (1 if projected_model else len(generated) if self.architecture == "encoder_decoder"
                                      else len(source) + len(generated))
                         if (not torch.is_tensor(logits) or not torch.is_floating_point(logits)
@@ -4452,17 +4590,12 @@ class TorchReviewedDecoderBackend:
                                         if self.target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC:
                                             from ...logic.autoformal.training_cycle_inputs import assemble_reviewed_decoder_digest_omitted_target
                                             value = assemble_reviewed_decoder_digest_omitted_target(text, target_codec=self.target_codec)
-                                            valid = True
                                         else:
-                                            value = _parse_json(text.encode("utf-8"))
-                                            valid = (_json_bytes(value).decode("utf-8") == text
-                                                     and _complete_norm_payload_shape(value))
+                                            value = _reviewed_decoder_complete_norm_output(text)
                                     except (ValueError, TypeError, UnicodeError, RecursionError):
-                                        valid = False
-                                    if valid:
-                                        reason, outcome, candidate = None, "complete", value
-                                    else:
                                         reason, outcome = "invalid_complete_norm_json", "invalid"
+                                    else:
+                                        reason, outcome, candidate = None, "complete", value
                             break
                     results.append({"id": row["id"], "unit_id": row["unit_id"], "outcome": outcome,
                                     "candidate": candidate, "generated_token_ids": list(generated),
@@ -4472,6 +4605,19 @@ class TorchReviewedDecoderBackend:
 
 
 __all__ += ["ReviewedPretrainedTokenizer", "TorchReviewedDecoderBackend"]
+
+
+def _reviewed_decoder_complete_norm_output(text):
+    """Decode the full target wire accepted by the existing producer transport."""
+    from ...logic.autoformal.training_cycle_inputs import _reviewed_json
+    from .legal_ir_semantic_metrics import _complete_norm_payload_shape
+
+    # A JSON escape can be lossless on the wire but decode to a non-scalar
+    # string. Validate it here before the candidate enters the batch receipt.
+    value = _reviewed_json(text.encode("utf-8"))
+    if not _complete_norm_payload_shape(value):
+        raise TrainingJobValidationError("complete reviewed norm output fields required")
+    return value
 
 
 def _reviewed_decoder_codec_terminal_body(model_wire, *, target_codec, terminal_profile):
@@ -4521,7 +4667,8 @@ def _reviewed_decoder_generation_policy(value):
         fields.add("context_budget_profile")
     if (type(value) is not dict or set(value) != fields or
             value["schema"] != ("reviewed-decoder-generation-policy/v2" if qwen2 else "reviewed-decoder-generation-policy/v1") or
-            type(value["generation_profile"]) is not str or value["generation_profile"] != ("builtin-qwen2-dynamic-kv/v1" if qwen2 else "builtin-llama-dynamic-kv/v1") or
+            type(value["generation_profile"]) is not str or value["generation_profile"] not in (
+                {"builtin-qwen2-dynamic-kv/v1"} if qwen2 else _LLAMA_CACHE_GENERATION_PROFILES) or
             type(value["conditioning_profile"]) is not str or value["conditioning_profile"] not in (_REVIEWED_QWEN2_CHATML_PROFILES if qwen2 else {"chatml-complete-legal-ir/v1"}) or
             qwen2 and (type(value["context_budget_profile"]) is not str or value["context_budget_profile"] not in {REVIEWED_QWEN2_CONTEXT_BUDGET_PROFILE, REVIEWED_QWEN2_EXPANDED_CONTEXT_BUDGET_PROFILE})):
         raise TrainingJobValidationError("closed explicit generation policy required")
@@ -4742,14 +4889,13 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         "complete source-conditioned decoder identity required")
     operation = "heldout_evaluation" if allow_heldout_evaluation else "hparam_selection"
     context_enabled = context_profile is not None
-    need(type(context_transport) is str and context_transport in {"plain_json_v1", "shared_json_v1", "shared_json_v2", "shared_json_v3"},
+    need(type(context_transport) is str and
+         (context_transport == "plain_json_v1" or context_transport in inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS),
          "explicit supported admitted context transport required")
-    shared_context = context_transport in {"shared_json_v1", "shared_json_v2", "shared_json_v3"}
-    need(not qwen2_generation or context_profile is None or context_transport in {"shared_json_v2", "shared_json_v3"},
-         "Qwen2 reviewed rich context requires explicit lossless shared_json_v2 or shared_json_v3 transport")
-    shared_schema = (inputs.REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V3 if context_transport == "shared_json_v3" else
-                     inputs.REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V2 if context_transport == "shared_json_v2"
-                     else inputs.REVIEWED_SHARED_CONTEXT_JSON_SCHEMA)
+    shared_schema = inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS.get(context_transport)
+    shared_context = shared_schema is not None
+    need(not qwen2_generation or context_profile is None or (shared_context and context_transport != "shared_json_v1"),
+         "Qwen2 reviewed rich context requires explicit lossless shared context v2 or later")
     need(not shared_context or (_admission_version == "v3" and context_enabled and allow_heldout_evaluation),
          "shared context requires explicit admission V3 heldout rich TRAIN route")
     logical_context_bytes = (inputs.REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES if shared_context
@@ -4879,12 +5025,27 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
             need(value["schema"] == structured.AGGREGATE_CONTEXT_V4_SCHEMA
                  and type(value["components"]) is list and 1 <= len(value["components"]) <= 32,
                  "explicit complete aggregate TRAIN component contract required")
+            components = []
             for component in value["components"]:
-                need(type(component) is dict and set(component) == {
-                    "admission_id", "binding", "training_rows", "admission_inputs", "exposure_records"}
-                     and type(component["binding"]) is consumer.ReviewedSourceSpanConsumerBinding
+                need(type(component) is dict
+                     and type(component.get("binding")) is consumer.ReviewedSourceSpanConsumerBinding
                      and consumer._reviewed_binding_version(component["binding"]) == "v3",
                      "aggregate context retains existing complete V3 TRAIN bindings")
+                receipt = component["binding"].receipt()
+                committed = receipt.get("bound_component_inputs_sha256")
+                component_fields = {"admission_id", "binding", "training_rows", "admission_inputs", "exposure_records"}
+                if committed is not None:
+                    component_fields |= structured._RICH_SOURCE_REPLAY_FIELDS
+                need(set(component) == component_fields, "exact aggregate TRAIN component source replay required")
+                structured._check_rich_source_replay(consumer, component.get("bound_component_inputs"),
+                    component.get("expected_bound_component_inputs_sha256"), committed)
+                # The canonical binding receipt already commits the complete
+                # source replay. Its evidence stays outside decoder arguments.
+                components.append({"admission_id": component["admission_id"],
+                    "binding_receipt_sha256": _digest(wire(receipt)),
+                    "training_rows_sha256": _digest(wire(component["training_rows"])),
+                    "admission_inputs_sha256": consumer.reviewed_admission_inputs_sha256(component["admission_inputs"]),
+                    "exposure_records_sha256": _digest(wire(component["exposure_records"]))})
         else:
             need(type(value["binding"]) is consumer.ReviewedSourceSpanConsumerBinding,
                  "existing complete TRAIN consumer binding required")
@@ -4894,12 +5055,6 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         need(wire(value["split_manifest"]) == wire(manifest_copy),
              "query and TRAIN context require the same complete split manifest")
         if aggregate_context:
-            components = [{"admission_id": item["admission_id"],
-                "binding_receipt_sha256": _digest(wire(item["binding"].receipt())),
-                "training_rows_sha256": _digest(wire(item["training_rows"])),
-                "admission_inputs_sha256": consumer.reviewed_admission_inputs_sha256(item["admission_inputs"]),
-                "exposure_records_sha256": _digest(wire(item["exposure_records"]))}
-                for item in value["components"]]
             commitment = {"schema": "reviewed-decoder-rich-context-inputs/v4", "profile": context_profile,
                 "components": components,
                 "split_manifest_sha256": _digest(wire(value["split_manifest"])),
@@ -4931,10 +5086,10 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                  "rich context implementation changed")
         if replay:
             if aggregate_context:
-                payload = structured.consume_reviewed_contexts_v4(**value,
+                payload = structured._prepare_reviewed_contexts_v4(**value,
                     expected_query_rows_sha256=commitment["query_rows_sha256"],
                     expected_retrieval_rows_sha256=commitment["retrieval_rows_sha256"],
-                    consumer=lambda complete: complete, max_context_bytes=logical_context_bytes,
+                    max_context_bytes=logical_context_bytes,
                     heldout_evaluation=first_review["heldout_evaluation"])
                 need(payload["schema"] == structured.AGGREGATE_CONTEXT_V4_SCHEMA
                      and payload["examples_are_complete"] is True,

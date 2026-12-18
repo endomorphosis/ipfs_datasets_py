@@ -901,3 +901,39 @@ def test_graph_route_retains_selected_document_across_callbacks(change):
     assert selected.metadata == pins
     assert result.hammer_result.goal.metadata["document_hash"] == pins["document_hash"]
     assert result.hammer_result.goal.metadata["triple_index"] == 1
+
+
+@pytest.mark.parametrize("field, value", [
+    ("obligation_id", "unrelated"), ("input_formula_id", "another"),
+    ("formula_id", "another"), ("itp_statement", "True"),
+    ("lean_imports", "import A"), ("itp_system", "coq"),
+])
+@pytest.mark.parametrize("when", ["entry", "return"])
+def test_direct_router_preserves_selected_goal_across_callback(field, value, when):
+    obligation = _obligation(itp_system="lean", lean_statement="p → p", lean_imports="import B")
+    goal = _goal(obligation)
+    goal.metadata.update(obligation.metadata)
+    calls = []
+
+    def change_goal(item):
+        if field == "itp_system":
+            item.itp_system = value
+        else:
+            item.metadata[field] = value
+
+    def accept(request):
+        calls.append(request.goal.statement)
+        if when == "return":
+            change_goal(request.goal)
+        return ProofRouteOutcome(ProofRouteStatus.PROVED, ProofTrustLevel.DETERMINISTIC)
+
+    router = LegalIRProofRouter(
+        HammerPipeline(backends=[]),
+        policy=ProofRoutingPolicy(required_trust="deterministic", enabled_routes=("deterministic_syntax",)),
+        route_runners={"deterministic_syntax": accept},
+    )
+    if when == "entry":
+        change_goal(goal)
+    with pytest.raises(ValueError, match="selected obligation"):
+        router.route(obligation, goal, ())
+    assert len(calls) == int(when == "return")

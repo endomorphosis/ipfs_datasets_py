@@ -34,16 +34,18 @@ def _identity(value):
     return value
 
 
-def _codec(codec):
+def _snapshot_codec(codec):
     _require(type(codec) is dict and set(codec) == {"schema", "target_vocabulary"}
              and codec["schema"] == "typed-json-lexical/v1", "exact typed JSON lexical codec required")
-    vocabulary = codec["target_vocabulary"]
-    _require(type(vocabulary) is list and 4 <= len(vocabulary) <= 4096
-             and vocabulary[:3] == ["<pad>", "<bos>", "<eos>"]
+    offered = codec["target_vocabulary"]
+    _require(type(offered) is list and 4 <= len(offered) <= 4096, "bounded ordered codec vocabulary required")
+    vocabulary = list(offered)
+    _require(4 <= len(vocabulary) <= 4096 and vocabulary[:3] == ["<pad>", "<bos>", "<eos>"]
              and all(type(token) is str and 0 < len(token) <= 16384 for token in vocabulary)
              and len(set(vocabulary)) == len(vocabulary), "bounded ordered codec vocabulary required")
-    _require(len(fidelity._raw(codec)) <= 4 * 1024 * 1024, "codec exceeds byte bound")
-    return vocabulary
+    captured = {"schema": "typed-json-lexical/v1", "target_vocabulary": vocabulary}
+    _require(len(fidelity._raw(captured)) <= 4 * 1024 * 1024, "codec exceeds byte bound")
+    return captured
 
 
 def _predictions(predictions):
@@ -80,9 +82,14 @@ def inspect_contextual_legal_predictions(predictions, *, codec, output_limit=512
     canonical form is an additional observation, never a replacement for the
     original ordered model output.
     """
+    return _inspect_captured_predictions(
+        _predictions(predictions), codec=_snapshot_codec(codec), output_limit=output_limit,
+    )
+
+
+def _inspect_captured_predictions(rows, *, codec, output_limit):
     _require(type(output_limit) is int and 4 <= output_limit <= 512, "bounded explicit output limit required")
-    vocabulary = _codec(codec)
-    rows = _predictions(predictions)
+    vocabulary = codec["target_vocabulary"]
     observed = []
     for prediction in rows:
         evidence = fidelity._prediction(prediction, vocabulary, output_limit)
@@ -130,8 +137,13 @@ def score_contextual_legal_predictions(references, predictions, *, codec, output
     for row in references:
         _require(type(row) is dict and {"id", "target", "clause_count"} <= set(row)
                  and set(row) <= allowed, "closed separate IR reference row required")
-    inspected = inspect_contextual_legal_predictions(predictions, codec=codec, output_limit=output_limit)
-    report = fidelity.score_predictions(deepcopy(references), _predictions(predictions), codec=deepcopy(codec),
+    # Inspection and scoring must describe the same retained inputs even
+    # when an observer refreshes the caller's rows during validation.
+    references = deepcopy(references)
+    predictions = _predictions(predictions)
+    codec = _snapshot_codec(codec)
+    inspected = _inspect_captured_predictions(predictions, codec=codec, output_limit=output_limit)
+    report = fidelity.score_predictions(references, predictions, codec=codec,
         validate_rule=_validate_rule, output_limit=output_limit,
         validator_id="CanonicalRule@CanonicalRoundTripIR@1")
     indexed = {row["id"]: row for row in inspected["rows"]}

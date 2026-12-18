@@ -3012,6 +3012,32 @@ def test_reviewed_generation_rechecks_guard_and_source_after_forward(monkeypatch
     assert torch.equal(rng, torch.get_rng_state()) and backend.model.training is True
 
 
+@pytest.mark.parametrize("when", ["before_forward", "after_forward"])
+def test_reviewed_generation_rejects_context_limit_drift_after_full_preflight(monkeypatch, when):
+    torch, backend, training = _torch_reviewed_backend_fixture("causal_lm")
+    source = _reviewed_generation_source_records(training)
+    source_length = len(source[0]["source_token_ids"])
+    requested_output = 3
+    changed_limit = source_length + 1
+    assert changed_limit < source_length + requested_output <= backend.max_sequence_tokens
+    calls = _reviewed_generation_script(monkeypatch, torch, backend, source,
+                                        [backend.tokenizer.eos_token_id])
+    original_rng = torch.get_rng_state().clone()
+    changes = []
+
+    def guard():
+        if not changes and not backend.model.training and (when == "before_forward" or calls):
+            backend.max_sequence_tokens = changed_limit
+            changes.append(changed_limit)
+
+    with pytest.raises(worker.TrainingJobValidationError, match="generation context limit changed"):
+        backend.generate_batch(source, max_output_tokens=requested_output, execution_guard=guard)
+    assert changes == [changed_limit]
+    assert len(calls) == int(when == "after_forward")
+    assert backend._optimizer_steps == 0 and backend.model.training is True
+    assert torch.equal(torch.get_rng_state(), original_rng)
+
+
 @pytest.mark.parametrize("fault", ["target", "prefix", "bool_id", "source_mismatch", "context_limit", "guard"])
 def test_reviewed_generation_refuses_target_or_invalid_source_before_forward(fault):
     torch, backend, training = _torch_reviewed_backend_fixture()
@@ -6675,6 +6701,34 @@ def test_reviewed_generation_llama_dynamic_cache_matches_nonzero_native_prefix_a
         universal_logit_or_greedy_equivalence_claimed=False, exact_state_restored=True), indent=2)+"\n")
 
 
+def test_reviewed_generation_llama_dynamic_cache_is_released_before_next_row_prefill():
+    import weakref
+
+    backend = _reviewed_chatml_llama_fixture().backend
+    record = _reviewed_local_loader_source_record(backend.tokenizer)
+    records = [
+        dict(record, id=f"fixture:cache-prefill:{index}", unit_id=f"fixture:cache-unit:{index}")
+        for index in range(2)
+    ]
+    cache_refs = []
+
+    def observe_prefill(module, args, kwargs):
+        cache = kwargs["past_key_values"]
+        assert cache.get_seq_length() == 0
+        if cache_refs:
+            assert cache_refs[-1]() is None, "previous row cache is alive at the next row prefill"
+        cache_refs.append(weakref.ref(cache))
+
+    hook = backend.model.register_forward_pre_hook(observe_prefill, with_kwargs=True)
+    try:
+        results = backend.generate_batch(records, max_output_tokens=2, execution_guard=lambda: None,
+            generation_profile="builtin-llama-dynamic-kv/v1")
+    finally:
+        hook.remove()
+    assert [result["id"] for result in results] == [row["id"] for row in records]
+    assert len(cache_refs) == 2 and all(ref() is None for ref in cache_refs)
+
+
 @pytest.mark.parametrize("profile", [None, False, "", "builtin-llama-dynamic-kv/v2"])
 def test_reviewed_generation_llama_dynamic_cache_invalid_profile_is_data_only(monkeypatch, profile):
     import builtins
@@ -6685,6 +6739,9 @@ def test_reviewed_generation_llama_dynamic_cache_invalid_profile_is_data_only(mo
         return original(name,*args,**kwargs)
     monkeypatch.setattr(builtins,"__import__",guarded)
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.target_codec = "complete-reviewed-norm-json/v2"
+    backend.training_conditioning_profile = None
+    backend.model_profile = "builtin-llama-bfloat16/v1"
     with pytest.raises(worker.TrainingJobValidationError, match="generation profile"):
         backend.generate_batch([], max_output_tokens=8, execution_guard=lambda: pytest.fail("invalid profile reached guard"),
             generation_profile=profile)
@@ -6946,6 +7003,9 @@ def test_reviewed_generation_chatml_invalid_profile_is_data_only(monkeypatch, pr
         return original(name, *args, **kwargs)
     monkeypatch.setattr(builtins, "__import__", guarded)
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.target_codec = "complete-reviewed-norm-json/v2"
+    backend.training_conditioning_profile = None
+    backend.model_profile = "builtin-llama-bfloat16/v1"
     with pytest.raises(worker.TrainingJobValidationError, match="conditioning profile"):
         backend.generate_batch([], max_output_tokens=4, execution_guard=lambda: pytest.fail("guard called"),
             conditioning_profile=profile)
@@ -7005,6 +7065,186 @@ def test_reviewed_generation_chatml_matches_independent_native_frame_and_greedy_
                 assert call["positions"] == ([list(range(len(frame)))] if step==0 else [[len(prefix)-1]])
     after = backend.snapshot_checkpoint()
     assert before==after and all(module.training is training for module, training in modes)
+
+
+@pytest.fixture
+def reviewed_llama_shared_prefix_fixture():
+    import transformers
+
+    if transformers.__version__ == "4.52.1":
+        pytest.skip("shared prefix generation requires the modern Llama DynamicCache layout")
+    return _reviewed_chatml_llama_fixture()
+
+
+def _reviewed_llama_shared_prefix_rows(fixture, prefix_tokens, variants):
+    tokenizer = fixture.backend.tokenizer
+
+    def record(variant, padding, index):
+        row = _reviewed_local_loader_source_record(tokenizer)
+        source = json.loads(row["source_wire"])
+        source["governing_context"]["instrument_id"] = "fixture:" + "x" * padding + variant
+        row.update(id=f"fixture:shared-prefix:{index}", unit_id=f"fixture:shared-prefix-unit:{index}",
+            source_wire=worker._json_bytes(source).decode("utf-8"))
+        row["source_token_ids"] = [tokenizer.bos_token_id, *tokenizer.encode(row["source_wire"]),
+            tokenizer.eos_token_id]
+        return row
+
+    def frame(row):
+        return _reviewed_chatml_native_test_frame(fixture.frontend, row["source_wire"])
+
+    unpadded = [frame(record(variant, 0, index)) for index, variant in enumerate("AB")]
+    first_difference = next(index for index, (left, right) in enumerate(zip(*unpadded, strict=True)) if left != right)
+    padding = prefix_tokens - first_difference
+    assert 0 < padding < 500
+    rows = [record(variant, padding, index) for index, variant in enumerate(variants)]
+    frames = [frame(row) for row in rows]
+    assert frames[0][:prefix_tokens] == frames[1][:prefix_tokens]
+    assert frames[0][prefix_tokens] != frames[1][prefix_tokens]
+    return rows, frames
+
+
+@pytest.mark.parametrize(("prefix_tokens", "variants", "reuse"), [
+    pytest.param(1024, "ABB", True, id="eligible-and-identical"),
+    pytest.param(1023, "ABA", False, id="short-and-nonadjacent"),
+])
+def test_reviewed_generation_llama_shared_prefix_matches_complete_adjacent_frames(
+        reviewed_llama_shared_prefix_fixture, prefix_tokens, variants, reuse):
+    import weakref
+
+    fixture = reviewed_llama_shared_prefix_fixture
+    backend = fixture.backend
+    rows, frames = _reviewed_llama_shared_prefix_rows(fixture, prefix_tokens, variants)
+    before = backend.snapshot_checkpoint()
+    observed, cache_refs = [], []
+
+    def observe(module, args, kwargs):
+        cache = kwargs["past_key_values"]
+        cache_index = next((index for index, ref in enumerate(cache_refs) if ref() is cache), None)
+        if cache_index is None:
+            cache_index = len(cache_refs)
+            cache_refs.append(weakref.ref(cache))
+        observed.append(dict(cache_index=cache_index, prior=cache.get_seq_length(),
+            ids=kwargs["input_ids"].tolist(), mask=kwargs["attention_mask"].tolist(),
+            positions=kwargs["position_ids"].tolist()))
+
+    def run(records, generation_profile):
+        observed.clear()
+        cache_refs.clear()
+        result = backend.generate_batch(records, max_output_tokens=3, execution_guard=lambda: None,
+            generation_profile=generation_profile, conditioning_profile="chatml-complete-legal-ir/v1")
+        assert len(cache_refs) == len(records) and all(ref() is None for ref in cache_refs)
+        return result, observed[:]
+
+    def check_calls(calls, full_frames, results, prefix_offsets):
+        assert len(calls) == 2 * len(full_frames)
+        for index, (frame, result, offset) in enumerate(zip(full_frames, results, prefix_offsets, strict=True)):
+            prefill, decode = calls[2 * index:2 * index + 2]
+            tokens = result["generated_token_ids"]
+            assert len(tokens) == 3 and tokens[0] == backend.tokenizer.bos_token_id
+            assert prefill == dict(cache_index=index, prior=offset, ids=[frame[offset:]],
+                mask=[[1] * len(frame)], positions=[list(range(offset, len(frame)))])
+            assert decode == dict(cache_index=index, prior=len(frame), ids=[[tokens[1]]],
+                mask=[[1] * (len(frame) + 1)], positions=[[len(frame)]])
+
+    hook = backend.model.register_forward_pre_hook(observe, with_kwargs=True)
+    try:
+        expected, historical_prefills = run(rows, "builtin-llama-dynamic-kv/v1")
+        actual, shared_prefixes = run(rows, "builtin-llama-shared-prefix-kv/v1")
+        cold, cold_prefill = run(rows[-1:], "builtin-llama-shared-prefix-kv/v1")
+    finally:
+        hook.remove()
+
+    assert actual == expected and cold == expected[-1:]
+    offsets = [0, prefix_tokens, len(frames[2]) - 1] if reuse else [0, 0, 0]
+    check_calls(historical_prefills, frames, expected, [0, 0, 0])
+    check_calls(shared_prefixes, frames, actual, offsets)
+    check_calls(cold_prefill, frames[-1:], cold, [0])
+    assert backend.snapshot_checkpoint() == before
+
+
+@pytest.mark.parametrize(("damage", "after_receiver_prefill", "message"), [
+    pytest.param("cache", False, "shared prefix changed", id="donor-keys"),
+    pytest.param("weight", False, "shared prefix model state changed", id="model-weights"),
+    pytest.param("scaling", False, "shared prefix model state changed", id="attention-scaling"),
+    pytest.param("weight", True, "shared prefix model state changed", id="receiver-model-weights"),
+])
+def test_reviewed_generation_llama_shared_prefix_refuses_mutation_after_prefill(
+        reviewed_llama_shared_prefix_fixture, damage, after_receiver_prefill, message):
+    import weakref
+
+    fixture = reviewed_llama_shared_prefix_fixture
+    backend = fixture.backend
+    prefix_tokens = 1024
+    rows, frames = _reviewed_llama_shared_prefix_rows(fixture, prefix_tokens, "AB")
+    before = backend.snapshot_checkpoint()
+    donor_ref = None
+    attention = backend.model.model.layers[0].self_attn
+    original_scaling = attention.scaling
+    guards_after_prefill = 0
+    mutations, forward_positions = [], []
+
+    def observe(module, args, kwargs):
+        nonlocal donor_ref
+        forward_positions.append(int(kwargs["position_ids"][0, 0]))
+        if len(forward_positions) == 1:
+            donor_ref = weakref.ref(kwargs["past_key_values"])
+
+    def mutate():
+        nonlocal guards_after_prefill
+        if donor_ref is None or mutations:
+            return
+        guards_after_prefill += 1
+        ready = (forward_positions[-1] == prefix_tokens if after_receiver_prefill
+                 else guards_after_prefill == 2)
+        if not ready:
+            return
+        with fixture.torch.no_grad():
+            if damage == "cache":
+                cache = donor_ref()
+                assert cache is not None
+                cache.layers[0].keys[..., 0, :].add_(1)
+            elif damage == "scaling":
+                attention.scaling = 0.0
+            else:
+                next(backend.model.parameters()).data.view(-1)[0].add_(1)
+        mutations.append(damage)
+
+    hook = backend.model.register_forward_pre_hook(observe, with_kwargs=True)
+    try:
+        with pytest.raises(worker.TrainingJobValidationError, match=message):
+            backend.generate_batch(rows, max_output_tokens=3, execution_guard=mutate,
+                generation_profile="builtin-llama-shared-prefix-kv/v1",
+                conditioning_profile="chatml-complete-legal-ir/v1")
+    finally:
+        hook.remove()
+    assert mutations == [damage]
+    if after_receiver_prefill:
+        assert forward_positions == [0, len(frames[0]), prefix_tokens]
+    else:
+        assert forward_positions in ([0], [0, len(frames[0])])
+    assert attention.scaling == original_scaling
+    assert backend.snapshot_checkpoint() == before
+
+
+def test_reviewed_generation_llama_shared_prefix_requires_v1_chatml():
+    import transformers
+
+    backend = _reviewed_chatml_llama_fixture().backend
+    row = _reviewed_local_loader_source_record(backend.tokenizer)
+    hook = backend.model.register_forward_pre_hook(
+        lambda *args: pytest.fail("unsupported shared prefix profile reached native forward"))
+    try:
+        with pytest.raises(worker.TrainingJobValidationError, match="shared prefix generation requires explicit Llama ChatML"):
+            backend.generate_batch([row], max_output_tokens=2, execution_guard=lambda: None,
+                generation_profile="builtin-llama-shared-prefix-kv/v1",
+                conditioning_profile="raw-source-bos/v1")
+        if transformers.__version__ == "4.52.1":
+            with pytest.raises(worker.TrainingJobValidationError, match="requires owned DynamicLayer Llama caches"):
+                backend.generate_batch([row], max_output_tokens=2, execution_guard=lambda: None,
+                    generation_profile="builtin-llama-shared-prefix-kv/v1",
+                    conditioning_profile="chatml-complete-legal-ir/v1")
+    finally:
+        hook.remove()
 
 
 def test_reviewed_generation_chatml_default_remains_raw_source_plus_bos():
@@ -8345,13 +8585,14 @@ class _AggregateV4StructuralBackend:
             generated_token_ids=[],generated_text="",reason="fictional non-neural transport abstention") for row in records]
 
 
-def _aggregate_v4_structural_factory_case(tmp_path, *, tokenizer=None, context_transport="shared_json_v2"):
+def _aggregate_v4_structural_factory_case(tmp_path, *, tokenizer=None, context_transport="shared_json_v2",
+        source_bound_training=None):
     from copy import deepcopy
     from types import SimpleNamespace
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
-    ch,options,payload=evaluation._aggregate_v4_heldout_case()
+    ch,options,payload=evaluation._aggregate_v4_heldout_case(source_bound_training=source_bound_training)
     context=options["reviewed_training_context"];state={"policy_revoked":False};policies=[]
     def artifact(name,raw):
         path=tmp_path/name;path.write_bytes(raw)
@@ -8407,6 +8648,32 @@ def test_aggregate_v4_structural_factory_retains_complete_byte_context_refusal(t
     assert producer.observation()["training_or_restore_performed"] is False
 
 
+def test_aggregate_v4_structural_factory_refuses_policy_mutation_without_public_context_consumer(
+        tmp_path, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    fixture = _aggregate_v4_structural_factory_case(tmp_path)
+    original_policy = fixture.kwargs["context_policy_guard"]
+
+    def forbid_public_consumer(*args, **kwargs):
+        pytest.fail("worker V4 replay called the public aggregate context consumer")
+
+    def mutate_after_policy(commitment):
+        original_policy(commitment)
+        fixture.context["retrieval_rows"][0]["retrieved_refs"].clear()
+
+    monkeypatch.setattr(structured, "consume_reviewed_contexts_v4", forbid_public_consumer)
+    options = dict(fixture.kwargs, context_policy_guard=mutate_after_policy)
+    with pytest.raises(worker.TrainingJobValidationError,
+                       match="fresh TRAIN context provider differs from independent commitment"):
+        worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **options)
+
+    policy, = fixture.policies
+    assert policy["context_inputs_sha256"] == options["expected_context_inputs_sha256"]
+    assert policy["rich_payload_sha256"] == fixture.evaluation._producer_digest(fixture.payload)
+    assert fixture.backend.calls == []
+
+
 @pytest.mark.parametrize("damage",["unknown-profile","no-heldout","wrong-commitment","query-revoked","checkpoint-bytes"])
 def test_aggregate_v4_structural_factory_refuses_before_backend_on_invalid_custody(tmp_path,damage):
     from copy import deepcopy
@@ -8451,6 +8718,69 @@ def _aggregate_v4_existing_public_fast_tokenizer():
     assert {key:pipeline["frontend"][key] for key in frozen["frontend"]}==frozen["frontend"]
     assert pipeline["transport"]==frozen["transport"]
     return tokenizer
+
+
+@pytest.fixture(scope="module")
+def signed_official_aggregate_training():
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+
+    case = mixed.mixed_base.__wrapped__(admission, None)
+    arguments = mixed.official_bound_mixed_case.__wrapped__(case)
+    prepared = sources.prepare_bound_norm_component_v2(**arguments)
+    return case, {"report": prepared, "expected_report_sha256": mixed.norm.norm_review_sha256(prepared),
+                  "preparation_inputs": arguments}
+
+
+def test_aggregate_v4_decoder_replays_signed_train_and_tokenizes_complete_context(tmp_path, signed_official_aggregate_training):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    tokenizer = _aggregate_v4_existing_public_fast_tokenizer()
+    fixture = _aggregate_v4_structural_factory_case(tmp_path, tokenizer=tokenizer, context_transport="shared_json_v3",
+                                                    source_bound_training=signed_official_aggregate_training)
+    producer = worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **fixture.kwargs)
+    declarations = {"encoder": {"id": "fixture:declared-encoder", "sha256": "b" * 64},
+        "decoder": {"id": fixture.backend.identity()["backend_id"], "sha256": fixture.kwargs["model_checkpoint"].sha256}}
+    artifact = producer.evaluate(compiler_commit="fixture:signed-train-context", checkpoint_declarations=declarations)
+    assert fixture.evaluation._producer_payload(artifact)["comparison"]["outcome_counts"]["abstained"] == 3
+    records, = fixture.backend.calls
+    assert len(records) == len(fixture.options["rows"]) == 3
+    for record, reference in zip(records, fixture.options["rows"], strict=True):
+        token_ids = record["source_token_ids"]
+        assert (token_ids[0], token_ids[-1]) == (tokenizer.bos_token_id, tokenizer.eos_token_id)
+        decoded = tokenizer.decode(token_ids[1:-1])
+        assert decoded == record["source_wire"]
+        source = json.loads(decoded)
+        assert source["source_text"] == reference["source_text"]
+        observed = inputs.unpack_reviewed_context_json_v3(source["context"])
+        expected = {"permitted": [], "retrieved": fixture.options["retrieved_examples"][reference["id"]]}
+        assert observed == expected
+        assert "bound_component_inputs" not in decoded
+        assert all(example["id"] != reference["id"] for example in observed["retrieved"])
+    assert producer.observation()["last_call"]["completed"] is True
+    assert producer.observation()["training_or_restore_performed"] is False
+
+
+@pytest.mark.parametrize("damage", ["missing-replay", "stale-replay"])
+def test_aggregate_v4_decoder_refuses_incomplete_or_stale_signed_train_before_backend(
+        tmp_path, signed_official_aggregate_training, damage):
+    from copy import deepcopy
+
+    fixture = _aggregate_v4_structural_factory_case(tmp_path, source_bound_training=signed_official_aggregate_training)
+    component = fixture.context["components"][0]
+    if damage == "missing-replay":
+        del component["bound_component_inputs"]
+        message = "exact aggregate TRAIN component source replay"
+    else:
+        changed = deepcopy(component["bound_component_inputs"])
+        changed["expected_report_sha256"] = "0" * 64
+        component["bound_component_inputs"] = changed
+        message = "current bound component inputs differ from independent commitment"
+    with pytest.raises(ValueError, match=message):
+        worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **fixture.kwargs)
+    assert fixture.backend.calls == []
+    assert fixture.policies == []
 
 
 @pytest.mark.parametrize("context_transport,expected_context_tokens",[
@@ -9282,7 +9612,11 @@ def _mixed_continuation_bind_stage(fixture, tmp_path, label, parent_ref, *, kind
         return stage
     if kind in {'growth', 'corrected', 'superseded', 'readmission'}:
         old_ids = {row['id'] for row in data.rows}
-        campaign._reviewed_mixed_cycle_second_component(data)
+        additional_case = campaign._reviewed_mixed_cycle_second_component(data)
+        if kind == 'readmission':
+            additional_key = additional_case['declaration']['component_id']
+            data.options['admission_inputs'][additional_key] = campaign._mixed_reviewed_readmission_replay(
+                data, additional_case)
         rows = data.options['successor_rows']
         if kind != 'growth':
             rows = [row for row in rows if row['id'] not in old_ids]
@@ -12876,7 +13210,8 @@ def make_fake_generation_fixture(worker, script, *, max_sequence_tokens=65536):
     def configuration():
         counters['configuration_calls'] += 1
         trace.append(('fictional.configuration',))
-        return {'tokenizer': dict(contract), 'model_config': {'vocab_size': 258}}
+        return {'tokenizer': dict(contract), 'model_config': {'vocab_size': 258},
+                'max_sequence_tokens': max_sequence_tokens}
 
     def assert_pipeline(expected):
         counters['fictional_pipeline_checks'] += 1
@@ -13103,6 +13438,34 @@ class AuthoredDigestOmittedStructuralCodecTests(_authored_codec_unittest.TestCas
                     _authored_codec_inputs.assemble_reviewed_decoder_digest_omitted_target(
                         wire, target_codec=codec,
                     )
+
+
+def test_full_norm_generation_keeps_order_and_classifies_non_scalar_json_as_invalid():
+    valid = _authored_digest_omitted_formula_target()
+    valid["interpretation_id"] = "fictional:\U0001f4dc"
+    invalid_value = dict(valid, interpretation_id="fictional:\ud800")
+    invalid_key = dict(valid, assumptions=[{"\udfff": "fictional"}])
+    targets = [invalid_value, valid, invalid_key]
+    bodies = [worker._json_bytes(target) for target in targets]
+    script = [token for body in bodies for token in [*body, 257]]
+    fixture = make_fake_generation_fixture(worker, script)
+    fixture.backend.target_codec = "complete-reviewed-norm-json/v2"
+    for index in (1, 2):
+        fixture.records.append(dict(fixture.records[0], id=f"fixture:row:{index}",
+                                    unit_id=f"fixture:unit:{index}"))
+
+    rows = fixture.backend.generate_batch(
+        fixture.records, max_output_tokens=max(map(len, bodies)) + 2,
+        execution_guard=fixture.execution_guard,
+    )
+    assert [row["id"] for row in rows] == [record["id"] for record in fixture.records]
+    assert [row["outcome"] for row in rows] == ["invalid", "complete", "invalid"]
+    assert [row["candidate"] for row in rows] == [None, valid, None]
+    assert [row["reason"] for row in rows] == ["invalid_complete_norm_json", None, "invalid_complete_norm_json"]
+    assert [row["generated_text"] for row in rows] == [body.decode("ascii") for body in bodies]
+    assert [row["generated_token_ids"] for row in rows] == [[256, *body, 257] for body in bodies]
+    assert _authored_codec_inputs._reviewed_json(_authored_codec_inputs._reviewed_wire(rows)) == rows
+    assert fixture.counters["readonly_exits"] == 1
 
 
 from types import SimpleNamespace as _CodecTerminalNamespace

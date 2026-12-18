@@ -33,11 +33,15 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder impor
 
 
 def _versions(compiler: str = "compiler-proof-heads-v1") -> ProofFeedbackVersions:
+    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
+    from tests.unit.logic.legal_ir.test_proof_cache import _fictional_cache_toolchain
+
     return ProofFeedbackVersions(
         compiler_version=compiler,
         solver_toolchain_version="z3-test-v1",
         lean_toolchain_version="lean-test-v1",
         theorem_registry_version="theorems-test-v1",
+        checked_lean_toolchain_sha256=stable_digest(_fictional_cache_toolchain().to_dict()),
     )
 
 
@@ -155,6 +159,7 @@ def _bound_record(sample, suffix, *, obligation_type="exception_scope", **option
             "fictional-proof-head-exception-definition": "revision-1",
         }),
     )
+    options.setdefault("partition_key", sample.sample_id)
     fixture_record = _record(
         suffix,
         obligation_id=target.obligation_id,
@@ -309,6 +314,45 @@ def test_untrusted_stale_holdout_invalid_and_duplicate_feedback_never_train(curr
     assert autoencoder.state.applied_proof_feedback_ids == [trusted.record_id]
 
 
+def test_holdout_proof_feedback_is_evaluation_only_even_with_training_override(current_proof_sample) -> None:
+    versions = _versions()
+    record, target = _bound_record(
+        current_proof_sample,
+        "evaluation-only",
+        versions=versions,
+        partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=1.0),
+        deterministic_trusted=False,
+        route_statuses={},
+        backend_outcomes={},
+        minimal_failing_contract={
+            "contract_id": "legal-ir-view/deontic-ir/v1",
+            "failure_code": "missing_exception_scope",
+            "failing_fields": ["formulas.exceptions"],
+            "deterministic": True,
+            "evidence_id": "holdout-contract-evidence",
+        },
+    )
+    assert record.partition.value == "holdout" and target.matches(record)
+    autoencoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = autoencoder.state.to_dict()
+
+    evaluation = autoencoder.evaluate_proof_auxiliary_heads([record], expected_versions=versions)
+    assert evaluation["eligible_count"] == 1
+    assert autoencoder.state.to_dict() == before
+    targets = {target.obligation_id: target}
+    default_training = autoencoder.train_proof_auxiliary_heads(
+        [record], current_proof_targets=targets, expected_versions=versions,
+    )
+    assert default_training["skipped_holdout_count"] == 1 and default_training["applied_count"] == 0
+
+    with pytest.raises(ValueError, match="proof auxiliary training requires the TRAIN partition"):
+        autoencoder.train_proof_auxiliary_heads(
+            [record], current_proof_targets=targets, expected_versions=versions,
+            require_train_partition=False, learning_rate=0.0,
+        )
+    assert autoencoder.state.to_dict() == before
+
+
 def test_proof_updates_cannot_override_primary_objective_parameters(current_proof_sample) -> None:
     state = ModalAutoencoderTrainingState(
         decoded_embeddings={"sample": [0.1, 0.2]},
@@ -410,3 +454,61 @@ def test_architecture_and_proof_heads_serialize_with_legacy_compatibility(tmp_pa
         ModalAutoencoderTrainingState.from_dict(
             {"architecture_version": "unknown-future-architecture"}
         )
+
+
+@pytest.mark.parametrize("failure_kind", ["counterexample", "contract", "reconstruction"])
+@pytest.mark.parametrize("selection", ["matched-train", "matched-holdout", "foreign-train", "foreign-same-side"])
+def test_negative_proof_feedback_uses_selected_sample_partition(current_proof_sample, failure_kind, selection):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import ProofFeedbackPartition
+
+    sample = current_proof_sample
+    other_key = sample.sample_id + "-other"
+    selected_partition = (ProofFeedbackPartition.HOLDOUT
+                          if selection in {"matched-holdout", "foreign-train"}
+                          else ProofFeedbackPartition.TRAIN)
+    for salt in range(128):
+        policy = ProofFeedbackPartitionPolicy(holdout_fraction=0.5, salt=f"negative-label-fixture-{salt}")
+        if (policy.assign(sample.sample_id) is selected_partition
+                and policy.assign(other_key) is ProofFeedbackPartition.TRAIN):
+            break
+    else:
+        pytest.fail("fixture requires independently assigned sample and foreign keys")
+    selected_key = other_key if selection.startswith("foreign") else sample.sample_id
+    failure = {
+        "counterexample": {"counterexample": {
+            "counterexample_type": "missing_exception", "witness": {"emergency": True},
+            "verifier_attested": True, "verifier": "fictional-test-verifier",
+        }},
+        "contract": {"minimal_failing_contract": {
+            "contract_id": "fictional-exception-contract", "failure_code": "missing_exception",
+            "failing_fields": ["formulas.exceptions"], "deterministic": True,
+        }},
+        "reconstruction": {"kernel_reconstruction": KernelReconstructionFeedback(
+            status="verification_failed", attempted=True, verified=False, checker="fictional-kernel-test",
+            receipt_id="fictional-reconstruction-failure",
+        )},
+    }[failure_kind]
+    record, target = _bound_record(
+        sample, "negative-partition-control", deterministic_trusted=False, route_statuses={},
+        backend_outcomes={}, partition_key=selected_key, partition_policy=policy, **failure,
+    )
+    assert record.eligible_for_training and not record.positive
+    assert record.partition is policy.assign(selected_key)
+    assert target.expected_feedback_record_id == record.record_id
+
+    autoencoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = autoencoder.state.to_dict()
+    report = autoencoder.train_proof_auxiliary_heads(
+        [record], current_proof_targets={target.obligation_id: target},
+        expected_versions=_versions(), learning_rate=0.25,
+    )
+    should_apply = selection == "matched-train"
+    assert report["applied_count"] == int(should_apply)
+    assert report["skipped_current_target_count"] == int(selection.startswith("foreign"))
+    assert report["skipped_holdout_count"] == int(selection == "matched-holdout")
+    assert target.matches(record) is (not selection.startswith("foreign"))
+    if should_apply:
+        assert report["update_norms_by_head"]["proof_auxiliary_head_logits"] > 0.0
+        assert autoencoder.state.applied_proof_feedback_ids == [record.record_id]
+    else:
+        assert autoencoder.state.to_dict() == before

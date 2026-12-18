@@ -72,8 +72,8 @@ UNIFIED_PROOF_KEY_SCHEMA_VERSION: Final = "unified-proof-key/v1"
 UNIFIED_PROOF_ENTRY_SCHEMA_VERSION: Final = "unified-proof-entry/v1"
 PROOFS_CATALOG_NAME: Final = "proofs"
 LEGAL_FORMAL_OBLIGATION_COVERAGE: Final = "declared_formal_obligation_coverage"
-# Older aggregate rows can include receipts that predate the v7 dependency policy checks.
-LEGAL_FORMAL_COVERAGE_VERSION: Final = "bound-v2-coherent-coverage/v5"
+# Prior shadow rows do not commit the proof envelope to the selected property.
+LEGAL_FORMAL_COVERAGE_VERSION: Final = "bound-v2-coherent-coverage/v8"
 SQL_MAX_ENTRY_JSON_BYTES: Final = 8 * 1024 * 1024
 SQL_MAX_KEY_JSON_BYTES: Final = 64 * 1024
 SQL_MAX_PREMISES: Final = 4096
@@ -1642,16 +1642,61 @@ class DuckDBProofStoreProtocol(Protocol):
     ) -> AccessStatistics: ...
 
 
-def _unqualified_legal_coverage(entry: UnifiedProofEntry) -> bool:
-    """Keep older whole-artifact rows without granting their proof authority."""
-    return (
-        entry.status is ResultStatus.PROVED
-        and entry.result_payload.get("property") == LEGAL_FORMAL_OBLIGATION_COVERAGE
-        and (
-            entry.key.backend_version != LEGAL_FORMAL_COVERAGE_VERSION
-            or not entry.result_payload.get("complete_proof_contexts")
-        )
+def _matches_legal_shadow(entry: UnifiedProofEntry, payload: dict[str, Any], scope: dict[str, Any]) -> bool:
+    from ..ir_core.identity import cid_v1_from_digest
+    from ..legal_ir.proof_cache import _require_digest, _require_profile, _shadow_coverage_property
+
+    envelope = entry.envelope
+    if envelope is None or not envelope.byte_size:
+        return False
+    key = entry.key
+    profile = _require_profile(payload["profile"])
+    digest = _require_digest(payload["content_digest"], "content_digest")
+    cid = cid_v1_from_digest(bytes.fromhex(digest.removeprefix("sha256:")))
+    expected = _shadow_coverage_property(
+        scope, ir_digest=key.ir_digest, toolchain_digest=key.toolchain_identity_digest,
+        source_digest=key.theorem_registry_digest, record_digest=digest,
+        legacy_digest=_require_digest(payload["legacy_digest"], "legacy_digest"),
+        envelope_digest=envelope.content_digest, envelope_size=envelope.byte_size,
     )
+    return (entry.result_id == payload["content_cid"] == envelope.content_id == cid
+            and key.property_digest == identity_digest(expected)
+            and key.solver_identities_digest == identity_digest({"profile": profile})
+            and all(key.policy_digest == identity_digest({"profile": profile, "jurisdiction": ctx["jurisdiction"]})
+                    for ctx in scope["complete_proof_contexts"]))
+
+
+def _unqualified_legal_coverage(entry: UnifiedProofEntry) -> bool:
+    """Withhold inconsistent aggregate claims without rewriting historical rows."""
+    if entry.outcome is not ProofOutcomeKind.PROOF:
+        return False
+    key = entry.key
+    if (entry.result_payload.get("property") != LEGAL_FORMAL_OBLIGATION_COVERAGE
+            and not (key.backend_id == "legal_ir" and key.backend_version.startswith("bound-v2"))):
+        return False
+    if (key.backend_version != LEGAL_FORMAL_COVERAGE_VERSION or key.backend_id != "legal_ir"
+            or entry.status is not ResultStatus.PROVED
+            or entry.result_authority is not ResultAuthority.THEOREM
+            or entry.evidence_authority is EvidenceAuthority.AUTHORITATIVE):
+        return True
+
+    from ..legal_ir.proof_cache import _checked_coverage_scope
+
+    try:
+        payload = entry.result_payload.to_dict()
+        scope = _checked_coverage_scope(payload)
+        if payload.keys() == scope.keys():
+            # Standalone summaries identify a scope, without a proof envelope.
+            return entry.envelope is not None or key.property_digest != identity_digest(scope)
+        if payload.keys() == scope.keys() | {"content_cid", "content_digest", "profile", "legacy_digest"}:
+            return not _matches_legal_shadow(entry, payload, scope)
+        # Migration also commits the family and profile, and retains the
+        # original bindings. Recompute the entire projection in that case.
+        from .duckdb_proof_migration import _matches_migrated_legal_coverage
+
+        return entry.envelope is not None or not _matches_migrated_legal_coverage(entry, payload)
+    except (TypeError, ValueError, KeyError, AttributeError, IndexError, OverflowError, RecursionError):
+        return True
 
 
 class DuckDBProofStore:
@@ -2539,22 +2584,23 @@ class DuckDBProofStore:
                     key_digest=unified.digest,
                     single_flight_shared=True,
                 )
-            if self._connection is not None:
-                result = self.lookup(key, require_result_authority=require_result_authority,
-                    max_evidence_authority=max_evidence_authority, max_trust_level=max_trust_level, now=now)
-                return VerificationCacheLookup(entry=result.entry, hit=result.hit, usable=result.usable,
-                    reason=CacheLookupReason.SINGLE_FLIGHT_SHARED if result.usable else result.reason,
-                    key_digest=result.key_digest, age_seconds=result.age_seconds, single_flight_shared=True)
-            current = time.time() if now is None else float(now)
-            ceiling = self._trust_ceiling(max_trust_level, max_evidence_authority)
-            return self._evaluate_entry(
-                flight.entry,
-                unified,
-                max_trust_level=ceiling,
-                max_evidence_authority=max_evidence_authority,
-                now=current,
-                single_flight_shared=True,
+            # A completed flight can outlive its cache selection while this
+            # caller waits. Replay the current entry under the caller's policy.
+            result = self.lookup(
+                unified if self._connection is None else key,
                 require_result_authority=require_result_authority,
+                max_evidence_authority=max_evidence_authority,
+                max_trust_level=max_trust_level,
+                now=now,
+            )
+            return VerificationCacheLookup(
+                entry=result.entry,
+                hit=result.hit,
+                usable=result.usable,
+                reason=CacheLookupReason.SINGLE_FLIGHT_SHARED if result.usable else result.reason,
+                key_digest=result.key_digest,
+                age_seconds=result.age_seconds,
+                single_flight_shared=True,
             )
 
         try:

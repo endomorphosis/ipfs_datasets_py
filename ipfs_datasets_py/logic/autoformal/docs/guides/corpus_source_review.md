@@ -60,6 +60,20 @@ view, or use the existing alignment and reviewed source-use contracts
 to establish identity across views. These requests remain pending
 source/context evidence and carry no meaning or admission decision.
 
+For occurrence-specific draft routing, supply `source_occurrence_cid` on every
+`pending_interpretations` entry alongside `alternative_id` and
+`typed_expression_sha256`. Use the exact CID of an occurrence in the same
+official input population. The complete ordered inventory remains independently
+pinned. Each request carries only its own draft references, in their input
+order, alongside its original unanswered question IDs. Several drafts for one
+occurrence remain alternative readings of that one occurrence. A request with
+zero draft references remains pending review.
+
+Legacy inventories containing only the two original fields retain their cohort
+scope and replay as supplied. Each inventory uses one field shape throughout.
+The source-first presentation packets continue to carry blank guides and the
+whole-inventory pin, with draft identities reserved for the source preparation.
+
 ## Question scope and signing domain
 
 Every request retains **16 distinct pending questions**: all six existing context

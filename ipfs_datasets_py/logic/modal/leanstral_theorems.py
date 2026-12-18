@@ -34,6 +34,24 @@ from .decompiler import decode_modal_ir_document
 
 
 LEANSTRAL_THEOREM_SCHEMA_VERSION = "legal-ir-leanstral-theorems-v1"
+# The three literal bindings use reflexivity. Only the remaining goals
+# need decision procedures, which avoids computing digest-string equalities.
+REGISTRY_AUDIT_PROOF = "by exact ⟨⟨rfl, rfl, rfl, by decide⟩, by decide⟩"
+# Match the conjuncts of the verifier-owned templates. Definitional
+# equality checks repeated literals without deciding equality of their
+# encoded strings. Native Lean still checks every conjunct.
+_MODAL_CONSEQUENCE_PROOF = "⟨rfl, by intro h; first | exact ⟨rfl, rfl⟩ | cases h⟩"
+_REGISTRY_AUDIT_CONCLUSIONS = {
+    "modal_operator_preserved": "⟨rfl, rfl, rfl, rfl⟩",
+    "prohibition_semantics_preserved": _MODAL_CONSEQUENCE_PROOF,
+    "permission_semantics_preserved": _MODAL_CONSEQUENCE_PROOF,
+    "exception_scope_preserved": "⟨rfl, rfl⟩",
+    "temporal_bounds_preserved": "⟨rfl, rfl⟩",
+    "actor_action_object_roles_preserved": "⟨rfl, rfl, rfl⟩",
+    "source_provenance_preserved": "⟨rfl, rfl, rfl, by decide, by decide⟩",
+    "compiler_decompiler_round_trip_preserved": "⟨rfl, rfl, rfl⟩",
+    "graph_endpoint_integrity_preserved": "⟨rfl, rfl⟩",
+}
 _SAFE_LEAN_IDENTIFIER = re.compile(r"[^A-Za-z0-9_]+")
 _TEMPORAL_PREFIXES = frozenset(
     {
@@ -234,12 +252,16 @@ class LeanstralTheoremRegistry:
     def kernel_request(self, theorem_id: str, *, bounds: ExecutionBounds) -> BackendRequest:
         """Prepare one generated theorem for the caller's canonical kernel owner."""
 
-        # The first three bindings are literal equalities. Reflexivity avoids
-        # evaluating long string digests in the decision procedure. This proof
-        # is only for the generated audit, never for a submitted proposal.
-        proof = "by exact ⟨⟨rfl, rfl, rfl, by decide⟩, by decide⟩"
+        theorem = self.theorem_by_id(theorem_id)
+        if theorem is None:
+            raise ValueError("kernel request requires one independently generated registry theorem")
+        conclusion = _REGISTRY_AUDIT_CONCLUSIONS.get(theorem.template_id)
+        proof = (REGISTRY_AUDIT_PROOF if conclusion is None
+                 else f"by exact ⟨⟨rfl, rfl, rfl, by decide⟩, {conclusion}⟩")
         return self._kernel_request_for_source(
-            theorem_id, source=self.render_lean_source({theorem_id: proof}), bounds=bounds
+            theorem_id,
+            source=self.render_lean_source({theorem_id: proof}),
+            bounds=bounds,
         )
 
     def _kernel_request_for_source(

@@ -16,7 +16,9 @@ Every result row always projects explicit **authority**, **freshness**,
 **applicability**, and **revocation** columns.  Query evaluation never
 promotes an untrusted cache hit: stored trust is retained as-is, and the
 ``promotable`` / ``usable`` flags stay false for non-trusted, revoked, stale,
-or inapplicable rows.
+or inapplicable rows. The in-memory evaluator checks legal coverage against
+the complete entry. A raw SQL observation needs an exact proof-store lookup
+to replay coverage before reuse.
 
 Recursive premise traversal is hard-bounded by depth, row count, and wall
 time.  Importing this module is inert (no DuckDB, network, or filesystem I/O).
@@ -35,13 +37,16 @@ from ..backends.cache_protocol import (
     DEFAULT_NEGATIVE_TTL_SECONDS,
     DEFAULT_POSITIVE_TTL_SECONDS,
     CachePolarity,
+    CacheLookupReason,
 )
 from .duckdb_proof_store import (
+    LEGAL_FORMAL_OBLIGATION_COVERAGE,
     PROOFS_CATALOG_NAME,
     PROOFS_CATALOG_TABLES,
     ProofOutcomeKind,
     ProofTrustLevel,
     UnifiedProofEntry,
+    _unqualified_legal_coverage,
     trust_rank,
 )
 
@@ -197,6 +202,24 @@ class ProofQueryTemplate:
         }
 
 
+# A catalog scan cannot validate an envelope or reconstruct a migration.
+# Leave the hit and stored trust visible. Fail closed for coverage marked
+# by either the key family or the payload, even if the other was stripped.
+_ENTRY_SCAN: Final = f"""(
+    SELECT e.*,
+        e.outcome = 'proof' AND (
+            k.key_digest IS NULL
+            OR k.backend_id IS DISTINCT FROM json_extract_string(e.payload_json, '$.key.backend_id')
+            OR k.backend_version IS DISTINCT FROM json_extract_string(e.payload_json, '$.key.backend_version')
+            OR (k.backend_id = 'legal_ir' AND k.backend_version LIKE 'bound-v2%')
+            OR COALESCE(json_extract_string(e.payload_json, '$.result_payload.property'), '')
+                = '{LEGAL_FORMAL_OBLIGATION_COVERAGE}'
+        ) AS requires_coverage_replay
+    FROM proof_entries e
+    LEFT JOIN proof_keys k ON k.key_digest = e.key_digest
+)"""
+
+
 # Shared SELECT fragment projecting authority / freshness / applicability /
 # revocation.  Placeholders are filled by template-specific CTEs that define
 # the alias ``entry_view``.
@@ -205,6 +228,7 @@ _AUTHORITY_FRESHNESS_SELECT: Final = """
     entry_view.result_authority AS result_authority,
     entry_view.evidence_authority AS evidence_authority,
     CASE
+        WHEN entry_view.requires_coverage_replay THEN FALSE
         WHEN entry_view.trust_level IN ('bounded', 'independently_checkable', 'authoritative')
              AND rev.revocation_id IS NULL
              AND (
@@ -232,21 +256,25 @@ _AUTHORITY_FRESHNESS_SELECT: Final = """
     END AS expires_at,
     entry_view.created_at AS created_at,
     CASE
+        WHEN entry_view.entry_digest IS NULL THEN FALSE
         WHEN rev.revocation_id IS NOT NULL THEN FALSE
         WHEN entry_view.polarity = 'negative'
              AND (?::DOUBLE - entry_view.created_at) > ?::DOUBLE THEN FALSE
         WHEN entry_view.polarity <> 'negative'
              AND (?::DOUBLE - entry_view.created_at) > ?::DOUBLE THEN FALSE
         WHEN entry_view.trust_level IN ('non_trusted', 'none') THEN FALSE
+        WHEN entry_view.requires_coverage_replay THEN FALSE
         ELSE TRUE
     END AS applicable,
     CASE
+        WHEN entry_view.entry_digest IS NULL THEN 'miss'
         WHEN rev.revocation_id IS NOT NULL THEN 'revoked'
         WHEN entry_view.polarity = 'negative'
              AND (?::DOUBLE - entry_view.created_at) > ?::DOUBLE THEN 'stale'
         WHEN entry_view.polarity <> 'negative'
              AND (?::DOUBLE - entry_view.created_at) > ?::DOUBLE THEN 'stale'
         WHEN entry_view.trust_level IN ('non_trusted', 'none') THEN 'untrusted'
+        WHEN entry_view.requires_coverage_replay THEN 'requires_coverage_replay'
         ELSE 'applicable'
     END AS applicability_reason,
     rev.revocation_id IS NOT NULL AS is_revoked,
@@ -304,11 +332,12 @@ SELECT
              AND (?::DOUBLE - pe.created_at) > ?::DOUBLE THEN FALSE
         WHEN pe.polarity <> 'negative'
              AND (?::DOUBLE - pe.created_at) > ?::DOUBLE THEN FALSE
+        WHEN pe.requires_coverage_replay THEN FALSE
         ELSE TRUE
     END AS usable,
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
 FROM (SELECT ?::VARCHAR AS requested_key_digest) req
-LEFT JOIN proof_entries pe ON pe.key_digest = req.requested_key_digest
+LEFT JOIN {_ENTRY_SCAN} pe ON pe.key_digest = req.requested_key_digest
 LEFT JOIN (
     SELECT entry_digest, revocation_id, reason, created_at
     FROM revocations
@@ -331,7 +360,7 @@ SELECT
     pe.polarity AS polarity,
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
 FROM premises p
-LEFT JOIN proof_entries pe ON pe.key_digest = p.key_digest
+LEFT JOIN {_ENTRY_SCAN} pe ON pe.key_digest = p.key_digest
 LEFT JOIN (
     SELECT entry_digest, revocation_id, reason, created_at
     FROM revocations
@@ -380,7 +409,7 @@ SELECT
     pe.polarity AS polarity,
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
 FROM premise_closure c
-LEFT JOIN proof_entries pe ON pe.key_digest = c.node_digest
+LEFT JOIN {_ENTRY_SCAN} pe ON pe.key_digest = c.node_digest
 LEFT JOIN (
     SELECT entry_digest, revocation_id, reason, created_at
     FROM revocations
@@ -406,7 +435,7 @@ SELECT
     ge.graph_revision AS graph_revision,
     ge.source_cid AS source_cid,
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
-FROM proof_entries pe
+FROM {_ENTRY_SCAN} pe
 JOIN graph_entities ge
     ON ge.entity_id = pe.key_digest
     OR ge.tree_digest = pe.key_digest
@@ -437,7 +466,7 @@ SELECT
     sr.revision AS revision,
     sr.repository_tree_cid AS repository_tree_cid,
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
-FROM proof_entries pe
+FROM {_ENTRY_SCAN} pe
 JOIN source_revisions sr
     ON sr.revision_id = pe.key_digest
     OR sr.repository_tree_cid = json_extract_string(pe.payload_json, '$.tree_digest')
@@ -464,7 +493,7 @@ SELECT
     pe.status AS status,
     pe.polarity AS polarity,
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
-FROM proof_entries pe
+FROM {_ENTRY_SCAN} pe
 LEFT JOIN (
     SELECT entry_digest, revocation_id, reason, created_at
     FROM revocations
@@ -485,7 +514,7 @@ SELECT
     pe.status AS status,
     pe.polarity AS polarity,
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
-FROM proof_entries pe
+FROM {_ENTRY_SCAN} pe
 LEFT JOIN (
     SELECT entry_digest, revocation_id, reason, created_at
     FROM revocations
@@ -512,7 +541,7 @@ SELECT
     pe.status AS status,
     pe.polarity AS polarity,
     {_AUTHORITY_FRESHNESS_SELECT.replace("entry_view.", "pe.")}
-FROM proof_entries pe
+FROM {_ENTRY_SCAN} pe
 LEFT JOIN (
     SELECT entry_digest, revocation_id, reason, created_at
     FROM revocations
@@ -1253,6 +1282,14 @@ def _entry_projection(
         negative_ttl_seconds=catalog.negative_ttl_seconds,
         revocation=rev_map,
     )
+    # Importing an archive verifies its checksum, not the authority of its
+    # stored legal assertion. Preserve prior stale, revoked or untrusted reasons.
+    if projected["applicable"] and _unqualified_legal_coverage(entry):
+        projected.update(
+            promotable=False,
+            applicable=False,
+            applicability_reason=CacheLookupReason.AUTHORITY_MISMATCH.value,
+        )
     return {
         "entry_digest": entry.entry_digest,
         "outcome": entry.outcome.value,

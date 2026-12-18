@@ -46,11 +46,11 @@ when the axiom report exists and does **not** mention ``sorryAx``.
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
+from ...backends.kernel.lean import _lean_error_diagnostics, parse_lean_axiom_report
 from ..corpus import compute_content_digest
 from ..frontends.base import CapabilityEvidence, GoalSnapshot
 from ..frontends.lean import LeanFrontend
@@ -62,6 +62,7 @@ from ..models import (
     ReconstructionRecord,
     _utcnow,
 )
+from ..portfolio import SolverProcessOutcome
 from ..process_lifecycle import supervised_temporary_directory
 from ..reconstruction import (
     DEFAULT_RECONSTRUCTION_TIMEOUT_SECONDS,
@@ -183,7 +184,9 @@ class LeanReconstructor:
             )
         finished_at = _utcnow()
 
-        kernel_accepted, failure_reason = _evaluate_lean_outcome(outcome, decl_name)
+        kernel_accepted, failure_reason = _evaluate_lean_outcome(
+            outcome, decl_name, source_path=command[-1], report_line=checked_source.count("\n")
+        )
 
         record, evidence = build_reconstruction_records(
             reconstruction_id=reconstruction_id,
@@ -262,66 +265,40 @@ def _extract_lean_decl_name(source: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _parse_json_lines(stdout: str) -> List[Dict[str, Any]]:
-    messages: List[Dict[str, Any]] = []
-    for raw_line in stdout.splitlines():
-        raw_line = raw_line.strip()
-        if not raw_line:
-            continue
-        try:
-            payload = json.loads(raw_line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(payload, dict):
-            messages.append(payload)
-    return messages
-
-
-def _find_axiom_message(messages: List[Dict[str, Any]], decl_name: str) -> Optional[str]:
-    marker = f"'{decl_name}'"
-    for message in messages:
-        data = str(message.get("data", ""))
-        if marker in data and (
-            "depends on axioms" in data or "does not depend on any axioms" in data
-        ):
-            return data
-    return None
-
-
-def _evaluate_lean_outcome(outcome: Any, decl_name: str) -> Tuple[bool, Optional[str]]:
-    """Decide whether ``outcome`` genuinely represents an accepted,
-    sorry-free Lean reconstruction.
-
-    Deliberately checks *both* a hard failure signal (any ``error``-severity
-    diagnostic, or a non-zero exit status) *and* the ``#print axioms``
-    report for ``sorryAx`` — exit code ``0`` alone is not sufficient, since
-    Lean reports it even when the compiled declaration still contains an
-    unresolved ``sorry``.
-    """
-
+def _evaluate_lean_outcome(
+    outcome: SolverProcessOutcome, decl_name: str, *, source_path: str, report_line: int
+) -> Tuple[bool, Optional[str]]:
+    """Require the generated dependency report from a successful invocation."""
     if outcome.error:
         return False, f"lean invocation failed: {outcome.error}"
     if outcome.timed_out:
         return False, "lean invocation timed out under its bounded wall-clock budget"
+    if outcome.cancelled:
+        return False, "lean invocation was cancelled"
+    if type(outcome.returncode) is not int:
+        return False, "lean produced a non-integer exit status"
+    if type(outcome.stdout) is not str or type(outcome.stderr) is not str:
+        return False, "lean diagnostics must be text"
 
-    messages = _parse_json_lines(outcome.stdout)
-    error_messages = [m for m in messages if m.get("severity") == "error"]
+    error_messages = _lean_error_diagnostics(outcome.stdout, outcome.stderr)
     if error_messages:
-        excerpt = "; ".join(str(m.get("data", ""))[:200] for m in error_messages)
+        excerpt = "; ".join(message[:200] for message in error_messages[:4])
         return False, f"lean reported error diagnostics: {excerpt}"
 
     if outcome.returncode != 0:
         return False, f"lean exited with non-zero status {outcome.returncode}"
 
-    axiom_message = _find_axiom_message(messages, decl_name)
-    if axiom_message is None:
+    report = parse_lean_axiom_report(
+        outcome.stdout, decl_name, expected_source_path=source_path, expected_source_line=report_line
+    )
+    if report is None:
         return False, (
-            f"lean produced no `#print axioms {decl_name}` result; cannot "
+            f"lean produced no unambiguous bound `#print axioms {decl_name}` result; cannot "
             "confirm the reconstruction is free of `sorry`"
         )
-    if "sorryAx" in axiom_message:
+    if report.contains_sorry_ax:
         return False, (
-            f"`#print axioms {decl_name}` reports sorryAx: {axiom_message!r}; the "
+            f"`#print axioms {decl_name}` reports sorryAx: {report.report_text!r}; the "
             "reconstructed proof still depends on an unresolved `sorry`"
         )
     return True, None

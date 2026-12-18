@@ -75,6 +75,47 @@ def _calendar_request(ir: CanonicalRoundTripIR) -> DecompilerRequest:
     return DecompilerRequest(ir, "named-calendar-conformance", config=CALENDAR_DATE_DECOMPILER_CONFIG)
 
 
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("actor", "changed_actor"), [
+    ("ß_amt", "SS_amt"), ("ﬃ_bureau", "FFI_bureau"), ("ı_authority", "I_authority"),
+], ids=("sharp-s", "ligature", "dotless-i"))
+def test_initial_actor_casing_preserves_the_opaque_actor(calendar_profile, actor, changed_actor):
+    from ipfs_datasets_py.logic.bridge.decompiler import detect_surface_semantic_differences
+
+    ir = CanonicalRoundTripIR((CanonicalRule("O", actor, "file", "notice"),))
+    changed_ir = CanonicalRoundTripIR((CanonicalRule("O", changed_actor, "file", "notice"),))
+    assert ir.ir_cid != changed_ir.ir_cid
+    request = _calendar_request(ir) if calendar_profile else _request(*ir.rules)
+    changed_request = _calendar_request(changed_ir) if calendar_profile else _request(*changed_ir.rules)
+    owner = SourceWithheldCanonicalDecompiler(profile=request.profile)
+    result, receipt = owner.decompile_with_receipt(request)
+    changed, changed_receipt = owner.decompile_with_receipt(changed_request)
+    assert result.status is changed.status is OperationStatus.SUCCESS
+    assert receipt is not None and changed_receipt is not None
+    assert receipt["input_attribution"]["canonical_ir_cid"] == ir.ir_cid
+    assert changed_receipt["input_attribution"]["canonical_ir_cid"] == changed_ir.ir_cid
+    if result.text == changed.text:
+        assert detect_surface_semantic_differences(ir, changed.text) == ()
+    assert result.text == actor.replace("_", " ") + " must file notice."
+    assert changed.text == changed_actor.replace("_", " ") + " must file notice."
+    assert result.text_cid != changed.text_cid
+    assert detect_surface_semantic_differences(ir, result.text) == ()
+    differences = detect_surface_semantic_differences(ir, changed.text)
+    assert any(row["kind"] == "dropped_facet" and row["facet"] == "actor" for row in differences)
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("actor", "expected"), [
+    ("agency", "Agency"), ("élan_commission", "Élan commission"),
+])
+def test_initial_reversible_actor_casing_keeps_sentence_case(calendar_profile, actor, expected):
+    rule = CanonicalRule("O", actor, "file", "notice")
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == expected + " must file notice."
+
+
 @pytest.mark.parametrize("direction", ["before", "after"])
 def test_calendar_round_trip_uses_exact_inclusive_ir_and_profile_evidence(direction):
     from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
@@ -589,6 +630,246 @@ def test_modal_guard_preserves_actions_with_nonmodal_word_prefix():
     assert result.text == "Agency must notify owner."
 
 
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("action", "object_atom", "separated_object", "facet"), [
+    ("release", "records_except_sealed_records", "records", "object"),
+    ("release_except", "sealed_records", "", "action"),
+], ids=("opaque-object", "action-object-boundary"))
+def test_opaque_except_clause_cannot_become_a_typed_exception(
+    calendar_profile, action, object_atom, separated_object, facet,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    opaque = CanonicalRule("P", "clerk", action, object_atom)
+    separated = CanonicalRule("P", "clerk", "release", separated_object, exceptions=("sealed_records",))
+    assert opaque.rule_cid != separated.rule_cid
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=tuple(sorted({"release", action})),
+        objects=tuple(sorted({object_atom, separated_object} - {""})),
+        qualifiers=("sealed_records",),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    opaque_surface = f"Clerk may {action.replace('_', ' ')} {object_atom.replace('_', ' ')}."
+    inferred = compiler.compile(CompilerRequest(opaque_surface, "implicit-exception", vocabulary))
+    assert inferred.status is OperationStatus.SUCCESS
+    assert inferred.canonical_ir == CanonicalRoundTripIR((separated,))
+
+    def request(rule):
+        ir = CanonicalRoundTripIR((rule,))
+        return _calendar_request(ir) if calendar_profile else _request(rule)
+
+    refused = SourceWithheldCanonicalDecompiler(profile=request(opaque).profile).decompile(request(opaque))
+    typed_request = request(separated)
+    owner = SourceWithheldCanonicalDecompiler(profile=typed_request.profile)
+    typed = owner.decompile(typed_request)
+    assert typed.status is OperationStatus.SUCCESS
+    rebuilt = compiler.compile(CompilerRequest(typed.text, "explicit-exception", vocabulary))
+    assert rebuilt.status is OperationStatus.SUCCESS
+    assert rebuilt.canonical_ir == typed_request.canonical_ir
+
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.text is None and refused.text_cid is None
+    assert refused.component_trace == ()
+    assert refused.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert refused.error.details == {"facet": facet, "delimiter": "except"}
+
+
+def test_except_substring_in_opaque_object_retains_its_role():
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("P", "clerk", "release", "records_excepted_under_policy")
+    request = _request(rule)
+    result = SourceWithheldCanonicalDecompiler().decompile(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == "Clerk may release records excepted under policy."
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("release",), objects=("records_excepted_under_policy",),
+    )
+    rebuilt = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(result.text, "ordinary-excepted-token", vocabulary)
+    )
+    assert rebuilt.status is OperationStatus.SUCCESS
+    assert rebuilt.canonical_ir == request.canonical_ir
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("action", "object_atom", "conditions", "exceptions", "surface", "facet"), [
+    ("file", "notice_subject_to_consent", (), (),
+     "Clerk must file notice subject to consent.", "object"),
+    ("file_subject", "to_consent", (), (),
+     "Clerk must file subject to consent.", "action"),
+    ("file", "notice", ("agency_is_subject_to_consent",), (),
+     "Clerk must file notice if agency is subject to consent.", "conditions"),
+    ("file", "notice", (), ("records_are_subject_to_consent",),
+     "Clerk must file notice unless records are subject to consent.", "exceptions"),
+], ids=("opaque-object", "action-object-boundary", "within-condition", "within-exception"))
+def test_opaque_subject_to_cannot_add_a_separate_condition(
+    calendar_profile, action, object_atom, conditions, exceptions, surface, facet,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    opaque = CanonicalRule("O", "clerk", action, object_atom, conditions=conditions, exceptions=exceptions)
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=tuple(sorted({"file", action})),
+        objects=tuple(sorted({"notice", object_atom})),
+        qualifiers=tuple(sorted({"consent", *conditions, *exceptions})),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    rebuilt = compiler.compile(CompilerRequest(surface, "scope", vocabulary))
+    if conditions or exceptions:
+        # A nested subject-to clause now fails strict projection. The old
+        # projected shape remains observable only in explicit partial mode.
+        assert rebuilt.status is OperationStatus.ABSTAINED
+        assert rebuilt.canonical_ir is None
+        assert [item.code for item in rebuilt.unsupported_semantics] == [
+            "typed_deontic.overlapping_qualifiers",
+        ]
+        rebuilt = compiler.compile(CompilerRequest(
+            surface, "partial-scope", vocabulary, allow_explicit_partial=True,
+        ))
+        assert [item.code for item in rebuilt.unsupported_semantics] == [
+            "typed_deontic.overlapping_qualifiers",
+        ]
+    assert rebuilt.status is OperationStatus.SUCCESS
+    assert len(rebuilt.canonical_ir.rules) == 1
+    assert rebuilt.canonical_ir.rules[0].conditions == tuple(sorted({"consent", *conditions}))
+    assert rebuilt.canonical_ir.rules[0] != opaque
+
+    ir = CanonicalRoundTripIR((opaque,))
+    request = _calendar_request(ir) if calendar_profile else _request(opaque)
+    result = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": facet, "delimiter": "subject_to"}
+    assert result.text is None and result.text_cid is None and result.component_trace == ()
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("cue", "body", "clause_type", "target_facet"), [
+    ("provided that", "consent", "provided_that", "conditions"),
+    ("where", "consent", "where", "conditions"),
+    ("when", "consent", "when", "conditions"),
+    ("whenever", "consent", "whenever", "conditions"),
+    ("in case", "of emergency", "in_case", "conditions"),
+    ("absent", "a warrant", "absent", "exceptions"),
+    ("excluding", "restricted files", "excluding", "exceptions"),
+    ("other than", "restricted files", "other_than", "exceptions"),
+    ("with the exception of", "restricted files", "with_exception_of", "exceptions"),
+])
+def test_opaque_predicate_cannot_introduce_a_condition_or_exception(
+        calendar_profile, cue, body, clause_type, target_facet):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    object_atom = f"notice {cue} {body}".replace(" ", "_")
+    rule = CanonicalRule("O", "clerk", "file", object_atom)
+    expected_surface = f"Clerk must file notice {cue} {body}."
+    qualifiers = (f"{cue} {body}",) if cue in ("whenever", "in case") else (body,)
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("file",), objects=("notice", object_atom), qualifiers=qualifiers,
+    )
+    observed = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(expected_surface, "opaque-clause-replay", vocabulary),
+    )
+    assert observed.status is OperationStatus.SUCCESS
+    assert len(observed.canonical_ir.rules) == 1
+    replayed = observed.canonical_ir.rules[0]
+    assert getattr(replayed, target_facet) == qualifiers
+    assert replayed.rule_cid != rule.rule_cid
+
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile(request)
+    if result.status is OperationStatus.SUCCESS:
+        assert result.text == expected_surface
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "object", "delimiter": clause_type}
+    assert result.text is None and result.text_cid is None and result.component_trace == ()
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True])
+@pytest.mark.parametrize(("actor", "kind"), [
+    ("clerk_if_approved", "if"),
+    ("clerk_unless_authorized", "unless"),
+    ("clerk_except_trainees", "except"),
+    ("clerk_until_retirement", "until"),
+    ("clerk_when_authorized", "when"),
+    ("clerk_other_than_chief", "other_than"),
+    ("clerk_provided_that_approved", "provided_that"),
+])
+def test_actor_cannot_supply_a_new_parser_clause(calendar_profile, actor, kind):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import analyze_normative_sentence
+
+    rule = CanonicalRule("O", actor, "file", "notice")
+    surface = actor.capitalize().replace("_", " ") + " must file notice."
+    norm, = analyze_normative_sentence(surface, "general")
+    assert [c["clause_type"] for c in norm["conditions"] + norm["exceptions"]] == [kind]
+    assert not rule.conditions and not rule.exceptions
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.details == {"facet": "actor", "delimiter": kind}
+    assert result.text is None and result.text_cid is None and result.component_trace == ()
+
+
+@pytest.mark.parametrize(("mode", "phrase", "modal"), [
+    ("O", "consent", "must"), ("P", "authorization", "may"),
+    ("F", "authorization", "must not"),
+])
+def test_without_is_refused_when_the_whole_rule_carries_an_exception(mode, phrase, modal):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import analyze_normative_sentence
+
+    rule = CanonicalRule(mode, "clerk", "file", f"notice_without_{phrase}")
+    norm, = analyze_normative_sentence(f"Clerk {modal} file notice without {phrase}.", "general")
+    assert [c["clause_type"] for c in norm["exceptions"]] == ["without"]
+    result = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.details == {"facet": "object", "delimiter": "without"}
+
+
+def test_frozen_if_compared_alias_is_not_an_exact_qualifier_replay():
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", "file", "notice", conditions=("if_compared",))
+    request = _request(rule)
+    result = SourceWithheldCanonicalDecompiler().decompile(request)
+    assert result.text == "Clerk must file notice if when compared."
+    # This historical spelling loses the distinction from when_compared.
+    vocabulary = CanonicalAtomVocabulary(actors=(rule.actor,), actions=(rule.action,),
+                                        objects=(rule.object,), qualifiers=rule.conditions)
+    replay = TypedDeonticCanonicalCompiler().compile(CompilerRequest(result.text, "alias", vocabulary))
+    assert replay.status is OperationStatus.ABSTAINED
+    assert replay.canonical_ir != request.canonical_ir
+
+
+@pytest.mark.parametrize(("rule", "surface"), [
+    (CanonicalRule("O", "clerk", "file", "notice", conditions=("consent",)),
+     "Clerk must file notice if consent."),
+    (CanonicalRule("O", "clerk", "file", "notice_subject_to_the_jurisdiction_of_the_board"),
+     "Clerk must file notice subject to the jurisdiction of the board."),
+    (CanonicalRule("O", "clerk", "file", "notice_without_authorization"),
+     "Clerk must file notice without authorization."),
+    (CanonicalRule("O", "clerk", "file", "notice", conditions=("when_compared",)),
+     "Clerk must file notice if when compared."),
+    (CanonicalRule("O", "clerk", "file", "notice_without_delay"),
+     "Clerk must file notice without delay."),
+    (CanonicalRule("O", "clerk_without_authorization", "file", "notice"),
+     "Clerk without authorization must file notice."),
+], ids=("independent-condition", "jurisdiction-phrase", "ordinary-without", "exact-when-compared",
+        "literal-action-phrase", "literal-actor-phrase"))
+def test_clause_guard_preserves_the_existing_condition_and_ordinary_forms(rule, surface):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    request = _request(rule)
+    result = SourceWithheldCanonicalDecompiler().decompile(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == surface
+    vocabulary = CanonicalAtomVocabulary(actors=(rule.actor,), actions=(rule.action,),
+                                        objects=(rule.object,), qualifiers=rule.conditions)
+    rebuilt = TypedDeonticCanonicalCompiler().compile(CompilerRequest(surface, "scope", vocabulary))
+    assert rebuilt.status is OperationStatus.SUCCESS
+    assert rebuilt.canonical_ir == request.canonical_ir
+
+
 @pytest.mark.parametrize("actor_word", ["must", "may"])
 def test_actor_modal_words_cannot_collide_with_the_rule_modal_boundary(actor_word):
     first_modality, second_modality, second_action = (
@@ -763,6 +1044,52 @@ def test_opposite_boolean_connector_in_opaque_qualifier_abstains(facet, atom, de
     assert result.component_trace == ()
 
 
+@pytest.mark.parametrize("comparator", ["no", "not"])
+@pytest.mark.parametrize("location", ["action", "object", "action-object-boundary"])
+def test_opaque_later_than_deadline_cannot_replace_the_typed_temporal_facet(comparator, location):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    deadline = comparator + "_later_than_10_business_days"
+    explicit = CanonicalRule("O", "company_a", "submit", "backup_report",
+                             exceptions=("emergency",), temporal=(deadline,))
+    action, object_atom = {
+        "action": ("submit_backup_report_" + deadline, ""),
+        "object": ("submit", "backup_report_" + deadline),
+        "action-object-boundary": ("submit_backup_report_" + comparator, "later_than_10_business_days"),
+    }[location]
+    opaque = CanonicalRule("O", "company_a", action, object_atom, exceptions=("emergency",))
+    assert opaque.rule_cid != explicit.rule_cid
+    owner = SourceWithheldCanonicalDecompiler()
+    accepted, receipt = owner.decompile_with_receipt(_request(explicit))
+    assert accepted.status is OperationStatus.SUCCESS
+    text = f"Company a must submit backup report {comparator} later than 10 business days unless emergency."
+    assert accepted.text == text and accepted.text_cid == cid_for_bytes(text.encode("utf-8"))
+    assert receipt is not None
+    vocabulary = CanonicalAtomVocabulary(actors=("company_a",), actions=("submit",),
+        objects=("backup_report",), qualifiers=(deadline, "emergency"))
+    replay = TypedDeonticCanonicalCompiler().compile(CompilerRequest(text, "typed-deadline", vocabulary))
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir.rules == (explicit,)
+
+    request = _request(opaque)
+    refused, refused_receipt = owner.decompile_with_receipt(request)
+    if refused.status is OperationStatus.SUCCESS:
+        assert refused.text == accepted.text
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.request_cid == request.request_cid
+    assert refused.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert refused.error.details == {"facet": "temporal", "delimiter": "opaque_later_than_deadline"}
+    assert refused.text is None and refused.text_cid is None
+    assert refused.component_trace == () and refused_receipt is None
+
+
+def test_nondeadline_later_than_words_preserve_the_ordinary_surface():
+    rule = CanonicalRule("O", "agency", "archive", "the_no_later_than_10_days_guidance")
+    result = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == "Agency must archive the no later than 10 days guidance."
+
+
 @pytest.mark.parametrize(
     ("facet", "atoms", "expected_text"),
     [
@@ -910,3 +1237,204 @@ def test_three_joined_rules_preserve_internal_citations_and_decimal(calendar_pro
     assert result.text == " ".join(decompile_rule(rule) for rule in ir.rules)
     assert len(segment_legal_text(result.text)) == 3
     assert receipt["input_attribution"]["canonical_ir_cid"] == ir.ir_cid
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize(("rule", "surface", "operators"), [
+    pytest.param(CanonicalRule("P", "agency_shall_file", "reject", "notice"),
+                 "Agency shall file may reject notice.", ("O",), id="earlier-modal-changes-polarity"),
+    pytest.param(CanonicalRule("O", "agency_shall_file", "publish", "notice"),
+                 "Agency shall file must publish notice.", ("O",), id="earlier-modal-same-polarity"),
+    pytest.param(CanonicalRule("O", "agency_is_authorized_to_file", "reject", "notice"),
+                 "Agency is authorized to file must reject notice.", ("P",), id="earlier-multiword-modal"),
+    pytest.param(CanonicalRule("P", "no_agency", "file", "report"),
+                 "No agency may file report.", ("F",), id="negated-actor"),
+    pytest.param(CanonicalRule("O", "agency", "file", "report;_court_may_reject_notice"),
+                 "Agency must file report; court may reject notice.", ("O", "P"), id="semicolon-duty"),
+    pytest.param(CanonicalRule("O", "agency", "file", "report,_court_shall_reject_notice"),
+                 "Agency must file report, court shall reject notice.", ("O", "O"), id="comma-duty"),
+    pytest.param(CanonicalRule("O", "agency", "file", "report_and_may_reject_notice"),
+                 "Agency must file report and may reject notice.", ("O", "P"), id="implicit-second-modal"),
+])
+def test_one_sentence_cannot_reassign_or_multiply_operative_clauses(calendar_profile, rule, surface, operators):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        analyze_normative_sentence,
+        segment_legal_text,
+    )
+
+    assert len(segment_legal_text(surface)) == 1
+    assert tuple(row["deontic_operator"] for row in analyze_normative_sentence(surface, "general")) == operators
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    if result.status is OperationStatus.SUCCESS:
+        assert result.text == surface
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.text is None and result.text_cid is None and result.component_trace == () and receipt is None
+    assert result.request_cid == request.request_cid
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize(("rule", "surface"), [
+    pytest.param(CanonicalRule("O", "agency", "file", "notice_which_the_court_may_reject"),
+                 "Agency must file notice which the court may reject.", id="subordinate-modal"),
+    pytest.param(CanonicalRule("O", "agency", "file", "report;_annual_reporting"),
+                 "Agency must file report; annual reporting.", id="nonoperative-semicolon"),
+    pytest.param(CanonicalRule("O", "agency", "file", "report", conditions=("court_may_waive_fees",)),
+                 "Agency must file report if court may waive fees.", id="dependent-modal"),
+])
+def test_single_operative_clause_keeps_nonoperative_or_dependent_text(calendar_profile, rule, surface):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import analyze_normative_sentence
+
+    assert [item["deontic_operator"] for item in analyze_normative_sentence(surface, "general")] == ["O"]
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.SUCCESS and result.text == surface
+    assert result.text_cid == cid_for_bytes(surface.encode("utf-8"))
+    assert receipt["input_attribution"]["canonical_ir_cid"] == request.canonical_ir.ir_cid
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize(("rule", "surface", "slot", "clause_type"), [
+    pytest.param(CanonicalRule("O", "agency", "file", "report_when_approved"),
+                 "Agency must file report when approved.", "conditions", "when", id="when"),
+    pytest.param(CanonicalRule("O", "agency", "file_report_provided", "that_approved"),
+                 "Agency must file report provided that approved.", "conditions", "provided_that",
+                 id="provided-that-across-predicate"),
+    pytest.param(CanonicalRule("P", "agency", "release", "records_without_a_warrant"),
+                 "Agency may release records without a warrant.", "exceptions", "without", id="without"),
+    pytest.param(CanonicalRule("O", "agency", "file", "report_subject_to_approval"),
+                 "Agency must file report subject to approval.", "conditions", "subject_to", id="subject-to"),
+    pytest.param(CanonicalRule("O", "agency", "file", "report_excluding_draft_exhibits"),
+                 "Agency must file report excluding draft exhibits.", "exceptions", "excluding", id="excluding"),
+])
+def test_opaque_predicate_cannot_render_an_undeclared_parser_clause(
+        calendar_profile, rule, surface, slot, clause_type):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import analyze_normative_sentence
+
+    observed, = analyze_normative_sentence(surface, "general")
+    assert [item["clause_type"] for item in observed[slot]] == [clause_type]
+    assert not getattr(rule, slot)
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    if result.status is OperationStatus.SUCCESS:
+        assert result.text == surface
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details["delimiter"] == clause_type
+    assert result.text is None and receipt is None and result.request_cid == request.request_cid
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize(("rule", "surface"), [
+    (CanonicalRule("P", "agency", "inspect", "territory_subject_to_the_jurisdiction"),
+     "Agency may inspect territory subject to the jurisdiction."),
+    (CanonicalRule("O", "agency", "file", "report_somewhere_approved"),
+     "Agency must file report somewhere approved."),
+    (CanonicalRule("O", "agency", "file", "report", conditions=("approved",), exceptions=("emergency",)),
+     "Agency must file report if approved unless emergency."),
+])
+def test_predicate_clause_guard_preserves_exact_controls(calendar_profile, rule, surface):
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.SUCCESS and result.text == surface
+    assert result.text_cid == cid_for_bytes(surface.encode("utf-8"))
+    assert receipt["input_attribution"]["canonical_ir_cid"] == request.canonical_ir.ir_cid
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("facet", "atom", "introduced_atom", "kind", "surface"), [
+    ("conditions", "eligible_except_emergency", "emergency", "except",
+     "Clerk must file notice if eligible except emergency."),
+    ("exceptions", "emergency_when_approved", "approved", "when",
+     "Clerk must file notice unless emergency when approved."),
+    ("temporal", "before_the_hearing_except_emergency", "emergency", "except",
+     "Clerk must file notice before the hearing except emergency."),
+], ids=("exception-inside-condition", "condition-inside-exception", "exception-inside-time"))
+def test_typed_qualifier_cannot_introduce_a_clause_in_another_facet(
+        calendar_profile, facet, atom, introduced_atom, kind, surface):
+    from ipfs_datasets_py.logic.bridge.decompiler import detect_surface_semantic_differences
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import analyze_normative_sentence
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", "file", "notice", **{facet: (atom,)})
+    normative, = analyze_normative_sentence(surface, "general")
+    other_facet = "conditions" if facet == "exceptions" else "exceptions"
+    assert not getattr(rule, other_facet)
+    assert [clause["clause_type"] for clause in normative[other_facet]] == [kind]
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("file",), objects=("notice",),
+        qualifiers=tuple(sorted((atom, introduced_atom))),
+    )
+    rebuilt = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(surface, "nested-qualifier", vocabulary)
+    )
+    assert rebuilt.status is OperationStatus.ABSTAINED
+
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    if result.status is OperationStatus.SUCCESS:
+        assert result.text == surface
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": facet, "delimiter": kind}
+    assert result.request_cid == request.request_cid
+    assert result.text is None and result.text_cid is None and result.component_trace == () and receipt is None
+
+    mismatch, = detect_surface_semantic_differences(ir, surface)
+    assert mismatch["kind"] == "unresolved_rule_association"
+    assert mismatch["facet"] == facet and mismatch["delimiter"] == kind
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("qualifier", "action", "object_atom"), [
+    pytest.param("for_10_days", "retain", "files_for_10_days", id="opaque-duration"),
+    pytest.param("for_10_business_days", "retain_files_for", "10_business_days", id="cross-role-duration"),
+    pytest.param("annually", "retain", "files_annually", id="opaque-annual"),
+    pytest.param("monthly", "retain_files_monthly", "", id="opaque-monthly-action"),
+    pytest.param("weekly", "retain", "files_weekly", id="opaque-weekly"),
+    pytest.param("daily", "retain", "files_daily", id="opaque-daily"),
+    pytest.param("by_01/15/2027", "retain", "files_by_01/15/2027", id="opaque-numeric-date"),
+])
+def test_opaque_timing_suffix_cannot_become_a_typed_temporal_facet(
+    calendar_profile, qualifier, action, object_atom,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    typed = CanonicalRule("O", "clerk", "retain", "files", temporal=(qualifier,))
+    opaque = CanonicalRule("O", "clerk", action, object_atom)
+    assert typed.rule_cid != opaque.rule_cid
+    typed_ir = CanonicalRoundTripIR((typed,))
+    typed_request = _calendar_request(typed_ir) if calendar_profile else _request(typed)
+    owner = SourceWithheldCanonicalDecompiler(profile=typed_request.profile)
+
+    accepted = owner.decompile(typed_request)
+    assert accepted.status is OperationStatus.SUCCESS
+    assert accepted.text == "Clerk must retain files " + qualifier.replace("_", " ") + "."
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("retain",), objects=("files",), qualifiers=(qualifier,),
+    )
+    replay = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(accepted.text, "typed-timing-suffix", vocabulary)
+    )
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir == typed_ir
+
+    request = _calendar_request(CanonicalRoundTripIR((opaque,))) if calendar_profile else _request(opaque)
+    refused, receipt = owner.decompile_with_receipt(request)
+    if refused.status is OperationStatus.SUCCESS:
+        assert refused.text_cid == accepted.text_cid
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.request_cid == request.request_cid
+    assert refused.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert refused.error.details == {"facet": "temporal", "delimiter": "opaque_temporal_suffix"}
+    assert refused.text is None and refused.text_cid is None
+    assert refused.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("object_atom", ["files_weekly_schedule", "files_for10_days"])
+def test_non_suffix_or_unrecognized_timing_remains_in_its_opaque_facet(object_atom):
+    rule = CanonicalRule("O", "clerk", "retain", object_atom)
+    result = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == "Clerk must retain " + object_atom.replace("_", " ") + "."

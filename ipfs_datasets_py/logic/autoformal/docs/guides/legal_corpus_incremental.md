@@ -27,6 +27,12 @@ artifacts and provides no Lake trace/cache reuse or newer `module`-header suppor
 The sealed execution contract binds the declared Lean version, exact installed
 Lean/Lake binaries and version probes, all implementation owners, platform,
 command/environment and the complete selected installed library population.
+`version_probes_sha256` covers the canonical probe records, including the
+commands, standard output, standard error and exit codes. A change in either
+accepted observation changes the contract CID, so every module receives a new
+recipe. Historical contracts without the digest remain readable and require a
+fresh compile before the current build can reuse their replacements.
+
 The library closure includes `.olean`, `.olean.server`, `.olean.private`, `.ir`,
 `.ir.sig` and shared libraries, including implicit `Init`. It is streamed both
 before and after execution under the caller's existing validation lease. The
@@ -330,6 +336,33 @@ producer/toolchain/library invalidation and failed-compiler descendant behavior
 remain separate actual-native qualifications. Physical closing replay remains
 sequential, and supported logic remains the bounded unary Boolean FOL/TDFOL
 fragment with explicit alias and interpretation assumptions.
+
+## Two linked definitions in one reviewed source component
+
+Use `build_incremental_reviewed_source_bound_definition_realization_corpus_v2`
+for the [two-definition project](../ARCHITECTURE.md#checking-a-two-definition-dependency).
+Pass the V2 realization, original V4 preservation project, source-bound
+graph, admission and complete review replay arguments in that order. Keep
+the independent pins for those four inputs. Supply the original
+`bound_component_inputs` and `expected_bound_component_inputs_sha256`.
+Select both `instance_identity_profile="reviewed-source-use/v1"` and
+`definition_application_profile="nested-whole-norm-definition-expansion/v1"`.
+The original V1 entry point continues to reject this combination.
+
+The cache uses a separate profile. A single sealed table binds the source
+history, component digest, physical uses, both bodies, governing edge and
+ordered applications. Each module recipe names the table and the execution
+contract. Reuse requires the complete prior cache bytes, an independent
+SHA256 and every prior artifact. The builder replays the current source
+and review inputs even for an unchanged cache. It repeats the checks
+before publishing the receipt. Revocation blocks reuse.
+
+The four-unit fixture fits the existing 40-obligation and one MiB cache
+limits. Changing the governing interpretation invalidates all 11 recipes,
+including generic modules. This is more conservative than incremental
+V3 preservation. The dependent use still requires both original source
+premises. Reusing artifacts supplies no fresh proof, legal review or
+training permission.
 
 ## Dependency evidence during incremental compilation
 

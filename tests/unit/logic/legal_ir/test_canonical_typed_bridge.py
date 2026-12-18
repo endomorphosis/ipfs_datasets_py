@@ -363,6 +363,7 @@ def test_existing_adapter_registry_is_composed_without_new_families() -> None:
         "cec_dcec",
         "external_prover_router",
         "zkp_attestation",
+        "ui_ux_ir_formalization",
     ]
     assert [record["adapter_name"] for record in adapter_records] == manifest[
         "implemented_bridges"

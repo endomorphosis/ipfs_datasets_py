@@ -42,7 +42,7 @@ _ROOT_RELATIVE = "logic/autoformal/"
 # capable paired owners. Historical pin values remain in the captured source
 # receipt; they are not an alternate allowlist or a claim of old qualification.
 _SOURCE_PINS = {
-    "legal_compact_source_context_inventory_v1": "68e47b2f646a7fc6d6e2055c1d18b7dd056d66fa3af43e871527f1c5a6ca3c91",
+    "legal_compact_source_context_inventory_v1": "8858006c5b59812f554c9a5dcd34f9b2fe40b509505387e4edcfc38b3ab00b99",
     "legal_paired_manifest_inventory_v1": "f5778bbb6f2fef41a45057ce45ca2f409f0f27647c39e538b21909dd38a1990b",
     "legal_paired_payload_intake_v1": "46ba5a39dce8d37543b57794fbf0bbbd44b50e25f5cb8ad4bb895f10a65e15fb",
     "span_cache_feed": "60d515f24bec614413021f9efbf4b708e79e0a1f98d408fb686c89023aa40d8a",

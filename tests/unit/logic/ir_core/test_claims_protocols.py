@@ -659,3 +659,62 @@ def test_protocol_receipt_must_not_split_text_into_premise_ids():
     assert replace(request, assumption_ids=["a", "b"]).assumption_ids == ("a", "b")
     with pytest.raises(ProtocolValidationError, match="sequence"):
         BackendRequest.from_dict({**request.to_dict(), "assumption_ids": "ab"})
+
+
+@pytest.mark.parametrize("field", ["dispatch_qualified", "execution_profile_qualified"])
+@pytest.mark.parametrize("value", [False, 0, 1, None, "false"])
+@pytest.mark.parametrize("status", [ResultStatus.PROVED, ResultStatus.DISPROVED])
+def test_theorem_result_cannot_relabel_explicitly_unqualified_measurement(field, value, status):
+    request, attempt, result = _result(QueryKind.THEOREM_PROOF, ResultStatus.UNKNOWN)
+    diagnostic = replace(result, payload={field: value})
+    assert BoundedResult.from_dict(diagnostic.to_dict()) == diagnostic
+    receipt = ResultReceipt.issue(
+        _claim(), request, attempt, diagnostic, receipt_id="result:observation", issuer="test",
+    )
+    assert receipt.status is ResultStatus.UNKNOWN
+    with pytest.raises(AuthorityMismatchError, match=field):
+        ProofResult.from_dict(dict(diagnostic.to_dict(), status=status.value))
+    with pytest.raises(AuthorityMismatchError, match=field):
+        replace(diagnostic, status=status)
+
+
+@pytest.mark.parametrize("field", ["dispatch_qualified", "execution_profile_qualified"])
+@pytest.mark.parametrize("status", [ResultStatus.PROVED, ResultStatus.DISPROVED])
+def test_theorem_request_veto_survives_replacement_of_the_result_payload(field, status):
+    original, _, diagnostic = _result(QueryKind.THEOREM_PROOF, ResultStatus.UNKNOWN)
+    request = replace(original, payload={field: False})
+    attempt = _attempt(request)
+    authority = replace(diagnostic.authority, scope_digest=request.digest)
+    # A decoder can receive a verdict without the request. Both receipt
+    # paths must still check the original request when they join it.
+    claimed = replace(diagnostic, request_digest=request.digest, attempt_digest=attempt.digest,
+                      authority=authority, status=status, payload={field: True})
+    decoded = BoundedResult.from_dict(claimed.to_dict())
+    with pytest.raises(AuthorityMismatchError, match=field):
+        ResultReceipt.issue(_claim(), request, attempt, decoded, receipt_id="generic", issuer="test")
+    with pytest.raises(AuthorityMismatchError, match=field):
+        ProofReceipt.issue(_claim(), request, attempt, decoded, receipt_id="proof", verifier="test")
+    with pytest.raises(AuthorityMismatchError, match=field):
+        ProofResult.for_attempt(
+            request, attempt, authority=authority, result_id="direct", status=status, payload={},
+        )
+
+
+@pytest.mark.parametrize("status", [ResultStatus.UNKNOWN, ResultStatus.ERROR,
+                                    ResultStatus.PROVED, ResultStatus.DISPROVED])
+def test_theorem_execution_qualification_preserves_diagnostics_and_existing_verdicts(status):
+    request, _, result = _result(QueryKind.THEOREM_PROOF, ResultStatus.UNKNOWN)
+    allowed = status in (ResultStatus.PROVED, ResultStatus.DISPROVED)
+    flags = {"dispatch_qualified": allowed, "execution_profile_qualified": allowed}
+    request = replace(request, payload=flags)
+    attempt = _attempt(request)
+    result = ProofResult.for_attempt(
+        request, attempt, authority=replace(result.authority, scope_digest=request.digest),
+        result_id="checked", status=status, payload=flags,
+    )
+    receipt = ResultReceipt.issue(_claim(), request, attempt, result, receipt_id="generic", issuer="test")
+    assert receipt.status is status
+    if status is ResultStatus.PROVED:
+        assert ProofReceipt.issue(
+            _claim(), request, attempt, result, receipt_id="proof", verifier="test",
+        ).status is status

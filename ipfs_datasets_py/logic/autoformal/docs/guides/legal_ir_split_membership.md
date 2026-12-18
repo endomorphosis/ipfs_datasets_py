@@ -57,7 +57,20 @@ records the focused qualification. Its authored manifests exercise missing
 membership, valid fallbacks and composites, protected members and preserved
 manifest-only validation. No training labels or statutory decisions are created.
 
+## Whole documents and excerpts
+
+A document key such as `section-A` and a recorded nonempty half-open
+range such as `section-A:40:95` belong to the same group. The split
+builder keeps them together, even when another excerpt of that document
+has no overlap with the first one. A saved manifest that places the
+document and a range in different protected splits fails validation
+with a source-span leak. Keep the original source ID when exporting a
+range. The check relies on the recorded identity and offsets. It cannot
+discover an undocumented alias for a different source ID.
+
 ## Direct and nested manifest evidence
+
+A manifest can express membership as `assignments` or `samples_by_split`. If it provides both, they must assign exactly the same samples to the same partitions. Omitted, extra, or contradictory memberships block the operation. A worker changing assignments should serialize both views from the same manifest.
 
 An operation report can carry both a direct split manifest and a nested
 `legal_ir_split_manifest`. The shared guard validates both offered split
@@ -81,12 +94,27 @@ obligation matching and semantic comparison therefore use the same answer.
 A missing prediction still counts against the selected population. Keep the
 original source text intact, including trailing whitespace on typed packets.
 
+When a prediction reports a citation's source ID, jurisdiction, URL
+or span, each reported value must agree with the selected reference.
+A matching row cannot clear a conflicting declaration for that label.
+A row supplying both `citation` and `text` must identify the same
+citation in each field.
+A label by itself can match an unambiguous reference. If the selected
+packet repeats a label for different sources or spans, provide enough
+provenance to identify each reference separately.
+
 Give each expected proof obligation a unique ID. The evaluator reports a
 conflict when a declaration on the prediction or its selected candidate IR
 gives that ID a different statement or family. A duplicate matching claim
 cannot clear a conflict. When rule bodies are available on both sides,
 semantic comparison checks which body carries each reported obligation ID,
 including repeated bodies, independent of their order or rule IDs.
+
+If either raw IR supplies a `counterexamples` collection, semantic comparison
+requires both sides to supply one. Two reported empty collections agree.
+Omission on one side leaves the facet unmeasured, even when a separate metric
+claims full credit. Pairs where both sides omit the field keep their legacy
+scoring behavior, and the result records both omissions.
 
 External benchmark scores measure the supplied reports. Lean kernel checking
 establishes proof validity, and independent review establishes whether the

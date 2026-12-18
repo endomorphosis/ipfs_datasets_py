@@ -267,7 +267,12 @@ def _slot_features(
 
 @dataclass(frozen=True)
 class ProofFeedbackVersions:
-    """Identities which must match before a feedback record can train a model."""
+    """Identities which must match before a feedback record can train a model.
+
+    Positive checked feedback requires the lowercase SHA-256 of the exact
+    current kernel toolchain mapping, encoded as canonical JSON. The older
+    Lean version label remains a learner compatibility epoch.
+    """
 
     compiler_version: str = "unspecified"
     obligation_schema_version: str = LEGAL_IR_OBLIGATION_SCHEMA_VERSION
@@ -280,8 +285,14 @@ class ProofFeedbackVersions:
     lean_toolchain_version: str = "unspecified"
     theorem_registry_version: str = "unspecified"
     repair_taxonomy_version: str = "legal-ir-repair-labels-v1"
+    checked_lean_toolchain_sha256: str = ""
 
     def __post_init__(self) -> None:
+        toolchain_digest = self.checked_lean_toolchain_sha256
+        if type(toolchain_digest) is not str or (
+            toolchain_digest and not _SHA256_RE.fullmatch(toolchain_digest)
+        ):
+            raise ProofFeedbackError("checked Lean toolchain identity must be a SHA-256 digest")
         for name, value in self.to_dict().items():
             _require_safe_identifier(str(value), f"versions.{name}")
 
@@ -290,7 +301,7 @@ class ProofFeedbackVersions:
         return proof_feedback_content_digest(self.to_dict())
 
     def to_dict(self) -> dict[str, str]:
-        return {
+        result = {
             "compiler_version": self.compiler_version,
             "contract_registry_version": self.contract_registry_version,
             "lean_toolchain_version": self.lean_toolchain_version,
@@ -303,11 +314,17 @@ class ProofFeedbackVersions:
             "theorem_registry_version": self.theorem_registry_version,
             "translation_schema_version": self.translation_schema_version,
         }
+        # Keep historical record IDs and version fingerprints intact.
+        if self.checked_lean_toolchain_sha256:
+            result["checked_lean_toolchain_sha256"] = self.checked_lean_toolchain_sha256
+        return result
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> "ProofFeedbackVersions":
-        fields = cls.__dataclass_fields__
-        return cls(**{name: str(value[name]) for name in fields if name in value})
+        digest_field = "checked_lean_toolchain_sha256"
+        fields = {name: str(value[name]) for name in cls.__dataclass_fields__
+                  if name in value and name != digest_field}
+        return cls(**fields, checked_lean_toolchain_sha256=value.get(digest_field, ""))
 
 
 @dataclass(frozen=True)
@@ -1248,6 +1265,16 @@ class ProofFeedbackTrainingTarget:
         return (proof.content_digest == self.expected_legal_proof_digest
                 and proof.artifact_digest == self.expected_artifact_digest)
 
+    def _checked_toolchain_matches(self, versions: ProofFeedbackVersions | None) -> bool:
+        from ...ir_core.claims import stable_digest, thaw_json
+
+        context = self.expected_proof_context
+        if type(versions) is not ProofFeedbackVersions or context is None:
+            return False
+        toolchain = context.get("toolchain")
+        return (isinstance(toolchain, Mapping)
+                and versions.checked_lean_toolchain_sha256 == stable_digest(thaw_json(toolchain)))
+
     def matches(self, record: LegalIRProofFeedbackRecord) -> bool:
         if not (
             self.expected_feedback_record_id != ""
@@ -1258,13 +1285,15 @@ class ProofFeedbackTrainingTarget:
             and self.obligation_digest == record.obligation_digest
         ):
             return False
-        if not record.positive:
-            return self.legal_proof_record is None
-        # The checked projection always splits on the selected sample. A
-        # self-consistent record can still carry another sample's split key.
+        # A self-consistent record can carry another sample's split key.
+        # Match the selected sample before using either sign for learning.
         if (record.partition_key_digest != _digest(self.sample_id)
                 or type(record.partition_policy) is not ProofFeedbackPartitionPolicy
                 or record.partition is not record.partition_policy.assign(self.sample_id)):
+            return False
+        if not record.positive:
+            return self.legal_proof_record is None
+        if not self._checked_toolchain_matches(record.versions):
             return False
         try:
             kernel = self._checked_kernel_feedback()
@@ -1306,14 +1335,14 @@ def _sample_identity_digest(sample: LegalSample) -> str:
 
 
 def carries_typed_proof_feedback(value: Any) -> bool:
-    """Recognize typed records and atomic envelopes before guidance projection."""
+    """Recognize typed envelopes even when their supplied record is invalid."""
     if isinstance(value, LegalIRProofFeedbackRecord):
         return True
     if not isinstance(value, Mapping):
         return False
     return (
         value.get("schema_version") == LEGAL_IR_PROOF_FEEDBACK_SCHEMA_VERSION
-        or value.get("proof_feedback_record") is not None
+        or "proof_feedback_record" in value
     )
 
 
@@ -1375,6 +1404,8 @@ def build_legal_ir_proof_feedback_record(
             partition_policy=partition_policy,
             versions=versions,
         )
+        if not training_target._checked_toolchain_matches(projected.versions):
+            raise ProofFeedbackTrustError("feedback versions differ from the checked Lean toolchain")
         # Evidence, versions and slots may have been read after receipt replay.
         # Projection precedes independent selection of the feedback record ID.
         if not (training_target.selected_sample_is_current()
@@ -1439,7 +1470,7 @@ def build_legal_ir_proof_feedback_record(
         )
     receipt_map = _mapping(receipt)
     kernel = KernelReconstructionFeedback.from_receipt(receipt_map)
-    if kernel.verified:
+    if kernel.verified or (kernel.attempted and kernel.receipt_id):
         if not obligation_id or receipt_map.get("obligation_id") != obligation_id:
             raise ProofFeedbackTrustError("receipt obligation does not match selected obligation")
         if formula_id and receipt_map.get("input_formula_id") != formula_id:
@@ -1605,21 +1636,20 @@ class ProofFeedbackStore:
                 handle.write(encoded)
                 handle.flush()
                 os.fsync(handle.fileno())
-            # Another process may win the same idempotent write.  os.replace is
-            # safe because identical IDs have already been content-validated.
-            if path.exists():
+            # Publish the complete record only if the address is still free.
+            # A competing writer may have installed it after the first check.
+            try:
+                os.link(temporary_name, path)
+            except FileExistsError:
                 if path.read_bytes() != encoded:
                     raise ProofFeedbackIntegrityError(f"content-address collision at {path}")
                 return False
-            os.replace(temporary_name, path)
-            temporary_name = ""
             return True
         finally:
-            if temporary_name:
-                try:
-                    os.unlink(temporary_name)
-                except FileNotFoundError:
-                    pass
+            try:
+                os.unlink(temporary_name)
+            except FileNotFoundError:
+                pass
 
     def put_many(self, records: Iterable[LegalIRProofFeedbackRecord]) -> int:
         return sum(1 for record in records if self.put(record))

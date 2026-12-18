@@ -65,6 +65,7 @@ on:
       - "tests/unit/logic/legal_ir/test_extended_decompiler.py"
       - "tests/unit/logic/test_duckdb_proof_migration.py"
       - "tests/unit/logic/test_duckdb_proof_store.py"
+      - "tests/unit/logic/test_duckdb_proof_queries.py"
       - "tests/unit_tests/logic/hammers/test_proof_cache.py"
       - "tests/unit_tests/logic/common/test_proof_cache_persistence.py"
       - "tests/integration/logic/test_duckdb_proof_shadow.py"
@@ -142,6 +143,7 @@ on:
       - "tests/unit/logic/legal_ir/test_extended_decompiler.py"
       - "tests/unit/logic/test_duckdb_proof_migration.py"
       - "tests/unit/logic/test_duckdb_proof_store.py"
+      - "tests/unit/logic/test_duckdb_proof_queries.py"
       - "tests/unit_tests/logic/hammers/test_proof_cache.py"
       - "tests/unit_tests/logic/common/test_proof_cache_persistence.py"
       - "tests/integration/logic/test_duckdb_proof_shadow.py"
@@ -365,6 +367,9 @@ jobs:
         - lane: physical-superseded-definition
           group: physical-replay
           shard: 6
+        - lane: physical-modal-signature
+          group: physical-replay
+          shard: 7
         - lane: contracts
           group: contracts
           shard: 0
@@ -533,6 +538,25 @@ jobs:
         printf '%s\n' "IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake" >> "$GITHUB_ENV"
         printf '%s\n' "IPFS_DATASETS_BOUND_NORM_NATIVE_LAKE=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake" >> "$GITHUB_ENV"
       if: ${{ matrix.group == 'native' || matrix.group == 'physical-replay' }}
+    - name: Verify installed Lean and Lake against the pinned release archive
+      if: ${{ matrix.group == 'native' }}
+      env:
+        PYTHONPATH: ${{ github.workspace }}
+      run: |
+        python - <<'LEAN_ARCHIVE_PREFLIGHT'
+        import os
+        from pathlib import Path
+        from tests.unit.logic.autoformal.test_legal_corpus_definition_use_native_v2 import (
+            _bound_norm_installed_tools_from_archive,
+        )
+
+        lake = Path(os.environ["IPFS_DATASETS_BOUND_NORM_NATIVE_LAKE"])
+        if (Path(os.environ["IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE"]) != lake
+                or Path(os.environ["IPFS_DATASETS_LEAN_EXECUTABLE"]) != lake.with_name("lean")):
+            raise SystemExit("native CI executable paths must match the witnessed Lean and Lake")
+        _bound_norm_installed_tools_from_archive(
+            lake, Path(os.environ["IPFS_DATASETS_BOUND_NORM_NATIVE_ARCHIVE"]))
+        LEAN_ARCHIVE_PREFLIGHT
     - name: Run focused proof, cache and storage contracts
       env:
         IPFS_DATASETS_RUN_NATIVE_LEAN: '0'
@@ -553,6 +577,7 @@ jobs:
           tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py::test_first_binding_setup_never_recreates_missing_scheduler \
           tests/unit/optimizers/logic_theorem_optimizer/test_cycle_throughput_benchmark.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_summarize_legal_decoder_comparison.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_compiler_system_promotion_gate.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_external_validity_promotion_gate.py \
           tests/unit/logic/autoformal/test_corpus_graph.py \
@@ -562,6 +587,7 @@ jobs:
           tests/unit_tests/logic/hammers/test_proof_cache.py \
           tests/unit_tests/logic/common/test_proof_cache_persistence.py \
           tests/unit/logic/test_duckdb_proof_store.py \
+          tests/unit/logic/test_duckdb_proof_queries.py \
           tests/unit/logic/test_duckdb_proof_coordination.py \
           tests/integration/logic/test_duckdb_proof_shadow.py \
           tests/integration/logic/test_duckdb_proof_authority.py \
@@ -675,6 +701,7 @@ jobs:
           'tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_reviewed_incremental_nested_correction_invalidates_both_norms' \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_conditional_reports_preserve_bounded_location_and_claim_rejection \
           tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_incremental_realization_callback_snapshot_covers_report_parser \
+          tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_modal_definition_packets_require_nonphysical_source_bound_source_use \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_witness_matches_both_authenticated_fictional_members \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_witness_refuses_fictional_attacks_before_native_execution \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_digest_refusal_precedes_any_decoder_call \
@@ -704,14 +731,15 @@ jobs:
                 node.tag in {"failure", "error", "skipped"} for node in results.iter()):
             raise SystemExit("expected unique passing preservation and proof-report contracts")
         expected.update({"test_native_report_requires_physical_line": 1,
-                         "test_exact_module_position_prefixed_lean_diagnostics_are_accepted": 1})
+                         "test_exact_module_position_prefixed_lean_diagnostics_are_accepted": 1,
+                         "test_modal_definition_packets_require_nonphysical_source_bound_source_use": 1})
         cases = [case for case in rows if case.get("classname", "").rsplit(".", 1)[-1] == module]
         observed = Counter(case.get("name", "").split("[", 1)[0] for case in cases)
         outcomes = ("failure", "error", "skipped")
-        if (len(cases) != 25 or len({case.get("name") for case in cases}) != 25
+        if (len(cases) != len({case.get("name") for case in cases})
                 or observed != expected
                 or any(child.tag in outcomes for case in cases for child in case)):
-            raise SystemExit("expected 23 archive contracts and both definition-use report controls to pass without skips")
+            raise SystemExit("expected the exact archive, report and modal selection controls to pass without skips")
         NATIVE_ARCHIVE_CONTRACTS_JUNIT
       if: ${{ matrix.group == 'contracts' }}
     - name: Run Hammer and proof-feedback trust boundaries
@@ -1206,7 +1234,7 @@ jobs:
             raise SystemExit("expected all selected installed Lean preservation and whole-norm cases to pass exactly once")
         WHOLE_NORM_JUNIT
       if: ${{ matrix.group == 'native' }}
-    - name: Run one installed Lean physical replay control
+    - name: Run selected installed Lean physical replay controls
       if: ${{ matrix.group == 'physical-replay' }}
       env:
         PYTHONPATH: ${{ github.workspace }}
@@ -1214,6 +1242,7 @@ jobs:
       shell: bash
       run: |
         set -euo pipefail
+        replay_owner="$GITHUB_WORKSPACE/tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py"
         case "$PHYSICAL_REPLAY_SHARD" in
           0) EXPECTED_REPLAY_TEST=test_reviewed_physical_native_binds_planned_request_to_original_live_handle ;;
           1) EXPECTED_REPLAY_TEST='test_reviewed_physical_native_refuses_changed_release_pins[review-policy]' ;;
@@ -1222,46 +1251,98 @@ jobs:
           4) EXPECTED_REPLAY_TEST=test_source_bound_nested_installed_lean_checks_all40_with_current_review ;;
           5) EXPECTED_REPLAY_TEST=test_source_bound_corrected_nested_installed_lean_checks_current_review ;;
           6) EXPECTED_REPLAY_TEST=test_source_bound_nested_installed_lean_rechecks_governing_dependency ;;
+          7) EXPECTED_REPLAY_TEST=test_modal_source_bound_installed_lean_checks_unused_expanded_role ;;
           *) printf 'Unknown physical replay shard: %s\n' "$PHYSICAL_REPLAY_SHARD" >&2
              exit 2 ;;
         esac
-        export EXPECTED_REPLAY_TEST
+        replay_tests=("$EXPECTED_REPLAY_TEST")
+        if [[ "$PHYSICAL_REPLAY_SHARD" == 3 ]]; then
+          replay_tests+=(test_direct_official_source_bound_native_installed_preserves_signed_meaning)
+        fi
+        replay_nodes=()
+        for name in "${replay_tests[@]}"; do
+          replay_nodes+=("$replay_owner::$name")
+        done
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" --import-mode=importlib \
-          "tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::$EXPECTED_REPLAY_TEST" \
+          "${replay_nodes[@]}" \
           --basetemp=physical-native-replay-cases -q --tb=short --junitxml=physical-native-replay-junit.xml
-        python - <<'PHYSICAL_REPLAY_JUNIT'
+        python - "${replay_tests[@]}" <<'PHYSICAL_REPLAY_JUNIT'
+        import hashlib
         import json
         import os
         from pathlib import Path
+        import sys
         import xml.etree.ElementTree as ET
 
-        cases = list(ET.parse("physical-native-replay-junit.xml").getroot().iter("testcase"))
-        expected = ("test_legal_corpus_definition_use_native_v2", os.environ["EXPECTED_REPLAY_TEST"])
-        observed = [(case.get("classname", "").rsplit(".", 1)[-1], case.get("name")) for case in cases]
-        if observed != [expected] or any(
-                child.tag in {"failure", "error", "skipped"} for case in cases for child in case):
-            raise SystemExit("expected the exact selected installed Lean replay case to pass once")
+        root = ET.parse("physical-native-replay-junit.xml").getroot()
+        cases = list(root.iter("testcase"))
+        shard = os.environ["PHYSICAL_REPLAY_SHARD"]
+        expected = [("tests.unit.logic.autoformal.test_legal_corpus_definition_use_native_v2", name)
+                    for name in sys.argv[1:]]
+        observed = [(case.get("classname"), case.get("name")) for case in cases]
+        if (len(expected) != (2 if shard == "3" else 1) or observed != expected
+                or any(node.tag in {"failure", "error", "skipped"} for node in root.iter())
+                or any(node.get(field, "0") != "0" for node in root.iter()
+                       if node.tag in {"testsuite", "testsuites"} for field in ("failures", "errors", "skipped"))):
+            raise SystemExit("expected each selected installed Lean replay case to pass exactly once")
 
-        nested = os.environ["PHYSICAL_REPLAY_SHARD"] in {"4", "5", "6"}
-        directory = "actual-source-bound-realization" if nested else "original-request-bound-physical-build"
-        receipts = [
-            path for path in Path("physical-native-replay-cases").glob(f"*/{directory}/build-receipt.json")
-            if path.resolve() == path.absolute()
-        ]
-        if len(receipts) != 1:
-            raise SystemExit("expected one retained physical replay build receipt")
-        raw = receipts[0].read_bytes()
-        receipt = json.loads(raw)
-        axiom_lists = receipt["theorem_axiom_dependencies"]
-        if (receipt["backend_executed"] is not True or receipt["build_passed"] is not True
-                or receipt["returncode"] != 0 or receipt["workspace_cleaned"] is not True
-                or len(axiom_lists) != (40 if nested else 30)
-                or any(axioms != [] for axioms in axiom_lists.values())):
-            raise SystemExit("expected the full selected native build with empty axiom dependencies")
+        def read_receipt(case, directory, theorem_count):
+            receipts = [
+                path for path in Path("physical-native-replay-cases").glob(f"*/{directory}/build-receipt.json")
+                if path.resolve() == path.absolute()
+            ]
+            if len(receipts) != 1:
+                raise SystemExit(f"expected one retained physical replay build receipt in {directory}")
+            # This file is reopened after pytest exits. Keep only the bytes checked by this case.
+            pins = case.findall("./properties/property[@name='physical_build_receipt_sha256']")
+            with receipts[0].open("rb") as stream:
+                raw = stream.read(1024**2 + 1)
+            if (not 0 < len(raw) <= 1024**2 or len(pins) != 1
+                    or pins[0].get("value") != hashlib.sha256(raw).hexdigest()):
+                raise SystemExit(f"expected the checked build receipt for {case.get('name')}")
+            receipt = json.loads(raw)
+            axiom_lists = receipt["theorem_axiom_dependencies"]
+            if (receipt["backend_executed"] is not True or receipt["build_passed"] is not True
+                    or type(receipt["returncode"]) is not int or receipt["returncode"] != 0
+                    or receipt["workspace_cleaned"] is not True or receipt["binaries_unchanged"] is not True
+                    or receipt["toolchain"] != "leanprover/lean4:v4.34.1"
+                    or receipt["axiom_observations_passed"] is not True
+                    or len(receipt["conditional_theorems"]) != theorem_count
+                    or set(axiom_lists) != set(receipt["conditional_theorems"])
+                    or len(axiom_lists) != theorem_count
+                    or any(axioms != [] for axioms in axiom_lists.values())):
+                raise SystemExit(f"expected the full native build with empty axiom dependencies in {directory}")
+            return raw, receipt
+
+        nested = shard in {"4", "5", "6"}
+        modal = shard == "7"
+        directory = "original-request-bound-physical-build"
+        if nested:
+            directory = "actual-source-bound-realization"
+        elif modal:
+            directory = "actual-modal-baseline"
+        raw, receipt = read_receipt(cases[0], directory, 40 if nested else 30)
         if nested and (receipt["definition_application_profile"] != "nested-whole-norm-definition-expansion/v1"
                        or len(receipt["compiled_modules"]) != 11
                        or len(receipt["definition_application_obligations"]) != 6):
             raise SystemExit("expected both reviewed definitions and all three conditional expansions")
+        if modal and (receipt["definition_application_profile"] != "modal-whole-norm-definition-expansion/v1"
+                      or receipt["instance_identity_profile"] != "reviewed-source-use/v1"
+                      or len(receipt["compiled_modules"]) != 10
+                      or len(receipt["definition_application_obligations"]) != 4):
+            raise SystemExit("expected the complete source-bound modal expansion and its compiled modules")
+        if shard == "3":
+            if receipt["schema"] != "legal-reviewed-physical-definition-realization-native-build/v2":
+                raise SystemExit("expected the official dual-view physical build receipt")
+            signed_raw, signed_receipt = read_receipt(cases[1], "actual-source-bound-realization", 30)
+            if (signed_receipt["schema"] != "legal-reviewed-source-bound-definition-realization-native-build/v2"
+                    or signed_receipt["definition_application_profile"] != "whole-norm-definition-expansion/v1"
+                    or signed_receipt["instance_identity_profile"] != "reviewed-source-use/v1"
+                    or len(signed_receipt["compiled_modules"]) != 10
+                    or len(signed_receipt["definition_application_obligations"]) != 4):
+                raise SystemExit("expected the complete direct signed-source expansion and its compiled modules")
+            with open("physical-native-direct-signed-build-receipt.json", "xb") as stream:
+                stream.write(signed_raw)
         with open("physical-native-replay-build-receipt.json", "xb") as stream:
             stream.write(raw)
         PHYSICAL_REPLAY_JUNIT
@@ -1286,7 +1367,12 @@ jobs:
           native-preservation-junit.xml
           physical-native-replay-junit.xml
           physical-native-replay-build-receipt.json
+          physical-native-direct-signed-build-receipt.json
           physical-native-replay-cases/**/checked-source-bound-component.json
+          physical-native-replay-cases/**/mutated-role-stdout.txt
+          physical-native-replay-cases/**/mutated-role-stderr.txt
+          physical-native-replay-cases/**/mutated-declaration-sort-stdout.txt
+          physical-native-replay-cases/**/mutated-declaration-sort-stderr.txt
           legal-reviewed-retrieval-junit.xml
           legal-reviewed-parent-route-junit.xml
           legal-reviewed-admission-junit.xml

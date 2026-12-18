@@ -1,5 +1,6 @@
 """V6/v8 cycle assembly with synthetic vectors and no training or queue calls."""
 from dataclasses import asdict, replace
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -1086,6 +1087,9 @@ def test_cycle_reaches_dispatch_with_owner_staged_contract_without_executing_it(
     def stop(registry, specs, **kwargs):
         seen.extend(specs)
         assert registry.get_run(specs[0].run_id)["status"] == "queued"
+        assert registry.get_version(specs[0].base_version_id)["artifact"] == {
+            "sha256": spec.base_checkpoint.sha256, "bytes": spec.base_checkpoint.bytes,
+        }
         assert worker.verify_corpus_job_inputs(specs[0])["training_record_ids"] == inputs.verify_cycle_inputs(spec).verification["training_record_ids"]
         raise StopBeforeTraining
 
@@ -1093,10 +1097,101 @@ def test_cycle_reaches_dispatch_with_owner_staged_contract_without_executing_it(
     monkeypatch.setattr(autoencoder_training_coordinator, "run_training_jobs", stop)
     with pytest.raises(StopBeforeTraining):
         runner.main(["--accelerate-root", str(tmp_path), "--job-template", str(job),
+            "--expected-job-template-sha256", hashlib.sha256(job.read_bytes()).hexdigest(),
             "--database", str(tmp_path / "never-opened-queue.duckdb"), "--runtime-root", str(tmp_path / "runtime")])
     assert len(seen) == 1 and seen[0].schema_version == spec.schema_version
     assert not Path(seen[0].output_directory).exists()
     assert not (tmp_path / "never-opened-queue.duckdb").exists()
+
+
+def test_cycle_reuses_base_version_by_checkpoint_within_same_campaign(tmp_path, monkeypatch, runner):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_coordinator
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder import ModalAutoencoderTrainingState
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder_sparse_checkpoint import (
+        resolve_checkpoint, write_checkpoint,
+    )
+
+    original = _spec(tmp_path / "input")
+    alternate = write_checkpoint(
+        ModalAutoencoderTrainingState(feature_embedding_weights={"existing": [0.5, -0.5]}),
+        tmp_path / "other-base.state.json",
+    )
+    changed = replace(original, base_checkpoint=worker.CheckpointArtifact.from_dict(alternate))
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    database = tmp_path / "never-opened-queue.duckdb"
+    with AutoencoderRegistry(runtime / "training.duckdb", runtime / "artifacts") as registry:
+        payload, variant = inputs.stage_cycle_job_inputs(registry, original)
+        variant_id = "autoformal-" + hashlib.sha256(json.dumps(variant, sort_keys=True).encode()).hexdigest()[:20]
+        registry.register_variant("variant-" + variant_id, variant_id, variant)
+        historical = registry.register_version("base-" + variant_id, variant_id, runner.descriptor(payload["base_checkpoint"]))
+
+    seen = []
+
+    class StopBeforeTraining(Exception):
+        pass
+
+    def stop(registry, specs, **kwargs):
+        spec, = specs
+        assert registry.get_run(spec.run_id)["status"] == "queued"
+        version = registry.get_version(spec.base_version_id)
+        assert version["variant_id"] == variant_id
+        assert resolve_checkpoint(version["artifact"], resolver=registry.artifact_path).materialized_checkpoint == version["artifact"]
+        seen.append(version)
+        raise StopBeforeTraining
+
+    monkeypatch.setattr(autoencoder_training_coordinator, "run_training_jobs", stop)
+    job = tmp_path / "job.json"
+    for spec in (original, original, changed, changed):
+        raw = json.dumps(spec.to_dict()).encode()
+        job.write_bytes(raw)
+        with pytest.raises(StopBeforeTraining):
+            runner.main(["--accelerate-root", str(tmp_path), "--job-template", str(job),
+                "--expected-job-template-sha256", hashlib.sha256(raw).hexdigest(),
+                "--database", str(database), "--runtime-root", str(runtime)])
+
+    assert seen[0] == seen[1] and seen[0]["version_id"] == historical["version_id"]
+    assert seen[2] == seen[3] and seen[2]["version_id"] != historical["version_id"]
+    assert seen[2]["artifact"] == runner.descriptor(alternate)
+    with AutoencoderRegistry(runtime / "training.duckdb", runtime / "artifacts") as registry:
+        events = [event for event in registry.pending_outbox("ducklake") if event["kind"] == "version_registered"]
+    assert sorted(event["payload"]["version_id"] for event in events) == sorted([
+        historical["version_id"], historical["version_id"], seen[2]["version_id"],
+    ])
+    assert historical["event_id"] in {event["event_id"] for event in events}
+    assert not database.exists()
+
+
+def test_cycle_refuses_template_changed_after_selection_before_admission(tmp_path, monkeypatch, runner):
+    job = tmp_path / "job.json"
+    offered = b'{"source":"superseded-reviewed-fixture"}'
+    job.write_bytes(b'{"source":"current-reviewed-fixture"}')
+    monkeypatch.setattr(runner, "pin_accelerate", _forbidden)
+    with pytest.raises(ValueError, match="job template differs from the selected SHA256"):
+        runner.main(["--accelerate-root", str(tmp_path), "--job-template", str(job),
+            "--expected-job-template-sha256", hashlib.sha256(offered).hexdigest(),
+            "--database", str(tmp_path / "queue.duckdb"), "--runtime-root", str(tmp_path / "runtime")])
+    assert not (tmp_path / "runtime").exists()
+
+
+def test_cycle_refuses_explicit_checkpoint_from_another_variant(tmp_path, monkeypatch, runner):
+    spec = _spec(tmp_path / "input")
+    job = tmp_path / "job.json"
+    job.write_text(json.dumps(spec.to_dict()))
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    with AutoencoderRegistry(runtime / "training.duckdb", runtime / "artifacts") as registry:
+        registry.register_variant("register-prior", "prior", {"corpus": "superseded-reviewed-fixture"})
+        artifact = registry.stage_artifact(spec.base_checkpoint.path, spec.base_checkpoint.sha256)
+        prior = registry.register_version("register-prior-base", "prior", artifact)["version_id"]
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_coordinator
+    monkeypatch.setattr(autoencoder_training_coordinator, "run_training_jobs", _forbidden)
+    with pytest.raises(ValueError, match="previous candidate belongs to a different corpus/model variant"):
+        runner.main(["--accelerate-root", str(tmp_path), "--job-template", str(job),
+            "--expected-job-template-sha256", hashlib.sha256(job.read_bytes()).hexdigest(), "--base-version", prior,
+            "--database", str(tmp_path / "queue.duckdb"), "--runtime-root", str(runtime)])
+    assert not (tmp_path / "queue.duckdb").exists()
 
 
 @pytest.mark.parametrize("problem", ["validation_changed", "too_many_feedback_records", "mapped_transport"])
@@ -1124,6 +1219,63 @@ def test_new_runtime_helper_and_contract_tests_are_protected(runner):
     assert {"ipfs_datasets_py/logic/autoformal/training_cycle_inputs.py",
             "tests/unit/logic/test_autoformal_campaign_training_inputs.py",
             "tests/unit/logic/test_autoformal_campaign_learned_feedback.py"}.issubset(PROTECTED)
+
+
+def _complete_authored_cycle_training(runner, registry, spec, *, inconsistency=None):
+    """Commit fixture metadata using the real coordinator-owned registry boundary."""
+    candidate = registry.verify_artifact(runner.descriptor(asdict(spec.base_checkpoint)))
+    receipt_path = Path(spec.output_directory) / "receipt.json"
+    receipt_path.parent.mkdir()
+    receipt = {
+        "schema_version": "autoencoder-training-worker-receipt-v1",
+        "job_id": spec.job_id,
+        "run_id": spec.run_id,
+        "job_spec_canonical_sha256": spec.canonical_sha256,
+        "job_spec": spec.to_dict(),
+        "execution_mode": "native_training",
+        "admitted": False,
+        "promotion_performed": False,
+        "use_sample_memory": False,
+        "candidate": candidate,
+        "candidate_storage": spec.candidate_storage,
+        "candidate_materialized_checkpoint": runner.descriptor(candidate),
+        "optimizer_accepted_epochs": 0,
+        "training_report": {"accepted_epochs": 0},
+    }
+    if inconsistency == "registered-foreign-checkpoint":
+        receipt["candidate"] = dict(candidate, sha256="d" * 64)
+    elif inconsistency == "registered-size":
+        receipt["candidate"] = dict(candidate, bytes=candidate["bytes"] + 1)
+    elif inconsistency == "registered-job":
+        receipt["job_id"] = "fixture:another-job"
+    elif inconsistency == "registered-run":
+        receipt["run_id"] = "fixture:another-run"
+    elif inconsistency == "registered-count-bool":
+        receipt["optimizer_accepted_epochs"] = False
+    elif inconsistency == "registered-report-count":
+        receipt["training_report"]["accepted_epochs"] = 1
+    elif inconsistency == "registered-admitted":
+        receipt["admitted"] = True
+    runner.write_record(receipt_path, receipt)
+    receipt_artifact = registry.stage_artifact(receipt_path)
+    result = {
+        "admitted": False,
+        "promotion_performed": False,
+        "execution_mode": "native_training",
+        "job_spec_sha256": spec.canonical_sha256,
+        "optimizer_accepted_epochs": 0,
+        "worker_receipt_artifact": receipt_artifact,
+        "checkpoint_storage": "full_json",
+        "candidate_storage": spec.candidate_storage,
+        "candidate_materialized_checkpoint": runner.descriptor(candidate),
+    }
+    if inconsistency == "registered-result-count-bool":
+        result["optimizer_accepted_epochs"] = False
+    lease = registry.claim_run("claim-fixture-feedback", spec.run_id, "fixture-worker")["lease"]
+    completed = registry.complete_run("complete-fixture-feedback", lease, candidate, result)
+    terminal = {**completed, "candidate": candidate,
+                "worker_receipt_artifact": receipt_artifact, "result": result}
+    return terminal, receipt_path, receipt
 
 
 @pytest.mark.parametrize("problem", ["helper_before_dispatch", "compiler_after_selection", "helper_after_selection", "compiler_during_census"])
@@ -1161,12 +1313,8 @@ def test_cycle_source_guards_stop_dispatch_or_repair_mutation(tmp_path, monkeypa
         assert problem != "helper_before_dispatch", "changed helper reached dispatch"
         current = specs[0]
         dispatches.append(current)
-        output = Path(current.output_directory)
-        output.mkdir()
-        (output / "receipt.json").write_text(json.dumps({"execution_mode": "native_training", "promotion_performed": False,
-            "optimizer_accepted_epochs": 0, "training_report": {}}))
-        return {"failed": [], "completed": [{"candidate": {"sha256": current.base_checkpoint.sha256,
-            "bytes": current.base_checkpoint.bytes}, "version_id": "synthetic-no-training-version"}]}
+        completed, _, _ = _complete_authored_cycle_training(runner, registry, current)
+        return {"failed": [], "completed": [completed]}
 
     class FakeSource:
         def __init__(self, *args, **kwargs):
@@ -2901,6 +3049,180 @@ def test_reviewed_mixed_cycle_v4_preserves_complete_mixed_targets_bytes_and_expl
     assert all(receipt[key] is False for key in ("backend_execution_authorized", "training_executed", "weights_updated", "proof_authority", "Lean_admitted", "corpus_admitted"))
 
 
+def _mixed_cycle_trust_pins(registry, policy):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as auth
+
+    policy["registry_sha256"] = auth.digest(registry)
+    return dict(registry=registry, policy=policy, expected_registry_sha256=auth.digest(registry),
+                expected_policy_sha256=auth.digest(policy))
+
+
+def _mixed_cycle_current_trust(admitted, *, advance=1, revocation_advance=0):
+    from copy import deepcopy
+
+    registry, policy = deepcopy(admitted["registry"]), deepcopy(admitted["policy"])
+    registry["generation"] += advance
+    registry["revocation_generation"] += revocation_advance
+    registry["valid_from_utc"] = policy["valid_from_utc"] = admitted["at_time_utc"]
+    for key in registry["keys"]:
+        key["valid_from_utc"] = admitted["at_time_utc"]
+    return _mixed_cycle_trust_pins(registry, policy)
+
+
+def test_reviewed_mixed_cycle_keeps_signed_current_trust_through_decoder_preparation(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as auth
+
+    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=False)
+    admitted = data.options["admission_inputs"][data.key]
+    current_trust = _mixed_cycle_current_trust(admitted)
+    admitted["current_trust"] = current_trust
+    _reviewed_mixed_cycle_rebind(data)
+    bound = data.options["successor_binding"][data.key].receipt()
+    assert bound["status"] == "ready" and bound["training_mask"] == 0
+
+    reference = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+    stage = _reviewed_doc(data.registry, reference)
+    assessment = _reviewed_doc(data.registry, stage["admission_assessment_artifact"])[data.key]
+    assert assessment["current_trust"]["input_sha256"] == auth.digest(current_trust)
+    assert assessment["current_trust"]["blockers"] == []
+    assert assessment["semantic_use_eligible"] and assessment["training_mask"] == 0
+    assert stage["consumer_receipt"]["components"][0]["receipt"] == bound
+    kwargs = dict(data.kwargs, stage_artifact=reference, expected_stage_sha256=reference["sha256"])
+    prepared = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **kwargs)
+    receipt = prepared["receipt"]
+    assert receipt["admission_assessment_sha256"][data.key] == bound["admission_assessment_sha256"]
+    assert receipt["training_mask"] == 0 and receipt["training_executed"] is False
+    assert [json.loads(row["target_json"]) for row in prepared["records"]] == [
+        row["canonical_ir"] for row in data.rows]
+
+    class NoTokenizer:
+        def __getattribute__(self, name):
+            pytest.fail("invalid current trust reached tokenizer: " + name)
+
+    def prepare_with_inputs(selected):
+        offered = {data.key: selected}
+        return inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **dict(
+            kwargs, current_admission_inputs=offered, tokenizer=NoTokenizer(),
+            expected_admission_inputs_sha256=data.fixtures.owner.reviewed_admission_inputs_sha256(offered)))
+
+    omitted = {name: value for name, value in admitted.items() if name != "current_trust"}
+    before = data.registry.stage_calls
+    with pytest.raises(ValueError, match="staged current trust"):
+        prepare_with_inputs(omitted)
+    revoked = data.deepcopy(admitted)
+    revoked_trust = revoked["current_trust"]
+    revoked_registry, revoked_policy = revoked_trust["registry"], revoked_trust["policy"]
+    revoked_registry["revocation_generation"] += 1
+    used_key = admitted["reviews"][0]["key_id"]
+    for key in revoked_registry["keys"]:
+        if key["key_id"] == used_key:
+            key["revoked_at_utc"] = admitted["at_time_utc"]
+    revoked_policy["registry_sha256"] = auth.digest(revoked_registry)
+    revoked_trust.update(expected_registry_sha256=auth.digest(revoked_registry),
+                         expected_policy_sha256=auth.digest(revoked_policy))
+    with pytest.raises(ValueError, match="fresh current reviewed training admission required"):
+        prepare_with_inputs(revoked)
+    assert data.registry.stage_calls == before
+
+
+@pytest.mark.parametrize("selection, error", [
+    ("same", None),
+    ("newer", None),
+    ("omitted", "current trust is required"),
+    ("older", "not a comparable generation"),
+    ("revocation-rollback", "not a comparable generation"),
+    ("fork", "not a comparable generation"),
+])
+def test_reviewed_mixed_successor_preserves_current_trust_lineage(tmp_path, monkeypatch, selection, error):
+    from datetime import timedelta
+
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as auth
+
+    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=False)
+    admitted = data.options["admission_inputs"][data.key]
+    retained = _mixed_cycle_current_trust(admitted, advance=2, revocation_advance=1)
+    original_time = auth._time(admitted["at_time_utc"])
+    later = (original_time + timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if selection == "omitted":
+        used_key = admitted["reviews"][0]["key_id"]
+        for key in retained["registry"]["keys"]:
+            if key["key_id"] == used_key:
+                key["revoked_at_utc"] = later
+        retained = _mixed_cycle_trust_pins(retained["registry"], retained["policy"])
+    admitted["current_trust"] = retained
+    _reviewed_mixed_cycle_rebind(data)
+    parent = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+    output = tmp_path / "successor"
+    _reviewed_successor_options(data, data.options, data.registry, parent, output)
+
+    if selection == "omitted":
+        admitted["at_time_utc"] = later
+        _reviewed_mixed_cycle_rebind(data)
+        assert data.options["successor_binding"][data.key].receipt()["status"] == "blocked"
+        del admitted["current_trust"]
+    elif selection == "older":
+        admitted["current_trust"] = _mixed_cycle_current_trust(admitted, advance=1, revocation_advance=1)
+    elif selection == "revocation-rollback":
+        admitted["current_trust"] = _mixed_cycle_current_trust(admitted, advance=3)
+    elif selection == "fork":
+        competing = data.deepcopy(retained)
+        competing["registry"]["keys"].reverse()
+        admitted["current_trust"] = _mixed_cycle_trust_pins(competing["registry"], competing["policy"])
+    elif selection == "newer":
+        admitted["current_trust"] = _mixed_cycle_current_trust(admitted, advance=3, revocation_advance=2)
+    _reviewed_mixed_cycle_rebind(data)
+    assert data.options["successor_binding"][data.key].receipt()["status"] == "ready"
+
+    if error:
+        before = data.registry.stage_calls
+        with pytest.raises(ValueError, match=error):
+            inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+        assert data.registry.stage_calls == before
+        assert not output.exists()
+        if selection == "older":
+            # Preserve the old producer's successful output shape to test
+            # decoder replay independently of the new staging guard.
+            with monkeypatch.context() as historical:
+                historical.setattr(inputs, "_reviewed_check_trust_successor", lambda *args: None)
+                archived = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+
+            class NoTokenizer:
+                def __getattribute__(self, name):
+                    pytest.fail("stale trust reached decoder tokenization: " + name)
+
+            with pytest.raises(ValueError, match=error):
+                inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(
+                    data.registry, **dict(data.kwargs, stage_artifact=archived,
+                        expected_stage_sha256=archived["sha256"], tokenizer=NoTokenizer()))
+        return
+
+    successor = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+    recorded = _reviewed_doc(data.registry, successor)
+    assessment = _reviewed_doc(data.registry, recorded["admission_assessment_artifact"])[data.key]
+    assert assessment["current_trust"]["input_sha256"] == auth.digest(admitted["current_trust"])
+    assert assessment["semantic_use_eligible"] is True and assessment["training_mask"] == 0
+
+
+def test_corrected_component_inherits_all_linked_trust_predecessors():
+    transition = {
+        "corrected": [{"parent_id": "old-a", "successor_id": "new-a"}],
+        "superseded": [
+            {"parent_id": "old-b", "successor_id": "new-b"},
+            {"parent_id": "retired", "successor_id": None},
+            {"parent_id": "same-old", "successor_id": "same-new"},
+        ],
+        "added": ["unrelated-new"],
+    }
+    previous = {"old-a": "prior-a", "old-b": "prior-b", "retired": "retired-component",
+                "same-old": "existing-component"}
+    current = {"new-a": "corrected-component", "new-b": "corrected-component",
+               "same-new": "existing-component", "unrelated-new": "new-component"}
+    replacements = inputs._reviewed_replacement_pairs(transition)
+    assert inputs._reviewed_replacement_trust_predecessors(replacements, previous, current) == {
+        "corrected-component": {"prior-a", "prior-b"},
+    }
+
+
 def _reviewed_mixed_source_bound_cycle_fixture(tmp_path, *, stage=True):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings, legal_norm_interpretation_review_v1
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
@@ -3096,6 +3418,160 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
             assert tokenizer.decode(tokens[1:-1]) == wire
 
 
+def test_source_bound_v5_successor_keeps_source_trust_through_staging_and_decoder(tmp_path, monkeypatch):
+    data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path, stage=False)
+    consumer = data.fixtures.owner
+    original = data.bound_component_inputs[data.key]
+    replay = original["preparation_inputs"]["binding_replay_inputs"]
+
+    def selected_source(advance):
+        registry = data.deepcopy(replay["binding_registry"])
+        policy = data.deepcopy(replay["binding_policy"])
+        registry["generation"] += advance
+        return dict(original, current_source_binding_trust=_mixed_cycle_trust_pins(registry, policy))
+
+    def cycle_inputs(handoff, options):
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+            data.rows, **data.consumer_options, bound_component_inputs=handoff)
+        assert binding.receipt()["status"] == "ready"
+        bound = {data.key: handoff}
+        return dict(options, successor_binding={data.key: binding}, bound_component_inputs=bound,
+                    expected_bound_component_inputs_sha256=consumer.reviewed_admission_inputs_sha256(bound))
+
+    current = cycle_inputs(selected_source(2), data.options)
+    parent = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **current)
+    parent_decoder = inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+        data.registry,
+        **dict(data.kwargs, stage_artifact=parent, expected_stage_sha256=parent["sha256"],
+               current_bound_component_inputs=current["bound_component_inputs"],
+               expected_bound_component_inputs_sha256=current["expected_bound_component_inputs_sha256"]))
+    assert parent_decoder["receipt"]["training_mask"] == 0
+    assert parent_decoder["receipt"]["staged_bound_component_inputs_sha256"] == (
+        current["expected_bound_component_inputs_sha256"])
+
+    successor_options = _reviewed_successor_options(
+        data, dict(data.options, transition=data.deepcopy(data.options["transition"])),
+        data.registry, parent, tmp_path / "successor")
+    omitted = cycle_inputs(original, successor_options)
+    older = cycle_inputs(selected_source(1), successor_options)
+    for successor, message in ((omitted, "current trust is required"),
+                               (older, "not a comparable generation")):
+        before = data.registry.stage_calls
+        with pytest.raises(ValueError, match=message):
+            inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **successor)
+        assert data.registry.stage_calls == before
+        assert not successor["output_directory"].exists()
+
+    # Save the older selection with a stage that checks replay but omits the
+    # ancestry comparison so the decoder's independent check is exercised.
+    with monkeypatch.context() as historical:
+        historical.setattr(inputs, "_reviewed_check_trust_successor", lambda *args: None)
+        archived = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **older)
+
+    class NoTokenizer:
+        def __getattribute__(self, name):
+            pytest.fail("older source authority reached decoder tokenization: " + name)
+
+    with pytest.raises(ValueError, match="not a comparable generation"):
+        inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+            data.registry,
+            **dict(data.kwargs, stage_artifact=archived, expected_stage_sha256=archived["sha256"],
+                   tokenizer=NoTokenizer(), current_bound_component_inputs=older["bound_component_inputs"],
+                   expected_bound_component_inputs_sha256=older["expected_bound_component_inputs_sha256"]))
+
+
+@pytest.mark.parametrize("claim_revocation", ("key_removed", "principal_postponed"))
+@pytest.mark.parametrize("phase", ("staging", "decoder"))
+def test_source_bound_v5_cannot_lose_an_archived_revocation_in_the_same_generation(
+        tmp_path, monkeypatch, claim_revocation, phase):
+    from datetime import timedelta
+
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as auth
+
+    data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path, stage=False)
+    consumer = data.fixtures.owner
+    original = data.bound_component_inputs[data.key]
+    replay = original["preparation_inputs"]["binding_replay_inputs"]
+    request = original["report"]["context_bindings"][0]["request_cid"]
+    ordinal = next(row["queue_ordinal"] for row in original["preparation_inputs"]["binding_report"]["records"]
+                   if row["request_cid"] == request)
+    claim = replay["binding_groups"][ordinal]["reviews"][0]
+    admitted = data.options["admission_inputs"][data.key]
+    now = auth._time(admitted["at_time_utc"])
+    scheduled = (now + timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    delayed = (now + timedelta(seconds=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def selected(registry):
+        policy = data.deepcopy(replay["binding_policy"])
+        return dict(original, current_source_binding_trust=_mixed_cycle_trust_pins(registry, policy))
+
+    def cycle_options(handoff, options):
+        admission_sha = consumer.reviewed_admission_inputs_sha256(admitted)
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(data.rows, **dict(
+            data.consumer_options, expected_admission_inputs_sha256=admission_sha,
+            bound_component_inputs=handoff))
+        assert binding.receipt()["status"] == "ready"
+        components = [dict(options["successor_components"][0], admission_inputs_sha256=admission_sha)]
+        bound = {data.key: handoff}
+        return dict(options, successor_binding={data.key: binding}, bound_component_inputs=bound,
+                    expected_bound_component_inputs_sha256=consumer.reviewed_admission_inputs_sha256(bound),
+                    successor_components=components, expected_successor_components_sha256=data.fixtures.digest(components))
+
+    registry = data.deepcopy(replay["binding_registry"])
+    registry["generation"] += 1
+    registry["revocation_generation"] += 1
+    if claim_revocation == "key_removed":
+        key = next(key for key in registry["keys"] if key["key_id"] == claim["key_id"])
+        key["revoked_at_utc"] = scheduled
+    else:
+        registry["revoked_principals"].append(
+            {"principal_id": claim["principal_id"], "revoked_at_utc": scheduled})
+    original_selection = selected(registry)
+    parent = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(
+        data.registry, **cycle_options(original_selection, data.options))
+    admitted["at_time_utc"] = scheduled
+    with pytest.raises(consumer.SourceSpanConsumerBindingError, match="current_trust_.*_revoked"):
+        cycle_options(original_selection, data.options)
+
+    successor_registry = data.deepcopy(registry)
+    successor_registry["generation"] += 1
+    if claim_revocation == "key_removed":
+        key = next(key for key in successor_registry["keys"] if key["key_id"] == claim["key_id"])
+        key["revoked_at_utc"] = None
+    else:
+        successor_registry["revoked_principals"][0]["revoked_at_utc"] = delayed
+    output = tmp_path / "successor"
+    successor = _reviewed_successor_options(
+        data, dict(data.options, transition=data.deepcopy(data.options["transition"])),
+        data.registry, parent, output)
+    successor = cycle_options(selected(successor_registry), successor)
+    message = "archived revocation.*unchanged revocation generation"
+    if phase == "staging":
+        calls = data.registry.stage_calls
+        with pytest.raises(ValueError, match=message):
+            inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **successor)
+        assert data.registry.stage_calls == calls
+        assert not output.exists()
+    else:
+        # Construct the exact legacy stage to exercise independent decoder replay.
+        with monkeypatch.context() as historical:
+            historical.setattr(inputs, "_reviewed_check_trust_successor", lambda *args: None)
+            archived = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **successor)
+
+        class NoTokenizer:
+            def __getattribute__(self, name):
+                pytest.fail("invalid source revocation reached tokenizer: " + name)
+
+        with pytest.raises(ValueError, match=message):
+            inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+                data.registry, **dict(data.kwargs, stage_artifact=archived,
+                    expected_stage_sha256=archived["sha256"], tokenizer=NoTokenizer(),
+                    expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(
+                        successor["admission_inputs"]),
+                    current_bound_component_inputs=successor["bound_component_inputs"],
+                    expected_bound_component_inputs_sha256=successor["expected_bound_component_inputs_sha256"]))
+
+
 @pytest.mark.parametrize("profile", [None, "complete-reviewed-norm-admission/v2", "v3", True])
 def test_reviewed_mixed_cycle_v4_requires_exact_explicit_admission_profile_before_callbacks(profile):
     for function in (inputs.stage_reviewed_mixed_cycle_inputs_v4,
@@ -3239,12 +3715,12 @@ def _reviewed_mixed_cycle_rebind(data):
         exposure_records=options["exposure_records"], expected_exposure_sha256=fixtures.digest(options["exposure_records"]))
 
 
-def _reviewed_mixed_cycle_second_component(data, *, damage=None):
+def _reviewed_mixed_cycle_second_component(data, *, damage=None, namespace="mixed-harbor-v1"):
     from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as dependencies
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
     helper, admission, fixtures = data.helper, data.admission, data.fixtures
     texts = [row["source_text"] + ("" if damage == "physical-alias" else " Harbor jurisdiction.") for row in data.rows]
-    other = helper.fixture.reviewed_norm_fixture_v2(helper.legacy, fixture_namespace="mixed-harbor-v1", source_texts=texts)
+    other = helper.fixture.reviewed_norm_fixture_v2(helper.legacy, fixture_namespace=namespace, source_texts=texts)
     other["declaration"]["schema"] = admission.REVIEWED_DECLARATION_SCHEMA
     for unit in other["declaration"]["units"]:
         unit["relational_profile"] = helper.relational.PROFILE
@@ -3283,7 +3759,7 @@ def _reviewed_mixed_cycle_second_component(data, *, damage=None):
                         successor_components=components, exposure_records=exposure)
     contexts = data.kwargs["source_contexts"]
     contexts["component_selection_contexts"][other["declaration"]["component_id"]] = {
-        "schema": "caller-known-interpretation-selection/v1", "interpretation_id": "fixture:mixed-harbor-v1/selected-interpretation",
+        "schema": "caller-known-interpretation-selection/v1", "interpretation_id": f"fixture:{namespace}/selected-interpretation",
         "selection_mode": "identifier_only"}
     contexts["rows"] += [{"id": row["id"], "unit_id": row["unit_id"],
         "governing_context": data.deepcopy(row["canonical_ir"]["governing_context"]),
@@ -3291,6 +3767,94 @@ def _reviewed_mixed_cycle_second_component(data, *, damage=None):
     data.kwargs["expected_source_contexts_sha256"] = fixtures.digest(contexts)
     _reviewed_mixed_cycle_rebind(data)
     return other
+
+
+@pytest.mark.parametrize("successor_delay", [0, 10, 20], ids=["older", "same", "newer"])
+def test_reviewed_correction_inherits_linked_component_assessment_time(tmp_path, successor_delay):
+    from datetime import timedelta
+
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=False)
+    original = _reviewed_mixed_cycle_second_component(data)
+    predecessor = original["declaration"]["component_id"]
+    previous_rows = data.options["successor_rows"][len(data.rows):]
+    initial = review._time(data.options["admission_inputs"][predecessor]["at_time_utc"])
+
+    def clock(delay):
+        return (initial + timedelta(seconds=delay)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    data.options["admission_inputs"][predecessor]["at_time_utc"] = clock(10)
+    _reviewed_mixed_cycle_rebind(data)
+    parent = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+
+    output = tmp_path / "corrected-stage"
+    options = _reviewed_successor_options(data, data.options, data.registry, parent, output)
+    history = data.deepcopy(options["history"])
+    revised = _reviewed_mixed_cycle_second_component(data, namespace="mixed-revised-harbor-v1")
+    successor = revised["declaration"]["component_id"]
+    new_rows = options["successor_rows"][len(data.rows):]
+    new_ids = {row["id"] for row in new_rows}
+    history["records"].extend(item for item in options["history"]["records"] if item["id"] in new_ids)
+    options["history"] = history
+    options["split_manifest"] = splits.LegalIRSplitManifest(
+        examples=tuple(splits.LegalIRSplitExample.from_mapping(record["split_example"])
+                       for record in history["records"]),
+        assignments={record["id"]: record["assignment"] for record in history["records"]},
+        config_digest=splits.LegalIREvalSplitConfig(**options["split_config"]).digest).to_dict()
+    reason = _reviewed_reason(data.registry, tmp_path)
+    options["transition"].update(added=[], corrected=[
+        {"parent_id": before["id"], "successor_id": after["id"], "reason_ref": reason}
+        for before, after in zip(previous_rows, new_rows, strict=True)
+    ])
+    options["admission_inputs"][successor]["at_time_utc"] = clock(successor_delay)
+    _reviewed_mixed_cycle_rebind(data)
+
+    if successor_delay < 10:
+        calls = data.registry.stage_calls
+        with pytest.raises(ValueError, match="assessment predates the archived reviewed stage"):
+            inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **options)
+        assert data.registry.stage_calls == calls
+        assert not output.exists()
+        return
+
+    stage = _reviewed_doc(data.registry, inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **options))
+    observations = _reviewed_doc(data.registry, stage["admission_assessment_artifact"])
+    assert observations[successor]["review_authority"]["evaluation_time_utc"] == clock(successor_delay)
+    assert observations[data.key]["review_authority"]["evaluation_time_utc"] == clock(0)
+    assert all(entry["receipt"]["training_mask"] == 0 for entry in stage["consumer_receipt"]["components"])
+
+
+def test_reviewed_decoder_refuses_archived_stage_with_predecessor_clock_rollback(tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
+
+    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=False)
+    admitted = data.options["admission_inputs"][data.key]
+    older = admitted["at_time_utc"]
+    newer = review._time(older) + timedelta(seconds=10)
+    admitted["at_time_utc"] = newer.strftime("%Y-%m-%dT%H:%M:%SZ")
+    _reviewed_mixed_cycle_rebind(data)
+    parent = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+    _reviewed_successor_options(data, data.options, data.registry, parent, tmp_path / "archived-stage")
+    admitted["at_time_utc"] = older
+    _reviewed_mixed_cycle_rebind(data)
+    # Give the replay owner unchanged, fully committed historical output.
+    with monkeypatch.context() as historical:
+        historical.setattr(inputs, "_reviewed_assessment_floor", lambda *args, **kwargs: None)
+        archived = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+
+    class NoTokenizer:
+        def __getattribute__(self, name):
+            pytest.fail("stale archived admission reached tokenizer: " + name)
+
+    with pytest.raises(inputs.ReviewedDecoderInputValidationError,
+                       match="staged admission assessment predates the archived reviewed stage"):
+        inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry,
+            **dict(data.kwargs, stage_artifact=archived, expected_stage_sha256=archived["sha256"],
+                   tokenizer=NoTokenizer()))
 
 
 @pytest.mark.parametrize("damage,diagnostic", [(None, None),
@@ -3366,11 +3930,39 @@ def test_reviewed_mixed_cycle_v4_legacy_worker_refuses_before_restore_or_numeric
     assert not Path(payload["output_directory"]).exists()
 
 
-def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_preserve_history(tmp_path, monkeypatch):
+def _mixed_reviewed_readmission_replay(data, case, *,
+        issued_at="2026-10-19T12:02:00Z", expires_at="2026-10-20T11:00:00Z",
+        evaluated_at="2026-10-19T12:03:00Z"):
+    current = dict(case, policy=data.deepcopy(case["policy"]), reviews=data.deepcopy(case["reviews"]))
+    for claim in current["reviews"]:
+        claim["issued_at_utc"] = issued_at
+        claim["expires_at_utc"] = expires_at
+    data.helper.fixture.reviewed_resign_v2(current)
+    data.helper.assert_signatures_valid(current)
+    replay = data.fixtures.reviewed_public_admission_inputs(data.helper.fixture, data.admission, current)
+    replay["at_time_utc"] = evaluated_at
+    return replay
+
+
+@pytest.mark.parametrize("attempt", (
+    "fresh", "stale-stage", "stale-preparation", "stale-later-stage", "stale-later-preparation",
+    "repacked-later-clock", "fresh-after-trust", "omitted-after-trust",
+))
+def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_preserve_history(
+        tmp_path, monkeypatch, attempt):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
 
-    data = _reviewed_mixed_cycle_fixture(tmp_path)
+    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=not attempt.endswith("after-trust"))
+    prior_trust = None
+    if attempt.endswith("after-trust"):
+        admitted = data.options["admission_inputs"][data.key]
+        prior_trust = _mixed_cycle_current_trust(admitted)
+        admitted["current_trust"] = prior_trust
+        _reviewed_mixed_cycle_rebind(data)
+        first = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+        data.kwargs.update(stage_artifact=first, expected_stage_sha256=first["sha256"])
     first = data.kwargs["stage_artifact"]
     first_bytes = Path(first["path"]).read_bytes()
     original = _reviewed_doc(data.registry, first)
@@ -3412,16 +4004,30 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
             **dict(data.kwargs, stage_artifact=retired_ref, expected_stage_sha256=retired_ref["sha256"],
                    tokenizer=NoRetirementTokenization()))
 
+    if not attempt.startswith("fresh") and attempt != "omitted-after-trust":
+        withdrawn_at = withdrawal["withdrawal_provenance"]["declared_at_utc"]
+        historical_case = {**data.case, **{key: data.deepcopy(data.case[key])
+                           for key in ("registry", "policy", "reviews")}}
+        key = historical_case["registry"]["keys"][0]
+        key["revoked_at_utc"] = withdrawn_at
+        historical_case["registry"]["revocation_generation"] += 1
+        data.helper.fixture.reviewed_resign_v2(historical_case)
+        stale = data.fixtures.reviewed_public_admission_inputs(data.helper.fixture, data.admission, historical_case)
+        assert review._time(stale["at_time_utc"]) < review._time(withdrawn_at)
+        assert data.admission.assess_reviewed_norm_admission_v3(**stale)["semantic_use_eligible"]
+        current_assessment = data.admission.assess_reviewed_norm_admission_v3(
+            **dict(stale, at_time_utc=withdrawn_at))
+        assert current_assessment["semantic_use_eligible"] is False
+        assert any("key_revoked" in item["blockers"] for item in current_assessment["review_authority"]["reviews"])
+
     # Independent signers issue fresh current reviews after retirement. Keep the
     # old preparation/targets intact and use new immutable example revision IDs.
-    for claim in data.case["reviews"]:
-        claim["issued_at_utc"] = "2026-10-19T12:02:00Z"
-        claim["expires_at_utc"] = "2026-10-20T11:00:00Z"
-    data.helper.fixture.reviewed_resign_v2(data.case)
-    data.helper.assert_signatures_valid(data.case)
-    replay = data.fixtures.reviewed_public_admission_inputs(data.helper.fixture, data.admission, data.case)
-    replay["at_time_utc"] = "2026-10-19T12:03:00Z"
+    replay = _mixed_reviewed_readmission_replay(data, data.case)
     assert replay["expected_reviews_sha256"] != data.kwargs["current_admission_inputs"][data.key]["expected_reviews_sha256"]
+    if attempt == "stale-stage":
+        replay = stale
+    if attempt == "fresh-after-trust":
+        replay["current_trust"] = prior_trust
     history = data.deepcopy(retired_history)
     history.update(scope_kind="complete_declared_history", parent_history_artifact=retired["history_artifact"])
     rows = [dict(data.deepcopy(row), id=row["id"] + ":readmitted-revision") for row in data.rows]
@@ -3445,6 +4051,15 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
                                "admission_inputs_sha256": consumer.reviewed_admission_inputs_sha256(replay)}])
     current = SimpleNamespace(options=readmit, fixtures=data.fixtures, kwargs=dict(data.kwargs))
     _reviewed_mixed_cycle_rebind(current)
+    if attempt in ("stale-stage", "omitted-after-trust"):
+        before_staging = data.registry.stage_calls
+        expected_error = ("assessment precedes the declared withdrawal" if attempt == "stale-stage"
+                          else "current trust is required")
+        with pytest.raises(ValueError, match=expected_error):
+            inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **readmit)
+        assert data.registry.stage_calls == before_staging
+        assert not readmit["output_directory"].exists()
+        return
     final_ref = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **readmit)
     final = _reviewed_doc(data.registry, final_ref)
     assert final["schema"] == inputs.REVIEWED_MIXED_CYCLE_SCHEMA and final["parent_artifact"] == retired_ref
@@ -3461,6 +4076,49 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
         context["id"] = row["id"]
     current.kwargs.update(stage_artifact=final_ref, expected_stage_sha256=final_ref["sha256"],
         source_contexts=contexts, expected_source_contexts_sha256=data.fixtures.digest(contexts))
+    if attempt in ("stale-later-stage", "stale-later-preparation", "repacked-later-clock"):
+        later_history = dict(final_history, parent_history_artifact=final["history_artifact"])
+        later_transition = dict(changes, retained=[row["id"] for row in rows], added=[])
+        later_replay = stale if attempt == "stale-later-stage" else replay
+        later = dict(readmit, parent_artifact=final_ref, expected_parent_sha256=final_ref["sha256"],
+            history=later_history, transition=later_transition, admission_inputs={data.key: later_replay},
+            successor_components=data.deepcopy(readmit["successor_components"]),
+            output_directory=tmp_path / "later-successor")
+        descendant = SimpleNamespace(options=later, fixtures=data.fixtures, kwargs=dict(current.kwargs))
+        _reviewed_mixed_cycle_rebind(descendant)
+        if attempt == "stale-later-stage":
+            before_staging = data.registry.stage_calls
+            with pytest.raises(ValueError, match="current admission assessment predates the archived reviewed stage"):
+                inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **later)
+            assert data.registry.stage_calls == before_staging
+            assert not later["output_directory"].exists()
+            return
+        later_ref = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **later)
+        stale_inputs = {data.key: stale}
+        descendant.kwargs.update(stage_artifact=later_ref, expected_stage_sha256=later_ref["sha256"],
+            current_admission_inputs=stale_inputs,
+            expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(stale_inputs),
+            tokenizer=NoRetirementTokenization())
+        expected_error = "current admission assessment predates the archived reviewed stage"
+        if attempt == "repacked-later-clock":
+            later_stage = _reviewed_doc(data.registry, later_ref)
+            saved = _reviewed_doc(data.registry, later_stage["admission_assessment_artifact"])
+            saved[data.key]["review_authority"]["evaluation_time_utc"] = stale["at_time_utc"]
+            later_stage["admission_assessment_artifact"] = _reviewed_decoder_put_json(
+                data.registry, tmp_path / "repacked-assessment.json", saved)
+            _reviewed_decoder_repin_stage(data.registry, tmp_path, descendant.kwargs, later_stage)
+            expected_error = "archived assessment differs from its observed reviewed stage receipt"
+        with pytest.raises(ValueError, match=expected_error):
+            inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **descendant.kwargs)
+        return
+    if attempt == "stale-preparation":
+        stale_inputs = {data.key: stale}
+        current.kwargs.update(current_admission_inputs=stale_inputs,
+            expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(stale_inputs),
+            tokenizer=NoRetirementTokenization())
+        with pytest.raises(ValueError, match="assessment precedes the declared withdrawal"):
+            inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **current.kwargs)
+        return
     prepared = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **current.kwargs)
     assert prepared["schema"] == inputs.REVIEWED_MIXED_DECODER_INPUT_SCHEMA
     assert prepared["receipt"]["schema"] == "reviewed-decoder-training-input-receipt/v4"
@@ -3789,10 +4447,24 @@ def _reviewed_source_bound_ancestry_fixture(tmp_path_factory):
     withdrawal = _reviewed_withdrawal_options(withdrawal_data,
         dict(data.options, transition=data.deepcopy(data.options["transition"])), data.registry,
         amended, path / "retired")
+    provenance = dict(withdrawal["withdrawal_provenance"], declared_at_utc="2026-10-15T12:04:00Z")
+    withdrawal.update(withdrawal_provenance=provenance,
+                      expected_withdrawal_provenance_sha256=data.fixtures.digest(provenance))
     withdrawal.update(successor_components=None, expected_successor_components_sha256=None,
         split_manifest=_reviewed_doc(data.registry, amended_stage["split_manifest_artifact"]))
     retired = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **withdrawal,
         bound_component_inputs=None, expected_bound_component_inputs_sha256=None)
+    make_pin = data.fixtures.owner.reviewed_admission_inputs_sha256
+    # Renew the meaning review after the first assessment and while the
+    # independently signed source-binding review is still in force.
+    replay = _mixed_reviewed_readmission_replay(data, data.case,
+        issued_at="2026-10-15T12:05:00Z", expires_at="2026-10-15T13:30:00Z",
+        evaluated_at="2026-10-15T12:06:00Z")
+    admissions = {data.key: replay}
+    components = [dict(item, admission_inputs_sha256=make_pin(replay)) for item in data.options["successor_components"]]
+    data.options.update(admission_inputs=admissions, successor_components=components,
+        expected_successor_components_sha256=data.fixtures.digest(components))
+    data.kwargs.update(current_admission_inputs=admissions, expected_admission_inputs_sha256=make_pin(admissions))
     readmitted, contexts = _source_bound_ancestry_successor(data, retired, path / "readmitted", readmission=True)
     current = readmitted, _source_bound_ancestry_prepare(data, readmitted, exposures=contexts)
     pins = worker._reviewed_decoder_source_pins(admission_profile=data.options["admission_profile"], source_bound=True)
@@ -4005,3 +4677,120 @@ def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_end
         "current_training_authority_supplied_by_complete_preparation": True,
         "historical_positive_authority_replayed": False, "weights_or_optimizer_loaded": False,
         "retired_information_unlearned": False, "qualified": False, "corpus_admitted": False}
+
+@pytest.mark.parametrize("mode", (
+    "unchanged", "changed-metrics", "changed-training-job", "recovered",
+    "registered-foreign-checkpoint", "registered-size", "registered-job", "registered-run",
+    "registered-count-bool", "registered-result-count-bool", "registered-report-count",
+    "registered-admitted",
+))
+def test_cycle_learned_feedback_uses_the_durable_worker_receipt(tmp_path, monkeypatch, runner, mode):
+    from ipfs_datasets_py.logic.autoformal import learned_feedback
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_coordinator
+
+    original = _spec(tmp_path / "input")
+    template = tmp_path / "job.json"
+    template.write_text(json.dumps(original.to_dict()))
+    runtime = tmp_path / "runtime"
+    database = tmp_path / "never-opened-queue.duckdb"
+    durable = {}
+    observations = []
+
+    class ReachedFeedbackBoundary(Exception):
+        pass
+
+    def complete_authored_training(registry, specs, **kwargs):
+        spec, = specs
+        terminal, receipt_path, receipt = _complete_authored_cycle_training(
+            runner, registry, spec, inconsistency=mode)
+        durable.update(path=receipt_path, digest=terminal["worker_receipt_artifact"]["sha256"])
+
+        # Retain exactly the same candidate identity while the mutable receipt
+        # offers different training provenance or metrics after registration.
+        if mode == "changed-metrics":
+            receipt.update(optimizer_accepted_epochs=1, training_report={"accepted_epochs": 1})
+        elif mode == "changed-training-job":
+            receipt["job_spec"] = {**spec.to_dict(), "job_id": "fixture:different-training-job"}
+        if mode.startswith("changed-"):
+            receipt_path.write_text(json.dumps(receipt))
+
+        if mode == "recovered":
+            terminal = {"run_id": spec.run_id, "job_id": spec.job_id, "status": "completed",
+                        "completion_receipt_resolved": False, "result": terminal["result"]}
+        return {"completed": [terminal], "failed": []}
+
+    def observe(path, expected_sha256):
+        observations.append((path, expected_sha256))
+        learned_feedback._read_receipt(path, expected_sha256)
+        raise ReachedFeedbackBoundary
+
+    monkeypatch.setattr(autoencoder_training_coordinator, "run_training_jobs", complete_authored_training)
+    monkeypatch.setattr(learned_feedback, "observe_checkpoint", observe)
+    argv = ["--accelerate-root", str(tmp_path), "--job-template", str(template),
+            "--database", str(database), "--runtime-root", str(runtime)]
+    if mode.startswith("registered-"):
+        with pytest.raises(RuntimeError, match="worker receipt differs from the completed training result"):
+            runner.main(argv)
+        assert observations == []
+        assert hashlib.sha256(durable["path"].read_bytes()).hexdigest() == durable["digest"]
+    elif mode.startswith("changed-"):
+        with pytest.raises(ValueError, match="worker receipt integrity mismatch"):
+            runner.main(argv)
+        assert observations == []
+        assert hashlib.sha256(durable["path"].read_bytes()).hexdigest() != durable["digest"]
+    else:
+        with pytest.raises(ReachedFeedbackBoundary):
+            runner.main(argv)
+        assert observations == [(durable["path"], durable["digest"])]
+    assert not database.exists()
+    assert not (durable["path"].parents[1] / "learned-feedback.json").exists()
+
+@pytest.mark.parametrize("storage", ["full", "manifest", "compacted"])
+@pytest.mark.parametrize("change", [
+    None, "receipt-storage", "result-storage", "candidate", "materialized",
+    "materialized-float", "worker-manifest", "compaction", "result-size", "storage-profile",
+])
+def test_cycle_joins_registered_checkpoint_and_materialized_bytes(tmp_path, runner, storage, change):
+    sparse = storage != "full"
+    compacted = storage == "compacted"
+    spec = replace(_spec(tmp_path / "job"), capture_sparse_patches=sparse,
+                   candidate_storage="sparse" if sparse else "full")
+    manifest = {"sha256": "a" * 64, "bytes": 129}
+    materialized = {"sha256": "b" * 64, "bytes": 4096}
+    registered = dict(manifest if storage == "manifest" else materialized)
+    fields = dict(candidate_storage=spec.candidate_storage, admitted=False,
+                  promotion_performed=False, optimizer_accepted_epochs=0,
+                  execution_mode="native_training")
+    receipt = dict(fields, job_id=spec.job_id, run_id=spec.run_id,
+                   job_spec_canonical_sha256=spec.canonical_sha256,
+                   training_report={"accepted_epochs": 0},
+                   candidate=dict(manifest if sparse else materialized, path="worker-owned"),
+                   candidate_materialized_checkpoint=dict(materialized))
+    result = dict(fields, job_spec_sha256=spec.canonical_sha256, checkpoint_storage="full_json",
+                  candidate_materialized_checkpoint=dict(materialized))
+    if sparse:
+        result.update(worker_candidate_artifact=dict(manifest), sparse_compaction_performed=compacted,
+                      checkpoint_storage="full_json" if compacted else "sparse_manifest")
+    if change is None:
+        runner._check_completed_worker(spec, result, registered, receipt)
+        return
+    if change == "receipt-storage":
+        receipt["candidate_storage"] = "full" if sparse else "sparse"
+    elif change == "result-storage":
+        result["candidate_storage"] = "full" if sparse else "sparse"
+    elif change == "candidate":
+        receipt["candidate"]["sha256"] = "c" * 64
+    elif change == "materialized":
+        receipt["candidate_materialized_checkpoint"]["sha256"] = "c" * 64
+    elif change == "materialized-float":
+        result["candidate_materialized_checkpoint"]["bytes"] = 4096.0
+    elif change == "worker-manifest":
+        result["worker_candidate_artifact"] = dict(materialized)
+    elif change == "compaction":
+        result["sparse_compaction_performed"] = int(compacted)
+    elif change == "storage-profile":
+        result["checkpoint_storage"] = "full_json" if storage == "manifest" else "sparse_manifest"
+    elif change == "result-size":
+        registered["bytes"] = float(registered["bytes"])
+    with pytest.raises(RuntimeError, match="worker receipt|sparse|registered candidate"):
+        runner._check_completed_worker(spec, result, registered, receipt)

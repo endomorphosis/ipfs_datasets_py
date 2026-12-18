@@ -52,6 +52,13 @@ def test_native_recipe_and_cold_reuse(tmp_path):
     prob = pr.problem(r, r["term"], cohort_sha256="a"*64)
     bootstrap = pr.check_statement(prob, backend).receipt
     pr._checked(bootstrap, submitted=prob.generate(pr.STRATEGIES["product"]), proposition=prob.statement)
+    # A readable historical receipt cannot be used to pay a current reward.
+    old_metadata = bootstrap.toolchain.metadata.to_dict()
+    old_metadata["verification_profile"] = "lean-kernel-verification/v7"
+    retired = replace(bootstrap, _archived_profile=True,
+                      toolchain=replace(bootstrap.toolchain, metadata=old_metadata))
+    with pytest.raises(ValueError, match="current profile"):
+        pr._checked(retired, submitted=prob.generate(pr.STRATEGIES["product"]), proposition=prob.statement)
     context = pr.context_for(prob, bootstrap)
     selected = {key: pr._publish_proof(prob, backend, recipe=key, context=context, root=tmp_path)
                 for key in pr.STRATEGIES}

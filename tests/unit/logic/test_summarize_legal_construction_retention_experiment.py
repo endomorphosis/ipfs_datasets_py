@@ -66,10 +66,12 @@ def test_complete_inventory_rejects_dropped_rows_or_fallback_control(mutation):
 
 def documents():
     rule = {'actor': 'Agency'}
-    sources = [{'candidate_id': str(i), 'source_sha256': str(i)} for i in range(4)]
+    texts = [f'Source {i} clause' for i in range(4)]
+    sources = [{'candidate_id': str(i), 'source_text': text, 'source_sha256': subject.compose.text_sha256(text)}
+               for i, text in enumerate(texts)]
     targets = [{**source, 'supported': i < 3, 'clauses': [{'rule': rule, 'char_start': 0, 'char_end': 5}, {'rule': rule, 'char_start': 6, 'char_end': 11}] if i < 3 else []} for i, source in enumerate(sources)]
     rows = [{**source, 'status': 'composed' if i != 2 else 'abstained', 'segmentation_status': 'segmented',
-             'composition': None if i == 2 else {'source_rule_list': [rule, rule] if i == 0 else [rule], 'source_plan': {'clauses': [{'char_start': 0, 'char_end': 5}, {'char_start': 6, 'char_end': 11}]}}} for i, source in enumerate(sources)]
+             'composition': None if i == 2 else {'source_rule_list': [rule, rule] if i == 0 else [rule], 'source_plan': {'source': dict(source), 'clauses': [{'char_start': 0, 'char_end': 5}, {'char_start': 6, 'char_end': 11}]}}} for i, source in enumerate(sources)]
     return {'rows': rows}, sources, targets
 
 
@@ -80,6 +82,49 @@ def test_document_scores_keep_rule_count_mismatch_abstention_and_unsupported_acc
     assert measured['exact'] == measured['decision_exact'] == 1
     assert measured['unsupported_accepted'] == 1
     assert measured['rows'][1]['exact'] is False  # Accepted one-rule merge of two references.
+
+
+@pytest.mark.parametrize('drift', ['nested_source', 'source_text'])
+def test_document_scores_bind_exact_composition_to_selected_source(drift):
+    compose = subject.compose
+    rule = {'modality': 'O', 'actor': 'Agency', 'action': 'retain', 'object': 'records',
+            'conditions': [], 'exceptions': [], 'temporal': []}
+    selected_text = 'Agency must retain records.'
+    alternate_text = 'Agency must retain records;'
+    assert len(selected_text) == len(alternate_text)
+
+    def document(text):
+        source = {'candidate_id': 'same-occurrence', 'source_text': text,
+                  'source_sha256': compose.text_sha256(text)}
+        plan = compose.prepare_source_plan(source, [
+            {'clause_id': 'one', 'char_start': 0, 'char_end': len(text), 'scope': compose.FLAT_SCOPE},
+        ])
+        attachments = {field: [] for field in compose.SPAN_FIELDS}
+        for field in ('actor', 'action', 'object'):
+            start = text.index(rule[field])
+            attachments[field].append({'char_start': start, 'char_end': start + len(rule[field])})
+        composition = compose.compose_rule_list(plan, [
+            {'clause_id': 'one', 'clause_source_sha256': source['source_sha256'],
+             'rule': rule, 'attachments': attachments, 'scope': compose.FLAT_SCOPE},
+        ], expected_plan_sha256=plan['plan_sha256'])
+        return source, composition
+
+    source, composition = document(selected_text)
+    reference = {**source, 'supported': True, 'clauses': [
+        {'rule': rule, 'char_start': 0, 'char_end': len(selected_text)},
+    ]}
+    record = {'candidate_id': source['candidate_id'], 'source_sha256': source['source_sha256'],
+              'status': 'composed', 'segmentation_status': 'segmented', 'composition': composition}
+    generation = {'rows': [record]}
+    assert subject.score_documents(generation, [source], [reference])['exact'] == 1
+
+    if drift == 'nested_source':
+        _, record['composition'] = document(alternate_text)
+    else:
+        source = {**source, 'source_text': alternate_text}
+
+    with pytest.raises(ValueError, match='document.*source differs'):
+        subject.score_documents(generation, [source], [reference])
 
 
 @pytest.mark.parametrize('mutation', ['dropped', 'duplicate', 'wrong_source', 'status'])

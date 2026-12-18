@@ -1438,7 +1438,7 @@ def test_parent_review_current_dependency_binding_uses_genuine_sibling(owner):
     dependency_path = Path(owners[1].__file__).resolve()
     assert dependency_path == Path(cold.__file__).resolve().with_name("legal_graph_dependencies.py")
     actual_sha = hashlib.sha256(dependency_path.read_bytes()).hexdigest()
-    assert actual_sha == "6b89704a6521c04272c76c56f778151148ea2308e3a44181280ae816a183898a"
+    assert actual_sha == "d096b38285e28817a418515ee7ae93f25a88156f7d60d6bc76a292eae19ecbad"
     pins = cold._parent_review_pins(owners)
     assert pins[str(dependency_path)] == actual_sha
     assert pins == cold._PARENT_REVIEW_OWNER_PINS

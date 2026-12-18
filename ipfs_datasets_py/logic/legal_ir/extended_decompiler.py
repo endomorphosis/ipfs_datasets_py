@@ -10,8 +10,8 @@ import json
 
 from ..TDFOL.compiler_repairs import render_temporal_deadline
 from .extended_contracts import (
-    DefinitionV2, EffectiveFrom, ExtendedDeadlineLegalIR, ExtendedEffectiveDateLegalIR,
-    ExtendedLegalIR, NormV2, PolicyV2,
+    DefinitionV2, EffectiveFrom, EffectiveThrough, ExtendedDeadlineLegalIR,
+    ExtendedEffectiveDateLegalIR, ExtendedLegalIR, NormV2, PolicyV2,
 )
 
 EXTENDED_REALIZER_PROFILE = "source-withheld-quoted-legal-clauses/v2"
@@ -60,6 +60,8 @@ def decompile_extended(ir: ExtendedLegalIR, *, profile: str = EXTENDED_REALIZER_
                 atom(value)
             elif type(value) is EffectiveFrom:
                 write("effective from " + value.effective_from)
+            elif type(value) is EffectiveThrough:
+                write("effective through " + value.effective_through)
             else:
                 write(render_temporal_deadline(value))
 

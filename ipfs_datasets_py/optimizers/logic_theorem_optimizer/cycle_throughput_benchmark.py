@@ -30,6 +30,7 @@ import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Literal, Optional
@@ -172,6 +173,27 @@ def _nonnegative(value: Any, default: float = 0.0) -> float:
 def _integer(value: Any, default: int = 0) -> int:
     number = _finite(value)
     return default if number is None else max(0, int(number))
+
+
+def _evidence_count(value: Any) -> int | None:
+    if isinstance(value, str):
+        try:
+            number = Decimal(value)
+        except InvalidOperation:
+            return None
+        if _finite(number) is None or number < 0 or number != number.to_integral_value():
+            return None
+        return int(number)
+    if type(value) is int:
+        return value if value >= 0 else None
+    number = _finite(value)
+    return int(number) if number is not None and number >= 0 and number.is_integer() else None
+
+
+def _repeat_gaps(name: str, observed: set[int], count: int) -> list[str]:
+    if not observed:
+        return [name]
+    return [f"{name}.summary[{index}]" for index in range(count) if index not in observed]
 
 
 def _nested_mappings(value: Any, *, max_depth: int = 8) -> Iterable[Mapping[str, Any]]:
@@ -551,47 +573,53 @@ def _resource_records(summary: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return records
 
 
-def _resource_measurement(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    records = [record for summary in summaries for record in _resource_records(summary)]
-
-    def values(*keys: str) -> list[float]:
-        result: list[float] = []
-        for record in records:
-            for key in keys:
-                number = _finite(record.get(key))
-                if number is not None:
-                    result.append(number)
-                    break
-        return result
-
-    def stats(*keys: str) -> dict[str, Any]:
-        observed = values(*keys)
-        return {
-            "observed": bool(observed),
-            "sample_count": len(observed),
-            "average": round(sum(observed) / len(observed), 6) if observed else 0.0,
-            "peak": round(max(observed), 6) if observed else 0.0,
-        }
-
+def _resource_measurement(
+    summaries: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, Any], list[str]]:
+    records = [_resource_records(summary) for summary in summaries]
+    fields = {
+        "cpu_occupancy_percent": ("cpu_percent", "cpu_occupancy_percent"),
+        "process_cpu_occupancy_percent": ("process_cpu_percent",),
+        "host_memory_used_bytes": ("memory_used_bytes",),
+        "process_memory_used_bytes": ("process_memory_bytes",),
+        "cuda_utilization_percent": ("gpu_utilization_percent", "cuda_utilization_percent"),
+        "cuda_memory_used_bytes": ("gpu_memory_used_bytes", "cuda_memory_used_bytes"),
+        "process_cuda_memory_used_bytes": ("process_gpu_memory_used_bytes",),
+        "unified_memory_used_bytes": ("unified_memory_used_bytes",),
+        "swap_used_bytes": ("swap_used_bytes",),
+        "child_process_count": ("child_process_count",),
+    }
+    required = {"cpu_occupancy_percent", "cuda_utilization_percent", "cuda_memory_used_bytes"}
     gpu_known = any(
         item.get("gpu_telemetry_available") is True
-        or _finite(item.get("gpu_utilization_percent")) is not None
-        for item in records
+        or any(_finite(item.get(key)) is not None for key in fields["cuda_utilization_percent"])
+        for group in records for item in group
     )
-    return {
-        "resource_snapshot_count": len(records),
-        "cpu_occupancy_percent": stats("cpu_percent", "cpu_occupancy_percent"),
-        "process_cpu_occupancy_percent": stats("process_cpu_percent"),
-        "host_memory_used_bytes": stats("memory_used_bytes"),
-        "process_memory_used_bytes": stats("process_memory_bytes"),
-        "cuda_utilization_percent": stats("gpu_utilization_percent", "cuda_utilization_percent"),
-        "cuda_memory_used_bytes": stats("gpu_memory_used_bytes", "cuda_memory_used_bytes"),
-        "process_cuda_memory_used_bytes": stats("process_gpu_memory_used_bytes"),
-        "unified_memory_used_bytes": stats("unified_memory_used_bytes"),
-        "swap_used_bytes": stats("swap_used_bytes"),
-        "child_process_count": stats("child_process_count"),
+    result = {
+        "resource_snapshot_count": sum(len(group) for group in records),
         "cuda_telemetry_available": gpu_known,
     }
+    gaps: list[str] = []
+    for name, aliases in fields.items():
+        values: list[float] = []
+        observed: set[int] = set()
+        for index, group in enumerate(records):
+            for item in group:
+                for key in aliases:
+                    number = _finite(item.get(key))
+                    if number is not None and number >= 0:
+                        values.append(number)
+                        observed.add(index)
+                        break
+        result[name] = {
+            "observed": bool(values),
+            "sample_count": len(values),
+            "average": round(sum(values) / len(values), 6) if values else 0.0,
+            "peak": round(max(values), 6) if values else 0.0,
+        }
+        if name in required:
+            gaps.extend(_repeat_gaps(f"resources.{name}", observed, len(summaries)))
+    return result, gaps
 
 
 def _state_block(summary: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -612,36 +640,50 @@ def _flatten_cardinality(value: Mapping[str, Any], prefix: str = "") -> dict[str
         name = f"{prefix}.{key}" if prefix else str(key)
         if isinstance(item, Mapping):
             result.update(_flatten_cardinality(item, name))
-        elif (
-            _finite(item) is not None
-            and not isinstance(item, bool)
-            and str(key).endswith(("_count", "_entries", "_entry_count", "_scalar_count"))
-        ):
-            result[name] = _integer(item)
+        elif str(key).endswith(("_count", "_entries", "_entry_count", "_scalar_count")):
+            count = _evidence_count(item)
+            if count is not None:
+                result[name] = count
     return result
 
 
-def _state_measurement(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _state_measurement(
+    summaries: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, Any], list[str]]:
     blocks = [_state_block(summary) for summary in summaries]
     cardinalities: dict[str, int] = {}
     state_sizes: list[int] = []
-    for block in blocks:
-        for key, value in _flatten_cardinality(block).items():
+    cardinality_observed: set[int] = set()
+    size_observed: set[int] = set()
+    for index, block in enumerate(blocks):
+        counts = _flatten_cardinality(block)
+        if counts:
+            cardinality_observed.add(index)
+        for key, value in counts.items():
             cardinalities[key] = max(cardinalities.get(key, 0), value)
         state_file = block.get("state_file")
-        if isinstance(state_file, Mapping) and _finite(state_file.get("size_bytes")) is not None:
-            state_sizes.append(_integer(state_file.get("size_bytes")))
+        if isinstance(state_file, Mapping):
+            size = _evidence_count(state_file.get("size_bytes"))
+            if size is not None:
+                state_sizes.append(size)
+                size_observed.add(index)
         for key in ("state_bytes", "serialized_bytes", "size_bytes"):
-            if _finite(block.get(key)) is not None:
-                state_sizes.append(_integer(block.get(key)))
+            size = _evidence_count(block.get(key))
+            if size is not None:
+                state_sizes.append(size)
+                size_observed.add(index)
                 break
-    return {
+    result = {
         "observed": bool(any(blocks)),
         "cardinality": dict(sorted(cardinalities.items())),
         "cardinality_field_count": len(cardinalities),
         "state_bytes": max(state_sizes, default=0),
         "state_bytes_observed": bool(state_sizes),
     }
+    return result, [
+        *_repeat_gaps("state.cardinality", cardinality_observed, len(summaries)),
+        *_repeat_gaps("state.state_bytes", size_observed, len(summaries)),
+    ]
 
 
 def _io_measurement(
@@ -655,125 +697,115 @@ def _io_measurement(
     }
     for name, aliases in counters.items():
         total = 0
-        missing = []
+        observed: set[int] = set()
         for index, summary in enumerate(summaries):
-            value, observed = _number(summary, aliases)
-            if observed:
-                total += int(value)
-            else:
-                missing.append(index)
-        any_observed = len(missing) < len(summaries)
+            value = _evidence_count(_first(summary, aliases)[0])
+            if value is not None:
+                total += value
+                observed.add(index)
         measurements[name] = total
-        measurements[f"{name}_observed"] = any_observed
-        if any_observed:
-            gaps.extend(f"io.{name}.summary[{index}]" for index in missing)
-        else:
-            gaps.append(f"io.{name}")
+        measurements[f"{name}_observed"] = bool(observed)
+        gaps.extend(_repeat_gaps(f"io.{name}", observed, len(summaries)))
     return measurements, gaps
 
 
 def _lane_counter(
     summaries: Sequence[Mapping[str, Any]], aliases: Sequence[str]
-) -> tuple[int, bool]:
-    total = 0
-    observed = False
-    for summary in summaries:
-        value, present = _number(summary, aliases)
-        total += int(value)
-        observed |= present
-    return total, observed
+) -> list[int | None]:
+    return [_evidence_count(_first(summary, aliases)[0]) for summary in summaries]
 
 
 def _lane_seconds(
-    summaries: Sequence[Mapping[str, Any]], aliases: Sequence[str], phase: str = ""
-) -> tuple[float, bool]:
-    total = 0.0
-    observed = False
+    summaries: Sequence[Mapping[str, Any]], aliases: Sequence[str], phase: str
+) -> list[float | None]:
+    values: list[float | None] = []
     for summary in summaries:
-        value, present = _number(summary, aliases)
-        if present:
-            total += value
-            observed = True
-        elif phase:
-            matching = [item for item in _phase_records(summary) if item["phase"] == phase]
-            if matching:
-                total += sum(float(item["duration_seconds"]) for item in matching)
-                observed = True
-    return round(total, 9), observed
+        raw, declared = _first(summary, aliases)
+        if declared:
+            value = _finite(raw)
+            values.append(value if value is not None and value >= 0 else None)
+        else:
+            matching = [item["duration_seconds"] for item in _phase_records(summary)
+                        if item["phase"] == phase]
+            values.append(sum(matching) if matching else None)
+    return values
 
 
-def _lane_measurements(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    lean_startups = _lane_counter(
-        summaries,
-        ("leanstral_startup_count", "leanstral_service_startup_count", "model_load_count"),
-    )
-    lean_reuses = _lane_counter(
+def _lane_measurements(
+    summaries: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, Any], list[str]]:
+    gaps: list[str] = []
+
+    def measures(lane, series, *, optional=()):
+        result = {}
+        for name, values in series.items():
+            observed = {index for index, value in enumerate(values) if value is not None}
+            total = sum(value for value in values if value is not None)
+            result[name] = round(float(total), 9) if name.endswith("_seconds") else total
+            result[f"{name}_observed"] = bool(observed)
+            if name not in optional:
+                gaps.extend(_repeat_gaps(f"lanes.{lane}.{name}", observed, len(summaries)))
+        return result
+
+    healthy_reuse = [
+        _first(summary, ("healthy_cuda_service_reused",))[0] is True for summary in summaries
+    ]
+    reported_reuse = _lane_counter(
         summaries, ("leanstral_reuse_count", "leanstral_service_reuse_count", "service_reuse_count")
     )
-    lean_requests = _lane_counter(
-        summaries, ("leanstral_request_count", "accepted_request_count", "enqueued_count")
-    )
-    healthy_reuse_count = sum(
-        1 for summary in summaries if _first(summary, ("healthy_cuda_service_reused",))[0] is True
-    )
-    if healthy_reuse_count:
-        lean_reuses = (max(lean_reuses[0], healthy_reuse_count), True)
-    lean_startup_seconds = _lane_seconds(
-        summaries,
-        ("leanstral_startup_seconds", "leanstral_service_startup_seconds", "model_load_seconds"),
-        "leanstral_startup",
-    )
-    lean_inference_seconds = _lane_seconds(
-        summaries, ("leanstral_inference_seconds",), "leanstral_inference"
-    )
+    reuse = [max(value or 0, 1) if healthy else value
+             for value, healthy in zip(reported_reuse, healthy_reuse, strict=True)]
 
-    hammer_attempts = _lane_counter(
-        summaries,
-        (
-            "hammer_attempt_count",
-            "hammer_artifact_count",
-            "proof_attempted_count",
-            "obligation_count",
-        ),
-    )
-    hammer_proved = _lane_counter(
-        summaries, ("hammer_proved_count", "proof_valid_count", "proved_count")
-    )
-    hammer_reconstructed = _lane_counter(
-        summaries,
-        ("hammer_reconstruction_success_count", "reconstruction_success_count"),
-    )
-    hammer_seconds = _lane_seconds(
-        summaries, ("hammer_work_seconds", "hammer_seconds"), "solver_execution"
-    )
+    leanstral = measures("leanstral", {
+        "startup_count": _lane_counter(
+            summaries, ("leanstral_startup_count", "leanstral_service_startup_count", "model_load_count")),
+        "startup_seconds": _lane_seconds(
+            summaries, ("leanstral_startup_seconds", "leanstral_service_startup_seconds", "model_load_seconds"),
+            "leanstral_startup"),
+        "reuse_count": reuse,
+        "request_count": _lane_counter(
+            summaries, ("leanstral_request_count", "accepted_request_count", "enqueued_count")),
+        "inference_seconds": _lane_seconds(
+            summaries, ("leanstral_inference_seconds",), "leanstral_inference"),
+    }, optional=("inference_seconds",))
+    leanstral["healthy_cuda_service_reused"] = any(healthy_reuse)
 
-    codex_attempts = _lane_counter(
-        summaries,
-        ("codex_attempt_count", "program_synthesis_claimed_count", "codex_claimed_count"),
-    )
-    validation_attempts = _lane_counter(
-        summaries,
-        ("validation_attempt_count", "program_synthesis_completed_count", "validation_count"),
-    )
+    hammer = measures("hammer", {
+        "attempt_count": _lane_counter(summaries, (
+            "hammer_attempt_count", "hammer_artifact_count", "proof_attempted_count", "obligation_count")),
+        "proved_count": _lane_counter(summaries, ("hammer_proved_count", "proof_valid_count", "proved_count")),
+        "reconstructed_count": _lane_counter(
+            summaries, ("hammer_reconstruction_success_count", "reconstruction_success_count")),
+        "work_seconds": _lane_seconds(summaries, ("hammer_work_seconds", "hammer_seconds"), "solver_execution"),
+    })
     validation_passed = _lane_counter(
-        summaries,
-        ("validation_passed_count", "passed_validation_count", "successful_validation_count"),
-    )
-    validation_failed = _lane_counter(
-        summaries, ("failed_validation_count", "validation_failed_count")
-    )
-    accepted = _lane_counter(
-        summaries,
-        ("accepted_patch_count", "codex_accepted_patch_count", "codex_main_apply_count"),
-    )
+        summaries, ("validation_passed_count", "passed_validation_count", "successful_validation_count"))
+    validation_failed = _lane_counter(summaries, ("failed_validation_count", "validation_failed_count"))
+    codex = measures("codex", {
+        "attempt_count": _lane_counter(
+            summaries, ("codex_attempt_count", "program_synthesis_claimed_count", "codex_claimed_count")),
+        "validation_attempt_count": _lane_counter(
+            summaries, ("validation_attempt_count", "program_synthesis_completed_count", "validation_count")),
+        "validation_passed_count": validation_passed,
+        "validation_failed_count": validation_failed,
+        "accepted_patch_count": _lane_counter(
+            summaries, ("accepted_patch_count", "codex_accepted_patch_count", "codex_main_apply_count")),
+    })
 
-    def aggregate_counts(keys: Sequence[str]) -> dict[str, int]:
+    def aggregate_counts(keys: Sequence[str], *, fallbacks=None) -> dict[str, int]:
         counts: Counter[str] = Counter()
-        for summary in summaries:
+        for index, summary in enumerate(summaries):
+            recorded = set()
             value, observed = _first(summary, keys)
             if observed and isinstance(value, Mapping):
                 for name, count in value.items():
-                    counts[str(name)] += _integer(count)
+                    valid_count = _evidence_count(count)
+                    if valid_count is not None:
+                        counts[str(name)] += valid_count
+                        recorded.add(str(name))
+            for name, values in (fallbacks or {}).items():
+                if name not in recorded and values[index] is not None:
+                    counts[name] += values[index]
         return dict(sorted(counts.items()))
 
     validation_span_statuses: Counter[str] = Counter()
@@ -782,63 +814,20 @@ def _lane_measurements(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any]
             if record["phase"] == "validation":
                 validation_span_statuses[str(record["status"])] += 1
     validation_outcome_counts = aggregate_counts(
-        ("validation_outcome_counts", "program_synthesis_validation_outcome_counts")
+        ("validation_outcome_counts", "program_synthesis_validation_outcome_counts"),
+        fallbacks={"passed": validation_passed, "failed": validation_failed},
     )
-    validation_outcome_counts.setdefault("passed", validation_passed[0])
-    validation_outcome_counts.setdefault("failed", validation_failed[0])
-    return {
-        "leanstral": {
-            "startup_count": lean_startups[0],
-            "startup_count_observed": lean_startups[1],
-            "startup_seconds": lean_startup_seconds[0],
-            "startup_seconds_observed": lean_startup_seconds[1],
-            "reuse_count": lean_reuses[0],
-            "reuse_count_observed": lean_reuses[1],
-            "request_count": lean_requests[0],
-            "request_count_observed": lean_requests[1],
-            "inference_seconds": lean_inference_seconds[0],
-            "inference_seconds_observed": lean_inference_seconds[1],
-            "healthy_cuda_service_reused": healthy_reuse_count > 0,
-        },
-        "hammer": {
-            "attempt_count": hammer_attempts[0],
-            "attempt_count_observed": hammer_attempts[1],
-            "proved_count": hammer_proved[0],
-            "proved_count_observed": hammer_proved[1],
-            "reconstructed_count": hammer_reconstructed[0],
-            "reconstructed_count_observed": hammer_reconstructed[1],
-            "work_seconds": hammer_seconds[0],
-            "work_seconds_observed": hammer_seconds[1],
-        },
-        "codex": {
-            "attempt_count": codex_attempts[0],
-            "attempt_count_observed": codex_attempts[1],
-            "validation_attempt_count": validation_attempts[0],
-            "validation_attempt_count_observed": validation_attempts[1],
-            "validation_passed_count": validation_passed[0],
-            "validation_passed_count_observed": validation_passed[1],
-            "validation_failed_count": validation_failed[0],
-            "validation_failed_count_observed": validation_failed[1],
-            "validation_outcomes": {
-                "outcome_counts": validation_outcome_counts,
-                "span_status_counts": dict(sorted(validation_span_statuses.items())),
-                "failure_kind_counts": aggregate_counts(
-                    (
-                        "program_synthesis_failed_validation_kind_counts",
-                        "failed_validation_kind_counts",
-                    )
-                ),
-                "failure_reason_counts": aggregate_counts(
-                    (
-                        "program_synthesis_failed_validation_reason_counts",
-                        "failed_validation_reason_counts",
-                    )
-                ),
-            },
-            "accepted_patch_count": accepted[0],
-            "accepted_patch_count_observed": accepted[1],
-        },
+    validation_outcome_counts.setdefault("passed", 0)
+    validation_outcome_counts.setdefault("failed", 0)
+    codex["validation_outcomes"] = {
+        "outcome_counts": validation_outcome_counts,
+        "span_status_counts": dict(sorted(validation_span_statuses.items())),
+        "failure_kind_counts": aggregate_counts(
+            ("program_synthesis_failed_validation_kind_counts", "failed_validation_kind_counts")),
+        "failure_reason_counts": aggregate_counts(
+            ("program_synthesis_failed_validation_reason_counts", "failed_validation_reason_counts")),
     }
+    return {"leanstral": leanstral, "hammer": hammer, "codex": codex}, gaps
 
 
 def _family_name(value: Any) -> str:
@@ -940,31 +929,37 @@ def _metric_from_payloads(
 
 
 def _metric_values_from_payloads(
-    payloads: Sequence[Mapping[str, Any]], aliases: Sequence[str]
-) -> list[float]:
-    values: list[float] = []
-    for payload in payloads:
+    payloads: Sequence[tuple[int, Mapping[str, Any]]], aliases: Sequence[str]
+) -> list[tuple[int, float]]:
+    values: list[tuple[int, float]] = []
+    for index, payload in payloads:
         value, observed = _metric_from_payloads((payload,), aliases)
         if observed:
-            values.append(value)
+            values.append((index, value))
     return values
 
 
-def _family_guardrails(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    collected: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
-    for summary in summaries:
+def _family_guardrails(
+    summaries: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, Any], list[str]]:
+    collected: dict[str, list[tuple[int, Mapping[str, Any]]]] = defaultdict(list)
+    for index, summary in enumerate(summaries):
         for family, payloads in _family_payloads(summary).items():
-            collected[family].extend(payloads)
+            collected[family].extend((index, payload) for payload in payloads)
 
     result: dict[str, Any] = {}
+    gaps: list[str] = []
     for family in LEGAL_IR_EVALUATION_FAMILIES:
         payloads = collected.get(family, [])
         metrics: dict[str, Any] = {}
+        coverage: dict[str, set[int]] = {name: set() for name in GUARDRAIL_NAMES}
         for name, aliases in _GUARDRAIL_ALIASES.items():
             components: dict[str, float] = {}
             for alias in aliases:
-                values = _metric_values_from_payloads(payloads, (alias,))
-                if values:
+                observations = _metric_values_from_payloads(payloads, (alias,))
+                if observations:
+                    coverage[name].update(index for index, _ in observations)
+                    values = [value for _, value in observations]
                     components[alias] = round(
                         max(values)
                         if name in {"cross_entropy_loss", "source_copy"}
@@ -988,24 +983,29 @@ def _family_guardrails(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any]
             }
 
         semantic_values: dict[str, float] = {}
+        semantic_by_repeat: dict[int, dict[str, float]] = defaultdict(dict)
         for key in _SEMANTIC_KEYS:
-            values = _metric_values_from_payloads(payloads, (key,))
-            if values:
-                semantic_values[key] = round(min(values), 12)
-        semantic_score = 0.0
-        if semantic_values:
-            explicit = semantic_values.get("semantic_equivalence_score")
-            if explicit is None:
-                explicit = semantic_values.get("semantic_equivalence")
-            semantic_score = explicit if explicit is not None else min(semantic_values.values())
+            observations = _metric_values_from_payloads(payloads, (key,))
+            if observations:
+                coverage["semantic_equivalence"].update(index for index, _ in observations)
+                semantic_values[key] = round(min(value for _, value in observations), 12)
+                for index, value in observations:
+                    metrics_at_repeat = semantic_by_repeat[index]
+                    metrics_at_repeat[key] = min(metrics_at_repeat.get(key, value), value)
+        effective_scores = []
+        for per_repeat in semantic_by_repeat.values():
+            explicit = per_repeat.get("semantic_equivalence_score", per_repeat.get("semantic_equivalence"))
+            effective_scores.append(explicit if explicit is not None else min(per_repeat.values()))
         metrics["semantic_equivalence"] = {
-            "value": round(semantic_score, 12),
+            "value": round(min(effective_scores, default=0.0), 12),
             "observed": bool(semantic_values),
             "components": dict(sorted(semantic_values.items())),
         }
-        missing = [name for name in GUARDRAIL_NAMES if not metrics[name]["observed"]]
+        missing = [name for name in GUARDRAIL_NAMES if len(coverage[name]) != len(summaries)]
+        for name in missing:
+            gaps.extend(_repeat_gaps(f"families.{family}.{name}", coverage[name], len(summaries)))
         sample_count, sample_observed = _metric_from_payloads(
-            payloads, ("sample_count", "artifact_count", "evaluated_count")
+            [payload for _, payload in payloads], ("sample_count", "artifact_count", "evaluated_count")
         )
         result[family] = {
             "sample_count": int(sample_count),
@@ -1014,53 +1014,19 @@ def _family_guardrails(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any]
             "complete": not missing,
             "missing_guardrails": missing,
         }
-    return result
+    return result, gaps
 
 
 def _completeness(
     *,
     phases: Mapping[str, Any],
-    resources: Mapping[str, Any],
-    state: Mapping[str, Any],
-    lanes: Mapping[str, Any],
-    families: Mapping[str, Any],
-    phase_gaps: Sequence[str],
-    io_gaps: Sequence[str],
+    evidence_gaps: Sequence[str],
 ) -> dict[str, Any]:
-    missing = [*phase_gaps, *io_gaps]
+    missing = list(evidence_gaps)
     if not any(
         bool(value.get("observed")) for value in phases.values() if isinstance(value, Mapping)
     ):
         missing.append("cycle_phases")
-    for key in (
-        "cpu_occupancy_percent",
-        "cuda_utilization_percent",
-        "cuda_memory_used_bytes",
-    ):
-        if not bool(resources.get(key, {}).get("observed")):
-            missing.append(f"resources.{key}")
-    if not state.get("observed") or not state.get("cardinality"):
-        missing.append("state.cardinality")
-    if not state.get("state_bytes_observed"):
-        missing.append("state.state_bytes")
-    for lane, required in {
-        "leanstral": ("startup_count", "startup_seconds", "reuse_count", "request_count"),
-        "hammer": ("attempt_count", "proved_count", "reconstructed_count", "work_seconds"),
-        "codex": (
-            "attempt_count",
-            "validation_attempt_count",
-            "validation_passed_count",
-            "validation_failed_count",
-            "accepted_patch_count",
-        ),
-    }.items():
-        block = lanes[lane]
-        for key in required:
-            if not block.get(f"{key}_observed"):
-                missing.append(f"lanes.{lane}.{key}")
-    for family, block in families.items():
-        for name in block.get("missing_guardrails", ()):
-            missing.append(f"families.{family}.{name}")
     return {"complete": not missing, "missing_measurements": sorted(missing)}
 
 
@@ -1215,19 +1181,14 @@ def build_cycle_throughput_baseline(
     total_elapsed = sum(elapsed_values)
     sample_count = len(expected) * len(summaries)
     phases, time_breakdown, phase_gaps = _phase_measurements(summaries, total_elapsed)
-    resources = _resource_measurement(summaries)
-    state = _state_measurement(summaries)
+    resources, resource_gaps = _resource_measurement(summaries)
+    state, state_gaps = _state_measurement(summaries)
     io, io_gaps = _io_measurement(summaries)
-    lanes = _lane_measurements(summaries)
-    families = _family_guardrails(summaries)
+    lanes, lane_gaps = _lane_measurements(summaries)
+    families, family_gaps = _family_guardrails(summaries)
     completeness = _completeness(
         phases=phases,
-        resources=resources,
-        state=state,
-        lanes=lanes,
-        families=families,
-        phase_gaps=phase_gaps,
-        io_gaps=io_gaps,
+        evidence_gaps=(*phase_gaps, *resource_gaps, *state_gaps, *io_gaps, *lane_gaps, *family_gaps),
     )
     if strict and not completeness["complete"]:
         raise BaselineEvidenceError(

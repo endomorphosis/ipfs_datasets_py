@@ -514,6 +514,11 @@ def _compile_reviewed_train_relation_masks(preparation, registry, policy, review
         endpoint_trust=endpoint_trust, endpoint_reports_before_trust=endpoint_reports_before_trust,
         _admission_version=_admission_version)
 
+    # A new encoding or artifact ID does not make a review input independent.
+    # Keep exact byte pins for signatures and classify each document once.
+    from ...autoformal import legal_norm_content_adjudication_v1 as norm_review
+    forbidden_ids.update(norm_review._nonprocess_document_ids(evidence, forbidden_ids, forbidden_sha))
+
     def independent(ref):
         raw = evidence.get(ref["artifact_id"])
         return (ref["artifact_id"] not in forbidden_ids and ref["sha256"] not in forbidden_sha
@@ -525,15 +530,26 @@ def _compile_reviewed_train_relation_masks(preparation, registry, policy, review
                 blockers.append("every_fixed_pair_review_obligation_requires_resolved_by_evidence")
             if body_ref not in obligation["evidence_refs"] or not any(independent(ref) for ref in obligation["evidence_refs"]):
                 blockers.append("every_pair_review_obligation_needs_whole_ledger_and_independent_process_evidence")
-    for pair in checked["pairs"]:
-        if pair["relation"] in ("corresponding", "equivalent", "incompatible"):
+    source, formal = checked["source_endpoints"], checked["formal_endpoints"]
+    n, m = len(source), len(formal)
+    # Distinct lane IDs can refer to the same admitted unit. The complete
+    # formal view binds its interpretation, governing context and assumptions.
+    source_identities = [(row["source_sha256"], row["formal_view_sha256"]) for row in source]
+    formal_identities = [(row["source_sha256"], row["formal_view_sha256"]) for row in formal]
+    objective_labels = {}
+    for index, pair in enumerate(checked["pairs"]):
+        relation = pair["relation"]
+        if relation in ("corresponding", "equivalent", "incompatible"):
             if not pair["evidence_refs"] or not all(independent(ref) for ref in pair["evidence_refs"]):
                 blockers.append("reviewed_relationship_independent_process_evidence_missing_or_changed")
+            i, j = divmod(index, m)
+            scoped_pair = (source_identities[i], formal_identities[j])
+            is_positive = relation != "incompatible"
+            if objective_labels.setdefault(scoped_pair, is_positive) != is_positive:
+                blockers.append("conflicting_objective_labels_for_exact_scoped_endpoint_pair")
     if checked["unavailable_vector_ids"]:
         blockers.append("endpoint_vector_declarations_unavailable")
     verified = not blockers
-    source, formal = checked["source_endpoints"], checked["formal_endpoints"]
-    n, m = len(source), len(formal)
     positive, negative, diagnostics = [[False] * m for _ in range(n)], [[False] * m for _ in range(n)], []
     for index, pair in enumerate(checked["pairs"]):
         i, j = divmod(index, m)

@@ -271,6 +271,76 @@ def test_reference_scoring_refuses_resealed_reparse_for_another_request(construc
         subject.score_authored_reference(value, target())
 
 
+@pytest.mark.parametrize(("terminal", "completed", "discard_l2", "status"), [
+    pytest.param("l2_compile", ("l1_compile", "t1_decompile"), False, "failed", id="successful-l2"),
+    pytest.param("l2_compile", ("l1_compile",), True, "failed", id="wrong-prefix"),
+    pytest.param("component_validation", (), False, "failed", id="preflight-with-stages"),
+    pytest.param("l2_compile", ("l1_compile", "t1_decompile"), True, "abstained", id="missing-abstention"),
+])
+def test_reference_scoring_refuses_resealed_roundtrip_terminal_mismatch(
+    construction, terminal, completed, discard_l2, status,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalError, CanonicalErrorCode
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTripResult
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
+
+    value = deepcopy(construction)
+    original = CanonicalSemanticRoundTripResult.from_dict(value["roundtrip"]["native_result"])
+    body = original.identity_payload()
+    body.update(status=status, terminal_stage=terminal, completed_stages=list(completed),
+                error=CanonicalError(
+                    code=CanonicalErrorCode.COMPONENT_FAILED, message="fixture failure"
+                ).to_dict())
+    if discard_l2:
+        body["stage_results"]["l2"] = None
+        value["roundtrip"].update(
+            reparsed_ir=None, exact_ir=False,
+            generated_vs_reparsed=subject._ir_diagnostics(None, value["canonical_ir"]),
+        )
+    value["roundtrip"].update(
+        status=status,
+        native_result={**original.to_dict(), **body, "result_cid": cid_for_dag_json(body)},
+    )
+    reseal(value)
+    with pytest.raises(ValueError, match="roundtrip (failure|preflight|abstention)"):
+        subject.score_authored_reference(value, target())
+
+
+def test_reference_scoring_preserves_a_genuine_l2_abstention(monkeypatch):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
+        CanonicalError, CanonicalErrorCode, OperationStatus,
+    )
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTripResult
+
+    compile_original = TypedDeonticCanonicalCompiler.compile
+
+    def abstain_reparse(compiler, request):
+        result = compile_original(compiler, request)
+        if request.request_id != "saved-l2-abstention:l2":
+            return result
+        return replace(
+            result, status=OperationStatus.ABSTAINED, canonical_ir=None,
+            source_map=(), component_trace=(), error=CanonicalError(
+                code=CanonicalErrorCode.UNSUPPORTED_SEMANTICS, message="fixture reparse abstention"
+            ),
+        )
+
+    monkeypatch.setattr(TypedDeonticCanonicalCompiler, "compile", abstain_reparse)
+    value = subject.construct_source(SOURCE, vocabulary(), request_id="saved-l2-abstention")
+    native = CanonicalSemanticRoundTripResult.from_dict(value["roundtrip"]["native_result"])
+    assert native.status is OperationStatus.ABSTAINED
+    assert native.terminal_stage == "l2_compile"
+    assert native.completed_stages == ("l1_compile", "t1_decompile")
+    assert native.l2_result is not None and native.error == native.l2_result.error
+    assert value["roundtrip"]["exact_ir"] is False
+    score = subject.score_authored_reference(value, target())
+    assert score["exact_ir"] is True
+    assert score["roundtrip_exact_ir"] is False
+
+
 @pytest.mark.parametrize("source", ["", " ", True, "x"*(subject.MAX_SOURCE_CHARS+1)])
 def test_source_inputs_are_bounded_nonblank_text(source):
     with pytest.raises(ValueError):

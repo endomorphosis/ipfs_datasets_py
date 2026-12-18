@@ -1,5 +1,208 @@
 # Conditional native execution for V2 definition use
 
+## Verify the physical replay archive
+
+Each passing physical replay test records the SHA-256 of its checked
+build receipt as the JUnit property `physical_build_receipt_sha256`.
+For the paired official and direct signed cases, each test records its
+own digest. The modal case records the successful baseline before its
+negative diagnostics can be confused with a build.
+
+The [local CI check](../../../../../.github/workflows/legal-v2-reasoner-ci.yml)
+requires the selected tests in order, one matching digest per test and
+the expected named conditional theorems with empty axiom lists. It
+checks the complete pair before writing either receipt for export.
+Keep the JUnit file alongside the exact receipts. An older report
+without these properties retains its original evidence scope and cannot
+qualify a new export. The check trusts the original test report. It
+does not authenticate a rewritten report or grant proof authority.
+
+## Signed physical applications inside a permission
+
+Use the [signed physical V4 component](legal_corpus_graph_exchange.md#physical-graph-and-law-identity)
+when one definition occurs in two norms and one occurrence lies inside
+a permission. Keep both the independent source history and the original
+physical request with their respective SHA-256 commitments.
+
+Select `reviewed-source-use/v1` and
+`modal-whole-norm-definition-expansion/v1` at preparation and replay.
+The original request, source history, graph and preservation project
+must agree with these choices. A use inside permission requires a premise
+about the source definition at every time and a pointwise congruence
+premise for the modal operator. The unqualified whole-norm profile
+cannot claim those premises.
+
+`prepare_reviewed_physical_whole_norm_kernel_request_v2` rebuilds
+the declaration from the selected unit and the exact generated project.
+The proposition for that use quantifies both assumptions. The request
+does not establish either assumption. Its elaborated type remains
+unverified. Keep this request separate from live execution. The V7 live
+owner accepts a whole-project observation for this profile and refuses
+a planned invocation.
+
+For a modal physical packet, pass the same two profiles and explicitly
+set `source_bound=True` in
+`reviewed_physical_definition_realization_packet_sha256_v2`. A complete
+canonical build receipt in that domain is required to compute its
+inventory hash. Keep the packet, receipt and executable pins separate.
+The retained reader takes the original source and physical inputs again.
+It checks consistency and never supplies a live execution handle.
+The V5 physical and V6 nonphysical paths retain their existing contracts.
+
+The local fixture uses synthetic process output and genuine signed
+fictional source inputs. It establishes no installed Lean result,
+legal interpretation, admission or training label.
+
+## Check every role after expanding a mixed norm
+
+A governing predicate can disappear from a norm when the compiler
+substitutes its definition. Its argument roles still belong to the
+reviewed record. For a mixed norm, the generated
+`unit_<n>_expansion_source_exact` theorem now checks both the substituted
+syntax and the complete ordered role table against the application record.
+This includes roles on predicates absent from the resulting formula.
+
+The separate semantic equivalence proof still needs the source definition
+and, for uses inside a modality, pointwise congruence. Rebuild the changed
+project and keep earlier projects with their original source and hashes.
+
+## Compare retained modal type logs with the issued observation
+
+Use `read_retained_source_bound_modal_type_capture_v2` with the original
+request and source files. Pin each input independently. The observer report,
+request, build receipt and packet inventory identify one project. The probe
+preparation and both output streams identify the separate type observation.
+
+The reader checks the original execution context, the selected norm and
+its governing definition against the recorded project. It requires matching
+source lengths and hashes, nonempty compiled artifacts and the exact ordered
+declarations with empty axiom dependency lists. The review and build records
+must support the original seven qualification statuses. Proof stays pending.
+
+An exact match lets a caller inspect the selected declaration and its two
+premises. It confers no live process identity, fresh execution, proof receipt,
+legal approval or training eligibility. Preserve the log origins separately.
+An ordinary whole-project build alone cannot supply the type probe output.
+
+## Project a conditional modal kernel statement
+
+Use `prepare_retained_source_bound_modal_kernel_claim_v2` with those same
+independent inputs. The selected project determines whether the source norm
+uses first-order logic or mixed temporal deontic logic. The projection
+binds the original instance modules, ordered roles, interpreted definition,
+expanded norm and source occurrences to the type captured for that declaration.
+
+The kernel statement quantifies the definition at all times and pointwise
+congruence of the selected modal operator. These hypotheses occur inside
+the statement. Changing their order, scope, interpretation or bound arguments
+changes the claim. The projection has no separate external assumptions.
+
+For replay, pass the complete projection, its independently selected digest
+and the original inputs to `validate_retained_source_bound_modal_kernel_claim_v2`.
+Validation regenerates the claim. The proof remains pending. Older physical
+claims keep their own profiles and single source-definition premise.
+
+## Save and replay a conditional modal claim
+
+Use `scripts/ops/legal_ir/validate_uscode_corpus_release.py` with
+`retained-type-eligibility --profile source-bound-physical-modal-v7`.
+Without an explicit profile the command still expects V4 evidence.
+
+Supply the observer report as `--checked-report`, the original request
+and project inventory as `--probe-input`, and both probe streams as
+`--stdout` and `--stderr`. Each file requires its own matching
+`-sha256` option. Independently select the probe preparation, graph
+and reviewed unit with `--preparation-sha256`, `--graph-sha256` and
+`--unit-id`.
+
+Write a new file with `--output`. Keep its returned SHA-256 with the
+selected inputs. Another process can repeat the same selection with
+`--saved` and `--saved-sha256` to regenerate the claim and compare all
+bytes. A valid file for another unit, another graph or a different profile
+cannot substitute. The returned claim retains both hypotheses. Proof is
+pending and both the training and evaluation masks remain zero.
+
+## Retain a managed V7 type check
+
+The original caller can use
+`build_source_bound_physical_modal_type_capture_native_v2` while it still
+holds the live reviewed component and its admitted parent lease. Select the
+original request, preparation, Lake and Lean independently. The existing
+admitted runner builds the project with the type probe once. The observer
+checks the original evidence on both sides of that build. A saved report
+alone cannot authorize this operation.
+
+For offline verification, add both `--managed-capture DIRECTORY` and
+`--managed-receipt-sha256 SHA` to the V7 command above. Pin the
+`build-receipt.json` digest independently and keep the output handoff
+outside the packet. Use the same selection when reopening it. The reader
+regenerates the probe, compares the project, executed inputs, compiled
+modules, type report and both streams, and rechecks the opened files and
+directories for changes before returning. The original portable V7 and
+V4 inputs still use their own paths.
+
+The live and saved checks enforce the selected limits and reject
+contradictory completion, memory or process observations. Retained limits
+include any tighter inherited file ceiling. They describe the earlier
+run and grant no resources on the replay host. An eligible conditional
+type still needs a separate proof check and legal review.
+
+## Reconcile a modal claim with a current release
+
+Use `validate-closure` with the existing physical V4 profile
+`reviewed-source-use-whole-norm-physical-source-replay/v1`. Choose
+`--retained-type-profile source-bound-physical-modal-v7` to attach the
+saved V7 handoff. Supply the original request, its digest, the complete
+saved selection and the independent replay inputs above. The current
+review and source inputs are required. Keep the digest of the source
+transport separate from the digest of its decoded commitments.
+
+The observation in the current review must be at least as recent as
+the original observation. The original request, graph, preservation,
+admission, reviewed context, norm and definition must still agree.
+Revocation of either source or meaning review prevents the join.
+
+To prepare the conditional request as a separate result, pass both
+`--kernel-request-bounds` and `--kernel-request-bounds-sha256`.
+The pinned JSON contains exactly `timeout_ms`, `max_steps`,
+`max_memory_bytes` and `max_output_bytes`. The returned request names
+the checked declaration and both quantified premises. It commits to
+the closure attachment. Planning performs no dispatch. The caller
+receives no proof receipt, release decision or training permission.
+
+## Reopen a managed check of the selected theorem body
+
+Use `prepare_retained_source_bound_modal_kernel_replay_v2` to rebuild
+the exact project from the selected projection and original evidence.
+The generated check compares the imported type and universe parameters
+with the pinned statement. It submits the original theorem body to
+the kernel under a fresh name in a private environment. The reader
+also requires the corresponding diagnostics and the axiom report.
+
+Only a caller with an existing live reservation may pass `kernel_replay`
+to `build_source_bound_physical_modal_type_capture_native_v2`. The caller
+supplies the original inputs and request digest. The resource limits
+remain those of the selected request and admitted runner.
+
+For offline replay, add all three options below to the same
+`validate-closure` selection with pinned kernel request bounds.
+
+- `--managed-kernel-replay DIRECTORY` selects the retained packet.
+- `--managed-kernel-receipt-sha256 SHA` pins its terminal receipt.
+- `--managed-kernel-preparation-sha256 SHA` pins the rebuilt project.
+
+Keep the retained request output outside the packet. The reader
+rechecks the inputs, observed tool and resource identities, output
+streams, cleanup and final file inventory. It returns the inspection
+result separately from the closure attachment. A missing or changed
+member invalidates the replay. The larger bound for the complete probe
+input applies only to that role. Existing handoff and stream limits
+still apply.
+
+The signed fictional CLI fixture exercises this path with authored
+Lake observations. The replay grants no statutory judgment, proof
+receipt or eligibility to train or evaluate.
+
 ## CLI4 physical-R controls preserve native and corpus gates — 2026-11-15
 
 The explicit CLI4 profile uses exactly 15 physical-R bodies, one real backends namespace metadata record, original Source42 mapping and the unchanged source-exact importer. Guarded real-parent imports, memory-only pregrant evidence, strict actual child frames and request/plan/profile/guard/PID-birth health joins retain legacy refusals and resource authority.

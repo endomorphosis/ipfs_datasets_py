@@ -73,14 +73,16 @@ def funnel_fixture():
     sources, targets, predictions, boundaries = [], [], [], []
     for i in range(6):
         identity = str(i); supported = i != 5
-        source = {'candidate_id': identity, 'source_sha256': identity}
+        text = f'Source {i} clause'
+        source = {'candidate_id': identity, 'source_text': text,
+                  'source_sha256': subject.retained.compose.text_sha256(text)}
         target = {**source, 'supported': supported, 'construction': 'test',
             'clauses': [{'rule': {'actor': 'A'}, 'char_start': 0, 'char_end': 5}] if supported else []}
         composition = None if i < 2 else {'source_rule_list': [{'actor': 'A'}],
-            'source_plan': {'clauses': [{'char_start': 0, 'char_end': 5 if i != 5 else 4}]}}
+            'source_plan': {'source': dict(source), 'clauses': [{'char_start': 0, 'char_end': 5 if i != 5 else 4}]}}
         prediction = {**source, 'segmentation_status': 'abstained' if i == 0 else 'segmented',
             'status': 'abstained' if composition is None else 'composed', 'reason': 'test', 'composition': composition}
-        bound = {'id': identity, 'source_sha256': identity, 'status': prediction['segmentation_status'],
+        bound = {'id': identity, 'source_sha256': source['source_sha256'], 'status': prediction['segmentation_status'],
             'delivered_intervals': None if i == 0 else [[0, 5 if i != 5 else 4]],
             'raw_interval_exact': supported and i != 0, 'delivered_interval_exact': supported and i != 0}
         sources.append(source); targets.append(target); predictions.append(prediction); boundaries.append(bound)

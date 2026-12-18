@@ -42,9 +42,12 @@ from ...ir_core.protocols import (
     QueryKind,
     ResourceUsage,
 )
+from ..cache_protocol import authority_rank
 from ..process import (
     BoundedToolRunner,
     CancellationSignal,
+    NativeProcessIdentity,
+    NativeToolLifecycleObservation,
     ToolRunLimits,
     ToolRunRequest,
     ToolRunResult,
@@ -78,11 +81,12 @@ LEAN_KERNEL_RECEIPT_VERSION: Final = "lean-kernel-receipt/v3"
 # Version this token whenever trust-relevant source, obligation, dependency,
 # native-identity or diagnostic acceptance rules change. It names the verifier
 # rules, not an execution grant; never infer it when decoding old receipts.
-LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v7"
+LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v8"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v2"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES: Final = (
     LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE, "lean-kernel-verification/v3",
     "lean-kernel-verification/v4", "lean-kernel-verification/v5", "lean-kernel-verification/v6",
+    "lean-kernel-verification/v7",
 )
 LEAN_SOURCE_BINDING_VERSION: Final = "lean-source-binding/v1"
 LEAN_AXIOM_REPORT_VERSION: Final = "lean-axiom-report/v2"
@@ -117,6 +121,10 @@ _AXIOM_MESSAGE = re.compile(
     r"'(?P<name>[A-Za-z_][A-Za-z0-9_'.]*)' "
     r"(?:(?P<empty>does not depend on any axioms)|depends on axioms:\s*\[(?P<deps>[^\[\]]*)\])\Z",
     re.DOTALL,
+)
+
+_LEAN_VERSION_BANNER = re.compile(
+    r"Lean \(version ([A-Za-z0-9][A-Za-z0-9.+_-]*)(?:, ([^()\x00-\x1f\x7f-\x9f\u2028\u2029]+))?\)"
 )
 
 _GENERATED_PROOF = re.compile(
@@ -443,6 +451,8 @@ class LeanKernelReceipt:
                                 else (LEAN_KERNEL_VERIFICATION_PROFILE,))
             if type(profile) is not str or profile not in allowed_profiles:
                 raise LeanKernelError("accepted receipts require the current explicit verification profile")
+            if not _archived_profile and self.authority_disposition is LeanAuthorityDisposition.DOWNGRADE:
+                raise LeanKernelError("accepted receipts cannot carry a downgrade disposition")
             if self.diagnostics and not _archived_profile:
                 raise LeanKernelError("accepted receipts cannot carry failure diagnostics")
         if submitted:
@@ -505,6 +515,9 @@ class LeanKernelReceipt:
                     or self.toolchain.kernel_id != "lean"
                     or self.toolchain.metadata.get("axiom_policy_digest") != policy_digest):
                 raise LeanKernelError("accepted receipts require the exact native toolchain and approved-axiom profile")
+            if (not _archived_profile and
+                    _unambiguous_lean_version(self.native_identity.version_stdout) != self.native_identity.actual_version):
+                raise LeanKernelError("accepted receipts require one unambiguous Lean version observation")
             # FrozenMap stores JSON arrays as tuples. Never interpret object
             # keys, string characters or a missing field as a current policy.
             for field, expected in (("approved_axioms", approved), ("approved_imports", approved_imports)):
@@ -623,6 +636,19 @@ class LeanKernelReceipt:
         }
 
 
+def _lean_result_ceiling(authority: ResultAuthority, status: ResultStatus) -> EvidenceAuthority:
+    """Maximum evidence authority conveyed by this adapter's result."""
+    if authority is ResultAuthority.CANDIDATE:
+        return EvidenceAuthority.ADVISORY
+    if authority is not ResultAuthority.THEOREM:
+        raise LeanKernelError("outcome result authority is not issued by the Lean adapter")
+    if status is ResultStatus.DISPROVED:
+        raise LeanKernelError("outcome result status is not issued by the Lean adapter")
+    if status is ResultStatus.PROVED:
+        return EvidenceAuthority.INDEPENDENTLY_CHECKABLE
+    return EvidenceAuthority.BOUNDED
+
+
 @dataclass(frozen=True, slots=True)
 class LeanKernelOutcome:
     """Normalized result plus the exact kernel receipt for one request."""
@@ -694,6 +720,9 @@ class LeanKernelOutcome:
             )
         if (self.result.status is ResultStatus.PROVED) != self.receipt.accepted:
             raise LeanKernelError("outcome status does not match receipt acceptance")
+        ceiling = _lean_result_ceiling(self.result.authority, self.result.status)
+        if authority_rank(self.result.translation_ceiling) > authority_rank(ceiling):
+            raise LeanKernelError("outcome result exceeds the Lean translation ceiling")
         if self.result.diagnostics != self.receipt.diagnostics:
             raise LeanKernelError("outcome result diagnostics do not match its receipt")
         metadata = self.result.metadata.to_dict()
@@ -705,6 +734,13 @@ class LeanKernelOutcome:
             or stable_digest(metadata.get("source_binding")) != stable_digest(self.source_binding.to_dict())
         ):
             raise LeanKernelError("outcome result metadata does not match its proof evidence")
+        if (
+            self.capability.kernel_id != LeanKernelBackend.backend_id
+            or self.capability.kernel_id != self.receipt.toolchain.kernel_id
+        ):
+            raise LeanKernelError("outcome capability kernel ID does not match the Lean toolchain")
+        if self.receipt.accepted and not self.capability.native_available:
+            raise LeanKernelError("accepted Lean outcomes require native availability")
         witness = self.result.witness.to_dict()
         if (
             witness.get("receipt_id") != self.receipt.receipt_id
@@ -1135,23 +1171,43 @@ def _source_findings(source: str, *, archival: bool) -> tuple[str, ...]:
     return tuple(findings)
 
 
+def _unambiguous_lean_version(banner: str) -> str | None:
+    """Read exactly one version from a complete Lean banner."""
+    match = _LEAN_VERSION_BANNER.fullmatch(banner)
+    if match is None or re.search(r"\bversion\s+[0-9]", match.group(2) or "", re.IGNORECASE):
+        return None
+    return match.group(1)
+
+
 def _native_executable_snapshot(executable: str) -> tuple[str, str, int, FrozenMap]:
     try:
         path = Path(executable).resolve(strict=True)
         if not path.is_absolute():
             raise LeanKernelError("absolute native executable required")
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
-            first = os.fstat(stream.fileno())
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            first = os.fstat(descriptor)
             if not stat.S_ISREG(first.st_mode) or first.st_nlink != 1 or not 0 < first.st_size <= LEAN_MAX_EXECUTABLE_BYTES:
                 raise LeanKernelError("bounded ordinary native executable required")
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            last = os.fstat(stream.fileno())
+            digest = hashlib.sha256()
+            remaining = first.st_size
+            while remaining:
+                block = os.read(descriptor, min(remaining, 1024 * 1024))
+                if not block:
+                    raise LeanKernelError("native executable shortened during hashing")
+                digest.update(block)
+                remaining -= len(block)
+            if os.read(descriptor, 1):
+                raise LeanKernelError("native executable grew during hashing")
+            last = os.fstat(descriptor)
+        finally:
+            os.close(descriptor)
         stamp = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
         if stamp(first) != stamp(last) or stamp(last) != stamp(path.lstat()):
             raise LeanKernelError("native executable changed during hashing")
         observed = FrozenMap(dict(device=last.st_dev, inode=last.st_ino, size=last.st_size,
                                   mtime_ns=last.st_mtime_ns, ctime_ns=last.st_ctime_ns))
-        return str(path), digest, last.st_size, observed
+        return str(path), digest.hexdigest(), last.st_size, observed
     except (OSError, ValueError) as error:
         raise LeanKernelError("native executable identity could not be observed") from error
 
@@ -1344,6 +1400,21 @@ def parse_lean_axiom_report(
         return None
 
 
+def _native_lifecycle_matches(process: ToolRunResult, *, required: bool = False) -> bool:
+    """Validate supplied custody and require it when the selected owner observes it."""
+    lifecycle = process.native_lifecycle
+    if lifecycle is None:
+        return not required
+    return (
+        type(lifecycle) is NativeToolLifecycleObservation
+        and type(lifecycle.leader) is NativeProcessIdentity
+        and type(lifecycle.leader.pid) is int
+        and type(process.pid) is int and process.pid > 0
+        and lifecycle.leader.pid == process.pid
+        and lifecycle.cleanup_confirmed is True
+    )
+
+
 def evaluate_lean_kernel_output(
     process: ToolRunResult,
     *,
@@ -1351,6 +1422,7 @@ def evaluate_lean_kernel_output(
     approved_axioms: Sequence[str] = (),
     expected_source_path: str | None = None,
     expected_source_line: int | None = None,
+    require_native_lifecycle: bool = False,
 ) -> tuple[bool, LeanAxiomReport | None, tuple[str, ...]]:
     """Decide whether Lean accepted a proof without incomplete/unsafe axioms."""
 
@@ -1367,8 +1439,14 @@ def evaluate_lean_kernel_output(
     if process.cancelled:
         diagnostics.append("lean invocation was cancelled")
         return False, None, bound_diagnostics(diagnostics)
-    if process.resource_exhausted or process.output_truncated:
+    if process.resource_exhausted or process.output_truncated or process.workspace_limit_exceeded:
         diagnostics.append("lean invocation exceeded a resource or output bound")
+        return False, None, bound_diagnostics(diagnostics)
+    if process.workspace_cleaned is not True:
+        diagnostics.append("lean compiler workspace cleanup was not confirmed")
+        return False, None, bound_diagnostics(diagnostics)
+    if not _native_lifecycle_matches(process, required=require_native_lifecycle):
+        diagnostics.append("lean compiler process cleanup was not confirmed for the returned invocation")
         return False, None, bound_diagnostics(diagnostics)
 
     error_messages = _lean_error_diagnostics(process.stdout, process.stderr)
@@ -1475,12 +1553,14 @@ def _payload_source(request: BackendRequest) -> tuple[str, str, KernelTranslatio
     if raw_translation is not None and not isinstance(raw_translation, Mapping):
         raise LeanKernelError("Lean translation must be a mapping when supplied")
     if isinstance(raw_translation, Mapping):
+        # Let the binding validate the original JSON types. String conversion
+        # can turn even a 64-digit integer into an apparently valid digest.
         translation = KernelTranslationBinding(
-            translation_id=str(raw_translation.get("translation_id", "")),
-            translation_digest=str(raw_translation.get("translation_digest", "")),
-            source_family=str(raw_translation.get("source_family", "software_verification")),
-            target_family=str(raw_translation.get("target_family", "lean4")),
-            fidelity=str(raw_translation.get("fidelity", "exact")),
+            translation_id=raw_translation.get("translation_id", ""),
+            translation_digest=raw_translation.get("translation_digest", ""),
+            source_family=raw_translation.get("source_family", "software_verification"),
+            target_family=raw_translation.get("target_family", "lean4"),
+            fidelity=raw_translation.get("fidelity", "exact"),
             metadata=FrozenMap(
                 {
                     key: value
@@ -1547,6 +1627,9 @@ class LeanKernelBackend:
         self.executable = _text(executable, "executable")
         self._runner = runner if runner is not None else ResourceAdmittedToolRunner()
         self._managed_resource_runner = isinstance(self._runner, ResourceAdmittedToolRunner)
+        self._require_native_lifecycle = (
+            self._managed_resource_runner and self._runner.observes_owned_native_processes
+        )
         if not isinstance(self._runner, BoundedToolRunner):
             raise LeanKernelError("runner must be a BoundedToolRunner")
         self._wasm_probe = wasm_probe or WasmCapabilityProbe()
@@ -1612,19 +1695,24 @@ class LeanKernelBackend:
                 result = self._runner.run(version_request, cancellation=cancellation)
                 if observation_usage is not None:
                     observation_usage["output_bytes"] = len(result.stdout.encode("utf-8")) + len(result.stderr.encode("utf-8"))
-                if not result.ok or result.output_truncated or result.stderr:
+                if (not result.ok or result.error or result.output_truncated or result.stderr
+                        or result.workspace_limit_exceeded or result.workspace_cleaned is not True
+                        or not _native_lifecycle_matches(result, required=self._require_native_lifecycle)):
                     raise LeanKernelError("bounded native Lean version probe failed")
                 if result.runtime is not version_request.runtime:
                     raise LeanKernelError("returned Lean runtime differs from the selected version runtime")
-                match = re.fullmatch(r"Lean \(version ([A-Za-z0-9][A-Za-z0-9.+_-]*)(?:, [^\r\n]+)?\)", result.stdout.strip())
-                if match is None:
-                    raise LeanKernelError("native executable did not produce a Lean version observation")
+                banner = result.stdout.strip()
+                version = _unambiguous_lean_version(banner)
+                if version is None:
+                    raise LeanKernelError("native executable did not produce an unambiguous Lean version observation")
                 after_path, after_digest, after_size, after = _native_executable_snapshot(path)
                 if (path, digest, size, before) != (after_path, after_digest, after_size, after):
                     raise LeanKernelError("native executable changed across its version probe")
-                identity = LeanNativeIdentity(path, digest, size, before, after, match.group(1),
-                    result.stdout.strip(), result.stderr, tuple(result.command), result.returncode)
+                identity = LeanNativeIdentity(path, digest, size, before, after, version,
+                    banner, result.stderr, tuple(result.command), result.returncode)
                 self._native_identity_cache = identity
+        if _unambiguous_lean_version(identity.version_stdout) != identity.actual_version:
+            raise LeanKernelError("native identity requires one unambiguous Lean version observation")
         if self.backend_version not in {"lean", "lean4", "unknown"} and self.backend_version != identity.actual_version:
             raise LeanKernelError("configured Lean version does not match the observed native version")
         return identity
@@ -1770,7 +1858,7 @@ class LeanKernelBackend:
         if candidate_kind:
             return CandidateResult(
                 authority=ResultAuthority.CANDIDATE,
-                translation_ceiling=EvidenceAuthority.ADVISORY,
+                translation_ceiling=_lean_result_ceiling(ResultAuthority.CANDIDATE, status),
                 witness={
                     "candidate_kind": candidate_kind,
                     "receipt_id": receipt.receipt_id,
@@ -1782,11 +1870,7 @@ class LeanKernelBackend:
             raise LeanKernelError("proved theorem results require an accepted receipt")
         return TheoremResult(
             authority=ResultAuthority.THEOREM,
-            translation_ceiling=(
-                EvidenceAuthority.INDEPENDENTLY_CHECKABLE
-                if status is ResultStatus.PROVED
-                else EvidenceAuthority.BOUNDED
-            ),
+            translation_ceiling=_lean_result_ceiling(ResultAuthority.THEOREM, status),
             witness=receipt._theorem_witness(),
             **common,
         )
@@ -2099,6 +2183,7 @@ class LeanKernelBackend:
             accepted, axiom_report, eval_diagnostics = evaluate_lean_kernel_output(
                 process, declaration=guard or theorem_name, approved_axioms=approved_axioms,
                 expected_source_path=tool_request.argv[-1], expected_source_line=axiom_line,
+                require_native_lifecycle=self._require_native_lifecycle,
             )
         diagnostics.extend(eval_diagnostics)
         try:

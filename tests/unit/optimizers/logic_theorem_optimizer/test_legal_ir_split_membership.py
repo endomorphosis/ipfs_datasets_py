@@ -164,6 +164,50 @@ def test_matching_span_resolves_without_an_id_or_citation(manifest, operation, a
     assert splits.authorize_legal_ir_split_use(manifest, operation=operation, items=[item]).passed
 
 
+def test_numeric_source_span_requires_a_document_identity():
+    offsets = {"span_start": 10, "span_end": 20}
+    projected = splits.LegalIRSplitExample.from_sample({"id": "new", **offsets})
+    assert projected.source_span_key == ""
+
+
+def test_offsets_alone_cannot_resolve_a_legacy_source_span_key(manifest):
+    legacy = replace(manifest, examples=tuple(
+        replace(example, source_span_key=":10:20") if example.sample_id == "train-a" else example
+        for example in manifest.examples
+    ))
+    offsets = {"span_start": 10, "span_end": 20}
+    assert policy_error(legacy, "training", [offsets]) == (
+        {"reason": "sample_not_resolved_in_split_manifest", "item_index": 0},
+    )
+
+
+@pytest.mark.parametrize("start,end,stored_key", [
+    (10.8, 20, "doc-train:10:20"),
+    (True, 20, "doc-train:1:20"),
+    (-10, 20, "doc-train:-10:20"),
+    (20, 10, "doc-train:20:10"),
+    (10, None, "doc-train"),
+])
+def test_invalid_source_span_does_not_resolve_a_manifest_member(manifest, start, end, stored_key):
+    legacy = replace(manifest, examples=tuple(
+        replace(example, source_span_key=stored_key) if example.sample_id == "train-a" else example
+        for example in manifest.examples
+    ))
+    item = {"source_document_id": "doc-train", "span_start": start, "span_end": end}
+    assert policy_error(legacy, "training", [item]) == (
+        {"reason": "invalid_source_span", "item_index": 0},
+    )
+    with pytest.raises(ValueError, match="source span"):
+        splits.LegalIRSplitExample.from_sample({"id": "new", **item})
+
+
+def test_exact_decimal_source_span_and_named_occurrence_remain_supported(manifest):
+    decimal = {"source_document_id": "doc-train", "source_span": {"char_start": "0010", "char_end": " 20 "}}
+    assert splits.authorize_legal_ir_split_use(manifest, operation="training", items=[decimal]).passed
+    named = {"source_span": {"span_id": "authored-occurrence"}}
+    assert splits.LegalIRSplitExample.from_sample({"id": "named", **named}).source_span_key == ":authored-occurrence"
+
+
 @pytest.mark.parametrize("operation", OPERATIONS)
 def test_unmatched_citation_can_still_resolve_exact_source_span(manifest, operation):
     item = {"sample_id": "", "citation": "No match", **source_reference(PRIMARY[operation])}

@@ -1881,6 +1881,54 @@ def test_official_signed_application_activates_only_exact_candidate_answers(
     assert validate(owner, report, data) == report
 
 
+@pytest.mark.parametrize("role", ["legal_review", "formal_review"])
+def test_official_application_requires_typed_content_for_each_original_review_role(
+    owner, official_v2_adjudication_for_application, role,
+):
+    adjudications = helper()
+    responses = adjudications.helper()
+    original = responses.signed_typed_case(
+        response_owner, official_v2_adjudication_for_application, trust_mode="external_pinned_trust"
+    )
+    source_reviews = original["groups"][0]["reviews"]
+    index = next(index for index, review in enumerate(source_reviews) if review["role"] == role)
+    foreign_slot = original["preparation"]["requests"][1]["context_slot_ids"][0]
+
+    def change_scope(record):
+        record["answers"][0]["slot_id"] = foreign_slot
+
+    responses.mutate_response(original, change_scope, index=index)
+    typed = responses.assess(response_owner, original)
+    first = typed["records"][0]["raw_source_assessment_record"]["assessment"]
+    assert {row["role"] for row in first["reviews"] if row["status"] == "authenticated"} == {
+        "legal_review", "formal_review"
+    }
+    returned = typed["response_results"][index]
+    assert returned["role"] == role and returned["signature_authentication_status"] == "authenticated"
+    assert returned["content_status"] == "rejected" and returned["authenticated_typed_content"] is False
+    assert "typed answer differs from exact ordered original question" in returned["content_blockers"]
+    assert typed["manifest"]["counts"]["authenticated_typed_responses"] == 1
+    assert len(typed["answer_variants"]) == 9
+    assert all(len(row["respondents"]) == 1 and row["respondents"][0]["role"] != role
+               for row in typed["answer_variants"])
+
+    adjudicated = adjudications.signed_case(adjudication_owner, original, typed, mode="external_pinned_trust")
+    adjudicated["adjudication_report"] = adjudications.assess(adjudication_owner, adjudicated)
+    data = signed_case(owner, adjudicated)
+    report = assess(owner, data)
+    application = report["records"][0]
+    adjudication = application["original_adjudication_group_record"]
+    assert adjudication["authority_assessment"]["authenticated_evidence_count"] == 2
+    assert application["authority_assessment"]["authenticated_evidence_count"] == 2
+    assert application["application_content_status"] == "valid_declared_content"
+    assert application["source_answer_snapshot_activated_under_selected_profile"] is False
+    assert application["activated_answer_variant_refs"] == []
+    assert "original_authenticated_distinct_source_roles_missing" in adjudication["separation_and_chronology_blockers"]
+    assert adjudication["authority_prerequisites_satisfied_under_selected_trust"] is False
+    assert report["manifest"]["counts"]["activated_candidate_answer_snapshots"] == 0
+    assert_narrow_effect(owner, report)
+
+
 def test_official_application_refuses_resealed_adjudication_for_another_subject(
     owner, official_v2_adjudication_for_application
 ):

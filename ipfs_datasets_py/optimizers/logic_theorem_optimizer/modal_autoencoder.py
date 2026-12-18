@@ -5641,9 +5641,12 @@ class AdaptiveModalAutoencoder:
 
         The first accepted version pins an empty head state.  A caller may pin
         it explicitly with ``expected_versions``.  Once pinned, records from a
-        different compiler/toolchain fingerprint are rejected.  Holdout rows
-        are excluded by default.
+        different compiler/toolchain fingerprint are rejected. Holdout rows
+        are reserved for evaluation.
         """
+
+        if require_train_partition is not True:
+            raise ValueError("proof auxiliary training requires the TRAIN partition")
 
         from ...logic.integration.reasoning.legal_ir_proof_feedback import ProofFeedbackTrainingTarget
 
@@ -5659,7 +5662,7 @@ class AdaptiveModalAutoencoder:
         records, filtering = _validated_proof_feedback_records(
             raw_records,
             expected_fingerprint=expected_fingerprint,
-            require_train_partition=require_train_partition,
+            require_train_partition=True,
         )
         # Finish caller-supplied conversions before selecting any updates.
         step = _clamp_learning_rate(learning_rate)

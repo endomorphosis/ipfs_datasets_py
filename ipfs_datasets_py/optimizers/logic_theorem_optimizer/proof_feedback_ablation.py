@@ -13,33 +13,39 @@ import hashlib
 import json
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Final, Optional
 
 from ...logic.integration.reasoning.legal_ir_learned_guidance import (
     TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION,
     TrustedFeedbackAblationEvidence,
+    _TRUSTED_FEEDBACK_LOWER_IS_BETTER as _LOWER_IS_BETTER,
 )
 from ...logic.integration.reasoning.legal_ir_proof_feedback import (
     LegalIRProofFeedbackRecord,
     ProofFeedbackVersions,
     carries_typed_proof_feedback,
+    proof_feedback_content_digest,
 )
 from .legal_ir_eval_splits import _content_hash as _split_source_hash, _get as _split_field
 from .modal_autoencoder import (
     AdaptiveModalAutoencoder,
     AutoencoderEvaluation,
+    ModalAutoencoderTrainingState,
     LEGAL_IR_VIEW_FAMILIES,
-    LEGAL_IR_VIEW_FAMILY_METRIC_NAMES,
     legal_ir_view_family_metric_block,
 )
+from .modal_autoencoder_state_transaction import StateTransactionConflictError
 from .trusted_feedback_trainer import (
     TrustedFeedbackTrainer,
     TrustedFeedbackTrainerConfig,
+    _feedback_items,
+    _version_fingerprint,
 )
 
 
-PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-proof-feedback-causal-ablation-v1"
+PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-proof-feedback-causal-ablation-v2"
 NO_FEEDBACK_ARM: Final = "none"
 HAMMER_ONLY_ARM: Final = "hammer"
 VERIFIED_LEANSTRAL_HAMMER_ARM: Final = "verified_leanstral_hammer"
@@ -57,18 +63,6 @@ _PRIMARY_METRIC_CANDIDATES: Final = (
     "autoencoder_cross_entropy_loss",
     "ir_cross_entropy_loss",
     "objective_loss",
-)
-_LOWER_IS_BETTER: Final = frozenset(
-    {
-        "autoencoder_cross_entropy_loss",
-        "compiler_ir_cross_entropy_loss",
-        "ir_cross_entropy_loss",
-        "legal_ir_view_cross_entropy_loss",
-        "objective_loss",
-        "reconstruction_loss",
-        "source_copy_penalty",
-        "source_copy_reward_hack_penalty",
-    }
 )
 _ATTRIBUTION_GROUPS: Final = {
     "learned_ir": (
@@ -170,7 +164,7 @@ class ProofFeedbackAblationArmResult(_SerializableMapping):
 
 @dataclass(frozen=True)
 class ProofFeedbackAblationReport(_SerializableMapping):
-    """Rich causal report that also satisfies the legacy trainer gate."""
+    """A measured update and its controls, with a legacy diagnostic projection."""
 
     ablation_id: str
     holdout_id: str
@@ -193,26 +187,16 @@ class ProofFeedbackAblationReport(_SerializableMapping):
     metric_deltas: Mapping[str, float] = field(default_factory=dict)
     report_schema_version: str = PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION
     schema_version: str = TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION
+    baseline_state_sha256: str = ""
+    trial: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def heldout_benefit(self) -> bool:
-        return (
-            self.heldout_improvement > 0.0 and self.heldout_improvement >= self.minimum_improvement
-        )
+        return self.to_trusted_feedback_ablation_evidence().heldout_benefit
 
     @property
     def production_writes_allowed(self) -> bool:
-        return (
-            bool(self.holdout_id)
-            and bool(self.heldout_sample_ids)
-            and self.fixed_sample_set
-            and self.holdout_isolated
-            and self.heldout_benefit
-            and self.source_copy_guard_passed
-            and self.symbolic_validity_guard_passed
-            and self.metric_guardrails_passed
-            and not self.block_reasons
-        )
+        return self.to_trusted_feedback_ablation_evidence().production_writes_allowed
 
     @property
     def production_weight_writes_allowed(self) -> bool:
@@ -247,7 +231,12 @@ class ProofFeedbackAblationReport(_SerializableMapping):
             "ablation_id": self.ablation_id,
             "arm_results": [result.to_dict() for result in self.arm_results],
             "arms": list(PROOF_FEEDBACK_ABLATION_ARMS),
+            "trial": deepcopy(dict(self.trial)),
             "baseline_primary_value": round(self.baseline_primary_value, 12),
+            **(
+                {"baseline_state_sha256": self.baseline_state_sha256}
+                if self.baseline_state_sha256 else {}
+            ),
             "block_reasons": list(self.block_reasons),
             "candidate_primary_value": round(self.candidate_primary_value, 12),
             "fixed_sample_set": self.fixed_sample_set,
@@ -295,10 +284,11 @@ def run_proof_feedback_ablation(
     """Run matched trusted-feedback ablations on cloned model state.
 
     The caller's ``autoencoder`` is never mutated.  All arms start from the same
-    generalizable state, train only on ``train_samples``, and are evaluated with
-    sample memory disabled by the default evaluator.
-    Isolation checks sample IDs and the split policy's normalized hashes for
-    every declared source text field. The report binds those fields across arms.
+    committed generalizable snapshot, train only on ``train_samples``, and are
+    evaluated with sample memory disabled by the default evaluator.
+    Isolation uses unique sample IDs and the split policy's normalized source
+    hashes. Exact canonical input digests separately bind the ordered cohorts
+    across arms.
     """
 
     cohorts = tuple(_feedback_items(value) for value in (
@@ -311,37 +301,55 @@ def run_proof_feedback_ablation(
     holdout = tuple(holdout_samples)
     train_sources = _cohort_source_identity(train)
     holdout_sources = _cohort_source_identity(holdout)
-    train_ids = tuple(sorted({sample_id for sample_id, _ in train_sources if sample_id}))
-    holdout_ids = tuple(sorted({sample_id for sample_id, _ in holdout_sources if sample_id}))
+    train_ids = _unique_cohort_ids(train_sources, "training")
+    holdout_ids = _unique_cohort_ids(holdout_sources, "heldout")
+    train_inputs = _cohort_input_digests(train)
+    holdout_inputs = _cohort_input_digests(holdout)
     holdout_id = str(cfg.holdout_id or _stable_hash({"holdout_sources": holdout_sources})[:24])
-    fixed_sample_set = bool(holdout_id and holdout_ids) and all(
-        sample_id and fields for sample_id, fields in (*train_sources, *holdout_sources)
+    fixed_sample_set = (
+        bool(holdout_id.strip() and train_ids and holdout_ids)
+        and all(sample_id and fields for sample_id, fields in (*train_sources, *holdout_sources))
+        and all((*train_inputs, *holdout_inputs))
     )
     train_hashes = {digest for _, fields in train_sources for _, digest in fields}
     holdout_hashes = {digest for _, fields in holdout_sources for _, digest in fields}
     holdout_overlap = bool(set(train_ids).intersection(holdout_ids) or train_hashes & holdout_hashes)
-    holdout_isolated = fixed_sample_set and not holdout_overlap
 
-    def require_fixed_sources():
-        if _cohort_source_identity(train) != train_sources or _cohort_source_identity(holdout) != holdout_sources:
+    def require_fixed_population() -> None:
+        if (
+            _cohort_source_identity(train) != train_sources
+            or _cohort_source_identity(holdout) != holdout_sources
+        ):
             raise ValueError("ablation source population changed during evaluation")
+        if _cohort_input_digests(train) != train_inputs or _cohort_input_digests(holdout) != holdout_inputs:
+            raise ValueError("ablation sample inputs changed during evaluation")
 
-    expected = expected_versions or _infer_expected_versions(
-        hammer_feedback,
-        leanstral_feedback,
-        proof_feedback,
-        trusted_feedback,
-    )
-
-    hammer_items = tuple(_feedback_items(hammer_feedback)) + tuple(
-        item for item in _feedback_items(proof_feedback) if not _is_leanstral_feedback(item)
-    )
-    leanstral_items = tuple(_feedback_items(leanstral_feedback)) + tuple(
-        item for item in _feedback_items(trusted_feedback) if _is_leanstral_feedback(item)
-    )
-    verified_items = tuple(hammer_items) + tuple(leanstral_items)
+    # Use the same observations for eligibility, every arm and later replay.
+    hammer, leanstral, proof, trusted = deepcopy(cohorts)
+    expected = expected_versions or _infer_expected_versions(hammer, leanstral, proof, trusted)
+    hammer_items = tuple(hammer) + tuple(item for item in proof if not _is_leanstral_feedback(item))
+    leanstral_items = tuple(leanstral) + tuple(item for item in trusted if _is_leanstral_feedback(item))
+    verified_items = hammer_items + leanstral_items
+    trial = {
+        "training_inputs": _bound_cohort(train_sources, train_inputs),
+        "holdout_inputs": _bound_cohort(holdout_sources, holdout_inputs),
+        "hammer_count": len(hammer_items),
+        "verified_count": len(verified_items),
+        "feedback_sha256": proof_feedback_content_digest(verified_items),
+        "version_fingerprint": _version_fingerprint(expected),
+        "repeat_count": int(cfg.repeat_count),
+        "learning_rate": float(cfg.learning_rate),
+        "minimum_improvement": float(cfg.minimum_improvement),
+        "metric_tolerance": float(cfg.metric_tolerance),
+    }
     shuffled_items = tuple(_shuffle_feedback_labels(verified_items, repeat_index=0))
-    samples_by_id = {sample_id: sample for sample in train if (sample_id := _sample_id(sample))}
+    samples_by_id = {
+        sample_id: sample for sample, (sample_id, _) in zip(train, train_sources, strict=True)
+        if sample_id
+    }
+    baseline = _capture_ablation_baseline(autoencoder)
+    baseline_state_sha256 = baseline.state.state_identity()
+    require_fixed_population()
 
     all_results: list[ProofFeedbackAblationArmResult] = []
     for repeat_index in range(int(cfg.repeat_count)):
@@ -356,7 +364,7 @@ def run_proof_feedback_ablation(
             ),
         }
         for arm in PROOF_FEEDBACK_ABLATION_ARMS:
-            clone = _clone_autoencoder(autoencoder)
+            clone = _clone_autoencoder(baseline)
             training_report: Mapping[str, Any] = {}
             feedback_for_arm = arm_feedback[arm]
             if feedback_for_arm:
@@ -377,7 +385,7 @@ def run_proof_feedback_ablation(
                     production_weight_writes_enabled=True,
                     learning_rate=cfg.learning_rate,
                 ).to_dict()
-            require_fixed_sources()
+            require_fixed_population()
             metrics, family_metrics = _evaluate_holdout(
                 clone,
                 holdout,
@@ -386,14 +394,14 @@ def run_proof_feedback_ablation(
                 config=cfg,
                 evaluator=metric_evaluator,
             )
-            require_fixed_sources()
+            require_fixed_population()
             all_results.append(
                 ProofFeedbackAblationArmResult(
                     arm=arm,
                     repeat_index=repeat_index,
                     training_sample_ids=train_ids,
                     heldout_sample_ids=holdout_ids,
-                    holdout_metrics=metrics,
+                    holdout_metrics=_json_ready(metrics),
                     view_family_metrics=family_metrics,
                     training_report=training_report,
                     trainable_head_norms=dict(
@@ -404,6 +412,26 @@ def run_proof_feedback_ablation(
                 )
             )
 
+    return _summarize_trial(
+        all_results, cfg, holdout_id, train_ids, holdout_ids, baseline_state_sha256,
+        trial, fixed_sample_set=fixed_sample_set, holdout_overlap=holdout_overlap,
+    )
+
+
+def _summarize_trial(
+    all_results: Sequence[ProofFeedbackAblationArmResult],
+    cfg: ProofFeedbackAblationConfig,
+    holdout_id: str,
+    train_ids: tuple[str, ...],
+    holdout_ids: tuple[str, ...],
+    baseline_state_sha256: str,
+    trial: Mapping[str, Any],
+    *,
+    fixed_sample_set: bool,
+    holdout_overlap: bool,
+) -> ProofFeedbackAblationReport:
+    """Use the same rounded observations for measurement and receipt replay."""
+    holdout_isolated = fixed_sample_set and not holdout_overlap
     by_repeat_arm = {(result.repeat_index, result.arm): result for result in all_results}
     primary_metric = _resolve_primary_metric(
         cfg.primary_metric,
@@ -477,16 +505,15 @@ def run_proof_feedback_ablation(
         results=all_results,
         metric_tolerance=cfg.metric_tolerance,
     )
+    if not _matched_treatments(all_results, trial):
+        reasons += ("matched_feedback_updates_missing",)
     descriptor = {
-        "arms": PROOF_FEEDBACK_ABLATION_ARMS,
+        "report_schema_version": PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION,
         "holdout_id": holdout_id,
-        "minimum_improvement": cfg.minimum_improvement,
         "primary_metric": primary_metric,
-        "repeat_count": cfg.repeat_count,
-        "training_sample_ids": train_ids,
-        "heldout_sample_ids": holdout_ids,
-        "training_sources": train_sources,
-        "holdout_sources": holdout_sources,
+        "baseline_state_sha256": baseline_state_sha256,
+        "trial_sha256": proof_feedback_content_digest(trial),
+        "observations": [row.to_dict() for row in all_results],
     }
     lower = primary_metric in _LOWER_IS_BETTER
     evidence_candidate = (
@@ -500,6 +527,8 @@ def run_proof_feedback_ablation(
         ablation_id="lir-proof-feedback-causal-ablation-" + _stable_hash(descriptor)[:24],
         holdout_id=holdout_id,
         primary_metric=primary_metric,
+        baseline_state_sha256=baseline_state_sha256,
+        trial=trial,
         baseline_primary_value=baseline_mean,
         candidate_primary_value=evidence_candidate,
         heldout_improvement=conservative_improvement,
@@ -525,6 +554,122 @@ def run_proof_feedback_ablation(
     )
 
 
+def _matched_treatments(
+    results: Sequence[ProofFeedbackAblationArmResult], trial: Mapping[str, Any]
+) -> bool:
+    hammer, verified = trial["hammer_count"], trial["verified_count"]
+    if type(hammer) is not int or type(verified) is not int or not 0 < hammer < verified:
+        return False
+    for result in results:
+        report = result.training_report
+        if result.arm == NO_FEEDBACK_ARM:
+            if report:
+                return False
+            continue
+        expected = hammer if result.arm == HAMMER_ONLY_ARM else verified
+        for key in ("candidate_count", "accounted_count", "applied_count"):
+            if type(report.get(key)) is not int or report[key] != expected:
+                return False
+        ids = report.get("applied_feedback_ids")
+        if not isinstance(ids, list) or len(ids) != expected or len(set(ids)) != expected:
+            return False
+        if report.get("write_to_autoencoder_weights") is not True:
+            return False
+    return True
+
+
+def _replay_for_update(
+    payload: Mapping[str, Any],
+    items: Sequence[Any],
+    samples: Mapping[str, Any],
+    *,
+    learning_rate: float,
+    version_fingerprint: str,
+) -> bool:
+    """Reconstruct a measured trial using only the caller's training inputs.
+
+    Retained holdout hashes establish consistency and isolation. As with the
+    legacy evidence, an independent caller must choose the original report.
+    """
+    if payload.get("report_schema_version") != PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION:
+        return False
+    trial = payload["trial"]
+    rows = payload["arm_results"]
+    repeats = trial["repeat_count"]
+    if (
+        type(repeats) is not int or repeats < 1 or type(rows) is not list
+        or len(rows) != repeats * len(PROOF_FEEDBACK_ABLATION_ARMS)
+        or type(payload["baseline_state_sha256"]) is not str
+        or len(payload["baseline_state_sha256"]) != 64
+        or type(trial["minimum_improvement"]) is not float
+        or type(trial["metric_tolerance"]) is not float
+    ):
+        return False
+    if (
+        type(trial["learning_rate"]) not in (float, int)
+        or trial["learning_rate"] != learning_rate
+        or trial["verified_count"] != len(items)
+        or trial["version_fingerprint"] != version_fingerprint
+        or trial["feedback_sha256"] != proof_feedback_content_digest(items)
+        or any(carries_typed_proof_feedback(item) for item in items)
+    ):
+        return False
+
+    train_ids = tuple(payload["training_sample_ids"])
+    heldout_ids = tuple(payload["heldout_sample_ids"])
+    sources = []
+    for group, ids in (("training_inputs", train_ids), ("holdout_inputs", heldout_ids)):
+        cohort = trial[group]
+        if sorted(row["id"] for row in cohort) != list(ids):
+            return False
+        hashes = set()
+        for row in cohort:
+            fields = row["sources"]
+            if not fields or set(fields) - {"normalized_text", "text", "source_text"}:
+                return False
+            for digest in (row["sha256"], *fields.values()):
+                if type(digest) is not str or len(digest) != 64 or bytes.fromhex(digest).hex() != digest:
+                    return False
+            hashes.update(fields.values())
+        sources.append(hashes)
+    train = [samples[row["id"]] for row in trial["training_inputs"]]
+    if (
+        sources[0] & sources[1]
+        or trial["training_inputs"] != _bound_cohort(
+            _cohort_source_identity(train), _cohort_input_digests(train)
+        )
+    ):
+        return False
+
+    results = []
+    for index, row in enumerate(rows):
+        repeat, offset = divmod(index, len(PROOF_FEEDBACK_ABLATION_ARMS))
+        if (
+            row["arm"] != PROOF_FEEDBACK_ABLATION_ARMS[offset]
+            or type(row["repeat_index"]) is not int or row["repeat_index"] != repeat
+            or row["training_sample_ids"] != list(train_ids)
+            or row["heldout_sample_ids"] != list(heldout_ids)
+            or any(type(value) not in (float, int) or not math.isfinite(value)
+                   for value in row["holdout_metrics"].values())
+        ):
+            return False
+        results.append(ProofFeedbackAblationArmResult(**row))
+
+    cfg = ProofFeedbackAblationConfig(
+        holdout_id=payload["holdout_id"], primary_metric=payload["primary_metric"],
+        repeat_count=repeats, minimum_improvement=trial["minimum_improvement"],
+        metric_tolerance=trial["metric_tolerance"], learning_rate=learning_rate,
+    )
+    replay = _summarize_trial(
+        results, cfg, cfg.holdout_id, train_ids, heldout_ids, payload["baseline_state_sha256"],
+        trial, fixed_sample_set=True, holdout_overlap=False,
+    )
+    return (
+        replay.production_writes_allowed
+        and proof_feedback_content_digest(replay.to_dict()) == proof_feedback_content_digest(payload)
+    )
+
+
 def evaluate_proof_feedback_ablation(*args: Any, **kwargs: Any) -> ProofFeedbackAblationReport:
     """Compatibility alias for callers using evaluation terminology."""
 
@@ -545,11 +690,29 @@ def measure_trusted_feedback_causal_efficacy(
     return run_proof_feedback_ablation(*args, **kwargs)
 
 
-def _clone_autoencoder(autoencoder: AdaptiveModalAutoencoder) -> AdaptiveModalAutoencoder:
+def _capture_ablation_baseline(autoencoder: AdaptiveModalAutoencoder) -> AdaptiveModalAutoencoder:
+    state = autoencoder.state
+    transaction = state.transaction(label="proof-feedback-ablation-baseline").begin()
+    try:
+        baseline = _clone_autoencoder(autoencoder, source_state=state)
+        if autoencoder.state is not state or state.state_revision != transaction.base_revision:
+            raise StateTransactionConflictError("ablation baseline changed during capture")
+        return baseline
+    finally:
+        transaction.discard()
+
+
+def _clone_autoencoder(
+    autoencoder: AdaptiveModalAutoencoder,
+    *,
+    source_state: ModalAutoencoderTrainingState | None = None,
+) -> AdaptiveModalAutoencoder:
     clone = object.__new__(autoencoder.__class__)
     clone.__dict__ = dict(autoencoder.__dict__)
-    clone.state = autoencoder.state.generalizable_copy()
+    state = clone.state if source_state is None else source_state
+    clone.state = state.generalizable_copy()
     clone._sample_feature_cache = {}
+    clone._invalidate_state_dependent_evaluator_caches()
     clone._legal_ir_loss_target_cache = {
         key: dict(value)
         for key, value in getattr(autoencoder, "_legal_ir_loss_target_cache", {}).items()
@@ -582,105 +745,65 @@ def _evaluate_holdout(
             use_sample_memory=False,
         )
     )
-    metrics = _flatten_metrics(raw)
-    family_block = legal_ir_view_family_metric_block(autoencoder_metrics=raw)
+    payload = raw.to_dict() if isinstance(raw, AutoencoderEvaluation) else deepcopy(dict(raw))
+    metrics = _flatten_metrics(payload)
+    family_block = legal_ir_view_family_metric_block(autoencoder_metrics=payload)
     family_metrics = {
         str(family): dict(values)
         for family, values in dict(family_block.get("view_family_metrics", {})).items()
         if isinstance(values, Mapping)
     }
-    source_copy_present = _guard_evidence_present(
-        raw,
-        family_metrics,
-        ("source_copy_penalty", "source_copy_reward_hack_penalty"),
-    )
-    symbolic_present = _guard_evidence_present(
-        raw,
-        family_metrics,
-        ("symbolic_validity_success_rate", "symbolic_validity_penalty"),
-    )
-    metrics.setdefault(
-        "source_copy_penalty", _family_metric_mean(family_metrics, "source_copy_penalty")
-    )
-    metrics.setdefault(
-        "symbolic_validity_success_rate",
-        1.0 - max(0.0, float(metrics.get("symbolic_validity_penalty", 0.0))),
-    )
-    metrics["source_copy_guard_evidence_present"] = 1.0 if source_copy_present else 0.0
-    metrics["symbolic_validity_guard_evidence_present"] = 1.0 if symbolic_present else 0.0
-    metrics.setdefault(
-        "reconstruction_success_rate",
-        1.0 / (1.0 + max(0.0, float(metrics.get("reconstruction_loss", 0.0)))),
-    )
-    metrics.setdefault(
-        "compiler_ir_cross_entropy_loss",
-        _family_metric_mean(family_metrics, "ir_cross_entropy_loss"),
-    )
-    metrics.setdefault(
-        "autoencoder_cross_entropy_loss",
-        float(metrics.get("cross_entropy_loss", 0.0)),
-    )
-    metrics.setdefault(
-        "legal_ir_view_cross_entropy_loss",
-        float(
-            metrics.get(
-                "legal_ir_view_cross_entropy_loss",
-                metrics.get(
-                    "compiler_ir_cross_entropy_loss", metrics["autoencoder_cross_entropy_loss"]
-                ),
-            )
-        ),
+    # The complete family block includes zero placeholders for missing data.
+    # Only measured entries may contribute to a control or an objective.
+    for key, name in (
+        ("ir_cross_entropy_loss", "compiler_ir_cross_entropy_loss"),
+        ("source_copy_penalty", "source_copy_penalty"),
+        ("symbolic_validity_success_rate", "symbolic_validity_success_rate"),
+        ("reconstruction_success_rate", "reconstruction_success_rate"),
+    ):
+        if name not in metrics:
+            values = [
+                row[key] for row in family_metrics.values()
+                if key in row.get("observed_metrics", ()) and key in row
+            ]
+            if values:
+                metrics[name] = _mean_finite(values)
+    if "source_copy_reward_hack_penalty" in metrics:
+        metrics["source_copy_penalty"] = max(
+            metrics.get("source_copy_penalty", 0.0), metrics["source_copy_reward_hack_penalty"]
+        )
+    if "symbolic_validity_penalty" in metrics:
+        metrics.setdefault(
+            "symbolic_validity_success_rate",
+            1.0 - max(0.0, metrics["symbolic_validity_penalty"]),
+        )
+    if "reconstruction_loss" in metrics:
+        metrics.setdefault(
+            "reconstruction_success_rate",
+            1.0 / (1.0 + max(0.0, metrics["reconstruction_loss"])),
+        )
+    if "cross_entropy_loss" in metrics:
+        metrics.setdefault("autoencoder_cross_entropy_loss", metrics["cross_entropy_loss"])
+    metrics["source_copy_guard_evidence_present"] = float("source_copy_penalty" in metrics)
+    metrics["symbolic_validity_guard_evidence_present"] = float(
+        "symbolic_validity_success_rate" in metrics
     )
     return metrics, family_metrics
 
 
-def _flatten_metrics(value: Mapping[str, Any] | AutoencoderEvaluation) -> dict[str, float]:
-    payload = value.to_dict() if isinstance(value, AutoencoderEvaluation) else dict(value)
+def _flatten_metrics(payload: Mapping[str, Any]) -> dict[str, float]:
     flattened: dict[str, float] = {}
-    for key, child in payload.items():
-        if isinstance(child, (int, float)) and not isinstance(child, bool):
-            number = float(child)
-            if math.isfinite(number):
-                flattened[str(key)] = number
-        elif key == "legal_ir_losses" and isinstance(child, Mapping):
-            for name, metric_value in child.items():
-                try:
-                    number = float(metric_value)
-                except (TypeError, ValueError):
-                    continue
-                if math.isfinite(number):
-                    flattened[str(name)] = number
-        elif key == "flat_metrics" and isinstance(child, Mapping):
-            for name, metric_value in child.items():
-                try:
-                    number = float(metric_value)
-                except (TypeError, ValueError):
-                    continue
-                if math.isfinite(number):
-                    flattened[str(name)] = number
+    for group in (payload, payload.get("legal_ir_losses"), payload.get("flat_metrics")):
+        if not isinstance(group, Mapping):
+            continue
+        for key, value in group.items():
+            if type(value) not in (int, float) or not math.isfinite(value):
+                continue
+            name = str(key)
+            if name in flattened and flattened[name] != value:
+                raise ValueError("conflicting ablation metric values")
+            flattened[name] = float(value)
     return flattened
-
-
-def _guard_evidence_present(
-    raw: Mapping[str, Any] | AutoencoderEvaluation,
-    family_metrics: Mapping[str, Mapping[str, Any]],
-    names: Sequence[str],
-) -> bool:
-    payload = raw.to_dict() if isinstance(raw, AutoencoderEvaluation) else dict(raw)
-    if any(name in payload for name in names):
-        return True
-    losses = payload.get("legal_ir_losses")
-    if isinstance(losses, Mapping) and any(name in losses for name in names):
-        return True
-    for metrics in family_metrics.values():
-        observed = metrics.get("observed_metrics")
-        if (
-            isinstance(observed, Sequence)
-            and not isinstance(observed, (bytes, bytearray, str))
-            and set(str(name) for name in observed).intersection(names)
-        ):
-            return True
-    return False
 
 
 def _resolve_primary_metric(
@@ -763,33 +886,33 @@ def _block_reasons(
         reasons.append("heldout_samples_missing")
     if holdout_overlap:
         reasons.append("train_holdout_overlap")
-    if not primary_metric:
+    if not primary_metric or any(primary_metric not in row.holdout_metrics for row in results):
         reasons.append("primary_metric_missing")
+    if any("reconstruction_success_rate" not in row.holdout_metrics for row in results):
+        reasons.append("reconstruction_guardrail_evidence_missing")
     if conservative_improvement <= 0.0 or conservative_improvement < float(minimum_improvement):
         reasons.append("heldout_benefit_not_demonstrated")
     if any(
-        _metric_value(result.holdout_metrics, "source_copy_guard_evidence_present") <= 0.0
+        "source_copy_penalty" not in result.holdout_metrics
+        or _metric_value(result.holdout_metrics, "source_copy_guard_evidence_present") != 1.0
         for result in results
     ):
         reasons.append("source_copy_guardrail_evidence_missing")
     if any(
-        _metric_value(result.holdout_metrics, "symbolic_validity_guard_evidence_present") <= 0.0
+        "symbolic_validity_success_rate" not in result.holdout_metrics
+        or _metric_value(result.holdout_metrics, "symbolic_validity_guard_evidence_present") != 1.0
         for result in results
     ):
         reasons.append("symbolic_validity_guardrail_evidence_missing")
     for margins in repeat_margins:
-        if margins.get(f"{VERIFIED_LEANSTRAL_HAMMER_ARM}_vs_{NO_FEEDBACK_ARM}", -math.inf) < float(
-            minimum_improvement
+        for arm, name in (
+            (NO_FEEDBACK_ARM, "no_feedback"),
+            (HAMMER_ONLY_ARM, "hammer_only"),
+            (SHUFFLED_LABEL_CONTROL_ARM, "shuffled_control"),
         ):
-            reasons.append("verified_feedback_not_better_than_no_feedback")
-        if margins.get(f"{VERIFIED_LEANSTRAL_HAMMER_ARM}_vs_{HAMMER_ONLY_ARM}", -math.inf) < float(
-            minimum_improvement
-        ):
-            reasons.append("verified_feedback_not_better_than_hammer_only")
-        if margins.get(
-            f"{VERIFIED_LEANSTRAL_HAMMER_ARM}_vs_{SHUFFLED_LABEL_CONTROL_ARM}", -math.inf
-        ) < float(minimum_improvement):
-            reasons.append("verified_feedback_not_better_than_shuffled_control")
+            margin = margins.get(f"{VERIFIED_LEANSTRAL_HAMMER_ARM}_vs_{arm}", -math.inf)
+            if margin <= 0.0 or margin < float(minimum_improvement):
+                reasons.append(f"verified_feedback_not_better_than_{name}")
     if any(
         margin < -float(metric_tolerance)
         for margin in _repeat_metric_deltas(
@@ -880,29 +1003,11 @@ def _mean_per_family_deltas(
     return merged
 
 
-def _feedback_items(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, LegalIRProofFeedbackRecord):
-        return [value]
-    if isinstance(value, Mapping):
-        if carries_typed_proof_feedback(value):
-            return [value]
-        nested: list[Any] = []
-        for key in (
-            "feedback_records",
-            "trusted_feedback",
-            "verified_guidance",
-            "hammer_guidance_artifacts",
-            "guidance_items",
-            "items",
-        ):
-            if key in value:
-                nested.extend(_feedback_items(value[key]))
-        return nested or [value]
-    if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray, str)):
-        return [item for child in value for item in _feedback_items(child)]
-    return [value]
+def _bound_cohort(sources, digests) -> list[dict[str, Any]]:
+    return [
+        {"id": identifier, "sha256": digest, "sources": dict(fields)}
+        for (identifier, fields), digest in zip(sources, digests, strict=True)
+    ]
 
 
 def _is_leanstral_feedback(value: Any) -> bool:
@@ -1039,22 +1144,34 @@ def _cohort_source_identity(
     for sample in samples:
         # The feature trainer and evaluation bridge can use different aliases.
         hashes = []
-        for field in ("normalized_text", "text", "source_text"):
-            text = _split_field(sample, field)
+        for key in ("normalized_text", "text", "source_text"):
+            text = _split_field(sample, key)
             if type(text) is str and text.strip():
-                hashes.append((field, _split_source_hash(text)))
+                hashes.append((key, _split_source_hash(text)))
         rows.append((_sample_id(sample), tuple(hashes)))
     return tuple(rows)
 
 
-def _family_metric_mean(
-    family_metrics: Mapping[str, Mapping[str, Any]],
-    metric: str,
-) -> float:
-    values = [
-        _metric_value(metrics, metric) for metrics in family_metrics.values() if metric in metrics
-    ]
-    return _mean_finite(values)
+def _unique_cohort_ids(
+    sources: Sequence[tuple[str, tuple[tuple[str, str], ...]]],
+    partition: str,
+) -> tuple[str, ...]:
+    ids = tuple(sorted(sample_id for sample_id, _ in sources if sample_id))
+    if len(ids) != len(set(ids)):
+        raise ValueError(f"duplicate sample ID in {partition} cohort")
+    return ids
+
+
+def _cohort_input_digests(samples: Sequence[Any]) -> tuple[str | None, ...]:
+    digests = []
+    for sample in samples:
+        material = sample
+        if not isinstance(sample, Mapping):
+            serialize = getattr(sample, "to_dict", None)
+            material = serialize() if callable(serialize) else None
+        digest = proof_feedback_content_digest(material) if isinstance(material, Mapping) else None
+        digests.append(digest)
+    return tuple(digests)
 
 
 def _mean_finite(values: Iterable[Any]) -> float:

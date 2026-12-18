@@ -348,6 +348,46 @@ result follows. Hosted CI remains unqualified.
 
 
 
+## Read a reviewed provision in document order
+
+LIR-10 and LIR-11. Call `assemble_reviewed_provision_v1` with the V4
+candidate graph, reviewed admission and the same complete arguments and
+independent pins used by `validate_reviewed_source_bound_norm_graph_v4`.
+Supply the selected `expected_source_version_cid`, the aligned
+`view_report` and its independently selected `expected_view_report_sha256`.
+The signed source history must identify the same document observation.
+Even identical HTML retrieved at a different time can have a different
+observation. Direct source packets with no alignment observation and
+rendered-only selectors remain outside this profile.
+
+The result is a bounded candidate record. Each selected unit must occupy
+one complete statute paragraph in the original normalized document. Its
+physical order follows the document blocks. Its `declaration_ordinal` keeps
+the original signed order. Each row retains the complete source occurrence
+and typed AST, the civil applicability date, original context status,
+supplied context, assertion identity and outgoing definition edges. A
+dependent definition can have its own edge independently of the direct
+uses in `definition_use_records`. Its two AST references and admission
+identify that edge. `parent_unit_ids` alone cannot supply one.
+
+The character and UTF-8 offsets address the extracted text. Raw HTML
+coordinates require the official origin map. `other_source_units` keeps
+a reference to each unit in the component from another version.
+`other_blocks` keeps non-statute locators. Every missing statute block
+retains its text and position in `unmapped_statute_blocks`. The flag
+`statute_blocks_fully_mapped` measures only coverage within the parser's
+statute region. An omitted lead paragraph can govern every subsequent
+use. No qualifier is applied automatically, even if the remaining
+paragraphs each have their own review.
+
+Retain the complete record with its independent canonical SHA256. Call
+`validate_reviewed_provision_v1(record, graph, admission, *args,
+expected_assembly_sha256=pin, **inputs)` to replay it from the same
+evidence. The candidate graph can be reopened with the existing
+[Parquet exchange](legal_corpus_graph_exchange.md). The graph alone lacks
+the source, review and AST companions required to reassemble the view.
+All legal, proof, training and evaluation permissions stay closed.
+
 ## Definition competition in unsigned entity selectors
 
 `prepare_reviewed_norm_graph_entity_selectors_v1` refuses two distinct

@@ -24,6 +24,8 @@ PHYSICAL_PROBE_SCHEMA = "legal-corpus-v4-planned-physical-whole-norm-elaboration
 PHYSICAL_PROBE_PROFILE = "independent-physical-whole-norm-proposition-elaboration/v1"
 PHYSICAL_TYPE_OBSERVATION_SCHEMA = "legal-physical-whole-norm-closed-type-probe/v1"
 PHYSICAL_PROBE_MODULE = "PhysicalWholeNormElaboration"
+MODAL_REPLAY_SCHEMA = "legal-corpus-v7-retained-modal-kernel-replay-preparation/v1"
+MODAL_REPLAY_PROFILE = "physical-modal-original-theorem-add-decl-core-raw-heartbeats/v1"
 MAX_RECORD_BYTES = 8 * 1024 * 1024
 MAX_FILES = 17
 MAX_MODULES = 13
@@ -204,7 +206,8 @@ def _envelope(preparation):
     manifest = ElaborationPreparation.to_dict(preparation)
     _need(type(manifest) is dict, "exact elaboration preparation manifest required")
     key = (manifest.get("schema"), manifest.get("profile"))
-    _need(key in ((SCHEMA, PROFILE), (PHYSICAL_PROBE_SCHEMA, PHYSICAL_PROBE_PROFILE)),
+    _need(key in ((SCHEMA, PROFILE), (PHYSICAL_PROBE_SCHEMA, PHYSICAL_PROBE_PROFILE),
+                  (MODAL_REPLAY_SCHEMA, MODAL_REPLAY_PROFILE)),
           "exact elaboration preparation schema/profile required")
     _need(type(preparation.files) is tuple, "exact immutable elaboration preparation files required")
     if key == (SCHEMA, PROFILE):
@@ -469,6 +472,32 @@ __all__ = ["ElaborationPreparation", "preparation_sha256", "elaboration_preparat
            "prepare_planned_physical_whole_norm_type_probe_v2"]
 
 
+def _kernel_body_replay_source(max_steps, *, type_check):
+    comparison = (
+        "Expr.equal replayed.type current.type && Expr.equal replayed.value current.value &&\n"
+        "      replayed.levelParams == current.levelParams"
+    )
+    # Check the imported proof value inside a private environment that is
+    # discarded on return. Require exact expressions and universe parameters.
+    return f"""  let kernel := (← getEnv).toKernelEnv
+  let some (.thmInfo current) := kernel.find? target
+    | throwError "the selected imported theorem is absent"
+{type_check}  if (kernel.find? selected).isSome then
+    throwError "duplicate check name"
+  let updated : TheoremVal := {{ current with name := selected, all := [selected] }}
+  let decl : Declaration := .thmDecl updated
+  let hb₀ ← IO.getNumHeartbeats
+  let .ok checked := kernel.addDeclCore {max_steps} 1024 decl none
+    | throwError "the kernel refused the original theorem body"
+  let some (.thmInfo replayed) := checked.find? selected
+    | throwError "missing rechecked theorem"
+  let hb₁ ← IO.getNumHeartbeats
+  unless {comparison} do
+    throwError "altered theorem body or type"
+  if hb₁ < hb₀ then throwError "invalid heartbeat clock"
+"""
+
+
 def prepare_planned_physical_whole_norm_type_probe_v2(
         request, original_files, *, expected_request_sha256):
     """Prepare one source-only type probe over an independently pinned physical request.
@@ -597,3 +626,90 @@ def _physical_type_checker():
         _need(result.count(before) == 1, "closed exact physical type checker derivation required")
         result = result.replace(before, after, 1)
     return result
+
+
+def _modal_replay_source(theorem, request_pin, max_steps, statement_json):
+    type_check = """  let .ok expected := Json.parse expectedJson
+    | throwError "invalid pinned modal proposition"
+  let actual := Json.mkObj [
+    ("schema", toJson "lean-kernel-proposition/v1"),
+    ("type", ← exprJson current.type),
+    ("level_parameters", toJson (current.levelParams.map nameJson))]
+  unless actual == expected do
+    throwError "imported theorem differs from the pinned modal proposition"
+"""
+    # The compact JSON is already canonical UTF-8. Escape it once as a
+    # Lean string literal, keeping Unicode verbatim and escaping quotes and
+    # backslashes so that it stays inert source data.
+    literal = json.dumps(statement_json, ensure_ascii=False)
+    call = (f"run_elab CorpusPreservationElaboration.recheckModal `{theorem} "
+            f"`ModalChecked_{request_pin} {literal} {max_steps} \"{request_pin}\"\n")
+    return f"""
+namespace CorpusPreservationElaboration
+open Lean
+
+def recheckModal (target selected : Name) (expectedJson : String) (maxSteps : USize)
+    (requestPin : String) : Elab.Term.TermElabM Unit := do
+{_kernel_body_replay_source("maxSteps", type_check=type_check)}  logInfo ("MODAL_KERNEL_REPLAY:" ++ requestPin ++ ":" ++ toString hb₀ ++ ":" ++ toString hb₁)
+
+end CorpusPreservationElaboration
+
+{call}"""
+
+
+def prepare_retained_source_bound_modal_kernel_replay_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, *,
+        expected_kernel_request_sha256, **request_inputs):
+    """Regenerate a V7 request and add its body recheck to the exact type probe."""
+    from . import corpus_contracts as contracts
+    from . import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+
+    _pin(expected_kernel_request_sha256, "planned modal kernel request")
+    request = planner.prepare_retained_source_bound_modal_kernel_request_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, **request_inputs)
+    raw = _wire(request.to_dict())
+    _need(_sha(raw) == request.digest == expected_kernel_request_sha256,
+          "independent modal kernel request pin differs")
+    payload = _parse(raw)["payload"]
+    capture = payload["retained_capture_provenance"]
+    base = prepare_planned_physical_whole_norm_type_probe_v2(
+        planned_request, original_files, expected_request_sha256=capture["planned_request_sha256"])
+    base_pin = preparation_sha256(base)
+    source_manifest = base.to_dict()
+    theorem = request.declaration_id
+    _need(base_pin == capture["probe_preparation_sha256"]
+          and theorem == payload["theorem_name"] == source_manifest["original_theorem"],
+          "modal body recheck differs from the retained physical type probe")
+    statement = payload["kernel_proposition_json"]
+    _need(_sha(statement.encode("utf-8")) == payload["kernel_statement_sha256"],
+          "exact pinned modal kernel proposition required")
+    sources = dict(base.files)
+    probe_module = source_manifest["probe_module"]
+    probe_path = probe_module + ".lean"
+    bounds = request.bounds.to_dict()
+    sources[probe_path] += _modal_replay_source(theorem, expected_kernel_request_sha256,
+                                                bounds["max_steps"], statement)
+    replay_source = sources[probe_path]
+    manifest = contracts.seal_record({
+        "schema": MODAL_REPLAY_SCHEMA, "profile": MODAL_REPLAY_PROFILE,
+        "request_sha256": expected_kernel_request_sha256, "source_request_sha256": planned_request.digest,
+        "kernel_projection_sha256": payload["kernel_projection_sha256"],
+        "kernel_statement_sha256": payload["kernel_statement_sha256"],
+        "source_probe_preparation_sha256": base_pin,
+        "retained_type_capture_sha256": capture["type_capture_sha256"],
+        "original_theorem": theorem, "alias_theorem": source_manifest["alias_theorem"],
+        "probe_module": probe_module, "replay_report_line": replay_source.count("\n"),
+        "replay_source_sha256": _sha(replay_source.encode("utf-8")),
+        "toolchain": source_manifest["toolchain"], "expected_modules": source_manifest["expected_modules"],
+        "file_sha256": {path: _sha(body.encode("utf-8")) for path, body in sources.items()},
+        "bounds": bounds, "fixture_only": payload["fixture_only"], "preparation_only": True,
+        "execution_profile_qualified": False, "training_mask": 0, "evaluation_gold_mask": 0,
+        "authority": dict(AUTHORITY), **FALSE_FLAGS,
+    })
+    replay = ElaborationPreparation(_wire(manifest).decode("utf-8"), tuple(sorted(sources.items())))
+    preparation_sha256(replay)
+    _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN, "modal replay preparation owner changed")
+    return replay
+
+
+__all__ += ["prepare_retained_source_bound_modal_kernel_replay_v2"]

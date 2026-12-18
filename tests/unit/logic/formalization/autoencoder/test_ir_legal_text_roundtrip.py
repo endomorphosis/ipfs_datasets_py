@@ -25,6 +25,17 @@ def clone(value):
     return json.loads(raw(value))
 
 
+def generated_tokens(value):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.domain_384_autoencoder import _tokens
+
+    return _tokens(value)
+
+
+def replace_candidate(row, value):
+    row["candidate_ir"] = clone(value)
+    row["generated_tokens"] = generated_tokens(value)
+
+
 def rule(actor="registrar"):
     return {"rules": [{"modality": "O", "actor": actor, "action": "approve", "object": "notice",
                        "conditions": [], "exceptions": [], "temporal": []}]}
@@ -56,7 +67,7 @@ def bundle(tmp_path):
         for row in rows:
             state["report"]["rows"].append({"id": row["id"], "source_sha256": row["source_sha256"],
                 "status": "unqualified_candidate", "reason": None, "candidate_ir": clone(row["target"]),
-                "generated_tokens": ["{"], "ended": True, "reconstructed_embedding": clone(row["embedding"]),
+                "generated_tokens": generated_tokens(row["target"]), "ended": True, "reconstructed_embedding": clone(row["embedding"]),
                 "weight_ablation": None, "weights_sha256": "b" * 64, "target_access": False,
                 "teacher_forcing": False, "continue_planning": True, **{key: False for key in scorer._FALSE}})
 
@@ -101,6 +112,34 @@ def test_rendering_and_surface_collision_are_separate_from_perfect_ir(bundle):
     assert surface["applies_to_learned_surface_or_residual_input"] is False
     assert result["renderer_behavior_authenticated"] is False
     assert result["renderer_uses_model"] is None
+
+
+@pytest.mark.parametrize("truthy", [True, False], ids=["ordinary", "falsey"])
+def test_callback_copying_distinct_originals_is_not_canonical_rendering(bundle, truthy):
+    originals = [row["source_text"] for row in bundle["corpus"]["rows"]]
+    retained_text = iter(originals)
+    seen = []
+
+    class Renderer:
+        def __bool__(self):
+            return truthy
+
+        def __call__(self, predicted, request_id):
+            seen.append((clone(predicted), request_id))
+            return {"status": "rendered", "text": next(retained_text), "reason": None}
+
+    result = score(bundle, render_canonical=True, renderer=Renderer(), recompile_rendered=True,
+                   recompiler=lambda text, request_id: _recompiled())
+
+    assert seen == [(rule(), "legal-original-text-roundtrip")] * 2
+    assert len(set(originals)) == 2
+    assert result["counts"]["exact_original_utf8"] == 2
+    assert result["surface_information"]["semantic_ir_only_single_output_exact_source_ceiling_count"] == 1
+    assert result["prose_recompilation"]["counts"]["exact_reference_ir"] == 2
+    assert result["prose_recompilation"]["hidden_source_or_target_copying_ruled_out"] is False
+    assert result["retained_source_restoration_evaluated"] is False
+    assert result["renderer_behavior_authenticated"] is False
+    assert result["rendering_task"] == "caller_supplied_text"
 
 
 def test_renderer_gets_only_detached_predicted_ir_and_constant_non_source_id(bundle):
@@ -336,7 +375,7 @@ def test_joint_metrics_are_unmeasured_without_rendering(bundle):
 
 
 def test_discordant_ir_and_text_marginals_do_not_form_a_joint_success(bundle):
-    bundle["report"]["rows"][1]["candidate_ir"] = rule("clerk")
+    replace_candidate(bundle["report"]["rows"][1], rule("clerk"))
 
     def renderer(predicted, request_id):
         # Authored diagnostic outputs exercise a renderer that can return the
@@ -363,8 +402,8 @@ def test_ir_text_joint_table_keeps_all_four_cells_and_same_example_success(bundl
                    source_sha256=hashlib.sha256(text.encode()).hexdigest(), target=rule("clerk"))
         rows.append(row)
     bundle["repin"]()
-    bundle["report"]["rows"][2]["candidate_ir"] = rule("visitor")
-    bundle["report"]["rows"][3]["candidate_ir"] = rule("auditor")
+    replace_candidate(bundle["report"]["rows"][2], rule("visitor"))
+    replace_candidate(bundle["report"]["rows"][3], rule("auditor"))
 
     def renderer(predicted, request_id):
         outputs = {"registrar": "The registrar must approve the notice.",
@@ -613,6 +652,74 @@ def test_relational_score_detects_changed_governing_fields_with_identical_prose(
     }
 
 
+@pytest.mark.parametrize("change", ["unchanged", "version", "digest", "interpretation", "omitted", "null", "order"])
+def test_relational_score_keeps_reviewed_dependency_observations_separate_from_typed_prose(change):
+    reference = {
+        "interpretation_id": "fixture:interpretation-a",
+        "cross_references": [
+            {"from_unit_id": "fixture:notice", "dependency_artifact_id": "fixture:filing",
+             "dependency_sha256": "a" * 64, "version": "edition-a",
+             "evidence_refs": [{"artifact_id": "fixture:filing-review", "sha256": "b" * 64}]},
+            {"from_unit_id": "fixture:notice", "dependency_artifact_id": "fixture:notice-scope",
+             "dependency_sha256": "c" * 64, "version": "edition-a", "evidence_refs": []},
+        ],
+    }
+    candidate = clone(reference)
+    if change == "version":
+        candidate["cross_references"][0]["version"] = "edition-b"
+    elif change == "digest":
+        candidate["cross_references"][0]["dependency_sha256"] = "d" * 64
+    elif change == "interpretation":
+        candidate["interpretation_id"] = "fixture:interpretation-b"
+    elif change == "omitted":
+        del candidate["cross_references"]
+    elif change == "null":
+        candidate["cross_references"] = None
+    elif change == "order":
+        candidate["cross_references"].reverse()
+    expression, roles = _relational_score_reference()
+    report = scorer.score_relational_legal_text_roundtrip(
+        expression, _RELATIONAL_SCORE_TEXT, reference_argument_roles=roles,
+        profile=RELATIONAL_PROSE_PROFILE, original_text=_RELATIONAL_SCORE_TEXT,
+        reference_governing_fields=reference, candidate_governing_fields=candidate,
+    )
+
+    assert report["measurements"]["complete_typed_structure_exact"] is True
+    assert report["measurements"]["canonical_prose_exact"] is True
+    assert report["measurements"]["original_utf8_exact"] is True
+    assert report["governing_fields_comparison"] == {
+        "reference": reference, "candidate": candidate,
+        "measurements": {
+            "governing_context_exact": None,
+            "definition_uses_exact": None,
+            "interpretation_id_exact": change != "interpretation",
+            "cross_references_exact": change in {"unchanged", "interpretation"},
+        },
+        "authority": {"applicability_verified": False, "governing_use_verified": False},
+    }
+
+
+@pytest.mark.parametrize("invalid", [
+    {"interpretation_id": {"id": "fixture:wrapped"}},
+    {"cross_references": {"version": "edition-b"}},
+    {"cross_references": [{"source_text": "outside the observation contract"}]},
+    {"cross_references": [{"evidence_refs": [{"original_text": "outside the reference contract"}]}]},
+])
+def test_relational_score_validates_reviewed_dependency_observations_before_realization(monkeypatch, invalid):
+    from ipfs_datasets_py.logic.legal_ir import extended_decompiler
+
+    def fail_realization(*args, **kwargs):
+        pytest.fail("invalid dependency observations must be refused before realization")
+
+    monkeypatch.setattr(extended_decompiler, "decompile_relational", fail_realization)
+    expression, roles = _relational_score_reference()
+    with pytest.raises(scorer.LegalTextRoundTripError, match="interpretation|cross-reference"):
+        scorer.score_relational_legal_text_roundtrip(
+            expression, _RELATIONAL_SCORE_TEXT, reference_argument_roles=roles,
+            profile=RELATIONAL_PROSE_PROFILE, candidate_governing_fields=invalid,
+        )
+
+
 def test_relational_score_governing_fields_never_reach_renderer_or_inverse(monkeypatch):
     from ipfs_datasets_py.logic.legal_ir import extended_compiler, extended_decompiler
     compile_relational = extended_compiler.compile_relational
@@ -631,7 +738,9 @@ def test_relational_score_governing_fields_never_reach_renderer_or_inverse(monke
     monkeypatch.setattr(extended_decompiler, "decompile_relational", observe_renderer)
     expression, roles = _relational_score_reference()
     reference = {"governing_context": {"instrument_id": "fixture:reference-only-instrument"},
-        "definition_uses": [{"definition_unit_id": "fixture:reference-only-definition"}]}
+        "definition_uses": [{"definition_unit_id": "fixture:reference-only-definition"}],
+        "interpretation_id": "fixture:reference-only-interpretation",
+        "cross_references": [{"dependency_artifact_id": "fixture:reference-only-cross-reference"}]}
     result = scorer.score_relational_legal_text_roundtrip(expression, _RELATIONAL_SCORE_TEXT,
         reference_argument_roles=roles, profile=RELATIONAL_PROSE_PROFILE,
         original_text="Original source appears only in the UTF-8 score.", reference_governing_fields=reference)
@@ -642,6 +751,7 @@ def test_relational_score_governing_fields_never_reach_renderer_or_inverse(monke
     assert result["governing_fields_comparison"]["candidate"] == {}
     assert result["governing_fields_comparison"]["measurements"] == {
         "governing_context_exact": False, "definition_uses_exact": False,
+        "interpretation_id_exact": False, "cross_references_exact": False,
     }
 
 
@@ -767,7 +877,7 @@ def test_exact_cycle_does_not_make_the_source_translation_reference_correct(bund
     changed = rule()
     changed["rules"][0]["modality"] = "P"
     for prediction in bundle["report"]["rows"]:
-        prediction["candidate_ir"] = clone(changed)
+        replace_candidate(prediction, changed)
     result = score(bundle, render_canonical=True, renderer=render_first,
         recompile_rendered=True, recompiler=lambda text, request: _recompiled(changed))
     metric = result["prose_recompilation"]
@@ -936,6 +1046,49 @@ def test_malformed_or_out_of_profile_recompiler_outputs_receive_no_credit(bundle
 
 
 
+@pytest.mark.parametrize("conditions,recompiled", [
+    pytest.param(["filed", "signed"], True, id="canonical"),
+    pytest.param(["filed", "filed", "signed"], False, id="duplicate"),
+    pytest.param(["signed", "filed"], False, id="out-of-order"),
+])
+def test_prose_cycle_requires_canonical_qualifiers(bundle, conditions, recompiled):
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRoundTripIR
+
+    candidate = rule()
+    candidate["rules"][0]["conditions"] = conditions
+    assert (CanonicalRoundTripIR.from_dict(candidate).to_dict() == candidate) is recompiled
+    assert scorer._rule_ir(candidate)
+
+    prose = "The registrar must approve the notice if it is filed and signed."
+    for index, row in enumerate(bundle["corpus"]["rows"]):
+        source_text = prose if index == 0 else "If filed and signed, the registrar must approve the notice."
+        row.update(target=clone(candidate), source_text=source_text,
+            source_sha256=hashlib.sha256(source_text.encode()).hexdigest())
+    bundle["repin"]()
+
+    result = score(bundle, render_canonical=True,
+        renderer=lambda _ir, _request: {"status": "rendered", "text": prose, "reason": None},
+        recompile_rendered=True, recompiler=lambda _text, _request: _recompiled(candidate))
+    metric = result["prose_recompilation"]
+    assert result["valid_evaluation"]
+    assert result["counts"]["exact_ir"] == 2
+    assert result["counts"]["exact_original_utf8"] == 1
+    assert metric["attempted_rows"] == metric["callback_calls"] == 2
+    assert metric["counts"]["recompiled"] == (2 if recompiled else 0)
+    assert metric["counts"]["invalid"] == (0 if recompiled else 2)
+    assert metric["counts"]["exact_predicted_ir"] == metric["counts"]["exact_reference_ir"] == (
+        2 if recompiled else 0)
+    assert result["operational_complete"] is recompiled
+    assert metric["semantic_equivalence"] is None
+    assert metric["proof_validity"] is None
+    if not recompiled:
+        for row in result["rows"]:
+            assert row["recompilation"]["output_ir"] is None
+            assert not any(row["recompilation"]["facets_predicted"].values())
+            assert not any(row["recompilation"]["facets_reference"].values())
+
+
+
 def test_recompiled_output_is_detached_from_callback_reuse(bundle):
     shared = rule()
     calls = []
@@ -1020,7 +1173,10 @@ def test_selected_prose_cycle_distinguishes_predicted_modality_from_reference_re
     # The second predicted IR permits the act; both references require it.
     # The existing inert renderer supplies must-prose in either case, and this
     # deliberately reference-correct callback must not gain predicted-cycle credit.
-    bundle["report"]["rows"][1]["candidate_ir"]["rules"][0]["modality"] = "P"
+    row = bundle["report"]["rows"][1]
+    candidate = clone(row["candidate_ir"])
+    candidate["rules"][0]["modality"] = "P"
+    replace_candidate(row, candidate)
     calls = []
 
     def recompiler(text, request_id):
@@ -1391,6 +1547,104 @@ def test_effective_date_roundtrip_distinguishes_date_and_start_condition(cutoff,
     assert result["candidate_effective_dates"][0]["started_on_as_of"] is agreement
 
 
+@pytest.mark.parametrize(("as_of", "within"), [
+    ((2029, 12, 31), False),
+    ((2030, 1, 1), True),
+    ((2030, 2, 1), True),
+    ((2030, 2, 2), False),
+])
+def test_effective_window_roundtrip_preserves_both_inclusive_boundaries(as_of, within):
+    from datetime import date
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_contracts import ExtendedEffectiveDateLegalIR
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    text = _EFFECTIVE_NORM_TEXT + " Temporal: effective from 2030-01-01; effective through 2030-02-01."
+    reference = compile_extended(text, profile=EFFECTIVE_DATE_PROSE_PROFILE)
+    assert reference is not None
+    wire = reference.to_dict()
+    assert wire["statements"][0]["temporal"] == [
+        {"effective_from": "2030-01-01"}, {"effective_through": "2030-02-01"}]
+    assert ExtendedEffectiveDateLegalIR.from_dict(wire) == reference
+    report = scorer.score_effective_date_legal_text_roundtrip(reference, text, as_of_date=date(*as_of))
+    assert report["normalized_reference_prose"] == report["normalized_candidate_prose"] == text
+    assert report["measurements"]["complete_typed_structure_exact"]
+    assert report["measurements"]["effective_dates_exact"]
+    assert report["measurements"]["end_conditions_exact_as_of"]
+    assert report["measurements"]["effective_window_exact_as_of"]
+    dates, = report["candidate_effective_dates"]
+    assert dates["effective_through"] == "2030-02-01"
+    assert dates["not_ended_on_as_of"] is (as_of <= (2030, 2, 1))
+    assert dates["within_effective_bounds_on_as_of"] is within
+    assert not any(report["authority"].values())
+
+
+@pytest.mark.parametrize(("clause", "exact_as_of"), [
+    ("effective through 2030-02-04", True),
+    ("effective through 2030-02-01", False),
+    ("effective from 2030-01-01", False),
+])
+def test_effective_window_distinguishes_changed_or_missing_upper_bound(clause, exact_as_of):
+    from datetime import date
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    reference = compile_extended(_EFFECTIVE_NORM_TEXT + " Temporal: effective through 2030-02-03.",
+                                 profile=EFFECTIVE_DATE_PROSE_PROFILE)
+    assert reference is not None
+    report = scorer.score_effective_date_legal_text_roundtrip(
+        reference, _EFFECTIVE_NORM_TEXT + " Temporal: " + clause + ".", as_of_date=date(2030, 2, 2))
+    assert report["measurements"]["effective_dates_exact"] is False
+    assert report["measurements"]["end_conditions_exact_as_of"] is exact_as_of
+    assert report["measurements"]["effective_window_exact_as_of"] is exact_as_of
+    assert "started_on_as_of" not in report["reference_effective_dates"][0]
+
+
+@pytest.mark.parametrize("text", [
+    "effective through 2030-02-30",
+    "effective through 2030-02-03T00:00:00Z",
+    "effective through 2030-02-03 when approved",
+    "effective until 2030-02-03",
+    "effective from 2030-02-04; effective through 2030-02-03",
+    "effective through 2030-02-03; effective through 2030-02-04",
+])
+def test_effective_window_refuses_ambiguous_invalid_or_conflicting_dates(text):
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    assert compile_extended(_EFFECTIVE_NORM_TEXT + " Temporal: " + text + ".",
+                            profile=EFFECTIVE_DATE_PROSE_PROFILE) is None
+
+
+def test_one_day_effective_window_keeps_deadline_and_statement_attachment():
+    from datetime import date
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    first = _EFFECTIVE_NORM_TEXT
+    second = 'Norm: "clerk" may "send" "notice".'
+    deadline = 'within 2 calendar days after event "notice"'
+    start = "effective from 2030-02-03"
+    end = "effective through 2030-02-03"
+    reference_text = first + f" Temporal: {start}; {end}; {deadline}.\n" + second
+    reference = compile_extended(reference_text, profile=EFFECTIVE_DATE_PROSE_PROFILE)
+    assert reference is not None
+    reference_wire = reference.to_dict()
+    assert reference_wire["statements"][0]["temporal"][2]["anchor"] == "notice"
+    same = scorer.score_effective_date_legal_text_roundtrip(
+        reference, reference_text, as_of_date=date(2030, 2, 3))
+    assert same["measurements"]["effective_window_exact_as_of"]
+    assert same["candidate_effective_dates"][0]["within_effective_bounds_on_as_of"] is True
+
+    moved = first + f" Temporal: {start}; {deadline}.\n" + second + f" Temporal: {end}."
+    report = scorer.score_effective_date_legal_text_roundtrip(
+        reference, moved, as_of_date=date(2030, 2, 3))
+    assert report["measurements"]["start_conditions_exact_as_of"] is True
+    assert report["measurements"]["end_conditions_exact_as_of"] is False
+    assert report["measurements"]["effective_window_exact_as_of"] is False
+    assert report["measurements"]["effective_dates_exact"] is False
+
+
 def test_effective_date_roundtrip_keeps_typed_deadline_and_norm_binding():
     from datetime import date
     from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline
@@ -1425,6 +1679,44 @@ def test_effective_date_roundtrip_keeps_typed_deadline_and_norm_binding():
     assert not report["measurements"]["complete_typed_structure_exact"]
     assert not report["measurements"]["effective_dates_exact"]
     assert not report["measurements"]["start_conditions_exact_as_of"]
+
+
+@pytest.mark.parametrize(("mutation", "same_attachment"), [
+    ("exact", True),
+    ("different-norm-at-same-position", False),
+    ("different-modality", False),
+    ("undated-norm-change", True),
+])
+def test_effective_date_roundtrip_compares_the_norm_carrying_the_date(mutation, same_attachment):
+    from datetime import date
+
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    first = _EFFECTIVE_NORM_TEXT
+    second = 'Norm: "clerk" may "inspect" "record".'
+    start = " Temporal: effective from 2030-02-01."
+    reference_text = first + start + "\n" + second
+    reference = compile_extended(reference_text, profile=EFFECTIVE_DATE_PROSE_PROFILE)
+    assert reference is not None
+    if mutation == "different-norm-at-same-position":
+        candidate = second + start + "\n" + first
+    elif mutation == "different-modality":
+        candidate = first.replace(" must ", " may ") + start + "\n" + second
+    elif mutation == "undated-norm-change":
+        candidate = first + start + "\n" + second.replace('"clerk"', '"registrar"')
+    else:
+        candidate = reference_text
+
+    report = scorer.score_effective_date_legal_text_roundtrip(
+        reference, candidate, as_of_date=date(2030, 2, 1))
+    assert report["status"] == "complete_candidate_scored"
+    assert report["reference_effective_dates"] == report["candidate_effective_dates"] == [
+        {"statement_index": 0, "effective_from": "2030-02-01", "started_on_as_of": True}]
+    measurements = report["measurements"]
+    assert measurements["complete_typed_structure_exact"] is (mutation == "exact")
+    assert (measurements["effective_dates_exact"], measurements["start_conditions_exact_as_of"]) == (
+        same_attachment, same_attachment)
 
 
 @pytest.mark.parametrize("text", [
@@ -1547,6 +1839,10 @@ def test_effective_date_calendar_type_refuses_duplicates_and_invalid_values():
     ("none", True),
     ("different-unit", True),
     ("different-statement", False),
+    ("different-norm-at-same-position", False),
+    ("different-scope", False),
+    ("different-exception", False),
+    ("undated-norm-change", True),
 ])
 def test_civil_deadline_same_due_date_preserves_statement_attachment(change, expected_due_dates_exact):
     from datetime import date
@@ -1564,6 +1860,14 @@ def test_civil_deadline_same_due_date_preserves_statement_attachment(change, exp
         candidate = reference_text.replace("calendar day", "business day")
     elif change == "different-statement":
         candidate = agency + "\n" + clerk + timing
+    elif change == "different-norm-at-same-position":
+        candidate = clerk + timing + "\n" + agency
+    elif change == "different-scope":
+        candidate = agency + ' Scope: "region A".' + timing + "\n" + clerk
+    elif change == "different-exception":
+        candidate = agency + ' Exceptions: "authorized waiver".' + timing + "\n" + clerk
+    elif change == "undated-norm-change":
+        candidate = agency + timing + "\n" + clerk.replace('"clerk"', '"registrar"')
     else:
         candidate = reference_text
 
@@ -1578,6 +1882,192 @@ def test_civil_deadline_same_due_date_preserves_statement_attachment(change, exp
     assert measurements["due_dates_exact"] is expected_due_dates_exact, measurements
     assert measurements["proof_validity_verified"] is measurements["source_correspondence_verified"] is False
 
+
+def test_civil_deadline_multiple_dates_remain_ordered_on_one_norm():
+    from datetime import date
+
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import TYPED_DEADLINE_PROSE_PROFILE
+
+    norm = 'Norm: "agency" must "file" "report". Temporal: '
+    first = 'within 1 calendar day after event "notice"'
+    second = 'within 2 calendar days after event "notice"'
+    reference_text = norm + first + "; " + second + "."
+    reference = compile_extended(reference_text, profile=TYPED_DEADLINE_PROSE_PROFILE)
+    assert reference is not None
+    context = {"anchor_dates": {"notice": date(2024, 5, 28)},
+               "workday_calendar": _civil_deadline_may_2024_calendar()}
+
+    equivalent = scorer.score_deadline_legal_text_roundtrip(
+        reference, reference_text.replace("1 calendar day", "1 business day"), **context)
+    assert equivalent["reference_due_dates"] == equivalent["candidate_due_dates"] == [
+        "2024-05-29", "2024-05-30"]
+    assert equivalent["measurements"]["due_dates_exact"] is True
+    assert equivalent["measurements"]["complete_typed_structure_exact"] is False
+
+    reordered = scorer.score_deadline_legal_text_roundtrip(
+        reference, norm + second + "; " + first + ".", **context)
+    assert reordered["candidate_due_dates"] == ["2024-05-30", "2024-05-29"]
+    assert reordered["measurements"]["due_dates_exact"] is False
+
+    unresolved = scorer.score_deadline_legal_text_roundtrip(
+        reference, norm + first + "; " + second.replace('"notice"', '"missing"') + ".", **context)
+    assert unresolved["status"] == "candidate_deadline_unresolved"
+    assert unresolved["candidate_due_dates"] is None
+    assert unresolved["measurements"]["due_dates_exact"] is None
+
+
+
+_COMBINED_EFFECTIVE_WINDOW = "effective from 2024-05-20; effective through 2024-05-31"
+_COMBINED_DUE_CLAUSE = 'within 2 calendar days after event "notice"'
+_COMBINED_UNDATED_NORM = 'Norm: "clerk" may "archive" "record".'
+
+
+@pytest.fixture
+def combined_effective_deadline_case():
+    from datetime import date
+
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    text = (_EFFECTIVE_NORM_TEXT + f" Temporal: {_COMBINED_EFFECTIVE_WINDOW}; {_COMBINED_DUE_CLAUSE}.\n"
+            + _COMBINED_UNDATED_NORM)
+    reference = compile_extended(text, profile=EFFECTIVE_DATE_PROSE_PROFILE)
+    assert reference is not None
+    return reference, text, date(2024, 5, 24)
+
+
+@pytest.mark.parametrize(("change", "effective_exact", "due_exact", "due_date"), [
+    ("exact", True, True, "2024-05-26"),
+    ("deadline-unit", True, False, "2024-05-29"),
+    ("effective-start", False, True, "2024-05-26"),
+    ("different-actor", False, False, "2024-05-26"),
+    ("different-modality", False, False, "2024-05-26"),
+    ("moved-deadline", True, False, "2024-05-26"),
+])
+def test_combined_effective_deadline_roundtrip_scores_independent_norm_attachments(
+        combined_effective_deadline_case, monkeypatch, change, effective_exact, due_exact, due_date):
+    from ipfs_datasets_py.logic.legal_ir import extended_compiler
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    reference, text, anchor = combined_effective_deadline_case
+    candidate = {
+        "exact": text,
+        "deadline-unit": text.replace("calendar days", "business days"),
+        "effective-start": text.replace("effective from 2024-05-20", "effective from 2024-05-25"),
+        "different-actor": text.replace('"agency"', '"registrar"'),
+        "different-modality": text.replace(" must ", " may "),
+        "moved-deadline": (_EFFECTIVE_NORM_TEXT + f" Temporal: {_COMBINED_EFFECTIVE_WINDOW}.\n"
+                           + _COMBINED_UNDATED_NORM + f" Temporal: {_COMBINED_DUE_CLAUSE}."),
+    }[change]
+    actual_compile = extended_compiler.compile_extended
+    inverse_calls = []
+
+    def observe_inverse(*args, **kwargs):
+        inverse_calls.append((args, kwargs))
+        return actual_compile(*args, **kwargs)
+
+    monkeypatch.setattr(extended_compiler, "compile_extended", observe_inverse)
+    report = scorer.score_effective_date_legal_text_roundtrip(reference, candidate, as_of_date=anchor,
+        anchor_dates={"notice": anchor}, workday_calendar=_civil_deadline_may_2024_calendar(),
+        original_text="Withheld original fixture wording.")
+
+    assert inverse_calls == [((candidate,), {"profile": EFFECTIVE_DATE_PROSE_PROFILE})]
+    assert report["status"] == report["deadline_evaluation_status"] == "complete_candidate_scored"
+    assert report["reference_due_dates"] == ["2024-05-26"]
+    assert report["candidate_due_dates"] == [due_date]
+    measurements = report["measurements"]
+    assert measurements["complete_typed_structure_exact"] is (change == "exact")
+    assert measurements["effective_dates_exact"] is effective_exact
+    assert measurements["effective_window_exact_as_of"] is effective_exact
+    assert measurements["due_dates_exact"] is due_exact
+    assert measurements["original_utf8_exact"] is False
+    assert measurements["semantic_equivalence_verified"] is measurements["proof_validity_verified"] is False
+    assert report["original_source_available_to_inverse"] is report["reference_target_available_to_inverse"] is False
+    assert report["input_count"] == report["supported_count"] == 1 and report["abstention_count"] == 0
+    assert not any(report["authority"].values())
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize(("change", "deadline_status", "supported"), [
+    ("missing-anchor", "candidate_deadline_unresolved", True),
+    ("unsupported", "unsupported_candidate_abstained", False),
+    ("no-deadlines", "no_deadlines", True),
+])
+def test_combined_effective_deadline_roundtrip_retains_unavailable_due_date(
+        combined_effective_deadline_case, change, deadline_status, supported):
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    reference, text, anchor = combined_effective_deadline_case
+    if change == "missing-anchor":
+        candidate = text.replace('event "notice"', 'event "unknown"')
+    elif change == "unsupported":
+        candidate = "Ordinary prose without the declared timing grammar."
+    else:
+        candidate = text.replace(f"; {_COMBINED_DUE_CLAUSE}", "")
+        reference = compile_extended(candidate, profile=EFFECTIVE_DATE_PROSE_PROFILE)
+        assert reference is not None
+
+    report = scorer.score_effective_date_legal_text_roundtrip(
+        reference, candidate, as_of_date=anchor, anchor_dates={"notice": anchor})
+    assert report["deadline_evaluation_status"] == deadline_status
+    assert report["status"] == ("complete_candidate_scored" if supported else "unsupported_candidate_abstained")
+    assert report["input_count"] == 1
+    assert report["supported_count"] == int(supported) and report["abstention_count"] == int(not supported)
+    assert report["measurements"]["due_dates_exact"] is None
+    assert report["measurements"]["effective_dates_exact"] is (True if supported else None)
+    if change == "no-deadlines":
+        assert report["reference_due_dates"] == report["candidate_due_dates"] == []
+    else:
+        assert report["reference_due_dates"] == ["2024-05-26"]
+        assert report["candidate_due_dates"] is None
+
+
+@pytest.mark.parametrize("change", ["added", "omitted"])
+def test_combined_effective_deadline_roundtrip_scores_one_sided_deadline(
+        combined_effective_deadline_case, change):
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    reference, text, anchor = combined_effective_deadline_case
+    without_deadline = text.replace(f"; {_COMBINED_DUE_CLAUSE}", "")
+    candidate = without_deadline
+    if change == "added":
+        reference = compile_extended(without_deadline, profile=EFFECTIVE_DATE_PROSE_PROFILE)
+        assert reference is not None
+        candidate = text
+
+    report = scorer.score_effective_date_legal_text_roundtrip(
+        reference, candidate, as_of_date=anchor, anchor_dates={"notice": anchor})
+    assert report["deadline_evaluation_status"] == "complete_candidate_scored"
+    assert report["reference_due_dates"] == ([] if change == "added" else ["2024-05-26"])
+    assert report["candidate_due_dates"] == (["2024-05-26"] if change == "added" else [])
+    assert report["measurements"]["due_dates_exact"] is False
+    assert report["measurements"]["effective_dates_exact"] is True
+    assert report["measurements"]["complete_typed_structure_exact"] is False
+
+
+def test_combined_effective_deadline_roundtrip_requires_anchors_when_calendar_supplied(
+        combined_effective_deadline_case):
+    reference, text, anchor = combined_effective_deadline_case
+    with pytest.raises(ValueError, match="requires explicit deadline anchor dates"):
+        scorer.score_effective_date_legal_text_roundtrip(
+            reference, text, as_of_date=anchor, workday_calendar=_civil_deadline_may_2024_calendar())
+
+
+def test_combined_effective_deadline_roundtrip_keeps_legacy_omitted_context_report(
+        combined_effective_deadline_case):
+    reference, text, anchor = combined_effective_deadline_case
+    candidate = text.replace("calendar days", "business days")
+    report = scorer.score_effective_date_legal_text_roundtrip(reference, candidate, as_of_date=anchor)
+
+    assert report["status"] == "complete_candidate_scored"
+    assert report["reference_effective_dates"] == report["candidate_effective_dates"]
+    assert report["measurements"]["effective_dates_exact"] is False
+    assert report["measurements"]["effective_window_exact_as_of"] is False
+    assert "due_dates_exact" not in report["measurements"]
+    assert {"deadline_evaluation_status", "reference_due_dates", "candidate_due_dates"}.isdisjoint(report)
 
 
 _QUOTED_ROUNDTRIP_PROFILE = "source-withheld-quoted-legal-clauses/v2"
@@ -1644,6 +2134,7 @@ def test_rendering_collision_and_quoted_prose_preserve_complete_literal_slots(bu
     for field in ("renderer_is_caller_supplied", "renderer_uses_model", "model_inference_executed_by_scorer",
             "retained_source_restoration_evaluated", "semantic_correctness_qualified", "proof_authority"):
         assert quoted[field] is False
+    assert quoted["rendering_task"] == "deterministic_canonical_text"
     assert cycle["native_compiler_or_model_execution_authenticated"] is False
     assert cycle["semantic_equivalence"] is cycle["legal_source_faithfulness"] is cycle["proof_validity"] is None
 
@@ -1877,3 +2368,107 @@ def test_whitespace_only_required_gold_facet_refuses_pinned_reference_before_sco
     with pytest.raises(scorer.LegalTextRoundTripError, match="closed original source-v2 row required"):
         score(bundle, render_canonical=True, renderer=render)
     assert calls == []
+
+
+@pytest.mark.parametrize("damage", ("empty", "truncated", "different_rule", "duplicate_key", "packed", "special"))
+def test_completed_candidate_must_match_retained_generation_tokens(bundle, damage):
+    offered, authentic = bundle["report"]["rows"]
+    tokens = offered["generated_tokens"]
+    offered["generated_tokens"] = {
+        "empty": [],
+        "truncated": tokens[:-1],
+        "different_rule": generated_tokens(rule("auditor")),
+        "duplicate_key": [*tokens[:-1], ",", *tokens[1:]],
+        "packed": ["".join(tokens)],
+        "special": ["<bos>", *tokens],
+    }[damage]
+    calls = []
+
+    def render(candidate, request_id):
+        calls.append(candidate)
+        return render_first(candidate, request_id)
+
+    result = score(bundle, render_canonical=True, renderer=render)
+    assert calls == [authentic["candidate_ir"]]
+    assert result["counts"]["attempted"] == 2 and result["counts"]["exact_ir"] == 1
+    assert result["counts"]["refused"] == 1
+    assert result["rows"][0]["reason"] == "generated_tokens_do_not_bind_candidate_ir"
+    assert result["prediction_provenance_valid"] is result["valid_evaluation"] is False
+
+
+@pytest.mark.parametrize(("key", "replacement"), [("weights_sha256", "c" * 64), ("weight_ablation", "zero_decoder")])
+def test_roundtrip_score_refuses_a_mixed_checkpoint_or_ablation_cohort(bundle, key, replacement):
+    bundle["report"]["rows"][1][key] = replacement
+    calls = []
+    result = score(bundle, render_canonical=True, renderer=lambda *args: calls.append(args))
+    assert calls == []
+    assert result["counts"]["attempted"] == result["counts"]["refused"] == 2
+    assert result["counts"]["exact_ir"] == 0
+    assert all(row["reason"] == "mixed_checkpoint_or_weight_ablation" for row in result["rows"])
+    assert result["prediction_provenance_valid"] is result["valid_evaluation"] is False
+
+
+def test_same_declared_ablation_and_different_json_key_order_keep_exact_ir(bundle):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.domain_384_autoencoder import _TOKEN
+
+    for row in bundle["report"]["rows"]:
+        row["weight_ablation"] = "zero_condition"
+        rule_fields = row["candidate_ir"]["rules"][0]
+        lexical = json.dumps({"rules": [dict(reversed(list(rule_fields.items())))]}, separators=(",", ":"))
+        row["generated_tokens"] = _TOKEN.findall(lexical)
+        assert lexical != raw(row["candidate_ir"]).decode()
+    result = score(bundle)
+    assert result["valid_evaluation"] and result["counts"]["exact_ir"] == 2
+    assert result["producer_execution_authenticated"] is False
+
+
+@pytest.mark.parametrize(("weights", "ablation", "accepted"), [
+    ("b" * 64, None, True), ("c" * 64, None, False), ("b" * 64, "zero_condition", False),
+])
+def test_roundtrip_score_binds_an_independently_selected_model_declaration(bundle, weights, ablation, accepted):
+    expected = {"weights_sha256": weights, "weight_ablation": ablation}
+    result = score(bundle, expected_model_declaration=expected)
+    assert result["expected_model_declaration"] == expected
+    assert result["prediction_model_declaration"] == {"weights_sha256": "b" * 64, "weight_ablation": None}
+    assert result["prediction_provenance_valid"] is result["valid_evaluation"] is accepted
+    assert result["counts"]["exact_ir"] == (2 if accepted else 0)
+    if not accepted:
+        assert all(row["reason"] == "unexpected_checkpoint_or_weight_ablation" for row in result["rows"])
+    assert result["producer_execution_authenticated"] is False
+
+
+def test_roundtrip_uses_the_source_v2_candidates_reconstructed_by_the_producer_parser(bundle):
+    from ipfs_datasets_py.logic.formalization.autoencoder.source_training_v2 import _candidate
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.domain_384_autoencoder import SPECIAL
+
+    output = bundle["report"]["rows"][0]
+    tokens = generated_tokens(rule("auditor"))
+    vocabulary = [*SPECIAL, *sorted(set(tokens))]
+    indices = [vocabulary.index(token) for token in tokens]
+    candidate, returned_tokens, reason = _candidate("legal_ir", indices, True, vocabulary)
+    assert candidate == rule("auditor") and returned_tokens == tokens and reason is None
+    output.update(candidate_ir=candidate, generated_tokens=returned_tokens, reason=reason)
+    result = score(bundle)
+    assert result["operational_complete"] and result["counts"]["exact_ir"] == 1
+    assert result["rows"][0]["outcome"] == "decoded" and not result["rows"][0]["exact_ir"]
+
+
+@pytest.mark.parametrize("expected", [
+    {"weight_ablation": None},
+    {"weights_sha256": "B" * 64, "weight_ablation": None},
+    {"weights_sha256": "b" * 64, "weight_ablation": "unknown"},
+    {"weights_sha256": "b" * 64, "weight_ablation": None, "execution_verified": True},
+])
+def test_roundtrip_refuses_incomplete_or_authority_claiming_model_declarations(bundle, expected):
+    with pytest.raises(scorer.LegalTextRoundTripError, match="expected model declaration"):
+        score(bundle, expected_model_declaration=expected)
+
+
+def test_foreign_source_row_does_not_supply_a_checkpoint_declaration(bundle):
+    foreign, known = bundle["report"]["rows"]
+    foreign.update(source_sha256="c" * 64, weights_sha256="d" * 64)
+    result = score(bundle)
+    assert result["rows"][0]["reason"] == "invalid_prediction_schema_or_source_provenance"
+    assert result["rows"][1]["exact_ir"] and result["counts"]["exact_ir"] == 1
+    assert result["prediction_model_declaration"]["weights_sha256"] == known["weights_sha256"]
+    assert result["valid_evaluation"] is False

@@ -183,20 +183,21 @@ def test_projection_update_reports_compiler_semantic_slot_and_decompiler_norms()
 
 
 def test_proof_head_training_reports_finite_nonzero_proof_norms() -> None:
+    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
+    from tests.unit.logic.legal_ir.test_proof_cache import _bound_feedback_fixture, _fictional_cache_toolchain
+
     versions = ProofFeedbackVersions(
         compiler_version="trainable-proof-norms-v1",
         solver_toolchain_version="z3-proof-norms-v1",
         lean_toolchain_version="lean-proof-norms-v1",
         theorem_registry_version="proof-norms-theorems-v1",
+        checked_lean_toolchain_sha256=stable_digest(_fictional_cache_toolchain().to_dict()),
     )
     sample = build_us_code_sample(
         title="5",
         section="fictional-proof-objective-norms",
         text="A fictional agency shall publish notice unless the board grants an exception.",
     )
-    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
-    from tests.unit.logic.legal_ir.test_proof_cache import _bound_feedback_fixture
-
     sample, proof, obligation, context = _bound_feedback_fixture(sample, "proof-norms-obligation")
     receipt, = proof.theorem_receipt_results(
         expected_context=context, obligation_id=obligation.obligation_id

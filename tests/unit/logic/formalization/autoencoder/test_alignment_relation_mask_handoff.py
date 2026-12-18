@@ -821,11 +821,22 @@ def test_reviewed_mixed_joint_v3_training_replays_complete_masks_before_torch(mo
 
 
 @pytest.mark.parametrize("damage", ["missing-pair-review", "missing-current-endpoint", "preparation-pin",
-    "bare-ready-flags", "v2-preparation", "v2-entry-point", "negative-steps", "fractional-steps"])
+    "bare-ready-flags", "v2-preparation", "v2-entry-point", "negative-steps", "fractional-steps",
+    "reencoded-negative-evidence"])
 def test_reviewed_mixed_joint_v3_preflight_refuses_before_torch(monkeypatch, damage):
     import builtins
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_joint_retrieval as joint
     case = fixtures.reviewed_pair_fixture_v2() if damage == "v2-preparation" else fixtures.reviewed_pair_fixture_v3()
+    if damage == "reencoded-negative-evidence":
+        import hashlib
+
+        inputs = case["preparation_inputs"]
+        raw = json.dumps(inputs["source_lane"]["profile"], indent=2).encode("utf-8")
+        identity = "fixture:reencoded-vector-profile"
+        case["evidence"][identity] = raw
+        negative = next(pair for pair in inputs["body"]["pairs"] if pair["relation"] == "incompatible")
+        negative["evidence_refs"] = [{"artifact_id": identity, "sha256": hashlib.sha256(raw).hexdigest()}]
+        refresh_reviewed_pair_ledger_v3(case)
     if damage == "missing-pair-review": case["reviews"] = []
     if damage == "missing-current-endpoint": case["current_endpoint_observations"] = {}
     args, options = reviewed_mask_arguments_v2(case)
@@ -930,6 +941,87 @@ def test_reviewed_v4_whole_context_pair_review_preserves_five_labels_and_no_lega
     args, options = reviewed_mask_arguments_v2(case)
     assert subject.validate_reviewed_train_relation_masks_v4(report, *args,
         expected_receipt_sha256=subject._digest(report), **options) == report
+
+
+@pytest.mark.parametrize("version", ["v2", "v4"])
+def test_reviewed_pair_masks_refuse_conflicting_labels_for_exact_endpoint_aliases(request, version):
+    case = reviewed_pair_clone_v2(request.getfixturevalue("reviewed_pair_case_" + version))
+    body = case["preparation_inputs"]["body"]
+    first, alias = body["formal_endpoints"][:2]
+    assert first["id"] != alias["id"]
+    for key in ("source_sha256", "formal_view_sha256", "context_sha256", "vector_sha256"):
+        assert first[key] == alias[key]
+    first_pair, conflicting_pair = body["pairs"][:2]
+    assert first_pair["left_id"] == conflicting_pair["left_id"]
+    assert (first_pair["relation"], conflicting_pair["relation"]) == ("corresponding", "equivalent")
+    conflicting_pair["relation"] = "incompatible"
+    # Keep positive coverage for the second formal lane row even after the change.
+    replacement = body["pairs"][len(body["formal_endpoints"]) + 1]
+    replacement.update(relation="corresponding", evidence_refs=deepcopy(first_pair["evidence_refs"]))
+    _refresh_reviewed_pair_ledger(case, version)
+
+    compile_masks = getattr(subject, "compile_reviewed_train_relation_masks_" + version)
+    args, inputs = reviewed_mask_arguments_v2(case)
+    report = compile_masks(*args, **inputs)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert report["reviewed_objective_mask_ready"] is False
+    assert "conflicting_objective_labels_for_exact_scoped_endpoint_pair" in report["objective_blockers"]
+    assert not any(map(any, report["objective_positive_mask"]))
+    assert not any(map(any, report["objective_permitted_negative_mask"]))
+
+
+@pytest.mark.parametrize("jurisdiction", ["matching", "contradictory", "omitted"])
+def test_reviewed_v4_train_requires_consistent_declared_split_jurisdiction(
+        reviewed_pair_case_v4, jurisdiction):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    case = reviewed_pair_clone_v2(reviewed_pair_case_v4)
+    inputs = case["preparation_inputs"]
+    body = inputs["body"]
+    jurisdictions = {row["id"]: row["jurisdiction"]
+                     for row in case["preparation"]["source_endpoints"]}
+    samples = [{
+        "sample_id": endpoint["split_sample_id"],
+        "lineage_group_id": endpoint["exposure_group"],
+        "source_text": row["input"]["source_text"],
+        "jurisdiction": jurisdictions[endpoint["id"]],
+    } for endpoint, row in zip(body["source_endpoints"], inputs["source_lane"]["rows"], strict=True)]
+    holdout = tuple(sorted(set(jurisdictions.values()))) if jurisdiction != "matching" else ()
+    config = splits.LegalIREvalSplitConfig(
+        train_ratio=1.0, validation_ratio=0, canary_ratio=0, holdout_ratio=0,
+        statute_family_ratio=0, jurisdiction_ratio=0, temporal_ratio=0,
+        jurisdiction_holdout_values=holdout,
+    )
+    truthful = splits.build_legal_ir_eval_splits(samples, config)
+    if jurisdiction != "matching":
+        assert set(truthful.assignments.values()) == {"jurisdiction"}
+        for sample in samples:
+            if jurisdiction == "omitted":
+                sample.pop("jurisdiction")
+            else:
+                sample["jurisdiction"] = "fixture:foreign-jurisdiction"
+    manifest = splits.build_legal_ir_eval_splits(samples, config)
+    assert set(manifest.assignments.values()) == {"train"}
+    assert manifest.config_digest == truthful.config_digest
+
+    split = manifest.to_dict()
+    split_pin = subject._digest(split)
+    inputs.update(split_manifest=split, expected_split_manifest_sha256=split_pin)
+    body["split_manifest_sha256"] = split_pin
+    split_id = body["ledger_id"] + ":split"
+    split_artifact = next(row for row in inputs["dependency_manifest"]["artifacts"]
+                          if row["artifact_id"] == split_id)
+    split_artifact["artifact_sha256"] = split_pin
+    case["observed_artifacts"][split_id] = split_pin
+    if jurisdiction != "matching":
+        with pytest.raises(ValueError, match="split jurisdiction missing or differs from reviewed endpoint"):
+            _refresh_reviewed_pair_ledger(case, "v4")
+    else:
+        _refresh_reviewed_pair_ledger(case, "v4")
+        report = reviewed_mask_compile_v4(case)
+        assert report["reviewed_objective_mask_ready"] is True
+        assert report["objective_positive_mask"] == case["expected_positive_mask"]
+        assert report["controlling_authority"] is False
 
 
 def test_reviewed_v4_does_not_fall_through_legacy_pair_validation(reviewed_pair_case_v4, monkeypatch):
@@ -1333,3 +1425,59 @@ def test_reviewed_v4_historical_endpoint_report_map_remains_excluded_with_curren
         assert not any(map(any, report["objective_permitted_negative_mask"]))
         assert "every_pair_review_obligation_needs_whole_ledger_and_independent_process_evidence" in report["objective_blockers"]
         assert "reviewed_relationship_independent_process_evidence_missing_or_changed" in report["objective_blockers"]
+
+
+@pytest.fixture(scope="module")
+def reviewed_pair_case_v3():
+    return fixtures.reviewed_pair_fixture_v3()
+
+
+@pytest.mark.parametrize("version", ["v2", "v3", "v4"])
+@pytest.mark.parametrize("witness", ["whitespace", "endpoint", "ledger", "supplement"])
+def test_reviewed_pair_reencoded_inputs_are_not_independent_evidence(request, version, witness):
+    import hashlib
+
+    case = reviewed_pair_clone_v2(request.getfixturevalue("reviewed_pair_case_" + version))
+    inputs = case["preparation_inputs"]
+    endpoint = next(iter(inputs["endpoint_admissions"].values()))
+    if witness == "whitespace":
+        raw = b" \n\t"
+    elif witness == "endpoint":
+        raw = json.dumps(endpoint["report"], indent=1).encode("utf-8")
+    else:
+        raw = json.dumps(inputs["body"], indent=1).encode("utf-16")
+    identity = "fixture:separately-named-review-input"
+    ref = {"artifact_id": identity, "sha256": hashlib.sha256(raw).hexdigest()}
+    if witness in ("whitespace", "endpoint"):
+        # Signed objective labels and the process review both reuse the input.
+        for pair in inputs["body"]["pairs"]:
+            if pair["relation"] in ("corresponding", "equivalent", "incompatible"):
+                pair["evidence_refs"] = [deepcopy(ref)]
+        _refresh_reviewed_pair_ledger(case, version)
+    case["evidence"][identity] = raw
+    for claim in case["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            refs = obligation["evidence_refs"]
+            if witness == "supplement":
+                refs.append(deepcopy(ref))
+            else:
+                refs[:] = [refs[0], deepcopy(ref)]
+    reviewed_pair_resign_v2(case)
+    args, options = reviewed_mask_arguments_v2(case)
+    compile_masks = getattr(subject, "compile_reviewed_train_relation_masks_" + version)
+    report = compile_masks(*args, **options)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert report["training_executed"] is report["model_executed"] is False
+    if witness == "supplement":
+        assert report["reviewed_objective_mask_ready"] is True
+        for index, pair in enumerate(inputs["body"]["pairs"]):
+            row, column = divmod(index, report["formal_row_count"])
+            assert report["objective_positive_mask"][row][column] is (pair["relation"] in ("corresponding", "equivalent"))
+            assert report["objective_permitted_negative_mask"][row][column] is (pair["relation"] == "incompatible")
+        return
+    assert "every_pair_review_obligation_needs_whole_ledger_and_independent_process_evidence" in report["objective_blockers"]
+    invalid_pair = "reviewed_relationship_independent_process_evidence_missing_or_changed"
+    assert (invalid_pair in report["objective_blockers"]) == (witness in ("whitespace", "endpoint"))
+    assert report["reviewed_objective_mask_ready"] is False
+    assert not any(map(any, report["objective_positive_mask"]))
+    assert not any(map(any, report["objective_permitted_negative_mask"]))

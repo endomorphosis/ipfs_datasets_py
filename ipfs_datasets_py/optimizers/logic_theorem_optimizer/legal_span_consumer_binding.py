@@ -501,14 +501,19 @@ def _reviewed_assessment_for_version(admission_inputs, version):
 def _reviewed_bound_component(bound_component_inputs, admission_inputs, admission_version):
     """Replay an explicitly requested current corpus-source handoff."""
     if bound_component_inputs is None:
-        return None, None
+        return None, None, False
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
 
+    _require(type(bound_component_inputs) is dict, "complete bound component replay requires exact closed fields")
+    # Capture the outer fields so that identity uses the same trust selection
+    # the source owner validates. The owner snapshots and checks nested data.
+    replay = bound_component_inputs.copy()
     try:
-        return corpus_source_bindings.validate_bound_norm_component_for_admission_v1(
-            bound_component_inputs, admission_inputs, admission_version=admission_version)
+        identity, commitment = corpus_source_bindings.validate_bound_norm_component_for_admission_v1(
+            replay, admission_inputs, admission_version=admission_version)
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError) as error:
         raise SourceSpanConsumerBindingError(str(error)) from error
+    return identity, commitment, "current_source_binding_trust" in replay
 
 
 def _reviewed_stable_identity(report, admission_inputs, bound_component_identity=None):
@@ -625,7 +630,7 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
     rows_copy, manifest_copy, exposure = copies
     admission_copy, admission_sha = _reviewed_snapshot(admission_inputs)
     _require(admission_sha == expected_admission_inputs_sha256, "complete admission replay input commitment differs")
-    bound_identity, bound_inputs_sha = _reviewed_bound_component(
+    bound_identity, bound_inputs_sha, has_source_trust = _reviewed_bound_component(
         bound_component_inputs, admission_copy, _admission_version)
     report = (_reviewed_assessment(admission_copy) if _admission_version == "v2"
               else _reviewed_assessment_for_version(admission_copy, "v3"))
@@ -703,7 +708,10 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
                         for item in record["blockers"])
     blocked = sum(record["status"] == "blocked" for record in records)
     implementation = _reviewed_implementation()
-    identity_guard = _guard(_reviewed_stable_identity(report, admission_copy, bound_identity))
+    identity = _reviewed_stable_identity(report, admission_copy, bound_identity)
+    if has_source_trust:
+        identity["bound_component_inputs_with_current_trust_sha256"] = bound_inputs_sha
+    identity_guard = _guard(identity)
     receipt = {"schema": schema, "profile": profile, "operation": operation,
         "target_codec": target_codec, "status": "blocked" if blockers else "ready",
         "row_count": len(records), "ready_row_count": len(records) - blocked,
@@ -835,12 +843,17 @@ def consume_reviewed_source_span_binding_v3(binding, rows, *, split_manifest, ad
 
 
 def _consume_reviewed_source_span_binding(binding, rows, *, _admission_version,
-        split_manifest, admission_inputs, exposure_records, consumer, bound_component_inputs):
+        split_manifest, admission_inputs, exposure_records, consumer, bound_component_inputs,
+        _observe_assessment=None):
     def replay():
         receipt, assessed_at = _validate_reviewed_source_span_consumer_binding(
             binding, rows, _admission_version=_admission_version, split_manifest=split_manifest,
             admission_inputs=admission_inputs, exposure_records=exposure_records,
             bound_component_inputs=bound_component_inputs)
+        if _observe_assessment is not None:
+            # Composed operations retain the authenticated snapshot time even
+            # if dispatch or closeout subsequently raises.
+            _observe_assessment(assessed_at)
         if receipt["status"] != "ready":
             raise SourceSpanConsumerBindingError("reviewed source-span consumer batch is blocked", receipt=receipt)
         return assessed_at

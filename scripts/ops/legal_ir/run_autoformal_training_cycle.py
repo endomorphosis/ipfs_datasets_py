@@ -57,6 +57,58 @@ def descriptor(value):
     return {key: value[key] for key in ("sha256", "bytes")}
 
 
+def _check_completed_worker(spec, result, registered, worker):
+    """Join an authenticated worker receipt to its own durable completion."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder_sparse_checkpoint import (
+        SparseCheckpointError, artifact_ref,
+    )
+
+    epochs = worker.get("optimizer_accepted_epochs")
+    report = worker.get("training_report")
+    mismatch = "worker receipt differs from the completed training result"
+    if (worker.get("job_spec_canonical_sha256") != spec.canonical_sha256
+            or worker.get("job_id") != spec.job_id or worker.get("run_id") != spec.run_id
+            or worker.get("execution_mode") != "native_training"
+            or worker.get("admitted") is not False or result.get("admitted") is not False
+            or worker.get("promotion_performed") is not False
+            or type(epochs) is not int or not 0 <= epochs <= spec.training_config.epochs
+            or type(result.get("optimizer_accepted_epochs")) is not int
+            or result["optimizer_accepted_epochs"] != epochs
+            or not isinstance(report, dict) or type(report.get("accepted_epochs")) is not int
+            or report["accepted_epochs"] != epochs
+            or worker.get("candidate_storage") != spec.candidate_storage
+            or result.get("candidate_storage") != spec.candidate_storage):
+        raise RuntimeError(mismatch)
+
+    # The v6 and v8 jobs accepted by this cycle always produce both the
+    # worker file identity and the fully materialized state identity.
+    sparse = spec.candidate_storage == "sparse"
+    try:
+        candidate = artifact_ref(worker.get("candidate"))
+        materialized = artifact_ref(worker.get("candidate_materialized_checkpoint"))
+        if materialized != artifact_ref(result.get("candidate_materialized_checkpoint")):
+            raise RuntimeError(mismatch)
+        if sparse:
+            if candidate != artifact_ref(result.get("worker_candidate_artifact")):
+                raise RuntimeError(mismatch)
+            compacted = result.get("sparse_compaction_performed")
+            if type(compacted) is not bool:
+                raise RuntimeError("sparse completion lacks a compaction decision")
+        else:
+            if (candidate != materialized or "sparse_compaction_performed" in result
+                    or "worker_candidate_artifact" in result):
+                raise RuntimeError(mismatch)
+            compacted = False
+        # Compaction registers the reconstructed state and retains the
+        # original manifest as a separate worker artifact.
+        manifest = sparse and not compacted
+        if (result.get("checkpoint_storage") != ("sparse_manifest" if manifest else "full_json")
+                or artifact_ref(registered) != (candidate if manifest else materialized)):
+            raise RuntimeError(mismatch)
+    except SparseCheckpointError as exc:
+        raise RuntimeError(mismatch) from exc
+
+
 def training_configuration(original: dict, *, max_seconds: float,
                            max_update_families: int, max_line_search_attempts: int) -> dict:
     """Bound exploration without changing the objective or acceptance guards.
@@ -81,6 +133,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--accelerate-root", type=Path, required=True)
     parser.add_argument("--job-template", type=Path, required=True)
+    parser.add_argument("--expected-job-template-sha256", default=None,
+                        help="Exact template identity selected by the feedback loop when supplied.")
     parser.add_argument("--database", type=Path, required=True)
     parser.add_argument("--runtime-root", type=Path, required=True)
     parser.add_argument("--max-training-seconds", type=float, default=600)
@@ -103,6 +157,14 @@ def main(argv=None) -> int:
         parser.error("storage limit must be between 1 and 50 billion bytes")
     if args.cycle_id and not re.fullmatch(r"cycle-[0-9a-f]{32}", args.cycle_id):
         parser.error("cycle id must be cycle- followed by 32 lowercase hexadecimal characters")
+    with args.job_template.open("rb") as stream:
+        template_bytes = stream.read(64 * 1024 * 1024 + 1)
+    if len(template_bytes) > 64 * 1024 * 1024:
+        raise ValueError("job template exceeds bounded input size")
+    job_template_sha256 = hashlib.sha256(template_bytes).hexdigest()
+    if (args.expected_job_template_sha256 is not None
+            and args.expected_job_template_sha256 != job_template_sha256):
+        raise ValueError("job template differs from the selected SHA256")
     pin = pin_accelerate(args.accelerate_root)
     os.environ.setdefault("IPFS_DATASETS_PY_LAZY_INSTALL_ERGOAI", "0")
     os.environ.update({"IPFS_DATASETS_LEGAL_IR_METRIC_DISK_CACHE": "0", "OMP_NUM_THREADS": "1",
@@ -116,14 +178,13 @@ def main(argv=None) -> int:
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs
     from ipfs_datasets_py.duckdb_control.autoencoder_registry import AutoencoderRegistry
     from ipfs_datasets_py.logic.autoformal.autoencoder_router import agreement_census
-    from ipfs_datasets_py.logic.autoformal.learned_feedback import observe_checkpoint, attach_guidance
+    from ipfs_datasets_py.logic.autoformal.learned_feedback import _read_receipt, observe_checkpoint, attach_guidance
     from ipfs_datasets_py.logic.autoformal.supervisor_queue import enqueue_repairs, repair_packets
     from ipfs_accelerate_py.agent_supervisor.task_sources.database_task_source import DatabaseTaskSource
 
-    if args.job_template.stat().st_size > 64 * 1024 * 1024:
-        raise ValueError("job template exceeds bounded input size")
     input_helper_hash = hashlib.sha256(Path(training_cycle_inputs.__file__).read_bytes()).hexdigest()
-    original = TrainingJobSpec.from_dict(json.loads(args.job_template.read_bytes()))
+    original = TrainingJobSpec.from_dict(json.loads(template_bytes))
+    del template_bytes
     cycle_inputs = training_cycle_inputs.verify_cycle_inputs(original)
     verified = cycle_inputs.verification
     training_record_ids = [record.record_id for record in cycle_inputs.training_records]
@@ -148,7 +209,8 @@ def main(argv=None) -> int:
         variant_id = "autoformal-" + hashlib.sha256(json.dumps(variant, sort_keys=True).encode()).hexdigest()[:20]
         registry.register_variant("variant-" + variant_id, variant_id, variant)
         base = descriptor(payload["base_checkpoint"])
-        version = registry.register_version("base-" + variant_id, variant_id, base)["version_id"]
+        base_operation = f"base-{variant_id}-{base['sha256']}"
+        version = registry.register_version(base_operation, variant_id, base)["version_id"]
         if args.base_version:
             previous = registry.get_version(args.base_version)
             if previous["variant_id"] != variant_id:
@@ -177,17 +239,27 @@ def main(argv=None) -> int:
         if trained["failed"] or len(trained["completed"]) != 1:
             print(json.dumps({"cycle": cycle_id, "stage": "training_failed", "receipt": str(directory / "training-owner.json")}), flush=True)
             return 1
-        worker = json.loads((directory / "training" / "receipt.json").read_bytes())
-        if worker["execution_mode"] != "native_training" or worker.get("promotion_performed"):
-            raise RuntimeError("unexpected worker execution or promotion")
-        candidate = trained["completed"][0]
-        model_identity = "sha256:" + candidate["candidate"]["sha256"]
+        # Resolve the registered completion even if the in-memory result
+        # could not read back its operation receipt.
+        completion = registry.get_run_completion(spec.run_id)
+        if completion is None:
+            raise RuntimeError("durable training completion is unavailable")
+        result = completion["run"]["result"]
+        if (result.get("job_spec_sha256") != spec.canonical_sha256
+                or result.get("execution_mode") != "native_training"
+                or result.get("promotion_performed") is not False):
+            raise RuntimeError("completed result differs from the selected training job")
+        worker_receipt = directory / "training" / "receipt.json"
+        worker_receipt_sha256 = result["worker_receipt_artifact"]["sha256"]
+        worker = _read_receipt(worker_receipt, worker_receipt_sha256)
+        candidate = completion["candidate_version"]
+        _check_completed_worker(spec, result, candidate["artifact"], worker)
+        model_identity = "sha256:" + candidate["artifact"]["sha256"]
     if code_identity() != source_identity:
         raise RuntimeError("compiler changed during cycle; restart before producing repair tasks")
     if hashlib.sha256(Path(training_cycle_inputs.__file__).read_bytes()).hexdigest() != input_helper_hash:
         raise RuntimeError("cycle input helper changed during training")
-    worker_receipt = directory / "training" / "receipt.json"
-    learned_feedback = observe_checkpoint(worker_receipt, hashlib.sha256(worker_receipt.read_bytes()).hexdigest())
+    learned_feedback = observe_checkpoint(worker_receipt, worker_receipt_sha256)
     if code_identity() != source_identity:
         raise RuntimeError("compiler changed during learned feedback; no repair tasks were produced")
     if hashlib.sha256(Path(training_cycle_inputs.__file__).read_bytes()).hexdigest() != input_helper_hash:
@@ -237,6 +309,7 @@ def main(argv=None) -> int:
                 huggingface, args, repo_root=ROOT
             )
     summary = {**pin, "cycle_id": cycle_id, "stage": "native_training_and_repair_queue",
+               "job_template_sha256": job_template_sha256,
                "source_input_verification": verified, "code_identity": source_identity,
                "input_helper_source_sha256": input_helper_hash,
                "candidate_version_id": candidate["version_id"], "model_identity": model_identity,

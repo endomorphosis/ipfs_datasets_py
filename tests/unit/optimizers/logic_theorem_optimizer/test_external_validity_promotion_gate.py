@@ -302,7 +302,7 @@ def test_external_validity_cli_writes_decision_and_report(tmp_path: Path) -> Non
     assert "Decision: `accepted`" in report_path.read_text(encoding="utf-8")
 
 
-def _actual_external_benchmark_report(selection="complete"):
+def _actual_external_benchmark_report(selection="complete", *, return_producer=False):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
         evaluate_external_legal_expert_benchmark,
         load_external_expert_benchmark_packets,
@@ -330,7 +330,8 @@ def _actual_external_benchmark_report(selection="complete"):
         }
         for packet in packets
     ]
-    return evaluate_external_legal_expert_benchmark(packets, predictions).to_dict()
+    producer = evaluate_external_legal_expert_benchmark(packets, predictions)
+    return producer if return_producer else producer.to_dict()
 
 
 def test_external_validity_gate_accepts_consistent_produced_packet_rows() -> None:
@@ -741,3 +742,281 @@ def test_compiler_checks_extra_populations_against_the_replayed_report():
     scores = result.metrics["evidence_domains"]["external_benchmark_scores"]
     assert scores["packet_results_reconciled"] is True
     assert scores["selected_population_reconciled"] is False
+
+
+@pytest.mark.parametrize(("path", "value"), [
+    ("detail.proof_obligations.matched", []),
+    ("detail.proof_obligations.matched", ["another-packet"]),
+    ("detail.proof_obligations.missing", ["omitted"]),
+    ("detail.proof_obligations.conflicting", ["conflicting-declaration"]),
+    ("detail.proof_obligations.required", [None]),
+    ("detail.proof_obligations.required", [["malformed"]]),
+    ("detail.proof_obligations", {"required": ["x", "x"], "matched": ["x", "x"], "missing": []}),
+    ("detail.semantic_equivalence.scores.obligation_equivalence", 0.5),
+    ("detail.semantic_equivalence.scores.graph_isomorphism", True),
+    ("detail.semantic_equivalence.scores.temporal_window_agreement", None),
+    ("detail.semantic_equivalence.raw_deltas.proof_obligation_delta", 1),
+    ("detail.semantic_equivalence.minimum_score", 0.5),
+    ("detail.semantic_equivalence.family", "tdfol"),
+    ("detail.semantic_equivalence.evidence_sources", ["explicit_metric"]),
+    ("detail.semantic_equivalence.detail.reported_rule_proof_bindings.matched", 0),
+    ("detail.semantic_equivalence.detail.proof_obligation_counts.symmetric_difference", 1),
+    ("detail.semantic_equivalence.detail.proof_obligation_counts.candidate", 3),
+    ("detail.semantic_equivalence.detail.temporal_window_signature_sizes.candidate", True),
+    ("detail.semantic_equivalence.detail.raw_input_coverage.candidate_unsupported_paths", ["/rules/0"]),
+    ("detail.semantic_equivalence.detail.raw_input_coverage.canonical_typed_ir_validated", True),
+    ("detail.semantic_equivalence.detail.raw_input_coverage.legal_source_correspondence_verified", True),
+    ("detail.semantic_equivalence.detail.round_trip_evidence.authority", "independent"),
+    ("detail.semantic_equivalence.detail.round_trip_evidence.independently_recompiled", True),
+    ("detail.semantic_equivalence.detail.round_trip_evidence.reference", "missing_or_ambiguous_observation"),
+    ("detail.semantic_equivalence.detail.graph_comparison", "unresolved_graph"),
+    ("detail.semantic_equivalence.detail.graph_signature_sizes.candidate", 0),
+    ("detail.semantic_equivalence.detail.counterexample_collections_reported.reference", True),
+    ("detail.semantic_equivalence.detail.obligation_signature_sizes.reference", None),
+    ("detail.acceptable_ambiguity.allowed", 1),
+    ("detail.acceptable_ambiguity.optional_families", [["malformed"]]),
+    ("detail.citations.missing", ["absent"]),
+    ("detail.citations.matched", []),
+    ("detail.citations.provenance_mismatches", ["other-edition"]),
+    ("detail.decompiler_expectations.round_trip_ok", 1),
+    ("detail.decompiler_expectations.forbidden_terms_present", ["optional"]),
+    ("detail.decompiler_expectations.missing_required_terms", ["obliged"]),
+    ("detail.decompiler_expectations.expected_reading_matches", False),
+    ("detail.expected_ir_families.predicted", []),
+    ("detail.expected_ir_families.required", []),
+    ("detail.expected_ir_families.missing_required", ["deontic"]),
+    ("detail.expected_ir_families.acceptable_alternative_hits", {"deontic": "kg"}),
+    ("scores.proof_obligations", 0.5),
+    ("scores.semantic_equivalence", 0.5),
+    ("scores.citations", True),
+    ("scores.decompiler_expectations", 0.5),
+    ("scores.expected_ir_families", "1.0"),
+    ("minimum_score", 0.5),
+])
+def test_benchmark_accepted_packet_requires_consistent_evidence(path, value):
+    packet = _compiler_population_packet()
+    expected = _compiler_population_expected()
+    packet["expected_external_benchmark"] = expected
+    assert external_validity_promotion_gate(packet).accepted
+    row = packet["evidence"]["external_benchmark_scores"]["external_validity"]["packet_results"][0]
+    *parts, name = path.split(".")
+    owner = row
+    for part in parts:
+        owner = owner[part]
+    owner[name] = value
+    if path.startswith("scores.") and type(value) is float:
+        row["minimum_score"] = value
+
+    for result in (
+        external_validity_promotion_gate(packet),
+        _compiler_population_replay({"external_validity_evidence": packet}),
+    ):
+        assert not result.accepted
+        assert "external_benchmark_scores:inconsistent_accepted_packet" in result.failures
+        report = result.metrics["evidence_domains"]["external_benchmark_scores"]
+        assert report["inconsistent_accepted_packet_ids"] == [row["packet_id"]]
+        assert report["selected_population_reconciled"] is True
+        assert report["packet_results_reconciled"] is True
+
+
+@pytest.mark.parametrize("damage", [None, "unmatched", "duplicate", "dropped", "different-label"])
+def test_benchmark_accepted_packet_preserves_anchor_multiplicity_and_family_alternatives(damage):
+    from dataclasses import replace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        evaluate_external_legal_expert_benchmark, load_external_expert_benchmark_packets,
+    )
+    first, second = load_external_expert_benchmark_packets(
+        ROOT / "tests" / "fixtures" / "legal_ir" / "external_expert_benchmark.jsonl")
+    # Two independent source anchors share a citation label. The second packet
+    # permits a family alternative and has no mandatory proof labels.
+    anchor = first.citations[0]
+    first = replace(first, citations=(anchor, replace(anchor, source_id="second-edition")))
+    second = replace(second, proof_obligations=tuple(
+        replace(obligation, required=False) for obligation in second.proof_obligations))
+    report = evaluate_external_legal_expert_benchmark([first, second], [{
+        "packet_id": packet.packet_id, "candidate_ir": packet.reference_ir,
+        "predicted_ir_families": list(first.expected_ir_families) if packet is first else ["deontic", "frame_logic"],
+        "citations": [citation.to_dict() for citation in packet.citations],
+        "proof_obligation_ids": list(packet.required_proof_obligation_ids),
+        "decompiled_text": packet.decompiler_expectations.expected_reading,
+        "round_trip_success": True,
+    } for packet in (first, second)]).to_dict()
+    assert report["accepted"]
+    rows = report["external_validity"]["packet_results"]
+    anchors = rows[0]["detail"]["citations"]["repeated_label_anchors"]
+    assert len(anchors) == 2 and rows[1]["detail"]["proof_obligations"]["required"] == []
+    assert rows[1]["detail"]["expected_ir_families"]["acceptable_alternative_hits"] == {"cec": "frame_logic"}
+    if damage == "unmatched":
+        anchors[0]["matched"] = False
+    elif damage == "duplicate":
+        anchors[1] = anchors[0].copy()
+    elif damage == "dropped":
+        anchors.pop()
+    elif damage == "different-label":
+        anchors[1]["citation"] = "different label"
+    packet = _complete_evidence()
+    packet["evidence"]["external_benchmark_scores"] = _bind(report)
+    result = external_validity_promotion_gate(packet)
+    assert result.accepted is (damage is None), result.failures
+    if damage:
+        assert "external_benchmark_scores:inconsistent_accepted_packet" in result.failures
+
+
+def _result_pin(report):
+    from hashlib import sha256
+
+    rows = report["external_validity"]["packet_results"]
+    encoded = json.dumps(rows, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
+    return "sha256:" + sha256(encoded).hexdigest()
+
+
+def test_external_benchmark_selects_original_result_rows_independently():
+    producer = _actual_external_benchmark_report(return_producer=True)
+    selector = producer.promotion_selection()
+    report = producer.to_dict()
+    expected = {**_compiler_population_expected(), "packet_results_digest": _result_pin(report)}
+    assert selector == expected
+    assert "packet_results_digest" not in report
+    report["external_validity"]["packet_results"].reverse()
+    assert _result_pin(report) != expected["packet_results_digest"]
+    assert selector == producer.promotion_selection()
+
+
+@pytest.mark.parametrize("damage", [None, "labels", "swap", "anchor", "bool", "invalid", "foreign-pin"])
+def test_benchmark_gate_binds_saved_acceptances_to_selected_producer_results(damage):
+    # The caller holds the selection separately from the submitted report.
+    original = _actual_external_benchmark_report()
+    expected = {**_compiler_population_expected(), "packet_results_digest": _result_pin(original)}
+    raw = _compiler_population_packet()
+    report = raw["evidence"]["external_benchmark_scores"]
+    rows = report["external_validity"]["packet_results"]
+    if damage == "labels":
+        proof = rows[0]["detail"]["proof_obligations"]
+        proof["matched"][0] = proof["required"][0] = "substitute"
+    elif damage == "swap":
+        rows[0]["packet_id"], rows[1]["packet_id"] = rows[1]["packet_id"], rows[0]["packet_id"]
+        rows.reverse()
+    elif damage == "anchor":
+        anchor = rows[0]["detail"]["citations"]
+        anchor["matched"][0] = anchor["required"][0] = "usc:99:123"
+    elif damage == "bool":
+        expected["packet_results_digest"] = True
+    elif damage == "invalid":
+        expected["packet_results_digest"] = None
+    elif damage == "foreign-pin":
+        expected["packet_results_digest"] = _result_pin(_actual_external_benchmark_report("subset"))
+    # A new digest from the submitted rows cannot replace the selected one.
+    report["packet_results_digest"] = _result_pin(report)
+    old = {**raw, "expected_external_benchmark": _compiler_population_expected()}
+    assert external_validity_promotion_gate(old).accepted
+    for result in (
+        external_validity_promotion_gate({**raw, "expected_external_benchmark": expected}),
+        _compiler_population_replay({"external_validity_evidence": raw, "expected_external_benchmark": expected}),
+    ):
+        assert result.accepted is (damage is None), result.failures
+        details = result.metrics["evidence_domains"]["external_benchmark_scores"]
+        if damage in ("bool", "invalid"):
+            assert "external_benchmark_scores:selected_population_invalid" in result.failures
+        else:
+            assert details["selected_population_reconciled"] is True
+            assert details["selected_results_reconciled"] is (damage is None)
+            if damage:
+                assert "external_benchmark_scores:selected_results_mismatch" in result.failures
+
+
+@pytest.mark.parametrize("outer_strict", [False, True])
+def test_benchmark_result_selection_survives_compiler_population_aliases(outer_strict):
+    raw = _compiler_population_packet()
+    population = _compiler_population_expected()
+    strict = {**population, "packet_results_digest": _result_pin(_actual_external_benchmark_report())}
+    raw["expected_external_benchmark"] = population if outer_strict else strict
+    evidence = {"expected_external_benchmark": strict if outer_strict else population,
+                "external_validity_evidence": raw}
+    assert _compiler_population_replay(evidence).accepted
+    strict["packet_results_digest"] = "d" * 64
+    result = _compiler_population_replay(evidence)
+    assert not result.accepted
+    assert "external_benchmark_scores:selected_results_mismatch" in result.failures
+
+
+@pytest.mark.parametrize("where", ["direct", "compiler", "extra-selector"])
+def test_benchmark_gate_selects_the_rows_it_reconciled(where):
+    from copy import deepcopy
+
+    evidence = _compiler_population_packet()
+    packet = evidence["evidence"]["external_benchmark_scores"]
+    original = packet["external_validity"]["packet_results"]
+    swapped = list(reversed(deepcopy(original)))
+
+    class ChangingSummary(dict):
+        def get(self, key, default=None):
+            if key == "packet_results":
+                # The first observation has a genuine but nonselected order.
+                return swapped
+            return super().get(key, default)
+
+    packet["external_validity"] = ChangingSummary(packet["external_validity"])
+    expected = _compiler_population_expected()
+    evidence["expected_external_benchmark"] = expected
+    if where == "direct":
+        result = external_validity_promotion_gate(evidence)
+    else:
+        payload = {"external_validity_evidence": evidence}
+        if where == "extra-selector":
+            payload["expected_external_benchmark"] = expected
+        result = _compiler_population_gate._compiler_system_external_validity_result(
+            payload, _compiler_population_gate.CompilerSystemPromotionConfig())
+    assert not result.accepted
+    assert "external_benchmark_scores:selected_population_mismatch" in result.failures
+    details = result.metrics["evidence_domains"]["external_benchmark_scores"]
+    assert details["observed_packet_ids"] == [row["packet_id"] for row in swapped]
+
+
+@pytest.mark.parametrize("selector", ["matched", "subset", "omitted", "bad-digest", "missing-report"])
+def test_benchmark_selection_is_a_constraint_under_reduced_gate_policy(selector):
+    default = _compiler_population_gate.ExternalValidityPromotionConfig()
+    domain = "external_benchmark_scores"
+    config = _compiler_population_gate.ExternalValidityPromotionConfig(
+        required_domains=tuple(item for item in default.required_domains if item != domain))
+    packet = _compiler_population_packet()
+    if selector != "omitted":
+        selected = _compiler_population_expected("subset" if selector == "subset" else "complete")
+        if selector == "bad-digest":
+            selected["packet_results_digest"] = "d" * 64
+        packet["expected_external_benchmark"] = selected
+    if selector == "missing-report":
+        del packet["evidence"][domain]
+    result = external_validity_promotion_gate(packet, config)
+    assert result.accepted is (selector in ("matched", "omitted"))
+    assert (domain in result.metrics["required_domains"]) is (selector != "omitted")
+    assert result.metrics["evidence_complete"] is result.accepted
+
+
+@pytest.mark.parametrize("source", ["direct", "compiler", "nested"])
+def test_benchmark_selection_survives_submitted_report_callbacks(source):
+    selected = _compiler_population_expected("complete")
+    submitted = _compiler_population_expected("subset")
+    raw = _compiler_population_packet("subset")
+    benchmark = raw["evidence"]["external_benchmark_scores"]
+
+    class ReplacingRows(dict):
+        def get(self, key, default=None):
+            if key == "packet_results":
+                selected["benchmark_digest"] = submitted["benchmark_digest"]
+                selected["packet_ids"][:] = submitted["packet_ids"]
+            return super().get(key, default)
+
+    benchmark["external_validity"] = ReplacingRows(benchmark["external_validity"])
+    if source == "direct":
+        raw["expected_external_benchmark"] = selected
+        result = external_validity_promotion_gate(raw)
+    else:
+        payload = {"external_validity_evidence": raw, "expected_external_benchmark": selected}
+        if source == "nested":
+            payload["expected_external_benchmark"] = submitted
+            raw["expected_external_benchmark"] = selected
+        result = _compiler_population_gate._compiler_system_external_validity_result(
+            payload, _compiler_population_gate.CompilerSystemPromotionConfig())
+    assert selected == submitted
+    assert not result.accepted
+    assert "external_benchmark_scores:selected_population_mismatch" in result.failures

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
 import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -116,3 +119,49 @@ def test_larger_file_cap_does_not_weaken_private_workspace_aggregate_bound(tmp_p
     assert result.returncode is not None
     assert not result.ok
     assert result.workspace_limit_exceeded and result.resource_exhausted
+
+
+@pytest.mark.parametrize(("soft", "hard", "requested", "expected"), [
+    pytest.param(8192, 8192, 128 * 1024**2, 8192, id="inherited-hard"),
+    pytest.param(4096, 8192, 6144, 4096, id="inherited-soft"),
+    pytest.param(4096, 8192, 2048, 2048, id="tighter-request"),
+    pytest.param(0, 0, 128 * 1024**2, 0, id="inherited-zero"),
+])
+def test_nested_native_runner_honors_inherited_file_cap(tmp_path, soft, hard, requested, expected):
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Native Linux prlimit qualification")
+    script = """
+import json, sys
+from pathlib import Path
+from ipfs_datasets_py.logic.backends.process import BoundedToolRunner, ToolRunLimits, ToolRunRequest
+
+target, requested = Path(sys.argv[1]), int(sys.argv[2])
+limits = ToolRunLimits(timeout_seconds=3, max_workspace_bytes=65536,
+    max_input_bytes=1024, max_output_bytes=4096, max_file_bytes=requested)
+runner = BoundedToolRunner(workspace_root=target.parent / 'nested-workspaces')
+inspect = 'import json, resource; print(json.dumps(resource.getrlimit(resource.RLIMIT_FSIZE)))'
+write = (
+    'import os, signal, sys; signal.signal(signal.SIGXFSZ, signal.SIG_DFL); '
+    'fd = os.open(sys.argv[1], os.O_CREAT | os.O_WRONLY, 0o600); os.write(fd, b"x" * 16384); os.write(fd, b"x")'
+)
+results = [runner.run(ToolRunRequest(argv=(sys.executable, "-B", "-c", action, str(target)), limits=limits))
+           for action in (inspect, write)]
+print(json.dumps([result.to_dict() for result in results]))
+"""
+    target = tmp_path / "external"
+    enclosing = subprocess.run(
+        [module._linux_prlimit_path(), f"--fsize={soft}:{hard}", "--",
+         sys.executable, "-B", "-c", script, str(target), str(requested)],
+        cwd=Path(module.__file__).resolve().parents[3],
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True, text=True, timeout=15, check=True,
+    )
+    inspection, write = json.loads(enclosing.stdout)
+    assert inspection["returncode"] == 0, inspection
+    assert json.loads(inspection["stdout"]) == [expected, expected]
+    assert inspection["resource_observation"]["effective_limits"]["file_bytes"] == expected
+    assert write["returncode"] == -signal.SIGXFSZ
+    assert write["resource_exhausted"] and write["workspace_cleaned"]
+    assert write["resource_observation"]["effective_limits"]["file_bytes"] == expected
+    assert write["resource_observation"]["effective_limits"]["workspace_bytes"] == 65536
+    assert target.stat().st_size == expected

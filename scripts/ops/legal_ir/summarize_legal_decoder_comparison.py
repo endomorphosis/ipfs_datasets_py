@@ -12,15 +12,29 @@ from collections import Counter, defaultdict
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
+from scripts.ops.legal_ir.compare_legal_decoder_architectures import (
+    ARMS as PRODUCER_ARMS,
+    LEGACY_SCHEMA as LEGACY_PRODUCER_SCHEMA,
+    SCHEMA as PRODUCER_SCHEMA,
+    target_rows,
+    training_rows,
+)
+
 
 FACETS = ("modality", "actor", "action", "object", "conditions", "exceptions", "temporal")
-ARMS = ("source_ce", "source_facets", "hybrid_ce", "hybrid_facets")
+ARMS = tuple(PRODUCER_ARMS)
+BASELINES = {"existing_source": ("source", "source_checkpoint"), "existing_latent": ("latent", "latent_package")}
 CONTROLS = ("zero_latent", "rotated_latent", "disabled_latent", "unprojected_latent", "raw_embedding")
+_EVALUATION_SPLITS = {"challenge": "challenge", "heldout": "heldout", "regression": "regression",
+                      "tuning": "tuning", "dataset-transfer": "oov"}
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_UNPINNED = object()
 
 
 def require(condition, message):
@@ -37,9 +51,18 @@ def digest(value):
         allow_nan=False, ensure_ascii=True).encode()).hexdigest()
 
 
-def read(path):
-    path = Path(path)
+def _read_artifact(path, *, expected_sha256=_UNPINNED):
+    if expected_sha256 is not _UNPINNED:
+        require(type(expected_sha256) is str and _SHA256.fullmatch(expected_sha256) is not None,
+                "exact input SHA-256 required: " + str(path))
+    path = Path(path).resolve()
     require(path.is_file() and path.stat().st_size <= 128 * 1024**2, "missing or oversized input: " + str(path))
+    with path.open("rb") as stream:
+        raw = stream.read(128 * 1024**2 + 1)
+    require(len(raw) <= 128 * 1024**2, "oversized input: " + str(path))
+    identity = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
+    require(expected_sha256 is _UNPINNED or identity["sha256"] == expected_sha256,
+            "artifact bytes differ: " + str(path))
 
     def unique(items):
         result = {}
@@ -51,34 +74,195 @@ def read(path):
     def invalid(value):
         raise ValueError("nonfinite JSON value: " + value)
 
-    return json.loads(path.read_bytes(), object_pairs_hook=unique, parse_constant=invalid)
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=invalid), identity
 
 
-def reference(path):
-    return {"path": str(Path(path).resolve()), "sha256": sha(path)}
+def read(path):
+    return _read_artifact(path)[0]
+
+
+def _frozen_fit_anchor(plan):
+    """Capture the versioned producer's shared fitting inputs before targets."""
+    options = plan.get("options")
+    require(type(options) is dict and set(options) == {"learning_rate", "batch_size", "projection_width"},
+            "frozen comparison requires the recorded fit options")
+    counts = plan.get("counts")
+    require(type(counts) is dict and all(type(counts.get(key)) is int and counts[key] >= 0
+            for key in ("train", "development", "tuning")),
+            "frozen comparison requires the recorded fit populations")
+    contract = plan.get("latent_contract")
+    require(type(contract) is dict and type(contract.get("dimension")) is int
+            and contract["dimension"] == 384, "comparison latent width must be 384")
+    latent_ref = plan.get("latent_package")
+    require(type(latent_ref) is dict and type(latent_ref.get("sha256")) is str
+            and _SHA256.fullmatch(latent_ref["sha256"]) is not None
+            and contract.get("encoder_sha256") == latent_ref["sha256"],
+            "comparison latent contract differs from the pinned package")
+    ref = plan.get("source_checkpoint")
+    require(type(ref) is dict and type(ref.get("path")) is str, "frozen source checkpoint reference required")
+    source, _ = _read_artifact(Path(ref["path"]), expected_sha256=ref.get("sha256"))
+    steps = plan.get("source_parent_optimizer_steps")
+    progress = source.get("progress") if type(source) is dict else None
+    require(type(progress) is dict and type(steps) is int and steps >= 0
+            and type(progress.get("optimizer_steps")) is int and progress["optimizer_steps"] == steps
+            and digest(source) == ref["sha256"],
+            "frozen source checkpoint or optimizer progress differs from the plan")
+    require(type(source.get("codec")) is dict and type(source.get("config")) is dict,
+            "frozen source checkpoint lacks a codec or configuration")
+    return {
+        "source_sha256": ref["sha256"], "source_steps": steps,
+        "codec_sha256": digest(source["codec"]), "source_config_sha256": digest(source["config"]),
+        "latent_contract_sha256": digest(contract), "options_sha256": digest(options),
+        "training_count": counts["train"] + counts["development"], "tuning_count": counts["tuning"],
+    }
+
+
+def _prepared_fitting_inputs(directory, plan):
+    """Replay the exact fitting and evaluation views committed before fitting."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import _latent
+
+    reference = plan.get("prepared_inputs")
+    require(type(reference) is dict, "frozen comparison requires pinned prepared inputs")
+    prepared, artifact = _read_artifact(directory / "prepared-inputs.json",
+                                        expected_sha256=reference.get("sha256"))
+    counts = plan["counts"]
+    splits = {"train", "development", *_EVALUATION_SPLITS.values()}
+    require(type(prepared) is dict and set(prepared) == set(counts) == splits
+            and all(type(rows) is list and type(counts[split]) is int and len(rows) == counts[split]
+                    and all(type(row) is dict for row in rows) for split, rows in prepared.items()),
+            "prepared input partitions or counts differ from the plan")
+    require(plan.get("challenge_targets_read_for_fit", False) is False, "challenge target access during fitting")
+    require(all("canonical_ir" not in row for split in ("challenge", "oov") for row in prepared[split])
+            and all(row.get("target_available", False) is False and row.get("training_qualified", False) is False
+                    for row in prepared["oov"]), "prepared inputs contradict challenge or transfer isolation")
+    fields = {"id", "source_text", "canonical_ir", "latent"}
+    require(all(fields <= row.keys() for split in ("train", "development", "tuning") for row in prepared[split]),
+            "prepared fitting population differs")
+    train = training_rows(prepared["train"] + prepared["development"])
+    tune = training_rows(prepared["tuning"])
+    manifests = {"training_manifest_sha256": digest(train), "tuning_manifest_sha256": digest(tune)}
+    require(manifests == plan.get("fit_manifests"), "prepared fitting inputs differ from the plan")
+    source_panels = {split: digest(target_rows(prepared[split]))
+                     for split in ("train", "development", "tuning")}
+    dimension = plan["latent_contract"]["dimension"]
+    evaluation_panels = {}
+    for panel, split in _EVALUATION_SPLITS.items():
+        rows = prepared.get(split)
+        require(all({"id", "source_text", "latent", "raw_latent"} <= row.keys() for row in rows),
+                "prepared evaluation rows missing: " + panel)
+        evaluation_panels[panel] = {
+            "sources_sha256": digest([(row["id"], row["source_text"]) for row in rows]),
+            "latent_sha256": digest([digest(_latent(row["latent"], dimension)) for row in rows]),
+            "raw_latent_sha256": digest([digest(_latent(row["raw_latent"], dimension)) for row in rows]),
+        }
+    # Preparation copies every corpus field and adds only the two projections.
+    # Hash the full ordered copies so a new reference field or a changed group
+    # cannot hide behind intact IDs, text and vector digests.
+    copied = {
+        split: digest([{k: v for k, v in row.items() if k not in ("latent", "raw_latent")} for row in rows])
+        for split, rows in prepared.items()
+    }
+    return manifests, {"artifact": artifact, "corpus_panels_sha256": source_panels,
+                       "evaluation_panels": evaluation_panels, "copied_rows_sha256": copied}
+
+
+def _branch_fitting_commitment(checkpoint, config, anchor):
+    require(checkpoint.get("source_parent_checkpoint_sha256") == anchor["source_sha256"]
+            and type(checkpoint.get("source_parent_optimizer_steps")) is int
+            and checkpoint["source_parent_optimizer_steps"] == anchor["source_steps"],
+            "frozen branch parent source checkpoint differs")
+    require(digest(checkpoint.get("codec")) == anchor["codec_sha256"]
+            and digest(config.get("source_config")) == anchor["source_config_sha256"],
+            "frozen branch source codec differs from its parent configuration or vocabulary")
+    require(checkpoint.get("latent_contract_sha256") == anchor["latent_contract_sha256"]
+            and digest(checkpoint.get("latent_contract")) == anchor["latent_contract_sha256"],
+            "frozen branch latent contract differs")
+    require(digest({name: config.get(name) for name in ("learning_rate", "batch_size", "projection_width")})
+            == anchor["options_sha256"], "frozen branch options differ from the plan")
+    require(all(type(checkpoint.get(name)) is int and checkpoint[name] == anchor[name]
+                for name in ("training_count", "tuning_count")), "frozen branch fitting counts differ")
+    fit = {}
+    for name in ("training_manifest_sha256", "tuning_manifest_sha256"):
+        pin = checkpoint.get(name)
+        require(type(pin) is str and _SHA256.fullmatch(pin) is not None, "frozen branch needs fitting input digests")
+        fit[name] = pin
+    if "manifests" in anchor:
+        require(fit == anchor["manifests"], "frozen branch fitting inputs differ from the prepared population")
+    # Only the selected seed, architecture switch and loss may vary.
+    fit["configuration"] = {key: value for key, value in config.items()
+                            if key not in ("seed", "latent_enabled", "loss_mode")}
+    return digest(fit)
 
 
 def frozen_run(directory):
     """Authenticate completion before any sealed-reference access."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import SCHEMA as HYBRID_CHECKPOINT_SCHEMA
+
     frozen_path = directory / "frozen-heads.json"
     require(frozen_path.is_file(), "all branch checkpoints must be frozen before references are opened")
-    summary_path, plan_path = directory / "summary.json", directory / "plan.json"
-    summary, plan = read(summary_path), read(plan_path)
-    require(summary["plan_sha256"] == sha(plan_path), "plan digest differs")
-    require(summary["frozen_heads"]["sha256"] == sha(frozen_path), "frozen checkpoint manifest differs")
+    summary, summary_ref = _read_artifact(directory / "summary.json")
+    plan, plan_ref = _read_artifact(directory / "plan.json", expected_sha256=summary["plan_sha256"])
     require(summary["new_challenge_target_access_after_all_training"] is True, "completed freeze boundary missing")
-    frozen = read(frozen_path)
+    versioned = "schema" in plan or "schema" in summary
+    schema = plan.get("schema")
+    require(not versioned or (schema == summary.get("schema")
+            and schema in (LEGACY_PRODUCER_SCHEMA, PRODUCER_SCHEMA)),
+            "saved comparison plan and summary schema differ")
+    anchor = _frozen_fit_anchor(plan) if versioned else None
+    prepared_fit = None
+    if schema == PRODUCER_SCHEMA:
+        anchor["manifests"], prepared_fit = _prepared_fitting_inputs(directory, plan)
+    requested_steps = plan.get("new_steps_per_arm")
+    require(type(requested_steps) is int and requested_steps > 0, "positive requested step count required")
+    frozen, frozen_ref = _read_artifact(frozen_path, expected_sha256=summary["frozen_heads"]["sha256"])
     expected = {(arm, seed) for arm in ARMS for seed in plan["seeds"]}
     require(len(frozen) == len(expected) and {(r["arm"], r["seed"]) for r in frozen} == expected,
             "frozen branch coverage differs")
-    for row in frozen:
-        name = row["arm"] + "-" + str(row["seed"])
-        require(sha(directory / name / "checkpoint.json") == row["checkpoint"]["sha256"],
-                "frozen checkpoint bytes differ: " + name)
-    actual = {(r["arm"], r["seed"]) for r in summary["runs"] if "arm" in r}
-    require(actual == expected and len(summary["runs"]) == len(expected) + 2,
+    by_name = {f"{row['arm']}-{row['seed']}": row for row in frozen}
+    observed_steps, observed_fit = set(), set()
+    initial_by_seed = {}
+    for name, row in by_name.items():
+        checkpoint, _ = _read_artifact(directory / name / "checkpoint.json",
+                                       expected_sha256=row["checkpoint"]["sha256"])
+        require(type(checkpoint) is dict and checkpoint.get("schema") == HYBRID_CHECKPOINT_SCHEMA,
+                "frozen hybrid checkpoint schema differs: " + name)
+        progress = checkpoint.get("progress")
+        steps = row.get("optimizer_steps")
+        require(type(progress) is dict and type(progress.get("optimizer_steps")) is int
+                and type(steps) is int and 0 <= steps == progress["optimizer_steps"],
+                "frozen checkpoint optimizer steps differ: " + name)
+        require(steps <= requested_steps, "frozen checkpoint exceeds requested optimizer budget: " + name)
+        observed_steps.add(steps)
+        config = checkpoint.get("config")
+        enabled, loss = PRODUCER_ARMS[row["arm"]]
+        require(type(config) is dict and type(config.get("seed")) is int
+                and type(row["seed"]) is int and config["seed"] == row["seed"]
+                and config.get("latent_enabled") is enabled and config.get("loss_mode") == loss,
+                "frozen checkpoint branch configuration differs: " + name)
+        if anchor is not None:
+            initial = row.get("initial_model_sha256")
+            require(type(initial) is str and _SHA256.fullmatch(initial) is not None
+                    and initial_by_seed.setdefault(row["seed"], initial) == initial,
+                    "frozen branches differ in initial model commitments")
+            observed_fit.add(_branch_fitting_commitment(checkpoint, config, anchor))
+    require(len(observed_steps) == 1, "saved decoder comparison requires equal observed optimizer counts")
+    require(schema != PRODUCER_SCHEMA or observed_steps == {requested_steps},
+            "frozen branches did not complete the requested optimizer budget")
+    require(anchor is None or len(observed_fit) == 1, "frozen branch fitting inputs differ")
+    expected_kinds = {**dict.fromkeys(by_name, "hybrid"), **{name: kind for name, (kind, _) in BASELINES.items()}}
+    require({row["name"]: row["kind"] for row in summary["runs"]} == expected_kinds
+            and len(summary["runs"]) == len(expected_kinds),
             "completed evaluation coverage differs")
-    return summary, plan, frozen
+    for row in summary["runs"]:
+        name = row["name"]
+        if name in by_name:
+            require(type(row.get("optimizer_steps")) is int and all(
+                row.get(field) == by_name[name][field] for field in ("arm", "seed", "checkpoint", "optimizer_steps")),
+                    "completed evaluation entry differs from frozen checkpoint: " + name)
+    inputs = {"summary": summary_ref, "plan": plan_ref, "frozen_heads": frozen_ref}
+    if prepared_fit is not None:
+        inputs["prepared_fitting_inputs"] = prepared_fit
+    return summary, plan, frozen, inputs
 
 
 def validate_ir(value):
@@ -112,17 +296,83 @@ def summarize_rows(rows):
                 {field: dict(counts) for field, counts in qualifiers.items()}}
 
 
-def model_metrics(directory, name, filename, challenge, targets):
+def _generation_rows(report, checkpoint_sha256, control, *, latent_enabled):
+    generation = report["generation"]
+    require(generation.get("control") == control
+            and generation.get("generation_inputs_contained_references") is False,
+            "saved generation control or input scope differs")
+    batches = generation["reports"]
+    rows = generation["rows"]
+    require(type(batches) is list and type(rows) is list, "saved generation batches and rows required")
+    disabled = control == "disabled_latent"
+    expected_ablation = "disabled" if disabled else "none"
+    expected_latent_input = latent_enabled and not disabled
+    emitted = []
+    for batch in batches:
+        require(type(batch) is dict and batch.get("checkpoint_sha256") == checkpoint_sha256,
+                "saved generation batch checkpoint differs")
+        require(batch.get("target_access") is False and batch.get("teacher_forcing") is False,
+                "free generation batch receipt missing")
+        require(type(batch.get("rows")) is list and 1 <= len(batch["rows"]) <= 128,
+                "saved generation batch rows required")
+        if latent_enabled is not None:
+            require(batch.get("latent_ablation") == expected_ablation,
+                    "saved hybrid batch latent ablation differs")
+            require(all(type(row) is dict and row.get("latent_input_enabled") is expected_latent_input
+                        for row in batch["rows"]), "saved hybrid row latent input state differs")
+        emitted.extend(batch["rows"])
+    require(len(rows) == len(emitted) and all(digest(row) == digest(item) for row, item in zip(rows, emitted)),
+            "saved generation rows differ from batch receipts")
+    return rows
+
+
+def _record_panel_latent_inputs(rows, panel_inputs, panel):
+    if panel_inputs is None:
+        return
+    observed = [row.get("latent_sha256") for row in rows]
+    require(all(type(value) is str and _SHA256.fullmatch(value) is not None for value in observed),
+            "saved projected input digest missing: " + panel)
+    # All four branches receive projected vectors even with the residual
+    # disabled. Track the raw vectors seen by the latent baseline separately.
+    require(observed == panel_inputs.setdefault(panel, observed),
+            "projected inputs differ across comparison arms: " + panel)
+
+
+def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recorded_metrics, *,
+                          latent_enabled, shared_projected_inputs):
+    from scripts.ops.legal_ir.compare_legal_decoder_architectures import score
+
+    label = name + "/" + panel
+    require(type(rows) is list and bool(rows), "complete nonempty frozen panel required: " + label)
+    report = read(directory / name / (panel + ".json"))
+    predictions = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled)
+    replay = score(predictions, rows, rows)
+    require(digest(report["metrics"]) == digest(replay), "saved panel measurements differ from replay: " + label)
+    metrics = {key: value for key, value in replay.items() if key != "rows"}
+    require(digest(recorded_metrics) == digest(metrics), "panel summary differs from replay: " + label)
+    _record_panel_latent_inputs(predictions, shared_projected_inputs, panel)
+    return metrics
+
+
+def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpoint_sha256, control="normal",
+                       latent_enabled=None, expected_latent_digests=None, shared_projected_inputs=None):
     path = directory / name / filename
-    report = read(path)
-    predictions, recorded = report["generation"]["rows"], report["metrics"]["rows"]
+    report, artifact = _read_artifact(path)
+    predictions = _generation_rows(report, checkpoint_sha256, control, latent_enabled=latent_enabled)
+    recorded = report["metrics"]["rows"]
     require(len(predictions) == len(recorded) == len(challenge), "prediction coverage differs: " + name)
+    latent_digests = [] if latent_enabled is not None or name == "existing_latent" else None
     rows = []
     for source, prediction, metric in zip(challenge, predictions, recorded):
         require(metric["id"] == source["id"] and prediction["source_sha256"] == source["source_sha256"],
                 "prediction/source identity differs: " + name)
         require(prediction.get("target_access") is False and prediction.get("teacher_forcing") is False,
                 "free generation receipt missing")
+        if latent_digests is not None:
+            observed = prediction.get("latent_sha256")
+            require(type(observed) is str and _SHA256.fullmatch(observed) is not None,
+                    "saved challenge latent input digest missing: " + name)
+            latent_digests.append(observed)
         status = prediction["status"]
         require(status in ("decoded", "abstained"), "unknown prediction status")
         canonical = prediction.get("canonical_ir")
@@ -144,16 +394,20 @@ def model_metrics(directory, name, filename, challenge, targets):
             "actor_action_group": source["actor_action_group"], "status": status, "exact": exact,
             "facets": facets, "qualifier_errors": errors,
             "candidate_sha256": digest(canonical) if canonical is not None else None})
+    require(expected_latent_digests is None or latent_digests == expected_latent_digests,
+            "saved challenge latent inputs differ: " + name + "/" + control)
     metrics = summarize_rows(rows)
     require(metrics["exact"] == report["metrics"]["exact"] and metrics["decoded"] == report["metrics"]["decoded"],
             "aggregate metrics differ")
+    _record_panel_latent_inputs(predictions, shared_projected_inputs, "challenge")
     groups = {}
     for field in ("family_group", "actor_action_group"):
         grouped = defaultdict(list)
         for row in rows:
             grouped[row[field]].append(row)
         groups[field] = {group: summarize_rows(items) for group, items in sorted(grouped.items())}
-    return {"artifact": reference(path), **metrics, "groups": groups, "rows": rows}
+    return {"artifact": artifact, "checkpoint_sha256": checkpoint_sha256, **metrics,
+            "groups": groups, "rows": rows}, latent_digests
 
 
 def paired(left, right):
@@ -176,10 +430,11 @@ def paired(left, right):
         "groups": groups, "independent_rows_assumed": False, "significance_test_performed": False}
 
 
-def dataset_transfer(directory, name, sources):
+def dataset_transfer(directory, name, sources, *, checkpoint_sha256, latent_enabled=None,
+                     shared_projected_inputs=None):
     path = directory / name / "dataset-transfer.json"
-    report = read(path)
-    rows = report["generation"]["rows"]
+    report, artifact = _read_artifact(path)
+    rows = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled)
     require(len(rows) == len(sources), "dataset transfer source coverage differs")
     statuses, reasons = Counter(), Counter()
     for source, prediction in zip(sources, rows):
@@ -195,7 +450,8 @@ def dataset_transfer(directory, name, sources):
             validate_ir(prediction["canonical_ir"])
     require(statuses["decoded"] == report["metrics"]["decoded"]
             and statuses["abstained"] == report["metrics"]["abstained"], "dataset transfer metrics differ")
-    return {"artifact": reference(path), "count": len(rows), "decoded": statuses["decoded"],
+    _record_panel_latent_inputs(rows, shared_projected_inputs, "dataset-transfer")
+    return {"artifact": artifact, "count": len(rows), "decoded": statuses["decoded"],
             "abstained": statuses["abstained"], "abstention_reasons": dict(reasons),
             "semantic_accuracy": None, "reason": "no independently reviewed statutory references"}
 
@@ -205,11 +461,11 @@ def representability(plan, corpus, challenge_targets):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec as codec_module
 
     parents = {}
-    for name, key in (("existing_source", "source_checkpoint"), ("existing_latent", "latent_package")):
+    for name, (kind, key) in BASELINES.items():
         ref = plan[key]
-        require(sha(ref["path"]) == ref["sha256"], "baseline checkpoint bytes differ")
-        payload = read(ref["path"])
-        parents[name] = payload if name == "existing_source" else payload["formula_checkpoint"]
+        require(type(ref["sha256"]) is str, "baseline checkpoint digest required")
+        payload, _ = _read_artifact(ref["path"], expected_sha256=ref["sha256"])
+        parents[name] = payload if kind == "source" else payload["formula_checkpoint"]
     results = {}
     for name, parent in parents.items():
         codec = parent["codec"]
@@ -249,7 +505,7 @@ def representability(plan, corpus, challenge_targets):
                 "target_rejection_reasons": dict(errors),
                 "missing_typed_atoms": [{"field": field, "value": value, "occurrences": count}
                     for (field, value), count in sorted(atoms.items())], "rows": rows}
-        results[name] = {"schema": parent["schema"], "codec_sha256": digest(codec),
+        results[name] = {"schema": parent["schema"], "checkpoint_sha256": digest(parent), "codec_sha256": digest(codec),
             "source_vocabulary_size": len(codec["source_vocabulary"]),
             "target_vocabulary_size": len(codec["target_vocabulary"]),
             "source_token_codec_used_in_inference": name == "existing_source", "panels": panels}
@@ -260,17 +516,38 @@ def representability(plan, corpus, challenge_targets):
 
 
 def summarize(directory, *, corpus_path=None, target_path=None):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import _latent
+
     directory = Path(directory).resolve()
-    summary, plan, frozen = frozen_run(directory)
+    summary, plan, frozen, frozen_inputs = frozen_run(directory)
+    contract = plan.get("latent_contract")
+    require(type(contract) is dict and type(contract.get("dimension")) is int
+            and contract["dimension"] == 384, "comparison latent width must be 384")
+    dimension = contract["dimension"]
     corpus_path = Path(corpus_path) if corpus_path else directory.parent / "prepared/corpus.json"
     target_path = Path(target_path) if target_path else directory.parent / "prepared/sealed-evaluation-targets.json"
-    require(sha(corpus_path) == plan["corpus_sha256"], "source corpus digest differs")
-    corpus = read(corpus_path)
+    corpus, corpus_ref = _read_artifact(corpus_path)
+    require(corpus_ref["sha256"] == plan["corpus_sha256"], "source corpus digest differs")
+    prepared_fit = frozen_inputs.get("prepared_fitting_inputs")
+    if prepared_fit is not None:
+        expected_panels = {split: digest(target_rows(corpus["splits"][split]))
+                           for split in ("train", "development", "tuning")}
+        require(prepared_fit["corpus_panels_sha256"] == expected_panels,
+                "prepared fitting sources or targets differ from the pinned corpus")
+        for panel, split in _EVALUATION_SPLITS.items():
+            source_sha256 = digest([(row["id"], row["source_text"]) for row in corpus["splits"][split]])
+            require(source_sha256 == prepared_fit["evaluation_panels"][panel]["sources_sha256"],
+                    "prepared evaluation sources differ from the pinned corpus: " + panel)
+        require(prepared_fit["copied_rows_sha256"] == {
+            split: digest(rows) for split, rows in corpus["splits"].items()
+        }, "prepared corpus rows differ from the pinned corpus")
     challenge = corpus["splits"]["challenge"]
     require(all("canonical_ir" not in row for row in challenge), "challenge references must remain separate")
-    require(sha(target_path) == plan["challenge_targets_sha256"], "sealed target digest differs")
+    require(len(challenge) >= 2, "challenge rotation requires multiple inputs")
+    embedding_digests = [digest(_latent(row["embedding"], dimension)) for row in challenge]
     # The completed summary and all frozen checkpoint hashes were verified above.
-    refs = read(target_path)["targets"]
+    target_packet, target_ref = _read_artifact(target_path, expected_sha256=plan["challenge_targets_sha256"])
+    refs = target_packet["targets"]
     require(len(refs) == len(challenge) and len({r["id"] for r in refs}) == len(refs), "reference coverage differs")
     refs = {row["id"]: row for row in refs}
     require(set(refs) == {row["id"] for row in challenge}, "reference identities differ")
@@ -282,11 +559,44 @@ def summarize(directory, *, corpus_path=None, target_path=None):
                 == digest(ref["canonical_ir"]), "reference canonical hash differs")
     targets = {key: row["canonical_ir"] for key, row in refs.items()}
     codec_audit = representability(plan, corpus, targets)
-    models = {entry["name"]: model_metrics(directory, entry["name"], "challenge.json", challenge, targets)
-              for entry in summary["runs"]}
-    other_panels = {entry["name"]: {panel: entry["scores"][panel]
-                    for panel in ("heldout", "regression", "tuning")} for entry in summary["runs"]}
-    transfer = {name: dataset_transfer(directory, name, corpus["splits"]["oov"]) for name in models}
+    checkpoint_pins = {f"{row['arm']}-{row['seed']}": row["checkpoint"]["sha256"] for row in frozen}
+    checkpoint_pins.update({name: result["checkpoint_sha256"] for name, result in codec_audit["models"].items()})
+    latent_enabled = {
+        entry["name"]: PRODUCER_ARMS[entry["arm"]][0] if entry["kind"] == "hybrid" else None
+        for entry in summary["runs"]
+    }
+    models, normal_vectors = {}, {}
+    projected_inputs, raw_inputs = {}, {}
+    panel_inputs = {
+        name: projected_inputs if enabled is not None else
+        raw_inputs if name == "existing_latent" and prepared_fit is not None else None
+        for name, enabled in latent_enabled.items()
+    }
+    for name in latent_enabled:
+        models[name], normal_vectors[name] = _challenge_metrics(
+            directory, name, "challenge.json", challenge, targets,
+            checkpoint_sha256=checkpoint_pins[name], latent_enabled=latent_enabled[name],
+            shared_projected_inputs=panel_inputs[name])
+    other_panels = {}
+    for entry in summary["runs"]:
+        name = entry["name"]
+        other_panels[name] = {
+            panel: _replay_visible_panel(directory, name, panel, corpus["splits"][panel],
+                                         checkpoint_pins[name], entry["scores"][panel],
+                                         latent_enabled=latent_enabled[name],
+                                         shared_projected_inputs=panel_inputs[name])
+            for panel in ("heldout", "regression", "tuning")
+        }
+    transfer = {name: dataset_transfer(directory, name, corpus["splits"]["oov"],
+                                       checkpoint_sha256=checkpoint_pins[name],
+                                       latent_enabled=latent_enabled[name],
+                                       shared_projected_inputs=panel_inputs[name]) for name in models}
+    if prepared_fit is not None:
+        for panel, commitments in prepared_fit["evaluation_panels"].items():
+            require(digest(projected_inputs[panel]) == commitments["latent_sha256"],
+                    "saved projected inputs differ from prepared evaluation: " + panel)
+            require(digest(raw_inputs[panel]) == commitments["raw_latent_sha256"],
+                    "saved raw latent inputs differ from prepared evaluation: " + panel)
     by_arm, comparisons, sensitivity = {}, {}, {}
     for arm in ARMS:
         records = [{"seed": seed, **{key: value for key, value in models[f"{arm}-{seed}"].items()
@@ -303,26 +613,36 @@ def summarize(directory, *, corpus_path=None, target_path=None):
             **paired(models[f"{left}-{seed}"], models[f"{right}-{seed}"])} for seed in plan["seeds"]]
     replay = [{"seed": seed, **paired(models["existing_source"], models[f"source_ce-{seed}"])}
               for seed in plan["seeds"]]
-    for arm in ("hybrid_ce", "hybrid_facets"):
-        for seed in plan["seeds"]:
-            name = f"{arm}-{seed}"
-            sensitivity[name] = {}
-            for control in CONTROLS:
-                controlled = model_metrics(directory, name, "challenge-" + control + ".json", challenge, targets)
-                sensitivity[name][control] = {"control_metrics": {k: v for k, v in controlled.items() if k != "rows"},
-                    "normal_to_control": paired(models[name], controlled)}
-    sensitivity["existing_latent"] = {}
-    for control in ("zero_latent", "rotated_latent"):
-        controlled = model_metrics(directory, "existing_latent", "challenge-" + control + ".json", challenge, targets)
-        sensitivity["existing_latent"][control] = {
-            "control_metrics": {k: v for k, v in controlled.items() if k != "rows"},
-            "normal_to_control": paired(models["existing_latent"], controlled)}
+    zero_digests = [digest([0.0] * dimension)] * len(challenge)
+    for name, enabled in latent_enabled.items():
+        if not enabled and name != "existing_latent":
+            continue
+        normal = normal_vectors[name]
+        # Rotation precedes batching, so only the inputs move relative to the
+        # complete source order. The latent baseline receives unprojected inputs.
+        expected_vectors = {
+            "zero_latent": zero_digests,
+            "rotated_latent": normal[1:] + normal[:1],
+            "disabled_latent": normal,
+            "unprojected_latent": normal_vectors["existing_latent"],
+            "raw_embedding": embedding_digests,
+        }
+        sensitivity[name] = {}
+        for control in CONTROLS if enabled else ("zero_latent", "rotated_latent"):
+            controlled, _ = _challenge_metrics(
+                directory, name, "challenge-" + control + ".json", challenge, targets,
+                checkpoint_sha256=checkpoint_pins[name], control=control, latent_enabled=enabled,
+                expected_latent_digests=expected_vectors[control])
+            sensitivity[name][control] = {
+                "control_metrics": {k: v for k, v in controlled.items() if k != "rows"},
+                "normal_to_control": paired(models[name], controlled)}
     step_counts = {f"{r['arm']}-{r['seed']}": r["optimizer_steps"] for r in frozen}
     return {"schema": "legal-decoder-comparison-summary/v1", "inputs": {
-            "summary": reference(directory / "summary.json"), "plan": reference(directory / "plan.json"),
-            "frozen_heads": reference(directory / "frozen-heads.json"), "corpus": reference(corpus_path),
-            "sealed_targets": reference(target_path)},
+            **frozen_inputs, "corpus": corpus_ref, "sealed_targets": target_ref},
         "frozen_checkpoints_verified_before_reference_access": True,
+        "declared_frozen_fit_commitments_matched": plan.get("schema") in (LEGACY_PRODUCER_SCHEMA, PRODUCER_SCHEMA),
+        "prepared_fitting_inputs_verified": prepared_fit is not None,
+        "prepared_evaluation_inputs_verified": prepared_fit is not None,
         "challenge_count": len(challenge), "family_group_count": len({r["family_group"] for r in challenge}),
         "actor_action_group_count": len({r["actor_action_group"] for r in challenge}),
         "training_steps": step_counts, "requested_steps_per_branch": plan["new_steps_per_arm"],
@@ -335,7 +655,7 @@ def summarize(directory, *, corpus_path=None, target_path=None):
             "label_scope": "authored synthetic object swaps and qualifier compositions; no independently reviewed statutory labels",
             "data_comparison": "original source vs continued source includes both extra optimizer updates and new development data; neither contribution is isolated",
             "loss_comparison": "facet-balanced vs token CE within the same enabled/disabled latent branch and seed",
-            "architecture_comparison": "enabled vs disabled latent residual within the same loss and seed; verify matched optimizer counts",
+            "architecture_comparison": "enabled vs disabled latent residual within the same loss and seed; verify matched optimizer counts and projected input digests",
             "saved_baseline_comparison": "old source and latent models have different training data, capacity and vocabularies; raw old-model scores do not isolate architecture",
             "inherited_parameters": "entire source decoder plus frozen learned latent residual projection; latent GRU and output head are not fused",
             "latent_input_scope": "published Legal384 learned projection includes source parser features; raw-embedding and unprojected-latent interventions occur at inference only",

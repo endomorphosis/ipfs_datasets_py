@@ -20,13 +20,13 @@ import math
 import threading
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from enum import Enum
 from typing import Any, Final, Optional
 
 from ...logic.integration.reasoning.legal_ir_learned_guidance import (
-    TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION,
     TrustedFeedbackAblationEvidence,
+    _trusted_feedback_sample_ids,
 )
 from ...logic.integration.reasoning.legal_ir_proof_feedback import (
     LEGAL_IR_PROOF_FEEDBACK_SCHEMA_VERSION,
@@ -247,11 +247,32 @@ class TrustedFeedbackTrainer:
         step = self.config.learning_rate if learning_rate is None else float(learning_rate)
         if not math.isfinite(step) or step < 0.0 or step > self.config.maximum_learning_rate:
             raise ValueError("learning_rate is outside the trusted-feedback bound")
-        ablation, ablation_allowed = _ablation_gate(ablation_evidence)
-        holdout_ids = {str(value) for value in ablation.get("heldout_sample_ids", ()) if str(value)}
-        ablation_train_ids = {
-            str(value) for value in ablation.get("training_sample_ids", ()) if str(value)
-        }
+        ablation, holdout_ids, ablation_train_ids = _ablation_gate(ablation_evidence)
+        expected_state = None
+        if self.config.require_ablation and ablation_train_ids and (
+            str(ablation.get("ablation_id", "")).startswith("lir-proof-feedback-causal-ablation-")
+            or {"trial", "arm_results", "report_schema_version", "baseline_state_sha256"} & ablation.keys()
+        ):
+            # Import here because the comparison itself trains isolated clones.
+            from .proof_feedback_ablation import _replay_for_update
+
+            try:
+                items = deepcopy(items)
+                selected = {key: deepcopy(samples_by_id[key]) for key in ablation_train_ids}
+                matched = (
+                    len(items) <= int(self.config.max_updates_per_batch)
+                    and _replay_for_update(
+                        ablation, items, selected, learning_rate=step,
+                        version_fingerprint=self.expected_version_fingerprint,
+                    )
+                )
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+                matched = False
+            if matched:
+                samples_by_id = selected
+                expected_state = ablation["baseline_state_sha256"]
+            else:
+                ablation_train_ids = None
         counts = {
             "applied_count": 0,
             "duplicate_count": 0,
@@ -319,7 +340,7 @@ class TrustedFeedbackTrainer:
                     block("missing_sample_count", "referenced_sample_missing")
                     continue
                 partition = _partition(item, proof_record, guard_layers=guard_layers)
-                if partition == ProofFeedbackPartition.HOLDOUT.value or sample_id in holdout_ids:
+                if partition == ProofFeedbackPartition.HOLDOUT.value or sample_id in (holdout_ids or ()):
                     counts["holdout_count"] += 1
                     block("guardrail_blocked_count", "holdout_feedback_isolation")
                     continue
@@ -346,16 +367,16 @@ class TrustedFeedbackTrainer:
                 if not enabled:
                     block("guardrail_blocked_count", "production_weight_writes_disabled")
                     continue
-                if self.config.require_ablation and not ablation_allowed:
+                if holdout_ids is None:
                     block("guardrail_blocked_count", "heldout_ablation_not_passed")
                     continue
-                if (
-                    self.config.require_ablation
-                    and ablation_train_ids
-                    and sample_id not in ablation_train_ids
-                ):
-                    block("guardrail_blocked_count", "sample_not_covered_by_ablation")
-                    continue
+                if self.config.require_ablation:
+                    if ablation_train_ids is None:
+                        block("guardrail_blocked_count", "heldout_ablation_not_passed")
+                        continue
+                    if sample_id not in ablation_train_ids:
+                        block("guardrail_blocked_count", "sample_not_covered_by_ablation")
+                        continue
                 if step <= 0.0:
                     block("guardrail_blocked_count", "learning_rate_disabled")
                     continue
@@ -370,13 +391,26 @@ class TrustedFeedbackTrainer:
                     if feedback_id in self.autoencoder.state.applied_leanstral_guidance_ids:
                         block("duplicate_count", "duplicate_feedback")
                         continue
-                    snapshot = self.autoencoder.state.copy()
+                    if (
+                        expected_state is not None
+                        and self.autoencoder.state.generalizable_copy().state_identity() != expected_state
+                    ):
+                        block("guardrail_blocked_count", "ablation_baseline_mismatch")
+                        continue
                     sample = samples_by_id[sample_id]
+                    if (
+                        proof_record is None
+                        and self.config.require_ablation
+                        and not _feedback_sample_matches(sample_id, sample, (item, *guard_layers))
+                    ):
+                        block("guardrail_blocked_count", "ablation_sample_identity_mismatch")
+                        continue
+                    snapshot = self.autoencoder.state.copy()
                     if proof_record is not None:
                         bound_sample_id = (target.sample_id if type(target) is ProofFeedbackTrainingTarget
                                            else proof_record.obligation_id)
                         if (sample_id != bound_sample_id
-                                or not _proof_feedback_sample_matches(sample_id, sample, (item, *guard_layers))):
+                                or not _feedback_sample_matches(sample_id, sample, (item, *guard_layers))):
                             block("guardrail_blocked_count", "proof_feedback_sample_mismatch")
                             continue
                         if type(target) is not ProofFeedbackTrainingTarget or not target.matches(proof_record):
@@ -426,7 +460,13 @@ class TrustedFeedbackTrainer:
                     ):
                         block("guardrail_blocked_count", "proof_feedback_current_target_mismatch")
                         continue
+                    # One receipt can cover a sequence of matched updates. Compare
+                    # each later transaction with our own last committed result.
+                    if expected_state is not None:
+                        next_state = self.autoencoder.state.generalizable_copy().state_identity()
                     transaction.commit()
+                    if expected_state is not None:
+                        expected_state = next_state
                 except Exception:
                     if transaction is not None and not transaction.active:
                         # A closing error after ownership was released cannot
@@ -685,8 +725,15 @@ def _normalize_feedback(
             item = {}
         else:
             item = {str(key): child for key, child in value.items()}
-            raw_record = item.pop("proof_feedback_record", None)
-        nested = item.get("guidance") or item.get("feedback")
+            if "proof_feedback_record" in item:
+                raw_record = item.pop("proof_feedback_record")
+                if raw_record is None:
+                    return {}, None, ()
+        guidance, feedback = item.get("guidance"), item.get("feedback")
+        if isinstance(guidance, Mapping) and isinstance(feedback, Mapping) and guidance and feedback:
+            # One atomic update must have a single nested learning payload.
+            return {}, None, ()
+        nested = guidance or feedback
         if isinstance(nested, Mapping):
             envelope = item
             item = {str(key): child for key, child in nested.items()}
@@ -770,7 +817,7 @@ def _feedback_id(
 _FEEDBACK_SAMPLE_ID_FIELDS = ("sample_id", "training_sample_id", "legal_sample_id")
 
 
-def _proof_feedback_sample_matches(
+def _feedback_sample_matches(
     selected_id: str,
     sample: Any,
     layers: Sequence[Mapping[str, Any]],
@@ -991,40 +1038,45 @@ def _atom(value: Any) -> str:
 
 def _ablation_gate(
     evidence: TrustedFeedbackAblationEvidence | Mapping[str, Any] | None,
-) -> tuple[dict[str, Any], bool]:
+) -> tuple[dict[str, Any], frozenset[str] | None, frozenset[str] | None]:
+    """Return the retained evidence, forbidden holdout IDs and approved TRAIN IDs."""
     if evidence is None:
-        return {}, False
-    payload = (
-        evidence.to_dict()
-        if isinstance(evidence, TrustedFeedbackAblationEvidence)
-        else dict(evidence)
-    )
-    if str(payload.get("schema_version") or "") != TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION:
-        return _json_ready(payload), False
+        return {}, frozenset(), None
+    if isinstance(evidence, TrustedFeedbackAblationEvidence):
+        # A typed diagnostic may contain absent rosters or malformed numbers.
+        # Do not let serialization coerce them into apparently valid claims.
+        if not evidence.production_writes_allowed:
+            try:
+                diagnostic = evidence.to_dict()
+            except (TypeError, ValueError, OverflowError, AttributeError):
+                diagnostic = vars(evidence)
+            return _json_ready(diagnostic), _trusted_feedback_sample_ids(evidence.heldout_sample_ids), None
+        payload = evidence.to_dict()
+    else:
+        from .proof_feedback_ablation import ProofFeedbackAblationReport
+
+        payload = deepcopy(
+            evidence.to_dict() if type(evidence) is ProofFeedbackAblationReport else dict(evidence)
+        )
+    heldout_ids = _trusted_feedback_sample_ids(payload.get("heldout_sample_ids", ()))
+    retained = _json_ready(payload)
+    # Validate the declared evidence, never its serialized convenience flags.
+    # The richer report repeats the same fields for older consumers.
+    names = tuple(item.name for item in fields(TrustedFeedbackAblationEvidence))
     try:
-        improvement = float(payload.get("heldout_improvement"))
-        minimum = float(payload.get("minimum_improvement"))
-    except (TypeError, ValueError):
-        return _json_ready(payload), False
-    heldout_ids = {str(value) for value in payload.get("heldout_sample_ids", ()) if str(value)}
-    training_ids = {str(value) for value in payload.get("training_sample_ids", ()) if str(value)}
-    recomputed = (
-        bool(payload.get("holdout_id"))
-        and bool(heldout_ids)
-        and not heldout_ids.intersection(training_ids)
-        and _truth(payload.get("fixed_sample_set")) is True
-        and _truth(payload.get("holdout_isolated")) is True
-        and math.isfinite(improvement)
-        and math.isfinite(minimum)
-        and improvement > 0.0
-        and improvement >= max(0.0, minimum)
-        and _truth(payload.get("source_copy_guard_passed")) is True
-        and _truth(payload.get("symbolic_validity_guard_passed")) is True
-        and _truth(payload.get("metric_guardrails_passed")) is True
-        and not payload.get("block_reasons")
-    )
-    # Never trust a serialized convenience boolean without recomputing the gate.
-    return _json_ready(payload), bool(recomputed)
+        projection = {name: payload[name] for name in names}
+        receipt = TrustedFeedbackAblationEvidence(**projection)
+        if not receipt.production_writes_allowed:
+            return retained, heldout_ids, None
+        if "trusted_feedback_ablation_evidence" in payload:
+            nested = payload["trusted_feedback_ablation_evidence"]
+            if not isinstance(nested, Mapping) or proof_feedback_content_digest(
+                {name: nested[name] for name in names}
+            ) != proof_feedback_content_digest(projection):
+                return retained, heldout_ids, None
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return retained, heldout_ids, None
+    return retained, heldout_ids, _trusted_feedback_sample_ids(receipt.training_sample_ids)
 
 
 def _json_ready(value: Any) -> Any:

@@ -11,8 +11,8 @@ import re
 
 from ..TDFOL.compiler_repairs import parse_temporal_deadline
 from .extended_contracts import (
-    DefinitionV2, EffectiveFrom, ExtendedDeadlineLegalIR, ExtendedEffectiveDateLegalIR,
-    ExtendedLegalIR, MAX_STATEMENTS, NormV2, PolicyV2,
+    DefinitionV2, EffectiveFrom, EffectiveThrough, ExtendedDeadlineLegalIR,
+    ExtendedEffectiveDateLegalIR, ExtendedLegalIR, MAX_STATEMENTS, NormV2, PolicyV2,
 )
 from .extended_decompiler import (
     EFFECTIVE_DATE_PROSE_PROFILE, EXTENDED_REALIZER_PROFILE, MAX_RENDERED_UTF8_BYTES,
@@ -21,7 +21,7 @@ from .extended_decompiler import (
 )
 
 _DEADLINE_CLAUSE = re.compile(r"[^.;]+")
-_EFFECTIVE_FROM_CLAUSE = re.compile(r"effective from ([0-9]{4}-[0-9]{2}-[0-9]{2})(?=[.;]|$)")
+_EFFECTIVE_DATE_CLAUSE = re.compile(r"effective (from|through) ([0-9]{4}-[0-9]{2}-[0-9]{2})(?=[.;]|$)")
 
 
 class _ClauseReader:
@@ -54,10 +54,11 @@ class _ClauseReader:
         return deadline
 
     def effective_date_atom(self):
-        match = _EFFECTIVE_FROM_CLAUSE.match(self.text, self.position)
+        match = _EFFECTIVE_DATE_CLAUSE.match(self.text, self.position)
         if match is None:
             return self.temporal_atom()
-        effective = EffectiveFrom(match[1])
+        boundary = EffectiveFrom if match[1] == "from" else EffectiveThrough
+        effective = boundary(match[2])
         self.position = match.end()
         return effective
 

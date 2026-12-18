@@ -34,6 +34,19 @@ def _atoms(value: object, *, nonempty: bool = False) -> None:
         _atom(atom)
 
 
+def _effective_date(value, boundary: str) -> date:
+    error_message = f"{boundary} must be an exact ISO civil date"
+    if type(value) is not str or len(value) != 10:
+        raise ValueError(error_message)
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError as error:
+        raise ValueError(error_message) from error
+    if parsed.isoformat() != value:
+        raise ValueError(error_message)
+    return parsed
+
+
 @dataclass(frozen=True, slots=True)
 class EffectiveFrom:
     """An explicit source-supported civil start date, without applicability proof."""
@@ -41,20 +54,27 @@ class EffectiveFrom:
     effective_from: str
 
     def __post_init__(self):
-        if type(self.effective_from) is not str or len(self.effective_from) != 10:
-            raise ValueError("effective-from must be an exact ISO civil date")
-        try:
-            parsed = date.fromisoformat(self.effective_from)
-        except ValueError as error:
-            raise ValueError("effective-from must be an exact ISO civil date") from error
-        if parsed.isoformat() != self.effective_from:
-            raise ValueError("effective-from must be an exact ISO civil date")
+        _effective_date(self.effective_from, "effective-from")
 
     def has_started_on(self, on_date: date) -> bool:
-        EffectiveFrom.__post_init__(self)
         if type(on_date) is not date:
             raise ValueError("effective-from comparison requires an exact civil date")
-        return on_date >= date.fromisoformat(self.effective_from)
+        return on_date >= _effective_date(self.effective_from, "effective-from")
+
+
+@dataclass(frozen=True, slots=True)
+class EffectiveThrough:
+    """An explicitly inclusive civil end date in authored controlled prose."""
+
+    effective_through: str
+
+    def __post_init__(self):
+        _effective_date(self.effective_through, "effective-through")
+
+    def has_not_ended_on(self, on_date: date) -> bool:
+        if type(on_date) is not date:
+            raise ValueError("effective-through comparison requires an exact civil date")
+        return on_date <= _effective_date(self.effective_through, "effective-through")
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +126,7 @@ class NormV2:
     scope: tuple[str, ...] = ()
     conditions: tuple[str, ...] = ()
     exceptions: tuple[str, ...] = ()
-    temporal: tuple[str | TemporalDeadline | EffectiveFrom, ...] = ()
+    temporal: tuple[str | TemporalDeadline | EffectiveFrom | EffectiveThrough, ...] = ()
     kind: str = field(default="norm", init=False)
 
     def __post_init__(self):
@@ -118,19 +138,26 @@ class NormV2:
             _atoms(value)
         if type(self.temporal) is not tuple or len(self.temporal) > MAX_STATEMENTS:
             raise ValueError("IR temporal collections must be bounded immutable tuples")
-        effective_dates = 0
+        effective_from = effective_through = None
         for temporal in self.temporal:
             if type(temporal) is str:
                 _atom(temporal)
             elif type(temporal) is EffectiveFrom:
                 EffectiveFrom.__post_init__(temporal)
-                effective_dates += 1
-            else:
-                if type(temporal) is not TemporalDeadline:
-                    raise ValueError("literal temporal atom, typed deadline or effective-from required")
+                if effective_from is not None:
+                    raise ValueError("a norm may have at most one explicit effective-from date")
+                effective_from = temporal.effective_from
+            elif type(temporal) is EffectiveThrough:
+                EffectiveThrough.__post_init__(temporal)
+                if effective_through is not None:
+                    raise ValueError("a norm may have at most one explicit effective-through date")
+                effective_through = temporal.effective_through
+            elif type(temporal) is TemporalDeadline:
                 TemporalDeadline.__post_init__(temporal)
-        if effective_dates > 1:
-            raise ValueError("a norm may have at most one explicit effective-from date")
+            else:
+                raise ValueError("literal temporal atom, typed deadline or typed effective date required")
+        if effective_from is not None and effective_through is not None and effective_from > effective_through:
+            raise ValueError("effective-from date must not follow effective-through date")
 
 
 _KINDS = {"definition": DefinitionV2, "policy": PolicyV2, "norm": NormV2}
@@ -157,10 +184,10 @@ class ExtendedLegalIR:
             if type(statement) is NormV2:
                 if any(type(temporal) is TemporalDeadline for temporal in statement.temporal):
                     has_deadline = True
-                if any(type(temporal) is EffectiveFrom for temporal in statement.temporal):
+                if any(type(temporal) in (EffectiveFrom, EffectiveThrough) for temporal in statement.temporal):
                     has_effective_date = True
         if has_effective_date != (self.schema == EFFECTIVE_DATE_IR_SCHEMA):
-            raise ValueError("effective-from inventory differs from the selected IR schema")
+            raise ValueError("effective-date inventory differs from the selected IR schema")
         if self.schema != EFFECTIVE_DATE_IR_SCHEMA and has_deadline != (self.schema == EXTENDED_DEADLINE_IR_SCHEMA):
             raise ValueError("typed deadline inventory differs from the selected IR schema")
 
@@ -205,6 +232,9 @@ class ExtendedLegalIR:
                     elif (ir_kind is ExtendedEffectiveDateLegalIR and type(item) is dict
                           and set(item) == {"effective_from"}):
                         temporal.append(EffectiveFrom(item["effective_from"]))
+                    elif (ir_kind is ExtendedEffectiveDateLegalIR and type(item) is dict
+                          and set(item) == {"effective_through"}):
+                        temporal.append(EffectiveThrough(item["effective_through"]))
                     else:
                         temporal.append(TemporalDeadline.from_dict(item))
                 arguments["temporal"] = tuple(temporal)
@@ -221,6 +251,6 @@ class ExtendedDeadlineLegalIR(ExtendedLegalIR):
 
 @dataclass(frozen=True, slots=True)
 class ExtendedEffectiveDateLegalIR(ExtendedLegalIR):
-    """The surface IR with an explicit effective-from; deadlines may coexist."""
+    """The surface IR with an explicit civil start or end; deadlines may coexist."""
 
     schema: ClassVar[str] = EFFECTIVE_DATE_IR_SCHEMA

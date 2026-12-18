@@ -28,6 +28,7 @@ from .hammer import (
     HammerGoal,
     HammerPipeline,
     HammerPremise,
+    HammerProofReconstructor,
     HammerResult,
     HammerStatus,
     PremiseSelection,
@@ -314,11 +315,24 @@ _ROUTES: tuple[tuple[ProofRouteStage, str], ...] = (
 )
 
 
-def _require_matching_goal(obligation: LegalIRProofObligation, goal: HammerGoal) -> None:
-    """Check the evidence before it can enter another route or receive a receipt."""
+def _native_goal_identity(goal: HammerGoal) -> tuple[str, str, str, str]:
+    """Use the same proposition and imports that the reconstructor will submit."""
+    system = str(goal.itp_system)
+    imports = HammerProofReconstructor._lean_imports(goal) if system.strip().lower() == "lean" else ""
+    return system, str(goal.name), HammerProofReconstructor._itp_statement(goal), imports
+
+
+def _require_matching_goal(
+    obligation: LegalIRProofObligation,
+    goal: HammerGoal,
+    *,
+    expected_native_goal: Optional[tuple[str, str, str, str]] = None,
+) -> None:
+    """Bind the returned evidence before another stage consumes it."""
     metadata = goal.metadata
     if (
         goal.statement != obligation.statement
+        or not isinstance(metadata, Mapping)
         or metadata.get("obligation_id") not in (None, "", obligation.obligation_id)
         or (obligation.formula_id and any(
             metadata.get(field) not in (None, "", obligation.formula_id)
@@ -333,6 +347,20 @@ def _require_matching_goal(obligation: LegalIRProofObligation, goal: HammerGoal)
         )
     ):
         raise ValueError("returned proof does not match the selected obligation")
+    observed = _native_goal_identity(goal)
+    system, _, proposition, imports = observed
+    declared = HammerGoal(obligation.statement, metadata=obligation.metadata)
+    if (
+        (expected_native_goal is not None and observed != expected_native_goal)
+        or proposition != HammerProofReconstructor._itp_statement(declared)
+        or (obligation.metadata.get("itp_system") and system != str(obligation.metadata["itp_system"]))
+        or (
+            system.strip().lower() == "lean"
+            and obligation.metadata.get("lean_imports")
+            and imports != HammerProofReconstructor._lean_imports(declared)
+        )
+    ):
+        raise ValueError("returned proof does not match the selected obligation's native goal")
 
 
 class LegalIRProofRouter:
@@ -367,16 +395,21 @@ class LegalIRProofRouter:
         formula_id = obligation.formula_id or ""
         if goal.statement != statement:
             raise ValueError("proof goal does not match the selected obligation statement")
-        # Keep the selected pins separate from all callback-owned mappings.
-        obligation = replace(obligation, metadata=dict(obligation.metadata))
-        goal = replace(goal, metadata=dict(goal.metadata))
-        for field in ("document_hash", "triple_index"):
-            if field in obligation.metadata:
-                goal.metadata.setdefault(field, obligation.metadata[field])
-        _require_matching_goal(obligation, goal)
-        graph_document_hashes = _selected_graph_document_hashes((obligation,))
         started = self._clock()
+        # Capture the selected document and edge independently of route callbacks.
+        obligation = replace(obligation, metadata=dict(obligation.metadata))
+        graph_document_hashes = _selected_graph_document_hashes((obligation,))
         _require_graph_document_hashes(graph_document_hashes, sample_or_document)
+        goal = replace(goal, metadata=dict(goal.metadata))
+        for key in ("document_hash", "triple_index"):
+            if key in obligation.metadata:
+                goal.metadata.setdefault(key, obligation.metadata[key])
+        expected_native_goal = _native_goal_identity(goal)
+
+        def check_goal(candidate: HammerGoal) -> None:
+            _require_matching_goal(obligation, candidate, expected_native_goal=expected_native_goal)
+
+        check_goal(goal)
         total_deadline = started + self.policy.total_timeout_seconds
         attempts: list[ProofRouteAttempt] = []
         best: Optional[ProofRouteOutcome] = None
@@ -426,7 +459,7 @@ class LegalIRProofRouter:
                 continue
 
             if portfolio_result is not None:
-                _require_matching_goal(obligation, portfolio_result.goal)
+                check_goal(portfolio_result.goal)
             request = ProofRouteRequest(
                 obligation=replace(obligation, metadata=dict(obligation.metadata)),
                 goal=replace(goal, metadata=dict(goal.metadata)),
@@ -451,13 +484,14 @@ class LegalIRProofRouter:
                     reason=f"{type(exc).__name__}: {exc}",
                 )
             _require_graph_document_hashes(graph_document_hashes, sample_or_document)
+            check_goal(goal)
             # A successful reconstruction can be a bare Boolean. Check its
             # input as well as any returned proof before recording success.
-            _require_matching_goal(obligation, request.goal)
+            check_goal(request.goal)
             if portfolio_result is not None:
-                _require_matching_goal(obligation, portfolio_result.goal)
+                check_goal(portfolio_result.goal)
             if outcome.hammer_result is not None:
-                _require_matching_goal(obligation, outcome.hammer_result.goal)
+                check_goal(outcome.hammer_result.goal)
             route_finished = self._clock()
             elapsed = max(0.0, route_finished - route_started)
             post_cancellation = self._cancellation_reason(
@@ -541,8 +575,10 @@ class LegalIRProofRouter:
             "proof_route_trust_level": trust.name.lower(),
             "proof_route_required_trust": self.policy.required_trust.name.lower(),
         }
-        _require_matching_goal(obligation, final_hammer.goal)
+        if status == ProofRouteStatus.PROVED and final_hammer.goal.statement != statement:
+            raise ValueError("proved goal changed during routing")
         _require_graph_document_hashes(graph_document_hashes, sample_or_document)
+        check_goal(final_hammer.goal)
         final_hammer.metadata.update(route_metadata)
         return LegalIRProofRouteResult(
             obligation_id=obligation.obligation_id,

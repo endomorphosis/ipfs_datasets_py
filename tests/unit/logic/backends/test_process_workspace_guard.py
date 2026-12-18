@@ -49,7 +49,9 @@ def no_shared_owner_and_only_explicit_python_launches(monkeypatch):
         assert command[1] == '-c', command
         assert kwargs.get('shell') is False
         return original(argv, *args, **kwargs)
-    monkeypatch.setattr(subprocess, 'Popen', denied)
+    # Owned runs require the executor and the current Popen owner to agree.
+    # Both references still enforce this fixture's Python-only launch checks.
+    monkeypatch.setattr(subprocess, 'Popen', python_only)
     monkeypatch.setitem(module.SubprocessExecutor.__init__.__kwdefaults__, 'popen', python_only)
 
 

@@ -145,18 +145,27 @@ def build_review_subject(graph, context_packet, dependency_manifest, *, expected
     completeness of the supplied graph, never exhaustive legal dependencies.
     """
     for value in (expected_graph_sha256, expected_context_sha256, expected_manifest_sha256): _sha(value)
-    require(digest(graph) == expected_graph_sha256 and digest(context_packet) == expected_context_sha256,
+    graph_bytes, context_bytes = wire(graph), wire(context_packet)
+    require(hashlib.sha256(graph_bytes).hexdigest() == expected_graph_sha256
+            and hashlib.sha256(context_bytes).hexdigest() == expected_context_sha256,
             "independently pinned graph or context differs")
+    graph, context_packet = json.loads(graph_bytes), json.loads(context_bytes)
+    # Resolve the caller's selection before replaying the graph or context.
+    # The manifest validator returns a newly reconstructed dependency graph.
+    require(type(required_dependency_ids) is list, "independent required dependency population differs")
+    selected_ids = wire(required_dependency_ids)
+    manifest = dependencies.validate_dependency_manifest(dependency_manifest,
+        expected_manifest_sha256=expected_manifest_sha256)
     ast = graphs.graph_to_ast(graph)
+    reachable, artifacts = _closure(manifest, graph["graph_id"], expected_graph_sha256)
+    require(selected_ids == wire(reachable),
+            "independent required dependency population differs")
     require(type(raw_html) is bytes and len(raw_html) <= MAX_BYTES, "bounded exact rawHTML bytes required")
     source = graphs.bind_source_occurrence(document, raw_html, selector=graph["source"]["selector"],
                                           document_revision=graph["source"]["document_revision"])
     require(wire(source) == wire(graph["source"]), "graph source differs from original document")
     contexts.validate_context_packet(context_packet, document, raw_html,
         expected_selector=source["selector"], dependency_requests=context_dependency_requests)
-    manifest = dependencies.validate_dependency_manifest(dependency_manifest,
-        expected_manifest_sha256=expected_manifest_sha256)
-    reachable, artifacts = _closure(manifest, graph["graph_id"], expected_graph_sha256)
     declared_refs = [{"origin": "/dependency_refs/" + str(i), "reference": deepcopy(ref)}
                      for i, ref in enumerate(graph["dependency_refs"])]
     for index, assertion in enumerate(graph["assertions"]):
@@ -164,8 +173,6 @@ def build_review_subject(graph, context_packet, dependency_manifest, *, expected
                               "reference": deepcopy(ref)}
                              for i, ref in enumerate(assertion["declaration"]["dependency_refs"]))
     _check_declared_dependencies(declared_refs, reachable, artifacts)
-    require(type(required_dependency_ids) is list and wire(required_dependency_ids) == wire(reachable),
-            "independent required dependency population differs")
     body = {"schema": SUBJECT_SCHEMA, "graph_id": graph["graph_id"], "graph_sha256": expected_graph_sha256,
         "ast_sha256": digest(ast), "source_binding_sha256": source["source_binding_sha256"],
         "source_occurrence_id": source["selector"]["occurrence_id"], "source_text_sha256": source["selector"]["text_sha256"],
@@ -227,6 +234,63 @@ def _trust(registry, policy, expected_registry_sha256, expected_policy_sha256, *
         revoked[row["principal_id"]] = row["revoked_at_utc"]
     require(registry["mode"] != "unavailable" or not keys, "unavailable trust cannot contain keys")
     return keys, revoked
+
+
+def _current_trust_veto(original_registry, original_policy, original_registry_sha256, reviews, trust, *,
+                        evaluation_text, action, audience, allow_original_registry=True):
+    """Apply a separately pinned trust observation to previously verified claims."""
+    trust_fields = {"registry", "policy", "expected_registry_sha256", "expected_policy_sha256"}
+    _closed(trust, trust_fields, "current endpoint trust")
+    registry_pin, policy_pin = trust["expected_registry_sha256"], trust["expected_policy_sha256"]
+    current_registry, current_policy = trust["registry"], trust["policy"]
+    keys, revoked = _trust(current_registry, current_policy, registry_pin, policy_pin,
+                           action=action, audience=audience)
+    require(current_registry["process_id"] == original_registry["process_id"]
+          and current_registry["mode"] == original_registry["mode"]
+          and current_policy["policy_id"] == original_policy["policy_id"],
+          "current endpoint trust process, mode or policy identity differs")
+    generations = ("generation", "revocation_generation")
+    require(all(current_registry[k] >= original_registry[k] for k in generations)
+          and (any(current_registry[k] > original_registry[k] for k in generations)
+               or (allow_original_registry and registry_pin == original_registry_sha256)),
+          "current endpoint trust registry is not a comparable generation")
+
+    evaluation = _time(evaluation_text)
+    reasons = set()
+    for name, value in (("registry", current_registry), ("policy", current_policy)):
+        start, end = _interval(value)
+        if not start <= evaluation < end:
+            reasons.add("current_trust_" + name + "_not_current")
+
+    original_keys = {key["key_id"]: key for key in original_registry["keys"]}
+    for review in reviews:
+        key = keys.get(review["key_id"])
+        issued = _time(review["issued_at_utc"])
+        if (evaluation - issued).total_seconds() > current_policy["max_review_age_seconds"]:
+            reasons.add("current_trust_review_age_exceeded")
+        if key is None:
+            reasons.add("current_trust_key_missing")
+            continue
+        original_key = original_keys.get(review["key_id"])
+        if original_key is None or any(key[field] != original_key[field]
+                for field in ("principal_id", "signer_did", "public_key_hex")):
+            reasons.add("current_trust_key_identity_differs")
+        if review["role"] not in key["roles"]:
+            reasons.add("current_trust_review_role_withdrawn")
+        if review["subject"]["scope_id"] not in key["scope_ids"]:
+            reasons.add("current_trust_review_scope_withdrawn")
+        start, end = _interval(key)
+        if not start <= evaluation < end:
+            reasons.add("current_trust_key_not_current")
+        if key["revoked_at_utc"] is not None and _time(key["revoked_at_utc"]) <= evaluation:
+            reasons.add("current_trust_key_revoked")
+        principal_revocation = revoked.get(review["principal_id"])
+        if principal_revocation is not None and _time(principal_revocation) <= evaluation:
+            reasons.add("current_trust_principal_revoked")
+
+    return {"input_sha256": digest(trust), "registry_sha256": registry_pin,
+            "policy_sha256": policy_pin, "evaluation_time_utc": evaluation_text,
+            "blockers": sorted(reasons), "registry_freshness_authenticated": False}
 
 
 def _verify_signature(review, key):

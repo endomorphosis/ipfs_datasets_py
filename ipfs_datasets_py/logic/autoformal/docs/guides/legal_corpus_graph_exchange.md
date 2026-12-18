@@ -68,6 +68,20 @@ requires a separately specified profile and explicit dependency accounting.
 Parquet exchange requires the optional `pyarrow` dependency. Missing dependencies
 produce an explicit failure; no network installation or model loading occurs.
 
+### Reading and publishing a consistent bundle
+
+The reader records the manifest and payload identities while checking
+their bytes. It checks the identities and file set again after Parquet
+decoding. A replacement with equal bytes still invalidates that read.
+
+Use a fresh private directory for each export. The writer rechecks the
+files it created and publishes the open manifest inode with a hard link
+through Linux `/proc/self/fd`. It then reopens the whole bundle against
+the expected digest and checks the published files before returning.
+Keep earlier bundles unchanged. The wire format and external manifest
+digest contract are unchanged. These checks detect changes across the
+observed boundaries. They do not lock out concurrent writers.
+
 ## Python API
 
 ```python
@@ -161,6 +175,106 @@ must equal the selected entry CID. A physical package accepted by an
 earlier producer can fail these checks. Keep the original bytes and
 producer identity alongside the refusal.
 
+In the official dual-view V4 profile, the retained law Parquet descriptor
+must name the same repository and immutable revision as the replayed law
+namespace. This check also applies when the exact descriptor-bound bytes
+are reopened at a temporary path. Matching file bytes under two declared
+revisions does not establish that they belong to the same release.
+
+For an official comparison source reviewed in the full normalized view,
+the selector rebuilds the GovInfo source-version record from the pinned
+acquisition descriptor, raw HTML and full view report. The reviewed record
+and the physical selector must agree in both Unicode and UTF-8 coordinates.
+Those coordinates distinguish repeated text in the same view. The URL/SHA
+route requires unique occurrences in both of its separate text views.
+For a source-bound V4 graph, supply the complete signed history as
+`bound_component_inputs` and its independently obtained
+`expected_bound_component_inputs_sha256`. Use the same pair with
+`validate_reviewed_physical_realization_context_v2` and with the shared
+`prepare_reviewed_physical_definition_realization_corpus_v2` and
+`validate_reviewed_physical_definition_realization_corpus_v2` APIs.
+Keep the history outside the physical request. It retains the existing
+signed-input snapshot bounds, while the physical packet retains its own
+wire and artifact bounds.
+
+Replay checks both input identities and the full physical crosswalk recorded
+in the reviewed declaration. The source-bound project records the history
+commitment and physical bindings and generates conditional Lean text over
+the retained original units. The opening and closing replays use the
+review time pinned by the request. Native execution and proof qualification
+remain separate operations.
+
+The Python entry point `validate_uscode_release_closure_v4` accepts the same
+source input pair. It replays the signed history on opening and closing
+and checks its producer generation after the physical file descriptors
+close. To add `current_review`, supply the independently selected review
+time, original admission trust pins, and current dependency observations.
+A separate `current_source_binding_trust` selection can veto the original
+source-binding claims at that time. The current-review observation and
+optional declared eligibility evidence carry the source history identity and
+input digest.
+
+### Select signed source history on the release command
+
+For physical V4, serialize the history separately with
+`legal_corpus_definition_use_lake_v2.encode_parent_replay_value_v1`. Use the
+SHA-256 of those typed bytes for `HISTORY_FILE_SHA`. Obtain `INPUT_SHA`
+independently from the reviewed input selection. The validator recomputes
+that commitment from the decoded history. The two digests serve different
+purposes.
+
+```sh
+python -m scripts.ops.legal_ir.validate_uscode_corpus_release validate-closure \
+  --profile reviewed-source-use-whole-norm-physical-source-replay/v1 \
+  --request "$REQUEST" --request-sha256 "$REQUEST_SHA" \
+  --bound-component-inputs "$HISTORY" --bound-component-inputs-sha256 "$HISTORY_FILE_SHA" \
+  --bound-component-inputs-commitment-sha256 "$INPUT_SHA" \
+  --current-review "$REVIEW" --current-review-sha256 "$REVIEW_SHA" \
+  --include-declared-eligibility
+```
+
+Supply all three history options together. The command reads a bounded
+regular file through the existing descriptor checks and verifies the pinned
+transport before decoding. The success receipt includes
+`bound_component_inputs_transport_sha256`. Compare
+`closure.bound_component_inputs_sha256` with the reviewed input commitment.
+Keep the source material and review files under their existing custody.
+The optional current review can veto historical claims. A successful local
+
+### Compare a planned modal request with an observed physical project
+
+Pass `modal_planned_request` and its independently selected
+`expected_modal_request_sha256` together to
+`observe_reviewed_source_bound_native_component_v1`. Select
+`reviewed-source-use/v1` and `modal-whole-norm-definition-expansion/v1`
+with the original physical request. Supply the current review and
+independent source, packet, binary and artifact pins as usual.
+
+The observer regenerates the request from the selected definition
+and use. It checks the complete source and import lists, the selected
+declaration and its compiled module, and the declaration's empty
+axiom dependency list. Both the all-times definition and pointwise
+modal congruence remain hypotheses. A matching source proposition
+does not verify the elaborated type. The separate type check must
+compare the two premises and conclusion before proof selection.
+
+### Check viewer and Native observations separately
+replay leaves proof, admission and publication decisions with their owners.
+
+The same closure can bind an independently pinned law viewer receipt
+through its original readback verifier while holding the physical source
+files. The viewer observation is scoped to the law repository. For checked
+Native evidence of the complete source-bound component, call
+`observe_reviewed_source_bound_native_component_v1` with its original handle.
+
+Use the same input pair with the Native physical preflight, build, and
+packet-replay APIs. The joined build receipt uses
+`legal-reviewed-source-bound-physical-definition-realization-native-build/v3`.
+For receipt serialization select `source_bound=True`. Replay checks that the
+receipt, crosswalk context, and current signed history carry the same digest.
+Reopening an observed live result also requires the original issuing thread
+and handle. Native execution requires the existing owned validation route.
+
 The default V1 byte replay still has a separate scope. It cannot certify
 the physical viewer checks. Local physical replay grants no statutory,
 proof, training, publication or remote-readback authority.
@@ -178,6 +292,55 @@ requires the original verified handle on the issuing thread, the complete
 packet, independent compiler and compiled-module pins, and current review
 inputs. Saved JSON cannot replace a live handle. An observed conditional
 build leaves proof qualification pending.
+
+The original definition-expansion profile assumes the source definition at
+the selected time. A permission operator that evaluates its body one step
+later can distinguish predicates that agree at that time. Both
+[retained §7214 drafts](../../../../../docs/autoformalization/evidence/legal-ir-title10-7214-pending-compositions-20261024.json)
+place their candidate `Officer` predicate inside permission, with the
+governing-definition choice still unset.
+
+The nonphysical source-bound V2 path accepts explicit
+`definition_application_profile="modal-whole-norm-definition-expansion/v1"`
+with `instance_identity_profile="reviewed-source-use/v1"`. For a selected
+occurrence inside an obligation, permission or prohibition, the generated
+theorem assumes the original source definition at every time. A second
+premise says that the same modal operator preserves equivalence between
+bodies that agree pointwise. Both premises are theorem arguments. The
+generated project preserves the original operator, argument roles, binder
+scope and selected source paths. Pass the same profile selection through
+preparation, build, receipt serialization and packet replay.
+
+For a physical V4 component the same modal profile is available when the
+request explicitly names it and the caller provides the separate signed
+history with its independent commitment. The default profile still uses
+the definition at the selected time. Keep the same application profile
+through physical replay, the V2 preparation and the V2 validator.
+Changing it after replay invalidates the project.
+
+`source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1`
+identifies the modal physical context. Its project uses
+`reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1`.
+The context records the original request and source identities. The
+manifest binds the context, the original project and the ordered uses.
+In the signed fictional fixture the first use is outside permission.
+The second use is inside permission.
+The generated Lean source explicitly assumes the definition at each
+time and pointwise congruence of permission. A legal interpretation must
+justify both assumptions before applying the theorem. Project preparation
+gives no proof status. Installed verification and incremental reuse of the
+modal physical project remain separate tasks.
+
+To evaluate a newer source-binding trust generation, include
+`current_source_binding_trust` in `current_review`. Supply the separate
+source-binding registry and policy, each with an independent SHA-256 pin.
+The coordinator checks the original source-binding reviewers at the
+requested evaluation time, even when it matches the original review time.
+Revocation, withdrawal of a role or scope, and expiry can veto reuse.
+The observation records the caller-supplied trust digests and discloses
+that registry freshness is unauthenticated. The signed component and
+Native packet keep their original commitments. Calls without this
+selection use the original pinned source-binding trust.
 
 When a reviewer changes a governing definition, keep the prior receipt
 with the prior interpretation. Supply the revised signed inputs and

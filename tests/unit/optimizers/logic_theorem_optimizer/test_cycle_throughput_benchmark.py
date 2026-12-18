@@ -227,6 +227,142 @@ def test_cycle_io_counter_accepts_explicit_zero_in_one_summary(counter: str) -> 
     assert baseline.measurements["io"][f"{counter}_observed"] is True
 
 
+@pytest.mark.parametrize("measurement", [
+    "resources.cpu_occupancy_percent",
+    "resources.cuda_memory_used_bytes",
+    "state.cardinality",
+    "state.state_bytes",
+    "lanes.leanstral.request_count",
+    "lanes.leanstral.startup_seconds",
+    "families.deontic.proof_validity",
+])
+def test_repeat_cannot_borrow_required_evidence_from_another_cycle(measurement):
+    first, second = _summary("cold"), _summary("cold")
+    resource = second["runtime_telemetry"]["resources"]["latest"]
+    state = second["latest_autoencoder_state_telemetry"]
+    if measurement == "resources.cpu_occupancy_percent":
+        resource.pop("cpu_percent")
+    elif measurement == "resources.cuda_memory_used_bytes":
+        resource.pop("gpu_memory_used_bytes")
+    elif measurement == "state.cardinality":
+        second["latest_autoencoder_state_telemetry"] = {"state_file": state["state_file"]}
+    elif measurement == "state.state_bytes":
+        state.pop("state_file")
+    elif measurement == "lanes.leanstral.request_count":
+        second["leanstral"].pop("leanstral_request_count")
+    elif measurement == "lanes.leanstral.startup_seconds":
+        second["leanstral"].pop("leanstral_startup_seconds")
+        second["runtime_telemetry"]["spans"] = [
+            span for span in second["runtime_telemetry"]["spans"] if span["phase"] != "leanstral_startup"
+        ]
+    else:
+        second["legal_ir_view_family_metrics"]["deontic"].pop("hammer_proof_success_rate")
+
+    gap = f"{measurement}.summary[1]"
+    with pytest.raises(BaselineEvidenceError, match=r"summary\[1\]"):
+        build_cycle_throughput_baseline([first, second], cache_state="cold")
+
+    diagnostic = build_cycle_throughput_baseline([first, second], cache_state="cold", strict=False)
+    assert not diagnostic.complete
+    assert diagnostic.to_dict()["completeness"]["missing_measurements"] == [gap]
+    if measurement.startswith("families."):
+        deontic = diagnostic.measurements["family_guardrails"]["deontic"]
+        assert not deontic["complete"]
+        assert deontic["metrics"]["proof_validity"]["value"] == 1.0
+
+
+@pytest.mark.parametrize(("group", "field", "value", "measurement"), [
+    ("io_telemetry", "bytes_read", -1, "io.bytes_read"),
+    ("io_telemetry", "bytes_written", 0.25, "io.bytes_written"),
+    ("hammer", "hammer_attempt_count", -1, "lanes.hammer.attempt_count"),
+    ("codex", "accepted_patch_count", 1.5, "lanes.codex.accepted_patch_count"),
+    ("leanstral", "leanstral_startup_seconds", -2.0, "lanes.leanstral.startup_seconds"),
+    ("leanstral", "leanstral_startup_seconds", True, "lanes.leanstral.startup_seconds"),
+    ("io_telemetry", "bytes_read", "1.00000000000000001", "io.bytes_read"),
+    ("io_telemetry", "bytes_written", "-1e-9999", "io.bytes_written"),
+])
+def test_invalid_repeat_counters_do_not_supply_required_cost_evidence(group, field, value, measurement):
+    first, second = _summary("cold"), _summary("cold")
+    second[group][field] = value
+    if field == "leanstral_startup_seconds":
+        second["runtime_telemetry"]["spans"].append({"phase": "leanstral_startup", "duration_seconds": 2.0})
+    diagnostic = build_cycle_throughput_baseline([first, second], cache_state="cold", strict=False)
+    assert not diagnostic.complete
+    assert diagnostic.to_dict()["completeness"]["missing_measurements"] == [f"{measurement}.summary[1]"]
+
+
+def test_repeat_coverage_can_use_explicit_zero_and_a_local_reuse_observation():
+    first, second = _summary("warm"), _summary("warm")
+    first["leanstral"]["leanstral_reuse_count"] = 4
+    second["leanstral"].pop("leanstral_reuse_count")
+    second["leanstral"]["leanstral_request_count"] = 0
+    second["hammer"]["hammer_attempt_count"] = 0
+
+    baseline = build_cycle_throughput_baseline([first, second], cache_state="warm")
+
+    assert baseline.complete
+    assert baseline.measurements["lanes"]["leanstral"]["reuse_count"] == 5
+    assert baseline.measurements["lanes"]["leanstral"]["request_count"] == 2
+    assert baseline.measurements["lanes"]["hammer"]["attempt_count"] == 9
+
+
+def test_repeat_coverage_uses_its_own_phase_and_family_aliases():
+    first, second = _summary("cold"), _summary("cold")
+    second["leanstral"].pop("leanstral_startup_seconds")
+    second["runtime_telemetry"]["spans"].append({"phase": "leanstral_startup", "duration_seconds": 0.0})
+    second["legal_ir_view_family_metrics"]["deontic"].pop("hammer_proof_success_rate")
+    second["family_metrics"] = {"deontic": {"proof_success_rate": 0.0}}
+
+    baseline = build_cycle_throughput_baseline([first, second], cache_state="cold")
+
+    assert baseline.complete
+    assert baseline.measurements["lanes"]["leanstral"]["startup_seconds"] == 10.0
+    assert baseline.measurements["family_guardrails"]["deontic"]["metrics"]["proof_validity"]["value"] == 0.0
+
+
+def test_repeat_semantic_score_uses_the_weakest_effective_value():
+    first, second = _summary("cold"), _summary("cold")
+    first["legal_ir_view_family_metrics"]["deontic"]["semantic_equivalence_score"] = 0.95
+    second["legal_ir_view_family_metrics"]["deontic"]["semantic_equivalence"]["temporal_window_agreement"] = 0.1
+
+    baseline = build_cycle_throughput_baseline([first, second], cache_state="cold")
+
+    semantic = baseline.measurements["family_guardrails"]["deontic"]["metrics"]["semantic_equivalence"]
+    assert baseline.complete
+    assert semantic["value"] == 0.1
+    assert semantic["components"]["semantic_equivalence_score"] == 0.95
+    assert semantic["components"]["temporal_window_agreement"] == 0.1
+
+
+@pytest.mark.parametrize("second_outcomes", [None, {"failed": 1}, {"passed": 1.5, "failed": 1}])
+def test_repeat_outcome_map_uses_its_own_scalar_fallback(second_outcomes):
+    first, second = _summary("cold"), _summary("cold")
+    first["codex"]["validation_outcome_counts"] = {"passed": 3}
+    if second_outcomes is not None:
+        second["codex"]["validation_outcome_counts"] = second_outcomes
+
+    baseline = build_cycle_throughput_baseline([first, second], cache_state="cold")
+
+    codex = baseline.measurements["lanes"]["codex"]
+    assert codex["validation_outcomes"]["outcome_counts"] == {"passed": 6, "failed": 2}
+
+
+def test_matched_report_preserves_incomplete_warm_repeat_for_diagnostics():
+    warm, incomplete = _summary("warm"), _summary("warm")
+    incomplete["codex"].pop("accepted_patch_count")
+    baseline = build_matched_cycle_throughput_baseline(
+        [_summary("cold")], [warm, incomplete], strict=False,
+    )
+    document = baseline.to_dict()
+
+    assert not baseline.complete
+    assert baseline.cold.complete
+    assert document["warm"]["completeness"]["missing_measurements"] == [
+        "lanes.codex.accepted_patch_count.summary[1]"
+    ]
+    assert MatchedCycleThroughputBaseline.from_dict(document).to_dict() == document
+
+
 def test_digest_is_stable_across_telemetry_ids_and_timestamps_and_detects_tampering() -> None:
     first = build_cycle_throughput_baseline(
         [_summary("cold", volatile_suffix="first")], cache_state="cold"

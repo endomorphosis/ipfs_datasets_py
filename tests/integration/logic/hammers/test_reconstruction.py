@@ -44,8 +44,10 @@ These tests cover:
 
 from __future__ import annotations
 
-import shutil
 import hashlib
+import json
+import shutil
+from pathlib import Path
 from types import SimpleNamespace
 
 from ipfs_datasets_py.logic.backends.process import ToolRunResult, ToolRuntime
@@ -467,6 +469,65 @@ class TestReconstructorRegistry:
 # ---------------------------------------------------------------------------
 # Lean reconstructor — real subprocess invocation (skipped if lean absent)
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("diagnostic_case, accepted", [
+    ("empty_dependencies", True),
+    ("named_dependencies", True),
+    ("warning_on_stderr", True),
+    ("error_on_stderr", False),
+    ("malformed_stdout", False),
+    ("duplicate_report", False),
+    ("foreign_file", False),
+    ("wrong_line", False),
+    ("wrong_column", False),
+    ("wrong_severity", False),
+    ("cancelled", False),
+    ("boolean_exit_status", False),
+    ("sorry_dependency", False),
+])
+def test_lean_reconstruction_requires_bound_diagnostic_evidence(monkeypatch, diagnostic_case, accepted):
+    reconstructor = LeanReconstructor()
+    monkeypatch.setattr(reconstructor, "capability", lambda: make_available_capability(ITPKind.LEAN, "lean"))
+
+    def fake_check(command, *, cwd, timeout, policy):
+        source = Path(cwd, command[-1]).read_text(encoding="utf-8")
+        name = "hammer_recon_good"
+        assert source.endswith(f"#print axioms {name}\n")
+        report = {"fileName": command[-1], "pos": {"line": source.count("\n"), "column": 0},
+                  "severity": "information", "data": f"'{name}' does not depend on any axioms"}
+        stderr = ""
+        if diagnostic_case == "named_dependencies":
+            report["data"] = f"'{name}' depends on axioms: [propext, Classical.choice]"
+        elif diagnostic_case in {"warning_on_stderr", "error_on_stderr"}:
+            stderr = json.dumps({"severity": diagnostic_case.split("_")[0], "data": "fixture diagnostic"})
+        elif diagnostic_case == "foreign_file":
+            report["fileName"] = "Other.lean"
+        elif diagnostic_case == "wrong_line":
+            report["pos"]["line"] -= 1
+        elif diagnostic_case == "wrong_column":
+            report["pos"]["column"] = 1
+        elif diagnostic_case == "wrong_severity":
+            report["severity"] = "warning"
+        elif diagnostic_case == "sorry_dependency":
+            report["data"] = f"'{name}' depends on axioms: [sorryAx]"
+        stdout = json.dumps(report) + "\n"
+        if diagnostic_case == "malformed_stdout":
+            stdout += '{"severity":"warning"\n'
+        elif diagnostic_case == "duplicate_report":
+            stdout += stdout
+        return SolverProcessOutcome(command=list(command), stdout=stdout, stderr=stderr,
+                                    returncode=False if diagnostic_case == "boolean_exit_status" else 0,
+                                    cancelled=diagnostic_case == "cancelled")
+
+    monkeypatch.setattr(lean_reconstructor_module, "run_kernel_check", fake_check)
+    record, evidence, _lock = reconstructor.reconstruct(
+        request=make_request(theorem_id="hammer_recon_good"), candidate=make_candidate(),
+        goal_snapshot=make_goal_snapshot(theorem_id="hammer_recon_good"), native_source=LEAN_GOOD_SOURCE,
+    )
+    assert record.kernel_accepted is accepted
+    assert bool(record.failure_reason) is not accepted
+    assert record.kernel_output_digest == evidence.raw_output_digest
 
 
 @pytest.mark.skipif(not LEAN_AVAILABLE, reason="lean executable not available in this environment")

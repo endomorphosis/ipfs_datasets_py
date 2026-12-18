@@ -337,6 +337,20 @@ def _date_value(value: Any) -> date | None:
     return None
 
 
+def _source_span_offset(value: Any) -> int | None:
+    if value is None:
+        return None
+    if type(value) is int and value >= 0:
+        return value
+    if type(value) is str:
+        token = value.strip()
+        if not token:
+            return None
+        if re.fullmatch(r"\+?[0-9]+", token):
+            return int(token)
+    raise ValueError("source span offsets must be nonnegative integers")
+
+
 def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
     raw_span = _get(sample, "source_span", "span", default=None)
     start: Any = _get(sample, "span_start", "source_start", "char_start", "start", default=None)
@@ -361,18 +375,18 @@ def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
             default="",
         )
     )
-    try:
-        resolved_start = int(start) if start is not None and start != "" else None
-        resolved_end = int(end) if end is not None and end != "" else None
-    except (TypeError, ValueError):
-        resolved_start = None
-        resolved_end = None
+    resolved_start = _source_span_offset(start)
+    resolved_end = _source_span_offset(end)
+    if (resolved_start is None) != (resolved_end is None) or (
+        resolved_start is not None and resolved_end is not None and resolved_start >= resolved_end
+    ):
+        raise ValueError("source span requires a complete nonempty half-open range")
     return source_id, resolved_start, resolved_end, span_id
 
 
 def _source_span_key(sample: Any) -> str:
     source_id, start, end, span_id = _source_span(sample)
-    if start is not None and end is not None:
+    if source_id and start is not None and end is not None:
         return f"{source_id}:{start}:{end}"
     if span_id:
         return f"{source_id}:{span_id}"
@@ -750,20 +764,30 @@ class LegalIRSplitManifest:
             if isinstance(item, Mapping)
         )
         assignments = payload.get("assignments")
+        samples_by_split = payload.get("samples_by_split")
+        projected_assignments = {}
+        conflicts: dict[str, list[str]] = defaultdict(list)
+        if isinstance(samples_by_split, Mapping):
+            for split, sample_ids in samples_by_split.items():
+                for sample_id in _sequence_strings(sample_ids):
+                    conflicts[sample_id].append(str(split))
+                    projected_assignments[sample_id] = str(split)
+        projected_conflicts = {
+            sample_id: tuple(dict.fromkeys(splits))
+            for sample_id, splits in conflicts.items()
+            if len(set(splits)) > 1
+        }
+        if "assignments" in payload and "samples_by_split" in payload:
+            if (
+                not isinstance(assignments, Mapping)
+                or not isinstance(samples_by_split, Mapping)
+                or projected_conflicts
+                or projected_assignments != {str(key): str(value) for key, value in assignments.items()}
+            ):
+                raise ValueError("LegalIR split assignment views disagree")
         if not isinstance(assignments, Mapping):
-            samples_by_split = payload.get("samples_by_split", {})
-            assignments = {}
-            conflicts: dict[str, list[str]] = defaultdict(list)
-            if isinstance(samples_by_split, Mapping):
-                for split, sample_ids in samples_by_split.items():
-                    for sample_id in _sequence_strings(sample_ids):
-                        conflicts[sample_id].append(str(split))
-                        assignments[sample_id] = str(split)
-            assignment_conflicts = {
-                sample_id: tuple(dict.fromkeys(splits))
-                for sample_id, splits in conflicts.items()
-                if len(set(splits)) > 1
-            }
+            assignments = projected_assignments
+            assignment_conflicts = projected_conflicts
         else:
             raw_conflicts = payload.get("assignment_conflicts", {})
             assignment_conflicts = (
@@ -863,6 +887,7 @@ def _build_eval_splits(
     _union_sibling_groups(uf, examples)
     _union_citation_clusters(uf, examples)
     _union_overlapping_source_spans(uf, examples)
+    _union_source_documents(uf, examples)
 
     groups: dict[str, list[LegalIRSplitExample]] = defaultdict(list)
     for item in examples:
@@ -893,9 +918,17 @@ def _sibling_groups(examples: Sequence[LegalIRSplitExample]) -> dict[str, list[s
             groups[sibling].append(example.sample_id)
     for sibling, members in groups.items():
         role, _, parent = sibling.partition(":")
-        # Explicit dependencies name an enrolled sample by its exact ID.
-        if role in _PARENT_REFERENCE_FIELDS and parent in sample_ids and parent not in members:
-            members.append(parent)
+        if not parent or role not in _PARENT_REFERENCE_FIELDS:
+            continue
+        if parent in sample_ids:
+            if parent not in members:
+                members.append(parent)
+        elif role == "paraphrase_of":
+            # The exact parent still links both kinds of derivative when
+            # that parent is outside the selected population.
+            parent_key = f"parent_record_id:{parent}"
+            if parent_key in groups:
+                groups[parent_key] = list(dict.fromkeys((*groups[parent_key], *members)))
     return groups
 
 
@@ -976,19 +1009,45 @@ def _near_duplicate_clusters(
     return result
 
 
+def _source_interval(key: str) -> tuple[str, int, int] | None:
+    match = re.fullmatch(r"(.+):(\d+):(\d+)", key)
+    if not match:
+        return None
+    return match[1], int(match[2]), int(match[3])
+
+
+def _source_document_groups(examples: Sequence[LegalIRSplitExample]) -> dict[str, list[str]]:
+    """Join exact document keys to their recorded half-open excerpt ranges."""
+    excerpts: dict[str, list[str]] = defaultdict(list)
+    for item in examples:
+        interval = _source_interval(item.source_span_key)
+        if interval is not None:
+            source, start, end = interval
+            if end > start:
+                excerpts[source].append(item.sample_id)
+
+    documents: dict[str, list[str]] = defaultdict(list)
+    for item in examples:
+        if item.source_span_key in excerpts:
+            documents[item.source_span_key].append(item.sample_id)
+    return {source: members + excerpts[source] for source, members in documents.items()}
+
+
+def _union_source_documents(uf: _UnionFind, examples: Sequence[LegalIRSplitExample]) -> None:
+    for first, *others in _source_document_groups(examples).values():
+        for member in others:
+            uf.union(first, member)
+
+
 def _union_overlapping_source_spans(
     uf: _UnionFind,
     examples: Sequence[LegalIRSplitExample],
 ) -> None:
     spans: list[tuple[str, int, int, str]] = []
     for item in examples:
-        match = re.match(r"^(.+):(\d+):(\d+)$", item.source_span_key)
-        if not match:
-            continue
-        start = int(match.group(2))
-        end = int(match.group(3))
-        if end > start:
-            spans.append((match.group(1), start, end, item.sample_id))
+        interval = _source_interval(item.source_span_key)
+        if interval is not None and interval[2] > interval[1]:
+            spans.append((*interval, item.sample_id))
     spans.sort()
     for index, (left_source, left_start, left_end, left_id) in enumerate(spans):
         for right_source, right_start, right_end, right_id in spans[index + 1 :]:
@@ -1154,6 +1213,8 @@ def validate_legal_ir_eval_splits(
     for sibling, members in _sibling_groups(examples).items():
         role = sibling.partition(":")[0]
         add_map[(sibling_kinds.get(role, "lineage_group"), sibling)].extend(members)
+    for source, members in _source_document_groups(examples).items():
+        add_map[("source_span", source)] = members
     for (kind, key), sample_ids in sorted(add_map.items()):
         add(kind, key, sample_ids)
     for violation in _source_overlap_violations(examples, assignments, protected):
@@ -1193,9 +1254,9 @@ def _source_overlap_violations(
 ) -> tuple[LegalIRLeakageViolation, ...]:
     spans: list[tuple[str, int, int, LegalIRSplitExample]] = []
     for item in examples:
-        match = re.match(r"^(.+):(\d+):(\d+)$", item.source_span_key)
-        if match:
-            spans.append((match.group(1), int(match.group(2)), int(match.group(3)), item))
+        interval = _source_interval(item.source_span_key)
+        if interval is not None:
+            spans.append((*interval, item))
     spans.sort(key=lambda value: (value[0], value[1], value[2], value[3].sample_id))
     violations: list[LegalIRLeakageViolation] = []
     for index, (left_source, left_start, left_end, left) in enumerate(spans):
@@ -1305,7 +1366,11 @@ def authorize_legal_ir_split_use(
                         })
                         continue
         if not sample_ids:
-            source_key = _source_span_key(item)
+            try:
+                source_key = _source_span_key(item)
+            except ValueError:
+                disallowed.append({"reason": "invalid_source_span", "item_index": item_index})
+                continue
             sample_ids = tuple(
                 example.sample_id
                 for example in resolved.examples
@@ -1423,8 +1488,6 @@ def split_guard_from_payload(payload: Mapping[str, Any]) -> LegalIRSplitGuardRes
                 if not agrees:
                     return LegalIRSplitGuardResult(passed=False)
     except (TypeError, ValueError):
-        if not paired:
-            raise
         return LegalIRSplitGuardResult(passed=False)
 
     # Saved restrictions are cumulative. A producer can include an inline
@@ -1586,6 +1649,7 @@ def _build_lineage_campaign_splits(
         uf = _UnionFind(tuple(item.sample_id for item in examples))
         _union_by_key(uf, examples, lambda item: item.lineage_group_id)
         _union_sibling_groups(uf, examples)
+        _union_source_documents(uf, examples)
         if cfg.citation_grouping_policy is not None:
             _union_citation_clusters(uf, examples)
         groups: dict[str, list[LegalIRSplitExample]] = defaultdict(list)

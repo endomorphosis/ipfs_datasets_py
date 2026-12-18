@@ -46,6 +46,7 @@ from .legal_ir_proof_router import (
     ProofRouteStage,
     ProofRoutingPolicy,
     ProofTrustLevel,
+    _native_goal_identity,
     _require_matching_goal,
 )
 
@@ -229,6 +230,8 @@ class LegalIRHammerRunner:
                     **dict(obligation.metadata),
                 },
             )
+            _require_matching_goal(obligation, goal)
+            selected_goal = _native_goal_identity(goal)
             route_result = None
             if check_producer_source:
                 _require_graph_document_hashes(graph_document_hashes, sample_or_document)
@@ -247,7 +250,11 @@ class LegalIRHammerRunner:
 
             # The producer can be injected. Check the result before any
             # adapter stamps it with the selected obligation's identifiers.
-            _require_matching_goal(obligation, result.goal)
+            # Synthetic deterministic results need no native theorem name.
+            _require_matching_goal(
+                obligation, result.goal,
+                expected_native_goal=selected_goal if result.reconstruction is not None else None,
+            )
             if route_result is not None:
                 if (
                     route_result.obligation_id != obligation.obligation_id

@@ -18,9 +18,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from scripts.ops.legal_ir import summarize_legal_span_retrieval_experiment as shared
+from scripts.ops.legal_ir.run_legal_structured_retrieval_experiment import ARMS as ARM_TREATMENTS
 
 require, read, sha, digest, verify_ref = shared.require, shared.read, shared.sha, shared.digest, shared.verify_ref
-ARMS = ("source_only", "dense_joint", "profile_joint", "profile_random")
+ARMS = tuple(ARM_TREATMENTS)
 MODALITIES = ("O", "P", "F")
 
 
@@ -30,7 +31,7 @@ def select_stage(stages):
     return sorted(stages, key=lambda row: (-row["tuning_exact"], row["new_optimizer_steps"]))[0]
 
 
-def verify_generation(payload, checkpoint_sha256, *, base_sha256=None):
+def verify_generation(payload, checkpoint_sha256, *, base_sha256=None, context_contract_sha256=None):
     require(payload["generation_inputs_contained_references"] is False, "generation received query targets")
     rows = []
     for report in payload["reports"]:
@@ -39,6 +40,9 @@ def verify_generation(payload, checkpoint_sha256, *, base_sha256=None):
         require(report["checkpoint_sha256"] == checkpoint_sha256, "generation checkpoint differs")
         if base_sha256 is not None:
             require(report["base_checkpoint_sha256"] == base_sha256, "inner checkpoint differs")
+        if context_contract_sha256 is not None:
+            require(report.get("context_contract_sha256") == context_contract_sha256,
+                    "generation checkpoint context contract differs")
         rows.extend(report["rows"])
     require(rows == payload["rows"], "generation wrapper rows differ")
 
@@ -80,7 +84,7 @@ def verify_completion(directory):
     require(sha(directory / "plan.json") == summary["plan_sha256"], "plan hash differs")
     require(summary["challenge_targets_read_after_all_training_selection_and_generation"] is True,
             "training/selection/generation ordering was not established")
-    require(set(plan["arms"]) == set(ARMS) and plan["seeds"] == [1729, 1730, 1731]
+    require(digest(plan["arms"]) == digest(ARM_TREATMENTS) and plan["seeds"] == [1729, 1730, 1731]
             and plan["stage_count"] == 2, "declared four-arm three-seed design required")
     require(plan["total_updates_per_branch"] == 2 * plan["stage_steps"], "equal full budgets required")
     for path, wanted in plan["producer_pins"].items():
@@ -115,9 +119,15 @@ def verify_completion(directory):
     tuning_sources = corpus["splits"]["tuning"]
     tuning_refs = {row["id"]: row["canonical_ir"] for row in tuning_sources}
     stage_audit, model_refs, initial_by_seed = {}, {}, {}
+    treatment_fields = ("arm", "seed", "context_mode", "latent_enabled")
     for item in frozen:
         name, seed = item["name"], item["seed"]
         require(name == f"{item['arm']}-{seed}" and item["arm"] in ARMS, "selected head identity differs")
+        enabled, mode = ARM_TREATMENTS[item["arm"]]
+        contract = item["context_contract"]
+        require(item["latent_enabled"] is enabled and item["context_mode"] == mode
+                and type(contract) is dict and contract.get("representation_id") == f"train_retrieval/{mode}/v1",
+                "frozen checkpoint treatment differs from declared arm: " + name)
         require(item["source_parent"] == plan["parents"][str(seed)], "branch source-parent reference differs")
         require(item["total_new_training_steps"] == plan["total_updates_per_branch"], "branch budget differs")
         require(item == read(directory / name / "selection.json"), "stored selection record differs from frozen record")
@@ -148,7 +158,8 @@ def verify_completion(directory):
                     and training["continuation_optimizer_steps_total"] == stage["new_optimizer_steps"],
                     "stage training receipt differs")
             evaluation = read(verify_ref(observations[evaluation_path]))
-            verify_generation(evaluation["generation"], stage["checkpoint"]["sha256"], base_sha256=digest(base))
+            verify_generation(evaluation["generation"], stage["checkpoint"]["sha256"], base_sha256=digest(base),
+                              context_contract_sha256=checkpoint["context_contract_sha256"])
             measured = shared.evaluate(evaluation["generation"]["rows"], tuning_sources, tuning_refs, known_atoms)
             require(measured["count"] == stage["tuning_count"] == len(tuning_sources)
                     and measured["exact"] == evaluation["metrics"]["exact"] == stage["tuning_exact"],
@@ -165,26 +176,35 @@ def verify_completion(directory):
                 and selected["tuning_exact"] == item["selection_tuning_exact"], "selected stage violates tuning-only earlier-tie rule")
         stage_audit[name] = {"stages": stages, "selected_new_steps": item["selected_new_steps"],
                             "total_new_steps_trained": item["total_new_training_steps"], "tuning_selection_verified": True}
+        selected_checkpoint = children[item["selected_new_steps"]]
         model_refs[name] = {"checkpoint": item["checkpoint"],
-                            "base_sha256": digest(children[item["selected_new_steps"]]["base_checkpoint"])}
+                            "base_sha256": digest(selected_checkpoint["base_checkpoint"]),
+                            "context_contract_sha256": selected_checkpoint["context_contract_sha256"],
+                            "treatment": {field: item[field] for field in treatment_fields}}
     for seed in plan["seeds"]:
-        model_refs[f"parent_source-{seed}"] = {"checkpoint": plan["parents"][str(seed)], "base_sha256": None}
+        model_refs[f"parent_source-{seed}"] = {"checkpoint": plan["parents"][str(seed)], "base_sha256": None,
+            "context_contract_sha256": None,
+            "treatment": {"arm": "parent_source", "seed": seed, "context_mode": "dense_joint", "latent_enabled": False}}
     models = {item["name"]: item for item in summary["runs"]}
     generations = {}
     for name in sorted(expected_models):
         item, reference = models[name], model_refs[name]
         require(item["checkpoint"] == reference["checkpoint"], "summary model checkpoint differs")
+        treatment = reference["treatment"]
+        require(digest({field: item.get(field) for field in treatment_fields}) == digest(treatment),
+                "summary model treatment differs from frozen plan: " + name)
         panels = {"tuning", "challenge", "oov"}
-        if item["latent_enabled"]:
+        if treatment["latent_enabled"]:
             panels |= {"challenge_disabled_context", "challenge_cross_family_context"}
-            if item["context_mode"].startswith("profile"):
+            if treatment["context_mode"].startswith("profile"):
                 panels.add("challenge_cyclic_modality_context")
         require(set(generation_freeze[name]) == panels, "generation/intervention coverage differs")
         generations[name] = {}
         for panel in sorted(panels):
             payload = read(directory / name / (panel + "-generation.json"))
             require(digest(payload) == generation_freeze[name][panel], "frozen generation digest differs")
-            verify_generation(payload, reference["checkpoint"]["sha256"], base_sha256=reference["base_sha256"])
+            verify_generation(payload, reference["checkpoint"]["sha256"], base_sha256=reference["base_sha256"],
+                              context_contract_sha256=reference["context_contract_sha256"])
             generations[name][panel] = payload
     return summary, plan, corpus, frozen, generations, stage_audit, observer
 

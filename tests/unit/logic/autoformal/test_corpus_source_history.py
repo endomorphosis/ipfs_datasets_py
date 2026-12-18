@@ -571,6 +571,72 @@ def assert_narrow_history(owner, report):
                 assert row[flag] is False
 
 
+@pytest.fixture(scope="module")
+def official_history_case():
+    application_fixture = helper()
+    original = application_fixture.official_v2_adjudication_for_application.__wrapped__()
+    data = application_fixture.signed_case(genesis_owner, original)
+    data["genesis_report"] = application_fixture.assess(genesis_owner, data)
+    return data
+
+
+def test_signed_official_history_replays_without_parent_alignment(owner, official_history_case):
+    data = official_history_case
+    at_time = data["at_time_utc"]
+    step = revision_step(owner, data, declared=at_time, issued=at_time)
+    assert "alignment_corpus_bytes" not in step["adjudication_replay_inputs"]
+    report = assess(owner, data, [step])
+    assert epoch_report(report, GENESIS_ID) == data["genesis_report"]
+    original = [row for row in report["records"] if row["epoch_id"] == GENESIS_ID]
+    revised = [row for row in report["records"] if row["epoch_id"] == REVISION_ID]
+    assert [row["request_cid"] for row in original] == [row["request_cid"] for row in revised]
+    assert all(row["current_active_answer_variant_refs"] == [] for row in original)
+    assert len(revised[0]["current_active_answer_variant_refs"]) == 9
+    assert all(row["current_active_answer_variant_refs"] == [] for row in revised[1:])
+    current = epoch_report(report, REVISION_ID)
+    assert current["records"][0]["authority_assessment"]["authenticated_evidence_count"] == 2
+    assert [
+        group["original_contexts_remain_required_unavailable"] for group in current["records"]
+    ] == [
+        group["original_contexts_remain_required_unavailable"]
+        for group in data["adjudication_report"]["records"]
+    ]
+    assert genesis_owner._pins(official=True).items() <= report["manifest"]["producer_pins"].items()
+    assert current["manifest"]["producer_pins"] == report["manifest"]["producer_pins"]
+    assert_narrow_history(owner, report)
+    assert validate(owner, report, data, [step]) == report
+
+
+@pytest.mark.parametrize("extra_parent_frame", [False, True])
+def test_official_revision_requires_only_its_complete_replay_profile(
+    owner, official_history_case, monkeypatch, extra_parent_frame
+):
+    data = official_history_case
+    at_time = data["at_time_utc"]
+    step = revision_step(owner, data, declared=at_time, issued=at_time)
+    replay = step["adjudication_replay_inputs"]
+    if extra_parent_frame:
+        replay["alignment_corpus_bytes"] = b"foreign, parent-aligned frame"
+    else:
+        del replay["occurrence_inputs"]
+    monkeypatch.setattr(genesis_owner, "validate_source_applications", refuse_replay)
+    with pytest.raises(ValueError, match="closed complete fixed upstream history replay inputs"):
+        assess(owner, data, [step])
+
+
+def test_revoked_official_revision_authority_cannot_inherit_eligibility(owner, official_history_case):
+    data = official_history_case
+    at_time = data["at_time_utc"]
+    step = revision_step(owner, data, declared=at_time, issued=at_time)
+    step["revision_registry"]["keys"][0]["revoked_at_utc"] = at_time
+    refresh_step(step, data["application_signers"])
+    report = assess(owner, data, [step])
+    assert epoch_report(report, GENESIS_ID) == data["genesis_report"]
+    assert report["manifest"]["counts"]["current_eligible_groups"] == 0
+    assert all(row["current_active_answer_variant_refs"] == [] for row in report["records"])
+    assert_narrow_history(owner, report)
+
+
 def test_complete_genesis_and_fresh_revision_replay_preserves_epochs_without_carrying_old_eligibility(
     owner, fixture_data, baseline_step, baseline_report
 ):

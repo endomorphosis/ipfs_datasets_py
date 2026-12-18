@@ -675,7 +675,10 @@ def test_pointer_selection_after_exact_hub_client_readback(tmp_path: Path, expli
     assert pointer.to_dict()["runtime_release_pointer"] is True
 
 
-def test_live_publish_generic_profile_stops_before_promotion(tmp_path: Path) -> None:
+@pytest.mark.parametrize("inventory_revision", ["exact", "missing", "empty", "other"])
+def test_live_publish_generic_profile_stops_before_promotion(
+    tmp_path: Path, inventory_revision: str
+) -> None:
     manifest = _manifest(release_id="live-generic-v1")
     root = tmp_path / "release"
     root.mkdir()
@@ -702,7 +705,15 @@ def test_live_publish_generic_profile_stops_before_promotion(tmp_path: Path) -> 
         }
         for item in plan.operations
     }
-    receipt = publish_huggingface_release(
+    first_observation = remote_objects[plan.operations[0].remote_path]
+    if inventory_revision == "missing":
+        del first_observation["commit_sha"]
+    elif inventory_revision == "empty":
+        first_observation["commit_sha"] = ""
+    elif inventory_revision == "other":
+        first_observation["commit_sha"] = "2" * 40
+    receipt_path = tmp_path / "receipt.json"
+    publish_args = dict(
         profile=profile,
         manifest=manifest,
         dry_run=False,
@@ -713,8 +724,23 @@ def test_live_publish_generic_profile_stops_before_promotion(tmp_path: Path) -> 
         remote_objects=remote_objects,
         remote_payloads=payloads,
         verified_cache_root=tmp_path / "verified",
+        receipt_path=receipt_path,
     )
+    if inventory_revision != "exact":
+        error = "requires an observed commit" if inventory_revision != "other" else "commit mismatch"
+        with pytest.raises(HuggingFacePublicationError, match=error):
+            publish_huggingface_release(**publish_args)
+        receipt = json.loads(receipt_path.read_bytes())
+        assert receipt["status"] == "blocked_remote_write_gate"
+        assert receipt["commit_receipt"]["commit_sha"] == api.commit_sha
+        assert receipt["post_publication_verification"] is None
+        assert not (tmp_path / "verified").exists()
+        assert api.calls.count("create_commit") == 1
+        return
+
+    receipt = publish_huggingface_release(**publish_args)
     assert receipt["status"] == "published_pending_promotion"
+    assert receipt["post_publication_verification"]["commit_sha"] == api.commit_sha
     assert receipt["evidence"]["pinned_redownload_validation"] is True
     assert receipt["schema_version"] == PATENT_LEGAL_RECEIPT_SCHEMA
     assert "create_commit" in api.calls

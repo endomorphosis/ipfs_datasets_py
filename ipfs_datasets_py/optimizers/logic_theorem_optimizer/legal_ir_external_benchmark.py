@@ -13,6 +13,7 @@ import json
 import math
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -34,6 +35,7 @@ from .legal_ir_eval_splits import (
 )
 from .legal_ir_family_evaluator import canonical_legal_ir_evaluation_family
 from .legal_ir_semantic_metrics import (
+    PROOF_OBLIGATION_DELTA,
     SEMANTIC_EQUIVALENCE_METRICS,
     evaluate_legal_ir_semantic_equivalence,
 )
@@ -48,6 +50,12 @@ _ADJUDICATION_STATUSES: Final = frozenset(
     {"accepted", "adjudicated", "expert_authored", "reviewed"}
 )
 _TRAINING_BLOCKED_OPERATIONS: Final = frozenset({TRAINING_OPERATION, HPARAM_SELECTION_OPERATION})
+_CITATION_PROVENANCE_FIELDS: Final = {
+    "source_id": ("source_id", "source_document_id"),
+    "jurisdiction": ("jurisdiction",),
+    "url": ("url", "source_url"),
+    "span": ("span", "source_span"),
+}
 
 
 class LegalIRExternalBenchmarkError(ValueError):
@@ -535,6 +543,15 @@ class ExternalBenchmarkReport:
     def failed_packet_ids(self) -> tuple[str, ...]:
         return tuple(result.packet_id for result in self.packet_results if not result.accepted)
 
+    def promotion_selection(self) -> dict[str, Any]:
+        """Capture on the trusted producer side, separately from the submitted report."""
+        rows, digest = capture_external_benchmark_results([row.to_dict() for row in self.packet_results])
+        return {
+            "benchmark_digest": self.benchmark_digest,
+            "packet_ids": [row["packet_id"] for row in rows],
+            "packet_results_digest": digest,
+        }
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "accepted": self.accepted,
@@ -729,22 +746,34 @@ def _prediction_packet_id(prediction: Mapping[str, Any]) -> str:
     return packet_id or alias
 
 
-def _snapshot_prediction(value: Any) -> Any:
-    """Read each declared prediction field once, including nested IR values."""
+def _snapshot_prediction(value: Any, *, persisted: bool = False) -> Any:
+    """Read each declared field once. Persisted benchmark evidence must be JSON."""
     if isinstance(value, Mapping):
         missing = object()
         snapshot = {}
         for key in value:
+            if persisted and type(key) is not str:
+                raise LegalIRExternalBenchmarkError("benchmark result keys must be strings")
             if key in snapshot:
                 raise LegalIRExternalBenchmarkError("duplicate prediction field")
             item = value.get(key, missing)
             if item is missing:
                 raise LegalIRExternalBenchmarkError("declared prediction field disappeared")
-            snapshot[key] = _snapshot_prediction(item)
+            snapshot[key] = _snapshot_prediction(item, persisted=persisted)
         return snapshot
+    if persisted and not isinstance(value, list) and value is not None and type(value) not in (str, int, float, bool):
+        raise LegalIRExternalBenchmarkError("expected plain JSON benchmark evidence")
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        return [_snapshot_prediction(item) for item in value]
+        return [_snapshot_prediction(item, persisted=persisted) for item in value]
     return value
+
+
+def capture_external_benchmark_results(rows: Any) -> tuple[list[Any], str]:
+    """Use the same ordered JSON rows for selection, validation and hashing."""
+    if not isinstance(rows, list):
+        raise LegalIRExternalBenchmarkError("expected a list of external benchmark results")
+    captured = _snapshot_prediction(rows, persisted=True)
+    return captured, "sha256:" + _stable_digest(captured)
 
 
 def _prediction_mapping(
@@ -787,11 +816,15 @@ def _evaluate_packet(
             "prediction packet digest does not match the selected benchmark packet"
         )
 
+    primary_ir, alternate_ir = prediction.get("candidate_ir"), prediction.get("predicted_ir")
+    if primary_ir and alternate_ir and _stable_digest(primary_ir) != _stable_digest(alternate_ir):
+        raise LegalIRExternalBenchmarkError("conflicting predicted IR aliases")
+    candidate_ir = primary_ir or alternate_ir
     family_score, family_detail, family_blocks = _family_score(packet, prediction)
     citation_score, citation_detail, citation_blocks = _citation_score(packet, prediction)
-    proof_score, proof_detail, proof_blocks = _proof_score(packet, prediction)
+    proof_score, proof_detail, proof_blocks = _proof_score(packet, prediction, candidate_ir)
     decompiler_score, decompiler_detail, decompiler_blocks = _decompiler_score(packet, prediction)
-    semantic_score, semantic_detail, semantic_blocks = _semantic_score(packet, prediction)
+    semantic_score, semantic_detail, semantic_blocks = _semantic_score(packet, candidate_ir)
     scores = {
         "citations": citation_score,
         "decompiler_expectations": decompiler_score,
@@ -830,13 +863,17 @@ def _family_score(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any],
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
-    predicted = _predicted_families(prediction)
-    ambiguity = packet.acceptable_ambiguity
+    return _family_coverage(packet.expected_ir_families, _predicted_families(prediction), packet.acceptable_ambiguity)
+
+
+def _family_coverage(
+    expected: tuple[str, ...], predicted: tuple[str, ...], ambiguity: Mapping[str, Any],
+) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
     if not ambiguity["allowed"]:
         ambiguity = {}
     optional = set(_strings(ambiguity.get("optional_families")))
     alternatives = _mapping(ambiguity.get("acceptable_family_alternatives"))
-    required = tuple(family for family in packet.expected_ir_families if family not in optional)
+    required = tuple(family for family in expected if family not in optional)
     covered: list[str] = []
     missing: list[str] = []
     alternative_hits: dict[str, str] = {}
@@ -862,7 +899,7 @@ def _family_score(
         score,
         {
             "acceptable_alternative_hits": alternative_hits,
-            "expected": list(packet.expected_ir_families),
+            "expected": list(expected),
             "missing_required": missing,
             "predicted": list(predicted),
             "required": list(required),
@@ -889,43 +926,97 @@ def _citation_score(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any],
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
-    predicted = _prediction_citation_identities(prediction)
-    required = tuple(
-        dict.fromkeys(_citation_identity(citation.citation) for citation in packet.citations)
-    )
-    matched = tuple(identity for identity in required if identity in predicted)
-    score = len(matched) / len(required) if required else 1.0
-    missing = tuple(identity for identity in required if identity not in predicted)
-    return (
-        score,
-        {"matched": list(matched), "missing": list(missing), "required": list(required)},
-        ("missing_required_citation",) if missing else (),
-    )
+    required = {}
+    by_label = {}
+    for citation in packet.citations:
+        label = _citation_identity(citation.citation)
+        fields = {
+            name: _citation_value_key(getattr(citation, name))
+            for name in _CITATION_PROVENANCE_FIELDS
+        }
+        key = (label, *fields.values())
+        if key not in required:
+            required[key] = (citation, fields)
+            by_label.setdefault(label, []).append(key)
+
+    matched = set()
+    conflicts = set()
+    for label, claimed_fields, conflicting_labels in _prediction_citation_claims(prediction):
+        anchors = by_label.get(label)
+        if not anchors:
+            continue
+        if conflicting_labels:
+            conflicts.add(label)
+            continue
+        candidates = [
+            key for key in anchors
+            if all(value is not None and value == required[key][1][name]
+                   for name, value in claimed_fields)
+        ]
+        if len(candidates) == 1:
+            matched.add(candidates[0])
+        elif not candidates and claimed_fields:
+            conflicts.add(label)
+
+    missing = [key[0] for key in required if key not in matched]
+    detail = {
+        "matched": [key[0] for key in required if key in matched],
+        "missing": missing,
+        "required": [key[0] for key in required],
+    }
+    if len(by_label) != len(required):
+        detail["repeated_label_anchors"] = [
+            {"citation": citation.citation, "source_id": citation.source_id,
+             "jurisdiction": citation.jurisdiction, "url": citation.url,
+             "span": dict(citation.span), "matched": key in matched}
+            for key, (citation, _) in required.items() if len(by_label[key[0]]) > 1
+        ]
+    blocks = []
+    if missing:
+        blocks.append("missing_required_citation")
+    if conflicts:
+        detail["provenance_mismatches"] = sorted(conflicts)
+        blocks.append("citation_provenance_mismatch")
+    return len(matched) / len(required) if required else 1.0, detail, tuple(blocks)
 
 
-def _prediction_citation_identities(prediction: Mapping[str, Any]) -> set[str]:
-    raw = prediction.get("citations") or prediction.get("citation") or ()
-    values: list[str] = []
-    if isinstance(raw, Mapping):
-        values.extend(_strings(raw.get("citation") or raw.get("text")))
-    elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)):
-        for item in raw:
-            if isinstance(item, Mapping):
-                values.extend(_strings(item.get("citation") or item.get("text")))
-            else:
-                values.extend(_strings(item))
-    else:
-        values.extend(_strings(raw))
-    return {_citation_identity(item) for item in values} - {""}
+def _citation_value_key(value: Any) -> str | None:
+    # JSON comparison preserves offset types such as 0 versus False.
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+
+
+def _citation_labels(value: Any) -> set[str]:
+    return {_citation_identity(item) for item in _strings(value)} - {""}
+
+
+def _prediction_citation_claims(prediction: Mapping[str, Any]):
+    for raw in (prediction.get("citations"), prediction.get("citation")):
+        rows = raw if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)) else (raw,)
+        for item in rows:
+            fields = _mapping(item)
+            labels = _citation_labels(fields.get("citation") if isinstance(item, Mapping) else item)
+            aliases = _citation_labels(fields.get("text"))
+            conflicting_labels = bool(labels and aliases and labels != aliases)
+            provenance = tuple(
+                (name, _citation_value_key(fields[alias]))
+                for name, aliases in _CITATION_PROVENANCE_FIELDS.items()
+                for alias in aliases if alias in fields
+            )
+            for label in labels | aliases:
+                yield label, provenance, conflicting_labels
 
 
 def _proof_score(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any],
+    candidate_ir: Any,
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
     required = packet.required_proof_obligation_ids
     expected = {item.obligation_id: item for item in packet.proof_obligations if item.required}
-    identifiers, declarations = _reported_proof_obligations(prediction)
+    identifiers, declarations = _reported_proof_obligations(prediction, candidate_ir)
     conflicts: set[str] = set()
     for row in declarations:
         ids = {
@@ -957,6 +1048,8 @@ def _proof_score(
 def _proof_declaration_conflicts(
     declared: Mapping[str, Any], expected: ProofObligationExpectation,
 ) -> bool:
+    if "required" in declared and declared["required"] is not expected.required:
+        return True
     statement = unicodedata.normalize("NFC", expected.statement.strip())
     for field in ("statement", "description"):
         if field in declared:
@@ -978,6 +1071,7 @@ def _proof_declaration_conflicts(
 
 def _reported_proof_obligations(
     prediction: Mapping[str, Any],
+    candidate_ir: Any,
 ) -> tuple[set[str], list[Mapping[str, Any]]]:
     ids: set[str] = set()
     declarations: list[Mapping[str, Any]] = []
@@ -1004,7 +1098,6 @@ def _reported_proof_obligations(
             for child in item:
                 visit(child, in_proof_obligations=in_proof_obligations)
 
-    candidate_ir = prediction.get("candidate_ir") or prediction.get("predicted_ir")
     if isinstance(candidate_ir, Mapping):
         visit(candidate_ir)
     return ids, declarations
@@ -1019,34 +1112,56 @@ def _decompiler_score(
     def term_key(value: str) -> str:
         return unicodedata.normalize("NFC", value).lower()
 
-    output = (prediction.get("decompiled_text") or prediction.get("decompiler_output")
-              or prediction.get("round_trip_text"))
-    text = term_key(output.strip()) if isinstance(output, str) else ""
+    # Compare alternate spellings under the same normalization used to score.
+    outputs = {
+        term_key(output.strip()) if isinstance(output, str) else None
+        for field in ("decompiled_text", "decompiler_output", "round_trip_text")
+        if (output := prediction.get(field))
+    }
+    output_conflict = len(outputs) > 1
+    text = (next(iter(outputs)) or "") if len(outputs) == 1 else ""
     missing_terms = tuple(term for term in expected.required_terms if term_key(term) not in text)
     forbidden_hits = tuple(term for term in expected.forbidden_terms if term_key(term) in text)
     reading_matches = None
     if not expected.required_terms and not expected.forbidden_terms:
         reading_matches = bool(text) and text == term_key(expected.expected_reading.strip())
-    round_trip = prediction.get("round_trip_success")
-    if round_trip is None:
-        round_trip = prediction.get("decompiler_round_trip_preservation")
-    round_trip_ok = (not expected.round_trip_required) or _bool(round_trip, default=False)
+
+    def reports_round_trip_success(observation: Any) -> bool:
+        if type(observation) in (bool, int, float):
+            # Preservation is also reported as a numeric score. Partial
+            # preservation cannot establish a successful required round trip.
+            return observation == 1
+        return type(observation) is str and _bool(observation)
+
+    round_trip_observations = set()
+    if expected.round_trip_required:
+        round_trip_observations = {
+            reports_round_trip_success(observation)
+            for field in ("round_trip_success", "decompiler_round_trip_preservation")
+            if (observation := prediction.get(field)) is not None
+        }
+    round_trip_conflict = len(round_trip_observations) > 1
+    round_trip_ok = not expected.round_trip_required or round_trip_observations == {True}
     checks = [
         bool(text) and not missing_terms and reading_matches is not False,
-        not forbidden_hits,
+        not output_conflict and not forbidden_hits,
         round_trip_ok,
     ]
     score = sum(1.0 for item in checks if item) / len(checks)
     blocks: list[str] = []
-    if missing_terms:
+    if output_conflict:
+        blocks.append("conflicting_decompiler_output")
+    elif missing_terms:
         blocks.append("decompiler_missing_required_terms")
     elif not text:
         blocks.append("decompiler_output_missing")
     elif reading_matches is False:
         blocks.append("decompiler_expected_reading_mismatch")
-    if forbidden_hits:
+    if forbidden_hits and not output_conflict:
         blocks.append("decompiler_forbidden_terms_present")
-    if not round_trip_ok:
+    if round_trip_conflict:
+        blocks.append("conflicting_decompiler_round_trip_observation")
+    elif not round_trip_ok:
         blocks.append("decompiler_round_trip_failed")
     return (
         score,
@@ -1062,9 +1177,8 @@ def _decompiler_score(
 
 def _semantic_score(
     packet: ExternalLegalExpertBenchmarkPacket,
-    prediction: Mapping[str, Any],
+    candidate_ir: Any,
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
-    candidate_ir = prediction.get("candidate_ir") or prediction.get("predicted_ir")
     if not packet.reference_ir:
         return 1.0, {"available": False, "reason": "reference_ir_absent"}, ()
     if not isinstance(candidate_ir, Mapping) or not candidate_ir:
@@ -1091,6 +1205,127 @@ def _semantic_score(
     )
 
 
+def _full_score(value: Any) -> bool:
+    return type(value) in (int, float) and value == 1
+
+
+def _complete_matches(detail: Mapping[str, Any]) -> bool:
+    required = detail.get("required")
+    return (
+        isinstance(required, list)
+        and all(type(value) is str and value.strip() for value in required)
+        and detail.get("matched") == required
+        and detail.get("missing") == []
+    )
+
+
+def _accepted_citations_match(citations: Mapping[str, Any]) -> bool:
+    if (not _complete_matches(citations) or not citations["required"]
+            or citations.get("provenance_mismatches", []) != []):
+        return False
+    # One label can refer to several distinct anchors. Match the same label
+    # sequence and full provenance keys that _citation_score used.
+    required = citations["required"]
+    counts = Counter(required)
+    repeated = [label for label in required if counts[label] > 1]
+    anchors = citations.get("repeated_label_anchors", [])
+    if not isinstance(anchors, list) or len(anchors) != len(repeated):
+        return False
+    seen = set()
+    for label, anchor in zip(repeated, anchors):
+        if (not isinstance(anchor, Mapping) or anchor.get("matched") is not True
+                or type(anchor.get("citation")) is not str or _citation_identity(anchor["citation"]) != label
+                or type(anchor.get("source_id")) is not str or not anchor["source_id"].strip()
+                or type(anchor.get("jurisdiction")) is not str or type(anchor.get("url")) is not str
+                or not isinstance(anchor.get("span"), Mapping)):
+            return False
+        key = (label, *(_citation_value_key(anchor[k]) for k in _CITATION_PROVENANCE_FIELDS))
+        if None in key or key in seen:
+            return False
+        seen.add(key)
+    return True
+
+
+def _accepted_semantics_match(semantic: Mapping[str, Any], family: str) -> bool:
+    """Check the measurements reported by the legacy pair scorer, not source truth."""
+    scores = _mapping(semantic.get("scores"))
+    delta = _mapping(semantic.get("raw_deltas")).get(PROOF_OBLIGATION_DELTA)
+    if (semantic.get("family") != family or semantic.get("complete") is not True
+            or semantic.get("missing_metrics") != [] or semantic.get("evidence_sources") != ["computed_ir_pair"]
+            or not _full_score(semantic.get("minimum_score"))
+            or set(scores) != set(SEMANTIC_EQUIVALENCE_METRICS) or not all(map(_full_score, scores.values()))
+            or type(delta) not in (float, int) or delta != 0):
+        return False
+
+    observed = _mapping(semantic.get("detail"))
+    coverage = _mapping(observed.get("raw_input_coverage"))
+    inverse = _mapping(observed.get("round_trip_evidence"))
+    scenarios = _mapping(observed.get("counterexample_collections_reported"))
+    if (coverage.get("profile") != "legacy-reported-surfaces/v1"
+            or coverage.get("reference_unsupported_paths") != [] or coverage.get("candidate_unsupported_paths") != []
+            or coverage.get("canonical_typed_ir_validated") is not False
+            or coverage.get("legal_source_correspondence_verified") is not False
+            or inverse.get("reference") != "reported_nonempty_pair" or inverse.get("candidate") != "reported_nonempty_pair"
+            or inverse.get("authority") != "caller_reported_observations_only"
+            or inverse.get("independently_recompiled") is not False
+            or observed.get("graph_comparison") != "measured"
+            or type(scenarios.get("reference")) is not bool or scenarios["reference"] is not scenarios.get("candidate")):
+        return False
+    # Equal sets imply equal sizes. The converse is not a proof of equality.
+    for name in ("obligation_signature_sizes", "counterexample_signature_sizes", "graph_signature_sizes",
+                 "temporal_window_signature_sizes", "proof_obligation_counts", "reported_rule_proof_bindings"):
+        pair = _mapping(observed.get(name))
+        size = pair.get("reference")
+        if type(size) is not int or size < 0 or type(pair.get("candidate")) is not int or pair["candidate"] != size:
+            return False
+        if name == "counterexample_signature_sizes" and not scenarios["reference"] and size:
+            return False
+        if name == "proof_obligation_counts":
+            difference = pair.get("symmetric_difference")
+            if type(difference) is not int or difference != 0:
+                return False
+        if name == "reported_rule_proof_bindings" and (type(pair.get("matched")) is not int or pair["matched"] != size):
+            return False
+    return True
+
+
+def external_benchmark_acceptance_consistent(row: Mapping[str, Any]) -> bool:
+    """Reconcile one measured acceptance with its own evidence before promotion.
+
+    This checks the saved report. A selected packet digest and a consistent
+    report alone cannot authenticate an original prediction or check a proof.
+    """
+    scores = _mapping(row.get("scores"))
+    domains = {"citations", "decompiler_expectations", "expected_ir_families", "proof_obligations", "semantic_equivalence"}
+    if (row.get("accepted") is not True or row.get("status") != "accepted"
+            or row.get("block_reasons") != [] or set(scores) != domains
+            or not _full_score(row.get("minimum_score")) or not all(map(_full_score, scores.values()))):
+        return False
+    detail = _mapping(row.get("detail"))
+    proof = _mapping(detail.get("proof_obligations"))
+    reading = _mapping(detail.get("decompiler_expectations"))
+    if (not _complete_matches(proof) or len(set(proof["required"])) != len(proof["required"])
+            or proof.get("conflicting", []) != [] or not _accepted_citations_match(_mapping(detail.get("citations")))
+            or reading.get("round_trip_ok") is not True or reading.get("expected_reading_matches", True) is not True
+            or reading.get("forbidden_terms_present") != [] or reading.get("missing_required_terms") != []):
+        return False
+
+    families = _mapping(detail.get("expected_ir_families"))
+    ambiguity = _mapping(detail.get("acceptable_ambiguity"))
+    if type(ambiguity.get("allowed")) is not bool:
+        return False
+    try:
+        expected = _canonical_families(families.get("expected"))
+        predicted = _predicted_families({"predicted_ir_families": families.get("predicted")})
+        if _normalize_ambiguity(ambiguity) != ambiguity:
+            return False
+    except (TypeError, ValueError):
+        return False
+    score, rebuilt, _ = _family_coverage(expected, predicted, ambiguity)
+    return (score == 1 and families == rebuilt
+            and _accepted_semantics_match(_mapping(detail.get("semantic_equivalence")), expected[0]))
+
+
 __all__ = [
     "EXTERNAL_BENCHMARK_HARD_GUARDRAIL",
     "EXTERNAL_EVALUATION_OPERATION",
@@ -1104,7 +1339,9 @@ __all__ = [
     "LegalIRExternalBenchmarkError",
     "LegalIRExternalBenchmarkPolicyError",
     "ProofObligationExpectation",
+    "capture_external_benchmark_results",
     "evaluate_external_legal_expert_benchmark",
+    "external_benchmark_acceptance_consistent",
     "external_benchmark_split_manifest",
     "load_external_expert_benchmark_packets",
     "require_external_benchmark_evaluation_only",

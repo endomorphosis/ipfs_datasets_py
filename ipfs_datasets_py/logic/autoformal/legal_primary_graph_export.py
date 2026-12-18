@@ -150,6 +150,7 @@ class _Directory:
     """One guarded directory; cleanup removes only our unchanged-inode files."""
     def __init__(self, path, *, create=False):
         self.path, self.files, self.created = _path(path), {}, create
+        self.manifest_generation = None
         self.parent_fd = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         self.fd = None
         created_inode = None
@@ -245,7 +246,8 @@ class _Directory:
         for name, expected in reversed(tuple(self.files.items())):
             try:
                 info = os.stat(name, dir_fd=self.fd, follow_symlinks=False)
-                if _inode(info) == expected:
+                if (_inode(info) == expected and (name != "manifest.json" or self.manifest_generation is None
+                                                or _file_identity(info) == self.manifest_generation)):
                     os.unlink(name, dir_fd=self.fd)
             except FileNotFoundError:
                 pass
@@ -272,6 +274,9 @@ def _write(directory, name, raw):
         stream.write(raw)
         stream.flush()
         os.fsync(stream.fileno())
+        if name == "manifest.json":
+            # Preserve a manifest edited by another owner after this write.
+            directory.manifest_generation = _file_identity(os.fstat(stream.fileno()))
     directory.guard()
     return {"path": name, "bytes": len(raw), "sha256": _sha(raw)}
 
@@ -734,6 +739,8 @@ def export_primary_graph(selection, snapshot_root, output_directory, *, expected
         _check_files(destination, manifest, bounds, profile, manifest_present=True)
         os.fsync(destination.fd)
         os.fsync(destination.parent_fd)
+        _need(_file_pin(destination, "manifest.json", bounds["max_manifest_bytes"]) == pin,
+              "export manifest changed before completion")
         success = True
         return {"manifest": manifest, "manifest_sha256": pin["sha256"],
                 "manifest_bytes": pin["bytes"], "status": "candidate_export_complete"}
@@ -788,6 +795,9 @@ def validate_primary_graph_export(output_directory, *, expected_manifest_sha256,
         _compare_originals(directory, manifest, selected, snapshot_root, expected_selection_sha256,
                            blobs_root, source_limits, replay, report, bounds, owners, profile)
         _check_files(directory, manifest, bounds, profile, manifest_present=True)
+        _need(_file_pin(directory, "manifest.json", bounds["max_manifest_bytes"]) == {
+            "path": "manifest.json", "bytes": len(raw), "sha256": expected_manifest_sha256},
+            "export manifest changed during validation")
         return {"manifest": manifest, "manifest_sha256": expected_manifest_sha256,
                 "manifest_bytes": len(raw), "status": "candidate_export_verified",
                 "fresh_original_replay_performed": True,

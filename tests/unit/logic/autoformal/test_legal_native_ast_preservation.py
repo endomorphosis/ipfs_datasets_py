@@ -495,6 +495,18 @@ def test_relational_report_and_different_genuine_request_cannot_be_cross_joined(
         _prepare_relational_preservation((captured[0], canonical(changed_request)))
 
 
+def test_relational_preservation_refuses_non_boolean_modal_in_exact_original_report(relational_preservation_fixtures):
+    fixtures = relational_preservation_fixtures
+    request = fixtures.approval_request()
+    node = next(node for _, node in fixtures._mixed_typed_nodes(request["expression"]["root"])
+                if node["kind"] == "extension")
+    node["sort"] = fixtures.signatures.LogicSort(
+        "Bool", kind="parametric", arguments=(fixtures.OBJECT,)).to_dict()
+    captured = _relational_preservation_capture(fixtures, fixtures._mixed_reseal_expression(request))
+    with pytest.raises(ValueError, match="exact atomic mixed sort|mixed formula Bool sort"):
+        _prepare_relational_preservation(captured)
+
+
 def test_relational_role_ledger_is_part_of_preserved_subject_even_when_body_is_identical(
         relational_preservation_fixtures):
     fixtures = relational_preservation_fixtures
@@ -1337,6 +1349,91 @@ def test_mixed_preservation_covers_full_closed_sorted_boolean_and_modal_grammar(
     assert meta["typed_ast_node_count"] == report["counts"]["nodes"] <= 512
     assert meta["support_profile"]["source_carriers_may_be_empty"] is True
 
+    domains = {"Object": (0, 1), "EventFrame": ("event",), "TimeFrame": ("authored-time",)}
+    for guarded, excepted, link_holds, expected in (
+        (False, False, False, True),
+        (False, True, False, True),
+        (True, False, False, False),
+        (True, True, False, True),
+        (True, False, True, True),
+    ):
+        def atoms(name, values, ambient):
+            if name == "Guard":
+                return guarded and values == (0,)
+            if name == "Excepted":
+                return excepted and values == (0,)
+            assert name == "Link"
+            return link_holds and values == (0, 1)
+
+        def interpretation(operator, body, ambient):
+            assert operator == modal
+            return body(ambient)
+
+        assert fixtures._mixed_typed_truth(captured["request"]["expression"]["root"],
+            domains, atoms, interpretation) is expected
+        assert fixtures._mixed_renderer_truth(report["renderer_ast"]["root"],
+            domains, atoms, interpretation) is expected
+
+
+@pytest.mark.parametrize("mutation", ["disjoined_guard", "exception_polarity",
+    "excepted_recipient", "guard_inside_modality"])
+def test_mixed_guarded_exception_rejects_resealed_semantic_mutations(mixed_preservation_fixtures, mutation):
+    from ipfs_datasets_py.logic.formalization.autoencoder.native_family_lean_emitters import sorted_relational_document
+
+    fixtures = mixed_preservation_fixtures
+    original = _mixed_preservation_capture(fixtures, _mixed_sorted_request(fixtures))
+    changed = deepcopy(original)
+    report = changed["report"]
+    renderer = report["renderer_ast"]
+    current = renderer["root"]
+    while current["formula"]["node_type"] == "QuantifiedFormula":
+        current = current["formula"]
+    rule = current["formula"]
+    guard, modal = rule["left"], rule["right"]
+    assert rule["operator"]["value"] == "→" and guard["operator"]["value"] == "∧"
+    if mutation == "disjoined_guard":
+        guard["operator"]["value"] = "∨"
+    elif mutation == "exception_polarity":
+        guard["right"] = guard["right"]["formula"]
+    elif mutation == "excepted_recipient":
+        guard["right"]["formula"]["arguments"][0]["name"] = "y"
+    else:
+        rule["right"] = modal["formula"]
+        modal["formula"] = rule
+        current["formula"] = modal
+
+    domains = {"Object": (0, 1), "EventFrame": ("event",), "TimeFrame": ("authored-time",)}
+
+    def atoms(name, values, ambient):
+        if name == "Guard":
+            return values == (0,) and (mutation != "guard_inside_modality" or ambient == 1)
+        if name == "Excepted":
+            if mutation == "guard_inside_modality":
+                return False
+            return values == ((1,) if mutation == "excepted_recipient" else (0,))
+        assert name == "Link"
+        return False
+
+    def interpretation(operator, body, ambient):
+        assert operator == "O"
+        return body(1)
+
+    expected = mutation != "excepted_recipient"
+    assert fixtures._mixed_typed_truth(original["request"]["expression"]["root"],
+        domains, atoms, interpretation) is expected
+    assert fixtures._mixed_renderer_truth(original["report"]["renderer_ast"]["root"],
+        domains, atoms, interpretation) is expected
+    assert fixtures._mixed_renderer_truth(renderer["root"], domains, atoms, interpretation) is not expected
+
+    # The substituted renderer still emits a well-formed software projection.
+    # The exact original request must refuse its newly supplied report pin.
+    report["renderer_ast_sha256"] = sha(canonical(renderer))
+    report["lean_body"], report["lowering_details"] = sorted_relational_document(
+        renderer, predicate_sorts=report["predicate_sorts"])
+    assert report["lean_body"] != original["report"]["lean_body"]
+    with pytest.raises(ValueError, match="mixed report differs from complete authoritative replay"):
+        _prepare_mixed_preservation(changed)
+
 
 @pytest.mark.parametrize("facet", ["actor_order", "quantifier_order", "exception", "modal_scope", "modality"])
 def test_mixed_preservation_retains_independent_semantic_countermodels(mixed_preservation_fixtures, facet):
@@ -1902,6 +1999,32 @@ def test_positive_quantity_preservation_independent_pins_precede_operation_owner
     options[pin] = '0'*64
     monkeypatch.setattr(owner,'_owners',lambda:pytest.fail('bad independent quantity pin reached operation owners'))
     with pytest.raises(ValueError):owner.prepare_counted_quantity_ast_preservation(report,raw,**options)
+
+
+@pytest.mark.parametrize("damage", ["not-a-node", "missing-sort"])
+@pytest.mark.parametrize("entry_point", ["prepare", "validate"])
+def test_mixed_counted_equality_rejects_malformed_bound_left_term(
+        mixed_preservation_fixtures, damage, entry_point):
+    quantity, _ = _positive_quantity_preservation_capture("exactly", 2)
+    captured = {
+        "report": quantity["mixed_report"],
+        "request_raw": quantity["mixed_request_raw_utf8"].encode("utf-8"),
+    }
+    prepared = _prepare_mixed_preservation(captured)
+    nodes = mixed_preservation_fixtures._mixed_typed_nodes(
+        captured["report"]["typed_expression"]["root"]
+    )
+    equality = next(node for _, node in nodes if node["kind"] == "equality")
+    if damage == "not-a-node":
+        equality["arguments"][0] = None
+    else:
+        equality["arguments"][0].pop("sort")
+    with patch.object(owner, "_owners", side_effect=AssertionError("lazy operation reached")):
+        with pytest.raises(ValueError, match="mixed typed node"):
+            if entry_point == "prepare":
+                _prepare_mixed_preservation(captured)
+            else:
+                _validate_mixed_preservation(captured, prepared)
 
 
 @pytest.mark.parametrize('damage', ['quantity','threshold','coverage','member_sort','member_roles'])

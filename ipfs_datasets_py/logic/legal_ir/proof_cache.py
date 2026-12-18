@@ -68,10 +68,11 @@ LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION: Final = "legal-proof-record/v2"
 LEGAL_PROOF_BINDING_SCHEMA_VERSION: Final = "legal-proof-binding/v1"
 LEGAL_PROOF_CONTEXT_SCHEMA_VERSION: Final = "legal-proof-reuse-context/v1"
 LEGAL_PROOF_INDEX_SCHEMA_VERSION: Final = "legal-proof-index/v1"
-_CURRENT_LEAN_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v7"
+_CURRENT_LEAN_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v8"
 
 _PROFILE_RE: Final = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 _DIGEST_RE: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
+_CONTEXT_DIGEST_RE: Final = re.compile(r"(?:sha256:)?[0-9a-f]{64}")
 _JURISDICTION_RE: Final = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 
 _RECORD_FIELDS: Final[frozenset[str]] = frozenset(
@@ -200,6 +201,22 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
         raise
 
 
+def _sync_directory(path: Path) -> None:
+    # Opening directories as descriptors is available on POSIX. Retain the
+    # existing atomic-replace behavior on platforms without directory fsync.
+    if os.name != "posix":
+        return
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _index_generation(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def _normalize_artifact(
     artifact: FormalizationArtifact | Mapping[str, Any],
 ) -> tuple[FormalizationArtifact, dict[str, Any]]:
@@ -260,22 +277,39 @@ _BINDING_FIELDS: Final = frozenset({
 })
 
 
-def _proof_context(value: Any) -> dict[str, Any]:
+def _context_has_digest_pins(context: Mapping[str, Any]) -> bool:
+    pins = (context["interpretation_digest"], *context["dependency_versions"].values())
+    return all(_CONTEXT_DIGEST_RE.fullmatch(pin) is not None for pin in pins)
+
+
+def _proof_context(value: Any, *, retain_unpinned: bool = False) -> dict[str, Any]:
     """Normalize identities only; this never grants legal interpretation approval."""
     raw = dict(_as_mapping(value, "proof reuse context"))
     if set(raw) != _CONTEXT_FIELDS:
         raise LegalProofIntegrityError("complete closed proof reuse context is required")
+    for name in ("expected_declaration", "expected_proposition"):
+        _require_text(raw[name], name)
+    return _checked_context_fields(raw, retain_unpinned=retain_unpinned)
+
+
+def _checked_context_fields(raw: dict[str, Any], *, retain_unpinned: bool) -> dict[str, Any]:
+    """Check the fields shared by an individual proof and its coverage group."""
     if raw["schema_version"] != LEGAL_PROOF_CONTEXT_SCHEMA_VERSION:
         raise LegalProofIntegrityError("unsupported proof reuse context schema")
-    for name in ("backend_id", "backend_version", "expected_declaration", "expected_proposition",
-                 "interpretation_digest", "axiom_policy_digest"):
+    for name in ("backend_id", "backend_version", "interpretation_digest", "axiom_policy_digest"):
         _require_text(raw[name], name)
     _require_jurisdiction(raw["jurisdiction"])
-    dependencies = _as_mapping(raw["dependency_versions"], "dependency versions")
+    # Check and publish the same dependency revisions even if a
+    # caller-owned mapping would return a different view on a later read.
+    dependencies = dict(_as_mapping(raw["dependency_versions"], "dependency versions").items())
+    raw["dependency_versions"] = dependencies
     for name, version in dependencies.items():
         _require_text(name, "dependency name")
         _require_text(version, "immutable dependency version")
-    if not _as_mapping(raw["toolchain"], "toolchain profile"):
+    if not retain_unpinned and not _context_has_digest_pins(raw):
+        raise LegalProofIntegrityError("proof interpretation and dependency versions require immutable SHA-256 digests")
+    raw["toolchain"] = _json_ready(_as_mapping(raw["toolchain"], "toolchain profile"))
+    if not raw["toolchain"]:
         raise LegalProofIntegrityError("an explicit toolchain profile is required")
     normalized = _json_ready(raw)
     _canonical_bytes(normalized)  # Reject non-finite or non-JSON context data.
@@ -290,6 +324,80 @@ def _wire(value: Any, label: str) -> dict[str, Any]:
 def _verification_profile(context: Mapping[str, Any]) -> Any:
     metadata = context["toolchain"].get("metadata")
     return metadata.get("verification_profile") if isinstance(metadata, Mapping) else None
+
+
+def _check_coverage_toolchain(context: dict[str, Any]) -> None:
+    toolchain = context["toolchain"]
+    if context["backend_id"] != "lean" or not _CONTEXT_DIGEST_RE.fullmatch(context["axiom_policy_digest"]):
+        raise LegalProofIntegrityError("Lean coverage requires an exact axiom policy digest")
+    if toolchain.keys() == {"profile"}:
+        # Standalone summaries name a separately selected profile. They
+        # provide no executable observation or reusable theorem receipt.
+        _require_text(toolchain["profile"], "coverage toolchain profile")
+        return
+
+    from ..backends.kernel.lean import lean_axiom_policy_digest
+    from ..backends.kernel.wasm import KernelToolchainBinding
+
+    observed = KernelToolchainBinding(**toolchain)
+    metadata = toolchain["metadata"]
+    policy = lean_axiom_policy_digest(metadata["approved_axioms"], metadata["approved_imports"])
+    if (observed.to_dict() != toolchain or toolchain["plane"] != "native"
+            or observed.kernel_id != context["backend_id"] or observed.version != context["backend_version"]
+            or _verification_profile(context) != _CURRENT_LEAN_VERIFICATION_PROFILE
+            or not _CONTEXT_DIGEST_RE.fullmatch(metadata["native_identity_digest"])
+            or policy != context["axiom_policy_digest"] or policy != metadata["axiom_policy_digest"]):
+        raise LegalProofIntegrityError("whole-artifact toolchain differs from the declared proof policy")
+
+
+def _checked_coverage_scope(payload: dict[str, Any]) -> dict[str, Any]:
+    """Read the exact, nonempty formal scope committed to a whole-artifact key."""
+    from ..common.duckdb_proof_store import LEGAL_FORMAL_OBLIGATION_COVERAGE
+
+    flags = ("source_admission", "legal_admission", "corpus_admission")
+    if (payload["property"] != LEGAL_FORMAL_OBLIGATION_COVERAGE
+            or any(payload[name] is not False for name in flags)):
+        raise LegalProofIntegrityError("proof coverage is limited to formal obligations")
+    ids = payload["required_obligation_ids"]
+    if (not isinstance(ids, list) or not ids
+            or ids != sorted({_require_text(item, "obligation id") for item in ids})):
+        raise LegalProofIntegrityError("exact nonempty ordered obligation population required")
+    contexts = payload["complete_proof_contexts"]
+    if not isinstance(contexts, list) or not contexts:
+        raise LegalProofIntegrityError("complete proof context population required")
+    fields = _CONTEXT_FIELDS - {"expected_declaration", "expected_proposition"}
+    previous = None
+    for context in contexts:
+        if not isinstance(context, dict) or set(context) != fields:
+            raise LegalProofIntegrityError("closed whole-artifact context required")
+        checked = _checked_context_fields(context.copy(), retain_unpinned=False)
+        _check_coverage_toolchain(checked)
+        raw = _canonical_bytes(checked)
+        if previous is not None and previous >= raw:
+            raise LegalProofIntegrityError("noncanonical or duplicate coverage context")
+        previous = raw
+    return {name: payload[name] for name in (
+        "property", "required_obligation_ids", "complete_proof_contexts", *flags,
+    )}
+
+
+def _shadow_coverage_property(
+    scope: Mapping[str, Any], *, ir_digest: str, toolchain_digest: str, source_digest: str,
+    record_digest: str, legacy_digest: str, envelope_digest: str, envelope_size: int,
+) -> dict[str, Any]:
+    """Bind the summary to its exact legal record and independently keyed source."""
+    return dict(scope, shadow_binding=dict(
+        ir_digest=ir_digest, toolchain_digest=toolchain_digest, source_digest=source_digest,
+        record_digest=record_digest, legacy_digest=legacy_digest,
+        envelope_digest=envelope_digest, envelope_size=envelope_size,
+    ))
+
+
+def _binding_authority_matches_context(
+    binding: Mapping[str, Any], context: Mapping[str, Any],
+) -> bool:
+    """Require the result to name the configuration selected for this proof."""
+    return binding["result"]["authority"].get("configuration_digest") == stable_digest(context)
 
 
 def _validate_proof_binding(
@@ -308,7 +416,9 @@ def _validate_proof_binding(
             or binding["artifact_digest"] != artifact.digest
             or binding["source_digest"] != artifact.declaration_digest):
         raise LegalProofIntegrityError("proof binding source/artifact/receipt identity differs")
-    context = _proof_context(binding["context"])
+    # Replay original bytes for custody. Reuse and coverage independently
+    # require immutable interpretation and dependency pins.
+    context = _proof_context(binding["context"], retain_unpinned=retain_archived_profile)
     if context["jurisdiction"] != jurisdiction:
         raise LegalProofIntegrityError("proof jurisdiction context differs")
     try:
@@ -322,6 +432,8 @@ def _validate_proof_binding(
         raise LegalProofIntegrityError("proof claim/request/attempt/result replay failed") from exc
     if reissued != receipt:
         raise LegalProofIntegrityError("theorem receipt does not match its complete evidence chain")
+    if not retain_archived_profile and not _binding_authority_matches_context(binding, context):
+        raise LegalProofIntegrityError("result authority configuration differs from the exact proof context")
     if claim.declaration_id != artifact.declaration_id or claim.domain != "legal":
         raise LegalProofIntegrityError("proof claim declaration/domain differs from artifact")
     if (claim.metadata.get("artifact_digest") != artifact.digest
@@ -395,7 +507,7 @@ def _validate_proof_binding(
         source, _, translation = _payload_source(request)
     except (TypeError, ValueError, AttributeError) as exc:
         raise LegalProofIntegrityError(
-            "one unambiguous checked Lean source is required by the current backend"
+            "the current backend requires one unambiguous checked Lean source and valid translation metadata"
         ) from exc
     if (not isinstance(source, str) or kernel.submitted_source != source
             or kernel.theorem_digest != content_digest(source)):
@@ -606,6 +718,7 @@ class LegalProofRecord:
         matches = tuple(receipt for receipt in headers
                         if (obligation_id is None or receipt.obligation_id == obligation_id)
                         and _verification_profile(bindings[receipt.digest]["context"]) == _CURRENT_LEAN_VERIFICATION_PROFILE
+                        and _binding_authority_matches_context(bindings[receipt.digest], context)
                         and _canonical_bytes(_json_ready(bindings[receipt.digest]["context"])) == _canonical_bytes(context))
         if not matches:
             raise LegalProofIntegrityError("no proved obligation matches the expected reuse context")
@@ -622,11 +735,13 @@ class LegalProofRecord:
         obligation_by_receipt = {receipt.digest: receipt.obligation_id for receipt in self._theorem_receipt_headers()}
         coverage: dict[bytes, set[str]] = {}
         for binding in self.proof_bindings:
-            if _verification_profile(binding["context"]) != _CURRENT_LEAN_VERIFICATION_PROFILE:
+            context = _json_ready(binding["context"])
+            if (_verification_profile(context) != _CURRENT_LEAN_VERIFICATION_PROFILE
+                    or not _context_has_digest_pins(context)
+                    or not _binding_authority_matches_context(binding, context)):
                 continue
             # The declaration and proposition are checked per receipt. All
             # other context identities must agree for their proofs to combine.
-            context = _json_ready(binding["context"])
             del context["expected_declaration"], context["expected_proposition"]
             coverage.setdefault(_canonical_bytes(context), set()).add(
                 obligation_by_receipt[binding["receipt_digest"]]
@@ -859,7 +974,8 @@ class LegalProofCache:
             # detached canonical snapshot before inspecting or publishing it;
             # shallow nested mutations must not retain an earlier verified CID.
             record = LegalProofRecord.from_dict(record.to_dict())
-            envelope_bytes = _canonical_bytes(record.to_dict())
+            record_wire = record.to_dict()
+            envelope_bytes = _canonical_bytes(record_wire)
             bound = record.schema_version == LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION
             scope = record._formal_obligation_coverage() if bound else {}
             proved = bool(scope.get("complete_proof_contexts"))
@@ -882,6 +998,17 @@ class LegalProofCache:
                     _json_ready(item["context"]) for item in record.proof_bindings]}
                 key_args["ir"]["artifact_digest"] = record.artifact_digest
                 key_args["property_value"] = scope
+                if proved:
+                    from ..backends.cache_protocol import identity_digest
+                    from ..common.proof_cache import _legacy_digest
+
+                    key_args["property_value"] = _shadow_coverage_property(
+                        scope, ir_digest=identity_digest(key_args["ir"]),
+                        toolchain_digest=identity_digest(key_args["toolchain"]),
+                        source_digest=record.source_digest, record_digest=record.content_digest,
+                        legacy_digest=_legacy_digest(record_wire),
+                        envelope_digest=_sha256_digest(envelope_bytes), envelope_size=len(envelope_bytes),
+                    )
             key = repo.project_key(self._shadow_backend, **key_args)
             payload = dict(content_cid=record.content_cid, content_digest=record.content_digest,
                            profile=record.profile)
@@ -893,7 +1020,7 @@ class LegalProofCache:
                 trust_level="independently_checkable" if proved else "none",
                 kernel_accepted=proved, envelope_bytes=envelope_bytes,
                 envelope_content_id=record.content_cid,
-                legacy_payload=record.to_dict(), result_id=record.content_cid,
+                legacy_payload=record_wire, result_id=record.content_cid,
             )
         except Exception:
             pass
@@ -960,7 +1087,7 @@ class LegalProofCache:
             info = path.lstat()
         except FileNotFoundError:
             return None
-        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        return _index_generation(info)
 
     def _legacy_index_allowed(self) -> bool:
         try:
@@ -975,16 +1102,15 @@ class LegalProofCache:
             return True
 
     def _disk_selectors_are_stale(self, legacy_index: bool | None = None) -> bool:
-        if self._disk_selectors_need_reload:
-            return True
         if self.root is None:
             return False
         if legacy_index is None:
             legacy_index = self._legacy_index_allowed()
-        # Without a committed generation, another writer may have added a
-        # competing payload since the last recovery. Recheck under the lock.
+        # Only legacy mode uses the disk index to refresh live selectors.
+        # With no committed generation, legacy recovery may find competing payloads.
         return legacy_index and (
-            self._disk_index_stamp is None
+            self._disk_selectors_need_reload
+            or self._disk_index_stamp is None
             or self._disk_index_stamp != self._current_disk_index_stamp()
         )
 
@@ -1082,9 +1208,19 @@ class LegalProofCache:
                             os.lstat(record_path)
                         except FileNotFoundError:
                             missing = True
+                        if self._disk_index_stamp is None:
+                            # Preserve legacy selections in an explicit generation
+                            # before a new record can appear in the directory scan.
+                            # This also anchors an empty cache's first transaction.
+                            _sync_directory(record_path.parent)
+                            self._persist_index(None)
+                        _sync_directory(record_path.parent.parent)
                     self._persist_record(record)
                     if missing:
                         created_record = record_path
+                    if record_path is not None:
+                        # The record must survive before a durable index can refer to it.
+                        _sync_directory(record_path.parent)
                     # DQK-067 leaves mutable JSON untouched after cutover.
                     if legacy_index:
                         self._persist_index(record)
@@ -1100,14 +1236,18 @@ class LegalProofCache:
                         # selector. Remove only the payload of this failed put.
                         created_record.unlink(missing_ok=True)
                     raise
-                self._index_record(record)
                 if record_path is not None:
-                    # The replacement already committed. Losing its stamp
-                    # requires a reload; it cannot undo the durable selection.
+                    # The index already refers to the record. A sync failure
+                    # leaves durability uncertain and must preserve the payload.
+                    self._disk_selectors_need_reload = True
+                    _sync_directory(record_path.parent.parent)
                     try:
                         self._disk_index_stamp = self._current_disk_index_stamp()
                     except OSError:
-                        self._disk_selectors_need_reload = True
+                        pass
+                    else:
+                        self._disk_selectors_need_reload = False
+                self._index_record(record)
         self._shadow_write(record)
         return record
 
@@ -1170,7 +1310,10 @@ class LegalProofCache:
 
         source_digest = _require_digest(source_digest, "source_digest")
         with self._lock:
-            if self._disk_selectors_are_stale() or not self._source_index.get(source_digest):
+            legacy_lookup = self.root is None or self._legacy_index_allowed()
+            if legacy_lookup and (
+                self._disk_selectors_are_stale(legacy_lookup) or not self._source_index.get(source_digest)
+            ):
                 self.reload()
             by_profile = self._source_index.get(source_digest)
             if not by_profile:
@@ -1270,14 +1413,26 @@ class LegalProofCache:
             index_stat = index_path.lstat()
         except FileNotFoundError:
             index_stat = None
+        index_stamp = None if index_stat is None else _index_generation(index_stat)
         inventory: set[str] = set(loaded)
         if index_stat is not None:
             if not stat.S_ISREG(index_stat.st_mode):
                 raise LegalProofIntegrityError("legal proof cache index must be a regular file")
             try:
-                index_payload = _decode_disk_json(
-                    index_path.read_text(encoding="utf-8")
-                )
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                descriptor = os.open(index_path, flags)
+                try:
+                    if _index_generation(os.fstat(descriptor)) != index_stamp:
+                        raise LegalProofIntegrityError("proof index generation changed during reload")
+                    with os.fdopen(descriptor, "r", encoding="utf-8", closefd=False) as stream:
+                        raw = stream.read()
+                    if _index_generation(os.fstat(descriptor)) != index_stamp:
+                        raise LegalProofIntegrityError("proof index generation changed during reload")
+                finally:
+                    os.close(descriptor)
+                index_payload = _decode_disk_json(raw)
+            except LegalProofIntegrityError:
+                raise
             except (OSError, ValueError) as exc:
                 raise LegalProofIntegrityError(
                     f"legal proof cache index is unreadable: {exc}"
@@ -1395,14 +1550,17 @@ class LegalProofCache:
             if profile not in ambiguous_profiles:
                 profile_index.setdefault(profile, cid)
 
-        stamp = self._current_disk_index_stamp()
+        # Record the generation of the parsed selectors, never the generation
+        # of a replacement that arrived between the read and publication.
+        if self._current_disk_index_stamp() != index_stamp:
+            raise LegalProofIntegrityError("proof index generation changed during reload")
         self._records = loaded
         self._profile_index = profile_index
         self._source_index = source_index
         self._unresolved_profiles = unresolved
         self._unlisted_cids = loaded.keys() - inventory
         self._disk_selectors_need_reload = False
-        self._disk_index_stamp = stamp
+        self._disk_index_stamp = index_stamp
         return len(loaded)
 
     def clear(self) -> None:
@@ -1424,7 +1582,7 @@ class LegalProofCache:
             return
         _atomic_write_json(path, record.to_dict())
 
-    def _persist_index(self, record: LegalProofRecord) -> None:
+    def _persist_index(self, record: LegalProofRecord | None) -> None:
         path = self._index_path()
         if path is None:
             return

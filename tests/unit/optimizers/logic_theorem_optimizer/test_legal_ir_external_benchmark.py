@@ -89,6 +89,28 @@ def test_external_packets_build_external_test_manifest_and_block_training_use() 
         )
 
 
+@pytest.mark.parametrize("alias", ["same", "empty", "different"])
+def test_external_benchmark_requires_one_unambiguous_predicted_ir(alias):
+    from copy import deepcopy
+
+    packet = _packets()[0]
+    prediction = _prediction(packet)
+    authored = deepcopy(prediction["candidate_ir"])
+    if alias == "empty":
+        prediction["candidate_ir"] = {}
+    elif alias == "different":
+        authored["rules"][0]["modality"] = "permission"
+        predicted_only = dict(prediction, predicted_ir=authored)
+        del predicted_only["candidate_ir"]
+        assert not evaluate_external_legal_expert_benchmark((packet,), [predicted_only]).accepted
+    prediction["predicted_ir"] = authored
+    if alias == "different":
+        with pytest.raises(LegalIRExternalBenchmarkError, match="conflicting predicted IR aliases"):
+            evaluate_external_legal_expert_benchmark((packet,), [prediction])
+    else:
+        assert evaluate_external_legal_expert_benchmark((packet,), [prediction]).accepted
+
+
 def test_external_validity_report_is_separate_from_internal_canary_metrics() -> None:
     packets = _packets()
     predictions = [_prediction(packet) for packet in packets]
@@ -188,6 +210,44 @@ def test_reported_proof_declaration_cannot_contradict_expected_obligation(mutati
     assert result.accepted is (mutation is None)
     assert result.scores["proof_obligations"] == (1.0 if mutation is None else 0.5)
     assert ("conflicting_proof_obligation_declaration" in result.block_reasons) is (mutation is not None)
+
+
+@pytest.mark.parametrize("location", ("proof_obligations", "proof_obligation_ids"))
+@pytest.mark.parametrize(
+    ("label", "required", "matches"),
+    [
+        pytest.param("explicit", True, True, id="required"),
+        pytest.param("explicit", False, False, id="optional"),
+        pytest.param("explicit", 1, False, id="non-boolean"),
+        pytest.param("id-only", None, True, id="legacy-id-only"),
+    ],
+)
+def test_external_benchmark_counts_only_required_proof_declarations(location, label, required, matches):
+    packet, control = _packets()
+    prediction = _prediction(packet)
+    first, second = packet.proof_obligations
+    assert first.required is True and second.required is True
+
+    claim = {"obligation_id": first.obligation_id}
+    if label == "explicit":
+        claim["required"] = required
+    # The same obligation can also appear as an ID-only alias. A second
+    # listing cannot erase an explicit declaration that it is optional.
+    alias = "proof_obligation_ids" if location == "proof_obligations" else "proof_obligations"
+    prediction[location] = [claim, {"obligation_id": second.obligation_id}]
+    prediction[alias] = [first.obligation_id, second.obligation_id]
+
+    result, retained = evaluate_external_legal_expert_benchmark(
+        (packet, control), [prediction, _prediction(control)]
+    ).packet_results
+    assert retained.accepted
+    assert result.accepted is matches
+    assert result.scores["proof_obligations"] == (1.0 if matches else 0.5)
+    assert result.detail["proof_obligations"]["required"] == [first.obligation_id, second.obligation_id]
+    assert result.detail["proof_obligations"]["missing"] == ([] if matches else [first.obligation_id])
+    assert result.block_reasons == (() if matches else (
+        "missing_required_proof_obligation", "conflicting_proof_obligation_declaration",
+    ))
 
 
 @pytest.mark.parametrize("exchange", [False, True], ids=["renumbered", "obligations-exchanged"])
@@ -367,6 +427,80 @@ def test_required_round_trip_needs_observation() -> None:
     assert evaluate_external_legal_expert_benchmark([without_requirement], [prediction]).accepted is True
     prediction["decompiler_round_trip_preservation"] = True
     assert evaluate_external_legal_expert_benchmark([packet], [prediction]).accepted is True
+
+
+@pytest.mark.parametrize(("observations", "block"), [
+    pytest.param({"decompiler_round_trip_preservation": 0.25},
+                 "decompiler_round_trip_failed", id="partial-preservation"),
+    pytest.param({"round_trip_success": {"passed": False}},
+                 "decompiler_round_trip_failed", id="structured-failure-is-not-success"),
+    pytest.param({"round_trip_success": 2},
+                 "decompiler_round_trip_failed", id="out-of-range-success"),
+    pytest.param({"round_trip_success": True, "decompiler_round_trip_preservation": 0.25},
+                 "conflicting_decompiler_round_trip_observation", id="partial-score-conflicts-with-success"),
+    pytest.param({"round_trip_success": 1}, None, id="explicit-numeric-success"),
+    pytest.param({"decompiler_round_trip_preservation": 1.0}, None, id="complete-preservation"),
+])
+def test_external_benchmark_requires_explicit_success_for_required_round_trip(observations, block):
+    packet, control = _packets()
+    assert packet.decompiler_expectations.round_trip_required
+    prediction = _prediction(packet)
+    del prediction["round_trip_success"]
+    prediction.update(observations)
+
+    report = evaluate_external_legal_expert_benchmark([packet, control], [prediction, _prediction(control)])
+    selected, retained = report.packet_results
+    external = report.to_dict()["external_validity"]
+
+    assert retained.accepted
+    assert external["packet_count"] == 2
+    assert selected.detail["decompiler_expectations"]["round_trip_ok"] is (block is None)
+    assert selected.accepted is (block is None)
+    assert selected.scores["decompiler_expectations"] == pytest.approx(1.0 if block is None else 2 / 3)
+    assert selected.block_reasons == (() if block is None else (block,))
+    assert report.external_validity_score == (1.0 if block is None else 0.5)
+
+
+@pytest.mark.parametrize("alias", ["decompiler_output", "round_trip_text"])
+def test_external_benchmark_blocks_conflicting_decompiler_outputs(alias):
+    packet, other = _packets()
+    prediction = {**_prediction(packet), "packet_digest": packet.digest}
+    prediction[alias] = other.decompiler_expectations.expected_reading
+    assert prediction[alias] != prediction["decompiled_text"]
+
+    report = evaluate_external_legal_expert_benchmark([packet, other], [prediction, _prediction(other)])
+    result = report.packet_results[0]
+    assert len(report.packet_results) == 2 and report.packet_results[1].accepted
+    assert result.accepted is False
+    assert report.external_validity_score == 0.5
+    assert "conflicting_decompiler_output" in result.block_reasons
+    assert result.scores["decompiler_expectations"] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_external_benchmark_preserves_disagreement_in_required_round_trip_observations(required):
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    packet = replace(packet, decompiler_expectations=replace(
+        packet.decompiler_expectations, round_trip_required=required,
+    ))
+    prediction = {**_prediction(packet), "decompiler_round_trip_preservation": False}
+    report = evaluate_external_legal_expert_benchmark([packet], [prediction])
+    result = report.packet_results[0]
+    assert result.accepted is (not required)
+    assert result.detail["decompiler_expectations"]["round_trip_ok"] is (not required)
+    assert ("conflicting_decompiler_round_trip_observation" in result.block_reasons) is required
+
+
+def test_external_benchmark_accepts_matching_normalized_decompiler_aliases():
+    packet = _packets()[0]
+    prediction = _prediction(packet)
+    prediction.update(decompiler_output=" " + prediction["decompiled_text"].upper() + "\n",
+                      decompiler_round_trip_preservation="yes")
+    report = evaluate_external_legal_expert_benchmark([packet], [prediction])
+    assert report.accepted is True
+    assert report.packet_results[0].scores["decompiler_expectations"] == 1.0
 
 
 def test_empty_external_population_has_no_acceptance() -> None:
@@ -694,6 +828,116 @@ def test_external_benchmark_requires_each_cited_provision_in_one_split_cluster()
     }
     assert evaluate_external_legal_expert_benchmark([both], [_prediction(both)]).accepted
 
+
+@pytest.mark.parametrize("change", [
+    {"source_id": "fictional-different-revision"},
+    {"source_document_id": "fictional-different-revision"},
+    {"jurisdiction": "fictional-other-jurisdiction"},
+    {"url": "https://example.invalid/different-release"},
+    {"span": {"start": 1, "end": 151}},
+    {"source_span": {"start": False, "end": 151}},
+], ids=["source", "source-alias", "jurisdiction", "url", "span", "typed-offset-alias"])
+def test_external_benchmark_citation_claim_must_match_its_source_anchor(change):
+    packet, control = _packets()
+    anchor = packet.citations[0].to_dict()
+    prediction = {**_prediction(packet), "citations": [{**anchor, **change}]}
+
+    result, retained = evaluate_external_legal_expert_benchmark(
+        [packet, control], [prediction, _prediction(control)],
+    ).packet_results
+
+    assert not result.accepted
+    assert result.scores["citations"] == 0.0
+    assert result.block_reasons == ("missing_required_citation", "citation_provenance_mismatch")
+    assert retained.accepted
+
+
+def test_external_benchmark_accepts_matching_citation_provenance_aliases():
+    packet = _packets()[0]
+    anchor = packet.citations[0]
+    claim = {
+        "text": anchor.citation,
+        "source_document_id": anchor.source_id,
+        "jurisdiction": anchor.jurisdiction,
+        "source_url": anchor.url,
+        "source_span": dict(reversed(tuple(anchor.span.items()))),
+    }
+    prediction = {**_prediction(packet), "citation": claim}
+    del prediction["citations"]
+    assert evaluate_external_legal_expert_benchmark([packet], [prediction]).accepted
+
+
+@pytest.mark.parametrize("separate_alias", [False, True], ids=["same-list", "singular-alias"])
+def test_external_benchmark_matching_citation_cannot_clear_conflicting_provenance(separate_alias):
+    packet = _packets()[0]
+    anchor = packet.citations[0].to_dict()
+    wrong_source = {**anchor, "source_id": "fictional-different-source"}
+    prediction = {**_prediction(packet), "citations": [anchor]}
+    if separate_alias:
+        prediction["citation"] = wrong_source
+    else:
+        prediction["citations"].append(wrong_source)
+
+    result = evaluate_external_legal_expert_benchmark([packet], [prediction]).packet_results[0]
+
+    assert not result.accepted
+    assert result.scores["citations"] == 1.0
+    assert result.block_reasons == ("citation_provenance_mismatch",)
+
+
+def test_external_benchmark_citation_label_cannot_hide_a_conflicting_text_alias():
+    packet = _packets()[0]
+    anchor = packet.citations[0].to_dict()
+    concealed = {"citation": "Fictional Procedure Act 99", "text": anchor["citation"],
+                 "source_id": "fictional-different-source"}
+    prediction = {**_prediction(packet), "citations": [anchor, concealed]}
+
+    result = evaluate_external_legal_expert_benchmark([packet], [prediction]).packet_results[0]
+
+    assert not result.accepted
+    assert result.scores["citations"] == 1.0
+    assert result.block_reasons == ("citation_provenance_mismatch",)
+
+
+def test_external_benchmark_accepts_equivalent_citation_label_aliases():
+    packet = _packets()[0]
+    anchor = packet.citations[0].to_dict()
+    prediction = {**_prediction(packet), "citations": [{**anchor, "text": "5 USC § 552a (e)(4)"}]}
+    assert evaluate_external_legal_expert_benchmark([packet], [prediction]).accepted
+
+
+@pytest.mark.parametrize("difference", ["source", "span"])
+def test_external_benchmark_keeps_distinct_anchors_for_one_citation_label(difference):
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    first = packet.citations[0]
+    change = {"source_id": "fictional-second-release"} if difference == "source" else {
+        "span": {"start": 1, "end": first.span["end"]},
+    }
+    second = replace(first, **change)
+    selected = replace(packet, citations=(first, second))
+    prediction = _prediction(packet)
+
+    unbound = evaluate_external_legal_expert_benchmark([selected], [prediction]).packet_results[0]
+    assert not unbound.accepted
+    assert unbound.scores["citations"] == 0.0
+
+    prediction["citations"] = [first.to_dict()]
+    partial = evaluate_external_legal_expert_benchmark([selected], [prediction]).packet_results[0]
+    assert not partial.accepted
+    assert partial.scores["citations"] == 0.5
+    anchors = partial.detail["citations"]["repeated_label_anchors"]
+    assert [(row["source_id"], row["span"], row["matched"]) for row in anchors] == [
+        (first.source_id, first.span, True),
+        (second.source_id, second.span, False),
+    ]
+
+    prediction["citations"].append(second.to_dict())
+    assert evaluate_external_legal_expert_benchmark([selected], [prediction]).accepted
+
+    repeated = replace(packet, citations=(first, first))
+    assert evaluate_external_legal_expert_benchmark([repeated], [_prediction(packet)]).accepted
 
 
 @pytest.mark.parametrize(
@@ -1272,6 +1516,34 @@ def test_external_benchmark_withholds_credit_for_unresolved_graph_even_on_exact_
     assert "graph_isomorphism" in semantic["missing_metrics"]
     assert result.scores["semantic_equivalence"] == 0.0
     assert report.to_dict()["external_validity"]["accepted_packet_count"] == 1
+
+@pytest.mark.parametrize("report_scenarios", [False, True], ids=["omitted", "reported-empty"])
+def test_external_benchmark_distinguishes_omitted_and_reported_empty_scenarios(report_scenarios):
+    from dataclasses import replace
+
+    selected, control = _packets()
+    reference = selected.to_dict()["reference_ir"]
+    reference["counterexamples"] = []
+    selected = replace(selected, reference_ir=reference)
+    candidate = selected.to_dict()["reference_ir"]
+    if not report_scenarios:
+        candidate.pop("counterexamples")
+    prediction = {**_prediction(selected), "candidate_ir": candidate}
+
+    report = evaluate_external_legal_expert_benchmark(
+        [selected, control], [prediction, _prediction(control)],
+    )
+    result, retained = report.packet_results
+    semantic = result.detail["semantic_equivalence"]
+    assert retained.accepted
+    assert result.accepted is report_scenarios
+    assert semantic["detail"]["counterexample_collections_reported"] == {
+        "candidate": report_scenarios,
+        "reference": True,
+    }
+    assert ("counterexample_equivalence" in semantic["missing_metrics"]) == (not report_scenarios)
+    assert result.scores["semantic_equivalence"] == float(report_scenarios)
+
 
 @pytest.mark.parametrize("conflict", [False, True], ids=["agree", "disagree"])
 def test_declarations_agree_across_simultaneous_proof_aliases(conflict):

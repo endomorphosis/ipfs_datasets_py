@@ -29,6 +29,7 @@ _PRED_FIELDS = {"id", "source_sha256", "status", "reason", "candidate_ir", "gene
     "reconstructed_embedding", "weight_ablation", "weights_sha256", "target_access", "teacher_forcing",
     "continue_planning", *_FALSE}
 _MAX_JSON = 16 * 1024 * 1024
+_WEIGHT_ABLATIONS = (None, "zero_projection", "zero_condition", "zero_decoder")
 
 
 class LegalTextRoundTripError(ValueError):
@@ -186,6 +187,19 @@ def _corpus(pin, maximum):
         indexed[row["id"]] = row
     return value, indexed
 
+
+
+def _matches_generated_rule(tokens, candidate):
+    """Replay lexical output without consulting the reference or loading a decoder."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.domain_384_autoencoder import _TOKEN
+
+    # The source-v2 sequence limit includes both the beginning and end tokens.
+    if not 1 <= len(tokens) <= 1022 or any(_TOKEN.fullmatch(token) is None for token in tokens):
+        return False
+    try:
+        return _raw(_parse("".join(tokens))) == _raw(candidate)
+    except LegalTextRoundTripError:
+        return False
 
 
 def _ir_agreement(candidate, reference):
@@ -442,6 +456,10 @@ def _recompile_selected_prose(rendering, predicted_ir, reference_ir, recompiler)
         _require(output["reason"] is None and _rule_ir(output["candidate_ir"]),
             "complete single-rule canonical IR required; unsupported fields cannot be discarded")
         candidate = output["candidate_ir"]
+        from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRoundTripIR
+
+        canonical = CanonicalRoundTripIR.from_dict(candidate)
+        _require(canonical.to_dict() == candidate, "canonical IR payload required")
         result.update(status="recompiled", reason=None, output_ir=candidate,
             output_ir_sha256=_digest(candidate),
             exact_predicted_ir=_raw(candidate) == _raw(predicted_ir),
@@ -459,15 +477,20 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
         render_canonical=False, renderer=None, max_edit_cells=2_000_000, max_reference_bytes=_MAX_JSON,
         recompile_rendered=False, recompiler=None, rendering_profile=None,
         measure_rendering_collisions=False, training_vocabulary_corpus_pin=None,
-        source_baseline_profile=None):
+        source_baseline_profile=None, expected_model_declaration=None):
     """Score an explicit cached cohort; never invoke its numerical decoder.
 
     Captured rows must be exactly ``{id, source_text, embedding}``. Gold remains
     detached from rendering, which receives ``(predicted_ir, request_id)`` only.
     A supplied renderer is a caller-owned boundary, not authenticated model or
-    source-free behavior. The built-in opt-in renderer is deterministic and has
+    source-free behavior. Its task is reported as caller-supplied text even
+    when the returned bytes match the source. The built-in renderer is deterministic and has
     no learned prose head. Missing/duplicate/invalid outputs receive zero credit
     in all selected-row accuracy denominators, with coverage recorded separately.
+    Completed candidates must match their retained lexical tokens. A selected
+    cohort uses one declared weight digest and ablation. An independently
+    selected model declaration can be supplied to bind a particular comparison
+    arm. These checks bind saved fields and confer no execution authenticity.
     Optional prose recompilation passes only the selected rendered text and a
     constant non-source request ID to the supplied callback. Its outputs receive
     exact seven-facet CanonicalRoundTripIR@1 comparisons, not complete TypedAST,
@@ -488,7 +511,7 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
              and (not measure_rendering_collisions or render_canonical),
              "rendering collision measurement requires explicit rendering selection")
     inverse = recompiler
-    render = renderer or _render_predicted_ir
+    render = _render_predicted_ir if renderer is None else renderer
     if rendering_profile is not None:
         _require(type(rendering_profile) is str and render_canonical and renderer is None and recompiler is None,
                  "an explicit rendering profile requires the built-in renderer and inverse")
@@ -503,6 +526,13 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
         and type(max_reference_bytes) is int and 1 <= max_reference_bytes <= _MAX_JSON, "finite scoring budgets required")
     _require(source_baseline_profile is None or training_vocabulary_corpus_pin is not None,
              "source baseline profile requires a pinned training corpus")
+    if expected_model_declaration is not None:
+        expected_model_declaration = _copy(expected_model_declaration)
+        _require(type(expected_model_declaration) is dict
+                 and set(expected_model_declaration) == {"weights_sha256", "weight_ablation"}
+                 and _sha(expected_model_declaration["weights_sha256"])
+                 and expected_model_declaration["weight_ablation"] in _WEIGHT_ABLATIONS,
+                 "expected model declaration requires one weight digest and ablation")
     training_pin = None
     if training_vocabulary_corpus_pin is not None:
         from ...legal_ir.canonical_contracts import CanonicalContractError
@@ -554,6 +584,23 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     missing, unexpected = sorted(seen - set(indexed)), sorted(set(indexed) - seen)
     duplicate = {key: len(values) for key, values in sorted(indexed.items()) if len(values) > 1}
     coverage_ok = not (missing or unexpected or duplicate or invalid_ids)
+    declarations = set()
+    if envelope_ok:
+        for expected in gold:
+            matches = indexed.get(expected["id"], [])
+            if len(matches) != 1 or set(matches[0]) != _PRED_FIELDS:
+                continue
+            if matches[0]["source_sha256"] != expected["source_sha256"]:
+                continue
+            weights, ablation = matches[0]["weights_sha256"], matches[0]["weight_ablation"]
+            if _sha(weights) and ablation in _WEIGHT_ABLATIONS:
+                declarations.add((weights, ablation))
+    mixed_declarations = len(declarations) > 1
+    model_declaration = None
+    if len(declarations) == 1:
+        weights, ablation = next(iter(declarations))
+        model_declaration = {"weights_sha256": weights, "weight_ablation": ablation}
+    declaration_mismatch = expected_model_declaration is not None and model_declaration != expected_model_declaration
     results, budget = [], [max_edit_cells]
     for expected in gold:
         row_id, matches = expected["id"], indexed.get(expected["id"], [])
@@ -569,13 +616,17 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
             result.update(outcome="duplicate" if matches else "missing", reason="ambiguous_or_missing_prediction_id")
         elif not envelope_ok:
             result["reason"] = "invalid_source_v2_report_envelope"
+        elif mixed_declarations:
+            result["reason"] = "mixed_checkpoint_or_weight_ablation"
+        elif declaration_mismatch:
+            result["reason"] = "unexpected_checkpoint_or_weight_ablation"
         else:
             actual = matches[0]
             if (set(actual) != _PRED_FIELDS or actual.get("source_sha256") != expected["source_sha256"]
                 or actual.get("target_access") is not False or actual.get("teacher_forcing") is not False
                 or actual.get("continue_planning") is not True or any(actual.get(key) is not False for key in _FALSE)
                 or not _sha(actual.get("weights_sha256")) or not _vector(actual.get("reconstructed_embedding"))
-                or actual.get("weight_ablation") not in (None, "zero_projection", "zero_condition", "zero_decoder")
+                or actual.get("weight_ablation") not in _WEIGHT_ABLATIONS
                 or type(actual.get("ended")) is not bool or type(actual.get("generated_tokens")) is not list
                 or len(actual["generated_tokens"]) > 1024 or not all(_text(token, 16384) for token in actual["generated_tokens"])
                 or actual.get("reason") is not None and not _text(actual.get("reason"), 512)):
@@ -584,6 +635,8 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
                 result.update(outcome="refused", reason="invalid_generation_no_ir")
             elif actual.get("status") != "unqualified_candidate" or not actual["ended"] or not _rule_ir(actual.get("candidate_ir")):
                 result["reason"] = "invalid_or_incomplete_single_rule_candidate"
+            elif not _matches_generated_rule(actual["generated_tokens"], actual["candidate_ir"]):
+                result["reason"] = "generated_tokens_do_not_bind_candidate_ir"
             else:
                 predicted = _copy(actual["candidate_ir"])
                 result.update(outcome="decoded", candidate_ir_sha256=_digest(predicted),
@@ -637,7 +690,9 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
             "ir_only_exact": sum(row["exact_ir"] and row["rendering"]["exact_original_utf8"] is not True for row in results),
             "text_only_exact": sum(not row["exact_ir"] and row["rendering"]["exact_original_utf8"] is True for row in results),
             "neither_exact": sum(not row["exact_ir"] and row["rendering"]["exact_original_utf8"] is not True for row in results)}
-    provenance_ok = not any(row["reason"] == "invalid_prediction_schema_or_source_provenance" for row in results)
+    provenance_ok = not (mixed_declarations or declaration_mismatch) and not any(row["reason"] in (
+        "invalid_prediction_schema_or_source_provenance", "generated_tokens_do_not_bind_candidate_ir")
+        for row in results)
     edits = {}
     for name in ("character_edit", "whitespace_token_edit"):
         scored = [row["rendering"][name]["distance"] for row in results
@@ -646,11 +701,15 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
             "mean_distance_on_scored_rows": sum(scored) / len(scored) if scored else None,
             "scored_coverage_fraction": len(scored) / total,
             "mean_excludes_unrendered_and_budget_exhausted_rows": True}
+    rendering_task = "not_requested"
+    if render_canonical:
+        rendering_task = "deterministic_canonical_text" if renderer is None else "caller_supplied_text"
     scored = {"schema": SCHEMA, "corpus_pin": pin, "source_embeddings_metadata_sha256": _digest(corpus["source_embeddings"]),
         "captured_inputs_sha256": _digest(inputs), "candidate_report_sha256": _digest(report),
         "coverage": {"valid": coverage_ok, "expected_count": total, "prediction_count": len(predictions),
             "missing_ids": missing, "unexpected_ids": unexpected, "duplicate_ids": duplicate, "invalid_id_row_indices": invalid_ids},
         "report_envelope_valid": envelope_ok, "prediction_provenance_valid": provenance_ok,
+        "prediction_model_declaration": model_declaration,
         "valid_evaluation": envelope_ok and coverage_ok and provenance_ok,
         "operational_complete": envelope_ok and coverage_ok and provenance_ok and counts["decoded"] == total
             and (not render_canonical or counts["rendered"] == total),
@@ -664,7 +723,7 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
             "scope": "global character and whitespace-token Levenshtein cells; exhausted distances stay null"},
         "edit_metrics": edits,
         "surface_information": _collisions(gold), "rows": results,
-        "rendering_task": "deterministic_canonical_text" if render_canonical else "not_requested",
+        "rendering_task": rendering_task,
         "renderer_boundary": "detached_predicted_ir_and_non_source_request_id_only" if render_canonical else None,
         "renderer_is_caller_supplied": renderer is not None, "renderer_behavior_authenticated": False,
         "renderer_uses_model": False if render_canonical and renderer is None else None,
@@ -676,6 +735,8 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
         "learned_original_prose_head_evaluated": False, "retained_source_restoration_evaluated": False,
         "semantic_correctness_qualified": False, "proof_authority": False}
 
+    if expected_model_declaration is not None:
+        scored["expected_model_declaration"] = expected_model_declaration
     if baseline is not None:
         scored["deterministic_source_baseline"] = baseline
     if rendering_profile is not None:
@@ -717,6 +778,37 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
 __all__ = ["SCHEMA", "LegalTextRoundTripError", "score_legal_original_text_roundtrip"]
 
 
+_RELATIONAL_DEPENDENCY_OBSERVATIONS = ("interpretation_id", "cross_references")
+_RELATIONAL_CROSS_REFERENCE_FIELDS = {
+    "from_unit_id", "dependency_artifact_id", "dependency_sha256", "version", "evidence_refs",
+}
+
+
+def _split_relational_governing_observations(value):
+    """Keep optional dependency observations outside the typed-prose path."""
+    if type(value) is not dict:
+        return value, {}
+    governing = dict(value)
+    observations = {key: governing.pop(key) for key in _RELATIONAL_DEPENDENCY_OBSERVATIONS if key in governing}
+    interpretation = observations.get("interpretation_id")
+    _require(interpretation is None or type(interpretation) is str,
+             "interpretation identity must be a string or null")
+    references = observations.get("cross_references")
+    if references is not None:
+        _require(type(references) is list, "cross-reference observations must be an ordered list or null")
+        for row in references:
+            _require(type(row) is dict and row.keys() <= _RELATIONAL_CROSS_REFERENCE_FIELDS,
+                     "cross-reference observations must use reviewed dependency fields")
+            _require(all(item is None or type(item) is str for key, item in row.items() if key != "evidence_refs"),
+                     "cross-reference dependency fields must be strings or null")
+            evidence = row.get("evidence_refs")
+            _require(evidence is None or type(evidence) is list and all(
+                type(item) is dict and item.keys() <= {"artifact_id", "sha256"}
+                and all(value is None or type(value) is str for value in item.values())
+                for item in evidence), "cross-reference evidence must use reviewed reference fields")
+    return governing, observations
+
+
 def score_relational_legal_text_roundtrip(reference_expression, candidate_text, *,
         reference_argument_roles, profile, original_text=None,
         reference_governing_fields=None, candidate_governing_fields=None, capacity_profile=None):
@@ -727,8 +819,9 @@ def score_relational_legal_text_roundtrip(reference_expression, candidate_text, 
     reference and original source cannot influence its reconstruction. Unsupported
     candidates remain an abstention in the one-input denominator. No model, file,
     native backend or legal review operation is performed by this score path.
-    Optional governing_context and definition_uses observations are compared
-    independently and stay on the scoring side, even for unsupported prose.
+    Optional governing context, definition uses, interpretation identity and
+    versioned cross-references stay on the scoring side. The two dependency
+    measurements appear when either side supplies the respective field.
     Mutable reference/role/governing inputs are detached and fenced; changes
     during scoring refuse the report rather than mix observation epochs.
     """
@@ -783,8 +876,17 @@ def score_relational_legal_text_roundtrip(reference_expression, candidate_text, 
 
     governing_comparison = None
     if reference_governing_fields is not None or candidate_governing_fields is not None:
-        governing_comparison = compare_relational_governing_fields_v1(
-            reference_governing_fields, candidate_governing_fields)
+        reference_governing, reference_dependencies = _split_relational_governing_observations(reference_governing_fields)
+        candidate_governing, candidate_dependencies = _split_relational_governing_observations(candidate_governing_fields)
+        governing_comparison = compare_relational_governing_fields_v1(reference_governing, candidate_governing)
+        governing_comparison["reference"].update(reference_dependencies)
+        governing_comparison["candidate"].update(candidate_dependencies)
+        absent = object()
+        for key in _RELATIONAL_DEPENDENCY_OBSERVATIONS:
+            if key in reference_dependencies or key in candidate_dependencies:
+                governing_comparison["measurements"][key + "_exact"] = (
+                    reference_dependencies.get(key, absent) == candidate_dependencies.get(key, absent)
+                )
     reference_prose = decompile_relational(reference_expression,
         argument_roles=reference_argument_roles, profile=profile, **capacity_options)
     input_fence()
@@ -834,52 +936,45 @@ __all__.append("score_relational_legal_text_roundtrip")
 
 
 
-def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
-        anchor_dates, workday_calendar=None, original_text=None):
-    """Score controlled deadline prose and its due dates in one declared context.
-
-    The inverse receives only the candidate prose and its fixed profile.
-    The date and workday context is used after reconstruction. Due date
-    equality compares ordered dates at their original statement positions
-    in that context. Candidate-only date evaluation failures keep the
-    reconstruction measurements and leave date agreement unresolved. The
-    support and abstention counts describe prose reconstruction.
-    """
+def _prepare_civil_deadline_context(anchor_dates, workday_calendar):
     from datetime import date
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import CivilWorkdayCalendar
 
-    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import (
-        CivilWorkdayCalendar, TemporalDeadline, evaluate_civil_deadline,
-    )
-    from ipfs_datasets_py.logic.legal_ir.extended_contracts import ExtendedDeadlineLegalIR, NormV2
-    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import TYPED_DEADLINE_PROSE_PROFILE
-
-    _require(type(reference_ir) is ExtendedDeadlineLegalIR, "typed deadline legal IR required")
-    _require(type(candidate_text) is str, "candidate prose text required")
-    _require(original_text is None or type(original_text) is str, "optional original source text required")
     _require(type(anchor_dates) is dict, "explicit anchor date mapping required")
     _require(workday_calendar is None or type(workday_calendar) is CivilWorkdayCalendar,
              "explicit civil workday calendar required")
     anchors = dict(anchor_dates)
     _require(all(type(name) is str and type(value) is date for name, value in anchors.items()),
              "anchor dates must map event names to civil dates")
+    return anchors
+
+
+def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline, evaluate_civil_deadline
+    from ipfs_datasets_py.logic.legal_ir.extended_contracts import EffectiveFrom, EffectiveThrough, NormV2
 
     def due_dates_by_statement(ir):
         result = []
         for statement_index, statement in enumerate(ir.statements):
-            if type(statement) is NormV2:
-                for deadline in statement.temporal:
-                    if type(deadline) is TemporalDeadline:
-                        _require(deadline.anchor in anchors, "missing civil date for deadline anchor")
-                        due = evaluate_civil_deadline(deadline, anchors[deadline.anchor],
-                                                      workday_calendar=workday_calendar)
-                        result.append((statement_index, due.isoformat()))
+            if type(statement) is not NormV2:
+                continue
+            deadlines = tuple(item for item in statement.temporal if type(item) is TemporalDeadline)
+            if not deadlines:
+                continue
+            # Attachment follows the ordered norm and its unevaluated clauses.
+            # Explicit validity dates have their own independent comparison.
+            remaining = tuple(item for item in statement.temporal
+                              if type(item) not in (TemporalDeadline, EffectiveFrom, EffectiveThrough))
+            attachment = replace(statement, temporal=remaining)
+            for deadline in deadlines:
+                _require(deadline.anchor in anchors, "missing civil date for deadline anchor")
+                due = evaluate_civil_deadline(deadline, anchors[deadline.anchor],
+                                              workday_calendar=workday_calendar)
+                result.append((statement_index, attachment, due.isoformat()))
         return result
 
-    profile = TYPED_DEADLINE_PROSE_PROFILE
-    reference, candidate, reference_prose, candidate_prose, measurements = _compile_extended_roundtrip(
-        reference_ir, candidate_text, profile=profile, original_text=original_text)
     reference_dates = due_dates_by_statement(reference)
-    _require(bool(reference_dates), "reference must contain at least one evaluable deadline")
     candidate_dates = None
     status = "unsupported_candidate_abstained"
     if candidate is not None:
@@ -888,20 +983,52 @@ def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
         except ValueError:
             status = "candidate_deadline_unresolved"
         else:
-            status = "complete_candidate_scored"
+            status = "complete_candidate_scored" if reference_dates or candidate_dates else "no_deadlines"
+    return {
+        "status": status,
+        "reference_due_dates": [due for _, _, due in reference_dates],
+        "candidate_due_dates": None if candidate_dates is None else [due for _, _, due in candidate_dates],
+        "due_dates_exact": (None if candidate_dates is None or status == "no_deadlines"
+                            else candidate_dates == reference_dates),
+    }
+
+
+def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
+        anchor_dates, workday_calendar=None, original_text=None):
+    """Score controlled deadline prose and its due dates in one declared context.
+
+    The inverse receives only the candidate prose and its fixed profile.
+    The date and workday context is used after reconstruction. Due date
+    equality compares ordered dates, statement positions, and the typed norms
+    carrying those deadlines. Different deadline clauses on the same norm can
+    produce the same date in that context. Candidate-only date evaluation
+    failures keep the reconstruction measurements and leave date agreement
+    unresolved. The support and abstention counts describe prose reconstruction.
+    """
+    from ipfs_datasets_py.logic.legal_ir.extended_contracts import ExtendedDeadlineLegalIR
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import TYPED_DEADLINE_PROSE_PROFILE
+
+    _require(type(reference_ir) is ExtendedDeadlineLegalIR, "typed deadline legal IR required")
+    _require(type(candidate_text) is str, "candidate prose text required")
+    _require(original_text is None or type(original_text) is str, "optional original source text required")
+    anchors = _prepare_civil_deadline_context(anchor_dates, workday_calendar)
+    profile = TYPED_DEADLINE_PROSE_PROFILE
+    reference, candidate, reference_prose, candidate_prose, measurements = _compile_extended_roundtrip(
+        reference_ir, candidate_text, profile=profile, original_text=original_text)
+    deadline = _score_civil_deadlines(reference, candidate, anchors=anchors, workday_calendar=workday_calendar)
     return {
         "schema": "legal-civil-deadline-text-roundtrip-score/v1",
         "profile": profile,
-        "status": status,
+        "status": deadline["status"],
         "input_count": 1, "supported_count": int(candidate is not None),
         "abstention_count": int(candidate is None),
         "normalized_reference_prose": reference_prose,
         "normalized_candidate_prose": candidate_prose,
-        "reference_due_dates": [due for _, due in reference_dates],
-        "candidate_due_dates": None if candidate_dates is None else [due for _, due in candidate_dates],
+        "reference_due_dates": deadline["reference_due_dates"],
+        "candidate_due_dates": deadline["candidate_due_dates"],
         "measurements": {
             **measurements,
-            "due_dates_exact": None if candidate_dates is None else candidate_dates == reference_dates,
+            "due_dates_exact": deadline["due_dates_exact"],
             "semantic_equivalence_verified": False,
             "source_correspondence_verified": False,
             "proof_validity_verified": False,
@@ -943,17 +1070,20 @@ def _compile_extended_roundtrip(reference_ir, candidate_text, *, profile, origin
 
 
 def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
-        as_of_date, original_text=None):
-    """Score explicit norm start dates reconstructed from controlled prose.
+        as_of_date, original_text=None, anchor_dates=None, workday_calendar=None):
+    """Score explicit inclusive norm date bounds reconstructed from controlled prose.
 
-    The supplied as-of date is used after reconstruction to evaluate each
-    explicit inclusive start condition. That result is specific to the
-    supplied date and the statement carrying the condition.
+    Explicit anchor dates also enable civil deadline comparison in the same
+    reconstruction. Each comparison attaches its own qualifiers to the
+    ordered norm. The inverse receives just the candidate prose and the
+    fixed profile. Textual and legal equivalence require separate evidence.
     """
+    from dataclasses import replace
     from datetime import date
 
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline
     from ipfs_datasets_py.logic.legal_ir.extended_contracts import (
-        EffectiveFrom, ExtendedEffectiveDateLegalIR, NormV2,
+        EffectiveFrom, EffectiveThrough, ExtendedEffectiveDateLegalIR, NormV2,
     )
     from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
 
@@ -961,25 +1091,80 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
     _require(type(candidate_text) is str, "candidate prose text required")
     _require(original_text is None or type(original_text) is str, "optional original source text required")
     _require(type(as_of_date) is date, "exact civil as-of date required")
+    _require(workday_calendar is None or anchor_dates is not None,
+             "workday calendar requires explicit deadline anchor dates")
+    anchors = (None if anchor_dates is None else
+               _prepare_civil_deadline_context(anchor_dates, workday_calendar))
     profile = EFFECTIVE_DATE_PROSE_PROFILE
     reference, candidate, reference_prose, candidate_prose, measurements = _compile_extended_roundtrip(
         reference_ir, candidate_text, profile=profile, original_text=original_text)
 
     def dated_statements(ir):
-        return [
-            {"statement_index": index, "effective_from": condition.effective_from,
-             "started_on_as_of": condition.has_started_on(as_of_date)}
-            for index, statement in enumerate(ir.statements)
-            if type(statement) is NormV2
-            for condition in statement.temporal
-            if type(condition) is EffectiveFrom
-        ]
+        observations, attachments = [], []
+        for index, statement in enumerate(ir.statements):
+            if type(statement) is not NormV2:
+                continue
+            observation = {"statement_index": index}
+            remaining = []
+            for bound in statement.temporal:
+                if type(bound) is EffectiveFrom:
+                    observation.update(effective_from=bound.effective_from,
+                                       started_on_as_of=bound.has_started_on(as_of_date))
+                elif type(bound) is EffectiveThrough:
+                    observation.update(effective_through=bound.effective_through,
+                                       not_ended_on_as_of=bound.has_not_ended_on(as_of_date))
+                elif anchors is None or type(bound) is not TemporalDeadline:
+                    remaining.append(bound)
+            if len(observation) == 1:
+                continue
+            if "effective_through" in observation:
+                observation["within_effective_bounds_on_as_of"] = (
+                    observation.get("started_on_as_of", True) and observation["not_ended_on_as_of"]
+                )
+            observations.append(observation)
+            attachments.append((index, replace(statement, temporal=tuple(remaining))))
+        return observations, attachments
 
-    reference_dates = dated_statements(reference)
-    candidate_dates = None if candidate is None else dated_statements(candidate)
+    reference_dates, reference_attachments = dated_statements(reference)
+    candidate_dates, candidate_attachments = (None, None) if candidate is None else dated_statements(candidate)
+    def compare(field):
+        if candidate_dates is None:
+            return None
+        expected = [(attachment, row[field]) for row, attachment in zip(
+            reference_dates, reference_attachments, strict=True) if field in row]
+        observed = [(attachment, row[field]) for row, attachment in zip(
+            candidate_dates, candidate_attachments, strict=True) if field in row]
+        return observed == expected if expected or observed else None
 
-    def projection(rows, field):
-        return [(row["statement_index"], row[field]) for row in rows]
+    exact_start = compare("effective_from")
+    exact_end = compare("effective_through")
+    date_measurements = {
+        "effective_dates_exact": None if candidate_dates is None else
+            exact_start is not False and exact_end is not False,
+        "start_conditions_exact_as_of": compare("started_on_as_of"),
+    }
+    if any("effective_through" in row for row in reference_dates + (candidate_dates or [])):
+        date_measurements["end_conditions_exact_as_of"] = compare("not_ended_on_as_of")
+
+        def windows(rows):
+            return [("effective_from" in row, "effective_through" in row,
+                     row.get("started_on_as_of", True) and row.get("not_ended_on_as_of", True))
+                    for row in rows]
+
+        date_measurements["effective_window_exact_as_of"] = (
+            None if candidate_dates is None else candidate_attachments == reference_attachments
+            and windows(candidate_dates) == windows(reference_dates)
+        )
+
+    deadline_fields = {}
+    if anchors is not None:
+        deadline = _score_civil_deadlines(reference, candidate, anchors=anchors, workday_calendar=workday_calendar)
+        deadline_fields = {
+            "deadline_evaluation_status": deadline["status"],
+            "reference_due_dates": deadline["reference_due_dates"],
+            "candidate_due_dates": deadline["candidate_due_dates"],
+        }
+        date_measurements["due_dates_exact"] = deadline["due_dates_exact"]
 
     return {
         "schema": "legal-effective-date-text-roundtrip-score/v1",
@@ -992,12 +1177,10 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
         "as_of_date": as_of_date.isoformat(),
         "reference_effective_dates": reference_dates,
         "candidate_effective_dates": candidate_dates,
+        **deadline_fields,
         "measurements": {
             **measurements,
-            "effective_dates_exact": None if candidate_dates is None else
-                projection(candidate_dates, "effective_from") == projection(reference_dates, "effective_from"),
-            "start_conditions_exact_as_of": None if candidate_dates is None else
-                projection(candidate_dates, "started_on_as_of") == projection(reference_dates, "started_on_as_of"),
+            **date_measurements,
             "semantic_equivalence_verified": False,
             "source_correspondence_verified": False,
             "proof_validity_verified": False,

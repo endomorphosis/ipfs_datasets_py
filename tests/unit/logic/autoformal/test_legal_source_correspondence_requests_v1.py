@@ -1801,3 +1801,24 @@ def test_source_dossier_receipt_counts_and_positions_reject_boolean_integer_alia
     else: roster['rows'][1]['retained_row_index'] = True
     with pytest.raises(ValueError):
         _prepare_dossier(receipt, request)
+
+
+@pytest.mark.parametrize("duplicate_within_observation", [False, True])
+def test_source_dossier_counts_distinct_candidates_within_each_observation(duplicate_within_observation):
+    receipt = _dossier_receipt_body()
+    receipt["result_counts"]["unique_matching_coordinate_span_indices"] = 2
+    roster = receipt["publication_reconciliation"]["candidate_index_roster"]
+    roster["distinct_positions"] = 2
+    # Position 0 belongs to both observations. Only the second observation
+    # is ambiguous, since it has a separate candidate at position 5.
+    roster["rows"][1]["candidate_span_indices"] = [0, 5]
+    request = _dossier_request(receipt)
+    if duplicate_within_observation:
+        # The aggregate reference and distinct-position counts still agree.
+        roster["rows"][1]["candidate_span_indices"] = [5, 5]
+        with pytest.raises(ValueError, match="duplicate coordinate position within observation"):
+            _prepare_dossier(receipt, request)
+    else:
+        report, _, _ = _prepare_dossier(receipt, request)
+        assert report["candidate_dispositions"][1]["candidate_span_indices"] == [0, 5]
+        assert report["operative_uses"] == []

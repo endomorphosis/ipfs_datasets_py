@@ -111,7 +111,11 @@ original context availability stay intact.
 
 An adjudication assessment retains evidence and declared choices for later
 use. Its authority-prerequisite field reports the result under the caller's
-selected trust inputs.
+selected trust inputs. Distinct original legal and formal reviewers count
+toward that prerequisite only when their signatures authenticate and their
+response bodies pass typed validation for the exact request. The report
+retains authentic signatures and rejected bodies as evidence. All supplied
+original reviewer identities still count when checking adjudicator independence.
 
 The existing `corpus_source_application` owner also accepts official V2
 adjudication. It regenerates the original population, verifies the exact

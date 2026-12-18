@@ -2094,6 +2094,21 @@ def rollout_gate(
     )
 
 
+def _benchmark_selections(*packets: Mapping[str, Any]) -> list[Any]:
+    """Keep explicit selectors, even invalid ones, independent of report readers."""
+    selections = []
+    for packet in packets:
+        if "expected_external_benchmark" not in packet:
+            continue
+        selected = packet["expected_external_benchmark"]
+        if isinstance(selected, Mapping):
+            selected = dict(selected)
+            if isinstance(selected.get("packet_ids"), list):
+                selected["packet_ids"] = list(selected["packet_ids"])
+        selections.append(selected)
+    return selections
+
+
 def external_validity_promotion_gate(
     payload: Mapping[str, Any],
     config: ExternalValidityPromotionConfig | None = None,
@@ -2105,15 +2120,20 @@ def external_validity_promotion_gate(
     the schema, status, metrics, and cross-artifact identifiers needed to prove
     that the candidate was evaluated leak-free and can be rolled back.
     If supplied independently, expected_external_benchmark binds the report
-    to the selected benchmark digest and ordered packet IDs.
+    to the selected benchmark digest and ordered packet IDs. The optional
+    packet_results_digest also binds the producer's original ordered observations.
     """
 
     cfg = config or ExternalValidityPromotionConfig()
+    expectations = _benchmark_selections(payload)
+    domains = list(cfg.required_domains)
+    if expectations and "external_benchmark_scores" not in domains:
+        domains.append("external_benchmark_scores")
     failures: list[str] = []
     warnings: list[str] = []
     metrics: dict[str, Any] = {
         "schema_version": EXTERNAL_VALIDITY_PROMOTION_SCHEMA_VERSION,
-        "required_domains": list(cfg.required_domains),
+        "required_domains": domains,
         "required_binding_fields": list(cfg.required_binding_fields),
     }
 
@@ -2125,7 +2145,7 @@ def external_validity_promotion_gate(
     evidence_packets: dict[str, Mapping[str, Any]] = {}
     domain_metrics: dict[str, Any] = {}
     domain_status: dict[str, bool] = {}
-    for domain in cfg.required_domains:
+    for domain in domains:
         packet_path, packet = _external_validity_packet(payload, domain)
         domain_entry: dict[str, Any] = {"present": packet is not None}
         if packet_path:
@@ -2141,10 +2161,9 @@ def external_validity_promotion_gate(
             packet,
             cfg,
         )
-        if domain == "external_benchmark_scores" and "expected_external_benchmark" in payload:
+        if domain == "external_benchmark_scores" and expectations:
             population_failures, population_details = _external_benchmark_population_failures(
-                payload["expected_external_benchmark"], packet,
-                packet_results_reconciled=domain_details["packet_results_reconciled"],
+                expectations[0], domain_details,
             )
             domain_failures.extend(population_failures)
             domain_details.update(population_details)
@@ -2168,7 +2187,7 @@ def external_validity_promotion_gate(
     metrics["evidence_domains"] = domain_metrics
     metrics["domain_status"] = domain_status
     metrics["bindings"] = binding_metrics
-    metrics["evidence_complete"] = all(domain_status.get(domain) for domain in cfg.required_domains)
+    metrics["evidence_complete"] = all(domain_status.get(domain) for domain in domains)
 
     return RolloutGateResult(
         accepted=not failures,
@@ -2452,6 +2471,7 @@ def _compiler_system_external_validity_result(
     cfg: CompilerSystemPromotionConfig,
 ) -> RolloutGateResult | None:
     """Check every declared population against the replayed benchmark rows."""
+    expectations = _benchmark_selections(payload)
     aliases = (
         "external_validity",
         "external_validity_promotion",
@@ -2463,6 +2483,8 @@ def _compiler_system_external_validity_result(
     nested_packets = [
         packet for key in aliases if isinstance(packet := evidence.get(key), Mapping)
     ] if isinstance(evidence, Mapping) else []
+    # Nested status summaries cannot relax an independently selected population.
+    expectations.extend(_benchmark_selections(*top_packets, *nested_packets))
     packets = [*top_packets, *(
         packet for packet in nested_packets
         if _schema_version(packet) == EXTERNAL_VALIDITY_PROMOTION_SCHEMA_VERSION
@@ -2470,13 +2492,6 @@ def _compiler_system_external_validity_result(
     if not packets and _schema_version(payload) == EXTERNAL_VALIDITY_PROMOTION_SCHEMA_VERSION:
         packets.append(payload)
 
-    # Nested status summaries supply domain metadata. An explicit population
-    # selection in a summary still constrains any replayable report.
-    expectation_key = "expected_external_benchmark"
-    expectations = [
-        packet[expectation_key] for packet in (payload, *top_packets, *nested_packets)
-        if expectation_key in packet
-    ]
     if not packets and not expectations:
         return None
 
@@ -2495,7 +2510,10 @@ def _compiler_system_external_validity_result(
         domains = copy_mapping(metrics, "evidence_domains")
         details = copy_mapping(domains, "external_benchmark_scores")
         details["additional_population_failures"] = list(dict.fromkeys(failures))
-        details["selected_population_reconciled"] = False
+        if "external_benchmark_scores:selected_results_mismatch" in failures:
+            details["selected_results_reconciled"] = False
+        if any(reason.startswith("external_benchmark_scores:selected_population_") for reason in failures):
+            details["selected_population_reconciled"] = False
         if replay_required:
             details["selected_population_replay_required"] = True
         domains["external_benchmark_scores"] = details
@@ -2521,21 +2539,14 @@ def _compiler_system_external_validity_result(
             if not isinstance(external.get("packet_results"), list):
                 continue
 
-        candidate = {**packet, expectation_key: expectations[0]} if expectations else packet
+        candidate = {**packet, "expected_external_benchmark": expectations[0]} if expectations else packet
         result = external_validity_promotion_gate(candidate)
         if len(expectations) > 1:
-            # Use the same report as the gate, including its alias precedence.
-            _, benchmark = _external_validity_packet(candidate, "external_benchmark_scores")
-        else:
-            benchmark = None
-        if benchmark is not None:
-            details = result.metrics["evidence_domains"]["external_benchmark_scores"]
+            # All selectors must see the actual rows reconciled in this gate.
+            details = result.metrics["evidence_domains"].get("external_benchmark_scores", {})
             failures = []
             for expectation in expectations[1:]:
-                extra_failures, _ = _external_benchmark_population_failures(
-                    expectation, benchmark,
-                    packet_results_reconciled=details["packet_results_reconciled"],
-                )
+                extra_failures, _ = _external_benchmark_population_failures(expectation, details)
                 failures.extend(extra_failures)
             if failures:
                 result = refuse_population(result, failures)
@@ -2561,6 +2572,7 @@ def _compiler_system_external_validity_result(
     population_failures = [
         failure for failure in failures
         if failure.startswith("external_benchmark_scores:selected_population_")
+        or failure == "external_benchmark_scores:selected_results_mismatch"
     ]
     if population_failures:
         selected = refuse_population(selected, population_failures)
@@ -3497,13 +3509,19 @@ def _poisoning_defense_failures(
     )
 
 
-def _external_benchmark_packet_totals(value: Any) -> tuple[int, int, list[str]] | None:
-    """Count only distinct packet results with coherent producer dispositions."""
+def _external_benchmark_packet_totals(value: Any) -> tuple[int, int, list[str], list[str], list[str]] | None:
+    """Reconcile producer dispositions and identify absent reference measurements."""
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        external_benchmark_acceptance_consistent,
+    )
 
     if not isinstance(value, list):
         return None
     packet_ids: set[str] = set()
     failed: list[str] = []
+    accepted_without_measurement: list[str] = []
+    inconsistent: list[str] = []
     for row in value:
         if not isinstance(row, Mapping):
             return None
@@ -3521,25 +3539,34 @@ def _external_benchmark_packet_totals(value: Any) -> tuple[int, int, list[str]] 
             return None
         detail = row.get("detail")
         semantic = detail.get("semantic_equivalence") if isinstance(detail, Mapping) else None
-        if accepted and isinstance(semantic, Mapping) and (
-            semantic.get("complete") is False or semantic.get("missing_metrics")
+        if accepted and (
+            not isinstance(semantic, Mapping)
+            or semantic.get("available") is False
+            or semantic.get("complete") is not True
+            or semantic.get("missing_metrics") != []
         ):
-            return None
+            # A benchmark can report acceptance even when its optional IR
+            # reference is absent. Keep that disposition separate from credit.
+            accepted_without_measurement.append(packet_id)
+        elif accepted and not external_benchmark_acceptance_consistent(row):
+            inconsistent.append(packet_id)
         packet_ids.add(packet_id)
         if not accepted:
             failed.append(packet_id)
-    return len(packet_ids), len(packet_ids) - len(failed), failed
+    return len(packet_ids), len(packet_ids) - len(failed), failed, accepted_without_measurement, inconsistent
 
 
 def _external_benchmark_population_failures(
     expected: Any,
-    packet: Mapping[str, Any],
-    *,
-    packet_results_reconciled: bool,
+    observed: Mapping[str, Any],
 ) -> tuple[list[str], dict[str, Any]]:
     details: dict[str, Any] = {"selected_population_reconciled": False}
     invalid = ["external_benchmark_scores:selected_population_invalid"]
-    if not isinstance(expected, Mapping) or set(expected) != {"benchmark_digest", "packet_ids"}:
+    required = {"benchmark_digest", "packet_ids"}
+    if not isinstance(expected, Mapping) or set(expected) not in (required, required | {"packet_results_digest"}):
+        return invalid, details
+    result_pin = expected.get("packet_results_digest")
+    if "packet_results_digest" in expected and (type(result_pin) is not str or not _valid_digest_ref(result_pin)):
         return invalid, details
     digest, packet_ids = expected["benchmark_digest"], expected["packet_ids"]
     if (
@@ -3551,21 +3578,24 @@ def _external_benchmark_population_failures(
         return invalid, details
     expected_digest = _normalized_digest_ref(digest)
     details.update(expected_benchmark_digest=expected_digest, expected_packet_ids=list(packet_ids))
-    if not packet_results_reconciled:
+    if not observed.get("packet_results_reconciled"):
         return ["external_benchmark_scores:selected_population_unreconciled"], details
-    external = packet.get("external_validity")
-    if not isinstance(external, Mapping):
-        external = packet
-    reported_digest = packet.get("benchmark_digest")
-    observed_ids = [row["packet_id"] for row in external["packet_results"]]
+    reported_digest = observed["reported_benchmark_digest"]
+    observed_ids = observed["observed_packet_ids"]
     matches = (
         type(reported_digest) is str and _valid_digest_ref(reported_digest)
         and _normalized_digest_ref(reported_digest) == expected_digest
         and observed_ids == packet_ids
     )
-    details.update(reported_benchmark_digest=reported_digest,
-                   observed_packet_ids=observed_ids, selected_population_reconciled=matches)
-    return ([] if matches else ["external_benchmark_scores:selected_population_mismatch"]), details
+    details["selected_population_reconciled"] = matches
+    failures = [] if matches else ["external_benchmark_scores:selected_population_mismatch"]
+    if result_pin is not None:
+        expected_results = _normalized_digest_ref(result_pin)
+        agreement = observed["observed_packet_results_digest"] == expected_results
+        details.update(expected_packet_results_digest=expected_results, selected_results_reconciled=agreement)
+        if not agreement:
+            failures.append("external_benchmark_scores:selected_results_mismatch")
+    return failures, details
 
 
 def _external_benchmark_failures(
@@ -3585,12 +3615,28 @@ def _external_benchmark_failures(
     packet_count = _first_finite(external, ("packet_count", "sample_count", "evaluated_count"))
     failed_packets = _string_sequence(external.get("failed_packet_ids"))
     packet_results_reconciled = False
+    accepted_without_measurement = []
+    inconsistent = []
+    observation = {}
     if "packet_results" in external or "benchmark_digest" in packet:
-        totals = _external_benchmark_packet_totals(external.get("packet_results"))
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+            capture_external_benchmark_results,
+        )
+        try:
+            rows, rows_digest = capture_external_benchmark_results(external.get("packet_results"))
+        except (TypeError, ValueError, RecursionError, OverflowError):
+            totals = None
+        else:
+            totals = _external_benchmark_packet_totals(rows)
         if totals is None:
             failures.append("external_benchmark_scores:packet_results_missing_or_invalid")
         else:
-            actual_count, accepted_count, actual_failed = totals
+            observation = {
+                "reported_benchmark_digest": packet.get("benchmark_digest"),
+                "observed_packet_ids": [row["packet_id"] for row in rows],
+                "observed_packet_results_digest": rows_digest,
+            }
+            actual_count, accepted_count, actual_failed, accepted_without_measurement, inconsistent = totals
             actual_score = accepted_count / actual_count if actual_count else 0.0
             reported_score = external.get("external_validity_score")
             packet_results_reconciled = (
@@ -3606,6 +3652,10 @@ def _external_benchmark_failures(
             if not packet_results_reconciled:
                 failures.append("external_benchmark_scores:packet_summary_mismatch")
             packet_count, score, failed_packets = actual_count, actual_score, actual_failed
+            if accepted_without_measurement:
+                failures.append("external_benchmark_scores:accepted_without_measured_reference")
+            if inconsistent:
+                failures.append("external_benchmark_scores:inconsistent_accepted_packet")
     hard_guardrail = str(packet.get("hard_guardrail") or "").strip()
     separate = packet.get("separate_from_internal_canary_metrics")
     if score is None:
@@ -3636,9 +3686,13 @@ def _external_benchmark_failures(
             "schema_version": _schema_version(packet),
             "external_validity_score": score,
             "packet_count": packet_count,
+            **observation,
             "packet_results_reconciled": packet_results_reconciled,
             "failed_packet_ids": failed_packets,
             "separate_from_internal_canary_metrics": separate,
+            **({"inconsistent_accepted_packet_ids": inconsistent} if inconsistent else {}),
+            **({"accepted_without_measured_reference_ids": accepted_without_measurement}
+               if accepted_without_measurement else {}),
         },
     )
 

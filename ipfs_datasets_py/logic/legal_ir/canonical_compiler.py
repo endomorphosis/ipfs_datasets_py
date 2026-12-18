@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-typed-calendar-boundaries/v11"
-"""Version typed action bounds and abstention on unresolved approval scope."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-and-citations/v18"
+"""Keep ordered roles and qualifier boundaries, and verify projected citation surfaces."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -142,6 +142,20 @@ TYPED_DEONTIC_COMPILER_CONFIG_CID: Final = cid_for_dag_json(_CONFIG_PAYLOAD)
 del _CONFIG_PAYLOAD
 
 _TOKEN_RE: Final = re.compile(r"[a-z0-9]+")
+_ACTOR_CONNECTIVE_RE: Final = re.compile(r"\b(?:and|or|nor)\b")
+_EXPLICIT_ACTOR_COORDINATION_RE: Final = re.compile(
+    r"\b(?:or|nor|both|either|neither|each|respectively)\b|\band\s+(?:the|a|an)\b"
+)
+_INSTITUTION_NOUN: Final = (
+    r"(?:administration|agency|authority|board|bureau|commission|committee|council|"
+    r"department|division|institute|office|service)"
+)
+_INSTITUTION_COMPLEMENT_RE: Final = re.compile(rf"\A{_INSTITUTION_NOUN}\s+(?:of|for|on)\b")
+_INSTITUTION_HEAD_RE: Final = re.compile(rf"\b{_INSTITUTION_NOUN}\Z")
+_ACTION_COORDINATION_RE: Final = re.compile(
+    r"\b(?:and|or|nor)\b[\s,]*(?:(?P<sequence>then|afterward|thereafter)\b[\s,]*)?",
+    re.IGNORECASE,
+)
 _ALLOWED_REQUEST_CONFIG: Final = frozenset({"document_type"})
 _SUPPORTED_NORM_TYPES: Final = frozenset({"", "obligation", "duty", "permission", "prohibition"})
 _UNREPRESENTED_SEMANTIC_FIELDS: Final = (
@@ -244,30 +258,24 @@ def _best_atom(
     text = " ".join(pieces)
     if not _clean_text(text):
         return "" if allow_empty else ""
-    scored = sorted(
-        (
-            (
-                max([_jaccard(text, candidate)] + [_jaccard(piece, candidate) for piece in pieces]),
-                candidate,
-            )
-            for candidate in candidates
-        ),
-        key=lambda item: (-item[0], item[1]),
-    )
-    if not scored or scored[0][0] < threshold:
+    surfaces = [text, *pieces]
+    ascii_surfaces = [surface for surface in surfaces if _clean_text(surface).isascii()]
+    literal_surfaces = {_readable_atom_key(surface) for surface in ascii_surfaces}
+    ordered_surfaces = {_tokens(surface) for surface in ascii_surfaces}
+
+    def rank(candidate: str) -> tuple[float, bool, bool, str]:
+        similarity = max(_jaccard(surface, candidate) for surface in surfaces)
+        ascii_candidate = _clean_text(candidate).isascii()
+        literal = ascii_candidate and _readable_atom_key(candidate) in literal_surfaces
+        # A perfect set match can still reverse a relation or change repetition.
+        reordered = similarity == 1.0 and ascii_candidate and _tokens(candidate) not in ordered_surfaces
+        return -similarity, reordered, not literal, candidate
+
+    best = min((rank(candidate) for candidate in candidates), default=None)
+    if best is None:
         return ""
-    return scored[0][1]
-
-
-def _map_many(value: object, candidates: Sequence[str]) -> tuple[str, ...]:
-    values: list[object]
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        values = list(value)
-    elif value is None or value == "" or value == []:
-        values = []
-    else:
-        values = [value]
-    return tuple(sorted({atom for item in values if (atom := _best_atom(item, candidates))}))
+    negative_similarity, reordered, _, candidate = best
+    return candidate if not reordered and -negative_similarity >= threshold else ""
 
 
 def _many_values(value: object) -> list[object]:
@@ -298,7 +306,8 @@ def _citation_item_surfaces(item: object) -> list[str]:
     """Build citation phrases that can already live on a projected v1 atom."""
 
     if isinstance(item, Mapping):
-        kind = " ".join(str(item.get("type") or "").split()).casefold()
+        kind = _clean_text(item.get("type")).casefold()
+        identifier = _clean_text(item.get("value")).casefold()
         values: list[str] = []
         for key in _SLOT_TEXT_KEYS:
             raw = item.get(key)
@@ -313,10 +322,13 @@ def _citation_item_surfaces(item: object) -> list[str]:
                 surfaces.append(surface)
 
         for value in values:
-            if kind and not value.startswith(f"{kind} ") and not value.startswith(f"{kind}("):
+            qualified = value.startswith((f"{kind} ", f"{kind}("))
+            if kind and not qualified:
                 add(f"{kind} ({value})")
                 add(f"{kind} {value}")
-            if len(value) >= 3:
+            # A typed reference's bare identifier can occur in an unrelated
+            # atom, such as "form 120" for "section 120".
+            if len(value) >= 3 and (not kind or value != identifier or qualified):
                 add(value)
         return surfaces
     return [
@@ -326,45 +338,179 @@ def _citation_item_surfaces(item: object) -> list[str]:
     ]
 
 
-def _facet_already_in_projected_surface(data: Mapping[str, object], field_name: str) -> bool:
-    """True when a citation facet is already kept on a projected v1 atom."""
+def _projected_source_atom_surfaces(
+    data: Mapping[str, object],
+    rule: CanonicalRule,
+) -> set[str]:
+    """Return source-bound atoms retained in the final projected facets."""
 
-    if field_name not in {"cross_references", "resolved_cross_references"}:
-        return False
-    haystack = " ".join(
-        text
-        for key in (
-            "actor",
-            "action",
-            "action_object",
-            "action_verb",
-            "conditions",
-            "exceptions",
-            "temporal_constraints",
+    # Qualifiers already passed exact source projection or the independently
+    # checked clause-boundary reconstruction. Lexical core atoms still need
+    # an explicit same-facet match against their complete original surface.
+    matching = {_readable_atom_key(atom) for atom in (*rule.conditions, *rule.exceptions)}
+    for field, atoms in (
+        ("actor", (rule.actor,)),
+        ("action", (rule.action,)),
+        ("action_object", (rule.object,)),
+        ("temporal_constraints", rule.temporal),
+    ):
+        original = {_readable_atom_key(value) for value in _flatten_strings(data.get(field))}
+        matching.update(original.intersection(map(_readable_atom_key, atoms)))
+    # The typed object can omit numeric tokens even when the full action
+    # retains them. Credit an exact reconstruction only at the typed verb
+    # boundary, so a candidate cannot move citation text into the predicate.
+    verb = _readable_atom_key(_clean_text(data.get("action_verb")))
+    if verb and rule.object and _readable_atom_key(rule.action) == verb:
+        reconstructed = _readable_atom_key(f"{rule.action} {rule.object}")
+        if reconstructed in {_readable_atom_key(text) for text in _flatten_strings(data.get("action"))}:
+            matching.add(reconstructed)
+    return matching
+
+
+def _unrepresented_semantic_facets(
+    data: Mapping[str, object],
+    norm: object,
+    norm_index: int,
+    rule: CanonicalRule | None = None,
+) -> list[_UnsupportedProjection]:
+    citation_fields = {"cross_references", "resolved_cross_references"}
+    retained_surfaces = (
+        _projected_source_atom_surfaces(data, rule)
+        if rule is not None and any(data.get(field) for field in citation_fields)
+        else set()
+    )
+    unsupported = []
+    for field_name in _UNREPRESENTED_SEMANTIC_FIELDS:
+        value = data.get(field_name)
+        if not _has_semantic_value(value):
+            continue
+        if field_name in citation_fields and all(
+            any(
+                _token_span_in_text(phrase, surface)
+                for phrase in _citation_item_surfaces(item)
+                for surface in retained_surfaces
+            )
+            for item in _many_values(value)
+        ):
+            continue
+        unsupported.append(
+            _UnsupportedProjection(
+                code=f"typed_deontic.unrepresented_{field_name}",
+                message=(
+                    f"The typed deontic {field_name} facet is nonempty "
+                    "but CanonicalRoundTripIR@1 has no reviewed field for "
+                    "it."
+                ),
+                norm=norm,
+                norm_index=norm_index,
+            )
         )
-        for text in _flatten_strings(data.get(key))
-    ).casefold()
-    if not haystack.strip():
-        return False
-    items = _many_values(data.get(field_name))
-    if not items:
-        return False
-    for item in items:
-        surfaces = _citation_item_surfaces(item)
-        if not surfaces or not any(_token_span_in_text(surface, haystack) for surface in surfaces):
-            return False
-    return True
+    return unsupported
 
 
-def _unmapped_qualifier_count(
+def _project_qualifiers(
     value: object,
     candidates: Sequence[str],
-) -> int:
-    return sum(
-        1
-        for item in _many_values(value)
-        if _clean_text(" ".join(_flatten_strings(item))) and not _best_atom(item, candidates)
+) -> tuple[tuple[str, ...], int]:
+    """Project complete condition and exception text without lexical substitution."""
+
+    def key(text: str) -> str:
+        return _readable_atom_key(text) if text.isascii() else _clean_text(text)
+
+    by_surface: dict[str, list[str]] = {}
+    for candidate in candidates:
+        by_surface.setdefault(key(candidate), []).append(candidate)
+
+    atoms: set[str] = set()
+    unmapped = 0
+    for item in _many_values(value):
+        if isinstance(item, Mapping):
+            # Normalization must not authorize losing words present in the
+            # parser's exact source span. Older records may only have value.
+            fields = ("raw_text", "value", "normalized_text", "text")
+            item_text = next((item[field] for field in fields if field in item), None)
+        else:
+            item_text = item
+        if not isinstance(item_text, str) or not item_text.strip():
+            unmapped += 1
+            continue
+        text = _clean_text(item_text)
+        matches = by_surface.get(key(text))
+        if (
+            not matches
+            and isinstance(item, Mapping)
+            and item.get("type") == "exception"
+            and item.get("clause_type") == "except"
+            and text[:5].lower() == "when "
+        ):
+            # The parser uses "except" as the clause marker and places
+            # "when" at the start of its body for this compound connector.
+            text = text[5:]
+            matches = by_surface.get(key(text))
+        if matches:
+            atoms.add(min(matches, key=lambda atom: (atom != text, atom)))
+        else:
+            unmapped += 1
+    return tuple(sorted(atoms)), unmapped
+
+
+def _overlapping_qualifiers(data: Mapping[str, object]) -> bool:
+    """Detect separately reported clauses sharing the same source words."""
+    spans = []
+    for field in ("conditions", "exceptions"):
+        for item in _many_values(data.get(field)):
+            span = item.get("span") if isinstance(item, Mapping) else None
+            if (isinstance(span, (list, tuple)) and len(span) == 2
+                    and all(type(n) is int for n in span) and 0 <= span[0] < span[1]):
+                spans.append((span[0], span[1]))
+    spans.sort()
+    return any(end > start for (_, end), (start, _) in zip(spans, spans[1:]))
+
+
+def _check_explicit_qualifier_boundaries(
+    data: Mapping[str, object],
+    vocabulary: CanonicalAtomVocabulary,
+    projected: CanonicalRule,
+) -> CanonicalRule | None:
+    """Verify clause boundaries against the existing complete controlled grammar."""
+
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import (
+        _MODALS,
+        _ParseError,
+        _parse,
     )
+
+    source = data.get("source_text")
+    if not isinstance(source, str):
+        return None
+    try:
+        parsed = _parse(source, vocabulary, _MODALS)
+    except _ParseError:
+        return None
+    if any(
+        getattr(parsed, field) != getattr(projected, field)
+        for field in ("modality", "actor", "action", "object", "temporal")
+    ):
+        return None
+    # This resegmentation is valid only for the very clauses extracted from
+    # this sentence. An unrelated parse must never override a stale norm.
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        extract_condition_details,
+        extract_exception_details,
+    )
+
+    for facet, extract in (
+        ("conditions", extract_condition_details),
+        ("exceptions", extract_exception_details),
+    ):
+        expected = [dict(item, value=item["normalized_text"]) for item in extract(source)]
+        if expected != _many_values(data.get(facet)):
+            return None
+        if bool(expected) != bool(getattr(parsed, facet)):
+            return None
+        if not set(getattr(projected, facet)).issubset(getattr(parsed, facet)):
+            return None
+    return parsed
 
 
 def _modality_from_text(value: object) -> str:
@@ -436,6 +582,61 @@ def _minimum_duration_action(
 
 def _readable_atom_key(atom: str) -> str:
     return _clean_text(atom.replace("_", " ")).casefold()
+
+
+def _unrepresented_actor_coordination(
+    value: object, selected_actor: str, actor_vocabulary: Sequence[str],
+) -> bool:
+    """Keep explicit coordinated subjects outside the flat single-actor IR."""
+    name = _readable_atom_key(" ".join(_flatten_strings(value))).removeprefix("the ")
+    parts = _ACTOR_CONNECTIVE_RE.split(name)
+    if len(parts) == 1:
+        return False
+    # A conjunction inside an institutional title can be part of one
+    # lexical name. A caller's combined alias alone cannot establish this.
+    if _EXPLICIT_ACTOR_COORDINATION_RE.search(name):
+        return True
+    if name != _readable_atom_key(selected_actor).removeprefix("the "):
+        return True
+    known_names = {
+        _readable_atom_key(atom).removeprefix("the ") for atom in actor_vocabulary
+    }
+    if len(parts) != 2 or all(part.strip() in known_names for part in parts):
+        return True
+    left, right = (part.strip() for part in parts)
+    # Require an institutional head with a complement or a shared trailing
+    # head. This lexical exception does not authenticate the institution.
+    return not (
+        _INSTITUTION_COMPLEMENT_RE.match(left)
+        or (_INSTITUTION_HEAD_RE.search(right) and not _INSTITUTION_HEAD_RE.search(left))
+    )
+
+
+def _unrepresented_action_coordination(
+    value: object, first_verb: object, actions: Sequence[str],
+) -> bool:
+    """Locate an additional predicate in the typed action under one modal."""
+    text = _clean_text(" ".join(_flatten_strings(value)))
+    connectors = tuple(_ACTION_COORDINATION_RE.finditer(text))
+    if not connectors:
+        return False
+
+    from .canonical_source_guards import _quoted_mask
+
+    quoted = _quoted_mask(text)
+    verbs = {_readable_atom_key(action) for action in actions}
+    first = _readable_atom_key(_clean_text(first_verb))
+    for match in connectors:
+        if any(quoted[match.start():match.end()]):
+            continue
+        tail = _readable_atom_key(text[match.end():])
+        if tail and (
+            match["sequence"]
+            or any(tail.startswith(verb + " ") for verb in verbs)
+            or (tail in verbs and _readable_atom_key(text[:match.start()]) == first)
+        ):
+            return True
+    return False
 
 
 def _named_calendar_atom_key(atom: str) -> str:
@@ -573,25 +774,8 @@ def _project_legal_norms(
             if len(unsupported) != previous_issue_count:
                 continue
 
-        for field_name in _UNREPRESENTED_SEMANTIC_FIELDS:
-            if not _has_semantic_value(data.get(field_name)):
-                continue
-            if _facet_already_in_projected_surface(data, field_name):
-                continue
-            unsupported.append(
-                _UnsupportedProjection(
-                    code=f"typed_deontic.unrepresented_{field_name}",
-                    message=(
-                        f"The typed deontic {field_name} facet is nonempty "
-                        "but CanonicalRoundTripIR@1 has no reviewed field for "
-                        "it."
-                    ),
-                    norm=norm,
-                    norm_index=norm_index,
-                )
-            )
-
         if norm_type not in _SUPPORTED_NORM_TYPES:
+            unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             unsupported.append(
                 _UnsupportedProjection(
                     code="typed_deontic.unsupported_norm_type",
@@ -638,17 +822,35 @@ def _project_legal_norms(
                     if not _has_opaque_minimum_duration(atom)
                 )
 
-        actor = _best_atom(data.get("actor"), vocabulary.actors)
-        action = _best_atom(
-            [action_text, data.get("action_verb")],
-            action_atoms,
-        )
+        actor_text = data.get("actor")
+        actor = _best_atom(actor_text, vocabulary.actors)
+        if _unrepresented_actor_coordination(actor_text, actor, vocabulary.actors):
+            unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unrepresented_actor_coordination",
+                message="The flat profile cannot represent this coordinated actor without losing scope.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
+        action_verb = data.get("action_verb")
+        if _unrepresented_action_coordination(action_text, action_verb, action_atoms):
+            unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unrepresented_action_coordination",
+                message="The flat profile cannot preserve the coordinated predicates under this modal.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
+        action = _best_atom([action_text, action_verb], action_atoms)
         object_atom = _best_atom(
             object_text,
             object_atoms,
             allow_empty=True,
         )
         if not actor or not action:
+            unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             missing = [
                 field for field, value in (("actor", actor), ("action", action)) if not value
             ]
@@ -666,6 +868,7 @@ def _project_legal_norms(
             )
             continue
 
+        facet_issue_index = len(unsupported)
         if _clean_text(" ".join(_flatten_strings(object_text))) and not object_atom:
             unsupported.append(
                 _UnsupportedProjection(
@@ -687,19 +890,48 @@ def _project_legal_norms(
             for item in temporal
             if _clean_text(" ".join(_flatten_strings(item)))
         ]
-        qualifier_inputs = {
-            "condition": data.get("conditions") or (),
-            "exception": data.get("exceptions") or (),
-            "temporal": temporal,
-        }
-        for facet, values in qualifier_inputs.items():
-            unmapped_count = (
-                temporal_atoms.count("")
-                if facet == "temporal"
-                else _unmapped_qualifier_count(values, vocabulary.qualifiers)
-            )
-            if facet == "temporal" and not minimum_atom:
-                unmapped_count += len(minimum_durations)
+        conditions, unmapped_conditions = _project_qualifiers(
+            data.get("conditions"), vocabulary.qualifiers,
+        )
+        exceptions, unmapped_exceptions = _project_qualifiers(
+            data.get("exceptions"), vocabulary.qualifiers,
+        )
+        unmapped_temporal = temporal_atoms.count("")
+        if not minimum_atom:
+            unmapped_temporal += len(minimum_durations)
+        rule = CanonicalRule(
+            modality=_modality_from_text([data.get("modality"), data.get("norm_type")]),
+            actor=actor,
+            action=action,
+            object=object_atom,
+            conditions=conditions,
+            exceptions=exceptions,
+            temporal=tuple(sorted(
+                {atom for atom in temporal_atoms if atom}
+                | ({minimum_atom} if minimum_atom else set())
+            )),
+        )
+        overlap = _overlapping_qualifiers(data)
+        if (unmapped_conditions or unmapped_exceptions or overlap) and not unmapped_temporal:
+            explicit = _check_explicit_qualifier_boundaries(data, vocabulary, rule)
+            if explicit is not None:
+                rule = explicit
+                overlap = False
+                unmapped_conditions = unmapped_exceptions = 0
+        if overlap and not (unmapped_conditions or unmapped_exceptions):
+            # Retain the historical projection only as an explicitly
+            # disclosed partial result, never as two independent clauses.
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.overlapping_qualifiers",
+                message="Qualifiers overlap without a unique controlled reading.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+        for facet, unmapped_count in (
+            ("condition", unmapped_conditions),
+            ("exception", unmapped_exceptions),
+            ("temporal", unmapped_temporal),
+        ):
             if not unmapped_count:
                 continue
             unsupported.append(
@@ -715,26 +947,12 @@ def _project_legal_norms(
                 )
             )
 
+        unsupported[facet_issue_index:facet_issue_index] = _unrepresented_semantic_facets(
+            data, norm, norm_index, rule
+        )
         projected.append(
             _ProjectedRule(
-                rule=CanonicalRule(
-                    modality=_modality_from_text([data.get("modality"), data.get("norm_type")]),
-                    actor=actor,
-                    action=action,
-                    object=object_atom,
-                    conditions=_map_many(
-                        data.get("conditions") or (),
-                        vocabulary.qualifiers,
-                    ),
-                    exceptions=_map_many(
-                        data.get("exceptions") or (),
-                        vocabulary.qualifiers,
-                    ),
-                    temporal=tuple(sorted(
-                        {atom for atom in temporal_atoms if atom}
-                        | ({minimum_atom} if minimum_atom else set())
-                    )),
-                ),
+                rule=rule,
                 norm=norm,
                 norm_index=norm_index,
             )

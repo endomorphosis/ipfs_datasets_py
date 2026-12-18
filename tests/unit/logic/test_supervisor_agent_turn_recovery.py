@@ -1724,6 +1724,140 @@ class AgentOwnedOperationHandoffTests(unittest.TestCase):
         return supervisor_loop.prepare_agent_operation_checkpoint_v1(
             snapshot, self.operation_event('record_closeout', self.closeout() if closeout is None else closeout))
 
+    def handle_event(self, handoff, *, kind="exec_session", identifier="session:original"):
+        return {
+            "schema": "legal-ir-agent-operation-event/v1", "action": "record_handle",
+            "task_id": handoff["task_id"], "thread_id": handoff["thread_id"], "turn_id": handoff["turn_id"],
+            "handle_observation": {
+                "schema": "legal-ir-owned-operation-handle-observation/v1",
+                "operation_id": handoff["operation_id"], "generation": handoff["generation"],
+                "handoff_sha256": hashlib.sha256(supervisor_loop._handoff_reconciliation_bytes_v2(handoff)).hexdigest(),
+                "handle": {"kind": kind, "id": identifier},
+            },
+        }
+
+    def unknown_registration(self):
+        handoff = {**self.handoff(), "handle": None}
+        snapshot = self.snapshot()
+        snapshot["requesting_task_id"] = "owner"
+        return handoff, self.register(snapshot, handoff)
+
+    def test_prelaunch_handoff_can_record_its_original_returned_handle(self):
+        handoff, registered = self.unknown_registration()
+        event = self.handle_event(handoff)
+        event_before = deepcopy(event)
+        snapshot = registered["next_frontier"]
+        original = deepcopy(snapshot)
+        recorded = supervisor_loop.prepare_agent_operation_checkpoint_v1(snapshot, event)
+        self.assertEqual(snapshot, original)
+        self.assertEqual(event, event_before)
+        following = recorded["next_frontier"]
+        task_record = next(row for row in following["tasks"] if row["task_id"] == "owner")
+        record, = task_record["owned_operations"]
+        self.assertEqual(record["handoff"], handoff)
+        self.assertEqual(record["handle_observation"], event["handle_observation"])
+        self.assertIsNone(record["closeout"])
+        self.assertEqual(task_record["attempts_used"], 1)
+        row, = recorded["owned_operation_status"]
+        self.assertEqual(row["handle"], event["handle_observation"]["handle"])
+        self.assertEqual(row["handoff_sha256"], event["handle_observation"]["handoff_sha256"])
+        self.assertEqual(row["custody_status"], "unverified")
+        self.assertEqual(recorded["lane_scheduling"]["action"], "observe_owned_operation")
+        self.assertNotEqual(recorded["lane_scheduling"]["wake_key"], registered["lane_scheduling"]["wake_key"])
+        replay = supervisor_loop.prepare_agent_operation_checkpoint_v1(following, event)
+        self.assertEqual(replay["next_frontier"], following)
+        inspection = supervisor_loop.inspect_agent_turn_checkpoint_v1(recorded)
+        self.assertEqual(inspection["owned_operations"], [row])
+        self.assertFalse(inspection["dispatch_authorized"])
+        self.assertFalse(recorded["dispatch_authorized"])
+        self.assertFalse(recorded["goal_mutation_authorized"])
+
+    def test_returned_handle_still_allows_original_closeout_and_owner_stop(self):
+        handoff, registered = self.unknown_registration()
+        event = self.handle_event(handoff, kind="native_run")
+        recorded = supervisor_loop.prepare_agent_operation_checkpoint_v1(registered["next_frontier"], event)
+        stopped = supervisor_loop.prepare_agent_turn_recovery_checkpoint_v1(
+            recorded["next_frontier"], AgentTurnObservationCheckpointTests().event(cleanup=False))
+        replay = supervisor_loop.prepare_agent_operation_checkpoint_v1(stopped["next_frontier"], event)
+        self.assertEqual(replay["next_frontier"], stopped["next_frontier"])
+        closed = self.record_closeout(stopped["next_frontier"], self.closeout(handoff))
+        row, = closed["owned_operation_status"]
+        self.assertEqual(row["handle"], event["handle_observation"]["handle"])
+        self.assertEqual(row["custody_status"], "closure_metadata_recorded")
+        self.assertEqual(closed["cleanup_required"], ["owner"])
+        self.assertTrue(closed["policy_holds"])
+
+    def test_handle_observation_refuses_mismatched_or_stopped_owner(self):
+        handoff, registered = self.unknown_registration()
+        for target, value in (
+            ("handoff_sha256", "0" * 64), ("generation", 2), ("operation_id", "another"),
+            ("handle", {"kind": "foreign", "id": "other"}),
+        ):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                event = self.handle_event(handoff)
+                event["handle_observation"][target] = value
+                supervisor_loop.prepare_agent_operation_checkpoint_v1(registered["next_frontier"], event)
+        stopped = supervisor_loop.prepare_agent_turn_recovery_checkpoint_v1(
+            registered["next_frontier"], AgentTurnObservationCheckpointTests().event(cleanup=False))
+        with self.assertRaises(ValueError):
+            supervisor_loop.prepare_agent_operation_checkpoint_v1(stopped["next_frontier"], self.handle_event(handoff))
+        with self.assertRaises(ValueError):
+            supervisor_loop.prepare_agent_operation_checkpoint_v1(
+                self.register()["next_frontier"], self.handle_event(self.handoff()))
+        event = self.handle_event(handoff)
+        event["thread_id"] = "foreign-agent"
+        with self.assertRaises(ValueError):
+            supervisor_loop.prepare_agent_operation_checkpoint_v1(registered["next_frontier"], event)
+
+    def test_retained_owner_observation_alone_cannot_record_a_first_handle(self):
+        handoff, registered = self.unknown_registration()
+        snapshot = deepcopy(registered["next_frontier"])
+        snapshot["observations"] = [row for row in snapshot["observations"] if row["task_id"] != "owner"]
+        with self.assertRaisesRegex(ValueError, "only a live original owner"):
+            supervisor_loop.prepare_agent_operation_checkpoint_v1(snapshot, self.handle_event(handoff))
+
+    def test_returned_handle_cannot_move_or_disappear_from_retained_history(self):
+        handoff, registered = self.unknown_registration()
+        initial = self.handle_event(handoff)
+        recorded = supervisor_loop.prepare_agent_operation_checkpoint_v1(registered["next_frontier"], initial)
+        with self.assertRaises(ValueError):
+            supervisor_loop.prepare_agent_operation_checkpoint_v1(
+                recorded["next_frontier"], self.handle_event(handoff, identifier="session:other"))
+        omitted = deepcopy(recorded["next_frontier"])
+        del omitted["tasks"][0]["owned_operations"][0]["handle_observation"]
+        with self.assertRaises(ValueError):
+            supervisor_loop.plan_agent_turn_recovery_v2(omitted)
+
+        collision = deepcopy(recorded["next_frontier"])
+        other = task("other", keys=["different-root"], used=1)
+        duplicate = {**self.handoff(), "task_id": "other", "operation_id": "another",
+                     "operation_key": other["operation_key"], "exclusive_keys": other["exclusive_keys"],
+                     "thread_id": "original-thread:other", "turn_id": "original-turn:other",
+                     "handle": initial["handle_observation"]["handle"]}
+        other["owned_operations"] = [{"handoff": duplicate, "closeout": None}]
+        collision["tasks"].append(other)
+        collision["observations"].append(observation("other", status="inProgress", cleanup=False))
+        with self.assertRaises(ValueError):
+            supervisor_loop.plan_agent_turn_recovery_v2(collision)
+
+    def test_raw_frontier_cannot_add_a_returned_handle_without_prior_registration(self):
+        _, registered = self.unknown_registration()
+        for mode in ("no_history", "new_tail", "new_tail_without_fresh_owner"):
+            with self.subTest(mode=mode):
+                snapshot = deepcopy(registered["next_frontier"])
+                owner = snapshot["tasks"][0]
+                candidate = {**self.handoff(), "operation_id": "unregistered:tail", "handle": None}
+                owner["owned_operations"].append({
+                    "handoff": candidate, "closeout": None,
+                    "handle_observation": self.handle_event(candidate)["handle_observation"],
+                })
+                if mode == "no_history":
+                    snapshot["operation_history"] = []
+                if mode == "new_tail_without_fresh_owner":
+                    snapshot["observations"] = []
+                with self.assertRaisesRegex(ValueError, "prior registration"):
+                    supervisor_loop.plan_agent_turn_recovery_v2(snapshot)
+
     def test_stopped_turn_keeps_typed_operation_and_closeout_locator_visible(self):
         result = supervisor_loop.prepare_agent_turn_recovery_checkpoint_v1(
             self.with_operation(), AgentTurnObservationCheckpointTests().event(cleanup=False))
@@ -2032,6 +2166,31 @@ class AgentOwnedOperationCheckpointCliTests(unittest.TestCase):
             self.assertIs(status['dispatch_authorized'], False)
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
             self.assertEqual((source.read_bytes(), event.read_bytes()), original)
+
+    def test_original_owner_records_returned_handle_from_authenticated_prelaunch_checkpoint(self):
+        fixture = AgentOwnedOperationHandoffTests()
+        handoff, registered = fixture.unknown_registration()
+        event = fixture.handle_event(handoff)
+        with tempfile.TemporaryDirectory() as directory:
+            source, event_path, output = self.inputs(Path(directory))
+            raw = json.dumps(registered).encode()
+            source.write_bytes(raw)
+            event_path.write_text(json.dumps(event))
+            args = [*self.argv(source, event_path, output), "--checkpoint-input",
+                    "--expected-checkpoint-sha256", hashlib.sha256(raw).hexdigest()]
+            code, stdout, stderr = self.invoke(args)
+            self.assertEqual((code, stderr), (0, ""))
+            status = json.loads(stdout)
+            saved = output.read_bytes()
+            self.assertEqual(status["operation_action"], "record_handle")
+            self.assertEqual(status["checkpoint_sha256"], hashlib.sha256(saved).hexdigest())
+            row, = status["owned_operations"]
+            self.assertEqual(row["handle"], event["handle_observation"]["handle"])
+            self.assertEqual(row["custody_status"], "unverified")
+            self.assertFalse(status["cleanup_confirmed"])
+            self.assertFalse(status["dispatch_authorized"])
+            self.assertEqual(source.read_bytes(), raw)
+            self.assertEqual(supervisor_loop.inspect_agent_turn_checkpoint_v1(json.loads(saved))["owned_operations"], [row])
 
     def test_stop_ack_exposes_closeout_locator_without_private_error_body(self):
         fixture = AgentOwnedOperationHandoffTests()

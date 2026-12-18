@@ -432,7 +432,8 @@ def _reviewed_pair_fixture(*, norm_fixture_options=None, lineage_group_id="fixtu
     formal_lane, formal_bindings = producer_lane("formal", formal_units)
     if shared_split_manifest is None:
         examples = [splits.LegalIRSplitExample.from_sample({"sample_id": sample_id_prefix + str(index),
-            "source_text": unit["source_text"], "lineage_group_id": lineage_group_id})
+            "source_text": unit["source_text"], "lineage_group_id": lineage_group_id,
+            "jurisdiction": unit["canonical_ir"]["governing_context"]["jurisdiction"]})
             for index, unit in enumerate(admitted)]
         split_manifest = splits.LegalIRSplitManifest(examples=tuple(examples),
             assignments={example.sample_id: "train" for example in examples}, config_digest="d" * 64,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +26,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_art
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import (
     LegalIREvaluationCache,
     LegalIREvaluationCacheKey,
+    stable_digest,
 )
 
 
@@ -266,6 +268,129 @@ def test_graph_round_trips_through_typed_evaluation_artifact_and_detects_tamperi
         LegalIRArtifactGraphBundle.from_evaluation_artifact(bad_artifact)
 
 
+@pytest.mark.parametrize("entrypoint", ["graph-loader", "cache-put", "cache-reopen"])
+def test_compiler_artifact_must_match_embedded_graph(tmp_path, entrypoint) -> None:
+    artifact = legal_ir_evaluation_artifact_from_compilation(
+        _key(), sample=_sample(), compilation_result=_compiled(),
+    )
+    changed_compiler = {**artifact.compiler_artifact, "decoded_modal_text": "P(provide_notice)"}
+    changed = dataclasses.replace(artifact, compiler_artifact=changed_compiler)
+    assert changed.compiler_artifact[LEGAL_IR_ARTIFACT_GRAPH_KEY] == (
+        artifact.compiler_artifact[LEGAL_IR_ARTIFACT_GRAPH_KEY]
+    )
+    message = "compiler artifact differs from its graph projection"
+    if entrypoint == "graph-loader":
+        with pytest.raises(LegalIRArtifactGraphProvenanceError, match=message):
+            LegalIRArtifactGraphBundle.from_evaluation_artifact(changed)
+        return
+
+    # The runner can supply outer metrics independently of the compiler artifact.
+    artifact = dataclasses.replace(artifact, metrics={"cross_entropy_loss": 0.4})
+    cache = LegalIREvaluationCache(tmp_path)
+    cache.put(artifact)
+    path = cache.entry_path(artifact.key)
+    original_raw = path.read_bytes()
+    if entrypoint == "cache-put":
+        with pytest.raises(LegalIRArtifactGraphProvenanceError, match=message):
+            cache.put(changed)
+        assert cache.get(artifact.key) == artifact
+        assert path.read_bytes() == original_raw
+        return
+
+    envelope = json.loads(original_raw)
+    payload = envelope["artifact"]
+    payload["compiler_artifact"]["decoded_modal_text"] = "P(provide_notice)"
+    envelope["payload_sha256"] = stable_digest(payload)
+    path.write_text(json.dumps(envelope), encoding="utf-8")
+    reopened = LegalIREvaluationCache(tmp_path)
+    assert reopened.get(artifact.key) is None
+    assert reopened.summary()["corrupt_entries"] == 1
+    assert reopened.get_or_compute(artifact.key, lambda: artifact) == artifact
+    assert LegalIREvaluationCache(tmp_path).get(artifact.key) == artifact
+
+
+def test_cold_cache_recovers_from_overflowing_graph_node_duration(tmp_path) -> None:
+    artifact = legal_ir_evaluation_artifact_from_compilation(
+        _key(), sample=_sample(), compilation_result=_compiled(),
+    )
+    cache = LegalIREvaluationCache(tmp_path)
+    cache.put(artifact)
+    path = cache.entry_path(artifact.key)
+
+    envelope = json.loads(path.read_bytes())
+    payload = envelope["artifact"]
+    graph = payload["compiler_artifact"][LEGAL_IR_ARTIFACT_GRAPH_KEY]
+    graph["nodes"][COMPILATION_NODE]["materialization_seconds"] = 10**400
+    envelope["payload_sha256"] = stable_digest(payload)
+    path.write_text(json.dumps(envelope), encoding="utf-8")
+
+    reopened = LegalIREvaluationCache(tmp_path)
+    assert reopened.get(artifact.key) is None
+    assert reopened.summary()["corrupt_entries"] == 1
+    assert reopened.get_or_compute(artifact.key, lambda: artifact) == artifact
+    assert LegalIREvaluationCache(tmp_path).get(artifact.key) == artifact
+
+
+@pytest.mark.parametrize(("field", "replacement"), [
+    ("embedding", [9.0, 1.0]),
+    ("metadata", {"consumer_roles": ["other"]}),
+])
+def test_cache_rejects_resealed_results_outside_embedded_graph(tmp_path, field, replacement):
+    artifact = legal_ir_evaluation_artifact_from_compilation(
+        _key(), sample=_sample(), compilation_result=_compiled(),
+    )
+    cache = LegalIREvaluationCache(tmp_path)
+    cache.put(artifact)
+    path = cache.entry_path(artifact.key)
+    data = json.loads(path.read_bytes())
+    assert data["artifact"][field] != replacement
+    data["artifact"][field] = replacement
+    data["payload_sha256"] = stable_digest(data["artifact"])
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    reopened = LegalIREvaluationCache(tmp_path)
+    assert reopened.get(artifact.key) is None
+    assert reopened.summary()["corrupt_entries"] == 1
+    assert reopened.get_or_compute(artifact.key, lambda: artifact) == artifact
+
+
+def test_cache_accepts_separate_runner_metrics_and_additional_metadata(tmp_path):
+    artifact = legal_ir_evaluation_artifact_from_compilation(
+        _key(), sample=_sample(), compilation_result=_compiled(),
+    )
+    observed = dataclasses.replace(
+        artifact,
+        metrics={"cross_entropy_loss": 0.0, "exact_match": 1},
+        per_view_metrics={"modal": {"precision": 1}},
+        metadata={**artifact.metadata, "custom": True},
+    )
+    cache = LegalIREvaluationCache(tmp_path)
+    cache.put(observed)
+    restored = LegalIREvaluationCache(tmp_path).get(artifact.key)
+    assert restored == observed
+    assert LegalIRArtifactGraphBundle.from_evaluation_artifact(restored).graph_digest == (
+        LegalIRArtifactGraphBundle.from_evaluation_artifact(artifact).graph_digest
+    )
+
+
+def test_cold_cache_recovers_from_unrepresentable_embedding(tmp_path):
+    artifact = legal_ir_evaluation_artifact_from_compilation(
+        _key(), sample=_sample(), compilation_result=_compiled(),
+    )
+    cache = LegalIREvaluationCache(tmp_path)
+    cache.put(artifact)
+    path = cache.entry_path(artifact.key)
+    data = json.loads(path.read_bytes())
+    data["artifact"]["embedding"] = [10**400]
+    data["payload_sha256"] = stable_digest(data["artifact"])
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    reopened = LegalIREvaluationCache(tmp_path)
+    assert reopened.get(artifact.key) is None
+    assert reopened.summary()["corrupt_entries"] == 1
+    assert reopened.get_or_compute(artifact.key, lambda: artifact) == artifact
+
+
 def test_default_compiler_payload_uses_decoded_text_not_dataclass_repr() -> None:
     decoded = SimpleNamespace(
         text="The agency shall provide notice.",
@@ -489,7 +614,7 @@ def test_reviewed_producer_bridge_replays_bound_component_at_all_gates(monkeypat
         assert admission_version == "v2"
         if offered["current_epoch"] == "fixture:revoked":
             raise _producer_consumer.SourceSpanConsumerBindingError("fictional current source replay differs")
-        return identity, _producer_consumer.reviewed_admission_inputs_sha256(offered)
+        return identity, _producer_consumer.reviewed_admission_inputs_sha256(offered), False
 
     monkeypatch.setattr(_producer_consumer, "_reviewed_bound_component", replay_component)
     binding = _producer_consumer.prepare_reviewed_source_span_consumer_binding_v2(
@@ -1729,6 +1854,50 @@ def test_reviewed_retention_has_no_rate_when_baseline_has_no_exact_cases(reviewe
     assert report["retention_rate"] is None
     assert report["counts"] == {"retained": 0, "lost": 0, "gained": 2, "still_incorrect": 1}
     assert report["before_outcome_counts"]["abstained"] == 3
+    assert report["complete_payload_coverage"]["before"] == {
+        "denominator": 3,
+        "supported_complete_payload_count": 0,
+        "supported_complete_payload_rate": 0.0,
+        "abstention_rate": 1.0,
+        "full_nine_payload_exact_rate_among_supported_complete_payloads": None,
+    }
+
+
+def test_reviewed_retention_separates_complete_payload_coverage_from_conditional_exactness():
+    _, _, _, _, rows, _, options = _producer_public_heldout_case()
+    exact = _producer_exact_outputs(rows)
+    abstained = {"id": rows[2]["id"], "outcome": "abstained", "candidate": None}
+    malformed = dict(exact[1], candidate={})
+    inexact = dict(exact[1], candidate={
+        **exact[1]["candidate"], "interpretation_id": "fixture:other-interpretation",
+    })
+    before = _producer_evaluate(options, lambda _: [exact[0], malformed, abstained])
+    after = _producer_evaluate(options, lambda _: [exact[0], inexact, abstained])
+
+    report = _compare_reviewed_retention(before, after)
+
+    assert report["denominator"] == 3
+    assert report["baseline_exact"] == report["after_exact"] == 1
+    assert report["before_outcome_counts"] == report["after_outcome_counts"]
+    assert report["before_outcome_counts"]["complete"] == 2
+    for side in ("before", "after"):
+        assert report[side + "_complete_norm_scores"]["rates"]["full_nine_payload_exact"] == 1 / 3
+    assert report["complete_payload_coverage"] == {
+        "before": {
+            "denominator": 3,
+            "supported_complete_payload_count": 1,
+            "supported_complete_payload_rate": 1 / 3,
+            "abstention_rate": 1 / 3,
+            "full_nine_payload_exact_rate_among_supported_complete_payloads": 1.0,
+        },
+        "after": {
+            "denominator": 3,
+            "supported_complete_payload_count": 2,
+            "supported_complete_payload_rate": 2 / 3,
+            "abstention_rate": 1 / 3,
+            "full_nine_payload_exact_rate_among_supported_complete_payloads": 0.5,
+        },
+    }
 
 
 @pytest.mark.parametrize("damage", ("source", "split", "retrieval", "budget"))
@@ -2009,6 +2178,97 @@ def test_reviewed_retention_accepts_real_source_producer_checkpoint_change(revie
     else:
         assert report["before_outcome_counts"]["error"] == report["after_outcome_counts"]["error"] == 3
         assert left["input_receipt"] is None
+
+
+@pytest.mark.parametrize("raw_text", (
+    "exact", "different-candidate", "missing", "noncanonical", "missing-eos", "eos-without-body",
+))
+def test_reviewed_normal_retention_requires_complete_candidate_to_match_generated_text(
+        reviewed_normal_retention_artifacts, raw_text, monkeypatch):
+    from copy import deepcopy
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_training_worker import _json_bytes
+
+    before, after = reviewed_normal_retention_artifacts["complete"]
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    call = offered["metadata"]["source_generation_observation"]["last_call"]
+    candidate = deepcopy(payload["reference_population"][0]["canonical_ir"])
+    output = {**payload["producer_outputs"][0], "outcome": "complete", "candidate": candidate}
+    payload["producer_outputs"][0] = output
+    call["producer_outputs"][0] = deepcopy(output)
+    # Control only the saved observation. The existing fixture produced abstentions.
+    text = _json_bytes(candidate).decode("utf-8")
+    if raw_text == "different-candidate":
+        text = _json_bytes({**candidate, "interpretation_id": "fixture:different"}).decode("utf-8")
+    elif raw_text == "missing":
+        text = None
+    elif raw_text == "noncanonical":
+        text = json.dumps(candidate, sort_keys=True)
+    tokenizer = call["input_receipt"]["tokenizer_contract"]
+    bos, eos = tokenizer["bos_token_id"], tokenizer["eos_token_id"]
+    invalid_traces = {"missing-eos": [bos, 0, 0], "eos-without-body": [bos, eos]}
+    call["raw_generation_outputs"][0].update(output, generated_text=text,
+        generated_token_ids=invalid_traces.get(raw_text, [bos, 0, eos]), reason=None)
+
+    evaluate = legal_ir_semantic_metrics.evaluate_complete_norm_payloads
+    scores = evaluate([dict(case_id=row["id"], reference=row["canonical_ir"],
+        candidate=output["candidate"], outcome=output["outcome"])
+        for row, output in zip(payload["reference_population"], payload["producer_outputs"], strict=True)])
+    payload["comparison"] = offered["metrics"]["complete_norm_payload"] = scores
+    changed = _reseal_reviewed_retention(after, offered)
+    if raw_text == "exact":
+        report = _compare_reviewed_retention(before, changed)
+        assert report["after_exact"] == report["counts"]["gained"] == 1
+        return
+
+    score_calls = []
+
+    def record_score(*args, **kwargs):
+        score_calls.append(True)
+        return evaluate(*args, **kwargs)
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", record_score)
+    expected = ("complete output requires observed EOS after a generated body" if raw_text in invalid_traces
+                else "normal retention complete candidate differs from canonical generated text")
+    with pytest.raises(ValueError, match=expected):
+        _compare_reviewed_retention(before, changed)
+    assert score_calls == []
+
+
+@pytest.mark.parametrize("damage", ("over-budget", "empty", "boolean-token"))
+def test_reviewed_retention_refuses_impossible_saved_generation_budget(
+        reviewed_normal_retention_artifacts, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    before, after = reviewed_normal_retention_artifacts["complete"]
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    budget = payload["configuration"]["input_profile"]["max_output_tokens"]
+    call = offered["metadata"]["source_generation_observation"]["last_call"]
+    raw = call["raw_generation_outputs"][0]
+    original = raw["generated_token_ids"]
+    assert 1 < len(original) <= budget
+    if damage == "over-budget":
+        raw["generated_token_ids"] = [original[0], *([0] * (budget - 1)), original[-1]]
+    elif damage == "empty":
+        raw["generated_token_ids"] = []
+    else:
+        raw["generated_token_ids"] = [original[0], False, original[-1]]
+    changed = _reseal_reviewed_retention(after, offered)
+
+    evaluate = legal_ir_semantic_metrics.evaluate_complete_norm_payloads
+    score_calls = []
+
+    def record_score(*args, **kwargs):
+        score_calls.append(True)
+        return evaluate(*args, **kwargs)
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", record_score)
+    with pytest.raises(ValueError, match="normal retention token trace violates the saved generation budget"):
+        _compare_reviewed_retention(before, changed)
+    assert score_calls == []
 
 
 def _recommit_normal_retention(artifact, offered):
@@ -2364,8 +2624,11 @@ def test_reviewed_mixed_retention_full_v1_label_swap_keeps_v3_receipts_out_of_v2
 def _fixture_reprofile_unicode_split(splits, manifest, rows):
     import unicodedata
 
+    # Enroll with exact fingerprint grouping so the held-out evaluator's
+    # stricter overlap check still has an independently testable boundary.
     metadata = {"campaign_split_profile": splits.UNICODE_CAMPAIGN_SPLIT_PROFILE,
-                "unicode_data_version": unicodedata.unidata_version}
+                "unicode_data_version": unicodedata.unidata_version,
+                "near_duplicate_jaccard_threshold": 1.0}
     by_id = {row["id"]: row["source_text"] for row in rows}
     for example in manifest["examples"]:
         content_hash, fingerprint = splits.legal_ir_split_source_fingerprint(
@@ -2380,7 +2643,8 @@ def _fixture_reprofile_unicode_split(splits, manifest, rows):
 
 
 def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source_identity=False,
-        defer_heldout_check=False, training_prefix="T", split_overlap=None, shared_extracted_view=False):
+        defer_heldout_check=False, training_prefix="T", split_overlap=None, shared_extracted_view=False,
+        source_bound_training=None):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as ch
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
@@ -2391,7 +2655,19 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
     populations, replays, exposures, components = {}, {}, {}, {}
     train_permission = "TRAIN grants officers permission to inspect a register with a supervisor at an event and time."
     holdout_permission = "QUERY permits covered officers to inspect records with supervisors at the designated event and time."
+    train_source_replay = {}
     for partition, prefix, operation in [("train", "T", "training"), ("holdout", "Q", "heldout_evaluation")]:
+        if partition == "train" and source_bound_training is not None:
+            assert version == "v3"
+            current, handoff = source_bound_training
+            _, _, _, rows, training = ch.reviewed_public_mixed_consumer_case(current=current)
+            populations[partition] = rows
+            replays[partition] = training["admission_inputs"]
+            exposures[partition] = training["exposure_records"]
+            components[partition] = current
+            train_source_replay = {"bound_component_inputs": handoff,
+                "expected_bound_component_inputs_sha256": ch.owner.reviewed_admission_inputs_sha256(handoff)}
+            continue
         texts = (["TRAIN defines covered officers by appointment to its independent coastal board.",
                   "TRAIN officers must send annual notices except when the coastal board excuses them.",
                   train_permission]
@@ -2497,7 +2773,8 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
             provenance_ref="fixture:independent-mixed-rich-"+partition) for r in rows]
         components[partition] = case
     manifest = ch.splits.LegalIRSplitManifest(examples=tuple(ch.splits.LegalIRSplitExample.from_sample(
-        dict(sample_id=r["id"],text=r["source_text"],statute_family="fictional-"+part,lineage_group_id="component-"+part))
+        dict(sample_id=r["id"],text=r["source_text"],statute_family="fictional-"+part,lineage_group_id="component-"+part,
+             jurisdiction=r["canonical_ir"]["governing_context"]["jurisdiction"]))
         for part,rows in populations.items() for r in rows),
         assignments={r["id"]:part for part,rows in populations.items() for r in rows},
         config_digest=ch.source_digest("fictional reviewed mixed rich heldout split")).to_dict()
@@ -2506,19 +2783,23 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
         manifest = _fixture_reprofile_unicode_split(ch.splits, manifest, all_rows)
     bindings={}
     for part,rows in populations.items():
+        source_option = {"bound_component_inputs": train_source_replay["bound_component_inputs"]} if (
+            part == "train" and train_source_replay) else {}
         bindings[part] = getattr(ch.owner,"prepare_reviewed_source_span_consumer_binding_"+version)(rows,
             expected_rows_sha256=ch.digest(rows),split_manifest=manifest,expected_split_manifest_sha256=ch.digest(manifest),
             admission_inputs=replays[part],expected_admission_inputs_sha256=ch.owner.reviewed_admission_inputs_sha256(replays[part]),
             exposure_records=exposures[part],expected_exposure_sha256=ch.digest(exposures[part]),
             operation="training" if part=="train" else "heldout_evaluation",allow_fictional_fixture=True,
-            allow_heldout_evaluation=part=="holdout",heldout_evaluation_purpose=purpose if part=="holdout" else None)
+            allow_heldout_evaluation=part=="holdout",heldout_evaluation_purpose=purpose if part=="holdout" else None,
+            **source_option)
         assert bindings[part].receipt()["status"] == "ready"
     train,query=populations["train"],populations["holdout"]
     inputs=dict(binding=bindings["train"],training_rows=train,split_manifest=manifest,
         admission_inputs=replays["train"],exposure_records=exposures["train"],
         query_rows=[dict(id=r["id"],source_text=r["source_text"]) for r in query],
         retrieval_rows=[dict(id=r["id"],source_sha256=ch.source_digest(r["source_text"]),
-            index_sha256=ch.digest(train),retrieved_ids=[train[2]["id"]]) for r in query])
+            index_sha256=ch.digest(train),retrieved_ids=[train[2]["id"]]) for r in query],
+        **train_source_replay)
     payload=structured._consume_reviewed_contexts(**inputs,expected_query_rows_sha256=ch.digest(inputs["query_rows"]),
         expected_retrieval_rows_sha256=ch.digest(inputs["retrieval_rows"]),consumer=lambda x:x,
         # Adversarial evaluator cases may offer ordinary reviewed TRAIN context
@@ -2532,6 +2813,61 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
         retrieved_examples={r["id"]:[dict(id=e["id"],content=e) for e in r["examples"]] for r in payload["rows"]},
         context_policy_guard=lambda _:None)
     return ch,options,populations,replays,components
+
+
+@pytest.fixture(scope="module")
+def source_bound_v3_heldout_options():
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as ch
+
+    source_bound_training = ch.direct_official_mixed_source_handoff.__wrapped__()
+    _, options, _, _, _ = _rich_v3_heldout_case(source_bound_training=source_bound_training)
+    return options
+
+
+def test_rich_v3_heldout_replays_complete_signed_training_source_custody(source_bound_v3_heldout_options):
+    options = dict(source_bound_v3_heldout_options)
+    train = options["reviewed_training_context"]
+    receipt = train["binding"].receipt()
+    assert receipt["bound_component_inputs_sha256"] == train["expected_bound_component_inputs_sha256"]
+    assert receipt["bound_component_identity"]["bound_component_report_sha256"] == (
+        train["bound_component_inputs"]["expected_report_sha256"])
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+    policy_calls = []
+    producer_calls = []
+
+    def producer(arguments):
+        producer_calls.extend(arguments)
+        assert all(row["context"] == dict(permitted=[], retrieved=options["retrieved_examples"][row["id"]])
+                   for row in arguments)
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    artifact = _producer_evaluate(dict(options, context_policy_guard=policy_calls.append), producer)
+    payload = _producer_payload(artifact)
+    assert len(producer_calls) == artifact.to_dict()["metrics"]["complete_norm_payload"]["denominator"] == 3
+    assert policy_calls == [payload["configuration"]["rich_training_context"]] * 2
+    assert payload["corpus_admitted"] is payload["heldout_generalization_established"] is False
+
+
+@pytest.mark.parametrize("damage, diagnostic", [
+    ("bound_component_inputs", "closed reviewed TRAIN context inputs"),
+    ("expected_bound_component_inputs_sha256", "closed reviewed TRAIN context inputs"),
+    ("pin", "independent bound component commitment differs from TRAIN binding"),
+])
+def test_rich_v3_heldout_refuses_incomplete_signed_training_source_custody(
+        source_bound_v3_heldout_options, damage, diagnostic):
+    options = dict(source_bound_v3_heldout_options)
+    train = options["reviewed_training_context"] = dict(options["reviewed_training_context"])
+    if damage == "pin":
+        train["expected_bound_component_inputs_sha256"] = "0" * 64
+    else:
+        del train[damage]
+
+    def forbidden(_):
+        pytest.fail("Invalid TRAIN source custody reached an external callback")
+
+    options["context_policy_guard"] = forbidden
+    with pytest.raises(ValueError, match=diagnostic):
+        _producer_evaluate(options, forbidden)
 
 
 def test_rich_v3_heldout_complete_mixed_context_reaches_existing_producer_without_reference_targets():
@@ -2855,8 +3191,48 @@ def test_reviewed_retention_rejects_json_type_aliases_in_frozen_tokenized_receip
     changed = type(after).from_dict(offered)
     monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
         lambda *_: pytest.fail("typed frozen input mismatch reached retention scoring"))
-    with pytest.raises(ValueError, match="normal retention observations differ in frozen producer inputs or tokenized source"):
+    expected = ("normal retention requires the saved tokenizer contract" if damage == "eos_token_id"
+                else "normal retention observations differ in frozen producer inputs or tokenized source")
+    with pytest.raises(ValueError, match=expected):
         _compare_reviewed_retention(before, changed)
+
+
+@pytest.mark.parametrize("damage", (
+    "source-wire", "selection", "token-digest", "source-profile", "target-access",
+    "training-access", "numeric-authority", "unknown-field",
+))
+def test_reviewed_retention_replays_shared_impossible_source_only_receipt(
+        reviewed_normal_retention_artifacts, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    panels = []
+    for artifact in reviewed_normal_retention_artifacts["complete"]:
+        offered = artifact.to_dict()
+        receipt = offered["metadata"]["source_generation_observation"]["last_call"]["input_receipt"]
+        if damage == "source-wire":
+            receipt["row_commitments"][0]["source_wire_sha256"] = "0" * 64
+        elif damage == "selection":
+            receipt["selection_context_sha256"] = "0" * 64
+        elif damage == "token-digest":
+            receipt["row_commitments"][0]["source_token_ids_sha256"] = "invalid digest"
+        elif damage == "source-profile":
+            receipt["source_profile"] = "unrelated-source-profile/v1"
+        elif damage == "target-access":
+            receipt["target_access_performed"] = True
+        elif damage == "training-access":
+            receipt["training_stage_access_performed"] = True
+        elif damage == "numeric-authority":
+            receipt["proof_authority"] = 0
+        else:
+            receipt["extra_field"] = False
+        panels.append(type(artifact).from_dict(offered))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("impossible source-only receipt reached retention scoring")
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", forbidden)
+    with pytest.raises(ValueError, match="normal retention source-only"):
+        _compare_reviewed_retention(*panels)
 
 
 @pytest.mark.parametrize("field", ("max_source_tokens", "max_output_tokens"))
@@ -2907,31 +3283,36 @@ def test_reviewed_retention_keeps_changed_outputs_and_checkpoint_as_variables(re
 # Explicit generation-policy retention integration. These are fictional native
 # engineering fixtures, with no pretrained, statutory, or learning-gain claim.
 @pytest.fixture(scope="module")
-def reviewed_profiled_retention_artifacts(tmp_path_factory):
+def reviewed_profiled_retention_artifacts(tmp_path_factory, request):
     import json
     from copy import deepcopy
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
+    original_policy = models._reviewed_profiled_generation_policy()
+    policy = {**original_policy, "generation_profile": getattr(request, "param", original_policy["generation_profile"])}
+    if policy["generation_profile"] == "builtin-llama-shared-prefix-kv/v1":
+        transformers = pytest.importorskip("transformers")
+        if transformers.__version__ == "4.52.1":
+            pytest.skip("shared prefix generation requires the modern Llama DynamicCache layout")
     directory = tmp_path_factory.mktemp("profiled-retention-pair")
     fixture = models._reviewed_profiled_source_fixture(directory)
-    policy = models._reviewed_profiled_generation_policy()
 
     def declarations():
         return {"encoder": fixture.base.declarations()["encoder"],
             "decoder": {"id": fixture.options["backend_identity"]["backend_id"],
                 "sha256": fixture.options["model_checkpoint"].sha256}}
 
-    def evaluate(*, preflight_error=False):
+    def evaluate(*, preflight_error=False, generation_policy=policy):
         options = dict(fixture.options)
         if preflight_error:
             options["max_source_tokens"] = 3
         producer = models.worker.make_reviewed_decoder_source_producer_v3(
-            fixture.runtime, **options, generation_policy=deepcopy(policy))
+            fixture.runtime, **options, generation_policy=deepcopy(generation_policy))
         artifact = producer.evaluate(compiler_commit="fixture:profiled-retention", checkpoint_declarations=declarations())
         observed = artifact.to_dict()["metadata"]["source_generation_observation"]
         assert observed["schema"] == "reviewed-decoder-source-producer-observation/v3"
         assert observed["input_profile_id"].startswith("reviewed-decoder-profiled-producer/v1:")
         assert observed["input_commitment"]["schema"] == "reviewed-decoder-source-producer-policy/v3"
-        assert observed["input_commitment"]["generation_policy"] == policy
+        assert observed["input_commitment"]["generation_policy"] == generation_policy
         assert observed["calls"] == 1
         assert observed["last_call"]["entry_pair_match"] is observed["last_call"]["exit_pair_match"] is True
         assert observed["last_call"]["completed"] is (not preflight_error)
@@ -2939,6 +3320,10 @@ def reviewed_profiled_retention_artifacts(tmp_path_factory):
         return artifact
 
     before, before_error = evaluate(), evaluate(preflight_error=True)
+    uses_alternate_cache = policy != original_policy
+    original_before = evaluate(generation_policy=original_policy) if uses_alternate_cache else None
+    original_error = (evaluate(preflight_error=True, generation_policy=original_policy)
+                      if uses_alternate_cache else None)
     with fixture.native.torch.no_grad():
         next(fixture.backend.model.parameters()).add_(0.25)
     changed = fixture.backend.snapshot_checkpoint()
@@ -2949,9 +3334,17 @@ def reviewed_profiled_retention_artifacts(tmp_path_factory):
             models._complete_reviewed_artifact(directory/filename,raw))
     after, after_error = evaluate(), evaluate(preflight_error=True)
     records = tmp_path_factory.mktemp("profiled-retention-artifacts")
-    for name,artifact in (("before",before),("after",after),("before-error",before_error),("after-error",after_error)):
-        (records/(name+".json")).write_text(json.dumps(artifact.to_dict(),sort_keys=True,indent=2)+"\n")
-    return {"normal":(before,after),"errors":(before_error,after_error),"generation_policy":policy}
+    artifacts = {"before": before, "after": after, "before-error": before_error, "after-error": after_error}
+    if original_before is not None:
+        artifacts["original-profile-before"] = original_before
+        artifacts["original-profile-error"] = original_error
+    saved_paths = {}
+    for name, artifact in artifacts.items():
+        path = records / (name + ".json")
+        path.write_text(json.dumps(artifact.to_dict(), sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        saved_paths[name] = path
+    return {"normal": (before, after), "errors": (before_error, after_error),
+            "generation_policy": policy, "saved_paths": saved_paths}
 
 
 def _recommit_profiled_retention(artifact, offered, *, prefix="reviewed-decoder-profiled-producer/v1:"):
@@ -2987,6 +3380,208 @@ def test_reviewed_profiled_retention_accepts_genuine_factory_checkpoint_pair(rev
         assert report["before_outcome_counts"]["error"] == report["after_outcome_counts"]["error"] == 3
     assert set(report["before_complete_norm_scores"]["metric_denominators"].values()) == {3}
     assert set(report["after_complete_norm_scores"]["metric_denominators"].values()) == {3}
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts", ("builtin-llama-shared-prefix-kv/v1",),
+                         indirect=True, ids=("shared-prefix",))
+def test_reviewed_profiled_retention_compares_saved_shared_prefix_and_refuses_mixed_profiles(
+        reviewed_profiled_retention_artifacts, monkeypatch):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    fixture = reviewed_profiled_retention_artifacts
+    artifact_type = type(fixture["normal"][0])
+
+    def reopen(name):
+        return artifact_type.from_dict(json.loads(fixture["saved_paths"][name].read_text(encoding="utf-8")))
+
+    before, after = reopen("before"), reopen("after")
+    report = _compare_reviewed_retention(before, after)
+    left, right = report["before_source_generation"], report["after_source_generation"]
+    assert report["producer_route"] == "normal_source_producer" and report["denominator"] == 3
+    assert left["fixed_commitment"] == right["fixed_commitment"]
+    assert left["fixed_commitment"]["generation_policy"] == {
+        "schema": "reviewed-decoder-generation-policy/v1",
+        "generation_profile": "builtin-llama-shared-prefix-kv/v1",
+        "conditioning_profile": "chatml-complete-legal-ir/v1", "max_generation_seconds": 1.0,
+    }
+    assert left["input_receipt"] == right["input_receipt"]
+    assert left["checkpoint_pair"]["model_checkpoint"]["sha256"] != right["checkpoint_pair"]["model_checkpoint"]["sha256"]
+
+    original = reopen("original-profile-before")
+    observed = original.to_dict()["metadata"]["source_generation_observation"]
+    assert observed["input_commitment"]["generation_policy"] == {
+        **fixture["generation_policy"], "generation_profile": "builtin-llama-dynamic-kv/v1",
+    }
+    assert observed["last_call"]["input_receipt"] == left["input_receipt"]
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("mixed generation profiles reached retention scoring"))
+    with pytest.raises(ValueError, match="normal retention observations differ in frozen producer inputs or tokenized source"):
+        _compare_reviewed_retention(original, after)
+
+
+def _reopen_profiled_retention_artifact(fixture, name):
+    import json
+
+    artifact_type = type(fixture["normal"][0])
+    return artifact_type.from_dict(json.loads(fixture["saved_paths"][name].read_text(encoding="utf-8")))
+
+
+def _compare_reviewed_llama_cache_profiles(baseline, shared_prefix, **pins):
+    expected = {
+        "expected_baseline_sha256": _producer_digest(baseline.to_dict()),
+        "expected_shared_prefix_sha256": _producer_digest(shared_prefix.to_dict()),
+    }
+    return _producer_owner.compare_reviewed_llama_cache_profiles(
+        baseline, shared_prefix, **(expected | pins))
+
+
+def _saved_profiled_call(artifact):
+    return artifact.to_dict()["metadata"]["source_generation_observation"]["last_call"]
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts", ("builtin-llama-shared-prefix-kv/v1",),
+                         indirect=True, ids=("shared-prefix",))
+def test_compare_reviewed_llama_cache_profiles_preserves_three_saved_trace_pairs(
+        reviewed_profiled_retention_artifacts, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    fixture = reviewed_profiled_retention_artifacts
+    baseline = _reopen_profiled_retention_artifact(fixture, "original-profile-before")
+    shared_prefix = _reopen_profiled_retention_artifact(fixture, "before")
+    baseline_rows = _saved_profiled_call(baseline)["raw_generation_outputs"]
+    prefix_rows = _saved_profiled_call(shared_prefix)["raw_generation_outputs"]
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+        lambda *_: pytest.fail("cache profile comparison invoked semantic scoring"))
+
+    report = _compare_reviewed_llama_cache_profiles(baseline, shared_prefix)
+
+    assert report["denominator"] == report["paired_trace_count"] == len(report["cases"]) == 3
+    assert report["semantic_scoring_performed"] is report["proof_authority"] is False
+    for row, left, right in zip(report["cases"], baseline_rows, prefix_rows, strict=True):
+        assert (row["id"], row["unit_id"]) == (left["id"], left["unit_id"]) == (right["id"], right["unit_id"])
+        for profile, observed in (("baseline", left), ("shared_prefix", right)):
+            assert row[profile] == dict(outcome=observed["outcome"], reason=observed["reason"],
+                emitted_token_count=len(observed["generated_token_ids"]) - 1)
+        left_ids, right_ids = (observed["generated_token_ids"][1:] for observed in (left, right))
+        compared = min(len(left_ids), len(right_ids))
+        assert row["compared_token_count"] == compared
+        assert left_ids[:compared] == right_ids[:compared]
+        assert row["matching_prefix_token_count"] == (compared or None)
+        assert row["first_token_mismatch"] is None
+        assert row["overlapping_tokens_equal"] is (True if compared else None)
+        assert row["complete_token_sequences_equal"] is None
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts", ("builtin-llama-shared-prefix-kv/v1",),
+                         indirect=True, ids=("shared-prefix",))
+def test_compare_reviewed_llama_cache_profiles_distinguishes_missing_and_bos_only_traces(
+        reviewed_profiled_retention_artifacts):
+    fixture = reviewed_profiled_retention_artifacts
+    baseline_error = _reopen_profiled_retention_artifact(fixture, "original-profile-error")
+    shared_error = _reopen_profiled_retention_artifact(fixture, "before-error")
+    missing = _compare_reviewed_llama_cache_profiles(baseline_error, shared_error)
+    assert missing["denominator"] == len(missing["cases"]) == 3
+    assert missing["paired_trace_count"] == 0
+    references = _producer_payload(baseline_error)["reference_population"]
+    for case, reference in zip(missing["cases"], references, strict=True):
+        assert (case["id"], case["unit_id"]) == (reference["id"], reference["unit_id"])
+        for key, artifact in (("baseline", baseline_error), ("shared_prefix", shared_error)):
+            assert case[key] == dict(outcome="error", reason=_saved_profiled_call(artifact)["exception_type"],
+                emitted_token_count=None)
+        assert case["compared_token_count"] == 0
+        assert case["matching_prefix_token_count"] is case["first_token_mismatch"] is None
+        assert case["overlapping_tokens_equal"] is case["complete_token_sequences_equal"] is None
+
+    def with_fictional_incomplete_traces(artifact, sequences):
+        offered = artifact.to_dict()
+        call = offered["metadata"]["source_generation_observation"]["last_call"]
+        for row, ids in zip(call["raw_generation_outputs"], sequences, strict=True):
+            assert row["outcome"] == "incomplete"
+            row["generated_token_ids"] = [row["generated_token_ids"][0], *ids]
+            row["reason"] = "generation_time_limit_without_eos" if len(ids) < 2 else "output_limit_without_eos"
+        return _reseal_reviewed_retention(artifact, offered)
+
+    baseline = _reopen_profiled_retention_artifact(fixture, "original-profile-before")
+    shared_prefix = _reopen_profiled_retention_artifact(fixture, "before")
+    baseline = with_fictional_incomplete_traces(baseline, ([17, 23], [17], [23]))
+    shared_prefix = with_fictional_incomplete_traces(shared_prefix, ([17, 41], [], [23, 41]))
+    report = _compare_reviewed_llama_cache_profiles(baseline, shared_prefix)
+    assert report["denominator"] == report["paired_trace_count"] == 3
+
+    different, bos_only, short = report["cases"]
+    assert different["compared_token_count"] == 2
+    assert different["matching_prefix_token_count"] == 1
+    assert different["first_token_mismatch"] == dict(zero_based_index=1, baseline_token_id=23,
+        shared_prefix_token_id=41)
+    assert different["overlapping_tokens_equal"] is False
+    assert bos_only["baseline"]["emitted_token_count"] == 1
+    assert bos_only["shared_prefix"]["emitted_token_count"] == bos_only["compared_token_count"] == 0
+    assert bos_only["matching_prefix_token_count"] is bos_only["first_token_mismatch"] is None
+    assert bos_only["overlapping_tokens_equal"] is None
+    assert short["compared_token_count"] == short["matching_prefix_token_count"] == 1
+    assert short["first_token_mismatch"] is None and short["overlapping_tokens_equal"] is True
+    assert all(case["complete_token_sequences_equal"] is None for case in report["cases"])
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts", ("builtin-llama-shared-prefix-kv/v1",),
+                         indirect=True, ids=("shared-prefix",))
+@pytest.mark.parametrize(("damage", "message"), [
+    ("checkpoint-pair", "checkpoint"),
+    ("source-token-receipt", "token|receipt|frozen"),
+    ("source-context", "context|frozen"),
+    ("out-of-vocab", "raw generation tokens"),
+    ("terminal-reason", "incomplete output contradicts"),
+    ("output-budget", "frozen producer inputs"),
+    ("inconsistent-output-budget", "incomplete output contradicts the token limit"),
+    ("reversed", "profile"),
+    ("baseline-pin", "commitment|digest|SHA"),
+    ("shared-prefix-pin", "commitment|digest|SHA"),
+])
+def test_compare_reviewed_llama_cache_profiles_refuses_changed_custody(
+        reviewed_profiled_retention_artifacts, damage, message):
+    fixture = reviewed_profiled_retention_artifacts
+    baseline = _reopen_profiled_retention_artifact(fixture, "original-profile-before")
+    shared_prefix = _reopen_profiled_retention_artifact(fixture, "before")
+    pins = {}
+    if damage == "checkpoint-pair":
+        shared_prefix = _reopen_profiled_retention_artifact(fixture, "after")
+    elif damage == "reversed":
+        baseline, shared_prefix = shared_prefix, baseline
+    elif damage == "baseline-pin":
+        pins["expected_baseline_sha256"] = "0" * 64
+    elif damage == "shared-prefix-pin":
+        pins["expected_shared_prefix_sha256"] = "0" * 64
+    else:
+        offered = shared_prefix.to_dict()
+        observation = offered["metadata"]["source_generation_observation"]
+        commitment = observation["input_commitment"]
+        receipt = observation["last_call"]["input_receipt"]
+        if damage == "source-token-receipt":
+            receipt["row_commitments"][0]["source_token_ids_sha256"] = "f" * 64
+        elif damage == "source-context":
+            receipt["source_contexts_sha256"] = commitment["source_contexts_sha256"] = "f" * 64
+        elif damage == "out-of-vocab":
+            tokens = observation["last_call"]["raw_generation_outputs"][0]["generated_token_ids"]
+            tokens[-1] = receipt["tokenizer_contract"]["vocab_size"]
+        elif damage == "terminal-reason":
+            row = observation["last_call"]["raw_generation_outputs"][0]
+            bos = receipt["tokenizer_contract"]["bos_token_id"]
+            row["generated_token_ids"] = [bos, 17]
+            row["reason"] = "output_limit_without_eos"
+        else:
+            commitment["max_output_tokens"] += 1
+            payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+            payload["configuration"]["input_profile"]["max_output_tokens"] = commitment["max_output_tokens"]
+            if damage == "output-budget":
+                # Keep each row internally consistent under the larger limit.
+                # The comparison must still reject unequal frozen budgets.
+                for row in observation["last_call"]["raw_generation_outputs"]:
+                    if row["reason"] == "output_limit_without_eos":
+                        row["reason"] = "generation_time_limit_without_eos"
+        shared_prefix = _recommit_profiled_retention(shared_prefix, offered)
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=message):
+        _compare_reviewed_llama_cache_profiles(baseline, shared_prefix, **pins)
 
 
 @pytest.mark.parametrize("damage",("commitment-schema","observation-schema","missing-policy","generation-policy-schema",
@@ -3109,8 +3704,9 @@ def test_reviewed_profiled_retention_metadata_comparison_does_not_import_numeric
     before,after = reviewed_profiled_retention_artifacts["normal"]
     original = builtins.__import__
     def metadata_only(name,*args,**kwargs):
-        if name.split(".",1)[0] in("torch","transformers","tokenizers") or name.endswith("autoencoder_training_worker"):
-            pytest.fail("retention metadata comparison imported numerical worker/runtime")
+        if (name.split(".", 1)[0] in ("torch", "transformers", "tokenizers")
+                or name.rsplit(".", 1)[-1] in ("autoencoder_training_worker", "training_cycle_inputs")):
+            pytest.fail("retention metadata comparison imported a generation owner")
         return original(name,*args,**kwargs)
     monkeypatch.setattr(builtins,"__import__",metadata_only)
     assert _compare_reviewed_retention(before,after)["denominator"] == 3
@@ -3559,7 +4155,7 @@ def test_reviewed_v4_rich_route_keeps_v3_endpoint_consumer_domain():
     assert callable(structured.consume_reviewed_contexts_v4)
 
 
-def _aggregate_v4_heldout_case(*, split_overlap=None, defer_heldout_check=False):
+def _aggregate_v4_heldout_case(*, split_overlap=None, defer_heldout_check=False, source_bound_training=None):
     """Two independently signed fictional TRAIN components and one heldout."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
     ch, options, populations, replays, _ = _rich_v3_heldout_case(
@@ -3567,6 +4163,13 @@ def _aggregate_v4_heldout_case(*, split_overlap=None, defer_heldout_check=False)
     _, second_options, second_populations, second_replays, _ = _rich_v3_heldout_case(training_prefix="R")
     first = options["reviewed_training_context"]
     second = second_options["reviewed_training_context"]
+    if source_bound_training is not None:
+        current, handoff = source_bound_training
+        _, _, _, train_rows, training = ch.reviewed_public_mixed_consumer_case(current=current)
+        populations["train"] = train_rows
+        first = {**first, "training_rows": train_rows, "admission_inputs": training["admission_inputs"],
+            "exposure_records": training["exposure_records"], "bound_component_inputs": handoff,
+            "expected_bound_component_inputs_sha256": ch.owner.reviewed_admission_inputs_sha256(handoff)}
     train_groups = [first, second]
     all_rows = [*populations["train"], *second_populations["train"], *populations["holdout"]]
     manifest = ch.splits.LegalIRSplitManifest(examples=tuple(ch.splits.LegalIRSplitExample.from_sample(
@@ -3580,15 +4183,19 @@ def _aggregate_v4_heldout_case(*, split_overlap=None, defer_heldout_check=False)
         manifest = _fixture_reprofile_unicode_split(ch.splits, manifest, all_rows)
     components = []
     for identity, inputs in zip(("fixture:train:A", "fixture:train:B"), train_groups):
+        source_fields = {key: inputs[key] for key in
+            ("bound_component_inputs", "expected_bound_component_inputs_sha256") if key in inputs}
         binding = ch.owner.prepare_reviewed_source_span_consumer_binding_v3(inputs["training_rows"],
             expected_rows_sha256=ch.digest(inputs["training_rows"]), split_manifest=manifest,
             expected_split_manifest_sha256=ch.digest(manifest), admission_inputs=inputs["admission_inputs"],
             expected_admission_inputs_sha256=ch.owner.reviewed_admission_inputs_sha256(inputs["admission_inputs"]),
             exposure_records=inputs["exposure_records"], expected_exposure_sha256=ch.digest(inputs["exposure_records"]),
-            operation="training", allow_fictional_fixture=True)
+            operation="training", allow_fictional_fixture=True,
+            bound_component_inputs=source_fields.get("bound_component_inputs"))
         assert binding.receipt()["status"] == "ready"
         components.append(dict(admission_id=identity, binding=binding,
-            **{key:inputs[key] for key in ("training_rows", "admission_inputs", "exposure_records")}))
+            **{key:inputs[key] for key in ("training_rows", "admission_inputs", "exposure_records")},
+            **source_fields))
     query_binding = ch.owner.prepare_reviewed_source_span_consumer_binding_v3(options["rows"],
         expected_rows_sha256=ch.digest(options["rows"]), split_manifest=manifest,
         expected_split_manifest_sha256=ch.digest(manifest), admission_inputs=options["admission_inputs"],
@@ -3614,6 +4221,26 @@ def _aggregate_v4_heldout_case(*, split_overlap=None, defer_heldout_check=False)
         retrieved_examples={row["id"]:[dict(id=example["id"],content=example) for example in row["examples"]]
                             for row in payload["rows"]})
     return ch, options, payload
+
+
+def test_aggregate_v4_refuses_callback_change_to_complete_heldout_receipt():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    ch, options, _ = _aggregate_v4_heldout_case()
+    context = options["reviewed_training_context"]
+    heldout = options["binding"].receipt()["heldout_evaluation"]
+    training_ids = tuple(heldout["training_example_ids"])
+    assert len(training_ids) > 1
+
+    def reorder_training_ids(_payload):
+        heldout["training_example_ids"].reverse()
+
+    with pytest.raises(ValueError, match="aggregate context inputs changed during dispatch"):
+        structured.consume_reviewed_contexts_v4(**context,
+            expected_query_rows_sha256=ch.digest(context["query_rows"]),
+            expected_retrieval_rows_sha256=ch.digest(context["retrieval_rows"]),
+            consumer=reorder_training_ids, heldout_evaluation=heldout)
+    assert tuple(heldout["training_example_ids"]) == training_ids[::-1]
 
 
 def test_aggregate_v4_actual_evaluator_dispatches_both_complete_components_and_definitions():
@@ -3910,6 +4537,125 @@ def test_rich_policy_exit_preserves_original_denial_when_its_callback_also_mutat
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize("scenario", ["initial-rollback", "final-rollback", "advance", "final-denial"])
+def test_rich_policy_query_assessments_are_monotonic(rich_policy_exit_case, scenario, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    options = rich_policy_exit_case
+    admission = options["admission_inputs"]
+    prepared = datetime.fromisoformat(admission["at_time_utc"].replace("Z", "+00:00"))
+
+    def instant(seconds):
+        return (prepared + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+    admission["at_time_utc"] = instant(1)
+    before_sha256 = _producer_consumer.reviewed_admission_inputs_sha256(admission)
+    policy_times, producer_times, scored_outcomes = [], [], []
+    original_scorer = legal_ir_semantic_metrics.evaluate_complete_norm_payloads
+    denial = PermissionError("fictional final policy denial during QUERY clock rollback")
+
+    def score(examples):
+        scored_outcomes.append([case["outcome"] for case in examples])
+        return original_scorer(examples)
+
+    def policy(_receipt):
+        policy_times.append(admission["at_time_utc"])
+        if len(policy_times) == 1:
+            admission["at_time_utc"] = instant(0 if scenario == "initial-rollback" else 2)
+        else:
+            # The rollback still passes the preparation-time lower bound, and
+            # is later than the evaluator's first assessment.
+            admission["at_time_utc"] = instant(4 if scenario == "advance" else 2)
+            if scenario == "final-denial":
+                raise denial
+
+    def producer(_arguments):
+        producer_times.append(admission["at_time_utc"])
+        admission["at_time_utc"] = instant(3)
+        return _producer_exact_outputs(options["rows"])
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", score)
+    options["context_policy_guard"] = policy
+    row_count = len(options["rows"])
+
+    if scenario == "advance":
+        payload = _producer_payload(_producer_evaluate(options, producer))
+        assert payload["admission_before"]["admission_inputs_sha256"] == before_sha256
+        assert payload["admission_after"]["admission_inputs_sha256"] == (
+            _producer_consumer.reviewed_admission_inputs_sha256(admission)
+        )
+        assert payload["comparison"]["outcome_counts"]["complete"] == row_count
+        assert scored_outcomes == [["incomplete"] * row_count, ["complete"] * row_count]
+    else:
+        if scenario == "final-denial":
+            with pytest.raises(PermissionError) as caught:
+                _producer_evaluate(options, producer)
+            assert caught.value is denial
+            assert isinstance(caught.value.__cause__, ValueError)
+            assert "review evaluation time rollback" in str(caught.value.__cause__)
+        else:
+            with pytest.raises(ValueError, match="review evaluation time rollback"):
+                _producer_evaluate(options, producer)
+        # Reference validation ran. The producer's results never reached scoring.
+        assert scored_outcomes == [["incomplete"] * row_count]
+
+    if scenario == "initial-rollback":
+        assert policy_times[0] == instant(1)
+        assert producer_times == []
+    else:
+        assert policy_times == [instant(1), instant(3)]
+        assert producer_times == [instant(2)]
+
+
+def test_rich_policy_retains_authenticated_query_exit_after_malformed_dispatch(rich_policy_exit_case, monkeypatch):
+    from datetime import datetime, timedelta
+
+    options = rich_policy_exit_case
+    admission = options["admission_inputs"]
+    prepared = datetime.fromisoformat(admission["at_time_utc"].replace("Z", "+00:00"))
+
+    def instant(seconds):
+        return (prepared + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+    admission["at_time_utc"] = instant(1)
+    canonical_exit = prepared + timedelta(seconds=3)
+    policy_times, producer_times, authenticated_exits = [], [], []
+    real_validate = _producer_consumer._validate_reviewed_source_span_consumer_binding
+
+    def validate(*args, **kwargs):
+        receipt, assessed_at = real_validate(*args, **kwargs)
+        if assessed_at == canonical_exit:
+            assert receipt["status"] == "ready"
+            assert receipt["admission_inputs_sha256"] == _producer_consumer.reviewed_admission_inputs_sha256(admission)
+            authenticated_exits.append(assessed_at)
+            # Simulate the live mapping changing after the canonical owner
+            # has authenticated its exit snapshot and before evaluator closeout.
+            admission["at_time_utc"] = instant(2)
+        return receipt, assessed_at
+
+    def policy(_receipt):
+        policy_times.append(admission["at_time_utc"])
+        admission["at_time_utc"] = instant(2)
+
+    def malformed_producer(_arguments):
+        producer_times.append(admission["at_time_utc"])
+        admission["at_time_utc"] = instant(3)
+        return object()
+
+    monkeypatch.setattr(_producer_consumer, "_validate_reviewed_source_span_consumer_binding", validate)
+    options["context_policy_guard"] = policy
+    with pytest.raises(ValueError, match="review evaluation time rollback") as caught:
+        _producer_evaluate(options, malformed_producer)
+
+    assert isinstance(caught.value.__context__, _producer_owner.InvalidEvaluationArtifactError)
+    assert "ordinary JSON" in str(caught.value.__context__)
+    assert authenticated_exits == [canonical_exit]
+    assert producer_times == [instant(2)]
+    assert policy_times == [instant(1)]
+
+
 def test_rich_policy_exit_freezes_raw_returned_outputs_before_later_policy_mutation(rich_policy_exit_case):
     options = rich_policy_exit_case
     policy_calls, returned = [], []
@@ -4068,6 +4814,16 @@ def _controlled_digest_omitted_retention_outputs(artifact, *, outcome="complete"
     observation = offered["metadata"]["source_generation_observation"]
     call = observation["last_call"]
     raw, outputs, derivations = [], [], []
+    tokenizer = call["input_receipt"]["tokenizer_contract"]
+    bos, eos = tokenizer["bos_token_id"], tokenizer["eos_token_id"]
+    body_token = next(token for token in range(tokenizer["vocab_size"]) if token not in (bos, eos))
+    observed_outcomes = {
+        "complete": ([bos, body_token, eos], None),
+        "incomplete": ([bos, body_token], "generation_time_limit_without_eos"),
+        "abstained": ([bos, eos], "empty_output"),
+        "invalid": ([bos, body_token, eos], "invalid_complete_norm_json"),
+    }
+    tokens, reason = observed_outcomes[outcome]
     for reference in payload["reference_population"]:
         candidate = deepcopy(reference["canonical_ir"]) if outcome == "complete" else None
         if unicode_value and candidate is not None:
@@ -4076,8 +4832,8 @@ def _controlled_digest_omitted_retention_outputs(artifact, *, outcome="complete"
             target_codec="complete-reviewed-norm-digest-omitted-json/v1") if candidate is not None
             else "not-json" if outcome == "invalid" else None)
         raw.append({"id": reference["id"], "unit_id": reference["unit_id"], "outcome": outcome,
-            "candidate": candidate, "generated_token_ids": [0, 2], "generated_text": text,
-            "reason": None if outcome == "complete" else "controlled_saved_" + outcome})
+            "candidate": candidate, "generated_token_ids": list(tokens), "generated_text": text,
+            "reason": reason})
         outputs.append({"id": reference["id"], "outcome": outcome, "candidate": candidate})
         derivations.append({"id": reference["id"], "outcome": outcome,
             "raw_model_text_sha256": None if text is None else sha256(text.encode("utf-8")).hexdigest(),
@@ -4090,6 +4846,86 @@ def _controlled_digest_omitted_retention_outputs(artifact, *, outcome="complete"
         for reference, output in zip(payload["reference_population"], outputs, strict=True)])
     payload["comparison"] = offered["metrics"]["complete_norm_payload"] = scores
     return _recommit_digest_omitted_retention(artifact, offered)
+
+
+@pytest.fixture(scope="module")
+def reviewed_terminal_retention_artifacts(reviewed_digest_omitted_retention_artifacts):
+    """Controlled saved metadata only. Keep original checkpoints and raw rows."""
+    def terminal(artifact):
+        offered = artifact.to_dict()
+        commitment = offered["metadata"]["source_generation_observation"]["input_commitment"]
+        commitment["schema"] = "reviewed-decoder-digest-omitted-terminal-source-producer-policy/v1"
+        commitment["generation_policy"].update(
+            schema="reviewed-decoder-digest-omitted-terminal-generation-policy/v1",
+            terminal_profile="digest-omitted-canonical-body-eos/v1")
+        return _recommit_profiled_retention(artifact, offered,
+            prefix="reviewed-decoder-digest-omitted-terminal-producer/v1:")
+
+    original = reviewed_digest_omitted_retention_artifacts
+    return {"normal": tuple(map(terminal, original["normal"])),
+            "errors": tuple(map(terminal, original["errors"])),
+            "legacy_control": original["normal"][0]}
+
+
+@pytest.mark.parametrize("case", ["normal", "errors"])
+def test_reviewed_terminal_retention_keeps_the_original_policy_and_observations(
+        reviewed_terminal_retention_artifacts, case, monkeypatch):
+    import builtins
+
+    compare = reviewed_terminal_retention_artifacts[case]
+    original = builtins.__import__
+
+    def metadata_only(name, *args, **kwargs):
+        if name.split(".", 1)[0] in {"torch", "transformers", "tokenizers"} or name.endswith("autoencoder_training_worker"):
+            pytest.fail("saved terminal comparison imported a numerical runtime")
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", metadata_only)
+    report = _compare_reviewed_retention(*compare)
+    assert report["denominator"] == 3
+    outcome = "abstained" if case == "normal" else "error"
+    assert report["before_outcome_counts"][outcome] == report["after_outcome_counts"][outcome] == 3
+    left, right = report["before_source_generation"], report["after_source_generation"]
+    fixed = left["fixed_commitment"]
+    assert fixed == right["fixed_commitment"]
+    assert fixed["generation_policy"]["terminal_profile"] == "digest-omitted-canonical-body-eos/v1"
+    assert left["checkpoint_pair"]["model_checkpoint"]["sha256"] != right["checkpoint_pair"]["model_checkpoint"]["sha256"]
+    assert all(report[key] is False for key in (
+        "current_admission_replayed", "loaded_checkpoint_identity_verified", "proof_authority"))
+
+
+def test_reviewed_terminal_retention_refuses_to_compare_greedy_and_constrained_runs(
+        reviewed_terminal_retention_artifacts):
+    legacy = reviewed_terminal_retention_artifacts["legacy_control"]
+    _, terminal = reviewed_terminal_retention_artifacts["normal"]
+    with pytest.raises(ValueError, match="frozen producer inputs"):
+        _compare_reviewed_retention(legacy, terminal)
+
+
+@pytest.mark.parametrize(("damage", "message"), [
+    ("wrong_policy", "profiled generation policy"),
+    ("legacy_prefix", "derived profile"),
+    ("false_abstention", "abstention requires empty EOS output"),
+])
+def test_reviewed_terminal_retention_refuses_resealed_policy_or_token_drift(
+        reviewed_terminal_retention_artifacts, damage, message):
+    before, after = reviewed_terminal_retention_artifacts["normal"]
+    offered = after.to_dict()
+    observed = offered["metadata"]["source_generation_observation"]
+    prefix = "reviewed-decoder-digest-omitted-terminal-producer/v1:"
+    if damage == "wrong_policy":
+        observed["input_commitment"]["generation_policy"]["terminal_profile"] = "invented-terminal-profile/v1"
+    elif damage == "legacy_prefix":
+        prefix = "reviewed-decoder-digest-omitted-producer/v1:"
+    else:
+        call = observed["last_call"]
+        tokenizer = call["input_receipt"]["tokenizer_contract"]
+        tokens = call["raw_generation_outputs"][0]["generated_token_ids"]
+        tokens.insert(1, next(token for token in range(tokenizer["vocab_size"])
+                              if token not in {tokenizer["bos_token_id"], tokenizer["eos_token_id"]}))
+    changed = _recommit_profiled_retention(after, offered, prefix=prefix)
+    with pytest.raises(ValueError, match=message):
+        _compare_reviewed_retention(before, changed)
 
 
 @pytest.mark.parametrize("case", ("normal", "errors"))
@@ -4272,6 +5108,45 @@ def test_reviewed_digest_omitted_retention_refuses_route_downgrades(
         panels.append(changed)
     monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", lambda *_: pytest.fail("digest downgrade reached scorer"))
     with pytest.raises(ValueError, match="normal retention"):
+        _compare_reviewed_retention(*panels)
+
+
+@pytest.mark.parametrize("fixture_name", ["reviewed_digest_omitted_retention_artifacts",
+                                         "reviewed_terminal_retention_artifacts"])
+@pytest.mark.parametrize("damage", ["target_access", "training_access", "admission_claim",
+    "supplied_examples", "unknown_field", "prepared_records", "row_token_hash", "pipeline"])
+def test_reviewed_digest_omitted_retention_refuses_identically_resealed_source_input_receipts(
+        request, fixture_name, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    panels = []
+    for artifact in request.getfixturevalue(fixture_name)["normal"]:
+        offered = artifact.to_dict()
+        call = offered["metadata"]["source_generation_observation"]["last_call"]
+        receipt = call["input_receipt"]
+        if damage == "target_access":
+            receipt["target_access_performed"] = True
+        elif damage == "training_access":
+            receipt["training_stage_access_performed"] = True
+        elif damage == "admission_claim":
+            receipt["corpus_admitted"] = True
+        elif damage == "supplied_examples":
+            receipt["supplied_examples"] = "retrieved"
+        elif damage == "unknown_field":
+            receipt["extra_context"] = {"retrieved": ["fictional reference"]}
+        elif damage == "prepared_records":
+            receipt["prepared_records_sha256"] = call["source_records_sha256"] = "not-a-digest"
+        elif damage == "row_token_hash":
+            del receipt["row_commitments"][0]["source_token_ids_sha256"]
+        elif damage == "pipeline":
+            receipt["tokenizer_contract"]["pipeline_bytes"] = True
+        panels.append(_reseal_reviewed_retention(artifact, offered))
+
+    def unexpected_score(*_args):
+        pytest.fail("invalid source input receipt reached retention scoring")
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", unexpected_score)
+    with pytest.raises(ValueError, match="normal retention.*source input receipt"):
         _compare_reviewed_retention(*panels)
 
 
@@ -4810,6 +5685,153 @@ def reviewed_aggregate_rich_retention_artifacts():
                         for component in options["reviewed_training_context"]["components"]])
 
 
+@pytest.fixture(scope="module")
+def observed_shared_rich_retention_pair(tmp_path_factory):
+    from pathlib import Path
+
+    from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
+
+    directory = tmp_path_factory.mktemp("observed-shared-rich-retention")
+    fixture = models._aggregate_v4_structural_factory_case(directory,
+        tokenizer=models._aggregate_v4_existing_public_fast_tokenizer(), context_transport="shared_json_v4")
+    backend = fixture.backend
+    identity = {**backend.identity(),
+                "implementation_sha256": hashlib.sha256(Path(models.worker.__file__).read_bytes()).hexdigest()}
+    backend.identity = lambda: identity.copy()
+    original_generate = backend.generate_batch
+
+    def generate(records, **options):
+        outputs = original_generate(records, **options)
+        for output in outputs:
+            # The structural stub abstains. Supply the corresponding saved EOS observation.
+            assert output["outcome"] == "abstained" and output["candidate"] is None
+            output.update(generated_token_ids=[backend.tokenizer.bos_token_id, backend.tokenizer.eos_token_id],
+                          generated_text=None, reason="empty_output")
+        return outputs
+
+    backend.generate_batch = generate
+
+    def observed(options):
+        producer = models.worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **options)
+        declarations = {
+            "encoder": {"id": "fixture:retention-encoder", "sha256": "b" * 64},
+            "decoder": {"id": identity["backend_id"], "sha256": options["model_checkpoint"].sha256},
+        }
+        artifact = producer.evaluate(compiler_commit="fixture:observed-rich-retention", checkpoint_declarations=declarations)
+        assert producer.observation()["last_call"]["completed"] is True
+        return artifact
+
+    options = {**fixture.kwargs, "backend_identity": identity}
+    before = observed(options)
+    backend.pair = (b"Second fictional model state", b"Second fictional optimizer state")
+    for role, raw in zip(("model_checkpoint", "optimizer_checkpoint"), backend.pair, strict=True):
+        path = directory / (role + "-second.txt")
+        path.write_bytes(raw)
+        options[role] = models.worker.CheckpointArtifact(
+            path=str(path), bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    after = observed(options)
+    return before, after
+
+
+def test_reviewed_retention_replays_observed_shared_rich_decoder(observed_shared_rich_retention_pair, monkeypatch):
+    import builtins
+
+    original_import = builtins.__import__
+
+    def no_native(name, *args, **kwargs):
+        if name.split(".", 1)[0] in {"torch", "transformers", "tokenizers"} or name.endswith("autoencoder_training_worker"):
+            pytest.fail("saved rich retention imported a model or tokenizer")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_native)
+    before, after = observed_shared_rich_retention_pair
+    result = _compare_reviewed_retention(before, after)
+    assert result["denominator"] == 3
+    assert result["producer_route"] == "normal_rich_context_producer"
+    assert result["before_decoder"] != result["after_decoder"]
+    assert result["before_outcome_counts"]["abstained"] == result["after_outcome_counts"]["abstained"] == 3
+    assert result["training_review_signatures_reverified"] is False
+    assert result["loaded_checkpoint_identity_verified"] is False
+    receipt = result["after_source_generation"]["input_receipt"]
+    assert receipt["context_transport"] == "shared_json_v4"
+    assert receipt == result["before_source_generation"]["input_receipt"]
+
+
+@pytest.mark.parametrize("damage,message", [
+    ("source-wire", "rich source wire or context row"),
+    ("wrong-context-hash", "rich source wire or context row"),
+    ("too-many-context-tokens", "rich source wire or context row"),
+    ("receipt-transport", "rich input receipt transport or budget"),
+    ("producer-population", "rich TRAIN population or producer commitments"),
+    ("observed-policy", "rich context observation differs"),
+    ("output-trace", "token trace violates"),
+])
+def test_reviewed_retention_refuses_resealed_rich_decoder_observations(
+        observed_shared_rich_retention_pair, damage, message, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    before, after = observed_shared_rich_retention_pair
+    offered = after.to_dict()
+    observation = offered["metadata"]["source_generation_observation"]
+    call = observation["last_call"]
+    receipt = call["input_receipt"]
+    if damage == "source-wire":
+        receipt["row_commitments"][0]["source_wire_sha256"] = "0" * 64
+    elif damage == "wrong-context-hash":
+        receipt["row_commitments"][0]["context_sha256"] = "0" * 64
+    elif damage == "too-many-context-tokens":
+        receipt["row_commitments"][0]["context_tokens_including_bos_eos"] = receipt["max_context_tokens"] + 1
+    elif damage == "receipt-transport":
+        receipt["context_transport"] = "shared_json_v3"
+    elif damage == "producer-population":
+        observation["input_commitment"]["context_records_sha256"] = "0" * 64
+        receipt["context_records_sha256"] = "0" * 64
+        observation["context"]["context_records_sha256"] = "0" * 64
+    elif damage == "observed-policy":
+        observation["context"]["context_policy_certified"] = True
+    elif damage == "output-trace":
+        call["raw_generation_outputs"][0]["generated_token_ids"] = [0] * 4
+    changed = _recommit_mixed_retention(after, offered, prefix="reviewed-decoder-rich-TRAIN-producer/v1:")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("inconsistent rich generation reached retention scoring")
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", forbidden)
+    with pytest.raises(ValueError, match=message):
+        _compare_reviewed_retention(before, changed)
+
+
+def test_reviewed_rich_field_layout_policy_retains_the_explicit_qwen_budget(observed_shared_rich_retention_pair):
+    # Exercise the saved DATA contract for this producer setting with the
+    # same fictional rows and token counts. This runs no Qwen model.
+    budget_profile = "qwen2-full-context-16384/v1"
+
+    def with_policy(artifact):
+        offered = artifact.to_dict()
+        observation = offered["metadata"]["source_generation_observation"]
+        observation["schema"] = "reviewed-decoder-source-producer-observation/v4"
+        observation["input_commitment"].update(
+            schema="reviewed-decoder-source-producer-policy/v4", runtime_profile="builtin-qwen2-bfloat16/v1",
+            max_context_tokens=16384, generation_policy={
+                "schema": "reviewed-decoder-generation-policy/v2", "generation_profile": "builtin-qwen2-dynamic-kv/v1",
+                "conditioning_profile": "qwen2-chatml-field-layouts/v1",
+                "context_budget_profile": budget_profile, "max_generation_seconds": 12,
+            })
+        observation["last_call"]["input_receipt"].update(
+            schema="reviewed-decoder-context-generation-input-receipt/v2",
+            profile="rich-TRAIN-reviewed-decoder-generation-inputs/v2",
+            max_context_tokens=16384, context_budget_profile=budget_profile)
+        offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["configuration"][
+            "input_profile"]["max_context_tokens"] = 16384
+        return _recommit_mixed_retention(artifact, offered, prefix="reviewed-decoder-qwen2-profiled-producer/v1:")
+
+    before, after = map(with_policy, observed_shared_rich_retention_pair)
+    report = _compare_reviewed_retention(before, after)
+    assert report["denominator"] == 3
+    assert report["before_source_generation"]["input_receipt"]["context_budget_profile"] == budget_profile
+    assert report["producer_route"] == "normal_rich_context_producer"
+
+
 def _assert_reviewed_rich_retention_counts(fixture):
     report = _compare_reviewed_retention(fixture["before"], fixture["after"])
     assert report["denominator"] == 3
@@ -5053,6 +6075,7 @@ def test_reviewed_aggregate_rich_retention_is_historical_metadata_only_and_ignor
     monkeypatch.setattr(fixture["ch"].owner, "validate_reviewed_source_span_consumer_binding_v3", no_live_replay)
     monkeypatch.setattr(fixture["ch"].owner, "consume_reviewed_source_span_binding_v3", no_live_replay)
     monkeypatch.setattr(structured, "consume_reviewed_contexts_v4", no_live_replay)
+    monkeypatch.setattr(structured, "_prepare_reviewed_contexts_v4", no_live_replay)
     monkeypatch.setattr(builtins, "__import__", metadata_only)
     assert _producer_digest(reordered.to_dict()) == _producer_digest(after.to_dict())
     report = _compare_reviewed_retention(before, reordered)
@@ -5138,6 +6161,8 @@ def test_reviewed_source_only_retention_keeps_returned_all_error_outputs():
 @pytest.mark.parametrize("encoding", [
     "typed-expression", "full-canonical-ir", "nested-expression", "annotated-expression",
     "digest-omitted-expression", "unrelated-digest-omitted-expression", "unrelated-json",
+    "annotated-envelope", "annotated-root", "unrelated-annotated-envelope",
+    "typed-content-digest", "embedded-digest", "wrong-digest", "unrelated-digest",
 ])
 def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, encoding):
     import json
@@ -5145,7 +6170,17 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
 
     _, original, populations, _, _ = _rich_v3_heldout_case()
     reference = original["rows"][2]["canonical_ir"]
-    if encoding == "full-canonical-ir":
+    if encoding == "typed-content-digest":
+        payload = reference["typed_expression"]["content_digest"]
+    elif encoding in ("embedded-digest", "unrelated-digest"):
+        source = (populations["train"][2]["canonical_ir"] if encoding == "unrelated-digest" else reference)
+        payload = "Example [sha256:" + source["typed_expression"]["content_digest"].upper() + "]"
+    elif encoding == "wrong-digest":
+        payload = dict(reference["typed_expression"], content_digest="0" * 64)
+        # The entire held-out answer is still recoverable via the normal reader.
+        without = {k: v for k, v in payload.items() if k != "content_digest"}
+        assert mixed.ast.TypedExpression.from_dict(without).to_dict() == reference["typed_expression"]
+    elif encoding == "full-canonical-ir":
         payload = reference
     elif encoding == "nested-expression":
         payload = {"authored_context": [reference["typed_expression"]]}
@@ -5158,6 +6193,14 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
         del expression["content_digest"]
         assert mixed.ast.TypedExpression.from_dict(expression).to_dict() == complete
         payload = expression
+    elif encoding in ("annotated-envelope", "annotated-root", "unrelated-annotated-envelope"):
+        complete = (populations["train"][2]["canonical_ir"]["typed_expression"]
+                    if encoding == "unrelated-annotated-envelope" else reference["typed_expression"])
+        payload = deepcopy(complete)
+        annotation = payload["root"] if encoding == "annotated-root" else payload
+        annotation["reviewer_note"] = "Example from the local archive."
+        assert payload != complete
+        assert mixed.ast.TypedExpression.from_dict(payload).to_dict() == complete
     else:
         payload = reference["typed_expression"]
     text = json.dumps(payload, ensure_ascii=False,
@@ -5184,7 +6227,8 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
                        for entry in row["context"]["retrieved"]) for row in arguments)
         return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
 
-    if encoding in ("unrelated-json", "unrelated-digest-omitted-expression"):
+    if encoding in ("unrelated-json", "unrelated-digest-omitted-expression",
+                    "unrelated-annotated-envelope", "unrelated-digest"):
         _, options, _, _, _ = _rich_v3_heldout_case()
         result = _producer_evaluate(options, producer)
         assert len(calls) == 1
@@ -5257,7 +6301,8 @@ def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards(reviewed_rich_JSO
     assert context == before
 
 
-@pytest.mark.parametrize("encoding", ["direct", "nested", "annotated", "digest-omitted-expression", "unrelated"])
+@pytest.mark.parametrize("encoding", ["direct", "nested", "annotated", "digest-omitted-expression",
+                                      "wrong-digest", "embedded-digest", "unrelated"])
 def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_scoring(
         reviewed_aggregate_rich_retention_artifacts, monkeypatch, encoding):
     import json
@@ -5267,7 +6312,11 @@ def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_sco
     target = deepcopy(fixture["rows"][2]["canonical_ir"]["typed_expression"])
     if encoding == "digest-omitted-expression":
         del target["content_digest"]
+    elif encoding == "wrong-digest":
+        target["content_digest"] = "f" * 64
     text = json.dumps(target, sort_keys=True, indent=2)
+    if encoding == "embedded-digest":
+        text = "Retained target SHA256:" + target["content_digest"].upper() + " for comparison."
     if encoding == "nested":
         text = json.dumps({"source_notes": [text]})
     elif encoding == "annotated":
@@ -5303,13 +6352,43 @@ def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_sco
     monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", unexpected_score)
     with pytest.raises(ValueError, match="frozen heldout boundary") as exc:
         _compare_reviewed_retention(*panels)
-    assert "query target subtree" in str(exc.value.__cause__)
+    label = "heldout reference identity" if encoding == "embedded-digest" else "query target subtree"
+    assert label in str(exc.value.__cause__)
+
+
+@pytest.mark.parametrize("value", [42, 3.125, True])
+@pytest.mark.parametrize("encoding", ["decoded", "annotation", "different-id"])
+def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards_for_scalar_ids(
+        reviewed_rich_JSON_screen_inputs, value, encoding):
+    import json
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    heldout, rows = reviewed_rich_JSON_screen_inputs
+    references = deepcopy(rows)
+    ir = references[-1]["canonical_ir"]
+    omitted = dict(ir["typed_expression"], expression_id=str(value))
+    del omitted["content_digest"]
+    target = ir["typed_expression"] = TypedExpression.from_dict(omitted).to_dict()
+    payload = dict(omitted, expression_id=43 if encoding == "different-id" else value)
+    assert (TypedExpression.from_dict(payload).to_dict() == target) is (encoding != "different-id")
+    context = {"note": json.dumps(payload) if encoding == "annotation" else payload}
+    original = deepcopy(context)
+    if encoding == "different-id":
+        structured._screen_reviewed_heldout_context(context,
+            heldout_evaluation=heldout, reference_rows=references)
+    else:
+        with pytest.raises(ValueError, match="query target subtree"):
+            structured._screen_reviewed_heldout_context(context,
+                heldout_evaluation=heldout, reference_rows=references)
+    assert context == original
 
 
 @pytest.mark.parametrize("wrapper, refused", [
     ("malformed-prefix", True), ("two-documents", True), ("markdown", True),
     ("quoted-example", True), ("nested-string-key", True), ("quoted-title", False),
     ("unmatched-before-object", True), ("unmatched-before-quote", True),
+    ("unmatched-before-unrelated-scalar", False),
     ("repeated-annotations", False), ("repeated-citations", False),
     ("ordinary-citation", False), ("adjacent-annotations", False),
 ])
@@ -5328,6 +6407,7 @@ def test_reviewed_heldout_screens_embedded_JSON_examples(reviewed_rich_JSON_scre
         "quoted-title": 'An agency "may" file a notice in {district}.',
         "unmatched-before-object": 'Clerk wrote "unfinished ' + target + ' ends.',
         "unmatched-before-quote": 'Clerk wrote "unfinished ' + json.dumps(target) + ' ends.',
+        "unmatched-before-unrelated-scalar": 'Clerk wrote "unfinished ' + json.dumps("fixture: independent note") + ' ends.',
         "repeated-annotations": "[the agency] [fn. 1] [note] " * 1900,
         "repeated-citations": "[42 U.S.C. § 1234] " * 3000,
         "ordinary-citation": "See [1], [2] and section 301(c) [as amended].",
@@ -5339,6 +6419,27 @@ def test_reviewed_heldout_screens_embedded_JSON_examples(reviewed_rich_JSON_scre
             structured._screen_reviewed_heldout_context(context,
                 heldout_evaluation=heldout, reference_rows=references)
     else:
+        structured._screen_reviewed_heldout_context(context,
+            heldout_evaluation=heldout, reference_rows=references)
+    assert context == {"source_text": text}
+
+
+@pytest.mark.parametrize("literal", ["identity", "digest", "prefixed-digest"])
+def test_reviewed_heldout_screens_json_scalars_after_unmatched_prose_quote(
+        reviewed_rich_JSON_screen_inputs, literal):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    heldout, references = reviewed_rich_JSON_screen_inputs
+    digest = _producer_digest(references[-1]["canonical_ir"]["typed_expression"])
+    value = {
+        "identity": heldout["dependency_group"]["component_id"],
+        "digest": digest,
+        "prefixed-digest": "SHA256:" + digest.upper(),
+    }[literal]
+    text = 'Clerk wrote "unfinished ' + json.dumps(value) + ' ends.'
+    context = {"source_text": text}
+    with pytest.raises(ValueError, match="heldout reference identity"):
         structured._screen_reviewed_heldout_context(context,
             heldout_evaluation=heldout, reference_rows=references)
     assert context == {"source_text": text}
