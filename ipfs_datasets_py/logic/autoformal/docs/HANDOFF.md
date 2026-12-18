@@ -10275,6 +10275,12 @@ The two interleavings failed on the prior implementation and passed with
 the change. The full local feedback, training and historical replay suites
 passed 502 cases.
 
+Historical Hammer replay now publishes the first complete result for each
+execution key atomically. A concurrent identical result keeps the first
+entry. A conflicting verified replay falls into the existing cache integrity
+failure and supplies no training feedback. The local fictional controls
+keep the original refusal available to later warm replay.
+
 ### Read comparison training counts from each saved checkpoint
 
 The decoder scorer verifies the saved checkpoint digest and checks its
@@ -11783,6 +11789,11 @@ observation on the exact selected proof receipt. A saved receipt marked
 as fictional stays available for fixture workflows. The feedback guard
 checks the receipt chosen by the current proof obligation before either
 trainer can select a positive example.
+
+The same source reference must bind the current sample's raw bytes, citation,
+title, and section. Relabelling the structured title or section in an otherwise
+identical sample blocks feedback selection with the earlier proof. The adapter
+and feedback consumer use the same source URI construction.
 
 ### Preserve necessary-condition wording
 

@@ -288,6 +288,12 @@ def _binding_id(subject_id: str, role: str) -> str:
     return f"binding:legal-{role}:{digest}"
 
 
+def us_code_sample_source_uri(*, title: str, section: str, sample_id: str) -> str:
+    """Return the exact source location used by the Legal IR adapter."""
+    coordinates = (title, section, sample_id)
+    return "urn:legal-ir:us-code:" + ":".join(quote(str(value), safe="") for value in coordinates)
+
+
 def _as_mapping(value: Any, field_name: str) -> dict[str, Any]:
     if isinstance(value, Mapping):
         return {str(key): item for key, item in value.items()}
@@ -755,11 +761,8 @@ class LegalIRFormalizationAdapter:
         }
         source = SourceRef(
             ref_id=source_ref_id,
-            source_uri=(
-                "urn:legal-ir:us-code:"
-                f"{quote(str(data['title']), safe='')}:"
-                f"{quote(str(data['section']), safe='')}:"
-                f"{quote(str(data['sample_id']), safe='')}"
+            source_uri=us_code_sample_source_uri(
+                title=data["title"], section=data["section"], sample_id=data["sample_id"]
             ),
             source_id=data["sample_id"],
             source_revision=str(modal.get("version") or "modal-ir-v1"),

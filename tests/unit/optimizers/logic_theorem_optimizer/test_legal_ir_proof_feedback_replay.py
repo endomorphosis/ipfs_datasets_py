@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -380,6 +383,67 @@ def test_replay_is_resumable_and_cache_does_not_persist_source(tmp_path):
     assert RAW_STATEMENT not in cache_text
     assert RAW_DECODED not in cache_text
     assert RAW_PROOF not in cache_text
+
+
+@pytest.mark.parametrize("later_proves", [False, True], ids=["same-result", "conflicting-proof"])
+def test_concurrent_replay_keeps_the_first_selected_cache_result(tmp_path, monkeypatch, later_proves):
+    _, inventory = _inventory(tmp_path)
+    publishing = threading.Barrier(2)
+    installed = threading.Event()
+    worker = threading.local()
+    first_snapshot = []
+
+    def executor(first):
+        def run(candidate, context):
+            worker.first = first
+            if first or not later_proves:
+                return _fresh(candidate, context, translation_status="")
+            return _fresh(candidate, context)
+        return run
+
+    first, later = [
+        HistoricalHammerProofFeedbackReplay(
+            executor(first), state_dir=tmp_path / state, policy=_policy(),
+        )
+        for first, state in ((True, "first"), (False, "later"))
+    ]
+    later.cache = first.cache
+
+    def at_publication(publish):
+        def publish_in_order(source, destination, *args, **kwargs):
+            path = Path(destination)
+            if path.parent != first.cache.entries:
+                return publish(source, destination, *args, **kwargs)
+            publishing.wait(timeout=10)
+            if worker.first:
+                publish(source, destination, *args, **kwargs)
+                first_snapshot.append((path.stat().st_ino, path.read_bytes()))
+                installed.set()
+            else:
+                assert installed.wait(timeout=10)
+                publish(source, destination, *args, **kwargs)
+        return publish_in_order
+
+    monkeypatch.setattr(os, "replace", at_publication(os.replace))
+    monkeypatch.setattr(os, "link", at_publication(os.link))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        original, competing = pool.map(lambda replay: replay.run(inventory), (first, later))
+
+    [selected] = original.outcomes
+    [other] = competing.outcomes
+    assert selected.failure_class is ReplayFailureClass.UNSUPPORTED_TRANSLATION
+    assert other.execution_key == selected.execution_key
+    assert other.failure_class is (
+        ReplayFailureClass.CACHE_INTEGRITY if later_proves else selected.failure_class
+    )
+    assert original.feedback_replay.records == competing.feedback_replay.records == ()
+    path = first.cache.path_for(selected.execution_key)
+    assert first_snapshot == [(path.stat().st_ino, path.read_bytes())]
+    assert list(first.cache.entries.iterdir()) == [path]
+
+    [warm] = later.run(inventory).outcomes
+    assert warm.cache_hit
+    assert warm.outcome_id == selected.outcome_id
 
 
 def test_policy_change_cannot_reuse_stale_cache(tmp_path):

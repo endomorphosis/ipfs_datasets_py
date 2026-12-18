@@ -1601,40 +1601,34 @@ class HistoricalHammerReplayCache:
             **addressed,
             "content_sha256": replay_content_digest(addressed),
         }
-        encoded = (canonical_replay_json(envelope) + "\n").encode("utf-8")
-        if path.exists():
-            existing = self.get(execution_key)
-            if existing is None or existing.to_cache_dict() != result.to_cache_dict():
-                raise HistoricalHammerCacheIntegrityError(
-                    f"replay cache collision at {execution_key}"
-                )
-            return False
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=".historical-hammer-replay-",
-            suffix=".tmp",
-            dir=self.entries,
-        )
-        try:
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(encoded)
-                handle.flush()
-                os.fsync(handle.fileno())
-            if path.exists():
-                existing = self.get(execution_key)
-                if existing is None or existing.to_cache_dict() != result.to_cache_dict():
-                    raise HistoricalHammerCacheIntegrityError(
-                        f"replay cache collision at {execution_key}"
-                    )
-                return False
-            os.replace(temporary_name, path)
-            temporary_name = ""
-            return True
-        finally:
-            if temporary_name:
+        if not path.exists():
+            encoded = (canonical_replay_json(envelope) + "\n").encode("utf-8")
+            descriptor, temporary_name = tempfile.mkstemp(
+                prefix=".historical-hammer-replay-",
+                suffix=".tmp",
+                dir=self.entries,
+            )
+            try:
+                with os.fdopen(descriptor, "wb") as handle:
+                    handle.write(encoded)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                # Publish the complete record only while the key is free.
+                try:
+                    os.link(temporary_name, path)
+                except FileExistsError:
+                    pass
+                else:
+                    return True
+            finally:
                 try:
                     os.unlink(temporary_name)
                 except FileNotFoundError:
                     pass
+        existing = self.get(execution_key)
+        if existing is None or existing.to_cache_dict() != addressed["result"]:
+            raise HistoricalHammerCacheIntegrityError(f"replay cache collision at {execution_key}")
+        return False
 
 
 @dataclass(frozen=True, slots=True)
