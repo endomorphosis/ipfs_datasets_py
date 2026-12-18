@@ -9865,6 +9865,14 @@ The release CLI checks the selected graph CID when preparing the handoff
 and when attaching it to the replayed graph. It passes the exact capture
 and request pins to the body replay under the capture reader's own contract.
 
+The current-reviewed V7 closure returns the verified default corpus row
+for each selected occurrence in reviewed unit order. Each descriptor
+joins the unit, occurrence, source version and document revision to the
+row CID, canonical record digest, release manifest and Parquet artifact
+from the independently selected source repository and revision. Distinct
+uses of one law can share a row. The existing attachment still determines
+the V7 request, and the corpus row descriptors carry evidence only.
+
 The generic result and receipt protocol reserves the existing prospective
 kernel wire identities. Changing or omitting the qualification flags
 cannot confer theorem or disproof authority on requests with those
