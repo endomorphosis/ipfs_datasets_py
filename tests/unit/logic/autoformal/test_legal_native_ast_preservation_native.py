@@ -982,11 +982,90 @@ def _assert_installed_lean_preservation(receipt, preparation, executable, binari
     assert observed["compiled_modules"] == manifest["expected_modules"]
     assert len(observed["artifact_sha256"]) == 4 and all(observed["artifact_bytes"].values())
     assert len(observed["executed_project_sha256"]) == 7
-    assert len(manifest["theorems"]) == (3 if profile == native.PROFILE else 8 if profile == native.QUANTITY_PROFILE else 4 if profile == native.THRESHOLD_PROFILE else 5)
+    assert len(manifest["theorems"]) == (3 if profile == native.PROFILE else 8 if profile == native.QUANTITY_PROFILE else 4 if profile == native.THRESHOLD_PROFILE else 1 if profile == native.POINTWISE_RELATION_PROFILE else 5)
     assert observed["theorem_axiom_dependencies"] == {name: [] for name in manifest["theorems"]}
     assert observed["axiom_observations_passed"] is True
     assert observed["axiom_observation_errors"] == []
     assert_no_authority(receipt)
+
+
+@pytest.fixture(scope="module")
+def pointwise_native_base():
+    from ipfs_datasets_py.logic.autoformal import legal_counted_relation_binding_v1 as relation
+
+    raw = canonical(relation.authored_counted_relation_binding_request_v1())
+    report = relation.prepare_counted_relation_binding_v1(raw, expected_request_sha256=sha(raw))
+    params = {
+        "expected_request_sha256": sha(raw),
+        "expected_report_sha256": relation.counted_relation_binding_report_sha256(report),
+        "toolchain": TOOLCHAIN,
+    }
+    preparation = preparer.prepare_counted_relation_binding_ast_preservation(report, raw, **params)
+    return report, raw, preparation, {**params,
+        "expected_preparation_sha256": preparer.preparation_sha256(preparation)}
+
+
+def test_pointwise_preparation_replays_the_exact_conditional_without_authority(pointwise_native_base):
+    report, raw, preparation, params = pointwise_native_base
+    replayed = preparer.validate_counted_relation_binding_ast_preservation(
+        preparation, report, raw, **params,
+    )
+    manifest = meta(replayed)
+    assert manifest["typed_ast_node_count"] == 114
+    assert manifest["typed_expression_sha256"] == report["typed_expression_sha256"]
+    assert manifest["relation_report_sha256"] == params["expected_report_sha256"]
+    assert manifest["support_profile"]["argument_roles"] == report["argument_roles"]
+    assert manifest["support_profile"]["modal_transport"] is False
+    assert manifest["source_custody"]["source_bound"] is False
+    assert manifest["kernel_proofs_checked"] is False
+    assert manifest["theorems"][0].endswith(".authored_pointwise_detail_bound")
+    assert manifest["authority"] == preparer.AUTHORITY
+    assert not any(manifest["authority"].values())
+    assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
+
+
+def test_pointwise_build_rejects_resealed_replacement_theorem_before_native(
+        pointwise_native_base, tmp_path, monkeypatch):
+    report, raw, preparation, params = pointwise_native_base
+    files = dict(preparation.files)
+    path = next(name for name, text in files.items() if "theorem authored_pointwise_detail_bound" in text)
+    head, _, _ = files[path].partition("theorem authored_pointwise_detail_bound")
+    files[path] = head + "theorem authored_pointwise_detail_bound : True := True.intro\n"
+    manifest = meta(preparation)
+    manifest["file_sha256"][path] = sha(files[path].encode("utf-8"))
+    manifest = contracts.seal_record({
+        key: value for key, value in manifest.items() if key not in {"record_cid", "cid_scope"}
+    })
+    offered = preparer.NativeAstPreservationPreparation(
+        canonical(manifest).decode(), tuple(sorted(files.items())),
+    )
+    changed = dict(params, expected_preparation_sha256=preparer.preparation_sha256(offered))
+    monkeypatch.setattr(native, "_installed_toolchain",
+                        lambda *args: pytest.fail("changed theorem reached the native toolchain"))
+    output = tmp_path / "pointwise-refused"
+
+    with pytest.raises(ValueError, match="differs from complete original regeneration"):
+        native.build_counted_relation_binding_ast_preservation(
+            offered, report, raw, **changed,
+            lake_executable="/invalid/lake", output_directory=output,
+        )
+    assert not output.exists()
+
+
+def test_installed_lean_pointwise_relation_preservation(pointwise_native_base, tmp_path):
+    executable, binaries = _installed_lean_campaign_binaries()
+    report, raw, preparation, params = pointwise_native_base
+    receipt = native.build_counted_relation_binding_ast_preservation(
+        preparation, report, raw, **params, lake_executable=str(executable),
+        output_directory=tmp_path / "original-pointwise-conditional",
+        timeout_seconds=45,
+    )
+    _assert_installed_lean_preservation(receipt, preparation, executable, binaries,
+                                        native.POINTWISE_RELATION_PROFILE)
+    assert receipt["pointwise_ast_closedness_checked"] is True
+    assert receipt["pointwise_conditional_denotation_proved"] is True
+    assert receipt["relation_report_sha256"] == params["expected_report_sha256"]
+    assert receipt["native_TDFOL_route_used"] is False
 
 
 @pytest.mark.parametrize("operator", ["O", "P", "F"])

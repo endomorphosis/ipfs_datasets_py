@@ -404,3 +404,17 @@ The current focused qualification passed **16 cases / 48 phases**: 12 new contra
 An earlier 13-pass/3-fail run patched three hooks on the old module after the API moved. Only those test targets changed before the fresh passing run; product code stayed unchanged. Preserve that failed generation and its separate compute/source/storage evidence. Its 32 MiB storage promise was retained at the failed-run cutoff; any later recovery requires its own original-owner record and is not inferred from the successful retry.
 
 The retained §7214 draft packet (`dd72e2b9…`) is unchanged. Neither modal alternative automatically gains this binding, and no `Detail -> Member` statutory premise is selected. Substantive source/context/meaning and every-use review are still required before application. No model, encoder, optimizer, law scan, semantic graph admission or new Lean execution was performed by this qualification.
+
+### Native check of the exact authored conditional
+
+Use the existing native AST preservation owner to prepare and validate
+the pointwise relation project. The caller pins the complete relation
+report, original request bytes, and resulting project. The build replays
+those inputs before and after the existing bounded Lake operation.
+
+Lean checks closure and the ordered-role denotation of the same 114-node
+typed expression. In each actor, event, and time frame, the proof maps the
+four Detail witnesses into Member through the supplied inclusion and
+uses the local Member bound to obtain a collision. Both premises remain
+inside the theorem. The checked artifact supplies no statutory premise,
+source interpretation, or transfer across frames.
