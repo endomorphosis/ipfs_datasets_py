@@ -8,8 +8,11 @@ targets may supply those classes; query targets are rejected by the interface.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import AsyncIterable, Iterator
+from concurrent.futures import Future
 import copy
 import hashlib
+import inspect
 import math
 from pathlib import Path
 
@@ -1395,7 +1398,8 @@ def consume_reviewed_contexts_v4(*, schema, components, split_manifest, query_ro
     expected_bound_component_inputs_sha256.
     Selected governing definitions expand inside their owning component. The
     full TRAIN union must equal the frozen heldout population when supplied.
-    Replays and aggregate byte checks bracket the one external callback.
+    Replays and aggregate byte checks bracket the one synchronous callback,
+    which must return a concrete result.
     """
     _require(callable(consumer), "explicit aggregate context consumer required")
     return _prepare_reviewed_contexts_v4(schema=schema, components=components, split_manifest=split_manifest,
@@ -1544,8 +1548,15 @@ def _prepare_reviewed_contexts_v4(*, schema, components, split_manifest, query_r
     raw = bound._preflight(payload)
     if _consumer is None:
         return json.loads(raw)
+    for method in (_consumer, inspect.getattr_static(type(_consumer), "__call__", None)):
+        _require(not (inspect.iscoroutinefunction(method) or inspect.isgeneratorfunction(method)
+                      or inspect.isasyncgenfunction(method)),
+                 "reviewed aggregate context callback must execute synchronously")
     try:
-        return _consumer(json.loads(raw))
+        result = _consumer(json.loads(raw))
+        _require(not (inspect.isawaitable(result) or isinstance(result, (Iterator, AsyncIterable, Future))),
+                 "reviewed aggregate context callback must return a concrete result")
+        return result
     finally:
         _require(bound._preflight(replay()) == raw,
                  "aggregate TRAIN context changed during callback")

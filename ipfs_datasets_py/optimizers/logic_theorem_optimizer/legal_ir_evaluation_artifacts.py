@@ -560,8 +560,15 @@ class LegalIRArtifactGraphBundle:
         if (not isinstance(embedded_compiler, Mapping)
                 or stable_digest(outer_compiler) != stable_digest(embedded_compiler)):
             raise LegalIRArtifactGraphProvenanceError("compiler artifact differs from its graph projection")
-        # The runner may attach its own metrics and per-view losses. Only the
-        # embedding and graph identity are shared with the compilation graph.
+        # The runner may attach its own metrics and per-view losses. The
+        # compilation and embedding durations come directly from the graph.
+        # Node durations are serialized with nine decimal places.
+        for field, node_kind in (("compilation_seconds", COMPILATION_NODE),
+                                 ("embedding_seconds", EMBEDDING_NODE)):
+            observed = getattr(artifact, field)
+            projected = bundle.nodes[node_kind].materialization_seconds
+            if round(observed, 9) != round(projected, 9):
+                raise LegalIRArtifactGraphProvenanceError(f"{field} differs from its graph projection")
         expected = bundle.metadata
         try:
             embedding = bundle.embedding

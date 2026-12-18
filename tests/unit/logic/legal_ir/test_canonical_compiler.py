@@ -1751,6 +1751,107 @@ def test_condition_direction_control_retains_plain_conditions_and_quoted_text(so
     assert rule.conditions == ((condition,) if condition else ())
 
 
+@pytest.mark.parametrize(("source", "qualifier"), [
+    ("Subject to section 12, the agency shall file notice.", "section 12"),
+    ("Subject to this section, the agency shall file notice.", "this section"),
+    ("Subject to approval, the agency may file notice.", "approval"),
+    ("The agency may file notice, subject to approval.", "approval"),
+])
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_subject_to_proviso_cannot_become_a_plain_condition(source, qualifier, allow_partial):
+    request = _request(
+        source, vocabulary=_vocabulary(qualifiers=(qualifier,)),
+        allow_explicit_partial=allow_partial,
+    )
+    result = TypedDeonticCanonicalCompiler().compile(request)
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    [issue] = [
+        item for item in result.unsupported_semantics
+        if item.code == "typed_deontic.unrepresented_scope_proviso"
+    ]
+    assert issue.disposition is UnsupportedDisposition.ABSTAIN
+    assert "subject to" in source[issue.start:issue.end].casefold()
+
+
+def test_partial_compiler_keeps_only_independent_rule_after_subject_to_proviso():
+    request = _request(
+        "Subject to section 12, the agency shall file notice. The clerk may retain record.",
+        vocabulary=_vocabulary(
+            actors=("agency", "clerk"), actions=("file", "retain"),
+            objects=("notice", "record"), qualifiers=("section 12",),
+        ),
+        allow_explicit_partial=True,
+    )
+    result = TypedDeonticCanonicalCompiler().compile(request)
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("P", "clerk", "retain", "record"),)
+    [issue] = [
+        item for item in result.unsupported_semantics
+        if item.code == "typed_deontic.unrepresented_scope_proviso"
+    ]
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+    assert request.source_text[issue.start:issue.end].startswith("Subject to section 12")
+    assert all(entry.start >= issue.end for entry in result.source_map)
+
+
+@pytest.mark.parametrize(("source", "object_atom", "qualifiers"), [
+    (
+        "The agency shall file notice if specified in section 12.",
+        "notice", ("specified in section 12",),
+    ),
+    ('The agency shall file a notice titled "Subject to approval".', 'a notice titled "subject to approval"', ()),
+])
+def test_scope_proviso_guard_preserves_other_conditions_and_quoted_titles(
+    source, object_atom, qualifiers,
+):
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(objects=(object_atom,), qualifiers=qualifiers),
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (
+        CanonicalRule("O", "agency", "file", object_atom, conditions=qualifiers),
+    )
+    assert not result.unsupported_semantics
+
+
+@pytest.mark.parametrize("qualifiers", [(), ("a duty to maintain the sidewalk",)])
+def test_subject_to_duty_modal_does_not_add_an_extra_condition(qualifiers):
+    request = _request(
+        "The owner is subject to a duty to maintain the sidewalk.",
+        vocabulary=_vocabulary(
+            actors=("owner",), actions=("maintain",), objects=("sidewalk",),
+            qualifiers=qualifiers,
+        ),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(request)
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "owner", "maintain", "sidewalk"),)
+    assert not result.unsupported_semantics
+
+
+def test_repeated_subject_to_duty_after_the_action_is_still_a_proviso():
+    request = _request(
+        "The owner is subject to a duty to maintain the sidewalk, "
+        "subject to a duty to maintain the sidewalk, if notified.",
+        vocabulary=_vocabulary(
+            actors=("owner",), actions=("maintain",), objects=("sidewalk",),
+            qualifiers=("a duty to maintain the sidewalk", "notified"),
+        ),
+        allow_explicit_partial=True,
+    )
+    result = TypedDeonticCanonicalCompiler().compile(request)
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert "typed_deontic.unrepresented_scope_proviso" in {
+        item.code for item in result.unsupported_semantics
+    }
+
+
 def test_except_when_is_not_two_independent_qualifiers() -> None:
     result = TypedDeonticCanonicalCompiler().compile(_request(
         "The agency may file notice except when emergency.",

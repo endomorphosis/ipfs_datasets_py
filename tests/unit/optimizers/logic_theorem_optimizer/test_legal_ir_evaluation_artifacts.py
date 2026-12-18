@@ -249,7 +249,7 @@ def test_graph_round_trips_through_typed_evaluation_artifact_and_detects_tamperi
             "frame_candidate_count": 1,
             "kg_triple_count": 0,
         },
-        compilation_seconds=0.01,
+        compilation_seconds=0.01000000049,
         metadata={"consumers": ("hammer", "leanstral")},
     )
     assert artifact.compiler_artifact["losses"]["cross_entropy_loss"] == pytest.approx(0.2)
@@ -259,6 +259,8 @@ def test_graph_round_trips_through_typed_evaluation_artifact_and_detects_tamperi
     assert bundle.schema_version == LEGAL_IR_ARTIFACT_GRAPH_SCHEMA_VERSION
     assert bundle.consumers == ("hammer", "leanstral")
     assert bundle.to_evaluation_artifact().key == artifact.key
+    assert artifact.compilation_seconds == 0.01000000049
+    assert bundle.nodes[COMPILATION_NODE].materialization_seconds == 0.01
 
     tampered = artifact.to_dict()
     graph = tampered["compiler_artifact"][LEGAL_IR_ARTIFACT_GRAPH_KEY]
@@ -334,6 +336,8 @@ def test_cold_cache_recovers_from_overflowing_graph_node_duration(tmp_path) -> N
 @pytest.mark.parametrize(("field", "replacement"), [
     ("embedding", [9.0, 1.0]),
     ("metadata", {"consumer_roles": ["other"]}),
+    ("compilation_seconds", 1234.0),
+    ("embedding_seconds", 1234.0),
 ])
 def test_cache_rejects_resealed_results_outside_embedded_graph(tmp_path, field, replacement):
     artifact = legal_ir_evaluation_artifact_from_compilation(
@@ -351,6 +355,7 @@ def test_cache_rejects_resealed_results_outside_embedded_graph(tmp_path, field, 
     reopened = LegalIREvaluationCache(tmp_path)
     assert reopened.get(artifact.key) is None
     assert reopened.summary()["corrupt_entries"] == 1
+    assert reopened.summary()["saved_wall_time_seconds"] == 0.0
     assert reopened.get_or_compute(artifact.key, lambda: artifact) == artifact
 
 
@@ -4339,6 +4344,96 @@ def _aggregate_v4_heldout_case(*, split_overlap=None, defer_heldout_check=False,
         retrieved_examples={row["id"]:[dict(id=example["id"],content=example) for example in row["examples"]]
                             for row in payload["rows"]})
     return ch, options, payload
+
+
+@pytest.fixture(scope="module")
+def aggregate_v4_callback_case():
+    return _aggregate_v4_heldout_case()
+
+
+@pytest.mark.parametrize("deferred", [
+    "generator-function", "coroutine-function", "async-generator-function", "async-callable",
+    "iterator-result", "future-result", "awaitable-result", "async-iterable-result",
+])
+def test_aggregate_v4_refuses_deferred_context_consumption(aggregate_v4_callback_case, deferred):
+    from concurrent.futures import Future
+    from inspect import iscoroutine
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    ch, options, _ = aggregate_v4_callback_case
+    context = options["reviewed_training_context"]
+    calls = []
+
+    def generator(payload):
+        calls.append(payload)
+        yield payload
+
+    async def coroutine(payload):
+        calls.append(payload)
+        return payload
+
+    async def async_generator(payload):
+        calls.append(payload)
+        yield payload
+
+    class AsyncCallable:
+        async def __call__(self, payload):
+            calls.append(payload)
+            return payload
+
+    class Awaitable:
+        def __await__(self):
+            yield
+
+    class AsyncIterable:
+        def __aiter__(self):
+            return async_generator(None)
+
+    pending = Future()
+    callbacks = {
+        "generator-function": generator,
+        "coroutine-function": coroutine,
+        "async-generator-function": async_generator,
+        "async-callable": AsyncCallable(),
+    }
+    results = {"iterator-result": iter(()), "future-result": pending,
+               "awaitable-result": Awaitable(), "async-iterable-result": AsyncIterable()}
+
+    def return_deferred(payload):
+        calls.append(payload)
+        return results[deferred]
+
+    with pytest.raises(ValueError, match="callback must "
+                       + ("execute synchronously" if deferred in callbacks else "return a concrete result")):
+        result = structured.consume_reviewed_contexts_v4(**context,
+            expected_query_rows_sha256=ch.digest(context["query_rows"]),
+            expected_retrieval_rows_sha256=ch.digest(context["retrieval_rows"]),
+            consumer=callbacks.get(deferred, return_deferred),
+            heldout_evaluation=options["binding"].receipt()["heldout_evaluation"])
+        if iscoroutine(result):
+            result.close()
+    assert len(calls) == (0 if deferred in callbacks else 1)
+    assert not pending.done()
+
+
+def test_aggregate_v4_returns_a_complete_synchronous_context_result(aggregate_v4_callback_case):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    ch, options, expected = aggregate_v4_callback_case
+    context = options["reviewed_training_context"]
+    calls = []
+
+    def record(payload):
+        calls.append(payload)
+        return {"ids": [row["id"] for row in payload["rows"]]}
+
+    result = structured.consume_reviewed_contexts_v4(**context,
+        expected_query_rows_sha256=ch.digest(context["query_rows"]),
+        expected_retrieval_rows_sha256=ch.digest(context["retrieval_rows"]),
+        consumer=record, heldout_evaluation=options["binding"].receipt()["heldout_evaluation"])
+    assert calls == [expected]
+    assert result == {"ids": [row["id"] for row in options["rows"]]}
 
 
 def test_aggregate_v4_refuses_callback_change_to_complete_heldout_receipt():

@@ -11400,3 +11400,28 @@ promotion decision. A timeout or unsupported baseline case keeps the
 observed paired estimate visible while leaving promotion and
 noninferiority unavailable. Each scored case is checked against the
 scheduled case identity. These local checks use authored fixtures.
+
+### Preserve proviso scope and bound retained evaluation
+
+The flat compiler now withholds a rule when the typed source marks a
+separate “subject to” proviso. It records the scope dependency for review
+instead of replacing it with an ordinary condition. A later independent
+rule can still compile in explicit partial mode. The existing duty modal
+keeps its single obligation when a parser record duplicates the same
+modal and action as condition text. Exact span checks distinguish those
+records from a following proviso with the same words. The source-withheld
+realizer also refuses a proviso inside an opaque atom.
+
+The reviewed aggregate retrieval owner rejects deferred callbacks and
+deferred results. Synchronous consumption remains within the entry and
+closing review checks. Cold evaluation cache readback compares saved
+compilation and embedding times to the embedded graph at its existing wire
+precision, so mismatches add no saved time.
+
+These cases use authored inputs. The six current Title 10 occurrences
+still await independent signed source and meaning review.
+
+The non-modal release CLI also checks a saved retained-type handoff against
+any explicitly replayed current review. A current observation must reach
+the saved observation time and bind the same signed review set. The actual
+CLI regression used the existing fictional source-only release fixture.

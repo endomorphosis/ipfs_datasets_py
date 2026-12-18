@@ -78,7 +78,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-and-purpose/v30"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso/v31"
 """Preserve quoted cues and bind actor exclusions across abbreviations and line breaks."""
 
 
@@ -960,6 +960,7 @@ def _project_legal_norms(
         drops_alternative_clause,
         has_deemed_predicate,
         has_unrepresented_condition_direction,
+        separate_scope_provisos,
         subject_exception_spans,
     )
 
@@ -1009,6 +1010,20 @@ def _project_legal_norms(
                     norm=norm,
                     norm_index=norm_index,
                 ))
+            conditions = _many_values(data.get("conditions"))
+            retained_conditions, scope_proviso = separate_scope_provisos(
+                source_text, field_spans=field_spans, conditions=conditions,
+            )
+            if scope_proviso:
+                unsupported.append(_UnsupportedProjection(
+                    code="typed_deontic.unrepresented_scope_proviso",
+                    message="The flat condition list cannot resolve a subject-to scope dependency.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
+                unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
+            elif len(retained_conditions) != len(conditions):
+                data = {**data, "conditions": retained_conditions}
             if has_unrepresented_condition_direction(
                 source_text, support_span=data.get("support_span"),
                 field_spans=field_spans, conditions=data.get("conditions"),

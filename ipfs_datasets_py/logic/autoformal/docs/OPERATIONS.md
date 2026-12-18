@@ -14,6 +14,20 @@ Promotion and noninferiority require a scored baseline and candidate for
 every scheduled case. Timeouts and unsupported cases remain visible alongside
 the estimate, with the result marked incomplete.
 
+## Preserve statutory scope in the flat compiler
+
+An independently attached “subject to” clause requires resolution in the
+source-aware interpretation and dependency owners. The flat compiler reports
+an unsupported scope proviso and withholds its rule. Explicit partial
+compilation can retain a separate supported rule with its own source span.
+When the words are part of “is subject to a duty to,” the compiler keeps
+the duty and action as one modal reading.
+
+Reviewed aggregate retrieval calls its consumer synchronously. Return a
+completed result so the final review replay covers the consumption.
+The evaluation cache rechecks compilation and embedding durations against
+the sealed graph at its wire precision before crediting saved time.
+
 ## Share a qualified checkpoint across worktrees
 
 Use the existing [backup command](../../../../scripts/ops/legal_ir/backup_autoformalization_progress.py)

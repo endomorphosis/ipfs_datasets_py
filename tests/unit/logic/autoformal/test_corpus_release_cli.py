@@ -6738,6 +6738,82 @@ def _validate_closure_with_retained_type_cli(argv, capsys):
     return rc, receipt
 
 
+@pytest.mark.parametrize("offset", [0, 1], ids=["same-time", "later"])
+def test_physical_v4_retained_type_binding_refuses_changed_signed_reviews(tmp_path, capsys, offset):
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    _, _, _, saved_args = _retained_type_eligibility_cli_files(tmp_path / "type", "one")
+    path = tmp_path / "handoff.json"
+    rc, saved = _retained_type_eligibility_cli_call(saved_args + ["--output", str(path)], capsys)
+    assert rc == 0, saved
+    handoff = json.loads(path.read_bytes())
+    evidence = handoff["declared_eligibility_evidence"]
+    historical = evidence["current_review_observation"]
+    fresh = {key: value for key, value in historical.items() if key not in ("record_cid", "cid_scope")}
+    fresh["at_time_utc"] = _physical_v4_review_time_offset(historical["at_time_utc"], offset)
+    fresh["reviews_sha256"] = hashlib.sha256(b"another fictional signed review set").hexdigest()
+    assert fresh["reviews_sha256"] != historical["reviews_sha256"]
+    current = seal_record(fresh)
+    retained = evidence["retained_type_capture_provenance"]
+    replayed_evidence = {key: value for key, value in evidence.items()
+                         if key not in ("record_cid", "cid_scope", "retained_type_capture_provenance",
+                                        "checked_native_observation")}
+    replayed_evidence["current_review_observation"] = current
+    closure = {
+        "declared_eligibility_evidence": seal_record(replayed_evidence),
+        "declared_eligibility": handoff["declared_eligibility"],
+        "current_review_observation": current,
+        "unit_preservation_bindings": [dict(retained["unit"], kind="norm"),
+                                       dict(retained["source_definition"], kind="definition")],
+    }
+    with pytest.raises(cli.CLIError, match="differs from the replayed signed reviews"):
+        cli._bind_retained_type_to_closure(closure, handoff, saved["artifact"]["sha256"])
+
+
+def test_physical_v4_cli_refuses_review_older_than_retained_observation(
+        physical_source_use_whole_norm_control_v2, tmp_path, capsys):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    control = physical_source_use_whole_norm_control_v2
+    raw, request_pin = control["physical_request_raw"], control["physical_request_sha256"]
+    current = _physical_v4_review_observation_inputs(control)
+    historical_time = _physical_v4_review_time_offset(current["at_time_utc"], 1)
+    retained_report = release.validate_uscode_release_closure_v4(
+        raw, expected_request_sha256=request_pin,
+        current_review={**current, "at_time_utc": historical_time})
+    authored_capture = _authored_type_replay_for_physical_closure(control, retained_report, "deontic_fol")
+    *_, saved_args = _write_retained_type_eligibility_cli_files(tmp_path / "type", *authored_capture)
+    handoff = tmp_path / "handoff.json"
+    rc, saved = _retained_type_eligibility_cli_call(saved_args + ["--output", str(handoff)], capsys)
+    assert rc == 0, saved
+    historical_bytes = handoff.read_bytes()
+    historical = json.loads(historical_bytes)["declared_eligibility_evidence"]["current_review_observation"]
+    assert historical["at_time_utc"] == historical_time
+
+    current_path = tmp_path / "current-review.json"
+    current_bytes = json.dumps(current, sort_keys=True).encode("utf-8")
+    current_path.write_bytes(current_bytes)
+    request_path = tmp_path / "physical.request"
+    request_path.write_bytes(raw)
+    args = ["validate-closure", "--profile", release.CLOSURE_PROFILE_V4,
+            "--request", str(request_path), "--request-sha256", request_pin,
+            "--current-review", str(current_path), "--current-review-sha256", hashlib.sha256(current_bytes).hexdigest()]
+
+    # At the original admission clock, source-only replay remains valid.
+    rc, unjoined = _validate_closure_with_retained_type_cli(args + ["--include-declared-eligibility"], capsys)
+    assert rc == 0, unjoined
+    observation = unjoined["closure"]["current_review_observation"]
+    assert observation["at_time_utc"] == current["at_time_utc"]
+    assert observation["reviews_sha256"] == historical["reviews_sha256"]
+
+    rc, result = _validate_closure_with_retained_type_cli(
+        args + saved_args[1:] + ["--saved", str(handoff), "--saved-sha256", saved["artifact"]["sha256"]],
+        capsys)
+    assert rc == 1 and "current review predates the retained type observation" in result["error"], result
+    assert "closure" not in result and "retained_type_eligibility" not in result
+    assert handoff.read_bytes() == historical_bytes and current_path.read_bytes() == current_bytes
+
+
 @pytest.mark.parametrize("scenario", ["exact", "other-physical-request", "sibling-unit", "repinned-saved-bytes"])
 def test_physical_v4_cli_consumes_only_the_reloaded_retained_handoff(
         physical_v4_retained_type_closure_cases, tmp_path, capsys, scenario):

@@ -519,6 +519,15 @@ def _bind_retained_type_to_closure(closure, handoff, saved_sha256):
     retained = {key: value for key, value in evidence.items() if key not in historical_fields}
     if observed != retained:
         raise CLIError("saved retained type eligibility differs from the replayed release components")
+    current_review = closure.get("current_review_observation")
+    if current_review is not None:
+        from ipfs_datasets_py.logic.autoformal.legal_graph_review import _time
+
+        historical_review = evidence["current_review_observation"]
+        if current_review["reviews_sha256"] != historical_review["reviews_sha256"]:
+            raise CLIError("saved retained type eligibility differs from the replayed signed reviews")
+        if _time(current_review["at_time_utc"]) < _time(historical_review["at_time_utc"]):
+            raise CLIError("current review predates the retained type observation")
     provenance = evidence["retained_type_capture_provenance"]
     population = {row["unit_id"]: row for row in closure["unit_preservation_bindings"]}
     for role, kind in (("unit", "norm"), ("source_definition", "definition")):

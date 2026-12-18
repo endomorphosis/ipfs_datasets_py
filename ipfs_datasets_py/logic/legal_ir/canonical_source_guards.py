@@ -32,6 +32,8 @@ _UNREPRESENTED_CONDITION = re.compile(
     r"|\b(?P<fronted_alternative>whether\s+or\s+not)\b",
     re.IGNORECASE,
 )
+_SUBJECT_TO = re.compile(r"subject\s+to\b", re.IGNORECASE)
+_SUBJECT_TO_DUTY = re.compile(r"(?:is|are)\s+subject\s+to\s+(?:(?:a|the)\s+)?duty\s+to", re.IGNORECASE)
 _POST_MODAL_ONLY = re.compile(r"\s+only(?=\s)", re.IGNORECASE)
 _POST_MODAL_DEEMED = re.compile(r"\s+(?:not\s+)?be\s+deemed\b", re.IGNORECASE)
 _CONDITION_HEAD_PATTERN = re.compile(rf"{_CONDITION_HEAD}\b", re.IGNORECASE)
@@ -216,6 +218,37 @@ def _local_span(value: object, length: int) -> tuple[int, int] | None:
             and 0 <= value[0] < value[1] <= length):
         return value[0], value[1]
     return None
+
+
+def separate_scope_provisos(
+    source_text: object, *, field_spans: object, conditions: list[object],
+) -> tuple[list[object], bool]:
+    """Separate standalone scope dependencies from the modal's duplicated text."""
+    source = source_text if isinstance(source_text, str) else ""
+    spans = field_spans if isinstance(field_spans, Mapping) else {}
+    modal = _local_span(spans.get("modal"), len(source))
+    action = _local_span(spans.get("action"), len(source))
+    retained = []
+    unrepresented = False
+    for condition in conditions:
+        if not isinstance(condition, Mapping) or condition.get("clause_type") not in (
+            "subject_to", "subject to",
+        ):
+            retained.append(condition)
+            continue
+        clause = _local_span(condition.get("clause_span"), len(source))
+        body = _local_span(condition.get("span"), len(source))
+        if (
+            modal is not None and action is not None and clause is not None and body is not None
+            and modal[0] <= clause[0] < body[0] < modal[1] <= action[0]
+            and action[0] < body[1] <= action[1]
+            and _SUBJECT_TO_DUTY.fullmatch(source, *modal) is not None
+            and _SUBJECT_TO.match(source, clause[0], modal[1]) is not None
+        ):
+            # The modal and action already carry "is subject to a duty to ...".
+            continue
+        unrepresented = True
+    return retained, unrepresented
 
 
 def has_unrepresented_condition_direction(
