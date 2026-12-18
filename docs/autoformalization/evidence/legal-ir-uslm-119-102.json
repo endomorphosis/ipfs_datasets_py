@@ -1,5 +1,147 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "noun_feedback_recovery": {
+    "bundle": {
+      "append_parent": "45eb7796ef7682b100e99d75cbb40108719cfd03",
+      "bytes": 18266941,
+      "downloaded_verified": 15,
+      "files": 15,
+      "preserved_files": 7518,
+      "release": "releases/20261218-uslm-119-102-nouns-feedback-fbd8e943",
+      "repo": "Publicus/legal-ir-autoencoder",
+      "repo_type": "model",
+      "revision": "0d95e0a5a4f0da517cb9a97300aadfeab2c973b6",
+      "server_metadata_verified": true,
+      "sha256": "48eddcf8c488daa7e15b673e13bb78ca2be88fd72c201e1afc988bfd430eac24"
+    },
+    "replay": {
+      "canary": false,
+      "cohort": "f0d8b82b96b8231f9160bee8fdfa29d1d3095f24261398f3eab69c11e851b8a8",
+      "examples": 158,
+      "holdout": false,
+      "loaded": 26,
+      "manifest": "48eddcf8c488daa7e15b673e13bb78ca2be88fd72c201e1afc988bfd430eac24",
+      "roster_sha256": "465f08c454ddbcd911e88921a46110965cb0208e9f43a56eb03416a4b73c412b",
+      "scores": {
+        "25fb1c147d68528c09a0d17d800dee79db117f1ca229ca4295c7c5bc15088807": 146,
+        "27993834044ae402c3df769a56c02928b0812a821845570a0d9553bbfedf640d": 153,
+        "3fd003ac58b86403b034d98934d218823b925391abfc95f4fada02335e7b2892": 153,
+        "47c9320bf1266d30b26cdba3355183b6c29950b558a31ba55a8f3b9f459b7827": 39,
+        "4ebce15725520ade6346e1bb7df0afdad4abda95100e1957e832f2ef29d776a6": 14,
+        "5490020a0119bef5b5ba1e00085b83dc3c9547bd108c9dc40b40bbbdb5de08de": 153,
+        "79aa9a482a776e177fc0663fa9f487ff881122ea8dbd2d40fde49495c306744a": 93,
+        "867cd0d80e04c6e61b78af80f71eebd7664cdbea6cac91d37febc11aac122924": 93,
+        "902233b5737beef950e33648601c8a38f3148ebd0d224a80ab6e1bcb9dfc1cd4": 82,
+        "958cd1eeb586a9df4fd8ffd7b8820ab63d6c118479ba1bc85a33825f5a6a10a0": 152,
+        "9b41e5d2d01873e2d569dbfa877f936ee1174852ddfa869af369a22e65e5a2dc": 13,
+        "aa0ecb6a69414878c44b88c944b716dc08959ecc45b0f1e839f5098804e9dc4c": 153,
+        "b33b5ed9e5a6c3300c869517198e8c782ae15f0701283e82158f3172a3a51cce": 0,
+        "cddcb229eaeaf4ed72c6113c2d6b437e41957099b640cbce6cc56eb5d3c108c8": 122,
+        "e2cabe851e44e41e8dcf6ac283efa45babc8a55fd04f0adc8c64ddc90115ab70": 14,
+        "f14845c669340388a68232355a991a44a861467cdbe41299bfb6c86b3a0e2c02": 153
+      },
+      "seconds": 42.30846414109692,
+      "states_sha256": "da2af4d252ce79feeb7417854fa310c717314b7d1eddb4cefe129e4f75063f10",
+      "validation_sha256": "3928e0d97eb53dee0986d2b49a5c03a66eba3a90598197a08b33b1a053fa28fe"
+    },
+    "restart": {
+      "both": [
+        {
+          "artifact": "cc1b9d13e5aca5523edacb4ec51c80561589f6623ecc79cdbe08a7689f501a16",
+          "both": 154,
+          "forecast": "6d851c7cb33fed97c70ed1a9f78156fc828fb134dc940136fc50f10b977f8ed1",
+          "id": "11",
+          "producer": "10ada97887996166145d6fc4ae3042f7004c94e6427457ad9bd53268cfca84e3",
+          "report": "c554267c44b21c19d0fbbddfc6b3263c0d15953c090b8f579eef389dbc53085c",
+          "sequence": [
+            {
+              "loss": [
+                0.1829431417642844,
+                0.18075027183455022,
+                0.17999104754590586
+              ],
+              "pair_hash": "14cd220430d4417354a879c83fd71995c37f1e05b638adda252e984825e0e5ff",
+              "steps": 384,
+              "tensors": "a3dd40106fea7649500cf0fc367c87f192790f2e175a16de6eb3d865f5fcb18b",
+              "weights": "c3f678a604832b9bfd09fe667ee750f8b6882960a9525872cd552926780f0b1a"
+            },
+            {
+              "loss": [
+                0.17439124957394664,
+                0.17327986778300303,
+                0.17243466841817234
+              ],
+              "pair_hash": "ca6bf399a08e91d67cbf52037aed59e7f81c42e2a4262cf8d90031e7a2d478b2",
+              "steps": 384,
+              "tensors": "003bb2b00cbd0e3f2cd5717521a9f64427092096566d0411b3f1425df4ff8162",
+              "weights": "9ac55cd46b37dc515ffae99064df1d035abc0503a1dc1f6c3a135418d2cd2c38"
+            }
+          ]
+        },
+        {
+          "artifact": "d22276dd8c5e8df6e332c16d02183e843f94745bcd4280a2dc64065f6f6c1751",
+          "both": 154,
+          "forecast": "6d851c7cb33fed97c70ed1a9f78156fc828fb134dc940136fc50f10b977f8ed1",
+          "id": "12",
+          "producer": "4e3d2a044b5e2ca623e0ca03e3432a9f58962f516e5807d66a115c96b5756b23",
+          "report": "5e9aec82642c1244e0d893ca73552e8120e429fabbf5eb90acae6f3acbe5f7e2",
+          "sequence": [
+            {
+              "loss": [
+                0.1829431417642844,
+                0.18075027183455022,
+                0.17999104754590586
+              ],
+              "pair_hash": "14cd220430d4417354a879c83fd71995c37f1e05b638adda252e984825e0e5ff",
+              "steps": 384,
+              "tensors": "a3dd40106fea7649500cf0fc367c87f192790f2e175a16de6eb3d865f5fcb18b",
+              "weights": "c3f678a604832b9bfd09fe667ee750f8b6882960a9525872cd552926780f0b1a"
+            },
+            {
+              "loss": [
+                0.17439124957394664,
+                0.17327986778300303,
+                0.17243466841817234
+              ],
+              "pair_hash": "ca6bf399a08e91d67cbf52037aed59e7f81c42e2a4262cf8d90031e7a2d478b2",
+              "steps": 384,
+              "tensors": "003bb2b00cbd0e3f2cd5717521a9f64427092096566d0411b3f1425df4ff8162",
+              "weights": "9ac55cd46b37dc515ffae99064df1d035abc0503a1dc1f6c3a135418d2cd2c38"
+            }
+          ]
+        }
+      ],
+      "checkpoint": "3fd003ac58b86403b034d98934d218823b925391abfc95f4fada02335e7b2892",
+      "epochs": 3,
+      "equal": {
+        "artifact": false,
+        "both": true,
+        "forecast": true,
+        "sequence": true
+      },
+      "first_states_matched": true,
+      "recovered_receipt": "df601b3e6863e14340a383b0cca2731fda231d610cfdc3d101e437eee53e33bf",
+      "schedule": "relations",
+      "seed": 1759,
+      "source_manifest": "48eddcf8c488daa7e15b673e13bb78ca2be88fd72c201e1afc988bfd430eac24"
+    },
+    "different_training_fields": [
+      [
+        "training_seconds"
+      ],
+      [
+        "parent",
+        "training_seconds"
+      ]
+    ],
+    "revision": "59dbaa6f520557ee5b68325d032223672b61363c",
+    "checkpoint_scheme": "seeded matched continuation",
+    "heldout_selection": false,
+    "holdout_read": false,
+    "canary_read": false,
+    "meaning_selected": false,
+    "semantics_verified": false
+  },
   "noun_recovery": {
     "nominals2": {
       "publication": {

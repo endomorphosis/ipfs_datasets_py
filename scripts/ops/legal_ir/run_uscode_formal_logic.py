@@ -326,15 +326,23 @@ def release_main(argv: list[str]) -> int:
     nominals = commands.add_parser("nominals", help="compare noun restrictions in the locally rebuilt corpus")
     nouns = commands.add_parser("noun-pairs", help="join the locally rebuilt noun alternatives to source splits")
     nupdate = commands.add_parser("update-nouns", help="learn from checked counterfactual noun readings")
-    for selector in (nominals,nouns,nupdate):
+    npackage=commands.add_parser("package-noun-models", help="replay and seal selected noun fits and feedback arms")
+    npackage.add_argument("--release",required=True)
+    npackage.add_argument("--source-milestone",required=True)
+    nresume=commands.add_parser("recover-noun-parent",help="rebind a supervised checkpoint to verified local inputs")
+    nresume.add_argument("--snapshot",type=Path,required=True)
+    nresume.add_argument("--snapshot-sha256",required=True)
+    nresume.add_argument("--checkpoint-sha256",required=True)
+    for selector in (nominals,nouns,nupdate,npackage,nresume):
         selector.add_argument("--rebuilt", type=Path, required=True)
         selector.add_argument("--rebuilt-sha256", required=True)
         selector.add_argument("--lake", type=Path, required=True)
-    for selector in (nouns,nupdate):
+    for selector in (nouns,nupdate,npackage,nresume):
         selector.add_argument("--nominals", type=Path, required=True)
         selector.add_argument("--nominals-sha256", required=True)
-    nupdate.add_argument("--pairs",type=Path,required=True)
-    nupdate.add_argument("--pairs-sha256",required=True)
+    for selector in (nupdate,npackage,nresume):
+        selector.add_argument("--pairs",type=Path,required=True)
+        selector.add_argument("--pairs-sha256",required=True)
     def noun_options():
         return dict(proof=args.proof, proof_sha256=args.proof_sha256, coordinates=args.coordinates,
                     coordinates_sha256=args.coordinates_sha256, projections=args.projections,
@@ -342,7 +350,7 @@ def release_main(argv: list[str]) -> int:
                     rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
                     nominals=args.nominals, nominals_sha256=args.nominals_sha256)
     nominals.add_argument("--out", type=Path, required=True)
-    for selector in (join, offline, nominals, nouns, nupdate):
+    for selector in (join, offline, nominals, nouns, nupdate, npackage, nresume):
         for kind in ("proof", "coordinates", "projections"):
             selector.add_argument("--" + kind, type=Path, required=True)
             selector.add_argument("--" + kind + "-sha256", required=True)
@@ -587,7 +595,7 @@ def release_main(argv: list[str]) -> int:
         cmd.add_argument("--seed",type=int,default=1729)
     cfit.add_argument("--schedule",choices=("once","uniform","alternatives","length"),default="once")
     gfit.add_argument("--schedule",choices=("once","uniform","polarity","readings","articles","verbs"),default="once")
-    for command in (nouns, nfit, nupdate, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
+    for command in (nouns, nfit, nupdate, npackage, nresume, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
                     apairs, afit, aruns, spairs, sfit, sruns):
         command.add_argument("--corpus", type=Path, required=True)
         command.add_argument("--source-census", type=Path, required=True)
@@ -1098,13 +1106,35 @@ def release_main(argv: list[str]) -> int:
                              help="all validation.json files in frozen replay order, including the winner")
     class_eval=commands.add_parser("evaluate-classes",help="check frozen class readings and source roles in Lean")
     class_inputs(class_eval)
-    class_eval.add_argument("--entry",nargs=2,action="append",required=True,metavar=("REPORT","SHA256"))
-    class_eval.add_argument("--updates",nargs=2,action="append",default=[],metavar=("REPORT","SHA256"))
+    for cmd in (class_eval,npackage):
+        cmd.add_argument("--entry",nargs=2,action="append",required=True,metavar=("REPORT","SHA256"))
+        cmd.add_argument("--updates",nargs=2,action="append",default=[],metavar=("REPORT","SHA256"))
     class_eval.add_argument("--proof-policy",nargs=4,metavar=("CACHE","CACHE_SHA256","POLICY","POLICY_SHA256"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
 
+        if args.command in ("package-noun-models","recover-noun-parent"):
+            from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+            with acquire_resource_lease(ResourceLane.VALIDATION,cpu_slots=1,memory_mb=6100,
+                                        child_process_slots=0,timeout=600):
+                import torch
+                torch.set_num_threads(1)
+                _,partitions=uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
+                    inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
+                if args.command=="recover-noun-parent":
+                    result=pairs.recover_noun_parent(args.pairs,manifest_sha256=args.pairs_sha256,
+                        partitions=partitions,snapshot=args.snapshot,snapshot_sha256=args.snapshot_sha256,
+                        checkpoint_sha256=args.checkpoint_sha256,out=args.out,**noun_options())
+                    print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),
+                                      "entries":len(result["entries"]),"parent":result["entries"][-1]},sort_keys=True))
+                    return 0
+                result=pairs.package_noun_models(args.pairs,manifest_sha256=args.pairs_sha256,
+                    partitions=partitions,models=[(Path(p),pin) for p,pin in args.entry],
+                    updates=[(Path(p),pin) for p,pin in args.updates],release=args.release,
+                    source_milestone=args.source_milestone,out=args.out,**noun_options())
+                print(json.dumps(result,sort_keys=True))
+                return 0
         if args.command == "stage-snapshot":
             from scripts.ops.legal_ir.backup_autoformalization_progress import stage_snapshot
             with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=3900,

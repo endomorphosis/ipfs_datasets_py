@@ -8270,3 +8270,374 @@ def train_noun_model(directory,*,manifest_sha256,partitions,out,hidden=8,epochs=
     return _fit_copy(train,valid,batches,_noun_examples(valid),manifest_sha256=manifest_sha256,out=out,
         hidden=hidden,epochs=epochs,seed=seed,parent_report=parent_report,parent_sha256=parent_sha256,
         schedule=schedule,schema=_NOUN_FIT,evaluate=_noun_metrics,alphabet_check=manifest_sha256)
+
+
+def _noun_lineup(directory, manifest_sha256, partitions, models, updates, local):
+    """Prove participation before evaluation or recovery. Never read the protected split files."""
+    import torch
+    from . import uscode_proof_feedback as feedback
+
+    require(torch.get_num_threads()==1 and models and len(models)+3*len(updates)<=24
+            and len({pin for _,pin in [*models,*updates]})==len(models)+len(updates),"bounded noun roster")
+    def read(split):
+        return read_noun_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,split=split,
+                               operation=_OPERATIONS[split])
+    train,valid=read("train"),read("validation")
+    frames=feedback._noun_evidence(directory,manifest_sha256,local,train,valid)
+    parents,replays=_fit_roster(models,manifest_sha256,train,valid,scheme={_NOUN_FIT},
+        stages_for=lambda group,schedule,schema:_noun_schedule(group,schedule),
+        tune_for=lambda group,schema:_noun_examples(group))
+    require(all(r["alphabet_check"]==manifest_sha256 for r in parents.values()),"different noun alphabet")
+    for path,digest in updates:
+        matched=feedback._reopen_witnesses(path,digest,frames=frames,local=local,manifest_sha256=manifest_sha256,
+                                           train=train,validation=valid,parents=parents,quantities=False,nouns=True)
+        replays.extend((*entry,digest) for entry in matched)
+    return read,train,valid,parents,replays
+
+
+def _noun_binding(m):
+    """Exclude process and path pins which can change on another worker. Retain all content commitments."""
+    require(m["schema"]==_NOUN_COHORT and set(m["files"])==set(_OPERATIONS)
+            and m["independent_review_required"] is m["meaning_selected"] is False,"different noun population")
+    return sha(wire({k:m[k] for k in ("schema","partitions","counts","files","decisions","observed_sha256",
+        "source_archive_sha256","exposure_titles","near_duplicate_threshold","dependencies","target","unit")}))
+
+
+def _noun_candidate(folder, desc, name, *, parent, evidence=None):
+    """Only read a predeclared direct member. A report cannot nominate an arbitrary host path."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as copy
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+
+    file=(folder/"candidate.json").absolute()
+    require(set(desc)=={"path","schema","sha256"} and desc["path"]==str(file), "foreign checkpoint path")
+    raw=copy._read(file)
+    require(sha(raw)==desc["sha256"],"different candidate bytes")
+    obj=copy._json(raw)
+    require(raw==copy._raw(obj),"noncanonical candidate")
+    t=obj["training"]
+    fields=dict(kind="paired_copy",family="noun",schema=t["schema"],state_sha256=t["final_state_sha256"],
+                pairs_sha256=t["training_pairs_sha256"])
+    if parent:
+        fields["parent_sha256"]=parent
+    require(fields["schema"]==desc["schema"] and parent==t.get("parent",{}).get("artifact_sha256",
+            t.get("parent_sha256")), "untracked candidate lineage")
+    if evidence:
+        require(t["schema"]==feedback.SCHEMA and t["evidence_sha256"]==evidence and parent
+                and t["evaluation_used_for_updates"] is False and t["authority"] is False, "feedback scope differs")
+        fields["evidence_sha256"]=evidence
+    else:
+        require(t["schema"]==(aligned.SCHEMA if parent else copy.SCHEMA)
+                and t["training_source_bodies_persisted"] is False and not t["lexical_lineage"]["present"]
+                and not t["tuning_used_for_fit_or_selection"], "unsupported fit export")
+    require(not re.search(rb"/(?:home|root|tmp|Users|dev/shm|var/tmp)/|PRIVATE KEY|Bearer |(?:hf|gh[pousr])_[a-zA-Z0-9]{10}",raw),
+            "nonportable candidate")
+    return source._snapshot_name(name),raw,fields
+
+
+def _noun_artifact_paths(models,updates):
+    """Check location and parent references before opening descriptors with the shared numerical loader."""
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    from . import uscode_proof_feedback as feedback
+
+    require(models and len(models)+3*len(updates)<=24, "bounded noun enrollment")
+    parents={}
+    def read(path,pin):
+        require(path.name=="report.json" and custody._canonical(path).stat().st_size<=2<<20,
+                "unexpected noun training report")
+        report=feedback._pinned(path,pin)
+        require(report["parent"] in parents if report["parent"] is not None else report["parent_checkpoint"] is None,
+                "missing enrolled parent")
+        require(report["parent_checkpoint"]==parents.get(report["parent"]), "wrong enrolled descriptor")
+        return report
+    for path,pin in models:
+        report=read(path,pin)
+        require(report["schema"]==_NOUN_FIT and 0<len(report["stages"])<=32 and pin not in parents
+                and report["checkpoint"]==report["stages"][-1]["checkpoint"],"unrecognized noun fit")
+        for i,stage in enumerate(report["stages"]):
+            expected=custody._canonical(path.parent/f"stage-{i}"/"candidate.json")
+            require(stage["checkpoint"]["path"]==str(expected),"foreign noun checkpoint path")
+        parents[pin]=report["checkpoint"]
+    for path,pin in updates:
+        report=read(path,pin)
+        require(report["schema"]==feedback._NOUN_UPDATE and set(report["arms"])=={"matched","checked","half"}
+                and report["parent"] in parents,"incomplete noun update")
+        for arm,record in report["arms"].items():
+            expected=custody._canonical(path.parent/arm/"candidate.json")
+            require(record["checkpoint"]["path"]==str(expected),"foreign feedback checkpoint path")
+
+
+def _noun_fit_release(loaded,tune,vocab):
+    """Bound the exact vocabulary and regenerate every variable string in tuning diagnostics."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as copy
+
+    t=loaded["training"]
+    require(loaded["config"]["vocabulary"]==list(copy.SPECIAL)+sorted(vocab)
+            and t["tuning_pairs_sha256"]==copy._sha(copy._raw(tune)), "changed export alphabet or tuning")
+    regenerated=copy._report(loaded["model"],copy.legacy._pairs(tune),loaded["config"])
+    require(wire(t["tuning"])==wire(regenerated),"different tuning forecast")
+
+
+def _noun_feedback_release(t):
+    """Feedback records have no source fields. Accept only training numbers and closed algorithm identities."""
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+
+    metrics={"choice_probability_by_control","comparisons","correctly_ranked","mean_margin_by_control","mean_reward"}
+    fields={"schema","implementation","parent_config","provider_calls","download_calls","new_vocabulary","authority",
+            "training_pairs_sha256","parent_weights_sha256","parent_sha256","evidence_sha256","update",
+            "evaluation_used_for_updates","final_state_sha256","updates"}
+    if t["update"]=="matched_weight_interpolation":
+        fields.update(("control","treatment","coefficient"))
+    else:
+        fields.update(("choices_sha256","choices","train_count","epochs","learning_rate","reward_weight","seed",
+            "max_seconds","torch","optimizer","gradient_clip","copy_dropout","initial","final","history",
+            "schedule_sha256","maximum_gradient_norm","seconds"))
+        require(t["update"]=="same_pairs_aligned_expected_pairwise_reward" and t["optimizer"]=="fresh_adam"
+                and t["torch"]==str(torch.__version__) and set(t["initial"])==set(t["final"])==metrics
+                and len(t["history"])==t["epochs"] and all(set(x)=={"epoch","tokens","aligned_loss","expected_reward"}
+                                                           for x in t["history"]), "foreign feedback diagnostics")
+    def numeric(x):
+        if isinstance(x,list):
+            return all(map(numeric,x))
+        if isinstance(x,dict):
+            return all(type(v) in (int,float) or (isinstance(v,list) and all(type(s) in (int,float) for s in v))
+                       for v in x.values())
+        return type(x) in (bool,int,float)
+    require(set(t)==fields and t["implementation"]==feedback._producer() and all(
+            numeric(v) or (type(v) is str and re.fullmatch("[0-9a-f]{64}",v)) for k,v in t.items() if k not in
+            ("schema","implementation","torch","optimizer","update")), "unexportable feedback metadata")
+
+
+def package_noun_models(directory, *, manifest_sha256, partitions, models, updates=(), out,
+                        release, source_milestone, **local):
+    """Recheck every requested fit and all its matched arms. Produce a local, deterministic model snapshot."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+    from . import uscode_proof_feedback as feedback
+
+    _noun_artifact_paths(models,updates)
+    _,train,valid,parents,replays=_noun_lineup(directory,manifest_sha256,partitions,models,updates,local)
+    m=feedback._pinned(directory/"manifest.json",manifest_sha256)
+    evidence=local["nominals_sha256"]
+    groups=_definition_batches(train)
+    roster,shards,vocabularies=[],[],{}
+    tune=_noun_examples(valid[:8])
+    for i,(path,pin) in enumerate(models):
+        row=parents[pin]
+        parent=row["parent"]
+        label=f"fit-{i:02}"
+        vocab=set(vocabularies[parent]) if parent else set()
+        previous=row["parent_checkpoint"]["sha256"] if parent else None
+        members=[]
+        require(row["schedule"] in ("once","uniform","relations") and re.fullmatch("[0-9a-f]{64}",row["producer"]),
+                "unrecognized noun schedule or producer")
+        for j,stage in enumerate(row["stages"]):
+            folder=path.parent/f"stage-{j}"
+            desc=stage["checkpoint"]
+            name,raw,meta=_noun_candidate(folder,desc,f"{label}/stage-{j}/candidate.json",parent=previous)
+            loaded=aligned._load_parent(desc)
+            batch=_noun_schedule(groups[j],row["schedule"])
+            vocab.update(t for pair in batch for role in ("source","target") for t in pair[role].split())
+            _noun_fit_release(loaded,tune,vocab)
+            require(loaded["training"]["seed"]==row["seed"]+j,"changed training seed")
+            members.append((name,raw,dict(meta,hidden_size=loaded["config"]["hidden_size"],local_report_sha256=pin)))
+            previous=desc["sha256"]
+        vocabularies[pin]=vocab
+        shards.append((label,sorted(members)))
+        roster.append(dict(role="fit",report_sha256=pin,parent_report_sha256=parent,
+                           stages=[stage["checkpoint"]["sha256"] for stage in row["stages"]],
+                           schedule=row["schedule"],producer_sha256=row["producer"]))
+    for i,(path,pin) in enumerate(updates):
+        label=f"feedback-{i:02}"
+        row=feedback._pinned(path,pin)
+        members=[]
+        parent=parents[row["parent"]]
+        pins={}
+        for arm,record in sorted(row["arms"].items()):
+            desc=record["checkpoint"]
+            name,raw,meta=_noun_candidate(path.parent/arm,desc,f"{label}/{arm}/candidate.json",
+                                         parent=parent["checkpoint"]["sha256"],evidence=evidence)
+            _noun_feedback_release(json.loads(raw)["training"])
+            members.append((name,raw,dict(meta,hidden_size=parent["hidden"],local_report_sha256=pin,role=arm)))
+            pins[arm]=desc["sha256"]
+        shards.append((label,members))
+        roster.append(dict(role="feedback",report_sha256=pin,parent_report_sha256=row["parent"],arms=pins,
+                           comparisons=row["comparisons"],certificates_sha256=row["certificates_sha256"]))
+    validation={}
+    for path,loaded,report,_ in replays:
+        scores=_fit_replay(path,loaded,report,valid,_noun_metrics)
+        validation[report["checkpoint"]["sha256"]]=_noun_validation_pin(scores)
+    require(all(file_sha(path)==digest for path,digest in [*models,*updates])
+            and file_sha(local["nominals"]/"receipt.json")==evidence, "changed model roster")
+    header=dict(selection={},roster=roster,validation_sha256=validation,cohort_sha256=manifest_sha256,
+        population_sha256=_noun_binding(m),nominal_receipt_sha256=evidence,
+        observed_sha256=m["observed_sha256"],source_archive_sha256=m["source_archive_sha256"],
+        weights_only=True,canary_read=False,holdout_read=False,meaning_selected=False)
+    return source._write_snapshot_release(out,kind="model",header=header,release=release,
+        source_milestone=source_milestone,shards=shards,description="""# U.S. Code open noun hypotheses
+
+This research snapshot preserves the explicitly enrolled paired-copy fits
+and their matched feedback experiments. No default or legal reading was
+selected. The supervised targets are deterministic hypotheses. Every
+training comparison uses a fixed outer predicate on nonempty bearers.
+The scope is local. The feedback score does not prove legal equivalence.
+
+Use restore-snapshot with the exact manifest digest and select individual
+checkpoints by SHA-256. The roster uses original report digests, without
+machine-specific paths. Control, checked and half-weight states share
+an aligned parent. The shared loader restores tensors and a trainable
+continuation starts new optimizer moments. Tuning observations are included.
+Canary and holdout data are excluded from training and model selection.
+
+Source credit goes to the Office of the Law Revision Counsel of the
+United States House of Representatives, USLM 119-102. Preserve the
+applicable notices and all input rights.""")
+
+
+def _noun_resume_chain(index, checkpoint):
+    """Choose one complete supervised branch by content. No score- or order-based selection."""
+    require(index["canary_read"] is index["holdout_read"] is index["meaning_selected"] is False
+            and index["weights_only"] is True and not index["selection"], "unsupported recovery scope")
+    rows, finals, seen, forecasts = {}, {}, set(), set()
+    roster=index["roster"]
+    require(0<len(roster)<=24,"unexpected noun model roster")
+    for row in roster:
+        report,parent=row["report_sha256"],row["parent_report_sha256"]
+        require(re.fullmatch("[0-9a-f]{64}",report) and report not in rows
+                and (parent is None or parent in rows and rows[parent]["role"]=="fit"),
+                "missing or repeated reported fit")
+        rows[report]=row
+        before=rows[parent]["stages"][-1] if parent else None
+        if row["role"]=="fit":
+            sequence=row["stages"]
+            require(sequence and row["schedule"] in ("once","uniform","relations"),"incomplete supervised fit")
+            finals[sequence[-1]]=report
+            entries=[(k,None) for k in sequence]
+            forecasts.add(sequence[-1])
+        else:
+            require(row["role"]=="feedback" and parent and set(row["arms"])=={"matched","checked","half"},
+                    "incomplete feedback enrollment")
+            entries=[(k,arm) for arm,k in row["arms"].items()]
+            forecasts.update(row["arms"].values())
+        for key,arm in entries:
+            rec=index["checkpoints"].get(key)
+            require(rec and key not in seen and key==rec["sha256"] and rec["family"]=="noun"
+                    and rec["kind"]=="paired_copy" and rec.get("role")==arm and rec["local_report_sha256"]==report
+                    and rec.get("parent_sha256")==before and rec.get("evidence_sha256")==
+                    (index["nominal_receipt_sha256"] if arm else None), "inconsistent noun stage lineage")
+            seen.add(key)
+            if not arm:
+                before=key
+    require(set(index["checkpoints"])==seen and set(index["validation_sha256"])==forecasts,
+            "partial noun enrollment")
+    require(checkpoint in finals,"continuation needs a final supervised state")
+    chain=[]
+    current=finals[checkpoint]
+    while current:
+        chain.append(rows[current])
+        current=rows[current]["parent_report_sha256"]
+    return list(reversed(chain))
+
+
+def _noun_validation_pin(forecast):
+    return sha(wire({k:forecast[k] for k in ("counts","predictions","weights","teacher_forced")}))
+
+
+def _recover_noun_fit(base, index, row, batches, valid, *, stage, dest, previous,
+                      manifest_sha256, snapshot_sha256, train_count):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+
+    stages=[]
+    tune=_noun_examples(valid[:8])
+    epochs=seed=width=None
+    require(len(batches)==len(row["stages"]), "recovery stage count")
+    for i,(key,batch) in enumerate(zip(row["stages"],batches,strict=True)):
+        record=index["checkpoints"][key]
+        payload=source._snapshot_read(base,record["path"],record)
+        rel=f"stage-{i}/candidate.json"
+        source._snapshot_write(stage/rel,payload)
+        desc=dict(schema=record["schema"],path=str(dest/rel),sha256=key)
+        loaded=aligned._load_parent(dict(desc,path=str(stage/rel)))
+        t,config=loaded["training"],loaded["config"]
+        if i==0:
+            epochs,seed,width=t["epochs_completed"],t["seed"],config["hidden_size"]
+        require(t["training_pairs_sha256"]==aligned._sha(aligned._raw(batch))==record["pairs_sha256"]
+                and t["tuning_pairs_sha256"]==aligned._sha(aligned._raw(tune))
+                and t["seed"]==seed+i and t["epochs_completed"]==epochs
+                and config["hidden_size"]==width==record["hidden_size"] and config["copy_dropout"]==0.2
+                and t["final_state_sha256"]==record["state_sha256"]
+                and t.get("parent",{}).get("artifact_sha256")==record.get("parent_sha256"),
+                "different reconstruction population or weights")
+        obs=dict(checkpoint=desc,readings=len(batch)//2,weights=t["final_state_sha256"],
+                 seconds=t["training_seconds"],steps=t["optimizer_steps"],loss_first=t["training_loss"][0],
+                 loss_last=t["training_loss"][-1])
+        source._snapshot_write(stage/f"stage-{i}.json",wire(obs))
+        stages.append(obs)
+    design=dict(schema=_NOUN_FIT,manifest_sha256=manifest_sha256,alphabet_check=manifest_sha256,
+        hidden=width,seed=seed,epochs_per_stage=epochs,copy_dropout=0.2,schedule=row["schedule"],
+        train_readings=train_count,validation_readings=len(valid),training_exposures_per_epoch=sum(map(len,batches))//2,
+        inputs=[index["checkpoints"][k]["pairs_sha256"] for k in row["stages"]],tune=t["tuning_pairs_sha256"],
+        parent=previous["local_report_sha256"] if previous else None,
+        parent_checkpoint=previous["checkpoint"] if previous else None,
+        producer=row["producer_sha256"],recovery_producer=file_sha(Path(__file__)),
+        restored_from=snapshot_sha256,original_report_sha256=row["report_sha256"],
+        training_executed_during_restore=False,optimizer_state_restored=False,validation_used_for_gradients=False,
+        canary_read=False,holdout_read=False,meaning_selected=False,provider_calls=0,**_LIMITS)
+    source._snapshot_write(stage/"design.json",wire(design))
+    scores=_noun_metrics(loaded,valid)
+    require(_noun_validation_pin(scores)==index["validation_sha256"][key],"different recovered forecasts")
+    source._snapshot_write(stage/"validation.json",wire(scores))
+    evaluation={k:v for k,v in scores.items() if k!="predictions"} | {"sha256":sha(wire(scores))}
+    report=dict(design,stages=stages,design_sha256=sha(wire(design)),steps=sum(s["steps"] for s in stages),
+        weights=stages[-1]["weights"],checkpoint=desc,parameters=sum(v.numel() for v in loaded["model"].parameters()),
+        arms={"validation":evaluation},total_seconds=None,training_stage_seconds=None)
+    source._snapshot_write(stage/"report.json",wire(report))
+    return dict(original_report_sha256=row["report_sha256"],local_report_sha256=sha(wire(report)),checkpoint=desc,
+                report=str(dest/"report.json"),weights=report["weights"])
+
+
+def recover_noun_parent(directory, *, manifest_sha256, partitions, snapshot, snapshot_sha256,
+                        checkpoint_sha256, out, **local):
+    """Make local derivative reports for a verified supervised lineage. Never resume optimizer moments."""
+    import torch
+    from tempfile import TemporaryDirectory
+    from . import uscode_proof_feedback as feedback
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    require(torch.get_num_threads()==1,"single-threaded recovery")
+    dest=custody._canonical(out,existing=False)
+    parent=custody._canonical(dest.parent,directory=True)
+    require(not dest.exists(),"new recovery directory required")
+    base,header,index,_=source._snapshot_plan(snapshot,snapshot_sha256)
+    require(header["kind"]=="model" and "roster" in index, "expected enrolled model snapshot")
+    chain=_noun_resume_chain(index,checkpoint_sha256)
+    cohort=feedback._pinned(directory/"manifest.json",manifest_sha256)
+    require(index["population_sha256"]==_noun_binding(cohort)
+            and index["observed_sha256"]==cohort["observed_sha256"]
+            and index["source_archive_sha256"]==cohort["source_archive_sha256"], "changed local noun content")
+    train,valid=[read_noun_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                    split=k,operation=_OPERATIONS[k]) for k in ("train","validation")]
+    feedback._noun_evidence(directory,manifest_sha256,local,train,valid)
+    batches=_definition_batches(train)
+    entries=[]
+    with TemporaryDirectory(prefix=".uslm-noun-recovery-",dir=parent) as tmp:
+        stage=Path(tmp)/"verified"
+        stage.mkdir(mode=0o700)
+        for i,row in enumerate(chain):
+            name=f"fit-{i:02}"
+            entries.append(_recover_noun_fit(base,index,row,[_noun_schedule(b,row["schedule"]) for b in batches],
+                valid,stage=stage/name,dest=dest/name,previous=entries[-1] if entries else None,
+                manifest_sha256=manifest_sha256,snapshot_sha256=snapshot_sha256,train_count=len(train)))
+        require(file_sha(directory/"manifest.json")==manifest_sha256 and file_sha(base/"manifest.json")==snapshot_sha256
+                and file_sha(local["nominals"]/"receipt.json")==local["nominals_sha256"], "changed noun resume inputs")
+        receipt=dict(schema="legal-uslm-recovered-noun-fits/v1",snapshot=snapshot_sha256,
+            checkpoint=checkpoint_sha256,original_cohort=index["cohort_sha256"],local_cohort=manifest_sha256,
+            original_nominals=index["nominal_receipt_sha256"],local_nominals=local["nominals_sha256"],
+            population_sha256=index["population_sha256"],entries=entries,training_executed=False,
+            optimizer_state_restored=False,meaning_selected=False,canary_read=False,holdout_read=False,**_LIMITS)
+        source._snapshot_write(stage/"receipt.json",wire(receipt))
+        for folder in sorted({p.parent for p in stage.rglob("*")},reverse=True):
+            custody._fsync_directory(folder)
+        custody._noreplace(stage,dest)
+        custody._fsync_directory(parent)
+    return receipt

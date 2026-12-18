@@ -4881,6 +4881,73 @@ count. The checked arm increased mean training reward from 0.86011 to
 the control and the blend. Report these as two distinct development
 comparisons. The higher reward does not establish a general improvement.
 
+### Sharing exact noun checkpoints between workers
+
+Use the same ground arrays and enrollment from the two examples above.
+The directory argument to `stage-snapshot` is a sealed release. Each
+submission must have its own immutable name. All runs in an enrollment
+must be complete and all parents must precede their children. The
+publisher checks for identical prior bytes and refuses a conflicting
+release. It never promotes a model. Use a release per qualifying
+milestone and keep failures in the shared experiment inventory.
+
+```bash
+"${usc[@]}" package-noun-models "${noun_pairs[@]}" "${ground[@]}" \
+  --nominals "$WORK/nominals" --nominals-sha256 "$(file_pin "$WORK/nominals/receipt.json")" \
+  "${noun_runs[@]}" "${noun_updates[@]}" --source-milestone "$SOURCE_COMMIT" \
+  --release "$RELEASE" --out "$WORK/model-export"
+manifest=$(file_pin "$WORK/model-export/manifest.json")
+"${usc[@]}" stage-snapshot --snapshot "$WORK/model-export" \
+  --manifest-sha256 "$manifest" --release "$RELEASE" --outbox "$OUTBOX"
+```
+
+The local staging command leaves publication to the existing outbox
+owner. Verify the published receipt and the bytes read back at its
+immutable revision. A ready request alone does not establish publication.
+The [first complete feedback bundle](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/0d95e0a5a4f0da517cb9a97300aadfeab2c973b6/releases/20261218-uslm-119-102-nouns-feedback-fbd8e943)
+has 20 fit states, four matched or checked updates and two half-weight
+states. All 26 loaded from the published bytes. The 16 final states
+matched all validation predictions, counts and both losses.
+
+After downloading the release directory at that revision to
+`$DOWNLOADED`, use the following commands on the receiving worker.
+First restore or rebuild the inputs and prepare the same excluded
+population locally. Keep the independently recorded digest of each
+local Lean run. Local receipt digests can change across runs. The
+input inventory, split assignments, exclusion decisions, checked
+observations and pair digests must still match.
+
+```bash
+manifest=48eddcf8c488daa7e15b673e13bb78ca2be88fd72c201e1afc988bfd430eac24
+parent=3fd003ac58b86403b034d98934d218823b925391abfc95f4fada02335e7b2892
+"${usc[@]}" restore-snapshot --snapshot "$DOWNLOADED" \
+  --manifest-sha256 "$manifest" --out "$WORK/restored-models"
+"${usc[@]}" recover-noun-parent "${noun_pairs[@]}" "${ground[@]}" \
+  --nominals "$WORK/nominals" --nominals-sha256 "$(file_pin "$WORK/nominals/receipt.json")" \
+  --snapshot "$WORK/restored-models" --snapshot-sha256 "$manifest" \
+  --checkpoint-sha256 "$parent" --out "$WORK/recovered"
+report="$WORK/recovered/fit-02/report.json"
+"${usc[@]}" fit-nouns "${noun_pairs[@]}" --hidden 32 --epochs 3 \
+  --schedule relations --seed 1759 --parent-report "$report" \
+  --parent-sha256 "$(file_pin "$report")" --out "$WORK/continued"
+```
+
+Only the final stage of a supervised fit can start the aligned
+trainer. The shared inference loader also accepts checked or blended
+states against their exact parent. New local reports link to the
+original report hashes. Their paths and replay timings differ. Use
+the ordered entries in the recovery receipt when enrolling this
+lineage for another release. Start with an empty output directory
+name and a new optimizer. No held-out split is read by these commands.
+
+On the same host, two isolated checkouts started from the downloaded
+and original fit 10, respectively. They trained 768 steps each. Both
+intermediate and final tensors, loss histories and validation predictions
+were identical. Both had 154/158 exact joint matches. Serialized bytes
+differ in training time and consequently in the previous artifact digest.
+This is one reproducibility check. Keep both reports and count the final
+state once when ranking. Do not pool the two scores.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

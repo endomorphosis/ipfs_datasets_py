@@ -615,7 +615,9 @@
         "noun_prose",
         "prepare_noun_pairs",
         "read_noun_pairs",
-        "train_noun_model"
+        "train_noun_model",
+        "package_noun_models",
+        "recover_noun_parent"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"

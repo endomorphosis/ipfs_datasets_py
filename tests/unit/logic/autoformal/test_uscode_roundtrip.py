@@ -1382,3 +1382,124 @@ def test_noun_packet_escapes_literals_rejects_trailing_syntax_and_requires_both_
     for bad in (term+"\n",term+" by sorry",term.replace(".complement",".definition"),term.replace("the board","")):
         with pytest.raises(ValueError):
             p.parse_noun_term(bad)
+
+
+def test_noun_publication_preflight_refuses_unenrolled_and_foreign_paths(tmp_path):
+    root=tmp_path/"experiment"
+    (root/"stage-0").mkdir(parents=True)
+    path=root/"report.json"
+    artifact=root/"stage-0"/"candidate.json"
+    artifact.write_bytes(b"not loaded in the metadata pass")
+    desc=dict(path=str(artifact),sha256=p.sha(artifact.read_bytes()),schema="stage")
+    report=dict(parent=None,parent_checkpoint=None,checkpoint=desc,stages=[{"checkpoint":desc}],schema=p._NOUN_FIT)
+    def check(r,repeat=1):
+        data=p.wire(r)
+        path.write_bytes(data)
+        p._noun_artifact_paths([(path,p.sha(data))]*repeat,[])
+    check(report)
+    with pytest.raises(ValueError,match="enrolled parent"):
+        check(dict(report,parent="4"*64))
+    with pytest.raises(ValueError,match="unrecognized noun fit"):
+        check(report,2)
+    with pytest.raises(ValueError,match="foreign noun"):
+        other=dict(desc,path=str(tmp_path/"host"))
+        check(dict(report,checkpoint=other,stages=[dict(checkpoint=other)]))
+    with pytest.raises(ValueError,match="unrecognized noun fit"):
+        check(dict(report,stages=[]))
+
+
+def test_portable_noun_population_elides_only_local_execution_pins():
+    from copy import deepcopy
+    m=dict(schema=p._NOUN_COHORT,files={k:{"sha256":"a"*64,"rows":1} for k in p._OPERATIONS},
+           source_archive_sha256="c"*64,observed_sha256="d"*64,decisions="f"*64,dependencies={"x":"p"},
+           counts={},partitions={"group_count":1},parents={"nominals_sha256":"e"*64},target="conditional",
+           unit="occurrence",exposure_titles=["t"],near_duplicate_threshold=.82,producer="r",
+           independent_review_required=False,meaning_selected=False)
+    expected=p._noun_binding(m)
+    assert p._noun_binding(dict(m,producer="other",parents={"nominals_sha256":"2"*64}))==expected
+    for k in ("source_archive_sha256","observed_sha256","decisions","dependencies","partitions","target",
+              "unit","exposure_titles","near_duplicate_threshold"):
+        assert p._noun_binding(dict(m,**{k:"changed"}))!=expected
+    for k in p._OPERATIONS:
+        changed=deepcopy(m)
+        changed["files"][k]["sha256"]="7"*64
+        assert p._noun_binding(changed)!=expected
+    with pytest.raises(ValueError):
+        p._noun_binding(dict(m,meaning_selected=True))
+
+
+def test_noun_export_checks_lineage_before_copying_any_bytes(tmp_path):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy as copy
+    artifact=tmp_path/"candidate.json"
+    t=dict(schema=copy.SCHEMA,final_state_sha256="a"*64,training_pairs_sha256="b"*64,
+           training_source_bodies_persisted=False,lexical_lineage={"present":False},tuning_used_for_fit_or_selection=False)
+    def bind(x,**kwargs):
+        data=copy._raw({"training":x})
+        artifact.write_bytes(data)
+        d=dict(path=str(artifact),sha256=p.sha(data),schema=copy.SCHEMA)
+        return p._noun_candidate(tmp_path,d,"fit-00/stage-0/candidate.json",**kwargs)
+    name,raw,fields=bind(t,parent=None)
+    assert json.loads(raw)["training"]==t and fields["family"]=="noun" and fields["kind"]=="paired_copy"
+    assert "parent_sha256" not in fields
+    with pytest.raises(ValueError,match="untracked"):
+        bind(t,parent="e"*64)
+    with pytest.raises(ValueError,match="nonportable"):
+        bind(dict(t,note="/tmp/local"),parent=None)
+    with pytest.raises(ValueError,match="unsupported"):
+        bind(dict(t,training_source_bodies_persisted=True),parent=None)
+    with pytest.raises(ValueError,match="unsupported"):
+        bind(dict(t,lexical_lineage={"present":True}),parent=None)
+
+
+def _noun_resume_index():
+    a,b,x,y,z=["%x"%i*64 for i in (1,2,3,4,5)]
+    fit0,fit1,feedback=("a"*64,"b"*64,"c"*64)
+    arms={"matched":x,"checked":y,"half":z}
+    index=dict(weights_only=True,canary_read=False,holdout_read=False,meaning_selected=False,
+               selection={},nominal_receipt_sha256="d"*64,checkpoints={},validation_sha256={},
+               roster=[dict(role="fit",report_sha256=fit0,parent_report_sha256=None,stages=[a],schedule="once"),
+                       dict(role="fit",report_sha256=fit1,parent_report_sha256=fit0,stages=[b],schedule="relations"),
+                       dict(role="feedback",report_sha256=feedback,parent_report_sha256=fit1,arms=arms)])
+    for key,report,parent,arm in [(a,fit0,None,None),(b,fit1,a,None)]+[(v,feedback,b,k) for k,v in arms.items()]:
+        index["checkpoints"][key]=dict(kind="paired_copy",family="noun",local_report_sha256=report,sha256=key,
+            parent_sha256=parent,role=arm,evidence_sha256=index["nominal_receipt_sha256"] if arm else None)
+        index["validation_sha256"][key]="1"*64
+    return index
+
+
+def test_noun_continuation_takes_only_an_explicit_aligned_fit():
+    index=_noun_resume_index()
+    assert p._noun_resume_chain(index,"2"*64)==index["roster"][:2]
+    assert p._noun_resume_chain(index,"1"*64)==index["roster"][:1]
+    for key in ("3","4","5","6"):
+        with pytest.raises(ValueError,match="final supervised"):
+            p._noun_resume_chain(index,key*64)
+    for field in ("holdout_read","meaning_selected","canary_read"):
+        with pytest.raises(ValueError,match="unsupported recovery"):
+            p._noun_resume_chain(dict(index,**{field:True}),"1"*64)
+
+
+@pytest.mark.parametrize("change",["cycle","omitted","orphan","swapped","foreign","proof","parent","duplicate"])
+def test_noun_resume_rejects_replaced_or_orphaned_donors(change):
+    index=_noun_resume_index()
+    frames=index["roster"]
+    entries=index["checkpoints"]
+    if change=="cycle":
+        frames[0]["parent_report_sha256"]=frames[1]["report_sha256"]
+    elif change=="omitted":
+        del frames[2]["arms"]["half"]
+    elif change=="orphan":
+        index["validation_sha256"].pop("4"*64)
+    elif change=="swapped":
+        frames[2]["arms"].update(checked="3"*64,matched="4"*64)
+    elif change=="foreign":
+        entries["1"*64]["family"]="class"
+    elif change=="proof":
+        entries["4"*64]["evidence_sha256"]="f"*64
+    elif change=="parent":
+        entries["5"*64]["parent_sha256"]="1"*64
+    else:
+        frames[1]["stages"].append("2"*64)
+    with pytest.raises(ValueError):
+        p._noun_resume_chain(index,"2"*64)

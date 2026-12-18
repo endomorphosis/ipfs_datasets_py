@@ -345,6 +345,12 @@ to check the recorded theorem set and book views using new local objects.
 to compare against the first matched 239-object run without executing Lean.
 Keep the source rebuild separate from rederiving projections in a newer checkout.
 
+[Share and recover noun checkpoints](guides/uscode_source_coordinates.md#sharing-exact-noun-checkpoints-between-workers)
+with `package-noun-models`, `stage-snapshot`, `restore-snapshot` and
+`recover-noun-parent`. Both copies of the restart produced identical
+tensors after all 768 updates. Retain the two original report digests
+and use a single copy of that weight state in model selection.
+
 [Train the noun constructor](guides/uscode_source_coordinates.md#learning-noun-alternatives-in-both-directions)
 using `noun-pairs` and `fit-nouns` on the frozen split. Keep all fits
 and the proof receipt together. The ten fits reached 153/158 joint
