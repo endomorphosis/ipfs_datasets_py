@@ -1,5 +1,17 @@
 # Current handoff
 
+## Compare typed proof feedback on cloned state
+
+The research runner compares an untouched clone, verified typed feedback,
+and a control that exchanges the primary target distributions of one pair
+of distinct samples. All other targets stay fixed. The report retains the
+baseline gain and requires improvement over both controls and the existing
+guardrails before recording benefit. The research receipt grants no
+production write authority.
+
+The local qualification uses authored proof records and cloned state. It
+also checks the existing legacy controls and production write refusals.
+
 ## Rebuild the normal V12 evaluation identity
 
 The parent verifier derives the held-out evaluation configuration and
