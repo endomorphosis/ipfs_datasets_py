@@ -903,13 +903,7 @@ def validate_negative_subject_comparison(report, requests, *, toolchain):
 # Keep the interval declaration, the typed LTL expansion and the strict
 # native TDFOL rendering separate. The only new interpretation maps nullary
 # atoms to the caller's event trace. No modality follows from an interval.
-_DEADLINE_WINDOW = """def onEvents {E A : Type} (i : Interpretation E A) (trace : DeadlineEventInterpretation) :
-    Interpretation E A :=
-  { i with atom := fun k args t => match args with
-    | [] => trace.occurs k t
-    | _ :: _ => i.atom k args t }
-
-theorem window (p : Nat → Prop) (n t : Nat) :
+_WINDOW_LEMMAS = """theorem window (p : Nat → Prop) (n t : Nat) :
     boundedResponse p n t ↔ ∃ u, t ≤ u ∧ u ≤ t + n ∧ p u := by
   induction n generalizing t with
   | zero =>
@@ -945,7 +939,16 @@ theorem endpoints (n t : Nat) :
   intro h
   obtain ⟨u, _, hi, hu⟩ := (window _ n t).mp h
   have bad : t + n + 1 ≤ t + n := hu ▸ hi
-  exact Nat.not_succ_le_self (t + n) bad
+  exact Nat.not_succ_le_self (t + n) bad"""
+
+
+_DEADLINE_WINDOW = """def onEvents {E A : Type} (i : Interpretation E A) (trace : DeadlineEventInterpretation) :
+    Interpretation E A :=
+  { i with atom := fun k args t => match args with
+    | [] => trace.occurs k t
+    | _ :: _ => i.atom k args t }
+
+""" + _WINDOW_LEMMAS + """
 
 theorem preserved {E A : Type} (i : Interpretation E A) (trace : DeadlineEventInterpretation) (origin : Nat) :
     nativeDeadline (onEvents i trace) origin = deadlineNativeLTLProperty trace origin ∧
@@ -1258,7 +1261,194 @@ def validate_ground_deadline_comparison(report, arguments, response_requests, *,
     return True
 
 
-__all__ = ["is_deadline_response_anchor", "deadline_response_source",
+# Arithmetic hypothesis for one printed date and an integer number of days.
+# It leaves the original excluded event, calendar policy and norm untouched.
+_DAY_CONVENTION = {
+    "calendar": "proleptic_gregorian", "epoch": "0001-01-01", "epoch_ordinal": 1,
+    "origin": "printed_date", "tick": "one_civil_day", "lower_inclusive": True,
+    "upper_inclusive": True, "adjustments": "none", "response": "arbitrary_predicate",
+}
+
+_DAY_ARITHMETIC = """def leap (y : Nat) : Bool :=
+  y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+
+def monthLength (y m : Nat) : Nat :=
+  if m = 2 then (if leap y then 29 else 28)
+  else if m = 4 ∨ m = 6 ∨ m = 9 ∨ m = 11 then 30 else 31
+
+def civil (y m d : Nat) : Bool :=
+  1 ≤ y && y ≤ 9999 && 1 ≤ m && m ≤ 12 && 1 ≤ d && d ≤ monthLength y m
+
+def ordinal (y m d : Nat) : Nat :=
+  let a := y - 1
+  let past := a * 365 + a / 4 - a / 100 + a / 400
+  let adjust := if m ≤ 2 then 0 else if leap y then 1 else 2
+  past + ((367 * m - 362) / 12 - adjust) + d
+
+theorem translate (p : Nat → Prop) (n start stop : Nat) (bound : start + n = stop) :
+    boundedResponse p n start ↔ ∃ u, start ≤ u ∧ u ≤ stop ∧ p u := by
+  rw [← bound]
+  exact window p n start"""
+
+
+def _printed_day_row(item, deadline):
+    from datetime import date
+
+    identity = item["request_id"]
+    evidence = deadline.build_deadline_date_evidence(**{
+        k: item[k] for k in ("receipt", "proposal_receipt", "source_text", "document_text", "rule_rows")})
+    matches = [row for row in evidence["observations"] if row["request_id"] == identity]
+    if len(matches) != 1 or matches[0]["request_sha256"] != item["request_sha256"]:
+        raise ValueError("expected one exact printed-date observation")
+    row = matches[0]
+    surface = row["deadline_surface"]
+    n = surface["quantity"]
+    # In v4 the entire event here is exactly "Month D". The literal "May"
+    # also matches the modal-verb scanner. Retain that flag for the caller.
+    reasons = ["unsupported_event_shape"]
+    if row["month_source"]["source_text"] == "May":
+        reasons.insert(0, "ambiguous_unpunctuated_clause_boundary")
+    if (row["status"] != "complete_date_literal" or row["request_status"] != "excluded"
+            or row["boundary_reason_codes"] != reasons
+            or surface["source_unit"] != "day" or type(n) is not int or not 1 <= n <= 999
+            or surface["unit_source"]["source_text"].lower() != ("day" if n == 1 else "days")
+            or any(evidence["authority"].values()) or evidence["model_calls"] != 0):
+        raise ValueError("one valid printed date with plain days and no other boundary issues required")
+    for name in ("date_source", "time_source"):
+        anchor = row[name]
+        if not anchor["document_translation_resolved"] or anchor["document_text"] != anchor["source_text"]:
+            raise ValueError("exact printed day and time text in the original document required")
+    start = row["civil"]
+    upper = date.fromordinal(start["date_ordinal"] + n)
+    return {
+        "request_id": identity, "request_sha256": item["request_sha256"], "request_status": row["request_status"],
+        "boundary_reason_codes": row["boundary_reason_codes"],
+        "date_evidence_sha256": evidence["receipt_sha256"], "source_binding": evidence["source_binding"],
+        "time_source": row["time_source"], "date_source": row["date_source"], "deadline_surface": surface,
+        "days": n, "origin": start, "upper": {"date": upper.isoformat(), "date_ordinal": upper.toordinal()},
+    }
+
+
+def _printed_day_lemma(name, row):
+    start, stop = row["origin"], row["upper"]
+    a, b, n = start["date_ordinal"], stop["date_ordinal"], row["days"]
+    first, last = [" ".join(str(int(x)) for x in obj["date"].split("-")) for obj in (start, stop)]
+    return f"""theorem {name} (p : Nat → Prop) :
+    civil {first} = true ∧ civil {last} = true ∧
+    ordinal {first} = {a} ∧ ordinal {last} = {b} ∧ {a} + {n} = {b} ∧
+    (boundedResponse p {n} {a} ↔ ∃ u, {a} ≤ u ∧ u ≤ {b} ∧ p u) :=
+  ⟨by decide, by decide, by decide, by decide, by decide, translate p {n} {a} {b} (by decide)⟩"""
+
+
+def prepare_printed_day_comparison(requests, *, convention, toolchain):
+    """Check literal-date arithmetic under one explicitly supplied convention.
+
+    Regenerate all date observations. Each result stays bound to an excluded
+    source proposal. The quantified response is abstract. No recurrence,
+    officeholder, calendar adjustment, obligation or legal effect is inferred.
+    """
+    from . import legal_canonical_calendar as calendar
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
+        raise ValueError("explicit version-pinned Lean toolchain required")
+    if (type(convention) is not dict or convention.keys() != _DAY_CONVENTION.keys()
+            or any(type(convention[k]) is not type(v) or convention[k] != v for k, v in _DAY_CONVENTION.items())):
+        raise ValueError("explicit printed-day convention required")
+    if type(requests) not in (tuple, list) or not 0 < len(requests) <= MAX_ROWS:
+        raise ValueError("bounded printed-day request list required")
+    keys = {"receipt", "proposal_receipt", "source_text", "document_text", "rule_rows", "request_id", "request_sha256"}
+    for item in requests:
+        if (type(item) is not dict or set(item) != keys
+                or any(type(item[k]) is not dict for k in ("receipt", "proposal_receipt"))
+                or any(type(item[k]) is not str or not item[k]
+                       for k in ("request_id", "request_sha256", "source_text", "document_text"))
+                or type(item["rule_rows"]) is not list):
+            raise ValueError("complete original printed-day inputs required")
+    try:
+        raw = _json(requests)
+        if len(raw.encode()) > shared.MAX_INPUT_BYTES:
+            raise ValueError("input too large")
+        items = json.loads(raw)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ValueError("bounded finite JSON for printed days required") from error
+    if len({r["request_id"] for r in items}) != len(items):
+        raise ValueError("duplicate printed-day request")
+
+    def current():
+        if _pins() != _IMPORTED_PINS:
+            raise ValueError("source family gate producer changed")
+        return _IMPORTED_PINS | deadline.producer_pins() | calendar.producer_pins()
+
+    pins = current()
+    ns = "LegalSourceFamily.PrintedDays"
+    parts = ["namespace " + ns, deadline.LEAN_BOUNDED_RESPONSE.rstrip(), _WINDOW_LEMMAS, _DAY_ARITHMETIC]
+    goals = [ns + "." + k for k in ("window", "endpoints", "translate")]
+    rows = []
+    for item in items:
+        row = _printed_day_row(item, deadline)
+        name = "day_" + _sha(_json(row))
+        parts.append(_printed_day_lemma(name, row))
+        row["goal"] = ns + "." + name
+        goals.append(row["goal"])
+        rows.append(row)
+    parts.append("end " + ns)
+    parts.extend("#print axioms " + goal for goal in goals)
+    source = "\n\n".join(parts) + "\n"
+    if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source) or pins != current():
+        raise ValueError("unsafe, oversized or changed calendar comparison")
+    return {
+        **_SCOPE, "schema": "legal-printed-day-comparison/v1", "toolchain": toolchain,
+        "input_sha256": _sha(raw), "producer_pins": pins, "convention": dict(_DAY_CONVENTION),
+        "comparisons": rows, "goals": goals, "lean_source": source, "lean_sha256": _sha(source),
+        "backend_executed": False, "legal_authority": False, "legal_deadline_computed": False,
+        "event_occurrence_attested": False,
+        "scope": ("Literal date arithmetic and a symbolic day interval under the supplied convention. "
+                  "All original exclusions remain. No legal start date, adjustment policy or obligation selected."),
+    }
+
+
+def validate_printed_day_comparison(report, requests, *, convention, toolchain):
+    """Reconstruct the original date observations and every checked statement."""
+    expected = prepare_printed_day_comparison(requests, convention=convention, toolchain=toolchain)
+    try:
+        matches = type(report) is dict and _json(report) == _json(expected)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ValueError("bounded finite printed-day comparison required") from error
+    if not matches:
+        raise ValueError("printed-day comparison differs from exact regeneration")
+    return True
+
+
+def recover_printed_day_lean_terms(declaration):
+    """Extract civil interval terms from one exact emitted statement.
+
+    Ignore the opaque theorem suffix. Compare every character with a fresh
+    rendering from the start date and day count. Never run supplied Lean.
+    This checks the shape of a declaration, not its origin or a build.
+    """
+    from datetime import date
+
+    if type(declaration) is not str or not 0 < len(declaration) <= 4096:
+        raise ValueError("one printed-day statement required")
+    match = re.match(
+        r"theorem (day_[0-9a-f]{64}) \(p : Nat → Prop\) :\n"
+        r"    civil ([1-9][0-9]{0,3}) ([1-9][0-9]?) ([1-9][0-9]?) = true ∧ ", declaration)
+    duration = re.search(r"\(boundedResponse p ([1-9][0-9]{0,2}) ", declaration)
+    if not match or not duration:
+        raise ValueError("invalid printed-day statement")
+    start = date(int(match[2]), int(match[3]), int(match[4]))
+    n = int(duration[1])
+    stop = date.fromordinal(start.toordinal() + n)
+    row = {"origin": {"date": start.isoformat(), "date_ordinal": start.toordinal()}, "days": n,
+           "upper": {"date": stop.isoformat(), "date_ordinal": stop.toordinal()}}
+    if _printed_day_lemma(match[1], row) != declaration:
+        raise ValueError("printed-day statement differs from arithmetic")
+    return {"start": start.isoformat(), "days": n, "stop": stop.isoformat()}
+
+
+__all__ = ["recover_printed_day_lean_terms", "prepare_printed_day_comparison", "validate_printed_day_comparison",
+           "is_deadline_response_anchor", "deadline_response_source",
            "prepare_ground_deadline_comparison", "validate_ground_deadline_comparison",
            "recover_deadline_lean_terms", "prepare_deadline_comparison", "validate_deadline_comparison",
            "prepare_negative_subject_comparison", "validate_negative_subject_comparison",

@@ -1417,3 +1417,206 @@ def test_source_window_join_rebuilds_both_branches_before_replay(field):
         report[field] = "a"*64
     with pytest.raises(ValueError, match="regeneration"):
         gate.validate_ground_deadline_comparison(report, query, triple, toolchain=TOOLCHAIN)
+
+
+PRINTED_DAY_HYPOTHESIS = {
+    "calendar": "proleptic_gregorian", "epoch": "0001-01-01", "epoch_ordinal": 1,
+    "origin": "printed_date", "tick": "one_civil_day", "lower_inclusive": True,
+    "upper_inclusive": True, "adjustments": "none", "response": "arbitrary_predicate",
+}
+
+
+def _day_question(literal="December 18, 2025", duration="15 days", uid="q1", prefix="Registry shall submit notice",
+                  suffix=".", index=0):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as proposer
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_occurrence_provenance as occurrence
+
+    text = f"{prefix} not later than {duration} after {literal}{suffix}"
+    document = "📆\n" + text + "\nEnd."
+    receipt = occurrence.build_occurrence_receipt(text, source_id="fixture-" + uid, document_id="section-" + uid,
+                                                  document_text=document, clause_start=2)
+    args = dict(receipt=receipt, proposal_receipt=proposer.propose(text),
+                source_text=text, document_text=document, rule_rows=[])
+    item = deadline.build_deadline_requests(**args)["requests"][index]
+    return dict(args, request_id=item["request_id"], request_sha256=item["request_sha256"])
+
+
+def _day_comparison(*items, convention=None, chain=TOOLCHAIN):
+    return gate.prepare_printed_day_comparison(
+        list(items), convention=PRINTED_DAY_HYPOTHESIS if convention is None else convention, toolchain=chain)
+
+
+@pytest.mark.parametrize("literal,duration,end", [
+    ("January 1, 0001", "1 day", "0001-01-02"),
+    ("October 4, 1582", "1 day", "1582-10-05"),
+    ("February 27, 1900", "2 days", "1900-03-01"),
+    ("February 27, 2000", "2 days", "2000-02-29"),
+    ("December 18, 2025", "15 days", "2026-01-02"),
+    ("January 1, 2024", "365 days", "2024-12-31"),
+    ("March 1, 2099", "365 days", "2100-03-01"),
+    ("May 1, 2024", "999 days", "2027-01-25"),
+    ("December 30, 9999", "1 day", "9999-12-31"),
+])
+def test_printed_window_ordinal_and_compact_intervals(literal, duration, end):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    q = _day_question(literal, duration)
+    before = deepcopy(q)
+    result = _day_comparison(q)
+    assert q == before and deadline.MAX_DEADLINE_TICKS == 30
+    assert result["convention"] == PRINTED_DAY_HYPOTHESIS and result["schema"] == "legal-printed-day-comparison/v1"
+    assert not any(result[k] for k in ("admitted", "formalized", "legal_authority", "proof_authority", "backend_executed",
+                                        "source_semantics_verified", "legal_deadline_computed", "event_occurrence_attested"))
+    row, = result["comparisons"]
+    assert row["request_id"] == q["request_id"] and row["request_status"] == "excluded"
+    expected_reasons = ["unsupported_event_shape"]
+    if literal.startswith("May "):
+        expected_reasons.insert(0, "ambiguous_unpunctuated_clause_boundary")
+    assert row["boundary_reason_codes"] == expected_reasons
+    assert row["date_source"]["source_text"] == literal
+    assert row["upper"]["date"] == end and row["upper"]["date_ordinal"] == row["origin"]["date_ordinal"] + row["days"]
+    assert row["days"] == int(duration.split()[0])
+    assert row["source_binding"] == q["receipt"]["source_binding"]
+    code = result["lean_source"]
+    assert len(code.encode()) < 14000 and "nextTime" not in code and "boundedResponse" in code
+    assert result["lean_sha256"] == hashlib.sha256(code.encode()).hexdigest()
+    assert result["goals"] == [line.split()[-1] for line in code.splitlines() if line.startswith("#print axioms ")]
+    assert len(result["goals"]) == len(set(result["goals"])) == 4
+    assert row["goal"] == result["goals"][-1] and "Registry" not in code
+    assert gate.validate_printed_day_comparison(result, [q], convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+
+
+def test_printed_window_repeated_dates_retain_distinct_target_positions():
+    source = "For records before December 18, 2025, and current on December 18, 2025, Registry shall report"
+    first = _day_question(prefix=source, index=-1)
+    second = _day_question(prefix=source, index=-1, uid="q2")
+    one, two = _day_comparison(first, second)["comparisons"]
+    assert one["origin"] == two["origin"] and one["goal"] != two["goal"]
+    assert one["date_source"]["source_span"]["char_start"] == first["source_text"].rindex("December 18")
+    assert one["request_id"] != two["request_id"]
+    with pytest.raises(ValueError):
+        _day_comparison(first, deepcopy(first))
+
+
+@pytest.mark.parametrize("change", [
+    {"lower_inclusive":1}, {"upper_inclusive":False}, {"epoch_ordinal":True}, {"epoch_ordinal":1.0},
+    {"calendar":"business"}, {"adjustments":"weekends"}, {"tick":"month"}, {"origin":"effective_date"},
+    {"response":"obligation"}, {"owner":"given"}, {"response":{1,2}}, {"response":float("nan")},
+])
+def test_printed_window_requires_typed_explicit_convention(change):
+    with pytest.raises(ValueError, match="convention"):
+        _day_comparison(_day_question(), convention=PRINTED_DAY_HYPOTHESIS | change)
+
+
+@pytest.mark.parametrize("args", [
+    {"literal":"December 31, 9999"}, {"literal":"February 29, 2100"}, {"duration":"2 years"},
+    {"duration":"2 months"}, {"duration":"4 hours"}, {"duration":"1 days"}, {"duration":"2 day"},
+    {"literal":"December 18, 2025-26"}, {"literal":"receipt of notice"},
+    {"literal":"May 4, 2020", "prefix":"(Registry shall submit notice"},
+    {"literal":"May 4, 2020", "prefix":"words "*270},
+    {"prefix":"(" + "Registry shall submit notice"}, {"prefix":("words "*270)},
+])
+def test_printed_window_rejects_invalid_or_other_temporal_domains(args):
+    q = _day_question(**args)
+    with pytest.raises(ValueError):
+        _day_comparison(q)
+
+
+@pytest.mark.parametrize("fault", [
+    "input_hash", "receipt", "position", "order", "extra", "bounded", "deadline", "observation", "year",
+    "malformed", "boundary_reasons", "goal", "output_hash", "authority", "proof", "schema", "operator", "pins", "endpoint",
+])
+def test_printed_window_replay_guards(fault):
+    items = [_day_question(uid="one"), _day_question(literal="April 1, 2020", uid="two")]
+    result = _day_comparison(*items)
+    row = result["comparisons"][0]
+    if fault == "malformed":
+        result["goal"] = object()
+    elif fault == "boundary_reasons":
+        row["boundary_reason_codes"] = []
+    elif fault == "input_hash":
+        items[0]["request_sha256"] = "0"*64
+    elif fault == "receipt":
+        items[0]["receipt"] = items[1]["receipt"]
+    elif fault == "position":
+        items[0]["source_text"] += "."
+    elif fault == "order":
+        items.reverse()
+    elif fault == "extra":
+        items[0]["terms"] = []
+    elif fault == "bounded":
+        items *= gate.MAX_ROWS
+    elif fault == "deadline":
+        row["days"] += 1
+    elif fault == "observation":
+        row["date_source"]["source_text"] = "another date"
+    elif fault == "year":
+        row["origin"]["date"] = "2026-12-18"
+    elif fault == "goal":
+        result["goals"].pop()
+    elif fault == "output_hash":
+        result["lean_sha256"] = "0"*64
+    elif fault == "authority":
+        result["legal_authority"] = 0
+    elif fault == "proof":
+        result["lean_source"] += "\n"
+        result["lean_sha256"] = hashlib.sha256(result["lean_source"].encode()).hexdigest()
+    elif fault == "schema":
+        result["schema"] += "x"
+    elif fault == "operator":
+        result["convention"]["tick"] = "calendar_year"
+    elif fault == "pins":
+        result["producer_pins"] = {}
+    else:
+        row["upper"]["date_ordinal"] += 1
+    with pytest.raises(ValueError):
+        gate.validate_printed_day_comparison(result, items, convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+
+
+def test_printed_window_requires_complete_input_and_version():
+    for args in ([], [None], [{}], [_day_question()]*(gate.MAX_ROWS+1)):
+        with pytest.raises(ValueError):
+            _day_comparison(*args)
+    with pytest.raises(ValueError):
+        _day_comparison(_day_question(), chain="lean:latest")
+
+
+@pytest.mark.parametrize("literal,days,start,stop", [
+    ("January 1, 0001", 1, "0001-01-01", "0001-01-02"),
+    ("December 18, 2025", 15, "2025-12-18", "2026-01-02"),
+    ("February 28, 2000", 1, "2000-02-28", "2000-02-29"),
+    ("May 1, 2024", 999, "2024-05-01", "2027-01-25"),
+    ("December 30, 9999", 1, "9999-12-30", "9999-12-31"),
+])
+def test_printed_day_inverse_ignores_id_and_returns_only_arithmetic(literal, days, start, stop):
+    report = _day_comparison(_day_question(literal, f"{days} day" + ("s" if days != 1 else "")))
+    lemma = next(v for v in report["lean_source"].split("\n\n") if v.startswith("theorem day_"))
+    expected = {"start": start, "days": days, "stop": stop}
+    assert gate.recover_printed_day_lean_terms(lemma) == expected
+    assert gate.recover_printed_day_lean_terms("theorem day_" + "0"*64 + lemma[76:]) == expected
+
+
+@pytest.mark.parametrize("before,after", [
+    ("theorem day_", "def day_"), ("theorem day_", "theorem day_0"),
+    ("civil 2025 12 18", "civil 2025 12 19"), ("civil 2025", "civil 0000"),
+    ("2025 12 18", "2025 2 29"), ("civil 2026 1 2", "civil 2026 1 3"),
+    ("ordinal 2025", "ordinal 2024"), ("ordinal 2026", "ordinal 2027"),
+    ("739603 + 15", "739603 + 14"), ("739618", "739617"),
+    ("boundedResponse p 15", "boundedResponse p 0"), ("boundedResponse p 15", "boundedResponse p 015"),
+    ("boundedResponse p 15", "boundedResponse p 9999"), ("739603 ≤ u", "739603 < u"),
+    ("u ≤ 739618", "u < 739618"), ("∧ p u", "∧ True"), ("by decide", "by sorry"),
+    ("translate p 15", "translate p 16"), ("⟩", "⟩\n"), ("⟩", "⟩\n#eval 3"),
+])
+def test_printed_day_inverse_rejects_drift(before, after):
+    source = _day_comparison(_day_question())["lean_source"]
+    lemma = next(v for v in source.split("\n\n") if v.startswith("theorem day_"))
+    assert before in lemma
+    with pytest.raises(ValueError):
+        gate.recover_printed_day_lean_terms(lemma.replace(before, after, 1))
+
+
+@pytest.mark.parametrize("invalid", [None, {}, 22, b"hello", "theorem day", "1"*4097, ""])
+def test_printed_day_inverse_requires_one_bounded_declaration(invalid):
+    with pytest.raises(ValueError):
+        gate.recover_printed_day_lean_terms(invalid)

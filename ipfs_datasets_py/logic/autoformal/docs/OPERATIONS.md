@@ -22,6 +22,11 @@ training-section lookup with `--with-graph` and `--retrieve-only`.
 Keep the external graph key separate from the corpus entry selector.
 Inspect the pending request before supplying any interpretation.
 
+For [printed dates](guides/uscode_source_coordinates.md#find-a-date-phrase-using-a-section-node),
+inspect the optional `date_evidence` in the passage lookup. Keep all
+event exclusions. Supply the day convention explicitly and verify the
+Lean statement before testing a reverse lookup with external keys.
+
 For [exact training lookups](guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split),
 use the frozen source inventory and partition pins with the local release.
 An empty response preserves the requested population. Do not silently

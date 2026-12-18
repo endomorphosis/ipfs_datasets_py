@@ -466,3 +466,151 @@ def test_qualified_day_evidence_refuses_changed_original_unsupported_issue():
     issue["cue_span"]["char_end"] += 1
     with pytest.raises(ValueError, match="authoritative regeneration"):
         deadline.build_deadline_qualified_unit_evidence(receipt, proposal, source_text=text)
+
+
+PRINTED = "Registry shall submit the report not later than 60 days after December 27, 2020 ."
+
+
+def printed(text=PRINTED, prefix="Préface 𝄞.\n"):
+    document = prefix + text + "\nEnd."
+    receipt, proposals = inputs(text, document_id="doc", document_text=document, clause_start=len(prefix))
+    return dict(receipt=receipt, proposal_receipt=proposals, source_text=text, document_text=document)
+
+
+def test_date_anchor_legacy_comma_cut_keeps_year_outside_excluded_event():
+    args = printed()
+    q, = deadline.build_deadline_requests(**args)["requests"]
+    assert q["event_source"]["source_text"] == "December 27"
+    assert q["status"] == "excluded"
+    assert q["adapter_eligibility"]["boundary_reason_codes"] == ["unsupported_event_shape"]
+    assert all(q["declaration_skeleton"][k] is None for k in MEANINGS)
+    assert PRINTED[q["event_source"]["source_span"]["char_end"]:].startswith(", 2020")
+
+
+@pytest.mark.parametrize("duration", ["60 days", "18 months", "1 year", "30 days", "2 hours", "1 week"])
+def test_date_anchor_recovers_exact_coordinates_and_preserves_exclusions(duration):
+    args = printed(PRINTED.replace("60 days", duration))
+    text, document = args["source_text"], args["document_text"]
+    before = deadline.build_deadline_requests(**args)
+    request, = before["requests"]
+    saved = deepcopy(args)
+    evidence = deadline.build_deadline_date_evidence(**args)
+    assert args == saved and deadline.build_deadline_requests(**args) == before
+    assert evidence["schema"] == "legal-temporal-deadline-date-evidence/v1"
+    assert evidence["deadline_request_inventory_sha256"] == before["receipt_sha256"]
+    assert evidence["source_binding"] == before["source_binding"]
+    assert not any(evidence["authority"].values()) and not evidence["authority"]["deadline_date_computed"]
+    assert not evidence["authority"]["event_reference_resolved"]
+    assert evidence["model_calls"] == 0
+    assert any(k.endswith("/legal_canonical_calendar.py") for k in evidence["producer_pins"])
+    item, = evidence["observations"]
+    assert item["request_id"] == request["request_id"] and item["request_sha256"] == request["request_sha256"]
+    assert item["request_status"] == request["status"] == "excluded"
+    assert item["original_event_source"] == request["event_source"]
+    assert item["boundary_reason_codes"] == request["adapter_eligibility"]["boundary_reason_codes"]
+    assert item["deadline_surface"] == request["deadline_surface"]
+    assert item["status"] == "complete_date_literal"
+    assert item["civil"] == {"date": "2020-12-27", "date_ordinal": 737786}
+    assert not (MEANINGS | {"declaration_skeleton", "due_date", "deadline_ticks"}) & item.keys()
+    for name, phrase in (("month","December"), ("day","27"), ("year","2020"), ("date","December 27, 2020"),
+                         ("time", f"not later than {duration} after December 27, 2020")):
+        observation = item[name + "_source"]
+        a, b = observation["source_span"], observation["document_span"]
+        assert observation["document_translation_resolved"]
+        assert text[a["char_start"]:a["char_end"]] == observation["source_text"] == phrase
+        assert document[b["char_start"]:b["char_end"]] == observation["document_text"] == phrase
+        assert observation["source_observation_id"] and observation["document_observation_id"]
+    replay = deadline.validate_deadline_date_evidence(evidence, **args)
+    assert replay == evidence and replay is not evidence
+    with pytest.raises(ValueError, match="unsupported or excluded deadline request"):
+        deadline.prepare_deadline_interpretation(**args, declaration=declaration(before, text))
+
+
+def test_date_anchor_equal_month_words_different_years_and_invalid_date_stay_distinct():
+    text = ("Not later than 2 days after February 29, 1900, act. "
+            "Not later than 2 days after February 29, 2000, act. "
+            "Not later than 2 days after February 29, 2000, act.")
+    args = printed(text)
+    evidence = deadline.build_deadline_date_evidence(**args)
+    first, second, third = evidence["observations"]
+    assert first["status"] == "invalid_date_literal" and first["civil"] is None
+    assert first["date_source"]["source_text"] == "February 29, 1900"
+    assert second["civil"] == third["civil"] == {"date": "2000-02-29", "date_ordinal": 730179}
+    assert len({m["date_source"]["document_observation_id"] for m in evidence["observations"]}) == 3
+    assert len({m["request_id"] for m in evidence["observations"]}) == 3
+
+
+@pytest.mark.parametrize("tail", [
+    "December 27", "December 27, 20", "December 27, 20201", "December 27, 2020s", "December 27, 2020_",
+    "December 27, 2020/2021", "December 27, 2020-21", "December 27, 2020.5", "December 27, 2020–2021",
+    "December 27, ２０２０", "December 27, 2020β", "December 27,\n2020", "December 27,  2020", "December 27 of 2020",
+    "Dec 27, 2020", "december 27, 2020", "the date December 27, 2020", "December 27 of each year through December 27, 2020",
+    "receipt of notice", "2020-12-27",
+])
+def test_date_anchor_will_not_splice_or_shorten_unsupported_expressions(tail):
+    args = printed(PRINTED.replace("December 27, 2020", tail))
+    assert deadline.build_deadline_date_evidence(**args)["observations"] == []
+
+
+@pytest.mark.parametrize("source", [
+    'The heading says "not later than 2 days after December 27, 2020".',
+    "Submit 2 days after December 27, 2020.",
+    "Submit within 2 days after December 27, 2020.",
+    "Submit not later than 2 business days after December 27, 2020.",
+    "Submit not later than 2 days before December 27, 2020.",
+    "Submit not later than 2 days after December 27. A later year, 2020, is mentioned.",
+])
+def test_date_anchor_requires_exact_parent_proposal_and_duration(source):
+    assert not deadline.build_deadline_date_evidence(**printed(source))["observations"]
+
+
+@pytest.mark.parametrize("mutation", [
+    "year", "status", "ordinal", "offset", "unit", "request", "authority", "pin", "schema", "extra", "drop", "insert",
+])
+def test_date_anchor_resigned_changes_refused(mutation):
+    args = printed()
+    evidence = deadline.build_deadline_date_evidence(**args)
+    item, = evidence["observations"]
+    if mutation == "year":
+        item["year_source"]["source_text"] = "2019"
+    elif mutation == "status":
+        item["request_status"] = "awaiting_caller_interpretation"
+    elif mutation == "ordinal":
+        item["civil"]["date_ordinal"] += 1
+    elif mutation == "offset":
+        item["date_source"]["document_span"]["char_start"] += 1
+    elif mutation == "unit":
+        item["deadline_surface"]["source_unit"] = "year"
+    elif mutation == "request":
+        item["request_id"] = "another request"
+    elif mutation == "authority":
+        evidence["authority"]["deadline_date_computed"] = 0
+    elif mutation == "pin":
+        evidence["producer_pins"] = {}
+    elif mutation == "schema":
+        evidence["schema"] = "draft"
+    elif mutation == "extra":
+        item["due_date"] = "2021-02-25"
+    elif mutation == "drop":
+        evidence["observations"] = []
+    else:
+        evidence["observations"].append(deepcopy(item))
+    with pytest.raises(ValueError, match="date evidence"):
+        deadline.validate_deadline_date_evidence(resign(evidence), **args)
+
+
+def test_date_anchor_does_not_borrow_a_year_from_the_document_or_another_occurrence():
+    text = PRINTED.split(", 2020")[0]
+    document = text + ", 2020."
+    receipt, proposal = inputs(text, document_id="other", document_text=document, clause_start=0)
+    assert not deadline.build_deadline_date_evidence(receipt, proposal, source_text=text,
+                                                      document_text=document)["observations"]
+    before = printed()
+    item = deadline.build_deadline_date_evidence(**before)
+    changed = printed(prefix="Different chapter.\n")
+    with pytest.raises(ValueError):
+        deadline.validate_deadline_date_evidence(item, **changed)
+    for key in ("source_text", "document_text", "receipt", "proposal_receipt"):
+        bad = printed(PRINTED.replace("2020", "2021"))
+        with pytest.raises(ValueError):
+            deadline.build_deadline_date_evidence(**(before | {key: bad[key]}))

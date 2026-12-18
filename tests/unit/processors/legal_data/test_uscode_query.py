@@ -1209,6 +1209,18 @@ def _published_export(root, *, defect=None, vectors=False, graph=False, split_ve
         corpus[0]["text"] = "The agency shall retain records not later than 6 days after receipt of notice."
         corpus[1]["text"] = "The agency shall retain records not later than 3 hours after receipt of notice."
         corpus[2]["text"] = "The agency must retain records no later than 2 hours after receipt of notice."
+    if defect == "printed_day_actions":
+        when = " later than 90 days after February 29, 2000"
+        corpus[0]["text"] = ("Café 𝄞. Not" + when + " , Agency shall submit form A and may submit form B. "
+                             "Not" + when + " , Agency must act on an application to submit form C. "
+                             "Agency shall decide appeals. Agency shall publish the decision.")
+        corpus[1]["text"] = ("Agency shall not establish a registry no" + when + ". Agency must act no" + when + ".")
+        corpus[2]["text"] = ("Agency may submit a copy not" + when + ". Agency shall resubmit but not" + when + ".")
+    if defect == "deadline_dates":
+        line = "Board shall submit notice no later than 90 days after February 29, 2000 ."
+        corpus[0]["text"] = "Résumé 𝄞. " + line + " " + line.replace("2000", "1900")
+        corpus[1]["text"] = "Résumé 𝄞. " + line
+        corpus[2]["text"] = line
     if defect == "deadline_occurrences":
         line = "Registry shall submit the report not later than 2 days after receipt of notice."
         corpus[0]["text"] = (f"Café 𝄞.\r\n {line}  {line} "

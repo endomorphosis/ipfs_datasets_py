@@ -682,7 +682,7 @@ def _check_wording_page(page, batch, local, partitions):
              "wording_match_count_differs")
 
 
-def _section_wording_locations(page, batch, spans):
+def _section_wording_locations(page, batch, spans, *, fragments=False, candidates=None):
     """Rebind each scoped answer to the same raw matches. Never filter by physical CID."""
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
@@ -692,7 +692,8 @@ def _section_wording_locations(page, batch, spans):
              "wording_section_population_differs")
     scoped = []
     # Check both lists from the same in-memory rows, with no second index query.
-    global_rows = ingest._quote_span_locations(page, batch, None, section_locations=scoped)
+    global_rows = ingest._quote_span_locations(page, batch, None, section_locations=scoped,
+                                                locate_fragments=fragments, fragment_candidates=candidates)
     _require(_wire(scoped) == _wire(page.get("section_quote_locations"))
              and _wire(global_rows) == _wire(page["quote_locations"]), "wording_section_locations_differ")
     graph = page["graph"]
@@ -712,7 +713,7 @@ def _section_wording_locations(page, batch, spans):
                        "graph_scan": scan, "section_nodes": graph["section_nodes"]}
 
 
-def _wording_result(terms, options, locations):
+def _wording_result(terms, options, locations, *, fragments=False):
     counts = [{"quote": q, "alignments": locations[q]["alignments"], "status": locations[q]["status"]}
               for q in options]
     total = sum(x["alignments"] for x in counts)
@@ -724,8 +725,14 @@ def _wording_result(terms, options, locations):
         if status == "unique_span":
             text = match["quote"]
             selector = locations[text]["selector"]
-    return {"terms_sha256": _digest(terms), "options": counts, "alignments": total,
-            "status": status, "text": text, "selector": selector}
+    result = {"terms_sha256": _digest(terms), "options": counts, "alignments": total,
+              "status": status, "text": text, "selector": selector}
+    if fragments:
+        bound = locations[match["quote"]]["containment"] if total == 1 else None
+        result["containment"] = bound
+        if bound is not None and bound["relation"] == "proper_substring":
+            result.update(status="unique_fragment", text=match["quote"])
+    return result
 
 
 def recover_indexed_wording(triples, *, release_root, partitions, revision, shared_scan=False,
@@ -816,17 +823,96 @@ def recover_indexed_deadline_wording(views, *, release_root, partitions, revisio
                             shared_scan=True, section_node_cids=section_node_cids)
 
 
+def printed_day_wording_options(declaration):
+    """Recover four literal alternatives from one day statement without a source key."""
+    from datetime import date
+    from ipfs_datasets_py.logic.autoformal import legal_canonical_calendar as calendar
+
+    terms = gate.recover_printed_day_lean_terms(declaration)
+    d = date.fromisoformat(terms["start"])
+    n = terms["days"]
+    literal = f"{calendar._MONTH_NAMES[d.month - 1]} {d.day}, {d.year:04d}"
+    _require(calendar.parse_month_day_year_literal(literal)["date"] == terms["start"], "printed_date_differs")
+    noun = "day" if n == 1 else "days"
+    return [f"{cue} later than {n} {noun} after {literal}" for cue in ("Not", "not", "No", "no")]
+
+
+def _printed_action_locations(candidates, queries):
+    """Index co-occurring words for this one replay, never for other pages."""
+    modal = re.compile(r"(?<!\w)(?:shall|must|may)(?: not)? ([A-Za-z]{1,48})(?!\w)")
+    hits = {q: [] for q in queries}
+    for row in candidates:
+        bound = row["containment"]
+        if bound is None:
+            continue
+        at = bound["relative"]
+        # Count each time phrase once per key, even if several modal verbs
+        # match in that span. Neither side of a removed phrase may be joined.
+        words = {m[1] for m in modal.finditer(row["host"])
+                 if m.end() <= at["char_start"] or m.start() >= at["char_end"]}
+        if words:
+            hits[queries[row["query_index"]]].append((row["section_node_cid"], words, bound))
+    return hits
+
+
+def _printed_action_result(terms, choices, word, matches, node=None):
+    """Keep an optional lexical filter distinct from the original alignments."""
+    result = dict(terms_sha256=_digest(terms), action=word, alignments=None, status="missing_action",
+                  text=None, selector=None, containment=None)
+    if node is not None:
+        result["section_node_cid"] = node
+    if word is None:
+        return result
+    found = [(q, b) for q in choices for key, words, b in matches[q]
+             if word in words and (node is None or node == key)]
+    result.update(alignments=len(found), status="multiple_alignments" if found else "no_match")
+    if len(found) == 1:
+        q, bound = found[0]
+        # A match must include a separate modal sequence outside the quote.
+        _require(bound["relation"] == "proper_substring", "action_quote_containment_differs")
+        result.update(text=q, status="unique_fragment", containment=deepcopy(bound))
+    return result
+
+
+def recover_indexed_printed_day_wording(declarations, *, release_root, partitions, revision, section_node_cids=None,
+                                         action_words=None):
+    """Locate printed date phrases globally and optionally within graph sections.
+
+    Supply one isolated generated declaration per item. Names do not enter
+    the search. Only one alignment across every supported spelling can
+    identify a fragment. Its enclosing selector is in containment. Keep the
+    original coordinates and theorem receipts out of this lookup for scoring.
+
+    Optional action_words supplies one external word or None per item.
+    Keep the unfiltered rows. Additional action rows count timing phrases
+    with a modal followed by this word elsewhere in the same passage. The
+    phrase and action may still refer to different rules.
+    """
+    return _recover_wording(declarations, release_root, partitions, revision, trailing_guard=False,
+                            printed_day=True, shared_scan=True, section_node_cids=section_node_cids,
+                            action_words=action_words)
+
+
 def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False,
-                     shared_scan=False, section_node_cids=None, deadline=False):
+                     shared_scan=False, section_node_cids=None, deadline=False, printed_day=False, action_words=None):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     _require(release_root is not None and partitions is not None, "local_root_and_train_split_required")
     families = _review_families(trailing_guard, include_dcec)
     _require(type(shared_scan) is bool, "shared_scan_boolean_required")
     _require(not deadline or (shared_scan and not trailing_guard and not include_dcec), "deadline_scope_differs")
+    _require(not printed_day or (shared_scan and not deadline and not trailing_guard and not include_dcec),
+             "printed_day_scope_differs")
     limit = 1000 if shared_scan and not deadline else 64
     unit = "deadline_views" if deadline else "pairs" if families == GUARD_FAMILIES else "triples"
+    if printed_day:
+        unit = "printed_day_declarations"
     _require(type(views) in (tuple, list) and 1 <= len(views) <= limit, f"expected_1_to_{limit}_{unit}")
+    if action_words is not None:
+        _require(printed_day and type(action_words) in (tuple, list) and len(action_words) == len(views)
+                 and all(w is None or type(w) is str and re.fullmatch("[A-Za-z]{1,48}", w) for w in action_words),
+                 "one_plain_action_word_or_none_per_view_required")
+        action_words = tuple(action_words)
     if section_node_cids is not None:
         _require(type(section_node_cids) in (tuple, list) and len(section_node_cids) == len(views)
                  and all(type(cid) is str and re.fullmatch(r"sha256:[0-9a-f]{64}", cid)
@@ -835,13 +921,18 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
     local = dict(repo_id="justicedao/ipfs_uscode", revision=revision, release_root=release_root)
     enumerate_options = deadline_wording_options if deadline else (
         guard_wording_options if trailing_guard else ground_wording_options)
+    if printed_day:
+        enumerate_options = printed_day_wording_options
     options = {"include_dcec": True} if include_dcec else {}
     choices = [enumerate_options(terms, **options) for terms in views]
     queries = dict.fromkeys(text for options in choices for text in options)
     # Validate every spelling and the complete request before the first file read.
     batches = list(_wording_batches(queries, shared_scan=shared_scan))
     scan = {"shared_scan": True} if shared_scan else {}
+    if printed_day:
+        scan["locate_fragments"] = True
     locations, traces, spans = {}, [], {}
+    candidates = [] if action_words is not None else None
     scoped = {}
     if section_node_cids is not None:
         scan.update(with_graph=True, locate_by_section=True, include_cited_documents=False)
@@ -865,11 +956,16 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
             traces[-1]["shared_scan"] = page["shared_scan"]
 
         if section_node_cids is not None:
-            subset, evidence = _section_wording_locations(page, batch, spans)
+            subset, evidence = _section_wording_locations(
+                page, batch, spans, fragments=printed_day, candidates=candidates)
             scoped.update(subset)
             traces[-1].update(evidence)
+        elif printed_day:
+            replay = ingest._quote_span_locations(
+                page, batch, None, locate_fragments=True, fragment_candidates=candidates)
+            _require(_wire(page["quote_locations"]) == _wire(replay), "wording_fragment_locations_differ")
 
-    rows = [_wording_result(terms, options, locations)
+    rows = [_wording_result(terms, options, locations, fragments=printed_day)
             for terms, options in zip(views, choices, strict=True)]
     context = {}
     if section_node_cids is not None:
@@ -877,13 +973,32 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
         missing = {"alignments": 0, "status": "no_match"}
         for terms, options, node in zip(views, choices, section_node_cids, strict=True):
             subset = {q: scoped.get((node, q), missing) for q in options}
-            selected.append(dict(_wording_result(terms, options, subset), section_node_cid=node))
+            selected.append(dict(_wording_result(terms, options, subset, fragments=printed_day),
+                                 section_node_cid=node))
         context = {"section_rows": selected, "section_context": {
             "schema": "legal-uscode-wording-section-context/v1",
             "node_cids_sha256": _digest(section_node_cids), "original_position_verified": False,
             "scope": "External section node per view. All matching physical occurrences count. "
                      "A missing match does not establish whether the node exists."}}
-    if deadline:
+    if candidates is not None:
+        _require(len(batches) == 1 and len(candidates) == traces[0]["matches"], "action_phrase_roster_differs")
+        matches = _printed_action_locations(candidates, batches[0])
+        context["action_context"] = {
+            "schema": "legal-uscode-printed-day-action/v1", "words_sha256": _digest(action_words),
+            "attachment_verified": False, "legal_authority": False,
+            "scope": "Count contained phrases with a separate shall, may or must sequence, optional not and "
+                     "the supplied word in the same raw span. Case and spaces are exact. No binding inferred."}
+        context["action_rows"] = [_printed_action_result(v, opts, word, matches)
+                                  for v, opts, word in zip(views, choices, action_words, strict=True)]
+        if section_node_cids is not None:
+            context["section_action_rows"] = [
+                _printed_action_result(v, opts, word, matches, node)
+                for v, opts, word, node in zip(views, choices, action_words, section_node_cids, strict=True)]
+    if printed_day:
+        schema = "legal-uscode-indexed-printed-day-wording/v1"
+        scope = ("Single exact printed-day phrase in one enclosing span of the selected training split. "
+                 "No source occurrence, year of effect or legal deadline certified.")
+    elif deadline:
         schema = "legal-uscode-indexed-deadline-wording/v1"
         scope = ("One alignment across all positive integer clock divisors, ordinary days or hours, "
                  "and lower-case lexical choices. No time or legal semantics verified.")
@@ -912,6 +1027,8 @@ def compare_section_wording_origins(answer, *, terms, original_selectors, releas
     """
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
+    _require(type(answer) is not dict or answer.get("schema") != "legal-uscode-indexed-printed-day-wording/v1",
+             "fragment_requires_exact_position_comparison")
     context = answer.get("section_context") if type(answer) is dict else None
     _require(type(context) is dict and context.get("schema") == "legal-uscode-wording-section-context/v1"
              and context.get("original_position_verified") is False and answer.get("release_id") == release_id

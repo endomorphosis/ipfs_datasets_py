@@ -1550,6 +1550,87 @@ only the section kept those global matches and lost all five scoped
 matches. The lexical dictionaries, supplied assumptions and previously
 seen passages limit these results to a reconstruction diagnostic.
 
+## Find a date phrase using a section node
+
+The phrase “December 18, 2025” occurs three times in one passage of the
+indexed 50 U.S.C. section 3117. Only the third occurrence has the day count
+in this test. To reproduce the original input, run this local query
+with the same root, revision, training files and CLI as above.
+
+```bash
+ENTRY=sha256:003723ee8a16e14bbeb9949799e3f18f34770acc812181826328fecfa7a33d40
+SPAN=uscode-span-20a683758355814e103a0c2cf95639628156c806e1b6443467150ec57ce10a16
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --train-split "$INVENTORY" "$INVENTORY_SHA256" "$PARTITIONS" "$PARTITIONS_SHA256" \
+  --legal-id usc:us:50:3117 --with-graph --deadline-span "$ENTRY" "$SPAN" \
+  --retrieve-only "$OUT/day-count.json"
+```
+
+Read `deadline_review.date_evidence.observations` if present. Match
+the occurrence receipt, proposal and request ID against the original
+passage. The printed-date reader accepts only an exact, valid English
+month, day, comma and year at the anchored position. The v4 proposal
+can end before the comma. Its exclusion still stands. The additional
+observation preserves both the old span and the full date. If the literal
+month is May, keep the possible modal interpretation visible.
+
+### Check the arithmetic separately
+
+Pass a list to `legal_source_family_lake.prepare_printed_day_comparison`.
+For each request, supply `receipt` from the occurrence, `proposal_receipt`,
+`source_text`, `document_text`, `rule_rows`, `request_id` and
+`request_sha256`. Bind those texts to the exact passage and document in
+the index. This run used an empty list of rule rows, batches of up to 64
+records and the following explicit assumptions.
+
+```python
+convention = dict(
+    calendar="proleptic_gregorian", epoch="0001-01-01", epoch_ordinal=1,
+    origin="printed_date", tick="one_civil_day", lower_inclusive=True,
+    upper_inclusive=True, adjustments="none", response="arbitrary_predicate",
+)
+toolchain = "leanprover/lean4:v4.34.1"
+```
+
+The particular 15-day example adds 15 to the ordinal of December 18,
+2025 to obtain January 2, 2026. Both endpoints belong to the interval.
+Regenerate the comparison with `validate_printed_day_comparison`,
+then check the complete file, exit status and every named axiom list
+with Lean. The quantified predicate is arbitrary. The arithmetic cannot
+tell which legal trigger, person, exception or calendar applies.
+
+### Recover a location without supplying the answer
+
+Give the isolated declaration to `recover_printed_day_lean_terms`.
+The exact form is checked and the name suffix can be masked. The
+`check_legal_uscode_family_bridge` module has two functions for
+working back toward the index.
+
+1. `printed_day_wording_options` supplies four possible spellings.
+   Give `recover_indexed_printed_day_wording` the declarations, local
+   `release_root`, verified `partitions` and pinned `revision`. Keep
+   the unfiltered answers. Do not pass any original span IDs or positions.
+2. Supply `section_node_cids` separately and, for an additional test,
+   one `action_words` entry per item. Each word is external to the proof.
+   The filter checks for a modal and this word elsewhere in the enclosing
+   passage. It cannot establish that the rule applies to the date.
+3. Withhold ties. Check `containment` against the original physical
+   entry, span and exact relative and document positions in Unicode
+   code points and UTF-8 bytes. A literal fragment keeps the enclosing
+   selector. It has no independent whole-passage identity.
+
+At the lower level, `retrieve_uscode_quotes` accepts `locate_spans=True`
+and `locate_fragments=True` together. Request `locate_by_section=True`
+with `with_graph=True` for both scopes. Keep insertion matching off.
+
+Across 1,277 day comparisons the phrase alone found 420 original
+positions. Supplied section nodes raised that to 1,065. Preserving
+those locations and adding a word only for the remaining ties gave
+1,134. Wrong sections produced two unique but incorrect answers.
+Wrong words gave five. Months, years, token limits and delimiter
+conflicts remain outside this arithmetic. All results use training
+passages from the same snapshot.
+
 ## Validate exact source coordinates
 
 `logic.autoformal.uscode_ingest` owns the new, explicitly selected coordinate inventory and its replay validator. Historical `inventory_uscode_documents` output and span identity recipes stay unchanged. This is a source mapping contract; it does not change sentence boundaries or qualify an interpretation.

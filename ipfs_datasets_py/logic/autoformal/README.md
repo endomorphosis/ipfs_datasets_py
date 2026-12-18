@@ -12,6 +12,9 @@ while retaining the strict result for the whole section.
 [Inspect a deadline in its indexed passage](docs/guides/uscode_source_coordinates.md#check-a-deadline-against-its-physical-passage)
 and compare different orders of a timing window and an obligation.
 
+[Compare printed dates and recover the exact phrase](docs/guides/uscode_source_coordinates.md#find-a-date-phrase-using-a-section-node)
+using a Lean day count, the section graph and an optional decoder word.
+
 [Retrieve exact sections in the training split](docs/guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split)
 and keep all physical records for each selected identifier.
 

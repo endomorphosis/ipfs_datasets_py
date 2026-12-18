@@ -398,7 +398,7 @@ def retrieve_uscode_quotes(
     quotes: Sequence[str], *, repo_id: str, revision: str, release_root: Any | None = None,
     cache_dir: Any | None = None, with_graph: bool = False, train_partitions: Any | None = None,
     insert_phrases: Sequence[str] | None = None, locate_spans: bool = False, shared_scan: bool = False,
-    locate_by_section: bool = False, include_cited_documents: bool = True,
+    locate_by_section: bool = False, include_cited_documents: bool = True, locate_fragments: bool = False,
 ) -> dict[str, Any]:
     """Locate unranked literal passages or all single-phrase insertions.
 
@@ -418,7 +418,17 @@ def retrieve_uscode_quotes(
     mode requires with_graph and locate_spans. It omits zero-hit pairs.
     Set include_cited_documents=False to keep graph context without
     retrieving additional text for citation targets.
+
+    With locate_fragments and locate_spans, a unique literal inside one
+    source span gets a separate containment record. Its selector addresses
+    the enclosing span. The document and relative intervals address the
+    literal in the raw document and in that span, with exclusive ends.
+    A crossing, a gap or multiple alignments yield no containment. Existing
+    whole-span selectors and statuses never change. Insertions are excluded.
     """
+    if type(locate_fragments) is not bool or (locate_fragments and (
+            locate_spans is not True or insert_phrases is not None)):
+        raise ValueError("locate_fragments requires literal quotes and locate_spans")
     if type(include_cited_documents) is not bool or (not include_cited_documents and with_graph is not True):
         raise ValueError("include_cited_documents must be boolean and disabling it requires with_graph")
     if type(locate_by_section) is not bool or (locate_by_section and (
@@ -453,7 +463,8 @@ def retrieve_uscode_quotes(
         page["population"].update(selection)
     if locate_spans:
         sections = [] if locate_by_section else None
-        page["quote_locations"] = _quote_span_locations(page, quotes, insert_phrases, section_locations=sections)
+        page["quote_locations"] = _quote_span_locations(
+            page, quotes, insert_phrases, section_locations=sections, locate_fragments=locate_fragments)
         if sections is not None:
             page["section_quote_locations"] = sections
     return page
@@ -1195,6 +1206,17 @@ def _deadline_review(page, legal_id, locator, partitions):
     args = dict(receipt=receipt, proposal_receipt=proposal, source_text=text, document_text=document, rule_rows=[])
     requests = deadline.build_deadline_requests(**args)
     qualified_units = deadline.build_deadline_qualified_unit_evidence(**args)
+    extra = {}
+    if any(x["status"] == "excluded" and x["deadline_surface"] is not None for x in requests["requests"]):
+        dates = deadline.build_deadline_date_evidence(**args)
+        if (dates["deadline_request_inventory_sha256"] != requests["receipt_sha256"]
+                or dates["source_binding"] != requests["source_binding"]
+                or dates["occurrence_receipt_sha256"] != requests["occurrence_receipt_sha256"]
+                or dates["proposal_receipt_sha256"] != requests["proposal_receipt_sha256"]
+                or dates["model_calls"] != 0 or any(flag is not False for flag in dates["authority"].values())):
+            raise USCodeSourceCoordinatesError("deadline inventory date scope or binding differs")
+        if dates["observations"]:
+            extra["date_evidence"] = dates
     if (qualified_units["deadline_request_inventory_sha256"] != requests["receipt_sha256"]
             or requests["source_binding"] != receipt["source_binding"]
             or requests["source_binding_is_owner_resolution"] is not False or requests["model_calls"] != 0
@@ -1209,7 +1231,7 @@ def _deadline_review(page, legal_id, locator, partitions):
         "selector": selector, "ordinal": ordinal, "source_span": span,
         "record_sha256": hit["record_sha256"], "document_text_sha256": hit["text_sha256"],
         "occurrence_receipt": receipt, "proposal_receipt": proposal, "inventory": requests,
-        "qualified_unit_evidence": qualified_units,
+        "qualified_unit_evidence": qualified_units, **extra,
         "model_calls": 0, "backend_executed": False, "admitted": False, "formalized": False,
         "legal_authority": False, "proof_authority": False, "source_semantics_verified": False,
         "training_qualified": False,
@@ -1217,13 +1239,20 @@ def _deadline_review(page, legal_id, locator, partitions):
 
 
 def _quote_span_locations(page: dict, quotes: Sequence[str], phrases: Sequence[str] | None, *,
-                          section_locations: list[dict] | None = None) -> list[dict]:
+                          section_locations: list[dict] | None = None,
+                          locate_fragments: bool = False,
+                          fragment_candidates: list[dict] | None = None) -> list[dict]:
     """Locate exact spans globally, optionally partitioning the same matches by section."""
     def require(ok):
         if not ok:
             raise USCodeSourceCoordinatesError("inconsistent published quote alignment")
 
+    from bisect import bisect_right
+
     inserted = phrases is not None
+    require(type(locate_fragments) is bool and not (locate_fragments and inserted))
+    require(fragment_candidates is None or
+            (type(fragment_candidates) is list and not fragment_candidates and locate_fragments))
     field = "insertion_matches" if inserted else "quote_matches"
     groups = [[] for _ in quotes]
     require(len(page["queries"]) == len(groups) and page["normalization"] == "identity")
@@ -1263,6 +1292,8 @@ def _quote_span_locations(page: dict, quotes: Sequence[str], phrases: Sequence[s
     def location(i, matches):
         status = "no_match" if not matches else "multiple_alignments"
         answer = dict(query_index=i, alignments=len(matches), status=status, selector=None, source_span=None)
+        if locate_fragments:
+            answer["containment"] = None
         if len(matches) == 1:
             row, item = matches[0]
             answer["status"] = "not_whole_span"
@@ -1275,6 +1306,14 @@ def _quote_span_locations(page: dict, quotes: Sequence[str], phrases: Sequence[s
                 and summary["alignments" if inserted else "occurrences"] == len(group)
                 and summary["documents"] == len({row for row, _ in group}))
         result.append(location(i, group))
+        # One in-memory record per physical alignment for optional joint
+        # lexical checks. These candidates never become whole-span answers.
+        if fragment_candidates is not None:
+            for row, item in group:
+                node = sections[page["results"][row]["legal_id"]] if sections is not None else None
+                fragment = dict(query_index=i, containment=None, host=None, section_node_cid=node)
+                fragment_candidates.append(fragment)
+                wanted.setdefault(row, []).append((fragment, item))
         if sections is not None:
             by_section = {}
             for row, item in group:
@@ -1292,6 +1331,10 @@ def _quote_span_locations(page: dict, quotes: Sequence[str], phrases: Sequence[s
         intervals = {(s["source_char_start"], s["source_char_end"]): (s, selector)
                      for s, selector in zip(report["spans"], selectors, strict=True)}
         require(len(intervals) == len(selectors))
+        if locate_fragments:
+            # The coordinate owner supplies nonoverlapping spans in source
+            # order. A single quote may cross a boundary or lie in a gap.
+            starts = [s["source_char_start"] for s in report["spans"]]
         for answer, item in requests:
             pair = intervals.get((item["char_start"], item["char_end"]))
             if pair is not None:
@@ -1299,6 +1342,27 @@ def _quote_span_locations(page: dict, quotes: Sequence[str], phrases: Sequence[s
                 require(span["source_utf8_byte_start"] == item["byte_start"]
                         and span["source_utf8_byte_end"] == item["byte_end"])
                 answer.update(status="unique_span", source_span=span, selector=selector)
+            if locate_fragments:
+                index = bisect_right(starts, item["char_start"]) - 1
+                if index < 0:
+                    continue
+                host = report["spans"][index]
+                if item["char_end"] > host["source_char_end"]:
+                    continue
+                base, byte = starts[index], host["source_utf8_byte_start"]
+                literal = quotes[answer["query_index"]]
+                require(host["source_text"][item["char_start"]-base:item["char_end"]-base] == literal
+                        and byte <= item["byte_start"] < item["byte_end"] <= host["source_utf8_byte_end"])
+                if "host" in answer:
+                    answer["host"] = host["source_text"]
+                answer["containment"] = {
+                    "schema": "uscode-quote-containment/v1", "selector": dict(selectors[index]),
+                    "relation": "whole_span" if pair is not None else "proper_substring",
+                    "quote_sha256": hashlib.sha256(literal.encode()).hexdigest(),
+                    "document": {k: item[k] for k in ("char_start", "char_end", "byte_start", "byte_end")},
+                    "relative": {"char_start": item["char_start"] - base, "char_end": item["char_end"] - base,
+                                 "byte_start": item["byte_start"] - byte, "byte_end": item["byte_end"] - byte},
+                }
     return result
 
 

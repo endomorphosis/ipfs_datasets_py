@@ -2119,3 +2119,171 @@ def test_deadline_wording_refuses_excess_and_does_not_accept_shape_from_another_
     for group in ([], [v]*65, [_ground_terms()], [v, {"wrong": 1}]):
         with pytest.raises(ValueError):
             pilot.recover_indexed_deadline_wording(group, release_root="snapshot", revision="a"*40, partitions=object())
+
+
+def _day_statement(dt="2000-02-29", days=90, marker="a"):
+    from datetime import date, timedelta
+
+    start = date.fromisoformat(dt)
+    end = start + timedelta(days=days)
+    rows = [{"date": d.isoformat(), "date_ordinal": d.toordinal()} for d in (start, end)]
+    return pilot.gate._printed_day_lemma("day_" + marker*64, dict(origin=rows[0], upper=rows[1], days=days))
+
+
+@pytest.mark.parametrize("dt,n,literal", [
+    ("0001-01-01", 1, "1 day after January 1, 0001"), ("2000-02-29", 90, "90 days after February 29, 2000"),
+    ("2024-05-31", 2, "2 days after May 31, 2024"), ("2025-12-18", 15, "15 days after December 18, 2025"),
+    ("9999-12-30", 1, "1 day after December 30, 9999"),
+])
+def test_printed_day_wording_uses_calendar_without_source_side_information(dt, n, literal):
+    terms = _day_statement(dt, n)
+    expected = [s + " later than " + literal for s in ["Not", "not", "No", "no"]]
+    assert pilot.printed_day_wording_options(terms) == expected
+    assert pilot.printed_day_wording_options(_day_statement(dt, n, "0")) == expected
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_printed_day_wording_graph_surfaces_partial_and_duplicate_locations(tmp_path, monkeypatch, scoped):
+    args = _wording_graph(tmp_path, monkeypatch, scenario="deadline_dates")
+    ids = [f"sha256:{i:064x}" for i in (4, 5, 6, 5)]
+    terms = [_day_statement(marker=s) for s in ("a", "b", "c")] + [_day_statement(days=91)]
+    reply = pilot.recover_indexed_printed_day_wording(terms, section_node_cids=ids if scoped else None, **args)
+    assert reply["schema"] == "legal-uscode-indexed-printed-day-wording/v1"
+    assert reply["unique_queries"] == 8 and [r["alignments"] for r in reply["rows"]] == [3, 3, 3, 0]
+    assert all(x["containment"] is None and x["selector"] is None and x["text"] is None for x in reply["rows"])
+    assert not any(reply[k] for k in ("formalized", "legal_authority", "training_qualified", "semantic_acceptance",
+                                       "model_executed", "proof_authority", "lean_checked"))
+    if not scoped:
+        assert "section_rows" not in reply
+        return
+    duplicate, row, absent, wrong = reply["section_rows"]
+    assert duplicate["status"] == "multiple_alignments" and duplicate["alignments"] == 2
+    assert absent["status"] == wrong["status"] == "no_match"
+    assert all(v["containment"] is None and v["text"] is v["selector"] is None for v in (duplicate, absent, wrong))
+    assert row["text"] == "no later than 90 days after February 29, 2000" and row["status"] == "unique_fragment"
+    assert row["alignments"] == 1 and row["selector"] is None
+    bound = row["containment"]
+    assert bound["selector"]["entry_cid"] == f"sha256:{3:064x}"
+    assert bound["document"] == bound["relative"]
+    assert bound["document"]["char_start"] == len("Board shall submit notice ")
+    assert bound["quote_sha256"] == hashlib.sha256(row["text"].encode()).hexdigest()
+    assert reply["traces"][0]["shared_scan"]["population_rows"] == 3
+    with pytest.raises(pilot.Refusal):
+        pilot.compare_section_wording_origins(reply, terms=terms, original_selectors=[bound["selector"]]*4,
+                                              release_id=reply["release_id"], partitions=args["partitions"])
+
+
+@pytest.mark.parametrize("fault", ["scope", "wrong_place", "quote", "entry", "drop", "global"])
+def test_printed_day_wording_revalidates_fragments(tmp_path, monkeypatch, fault):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    args = _wording_graph(tmp_path, monkeypatch, scenario="deadline_dates")
+    fetch = ingest.retrieve_uscode_quotes
+
+    def corrupt(*a, **kw):
+        page = fetch(*a, **kw)
+        row = next(v for v in page["section_quote_locations"] if v["containment"])
+        if fault == "scope":
+            row["section_node_cid"] = "sha256:" + "0"*64
+        elif fault == "wrong_place":
+            row["containment"]["document"]["byte_start"] += 1
+        elif fault == "quote":
+            row["containment"]["quote_sha256"] = "0"*64
+        elif fault == "entry":
+            row["containment"]["selector"]["entry_cid"] = "sha256:" + "0"*64
+        elif fault == "drop":
+            del row["containment"]
+        else:
+            page["quote_locations"][0]["containment"] = row["containment"]
+        return page
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", corrupt)
+    with pytest.raises(pilot.Refusal):
+        pilot.recover_indexed_printed_day_wording([_day_statement()], section_node_cids=[f"sha256:{5:064x}"], **args)
+
+
+@pytest.mark.parametrize("value", ["none", "shape", "extra", "false_date", "forged", "missing", "oversize"])
+def test_printed_day_wording_bad_statement_or_graph_rejected_before_lookup(monkeypatch, value):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **k: pytest.fail("opened index"))
+    declaration = _day_statement()
+    nodes = ["sha256:" + "1"*64]
+    group = [declaration]
+    if value == "none":
+        group = []
+    elif value == "shape":
+        group = [{"source": "forbidden", "theorem": declaration}]
+    elif value == "extra":
+        group = [declaration + "\n#eval 10"]
+    elif value == "false_date":
+        group = [declaration.replace("civil 2000", "civil 1900", 1)]
+    elif value == "forged":
+        nodes = ["unknown"]
+    elif value == "missing":
+        nodes = []
+    else:
+        group = [declaration]*1001
+        nodes = None
+    with pytest.raises(ValueError):
+        pilot.recover_indexed_printed_day_wording(group, release_root="snapshot", partitions=object(),
+                                                   revision="a"*40, section_node_cids=nodes)
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+def test_printed_day_action_matches_modal_plus_word_in_same_span(tmp_path, monkeypatch, scoped):
+    opts = _wording_graph(tmp_path, monkeypatch, scenario="printed_day_actions")
+    a, b, c = (f"sha256:{i:064x}" for i in (4, 5, 6))
+    keys = ["submit", "submit", "establish", "act", "publish", "sub", "submit", None, "Submit", "resubmit"]
+    nodes = [a, b, a, a, a, a, c, a, a, b] if scoped else None
+    terms = [_day_statement()] * len(keys)
+    original = pilot.recover_indexed_printed_day_wording(terms, section_node_cids=nodes, **opts)
+    page = pilot.recover_indexed_printed_day_wording(terms, section_node_cids=nodes, action_words=keys, **opts)
+    for k in ("rows", "population", "unique_queries", "section_rows", "section_context"):
+        assert original.get(k) == page.get(k)
+    assert all(row["alignments"] == 6 and row["text"] is None for row in page["rows"])
+    assert "action_rows" not in original and "section_action_rows" not in original
+    assert [row["action"] for row in page["action_rows"]] == keys
+    assert [row["alignments"] for row in page["action_rows"]] == [2, 2, 1, 2, 0, 0, 2, None, 0, 1]
+    assert page["action_rows"][7]["status"] == "missing_action"
+    assert page["action_rows"][0]["status"] == page["action_rows"][3]["status"] == "multiple_alignments"
+    for name in ("action_rows", "section_action_rows"):
+        for row in page.get(name, []):
+            assert row["terms_sha256"] == pilot._digest(terms[0])
+            if row["status"] != "unique_fragment":
+                assert row["containment"] is None and row["text"] is None and row["selector"] is None
+    assert ("section_action_rows" in page) is scoped
+    if scoped:
+        hits = page["section_action_rows"]
+        assert [row["section_node_cid"] for row in hits] == nodes
+        assert [row["alignments"] for row in hits] == [1, 1, 1, 2, 0, 0, 0, None, 0, 1]
+        assert [hits[i]["containment"]["selector"]["entry_cid"] for i in (0, 1, 2)] == [
+            f"sha256:{j:064x}" for j in (1, 3, 2)]
+        assert hits[0]["text"] == "Not later than 90 days after February 29, 2000"
+        assert hits[0]["containment"]["document"]["byte_start"] == len("Café 𝄞. ".encode())
+        assert hits[0]["containment"]["relative"]["byte_start"] == 0
+        assert hits[2]["text"].startswith("no later") and hits[2]["selector"] is None
+        assert hits[3]["status"] == "multiple_alignments"
+
+
+@pytest.mark.parametrize("bad", ["submit", ["submit", None], [], [1], [False], ["prefix submit"],
+                                 ["a"*49], ["a-b"], [""], [".*"], ["submit\n"], ["ſubmit"]])
+def test_printed_day_action_requires_one_bounded_word_per_item(monkeypatch, bad):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **k: pytest.fail("opened index"))
+    with pytest.raises(pilot.Refusal, match="action"):
+        pilot.recover_indexed_printed_day_wording([_day_statement()], action_words=bad, release_root="snapshot",
+                                                  revision="a"*40, partitions=object())
+
+
+def test_printed_day_action_never_claims_the_verb_is_linked(tmp_path, monkeypatch):
+    opts = _wording_graph(tmp_path, monkeypatch, scenario="deadline_dates")
+    result = pilot.recover_indexed_printed_day_wording([_day_statement()], action_words=["submit"],
+                                                       section_node_cids=[f"sha256:{4:064x}"], **opts)
+    assert result["action_rows"][0]["alignments"] == 3
+    assert result["section_action_rows"][0]["alignments"] == 2
+    assert result["section_action_rows"][0]["containment"] is None
+    assert not result["action_context"]["attachment_verified"]
+    assert not result["action_context"]["legal_authority"]
+    assert result["action_context"]["words_sha256"] == pilot._digest(["submit"])

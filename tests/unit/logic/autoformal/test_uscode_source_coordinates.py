@@ -1416,13 +1416,13 @@ def test_isolated_child_review_excludes_repeated_sections_and_empty_children(mon
 
 
 @pytest.fixture
-def deadline_corpus(tmp_path, monkeypatch):
+def deadline_corpus(tmp_path, monkeypatch, request):
     """Real Parquet, graph, coordinate and temporal readers. The three-row split is a test stub."""
     from tests.unit.processors.legal_data.test_uscode_query import _published_export, REPO_ID, PINNED_REVISION
     from types import SimpleNamespace
 
     root = tmp_path / "release"
-    pin = _published_export(root, defect="deadline_occurrences", graph=True)
+    pin = _published_export(root, defect=getattr(request, "param", "deadline_occurrences"), graph=True)
     monkeypatch.setattr(ingest, "published_uscode_manifest",
                         lambda repo, rev: pin if (repo, rev) == (REPO_ID, PINNED_REVISION) else None)
     keys = [f"sha256:{i:064x}" for i in (1, 2, 3)]
@@ -1569,3 +1569,182 @@ def test_deadline_link_requires_local_graph_and_training_group_before_io(monkeyp
     opts[field] = value
     with pytest.raises(ValueError):
         ingest.retrieve_uscode_sections(**opts)
+
+
+@pytest.mark.parametrize("deadline_corpus", ["deadline_dates"], indirect=True)
+def test_date_review_exact_alias_unicode_and_partial_event(deadline_corpus):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    opts, _, page, keys = deadline_corpus
+    selected = []
+    for n in (0, 1):
+        parent = page["results"][n]
+        view = ingest.retrieve_uscode_sections(["usc:us:5:552"], deadline_span=keys[n][1], **opts)["deadline_review"]
+        item, = view["inventory"]["requests"]
+        assert item["event_source"]["source_text"] == "February 29" and item["status"] == "excluded"
+        assert all(item["declaration_skeleton"][k] is None for k in deadline._MEANING_FIELDS)
+        obs = view["date_evidence"]
+        assert obs["deadline_request_inventory_sha256"] == view["inventory"]["receipt_sha256"]
+        assert not any(obs["authority"].values()) and obs["model_calls"] == 0
+        a, = obs["observations"]
+        assert a["civil"] == {"date": "2000-02-29", "date_ordinal": 730179}
+        assert a["request_id"] == item["request_id"] and a["request_sha256"] == item["request_sha256"]
+        assert view["selector"]["entry_cid"] == obs["source_binding"]["document_id"] == parent["entry_cid"]
+        assert obs == deadline.validate_deadline_date_evidence(
+            obs, view["occurrence_receipt"], view["proposal_receipt"],
+            source_text=view["source_span"]["source_text"], document_text=parent["text"])
+        interval = a["date_source"]["document_span"]
+        raw = parent["text"]
+        left, right = interval["char_start"], interval["char_end"]
+        assert raw[left:right] == "February 29, 2000"
+        assert len(raw[:left].encode()) > left
+        selected.append(obs)
+    assert selected[0]["receipt_sha256"] != selected[1]["receipt_sha256"]
+    with pytest.raises(ingest.USCodeSourceCoordinatesError):
+        ingest.retrieve_uscode_sections(["usc:us:5:552"], deadline_span=[keys[0][1][0], keys[1][1][1]], **opts)
+
+
+@pytest.mark.parametrize("deadline_corpus", ["deadline_dates"], indirect=True)
+def test_date_review_preserves_invalid_gregorian_literal(deadline_corpus):
+    opts, _, _, keys = deadline_corpus
+    view = ingest.retrieve_uscode_sections(["usc:us:5:552"], deadline_span=keys[0][2], **opts)["deadline_review"]
+    obs, = view["date_evidence"]["observations"]
+    assert obs["status"] == "invalid_date_literal" and obs["civil"] is None
+    assert obs["date_source"]["source_text"] == "February 29, 1900"
+    assert not view["admitted"] and not view["formalized"]
+
+
+def test_date_review_omits_optional_field_when_no_complete_date(deadline_corpus):
+    opts, _, _, keys = deadline_corpus
+    view = ingest.retrieve_uscode_sections(["usc:us:5:552"], deadline_span=keys[0][1], **opts)["deadline_review"]
+    assert "date_evidence" not in view
+
+
+@pytest.mark.parametrize("deadline_corpus", ["deadline_dates"], indirect=True)
+@pytest.mark.parametrize("field", ["authority", "inventory", "document", "calls"])
+def test_date_review_rejects_evidence_from_another_scope(deadline_corpus, monkeypatch, field):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    opts, _, _, keys = deadline_corpus
+    build = deadline.build_deadline_date_evidence
+
+    def other(**request):
+        evidence = build(**request)
+        if field == "authority":
+            evidence["authority"]["deadline_date_computed"] = True
+        elif field == "inventory":
+            evidence["deadline_request_inventory_sha256"] = "a" * 64
+        elif field == "document":
+            evidence["source_binding"]["document_id"] = "different"
+        else:
+            evidence["model_calls"] = 1
+        return evidence
+
+    monkeypatch.setattr(deadline, "build_deadline_date_evidence", other)
+    with pytest.raises(ingest.USCodeSourceCoordinatesError, match="deadline inventory"):
+        ingest.retrieve_uscode_sections(["usc:us:5:552"], deadline_span=keys[0][1], **opts)
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("by_section", [False, True])
+def test_quote_fragments_preserve_whole_span_contract_and_utf8(quote_release, shared, by_section):
+    queries = ["café ré", "ﬁle café résumé.", "café", "shall not", "absent", "X X",
+               "test. A shall not", "𝄞", "A may test.", "file café", "test. A shall"]
+    settings = dict(quote_release, with_graph=by_section, locate_by_section=by_section,
+                    locate_spans=True, shared_scan=shared)
+    baseline = ingest.retrieve_uscode_quotes(queries, **settings)
+    answer = ingest.retrieve_uscode_quotes(queries, locate_fragments=True, **settings)
+    for key in ("quote_locations", "section_quote_locations"):
+        if key not in baseline:
+            assert key not in answer
+            continue
+        for old, new in zip(baseline[key], answer[key], strict=True):
+            assert old == {k: v for k, v in new.items() if k != "containment"}
+            assert "containment" not in old
+            frag = new["containment"]
+            if old["alignments"] != 1:
+                assert frag is None
+            elif frag is not None:
+                assert frag["relation"] in ("proper_substring", "whole_span")
+                assert frag["quote_sha256"] == hashlib.sha256(queries[old["query_index"]].encode()).hexdigest()
+                assert frag["selector"]["source_span_id"].startswith("uscode-span-")
+                assert frag["document"]["char_start"] >= frag["relative"]["char_start"] >= 0
+                if frag["relation"] == "whole_span":
+                    assert frag["selector"] == old["selector"]
+                else:
+                    assert old["status"] == "not_whole_span" and old["selector"] is None
+    rows = answer["quote_locations"]
+    a, b = (row["containment"] for row in rows[:2])
+    assert a["selector"] == b["selector"] == rows[1]["selector"] == rows[2]["containment"]["selector"]
+    assert a["relation"] == "proper_substring" and b["relation"] == "whole_span"
+    for key, previous in (("relative", "ﬁle "), ("document", "A may test. ﬁle ")):
+        assert a[key] == dict(char_start=len(previous), char_end=len(previous + queries[0]),
+                              byte_start=len(previous.encode()), byte_end=len((previous + queries[0]).encode()))
+    assert rows[3]["containment"]["relative"]["char_start"] == 2
+    assert rows[7]["containment"]["relative"] == dict(char_start=1, char_end=2, byte_start=2, byte_end=6)
+    assert rows[10]["alignments"] == 2 and rows[10]["containment"] is None
+    assert rows[6]["status"] == "not_whole_span" and rows[6]["alignments"] == 1
+    assert all(rows[i]["containment"] is None for i in (4, 5, 6, 8, 9))
+    if by_section:
+        # The two exact "A may test." sentences share a section node.
+        same, = (x for x in answer["section_quote_locations"] if x["query_index"] == 8)
+        assert same["alignments"] == 2 and same["containment"] is None and same["selector"] is None
+        separate = [x for x in answer["section_quote_locations"] if x["query_index"] == 10]
+        assert len(separate) == 2 and all(x["alignments"] == 1 and x["containment"] is None for x in separate)
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_quote_fragments_section_cannot_deduplicate_physical_copies(tmp_path, monkeypatch, shared):
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, REPO_ID, PINNED_REVISION
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="section_wording", graph=True)
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+    queries = ["may retain", "must retain records", "shall retain records", "𝄞. The", "record"]
+    page = ingest.retrieve_uscode_quotes(queries, repo_id=REPO_ID, revision=PINNED_REVISION, release_root=root,
+                                         with_graph=True, locate_by_section=True, locate_spans=True, shared_scan=shared,
+                                         locate_fragments=True, include_cited_documents=False)
+    a, b = (f"sha256:{i:064x}" for i in (4, 5))
+    groups = {(x["query_index"], x["section_node_cid"]): x for x in page["section_quote_locations"]}
+    assert [r["alignments"] for r in page["quote_locations"][:4]] == [3, 2, 1, 1]
+    assert [x["containment"] is not None for x in page["quote_locations"]] == [False, False, True, False, False]
+    assert groups[0, a]["alignments"] == 2 and groups[0, a]["containment"] is None
+    assert groups[0, b]["containment"]["selector"]["entry_cid"] == f"sha256:{3:064x}"
+    for i, node in enumerate([a, b], start=2):
+        assert groups[1, node]["containment"]["selector"]["entry_cid"] == f"sha256:{i:064x}"
+        assert groups[4, node]["alignments"] > 1 and groups[4, node]["containment"] is None
+    assert groups[2, a]["containment"] == page["quote_locations"][2]["containment"]
+    assert groups[3, a]["alignments"] == 1 and groups[3, a]["containment"] is None
+
+
+@pytest.mark.parametrize("flag,locate,phrases", [
+    (True, False, None), (True, True, ["shall"]), (1, True, None), ("true", True, None),
+    (None, True, None), (0, True, None),
+])
+def test_quote_fragments_require_explicit_literal_mode(flag, locate, phrases, monkeypatch):
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pytest.fail("unexpected lookup"))
+    with pytest.raises(ValueError, match="locate_fragments"):
+        ingest.retrieve_uscode_quotes(["clause"], repo_id="a", revision="b", locate_spans=locate,
+                                      locate_fragments=flag, insert_phrases=phrases)
+
+
+@pytest.mark.parametrize("field", ["char_start", "char_end", "byte_start", "byte_end", "query_index", "match_count",
+                                   "documents", "occurrences"])
+def test_quote_fragments_recheck_original_intervals(quote_release, monkeypatch, field):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
+
+    original = UscodeQueryClient.published_quotes
+
+    def corrupt(*args, **kwargs):
+        page = original(*args, **kwargs)
+        if field == "match_count":
+            page[field] += 1
+        elif field in ("documents", "occurrences"):
+            page["queries"][0][field] += 1
+        else:
+            page["results"][0]["quote_matches"][0][field] += 1
+        return page
+
+    monkeypatch.setattr(UscodeQueryClient, "published_quotes", corrupt)
+    with pytest.raises(ingest.USCodeSourceCoordinatesError, match="quote"):
+        ingest.retrieve_uscode_quotes(["café ré"], **quote_release, locate_spans=True, locate_fragments=True)

@@ -22,6 +22,19 @@ checks failed. Ordinary and native suites passed 3,710 distinct tests
 after removing 755 shared identities. Keep the original interpretations
 open and the evaluation split sealed.
 
+## Trace the date in a repeated phrase
+
+Follow [the 50 U.S.C. example](guides/uscode_source_coordinates.md#find-a-date-phrase-using-a-section-node).
+The source still excludes the underlying event. Across 3,166 observed
+dates, 1,277 day statements passed the conditional Lean comparison.
+The indexed section and a decoder word together recovered 1,134 exact
+locations. Review the 143 unresolved positions before using these
+features to rank candidates. The model put the time inside the actor
+field in 766 of the 808 structurally aligned outputs. Preserve the
+unfiltered lookup and the abstentions. Local suites passed 4,282
+distinct software cases. No portion of this experiment used a held-out
+target or qualified a statement of law.
+
 ## Reproduce training section lookups
 
 Use [the filtered example](guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split)
