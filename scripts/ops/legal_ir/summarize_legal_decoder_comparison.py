@@ -31,6 +31,8 @@ FACETS = ("modality", "actor", "action", "object", "conditions", "exceptions", "
 ARMS = tuple(PRODUCER_ARMS)
 BASELINES = {"existing_source": ("source", "source_checkpoint"), "existing_latent": ("latent", "latent_package")}
 CONTROLS = ("zero_latent", "rotated_latent", "disabled_latent", "unprojected_latent", "raw_embedding")
+_EVALUATION_SPLITS = {"challenge": "challenge", "heldout": "heldout", "regression": "regression",
+                      "tuning": "tuning", "dataset-transfer": "oov"}
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _UNPINNED = object()
 
@@ -116,7 +118,9 @@ def _frozen_fit_anchor(plan):
 
 
 def _prepared_fitting_inputs(directory, plan):
-    """Replay the exact fitting view committed before the branches began."""
+    """Replay the exact fitting and evaluation views committed before fitting."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import _latent
+
     reference = plan.get("prepared_inputs")
     require(type(reference) is dict, "frozen comparison requires pinned prepared inputs")
     prepared, artifact = _read_artifact(directory / "prepared-inputs.json",
@@ -133,7 +137,20 @@ def _prepared_fitting_inputs(directory, plan):
     require(manifests == plan.get("fit_manifests"), "prepared fitting inputs differ from the plan")
     source_panels = {split: digest(target_rows(prepared[split]))
                      for split in ("train", "development", "tuning")}
-    return manifests, {"artifact": artifact, "corpus_panels_sha256": source_panels}
+    dimension = plan["latent_contract"]["dimension"]
+    evaluation_panels = {}
+    for panel, split in _EVALUATION_SPLITS.items():
+        rows = prepared.get(split)
+        require(type(rows) is list and all(type(row) is dict
+                and {"id", "source_text", "latent", "raw_latent"} <= row.keys() for row in rows),
+                "prepared evaluation rows missing: " + panel)
+        evaluation_panels[panel] = {
+            "sources_sha256": digest([(row["id"], row["source_text"]) for row in rows]),
+            "latent_sha256": digest([digest(_latent(row["latent"], dimension)) for row in rows]),
+            "raw_latent_sha256": digest([digest(_latent(row["raw_latent"], dimension)) for row in rows]),
+        }
+    return manifests, {"artifact": artifact, "corpus_panels_sha256": source_panels,
+                       "evaluation_panels": evaluation_panels}
 
 
 def _branch_fitting_commitment(checkpoint, config, anchor):
@@ -296,15 +313,15 @@ def _generation_rows(report, checkpoint_sha256, control, *, latent_enabled):
     return rows
 
 
-def _require_shared_projected_inputs(rows, shared_projected_inputs, panel, *, latent_enabled):
-    if shared_projected_inputs is None or latent_enabled is None:
+def _record_panel_latent_inputs(rows, panel_inputs, panel):
+    if panel_inputs is None:
         return
     observed = [row.get("latent_sha256") for row in rows]
     require(all(type(value) is str and _SHA256.fullmatch(value) is not None for value in observed),
             "saved projected input digest missing: " + panel)
-    # The producer supplies the same ordered projected vectors to every
-    # hybrid arm, even when the checkpoint disables the latent residual.
-    require(observed == shared_projected_inputs.setdefault(panel, observed),
+    # All four branches receive projected vectors even with the residual
+    # disabled. Track the raw vectors seen by the latent baseline separately.
+    require(observed == panel_inputs.setdefault(panel, observed),
             "projected inputs differ across comparison arms: " + panel)
 
 
@@ -320,7 +337,7 @@ def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recor
     require(digest(report["metrics"]) == digest(replay), "saved panel measurements differ from replay: " + label)
     metrics = {key: value for key, value in replay.items() if key != "rows"}
     require(digest(recorded_metrics) == digest(metrics), "panel summary differs from replay: " + label)
-    _require_shared_projected_inputs(predictions, shared_projected_inputs, panel, latent_enabled=latent_enabled)
+    _record_panel_latent_inputs(predictions, shared_projected_inputs, panel)
     return metrics
 
 
@@ -369,7 +386,7 @@ def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpo
     metrics = summarize_rows(rows)
     require(metrics["exact"] == report["metrics"]["exact"] and metrics["decoded"] == report["metrics"]["decoded"],
             "aggregate metrics differ")
-    _require_shared_projected_inputs(predictions, shared_projected_inputs, "challenge", latent_enabled=latent_enabled)
+    _record_panel_latent_inputs(predictions, shared_projected_inputs, "challenge")
     groups = {}
     for field in ("family_group", "actor_action_group"):
         grouped = defaultdict(list)
@@ -420,7 +437,7 @@ def dataset_transfer(directory, name, sources, *, checkpoint_sha256, latent_enab
             validate_ir(prediction["canonical_ir"])
     require(statuses["decoded"] == report["metrics"]["decoded"]
             and statuses["abstained"] == report["metrics"]["abstained"], "dataset transfer metrics differ")
-    _require_shared_projected_inputs(rows, shared_projected_inputs, "dataset-transfer", latent_enabled=latent_enabled)
+    _record_panel_latent_inputs(rows, shared_projected_inputs, "dataset-transfer")
     return {"artifact": artifact, "count": len(rows), "decoded": statuses["decoded"],
             "abstained": statuses["abstained"], "abstention_reasons": dict(reasons),
             "semantic_accuracy": None, "reason": "no independently reviewed statutory references"}
@@ -504,6 +521,10 @@ def summarize(directory, *, corpus_path=None, target_path=None):
                            for split in ("train", "development", "tuning")}
         require(prepared_fit["corpus_panels_sha256"] == expected_panels,
                 "prepared fitting sources or targets differ from the pinned corpus")
+        for panel, split in _EVALUATION_SPLITS.items():
+            source_sha256 = digest([(row["id"], row["source_text"]) for row in corpus["splits"][split]])
+            require(source_sha256 == prepared_fit["evaluation_panels"][panel]["sources_sha256"],
+                    "prepared evaluation sources differ from the pinned corpus: " + panel)
     challenge = corpus["splits"]["challenge"]
     require(all("canonical_ir" not in row for row in challenge), "challenge references must remain separate")
     require(len(challenge) >= 2, "challenge rotation requires multiple inputs")
@@ -528,12 +549,18 @@ def summarize(directory, *, corpus_path=None, target_path=None):
         entry["name"]: PRODUCER_ARMS[entry["arm"]][0] if entry["kind"] == "hybrid" else None
         for entry in summary["runs"]
     }
-    models, normal_vectors, shared_projected_inputs = {}, {}, {}
+    models, normal_vectors = {}, {}
+    projected_inputs, raw_inputs = {}, {}
+    panel_inputs = {
+        name: projected_inputs if enabled is not None else
+        raw_inputs if name == "existing_latent" and prepared_fit is not None else None
+        for name, enabled in latent_enabled.items()
+    }
     for name in latent_enabled:
         models[name], normal_vectors[name] = _challenge_metrics(
             directory, name, "challenge.json", challenge, targets,
             checkpoint_sha256=checkpoint_pins[name], latent_enabled=latent_enabled[name],
-            shared_projected_inputs=shared_projected_inputs)
+            shared_projected_inputs=panel_inputs[name])
     other_panels = {}
     for entry in summary["runs"]:
         name = entry["name"]
@@ -541,13 +568,19 @@ def summarize(directory, *, corpus_path=None, target_path=None):
             panel: _replay_visible_panel(directory, name, panel, corpus["splits"][panel],
                                          checkpoint_pins[name], entry["scores"][panel],
                                          latent_enabled=latent_enabled[name],
-                                         shared_projected_inputs=shared_projected_inputs)
+                                         shared_projected_inputs=panel_inputs[name])
             for panel in ("heldout", "regression", "tuning")
         }
     transfer = {name: dataset_transfer(directory, name, corpus["splits"]["oov"],
                                        checkpoint_sha256=checkpoint_pins[name],
                                        latent_enabled=latent_enabled[name],
-                                       shared_projected_inputs=shared_projected_inputs) for name in models}
+                                       shared_projected_inputs=panel_inputs[name]) for name in models}
+    if prepared_fit is not None:
+        for panel, commitments in prepared_fit["evaluation_panels"].items():
+            require(digest(projected_inputs[panel]) == commitments["latent_sha256"],
+                    "saved projected inputs differ from prepared evaluation: " + panel)
+            require(digest(raw_inputs[panel]) == commitments["raw_latent_sha256"],
+                    "saved raw latent inputs differ from prepared evaluation: " + panel)
     by_arm, comparisons, sensitivity = {}, {}, {}
     for arm in ARMS:
         records = [{"seed": seed, **{key: value for key, value in models[f"{arm}-{seed}"].items()
@@ -593,6 +626,7 @@ def summarize(directory, *, corpus_path=None, target_path=None):
         "frozen_checkpoints_verified_before_reference_access": True,
         "declared_frozen_fit_commitments_matched": plan.get("schema") in (LEGACY_PRODUCER_SCHEMA, PRODUCER_SCHEMA),
         "prepared_fitting_inputs_verified": prepared_fit is not None,
+        "prepared_evaluation_inputs_verified": prepared_fit is not None,
         "challenge_count": len(challenge), "family_group_count": len({r["family_group"] for r in challenge}),
         "actor_action_group_count": len({r["actor_action_group"] for r in challenge}),
         "training_steps": step_counts, "requested_steps_per_branch": plan["new_steps_per_arm"],

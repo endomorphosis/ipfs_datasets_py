@@ -68,15 +68,20 @@ def saved_comparison(tmp_path, request):
     assert model_pins["existing_latent"] != latent_ref["sha256"]
 
     run = tmp_path / "run"
-    projected_fit = {split: [{**row, "latent": [0.125] * 384} for row in splits[split]]
-                     for split in ("train", "development", "tuning")}
+    prepared_rows = {
+        **{split: [{**row, "latent": projected[index], "raw_latent": unprojected[index]}
+                   for index, row in enumerate(splits[split])]
+           for split in ("heldout", "regression", "tuning", "challenge", "oov")},
+        "train": [{**training, "latent": [0.125] * 384}],
+        "development": [],
+    }
     fit_manifests = {
         "training_manifest_sha256": legal_hybrid_formula.checkpoint_digest(
-            producer.training_rows(projected_fit["train"] + projected_fit["development"])),
+            producer.training_rows(prepared_rows["train"] + prepared_rows["development"])),
         "tuning_manifest_sha256": legal_hybrid_formula.checkpoint_digest(
-            producer.training_rows(projected_fit["tuning"])),
+            producer.training_rows(prepared_rows["tuning"])),
     }
-    fit_inputs = _write(run / "prepared-inputs.json", projected_fit)
+    fit_inputs = _write(run / "prepared-inputs.json", prepared_rows)
     options = {"learning_rate": 0.001, "batch_size": 12, "projection_width": 16}
     latent_contract = {"dimension": 384, "representation_id": "published_legal384_learned_projection/v1",
                        "encoder_sha256": latent_ref["sha256"]}
@@ -86,7 +91,7 @@ def saved_comparison(tmp_path, request):
         "challenge_targets_sha256": target_file["sha256"],
         "source_checkpoint": source_ref, "latent_package": latent_ref,
         "source_parent_optimizer_steps": 3, "latent_contract": latent_contract, "options": options,
-        "counts": {"train": 1, "development": 0, "tuning": len(panels["tuning"])},
+        "counts": {split: len(rows) for split, rows in splits.items()},
         "prepared_inputs": fit_inputs, "fit_manifests": fit_manifests,
     })
     heads, entries = [], []
@@ -155,7 +160,7 @@ def saved_comparison(tmp_path, request):
             _write(run / name / f"challenge-{control}.json", report)
         _write(run / name / "dataset-transfer.json", {
             "generation": generation([{**prediction, "source_sha256": oov["source_sha256"]}],
-                                    checkpoint_pin, "normal", arm=arm, vectors=projected[:1] if arm else None),
+                                    checkpoint_pin, "normal", arm=arm, vectors=None if standard is None else standard[:1]),
             "metrics": {"decoded": int(exact), "abstained": int(not exact)},
         })
         scores[name] = {}
@@ -165,7 +170,7 @@ def saved_comparison(tmp_path, request):
             metrics = producer.score(predictions, rows, rows)
             _write(run / name / f"{panel}.json", {
                 "generation": generation(predictions, checkpoint_pin, "normal", arm=arm,
-                                         vectors=projected if arm else None), "metrics": metrics,
+                                         vectors=standard), "metrics": metrics,
             })
             scores[name][panel] = {key: value for key, value in metrics.items() if key != "rows"}
     _write(run / "summary.json", {
@@ -179,6 +184,7 @@ def saved_comparison(tmp_path, request):
 def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_comparison):
     report = comparison.summarize(saved_comparison)
     assert report["prepared_fitting_inputs_verified"] is True
+    assert report["prepared_evaluation_inputs_verified"] is True
     assert report["models"]["source_ce-13"]["exact"] == 0
     assert report["models"]["source_facets-13"]["exact"] == 1
     assert report["paired_comparisons"]["loss_source"][0]["exact_gain"] == 1
@@ -229,6 +235,7 @@ def test_legacy_comparison_reports_verified_steps_below_requested_budget(saved_c
     assert report["all_branches_completed_equal_requested_steps"] is False
     assert report["declared_frozen_fit_commitments_matched"] is True
     assert report["prepared_fitting_inputs_verified"] is False
+    assert report["prepared_evaluation_inputs_verified"] is False
 
 
 @pytest.mark.parametrize(("saved_comparison", "message"), [
@@ -325,6 +332,54 @@ def test_comparison_refuses_different_projected_inputs_between_arms(saved_compar
 
     with pytest.raises(ValueError, match="projected inputs differ across comparison arms: " + panel):
         comparison.summarize(saved_comparison)
+
+
+@pytest.mark.parametrize("panel", ["challenge", "heldout", "regression", "tuning", "dataset-transfer"])
+@pytest.mark.parametrize("raw", [False, True], ids=["projected", "raw"])
+def test_comparison_binds_all_normal_vectors_to_prepared_inputs(saved_comparison, panel, raw):
+    changed = comparison.digest([0.875] * 384)
+    names = ("existing_latent",) if raw else tuple(f"{arm}-13" for arm in comparison.ARMS)
+    records = [(name, panel, 0) for name in names]
+    if panel == "challenge":
+        # Keep the corresponding intervention receipts consistent.
+        hybrid_names = [f"{arm}-13" for arm, (enabled, _) in producer.ARMS.items() if enabled]
+        if raw:
+            records.append(("existing_latent", "challenge-rotated_latent", 1))
+            records.extend((name, "challenge-unprojected_latent", 0) for name in hybrid_names)
+        else:
+            for name in hybrid_names:
+                records.extend([(name, "challenge-rotated_latent", 1), (name, "challenge-disabled_latent", 0)])
+    for name, artifact, index in records:
+        path = saved_comparison / name / f"{artifact}.json"
+        report = _read(path)
+        report["generation"]["rows"][index]["latent_sha256"] = changed
+        report["generation"]["reports"][0]["rows"][index]["latent_sha256"] = changed
+        _write(path, report)
+
+    view = "raw latent" if raw else "projected"
+    with pytest.raises(ValueError, match=f"saved {view} inputs differ from prepared evaluation: {panel}"):
+        comparison.summarize(saved_comparison)
+
+
+def test_prepared_evaluation_order_must_match_the_pinned_corpus(saved_comparison, monkeypatch):
+    run = saved_comparison
+    prepared_path = run / "prepared-inputs.json"
+    prepared = _read(prepared_path)
+    prepared["challenge"].reverse()
+    plan_path, summary_path = run / "plan.json", run / "summary.json"
+    plan, summary = _read(plan_path), _read(summary_path)
+    plan["prepared_inputs"] = _write(prepared_path, prepared)
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    _write(summary_path, summary)
+    read_artifact = comparison._read_artifact
+
+    def guard_target_read(path, **kwargs):
+        assert path.name != "sealed-evaluation-targets.json"
+        return read_artifact(path, **kwargs)
+
+    monkeypatch.setattr(comparison, "_read_artifact", guard_target_read)
+    with pytest.raises(ValueError, match="prepared evaluation sources differ from the pinned corpus: challenge"):
+        comparison.summarize(run)
 
 
 def test_comparison_requires_the_comparison_latent_width(saved_comparison):
@@ -592,5 +647,6 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
     legacy = comparison.summarize(saved_comparison)
     assert legacy["declared_frozen_fit_commitments_matched"] is False
     assert legacy["prepared_fitting_inputs_verified"] is False
+    assert legacy["prepared_evaluation_inputs_verified"] is False
     assert legacy["challenge_count"] == 2
     assert legacy["frozen_checkpoints_verified_before_reference_access"] is True
