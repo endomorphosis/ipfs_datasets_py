@@ -9637,3 +9637,31 @@ Component identities in the manifest come from the checked graph. Changes
 to the caller's pin list after graph validation cannot alter them. Rebuild
 fresh review evidence with the current producer hashes. Existing reviewed
 records keep their original provenance and eligibility limits.
+
+### Reuse source replay work and reopen the signed fixture in a clean CLI
+
+Parent occurrence replay checks canonical report bounds and compares the
+offered collection with the exact bytes produced by regeneration. Both
+child owners still verify the pinned physical parent source. In the
+authored Parquet fixture, all 69 projected records matched and median
+CPU time for eight validations fell from 1.50 to 1.34 seconds.
+
+The physical release operation can reuse an authenticated official HTML
+view for another occurrence on the same pinned row. The cache is local
+to that operation. Each occurrence still checks exact coordinates and
+quotation ambiguity. Mixed preservation takes one opening snapshot and
+uses the existing bounded fingerprint for the closing input comparisons.
+The matched fixture produced the same 35 generated files and retained
+its producer identity in the manifest.
+
+The fresh signed fictional V7 fixture generated both ordered opening
+lists from the current manifest. After its fixture lease closed, the
+clean CLI reopened the managed packet, matched all 30 empty axiom
+reports, and retained both distinct source uses. The test used authored
+compiler output. Proof stayed pending and both gold masks stayed zero.
+
+The combined replay and CLI suite passed 166 controls. A further 22
+tests on the current integration base covered view reuse, exact bounds,
+legacy CLI output and late preservation input changes. The full signed
+case was verified separately with the parent replay change and clean
+CLI harness.

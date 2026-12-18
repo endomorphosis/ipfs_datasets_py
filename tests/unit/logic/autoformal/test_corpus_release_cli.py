@@ -44,14 +44,14 @@ def snapshot_input(tmp_path):
     return path, hashlib.sha256(raw).hexdigest(), snapshot
 
 
-def run_cli(arguments, *, cwd, direct=False):
+def run_cli(arguments, *, cwd, direct=False, timeout=45):
     environment = dict(os.environ)
     environment["IPFS_DATASETS_PY_MINIMAL_IMPORTS"] = "1"
     environment["PYTHONPATH"] = str(ROOT)
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     entrypoint = [str(SCRIPT)] if direct else ["-m", MODULE]
     result = subprocess.run([sys.executable, *entrypoint, *arguments], cwd=cwd,
-        env=environment, capture_output=True, text=True, timeout=45)
+        env=environment, capture_output=True, text=True, timeout=timeout)
     lines = result.stdout.splitlines()
     assert len(lines) == 1, (result.stdout, result.stderr)
     receipt = json.loads(lines[0])
@@ -4413,13 +4413,13 @@ def test_source_bound_physical_closure_reopens_a_managed_kernel_replay(
     receipt_pin = hashlib.sha256(receipt_raw).hexdigest()
     assert hashlib.sha256((archive / "probe-input.json").read_bytes()).hexdigest() == (
         args[args.index("--probe-input-sha256") + 1])
-    status = cli.main([*args, "--managed-kernel-replay", str(archive),
-                       "--managed-kernel-receipt-sha256", receipt_pin,
-                       "--managed-kernel-preparation-sha256", preparation_pin])
-    captured = capsys.readouterr()
-    assert captured.err == ""
-    result = json.loads(captured.out)
-    assert status == 0, result
+    # Reopen the signed fixture with clean loaded owners after the authored
+    # compiler and observation callbacks have finished.
+    completed, result = run_cli([*args, "--managed-kernel-replay", str(archive),
+        "--managed-kernel-receipt-sha256", receipt_pin,
+        "--managed-kernel-preparation-sha256", preparation_pin], cwd=tmp_path, timeout=300)
+    assert completed.stderr == ""
+    assert completed.returncode == 0, result
     assert (archive / "build-receipt.json").read_bytes() == receipt_raw
     assert events == ["observe", "compile-fixture", "observe"]
 
@@ -4428,6 +4428,8 @@ def test_source_bound_physical_closure_reopens_a_managed_kernel_replay(
     assert result["retained_type_eligibility"] == first["retained_type_eligibility"]
     assert result["planned_kernel_request_sha256"] == body_request.digest
     assert result["managed_kernel_replay_packet"]["receipt_sha256"] == receipt_pin
+    assert result["managed_kernel_replay_packet"]["fresh_native_execution_performed"] is False
+    assert result["managed_kernel_replay_packet"]["live_admission_revalidated"] is False
     observed = json.loads((archive / "kernel-replay-observation.json").read_bytes())
     assert observed["theorem"] == body_request.declaration_id == source_request.declaration_id
     assert (observed["start"], observed["end"], observed["steps"]) == (123, 223, 100)
@@ -7668,7 +7670,128 @@ def test_physical_v4_refuses_retained_law_from_another_dataset_scope(
             replay_retained_artifacts=retained_replay)
 
 
-def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector():
+def test_official_dual_view_reuses_preparation_without_reusing_occurrence(
+        monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source, legal_official_document_views as physical_views,
+        legal_release_coordinator_v1 as release, legal_statutory_context as review_views,
+    )
+
+    quotations = ("The agency files a report.", "The court may reject the notice.")
+    reviewed_text = " ".join(quotations)
+    dual = _fictional_dual_view_document(reviewed_text,
+        unit_id="fixture:reuse", section="1", release_id="fixture:release")
+    unit, source, pins = dual["unit"], dual["source_binding"], dual["official_view"]
+    version, raw = unit["source_version"], source["raw_bytes"]
+    raw_sha = version["raw_artifact"]["sha256"]
+    trusted = dict(descriptor=pins["descriptor"], expected_descriptor_sha256=pins["descriptor_sha256"],
+        expected_raw_sha256=raw_sha, expected_raw_bytes=len(raw), limits=pins["limits"])
+    report = physical_views.prepare_official_document_view(raw, **trusted)
+    selections = []
+    for quote in quotations:
+        start = reviewed_text.index(quote)
+        end = start + len(quote)
+        occurrence = corpus_source.build_source_occurrence(version, expected_raw_sha256=raw_sha,
+            extracted_text=reviewed_text, expected_extracted_sha256=version["extracted_view"]["sha256"],
+            start_char=start, end_char=end, start_utf8=start, end_utf8=end)
+        selector, = physical_views.exact_view_occurrences(report, raw,
+            expected_report_sha256=pins["report_sha256"], text=quote, **trusted)
+        selections.append((dict(unit, occurrence=occurrence), selector))
+
+    prepare, extract = physical_views.prepare_official_document_view, review_views.extract_document
+    select = physical_views.occurrence_region_intersections
+    prepared, reviewed, selected = [], [], []
+
+    def observe_prepare(*args, **kwargs):
+        prepared.append(True)
+        return prepare(*args, **kwargs)
+
+    def observe_extract(*args, **kwargs):
+        reviewed.append(True)
+        return extract(*args, **kwargs)
+
+    def observe_selection(report, selector):
+        selected.append(selector["occurrence_id"])
+        return select(report, selector)
+
+    monkeypatch.setattr(physical_views, "prepare_official_document_view", observe_prepare)
+    monkeypatch.setattr(review_views, "extract_document", observe_extract)
+    monkeypatch.setattr(physical_views, "occurrence_region_intersections", observe_selection)
+    prepared_view = []
+    for selected_unit, selector in selections:
+        result = release._official_physical_selector(selected_unit, source, dual["law"], pins,
+            selector, review_views, physical_views, prepared_view=prepared_view)
+        assert result == dict(start_char=selector["char_start"], end_char=selector["char_end"],
+            start_utf8=selector["utf8_byte_start"], end_utf8=selector["utf8_byte_end"])
+    assert prepared == reviewed == [True]
+    assert selected == [selector["occurrence_id"] for _, selector in selections]
+    with pytest.raises(release.ReleaseCoordinatorError, match="physical occurrence text differs"):
+        release._official_physical_selector(selections[1][0], source, dual["law"], pins,
+            selections[0][1], review_views, physical_views, prepared_view=prepared_view)
+    assert prepared == reviewed == [True]
+
+    release._official_physical_selector(selections[0][0], source, dual["law"], pins,
+        selections[0][1], review_views, physical_views, prepared_view=[])
+    assert prepared == reviewed == [True, True]
+
+
+@pytest.mark.parametrize(("changed", "reason"), [
+    ("raw", "raw body bytes/hash differ"),
+    ("extracted", "original reviewed HTML extraction differs"),
+    ("descriptor_pin", "independent acquisition descriptor pin differs"),
+    ("report_pin", "pinned full physical HTML view differs"),
+    ("limits", "pinned full physical HTML view differs"),
+    ("physical_text", "pinned full physical HTML view differs"),
+    ("row_metadata", None),
+])
+def test_official_dual_view_preparation_checks_exact_reused_inputs(monkeypatch, changed, reason):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_official_document_views as physical_views,
+        legal_release_coordinator_v1 as release, legal_statutory_context as review_views,
+    )
+
+    dual = _fictional_dual_view_document("The agency files a report.",
+        unit_id="fixture:reuse-miss", section="2", release_id="fixture:release")
+    unit, source, law, pins = (dual[field] for field in ("unit", "source_binding", "law", "official_view"))
+    selector = dual["selector"]
+    prepared_view = []
+    initial = release._official_physical_selector(unit, source, law, pins, selector,
+        review_views, physical_views, prepared_view=prepared_view)
+    if changed == "raw":
+        source = dict(source, raw_bytes=b" " + source["raw_bytes"][1:])
+    elif changed == "extracted":
+        source = dict(source, extracted_text=source["extracted_text"] + " ")
+    elif changed == "descriptor_pin":
+        pins = dict(pins, descriptor_sha256="0" * 64)
+    elif changed == "report_pin":
+        pins = dict(pins, report_sha256="0" * 64)
+    elif changed == "limits":
+        pins = dict(pins, limits=dict(pins["limits"], max_report_bytes=pins["limits"]["max_report_bytes"] - 1))
+    elif changed == "physical_text":
+        law = dict(law, text=law["text"] + " ")
+    else:
+        law = dict(law, cohort_id="fixture:other-cohort")
+
+    prepare = physical_views.prepare_official_document_view
+    prepared = []
+
+    def observe_prepare(*args, **kwargs):
+        prepared.append(True)
+        return prepare(*args, **kwargs)
+
+    monkeypatch.setattr(physical_views, "prepare_official_document_view", observe_prepare)
+    if reason is None:
+        assert release._official_physical_selector(unit, source, law, pins, selector,
+            review_views, physical_views, prepared_view=prepared_view) == initial
+    else:
+        with pytest.raises(ValueError, match=reason):
+            release._official_physical_selector(unit, source, law, pins, selector,
+                review_views, physical_views, prepared_view=prepared_view)
+    assert prepared == ([] if changed == "extracted" else [True])
+
+
+@pytest.mark.parametrize("reuse", [False, True], ids=["fresh-view", "reused-view"])
+def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector(reuse):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source, legal_official_document_views as physical_views,
         legal_release_coordinator_v1 as release, legal_statutory_context as review_views,
@@ -7678,6 +7801,10 @@ def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector():
     dual = _fictional_dual_view_document(quotation + " and " + quotation,
         unit_id="fixture:repeat", section="1", release_id="fixture:release")
     unit, source, view = dual["unit"], dual["source_binding"], dual["official_view"]
+    prepared_view = [] if reuse else None
+    if reuse:
+        release._official_physical_selector(unit, source, dual["law"], view, dual["selector"],
+            review_views, physical_views, prepared_view=prepared_view)
     version, raw = unit["source_version"], source["raw_bytes"]
     raw_sha = version["raw_artifact"]["sha256"]
     unit["occurrence"] = corpus_source.build_source_occurrence(version, expected_raw_sha256=raw_sha,
@@ -7693,7 +7820,7 @@ def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector():
     for selector in (first, second):
         with pytest.raises(ValueError, match="one unambiguous occurrence"):
             release._official_physical_selector(unit, source, dual["law"], view, selector,
-                                                review_views, physical_views)
+                review_views, physical_views, prepared_view=prepared_view)
 
 
 @pytest.fixture(scope="module")
@@ -7768,9 +7895,10 @@ def test_official_dual_view_replays_the_normalized_alignment_source(official_ali
             release._official_physical_selector(unit, source, row, pins, selector, review_views, physical_views)
 
 
+@pytest.mark.parametrize("reuse", [False, True], ids=["fresh-view", "reused-view"])
 @pytest.mark.parametrize("same_occurrence", [True, False], ids=["exact", "other-occurrence"])
 def test_official_normalized_view_disambiguates_repeated_quotes_by_coordinates(
-        official_alignment_physical_selection, same_occurrence):
+        official_alignment_physical_selection, same_occurrence, reuse):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source, legal_official_document_views as physical_views,
         legal_release_coordinator_v1 as release, legal_statutory_context as review_views,
@@ -7788,12 +7916,17 @@ def test_official_normalized_view_disambiguates_repeated_quotes_by_coordinates(
     unit = dict(unit, occurrence=corpus_source.build_source_occurrence(
         version, expected_raw_sha256=row["raw_html_sha256"], extracted_text=row["text"],
         expected_extracted_sha256=version["extracted_view"]["sha256"], **coordinates))
+    prepared_view = [] if reuse else None
+    if reuse:
+        assert release._official_physical_selector(unit, source, row, pins, selected,
+            review_views, physical_views, prepared_view=prepared_view) == coordinates
     if same_occurrence:
-        assert release._official_physical_selector(
-            unit, source, row, pins, selected, review_views, physical_views) == coordinates
+        assert release._official_physical_selector(unit, source, row, pins, selected,
+            review_views, physical_views, prepared_view=prepared_view) == coordinates
     else:
         with pytest.raises(release.ReleaseCoordinatorError, match="normalized reviewed occurrence geometry differs"):
-            release._official_physical_selector(unit, source, row, pins, first, review_views, physical_views)
+            release._official_physical_selector(unit, source, row, pins, first,
+                review_views, physical_views, prepared_view=prepared_view)
 
 
 def test_physical_v4_replays_large_complete_official_coordinate_report(tmp_path):
