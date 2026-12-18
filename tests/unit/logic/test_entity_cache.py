@@ -843,3 +843,92 @@ def test_remote_only_identity_inside_local_key_window_remains_unimported(tmp_pat
     assert local._db.execute("SELECT status FROM entity_queue WHERE entity_id='doc:0000'").fetchone()==('pending',)
     assert local._db.execute('SELECT count(*) FROM entity_queue').fetchone()==(130,)
     local.close();remote.close()
+
+
+def test_capped_term_overflow_is_not_a_clean_dropped_section():
+    """A statute past the 16-id render cap is not a consistent section.
+
+    The owner finding stays on the first statute. A kept middle statute stays
+    clean. A section that only cites the term through a definition target, and
+    is neither the first id nor a dropped id, stays clean. No database and no Lake.
+    """
+    from ipfs_datasets_py.logic.autoformal.lean_units import MAX_TERM_STATUTES
+
+    statute_ids = [f"usc:us:1:{index:02d}" for index in range(MAX_TERM_STATUTES + 1)]
+    term = {"term_id": "actor-1", "statute_ids": statute_ids}
+    dropped = statute_ids[-1]
+    first = statute_ids[0]
+    middle = statute_ids[1]
+    kept_tail = statute_ids[MAX_TERM_STATUTES - 1]
+    evidence = "statutes exceed the render cap: " + dropped
+
+    def findings(legal_id, terms=None):
+        context = {
+            "entity_id": "ent-" + legal_id,
+            "span_legal_id": legal_id,
+            "contained_span_ids": ["span-" + legal_id],
+        }
+        spans = [{
+            "legal_id": legal_id,
+            "source_span_id": "span-" + legal_id,
+            "status": "sealed",
+            "text": "The agency keeps a record.",
+        }]
+        return module.inconsistencies_for_section(context, spans, terms if terms is not None else [term])
+
+    def kinds(rows):
+        return [(row["kind"], row["evidence"], row["term_id"], row["span_id"]) for row in rows]
+
+    expected = [("lean_unit_overflow", evidence, "actor-1", "")]
+    assert kinds(findings(first)) == expected
+    assert kinds(findings(dropped)) == expected
+    assert findings(middle) == []
+    assert findings(kept_tail) == []
+
+    within_cap = {"term_id": "actor-1", "statute_ids": statute_ids[:MAX_TERM_STATUTES]}
+    assert findings(first, [within_cap]) == []
+
+    target_only = {
+        "entity_id": "ent-target",
+        "span_legal_id": "usc:us:9:99",
+        "contained_span_ids": ["span-target"],
+        "definition_targets": [dropped],
+    }
+    target_spans = [{
+        "legal_id": "usc:us:9:99",
+        "source_span_id": "span-target",
+        "status": "sealed",
+        "text": "The agency keeps a record.",
+    }]
+    assert module.inconsistencies_for_section(target_only, target_spans, [term]) == []
+
+
+@pytest.mark.parametrize("additional", [0, 1, 2])
+def test_section_uses_the_same_statute_id_positions_as_the_term_renderer(additional):
+    from ipfs_datasets_py.logic.autoformal.lean_units import MAX_TERM_STATUTES, term_lean_unit
+
+    ids = [f"fictional:{i}" for i in range(MAX_TERM_STATUTES + additional)]
+    raw = ["  ", *[" " + item + " " for item in ids]]
+    unit = term_lean_unit("actor", "agency", statute_ids=raw)
+    term = {"term_id": "agency", "statute_ids": raw}
+    for legal_id in ids:
+        context = {"entity_id": "e", "span_legal_id": legal_id, "contained_span_ids": ["s"]}
+        spans = [{"source_span_id": "s", "legal_id": legal_id, "status": "sealed", "text": "Record."}]
+        rows = module.inconsistencies_for_section(context, spans, [term])
+        warnings = [finding for finding in rows if finding["kind"] == "lean_unit_overflow"]
+        omitted = unit["overflow_ids"]
+        expect = bool(omitted) and (legal_id == ids[0] or legal_id in omitted)
+        assert len(warnings) == int(expect)
+        if expect:
+            assert warnings[0]["evidence"] == "statutes exceed the render cap: " + ",".join(omitted)
+
+
+def test_term_projection_normalizes_before_selecting_only_the_section_closure():
+    context = {"span_legal_id": "s1", "definition_targets": ["s2"]}
+    term = {"term_id": "t", "kind": "actor", "value": "agent",
+            "statute_ids": [" ", " s1 ", " outside ", "s2 ", "s10"]}
+    proof = module.proof_sources_for_section(context, [], [term])
+    projected, = proof["term_units"]
+    assert projected["statute_ids"] == ["s1", "s2"]
+    assert proof["overflow"] == []
+    assert proof["admitted"] is proof["formalized"] is False

@@ -1323,6 +1323,21 @@ preparation, root and scheduler policy checks, admission and cleanup.
 A saved selection conveys no lease, budget renewal or permission to
 run a model. See [worker setup](HANDOFF.md#reuse-an-approved-validation-binding-after-a-restart).
 
+## Check the section that a term renderer omits
+
+For LIR-13 and LIR-14, [section checks](../entity_cache.py) use the same
+ordered statute IDs as the [Lean term renderer](../lean_units.py). Strip
+whitespace and remove blank IDs before applying the display limit. When
+a term exceeds that limit the first section and each omitted section
+receive the overflow finding. A retained neighbor or a section that only
+references a definition does not inherit it. Projection to a section
+still includes only the selected section and its definition targets.
+
+For LIR-23 the [cycle reader](../semantic_integrity.py) imports the
+canonical IR classes even when loaded from its file. A successful cycle
+establishes agreement between the two typed representations. It leaves
+the match to the original text and legal admission unresolved.
+
 ## Read complete span evidence
 
 For LIR-13, LIR-14 and LIR-23, [span evidence](../span_evidence.py) keeps
