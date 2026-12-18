@@ -147,7 +147,10 @@ def generate(kind, decoder, rows, control="normal"):
 def preparation(args, output, source, package, joint, latent_module):
     corpus = read(args.corpus)
     from scripts.ops.legal_ir.validate_legal_decoder_comparison_inputs import validate_inputs
-    write(output / "input-validation.json", validate_inputs(corpus, args.challenge_targets))
+    validation = validate_inputs(corpus, args.challenge_targets)
+    require(validation["authored_group_membership_verified"] is True,
+            "current comparison requires frozen authored group membership")
+    write(output / "input-validation.json", validation)
     splits = corpus["splits"]
     require(set(splits) >= {"train", "tuning", "heldout", "regression", "development", "challenge"},
             "comparison partitions missing")
