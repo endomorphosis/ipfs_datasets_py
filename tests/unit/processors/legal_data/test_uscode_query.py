@@ -1216,6 +1216,8 @@ def _published_export(root, *, defect=None, vectors=False, graph=False, split_ve
                              "Agency shall decide appeals. Agency shall publish the decision.")
         corpus[1]["text"] = ("Agency shall not establish a registry no" + when + ". Agency must act no" + when + ".")
         corpus[2]["text"] = ("Agency may submit a copy not" + when + ". Agency shall resubmit but not" + when + ".")
+    if defect == "dated_action_one":
+        corpus[2]["text"] = "No later than 90 days after February 29, 2000 , the Registrar shall retain records."
     if defect == "dated_action":
         line = "No later than 90 days after February 29, 2000 , the Registrar shall retain records."
         corpus[0]["text"] = "(a) Requests\n" + line
