@@ -703,9 +703,12 @@ def _reviewed_logical_provision_id(provision_id):
         return provision_id
     try:
         identity = uscode_identity.parse_legal_id(provision_id, strict_qualifiers=True)
-        # Compare the two unambiguous spellings of a single subsection while
-        # retaining every other qualifier and the original signed source record.
-        embedded = re.fullmatch(r"([0-9][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*)\(([a-z0-9]+)\)", identity.section)
+        # Move only the final lowercase label into the separate qualifier.
+        # Keep any earlier components, including their case and repeated labels.
+        embedded = re.fullmatch(
+            r"([0-9][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*(?:\([A-Za-z0-9]+\))*)\(([a-z0-9]+)\)",
+            identity.section,
+        )
         if embedded and identity.subsection in (None, embedded[2]):
             identity = replace(identity, section=embedded[1], subsection=embedded[2])
         return identity.legal_id

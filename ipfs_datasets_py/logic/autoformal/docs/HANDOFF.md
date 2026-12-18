@@ -1,5 +1,25 @@
 # Current handoff
 
+## Keep reviewed source uses distinct and bind their exact report bytes
+
+LIR-06 and LIR-07. A nested U.S. Code address written entirely in the
+section and the equivalent spelling with its last label in the
+subsection field now identify the same logical source occurrence.
+The use tracker keeps the signed identities unchanged. Distinct
+nested positions and source selectors still survive as separate uses.
+
+The parent occurrence adapter now carries the SHA-256-verified report
+bytes through parsing, CID generation, and byte accounting. A later
+replacement of a caller's report entry cannot attach different bytes
+to the original raw digest even when the canonical report matches.
+
+The V2 and V3 review fixtures exercise both accepted distinct uses
+and rejected aliases. The parent occurrence regression compares
+raw digests, raw CIDs, and lengths through the public build.
+Actual Title 10 interpretation and permitted uses still require
+independent review.
+
+
 ## Check the full Lake input and persist the completed span state
 
 LIR-13 and LIR-14 now [reject incomplete fixture batches](ARCHITECTURE.md#check-complete-lake-fixtures).

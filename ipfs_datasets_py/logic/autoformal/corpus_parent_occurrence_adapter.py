@@ -272,6 +272,7 @@ def _inputs(report_bytes, expected_report_pins, replay_inputs, bounds):
     contracts.require_keys(report_bytes, REPORT_KEYS, "original report byte population")
     pins = contracts.clone_json(expected_report_pins)
     contracts.require_keys(pins, REPORT_KEYS, "independent original report pins")
+    verified_report_bytes = {}
     total = 0
     # All original byte pins precede any JSON parsing or operation-owner import.
     for key in REPORT_KEYS:
@@ -283,6 +284,7 @@ def _inputs(report_bytes, expected_report_pins, replay_inputs, bounds):
             _fail("bounded complete immutable original report bytes required")
         if _sha(raw) != pins[key]["raw_sha256"]:
             _fail("original report differs from independently expected raw SHA256")
+        verified_report_bytes[key] = raw
         total += len(raw)
     contracts.require_keys(replay_inputs, REPLAY_FIELDS, "complete fixed-owner replay inputs")
     residual = bounds["max_total_input_bytes"] - total
@@ -294,7 +296,7 @@ def _inputs(report_bytes, expected_report_pins, replay_inputs, bounds):
     replay = json.loads(replay_raw)
     owners = _owners()
     producer_pins = _pins(owners)
-    reports = {key: _load(report_bytes[key], bounds["max_report_bytes"]) for key in REPORT_KEYS}
+    reports = {key: _load(raw, bounds["max_report_bytes"]) for key, raw in verified_report_bytes.items()}
     views, occurrences, sentences = owners
     hashers = (views.parent_text_views_report_sha256, occurrences.cache_parent_occurrences_report_sha256,
                sentences.parent_sentence_candidates_report_sha256)
@@ -323,10 +325,10 @@ def _inputs(report_bytes, expected_report_pins, replay_inputs, bounds):
     if _pins(owners) != producer_pins:
         _fail("parent occurrence producers changed during original report regeneration")
     bindings = {key: {
-        "raw_cid": cid_for_bytes(report_bytes[key]), "raw_sha256": pins[key]["raw_sha256"],
-        "raw_bytes": len(report_bytes[key]), "canonical_sha256": pins[key]["canonical_sha256"],
+        "raw_cid": cid_for_bytes(raw), "raw_sha256": pins[key]["raw_sha256"],
+        "raw_bytes": len(raw), "canonical_sha256": pins[key]["canonical_sha256"],
         "owner_schema": reports[key]["schema"],
-    } for key in REPORT_KEYS}
+    } for key, raw in verified_report_bytes.items()}
     return reports, replay, bindings, owners, producer_pins
 
 
