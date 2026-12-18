@@ -3715,12 +3715,14 @@ def _reviewed_mixed_cycle_rebind(data):
         exposure_records=options["exposure_records"], expected_exposure_sha256=fixtures.digest(options["exposure_records"]))
 
 
-def _reviewed_mixed_cycle_second_component(data, *, damage=None):
+def _reviewed_mixed_cycle_second_component(data, *, damage=None, name="harbor"):
     from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as dependencies
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
     helper, admission, fixtures = data.helper, data.admission, data.fixtures
-    texts = [row["source_text"] + ("" if damage == "physical-alias" else " Harbor jurisdiction.") for row in data.rows]
-    other = helper.fixture.reviewed_norm_fixture_v2(helper.legacy, fixture_namespace="mixed-harbor-v1", source_texts=texts)
+    namespace = f"mixed-{name}-v1"
+    texts = [row["source_text"] + ("" if damage == "physical-alias" else f" {name.title()} jurisdiction.")
+             for row in data.rows]
+    other = helper.fixture.reviewed_norm_fixture_v2(helper.legacy, fixture_namespace=namespace, source_texts=texts)
     other["declaration"]["schema"] = admission.REVIEWED_DECLARATION_SCHEMA
     for unit in other["declaration"]["units"]:
         unit["relational_profile"] = helper.relational.PROFILE
@@ -3759,7 +3761,8 @@ def _reviewed_mixed_cycle_second_component(data, *, damage=None):
                         successor_components=components, exposure_records=exposure)
     contexts = data.kwargs["source_contexts"]
     contexts["component_selection_contexts"][other["declaration"]["component_id"]] = {
-        "schema": "caller-known-interpretation-selection/v1", "interpretation_id": "fixture:mixed-harbor-v1/selected-interpretation",
+        "schema": "caller-known-interpretation-selection/v1",
+        "interpretation_id": f"fixture:{namespace}/selected-interpretation",
         "selection_mode": "identifier_only"}
     contexts["rows"] += [{"id": row["id"], "unit_id": row["unit_id"],
         "governing_context": data.deepcopy(row["canonical_ir"]["governing_context"]),
@@ -3767,6 +3770,63 @@ def _reviewed_mixed_cycle_second_component(data, *, damage=None):
     data.kwargs["expected_source_contexts_sha256"] = fixtures.digest(contexts)
     _reviewed_mixed_cycle_rebind(data)
     return other
+
+
+@pytest.mark.parametrize("scenario", ("stale", "equal", "unrelated"))
+def test_reviewed_mixed_replacement_inherits_the_linked_assessment_clock(tmp_path, scenario):
+    from datetime import timedelta
+
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review
+
+    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=False)
+    earlier_time = legal_graph_review._time(data.options["admission_inputs"][data.key]["at_time_utc"])
+    replacement_time = (earlier_time + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later_time = (earlier_time + timedelta(seconds=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    harbor = _reviewed_mixed_cycle_second_component(data)
+    harbor_id = harbor["declaration"]["component_id"]
+    harbor_rows = list(data.options["successor_components"][1]["row_ids"])
+    data.options["admission_inputs"][harbor_id]["at_time_utc"] = later_time
+    _reviewed_mixed_cycle_rebind(data)
+    parent = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+
+    bluff = _reviewed_mixed_cycle_second_component(data, name="bluff")
+    bluff_id = bluff["declaration"]["component_id"]
+    bluff_rows = list(data.options["successor_components"][1]["row_ids"])
+    bluff_history = [record for record in data.options["history"]["records"] if record["id"] in bluff_rows]
+    _reviewed_successor_options(data, data.options, data.registry, parent, tmp_path / "successor")
+    data.options["history"]["records"].extend(bluff_history)
+    data.options["admission_inputs"][bluff_id]["at_time_utc"] = later_time if scenario == "equal" else replacement_time
+    context = data.kwargs["source_contexts"]
+    del context["component_selection_contexts"][harbor_id]
+    context["rows"] = [row for row in context["rows"] if row["id"] not in harbor_rows]
+    data.kwargs["expected_source_contexts_sha256"] = data.fixtures.digest(context)
+    reason = _reviewed_reason(data.registry, tmp_path)
+    change = data.options["transition"]
+    if scenario == "unrelated":
+        change["revoked"] = [{"parent_id": row_id, "reason_ref": reason} for row_id in harbor_rows]
+        change["added"] = bluff_rows
+    else:
+        change["corrected"] = [
+            {"parent_id": old_id, "successor_id": new_id, "reason_ref": reason}
+            for old_id, new_id in zip(harbor_rows, bluff_rows, strict=True)
+        ]
+    _reviewed_mixed_cycle_rebind(data)
+    assert all(binding.receipt()["status"] == "ready" for binding in data.options["successor_binding"].values())
+
+    if scenario == "stale":
+        before = data.registry.stage_calls
+        with pytest.raises(ValueError, match="current admission assessment predates the archived reviewed stage"):
+            inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+        assert data.registry.stage_calls == before
+        assert not data.options["output_directory"].exists()
+        return
+
+    successor = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+    data.kwargs.update(stage_artifact=successor, expected_stage_sha256=successor["sha256"])
+    result = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **data.kwargs)
+    assert len(result["records"]) == 6
+    assert result["receipt"]["stage_artifact_sha256"] == successor["sha256"]
+    assert result["receipt"]["training_executed"] is False
 
 
 @pytest.mark.parametrize("damage,diagnostic", [(None, None),

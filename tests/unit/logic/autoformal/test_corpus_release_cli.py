@@ -4095,6 +4095,40 @@ def _modal_handoff_args(handoff):
             "--saved", str(handoff["saved_path"]), "--saved-sha256", handoff["saved_sha256"]]
 
 
+@pytest.mark.parametrize("seconds", [None, -1, 0, 1],
+    ids=["historical-only", "earlier-review", "equal-review", "later-review"])
+def test_v4_closure_review_cannot_predate_retained_type_observation(seconds):
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    retained_time = "2026-01-01T00:00:05Z"
+    historical = {"at_time_utc": retained_time, "registry_sha256": "1" * 64, "policy_sha256": "2" * 64}
+    component = {"request_sha256": "3" * 64, "graph_sha256": "4" * 64, "admission_sha256": "5" * 64}
+    retained_evidence = dict(component, current_review_observation=historical,
+        retained_type_capture_provenance={"unit": {"unit_id": "norm"},
+                                          "source_definition": {"unit_id": "definition"}})
+    views = {"reviewed_graph": {"declared_eligible": True}, "checked_lean": {"declared_eligible": False}}
+    handoff = {"declared_eligibility_evidence": retained_evidence, "declared_eligibility": {"views": views}}
+    closure = {"declared_eligibility_evidence": dict(component), "declared_eligibility": {"views": views},
+               "unit_preservation_bindings": [{"unit_id": "norm", "kind": "norm"},
+                                              {"unit_id": "definition", "kind": "definition"}]}
+    if seconds is not None:
+        current = {"at_time_utc": _physical_v4_review_time_offset(retained_time, seconds),
+                   "registry_sha256": "6" * 64, "policy_sha256": "7" * 64}
+        closure["current_review_observation"] = current
+        closure["declared_eligibility_evidence"]["current_review_observation"] = current
+
+    saved_sha256 = "8" * 64
+    if seconds == -1:
+        with pytest.raises(cli.CLIError, match="current review predates the retained type observation"):
+            cli._bind_retained_type_to_closure(closure, handoff, saved_sha256)
+    else:
+        assert cli._bind_retained_type_to_closure(closure, handoff, saved_sha256) == {
+            "validation_scope": "retained-v4-type-eligibility-local-replay",
+            "saved_handoff_sha256": saved_sha256, "handoff": handoff,
+        }
+        assert handoff["declared_eligibility_evidence"]["current_review_observation"] == historical
+
+
 @pytest.mark.parametrize("seconds", [-1, 0, 1])
 def test_modal_closure_review_cannot_predate_retained_observation(seconds):
     from scripts.ops.legal_ir import validate_uscode_corpus_release as cli

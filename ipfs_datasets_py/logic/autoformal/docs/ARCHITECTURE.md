@@ -487,6 +487,13 @@ requires nondecreasing assessment times from preparation through callback
 entry and exit. A failed exit check suppresses the result. Any callback
 side effects remain the caller's responsibility.
 
+The V3-reviewed cycle serializer and decoder follow the validated corrected
+and superseded row links to the predecessor components. Each replacement
+must use an assessment at least as recent as the latest linked assessment,
+including its own prior assessment when the identifier stays the same.
+The retained V4 type attachment also compares current review time with the
+saved observation before combining them in a physical closure report.
+
 The V2 and V3 reviewers sign hashes of the material they examined.
 A declaration from either reviewed profile, even a superseded one, cannot
 establish an independent examination. The same rule covers the review

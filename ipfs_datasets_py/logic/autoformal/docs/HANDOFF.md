@@ -1,5 +1,23 @@
 # Current handoff
 
+## Preserve review chronology across retained outputs
+
+LIR-06, LIR-14 and LIR-22. In V3-reviewed cycles, a corrected or superseded component inherits
+the latest assessment time of its exact linked predecessors, even when
+the component identifier changes. The cycle serializer checks that time
+before staging, and decoder preparation checks the saved assessment
+against the immediate positive parent before tokenization. An unrelated
+addition keeps the existing parent-wide fallback. In the signed fictional
+fixture, the earlier linked assessment could previously stage. The
+original saved stage now fails decoder preparation. Equal-time and
+unrelated controls still prepare all six rows.
+
+The nonmodal physical V4 viewer now requires any supplied current review
+to be at least as recent as the retained type observation it accompanies.
+Equal-time, later and historical-only attachment remain supported.
+Qualification covers local signed fictional records and saved evidence.
+Independent statutory review and live proof issuance remain pending.
+
 ## Check the selected endpoints and their weighted context
 
 For LIR-20 and LIR-23, reversing a tied lexical ranking changed the first

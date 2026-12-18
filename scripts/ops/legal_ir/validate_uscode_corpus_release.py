@@ -493,6 +493,8 @@ def _bind_retained_modal_to_closure(closure, handoff, observer, saved_sha256):
 
 
 def _bind_retained_type_to_closure(closure, handoff, saved_sha256):
+    from ipfs_datasets_py.logic.autoformal.legal_graph_review import _time
+
     # The retained review and conditional observation are historical. Compare
     # the exact component evidence shared with the new source-only replay.
     evidence = handoff["declared_eligibility_evidence"]
@@ -514,6 +516,11 @@ def _bind_retained_type_to_closure(closure, handoff, saved_sha256):
             raise CLIError("saved retained type eligibility differs from the replayed unit binding")
     if handoff["declared_eligibility"]["views"] != closure["declared_eligibility"]["views"]:
         raise CLIError("saved retained type eligibility differs from the replayed eligibility views")
+    current = closure.get("current_review_observation")
+    if current is not None:
+        historical = evidence["current_review_observation"]
+        if _time(current["at_time_utc"]) < _time(historical["at_time_utc"]):
+            raise CLIError("current review predates the retained type observation")
     return {"validation_scope": "retained-v4-type-eligibility-local-replay",
             "saved_handoff_sha256": saved_sha256,
             "handoff": handoff}
