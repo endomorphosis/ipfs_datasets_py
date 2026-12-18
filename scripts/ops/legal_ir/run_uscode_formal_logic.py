@@ -323,7 +323,12 @@ def release_main(argv: list[str]) -> int:
     package.add_argument("--source-milestone", required=True, help="commit of the recorded build producer")
     join = commands.add_parser("check-snapshot-inputs", help="check the three restored proof and graph sets")
     offline = commands.add_parser("check-snapshot-feedback", help="reconstruct archived train forecasts and rewards")
-    for selector in (join, offline):
+    nominals = commands.add_parser("nominals", help="compare noun restrictions in the locally rebuilt corpus")
+    nominals.add_argument("--rebuilt", type=Path, required=True)
+    nominals.add_argument("--rebuilt-sha256", required=True)
+    nominals.add_argument("--lake", type=Path, required=True)
+    nominals.add_argument("--out", type=Path, required=True)
+    for selector in (join, offline, nominals):
         for kind in ("proof", "coordinates", "projections"):
             selector.add_argument("--" + kind, type=Path, required=True)
             selector.add_argument("--" + kind + "-sha256", required=True)
@@ -1100,6 +1105,17 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"passed": result["passed"], "counts": result["counts"],
                                   "sha256": uslm.file_sha(args.out/"receipt.json")}, sort_keys=True))
                 return 0
+        if args.command == "nominals":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=7000,
+                                        child_process_slots=2, timeout=600):
+                result = uscode_definitions.build_nominals(proof=args.proof, proof_sha256=args.proof_sha256,
+                    coordinates=args.coordinates, coordinates_sha256=args.coordinates_sha256,
+                    projections=args.projections, projections_sha256=args.projections_sha256,
+                    rebuilt=args.rebuilt, rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake, out=args.out)
+                print(json.dumps({"passed":result["passed"], "counts":result["counts"],
+                                  "sha256":uslm.file_sha(args.out/"receipt.json")}, sort_keys=True))
+                return 0 if result["passed"] else 1
         if args.command == "package-corpus-replay":
             from ipfs_datasets_py.logic.autoformal import uscode_definitions
             with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=3200,

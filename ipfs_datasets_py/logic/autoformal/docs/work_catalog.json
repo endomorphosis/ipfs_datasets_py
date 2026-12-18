@@ -411,7 +411,8 @@
         "local_term_applications",
         "rebuild_snapshot_corpus",
         "local_rebuilt_corpus",
-        "package_corpus_replay"
+        "package_corpus_replay",
+        "build_nominals"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -512,7 +513,8 @@
         "modal_chain",
         "predication",
         "restore_snapshot",
-        "check_snapshot_inputs"
+        "check_snapshot_inputs",
+        "nominal_segment"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"
@@ -741,7 +743,8 @@
         "shared_definition_proofs",
         "attachment_proofs",
         "modal_chain_proofs",
-        "predication_proofs"
+        "predication_proofs",
+        "nominal_proofs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

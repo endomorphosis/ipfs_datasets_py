@@ -13064,3 +13064,412 @@ These are development checks. Rows may describe the same passage in different
 projections. No statutory meaning, edition, model selection, permission to
 execute downloaded binaries or complete semantic coverage follows.
 """)
+
+
+
+def _nominal_reader():
+    """Replay every source binding and evaluate the actual compiled relational syntax."""
+    parent = _predication_readback()
+    opening = parent.split("def probe ")[0].replace("import USCodePredication","import USCodeNominals")
+    determine = "def interpretations " + parent.split("def interpretations ")[1].split("def predicationOf ")[0]
+    # Only the fixed grammar can supply cue strings. No legal text enters Lean source.
+    require(all(re.fullmatch(r"[a-z ]+", k) and re.fullmatch("[a-z]+",v)
+                for k,v in u._NOMINAL_CUES.items()), "invalid nominal vocabulary")
+    categories = "\n".join(f'  | "{name}" => some "{tag}"' for name,tag in sorted(u._NOMINAL_CUES.items()))
+    main="def main :" + parent.split("def main :")[1].replace("USCodePredication.data","USCodeNominals.data").replace(
+        "predication","nominal")
+    return opening+determine+r'''
+def asMask (xs : List Nat) (f : Nat → Bool) : Nat :=
+  (xs.filter f).foldl (fun bits j => bits + 2^j) 0
+
+def verifyChoice (xs : List Nat) (v h i r : Nat) (column : Nat)
+    (terms : List RelationalFOL) : Option Unit := do
+  -- Positive and negative results must agree on every possible result extension.
+  for result in List.range (2^xs.length) do
+    let obs : Obs := ⟨xs,fun k args => match k,args with
+      | "Matrix",[x] => some (h.testBit x)
+      | "Group",[x] | "Item",[x] => some (i.testBit x)
+      | "Related",[x,y] => some (r.testBit (x*xs.length+y))
+      | "Result",[x] => some (result.testBit x)
+      | _,_ => none⟩
+    let formula ← terms[column]?
+    let predicted ← evalClosed obs formula emptyEnvironment
+    guard (predicted == (v == result))
+
+def probe (line : List String) : Option String := do
+  let [n,h,i,r,p] ← line.mapM String.toNat? | none
+  guard ((n==1 || n==2) && h < 2^n && i < 2^n && r < 2^(n*n) && p < 2^n)
+  let xs := List.range n
+  let adjacent := fun (x y : Nat) => r.testBit (x*n+y)
+  let values := [h,asMask xs (fun x => h.testBit x && i.testBit x),
+    asMask xs (fun x => h.testBit x && !(i.testBit x)),
+    asMask xs (fun x => h.testBit x && xs.any (fun y => adjacent x y && i.testBit y)),
+    asMask xs (fun x => h.testBit x && xs.all (fun y => !(adjacent x y) || i.testBit y)),
+    asMask xs (fun x => h.testBit x && xs.any (adjacent x) &&
+      xs.all (fun y => !(adjacent x y) || i.testBit y))]
+  let mut tests := []
+  for (v,j) in values.zipIdx do
+    if p == 0 then
+      if j == 1 || j == 2 then verifyChoice xs v h i r (j-1) USCodeNominals.unary
+      if j ≥ 3 then verifyChoice xs v h i r (j-3) USCodeNominals.binaryForms
+    let obs : Obs := ⟨xs, fun k args => match k,args with
+      | "GroupMarker",[x] => some (v.testBit x)
+      | "HeadMarker",[x] => some (p.testBit x)
+      | _,_ => none⟩
+    let vals ← USCodePredication.terms.mapM (fun expr => evalClosed obs expr emptyEnvironment)
+    tests := String.join (vals.map encodeBit) :: tests
+  return String.intercalate "\t" ["V",s!"n{n}h{h}i{i}r{r}p{p}",
+    String.intercalate "," (values.map toString),String.intercalate "," tests.reverse]
+
+def cueType : String → Option String
+  | "" => some "bare"
+''' + categories + r'''
+  | _ => none
+
+def localAlternatives (relation : String) : List String :=
+  match relation with
+  | "bare" => ["base"]
+  | "excepted" => ["subtract"]
+  | "relative" => ["restrict"]
+  | _ => ["hasItem","allItems","liveAll"]
+
+def nominalOf (member key : String) (p : Part) (fields : List String) : Option String := do
+  let kind ← match p.form with
+    | .sentence _ | .candidate _ _ _ _ => some "s"
+    | .fragment _ => some "f"
+    | _ => none
+  let [i,a,b,c,d,e] ← fields.mapM String.toNat? | none
+  let s := p.form.source
+  guard (a > 1 && a < b && b ≤ e && e ≤ s.length && p.owner > 0)
+  guard (sliceRole s (a-1) a == " " && p.flags &&& 408 == 0)
+  let det := (sliceRole s 0 (a-1)).toLower
+  let choices ← interpretations det false
+  guard (!det.isEmpty)
+  if b == e then guard (c == e && d == e)
+  else guard (c==b+1 && c<d && d+1<e && sliceRole s b c == " " && sliceRole s d (d+1) == " ")
+  let cue := (sliceRole s c d).toLower
+  let relation ← cueType cue
+  let views := localAlternatives relation
+  let origin := ((member.drop 3).dropEnd 4).toString.toLower
+  let frame := s!"nominal{i}[body -> noun{i}, context -> context{i}, head -> property{i}, " ++
+    s!"origin -> title{origin}node{p.node}, reading -> r{String.join views}{String.join choices}, target -> group{i}]."
+  let columns := ["S",key,toString i,toString p.node,toString p.owner,toString p.charPos,toString p.bytePos,
+    toString p.flags,kind] ++ role s 0 (a-1) ++ role s a b ++ role s c d ++
+    role s (if b==e then e else d+1) e ++ [(s.drop e).toString,det,cue,relation,
+    String.intercalate "," views,String.intercalate "," choices,frame,s]
+  return String.intercalate "\t" columns
+
+''' + main
+
+
+def _nominal_probe_rows(controls):
+    for row in controls["trials"]:
+        yield (_tsv("V",*row["inputs"]),
+               _tsv("V",row["case"],",".join(map(str,row["extensions"])),",".join(row["readings"])))
+
+
+def _nominal_binding(item,i,counts):
+    """The two complement roles may be absent only together. All byte ranges are within this part."""
+    from . import legal_relational_contrast as contrast
+
+    text=item["excerpt"]["text"]
+    roles=item["positions"]
+    slots=item["slots"]
+    det=item["determiner"]
+    cue=item["cue"]
+    relation=item["relation"]
+    views,readings=contrast._nominal_choices(det,relation)
+    a,b=roles["head"]
+    e=roles.get("end",[len(text)])[0]
+    c,d=roles.get("connector",[e,e])
+    require(type(i) is int and i>=0 and item["readings"]==readings and item["complete_clause"] is False
+            and 1<a<b<=e<=len(text) and roles["determiner"]==[0,a-1] and text[a-1:a]==" "
+            and text[:a-1].lower()==det and bool(det) and text[c:d].lower()==cue
+            and (e==len(text) or roles["end"]==[e,len(text)])
+            and (b==c==d==e and relation=="bare" or b+1==c<d and d+1<e and roles["complement"]==[d+1,e]
+                 and text[b:c]==text[d:d+1]==" " and u._NOMINAL_CUES.get(cue)==relation)
+            and set(roles)=={"determiner","head"} | ({"connector","complement"} if b!=e else set())
+                           | ({"end"} if e<len(text) else set())
+            and slots=={k:_span(text,*value) for k,value in roles.items()},
+            "displaced nominal roles")
+    origin="title"+item["member"][3:-4].lower()+"node"+str(item["node"])
+    attrs=dict(body="noun"+str(i),context="context"+str(i),head="property"+str(i),
+               origin=origin,reading="r"+"".join(views+readings),target="group"+str(i))
+    require(tuple(attrs)==contrast._TERM_SLOTS, "unsupported nominal frame")
+    frame,_=contrast._slot_frame("nominal"+str(i),attrs)
+    item.update(index=i,views=views,frame=frame,slot_values=attrs,coreference_verified=False,
+                assignment=dict(Matrix=item["id"]+"/head",HeadMarker=item["id"]+"/open_property",
+                    GroupMarker=item["id"]+"/selected",Related=item["id"]+"/open_relation" if cue else None,
+                    complement=item["id"]+"/complement" if cue else None),
+                surrounding_predicate_supplied=False)
+    counts["candidates"]+=1
+    counts["view_choices"]+=len(views)
+    counts["compositions"]+=len(views)*len(readings)
+    counts["relation:"+relation]+=1
+    counts["quantifier:"+det]+=1
+    counts["mode:"+item["kind"]]+=1
+    counts["ambiguous_selection"]+=len(views)>1
+    counts["ambiguous_quantifier"]+=len(readings)>1
+    fields=[]
+    for key in ("determiner","head","connector","complement"):
+        slot=slots.get(key)
+        fields.extend((slot["utf8_start"],slot["utf8_end"],slot["text"]) if slot else
+                      (slots["head"]["utf8_end"],slots["head"]["utf8_end"],""))
+    return (_tsv("S",item["id"],i,a,b,c,d,e),
+        _tsv("S",item["id"],i,item["node"],item["owner"],*item["position"],item["flags"],item["kind"],
+             *fields,text[e:],det,cue,relation,",".join(views),",".join(readings),frame,text))
+
+
+_NOMINAL_SCHEMA="legal-uslm-nominal-restrictions/v1"
+
+
+def _nominal_template(directory,path,meta,parent,original):
+    require(meta["parent"]==parent and meta.get("original_sha256",meta["sha256"])==original
+            and (meta.get("transformation")=="path-tokens" if "original_sha256" in meta
+                 else "transformation" not in meta), "unbound nominal template")
+    return json.loads(u._snapshot_read(directory,path,meta))
+
+
+def _nominal_inputs(*,proof,proof_sha256,coordinates,coordinates_sha256,projections,projections_sha256):
+    """Resolve paths only through pinned snapshot tables. No archived executable is staged."""
+    from . import legal_relational_contrast as contrast
+    join=u.check_snapshot_inputs(proof,proof_sha256=proof_sha256,coordinates=coordinates,
+            coordinates_sha256=coordinates_sha256,projections=projections,projections_sha256=projections_sha256)
+    base, _, index, files = u._snapshot_plan(proof,proof_sha256)
+    require(proof_sha256==_USLM_PROOF_SOURCE and sha(wire(index))==_USLM_PROOF_INDEX,
+            "unsupported source corpus")
+    opt={}
+    for role in ("inventory","crosswalk","bodies","applications","list_relations","predications"):
+        route=index["inputs"][role]
+        folder=Path(route["path"]).parent
+        if role in ("inventory","crosswalk"):
+            opt[role]=coordinates/folder
+            opt[role+"_sha256"]=route["sha256"]
+        else:
+            opt[role]=(base if role=="bodies" else projections)/folder
+            opt[role+"_sha256"]=files[route["path"]]["sha256"]
+    source=_modal_sources(opt)
+    for role in ("bodies","applications","list_relations","predications"):
+        name=index["inputs"][role]["path"]
+        header=json.loads(u._snapshot_read(base,name,files[name]))
+        require(header["schema"]==index["inputs"][role]["schema"] and header["passed"] is True,
+                "incomplete nominal input")
+        source.headers[role]=header
+    bodies=source.header("bodies")
+    require(bodies["inventory_sha256"]==opt["inventory_sha256"] and bodies["crosswalk_sha256"]==opt["crosswalk_sha256"],
+            "different source edition")
+    common=("LegalRelationalAstPreservation/Prelude.lean","LegalRelationalAstPreservation/Semantics.lean")
+    templates={name:files["modal-corpus-03/templates/project/"+name]["sha256"] for name in common}
+    # Projection archives redact producer paths. The original digest belongs to
+    # the historical receipt. A separate digest authenticates the portable bytes.
+    _,_,table,_=u._snapshot_plan(projections,projections_sha256)
+
+    def portable(role,name):
+        path=str(Path(index["inputs"][role]["path"]).parent/name)
+        meta=table["components"][path]
+        return _nominal_template(projections,path,meta,role,source.header(role)["files"][name])
+
+    program,names,records=contrast.nominal_proofs(toolchain=index["toolchain"],template_sources=templates,
+            attachments=portable("list_relations","templates.json"),predications=portable("predications","formulas.json"))
+    return join,opt,source,program,names,records
+
+
+def _nominal_contexts(opt,source):
+    inventory=u.open_inventory(opt["inventory"],manifest_sha256=opt["inventory_sha256"])
+    links=u.open_crosswalk(opt["crosswalk"],inventory_sha256=opt["inventory_sha256"],
+                           crosswalk_sha256=opt["crosswalk_sha256"])
+    contexts=(v for e,f in zip(inventory["members"],links["members"],strict=True)
+                for v in u.joined_contexts(opt["inventory"],e,opt["crosswalk"],f))
+    for (ctx,link),(m,b,text,parts) in zip(contexts,u.body_blocks(opt["bodies"],source.header("bodies")),strict=True):
+        require(m==ctx.member and b==ctx.row["block"] and text==ctx.row["text"] and
+                (ctx.row["node"],ctx.row["owner"] or 0,ctx.row["char"],ctx.row["utf8"])==parts[0][1:5],
+                "shifted source book")
+        yield ctx,link,parts
+
+
+def _nominal_queries(opt,source,counts):
+    """Keep definition alternatives by original candidate ID. Group queries only within their source part."""
+    for raw in _part_compressed(opt,source,"mentions.tsv.gz",ledger="applications"):
+        m,b,left,right,off,mask,why,k,pid,ids,direction,location=raw.decode().removesuffix("\n").split("\t")
+        counts["mentions"]+=1
+        if why!="query":
+            counts["query_gaps"]+=1
+            continue
+        counts["queries"]+=1
+        yield (m,int(b),int(off)),dict(start=int(left),stop=int(right),prior_mask=int(mask),
+              candidate_set=int(k),profile=int(pid),heads=list(map(int,ids.split(","))),
+              direction_open=direction!="-",location_open=location!="-")
+
+
+def _nominal_roles(item,queries,sets,profiles,counts):
+    """An overlapping mention is not a head identity. Even exact matches are conditional."""
+    covered=[]
+    for q in queries:
+        a,b=q["start"]-item["offset"],q["stop"]-item["offset"]
+        k,pid=q["candidate_set"],q["profile"]
+        require(0<=k<len(sets) and 0<=pid<len(profiles) and q["prior_mask"]==0 and
+                0<=a<b<=len(item["excerpt"]["text"]),"misplaced nominal query")
+        group=sets[k]
+        require(group["member"]==item["member"] and group["profile"]==pid==profiles[pid]["index"]
+                and group["index"]==k and [t["sequence"] for t in group["heads"]]==q["heads"],
+                "unrelated definition choice")
+        roles=[role for role,bounds in item["positions"].items() if bounds==[a,b]]
+        require(len(roles)<=1,"ambiguous role coordinate")
+        tag=roles[0] if roles else "embedded"
+        counts["term_spans"]+=1
+        counts["term:"+tag]+=1
+        if tag=="head":
+            counts["multiple_heads"]+=len(q["heads"])>1
+            for mode,probe in profiles[pid]["comparisons"].items():
+                counts["head_conflict_possible:"+mode]+=bool(probe["counts"].get("same") or
+                                                               probe["counts"].get("bridge"))
+                counts["head_compatible:"+mode]+=bool(probe["compatible"])
+        covered.append(dict(q,role=tag,application_proved=False))
+    item["term_queries"]=covered
+
+
+def _nominal_parts(opt,source,counts,members,roster):
+    summary=source.json("applications","summary.json")
+    prior=source.header("applications")["counts"]
+    require(summary["counts"]==prior and summary["mask_sources"]==[*_DIRECT_SOURCES,"local_scopes"]
+            and summary["part_columns"]==["member","block","offset","mask","queries","state"]
+            and summary["mention_columns"]==["member","block","lo","hi","offset","mask","result","set","profile",
+                                            "located","direction_open","location_open"], "changed term ledger")
+    sets=[json.loads(line) for line in _part_compressed(opt,source,"sets.jsonl.gz",ledger="applications")]
+    require(len(sets)==prior["sets"] and len(summary["profiles"])==prior["patterns"],"incomplete query registry")
+    queries=_nominal_queries(opt,source,counts)
+    parts=_part_compressed(opt,source,"parts.tsv.gz",ledger="applications")
+    for ctx,link,pieces in _nominal_contexts(opt,source):
+        m,b=ctx.member,ctx.row["block"]
+        tally=members[m]
+        tally["blocks"]+=1
+        for p in pieces:
+            if p[7] not in ("s","f"):
+                continue
+            cols=next(parts,b"").decode().removesuffix("\n").split("\t")
+            require(len(cols)==6 and cols[:3]==[m,str(b),str(p[5])],"different part in nominal roster")
+            mask,n=map(int,cols[3:5])
+            require(0<=mask<1<<len(summary["mask_sources"]) and 0<=n<=prior["queries"],"invalid part extent")
+            qrows=[]
+            for _ in range(n):
+                key,q=next(queries,(None,None))
+                require(key==(m,b,p[5]) and q["prior_mask"]==mask,"shifted term query")
+                qrows.append(q)
+            tally["parts"]+=1
+            tally["prior_direct"]+=bool(mask)
+            tally["query_parts"]+=bool(n)
+            tally["direct_or_query"]+=bool(mask or n)
+            row=ctx.row
+            if mask:
+                why="already_direct"
+            elif not row["owner"] or row["status_in_path"]:
+                why="inactive_or_unowned"
+            else:
+                text="".join(p[8:11])
+                analysis=u.nominal_segment(text,kind=p[7],flags=p[6],container=row["container"])
+                why=("other_start" if not analysis else analysis.get("gap","candidate"))
+                if why=="candidate":
+                    item=_part_reading(ctx,link,p,None,analysis)
+                    _nominal_roles(item,qrows,sets,summary["profiles"],counts)
+                    tally["with_query" if n else "without_query"]+=1
+                    yield item
+            tally["state:"+why]+=1
+            roster.write(_tsv(*cols,why))
+    require(next(parts,None) is next(queries,None) is None,"unread term data")
+    for tally in members.values():
+        counts.update(tally)
+    counts["new_anchors"]=counts["without_query"]
+    counts["partial_union"]=counts["direct_or_query"]+counts["new_anchors"]
+    counts["remaining_no_anchor"]=counts["parts"]-counts["partial_union"]
+    counts["direct_after"]=counts["prior_direct"]
+    _check_nominal_counts(counts,prior)
+
+
+def _check_nominal_counts(counts,prior):
+    require(all(counts[k]==prior[k] for k in ("blocks","parts","prior_direct","query_parts",
+                                              "direct_or_query","queries","mentions"))
+            and counts["queries"]+counts["query_gaps"]==counts["mentions"]
+            and counts["direct_after"]==counts["prior_direct"]==counts["state:already_direct"]
+            and counts["candidates"]==counts["state:candidate"]==counts["with_query"]+counts["without_query"]
+            and counts["with_query"]<=prior["new_query_parts"] and counts["term_spans"]>=counts["with_query"]
+            and counts["partial_union"]==counts["direct_or_query"]+counts["without_query"]
+            and counts["partial_union"]+counts["remaining_no_anchor"]==counts["parts"]
+            and 0<=counts["remaining_no_anchor"]<=prior["neither"]
+            and counts["remaining_no_anchor"]+counts["without_query"]==prior["neither"]
+            and sum(v for k,v in counts.items() if k.startswith("state:"))==counts["parts"],
+            "changed nominal population")
+
+
+def _nominal_sweep(opt, source, records, out):
+    from . import legal_relational_contrast as contrast
+
+    counts=Counter()
+    members={m:Counter() for m in u.member_names()}
+    controls=contrast._nominal_controls(records)
+    data,expected=bytearray(),bytearray()
+    for raw,native in _nominal_probe_rows(controls):
+        data.extend(raw)
+        expected.extend(native)
+        counts["tests"]+=1
+    with (_gzip_output(out/"parts.tsv.gz") as roster, _gzip_output(out/"sites.jsonl.gz") as sites,
+          _gzip_output(out/"frames.flr.gz") as frames):
+        for i,item in enumerate(_nominal_parts(opt,source,counts,members,roster)):
+            raw,native=_nominal_binding(item,i,counts)
+            data.extend(raw)
+            expected.extend(native)
+            frames.write((item["frame"]+"\n").encode())
+            sites.write(wire(dict(item,observed_sha256=sha(native))))
+    counts["rows"]=counts["candidates"]+counts["tests"]
+    require(counts["candidates"]>0 and counts["tests"]==1040 and counts["rows"]==expected.count(b"\n"),
+            "incomplete nominal table")
+    summary=dict(counts=counts,members=members,columns=["member","block","offset","mask","queries","state","nominal"],
+        part_status="A named open restriction does not count as a direct or complete clause.",
+        term_query="The original candidate_set and profile index the restored application table. No membership inferred.",
+        modes="For each quantifier, substitute one selected set for GroupMarker. HeadMarker is unassigned.",
+        activation="The surrounding clause, interpretation, quantifier and active scope are hypotheses.",
+        independent_review_required=False,**_LIMITS)
+    artifacts={"formulas.json":wire(records),"models.json":wire(controls),
+               "summary.json":wire(summary),"nominals.tsv":bytes(data)}
+    for name,raw in artifacts.items():
+        (out/name).write_bytes(raw)
+    files={k:file_sha(out/k) for k in (*artifacts,"parts.tsv.gz","sites.jsonl.gz","frames.flr.gz")}
+    return files,bytes(data),bytes(expected),counts
+
+
+def _nominal_producers():
+    from . import legal_relational_contrast as contrast, legal_temporal_event_proposer_v4 as events
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_routing as routing
+    return {m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast,events,flat,routing)}
+
+
+def build_nominals(*,rebuilt,rebuilt_sha256,lake_executable,out,**sources):
+    """Extend the fixed corpus with checkable alternatives, using only recompiled local objects."""
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    out=custody._canonical(out,existing=False)
+    require(not out.exists() and all(p!=out and p not in out.parents for p in
+            (rebuilt,sources["proof"],sources["coordinates"],sources["projections"])), "separate output required")
+    before=_nominal_producers()
+    producer=file_sha(Path(__file__))
+    join,opt,inputs,program,paths,records=_nominal_inputs(**sources)
+    native=local_rebuilt_corpus(sources["proof"],manifest_sha256=sources["proof_sha256"],rebuilt=rebuilt,
+                                rebuilt_sha256=rebuilt_sha256,lake_executable=lake_executable)
+    out.mkdir(parents=True,exist_ok=False)
+    files,data,expected,counts=_nominal_sweep(opt,inputs,records,out)
+    objects=native["inputs"]
+    build=_import_local({**objects,"nominals.tsv":data},program,paths,executable=native["executable"],
+                        binaries=native["binaries"],module="USCodeNominals",out=out)
+    replay=(_compiled_replay(objects,receipt=build,script_source=_nominal_reader(),expected=expected,out=out,
+                            executable=native["executable"]) if build["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    require(_nominal_producers()==before and producer==file_sha(Path(__file__))
+            and rebuilt_sha256==file_sha(rebuilt/"receipt.json"), "producer or parent changed")
+    result={**build,**_LIMITS,"schema":_NOMINAL_SCHEMA,"producers":before,"producer":producer,"join":join,
+            "rebuilt_sha256":rebuilt_sha256,"source_archive_sha256":native["receipt"]["archive_sha256"],
+            "toolchain":native["receipt"]["toolchain"],"counts":counts,"files":files,
+            "objects":len(objects),"downloaded_objects_loaded":False,"independent_review_required":False,
+            "surrounding_predicate_supplied":False,"credited_as_complete_clause":False,
+            "source_conflict_asserted":False,"whole_parse_verified":False,"import_passed":build["passed"],
+            "dispatch":replay,"passed":build["passed"] and replay["passed"] and replay["rows"]==counts["rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result

@@ -1836,3 +1836,75 @@ def test_local_rebuild_portable_observations_are_closed(damage):
     assert d._replay_fields(row, "rows input_sha256 time_seconds") == row
     with pytest.raises(ValueError):
         d._replay_fields(dict(row,**damage), "rows input_sha256 time_seconds")
+
+
+
+def _noun_example(text):
+    q=u.nominal_segment(text,kind="f",flags=3,container="content")
+    assert q["status"]=="hypothesis"
+    return dict(q,slots={k:d._span(text,*pos) for k,pos in q["positions"].items()},
+        excerpt=d._span(text,0,len(text)),id="usc01.xml:2:1",member="usc01.xml",offset=1,
+        node=8,owner=7,flags=3,position=[12,13],kind="f")
+
+
+@pytest.mark.parametrize("text,role", [("the café; or","bare"),("No café of the town;","complement"),
+                                     ("a person other than the director;","excepted")])
+def test_nominal_source_checks_keep_words_roles_open_and_distinct(text,role):
+    q=_noun_example(text)
+    counts=Counter()
+    spec,native=d._nominal_binding(q,5,counts)
+    assert spec.startswith(b"S\tusc01.xml:2:1\t5\t")
+    cells=native.decode().removesuffix("\n").split("\t")
+    assert len(cells)==29 and cells[-1]==text and cells[-5]==role
+    assert cells[-2]==q["frame"] and not q["coreference_verified"]
+    assert cells[14]==q["slots"]["head"]["text"] and int(cells[13])==len(text[:q["positions"]["head"][1]].encode())
+    assert not q["surrounding_predicate_supplied"] and counts["candidates"]==1
+    assert q["assignment"]["HeadMarker"].endswith("open_property")
+    q["slots"]["head"]["text"]="displaced"
+    with pytest.raises(ValueError,match="displaced nominal roles"):
+        d._nominal_binding(q,5,Counter())
+
+
+def test_nominal_does_not_force_a_term_from_substring_or_unchecked_match():
+    q=_noun_example("the café; or")
+    refs=[dict(start=5,stop=9,candidate_set=0,prior_mask=0,profile=0,heads=[4,5]),
+          dict(start=5,stop=8,candidate_set=0,prior_mask=0,profile=0,heads=[4,5])]
+    sets=[dict(index=0,member=q["member"],profile=0,heads=[dict(sequence=4),dict(sequence=5)])]
+    profiles=[dict(index=0,comparisons=dict(independent=dict(counts=dict(bridge=1),compatible=1)))]
+    counts=Counter()
+    d._nominal_roles(q,refs,sets,profiles,counts)
+    assert [v["role"] for v in q["term_queries"]]==["head","embedded"]
+    assert not any(v["application_proved"] for v in q["term_queries"])
+    assert counts["head_conflict_possible:independent"]==counts["head_compatible:independent"]==1
+    for k,v in (("candidate_set",-1),("profile",2),("heads",[5]),("prior_mask",1),("start",0)):
+        with pytest.raises(ValueError):
+            d._nominal_roles(q,[dict(refs[0],**{k:v})],sets,profiles,Counter())
+
+
+def test_nominal_template_distinguishes_original_and_portable_digest(tmp_path):
+    data=d.wire({"demo":1})
+    path=tmp_path/"templates.json"
+    path.write_bytes(data)
+    meta=dict(parent="list_relations",transformation="path-tokens",original_sha256="a"*64,
+              sha256=d.sha(data),bytes=len(data))
+    def check(row):
+        return d._nominal_template(tmp_path,path.name,row,"list_relations","a"*64)
+    assert check(meta)=={"demo":1}
+    for k,v in (("original_sha256","b"*64),("parent","other"),("transformation","raw")):
+        with pytest.raises(ValueError,match="unbound nominal"):
+            check(dict(meta,**{k:v}))
+    path.write_bytes(data.replace(b"1",b"2"))
+    with pytest.raises(ValueError):
+        check(meta)
+
+
+def test_partial_nominal_anchor_cannot_inflate_direct_coverage():
+    prior=Counter(parts=7,blocks=7,prior_direct=3,query_parts=2,direct_or_query=5,new_query_parts=2,
+                  neither=2,queries=2,mentions=3)
+    counts=Counter(prior,with_query=1,without_query=1,term_spans=1,candidates=2,query_gaps=1,
+                   direct_after=3,partial_union=6,remaining_no_anchor=1)
+    counts.update({"state:already_direct":3,"state:other_start":2,"state:candidate":2})
+    d._check_nominal_counts(counts,prior)
+    for key in ("direct_after","with_query","remaining_no_anchor","query_gaps","state:other_start","partial_union"):
+        with pytest.raises(ValueError,match="population"):
+            d._check_nominal_counts(Counter(dict(counts),**{key:counts[key]+1}),prior)

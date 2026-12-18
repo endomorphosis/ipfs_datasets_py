@@ -2937,6 +2937,22 @@ _PREDICATE_NEG = re.compile(r"^(?:no|not|never|neither|none|nor|nothing|nobody|o
                             r"more than|fewer than|greater than|necessarily|always|every|all|any)\b",re.I)
 
 
+def _quantifier_readings(determiner, neg):
+    """Local alternatives for a hypothetical property. Never select a referent."""
+    require(type(neg) is bool and (determiner == "" or _PREDICATE_HEAD.fullmatch(determiner+" "))
+            and determiner == determiner.lower() and not (neg and determiner=="no"),
+            "invalid local determiner")
+    if determiner=="no":
+        readings=["exclusion"]
+    elif determiner in ("some","one","at least one"):
+        readings=["outside" if neg else "inside"]
+    elif determiner in ("all","every","each","any"):
+        readings=["exclusion","outside"] if neg else ["inclusion"]
+    else:
+        readings=["exclusion","outside"] if neg else ["inclusion","inside"]
+    return readings
+
+
 def predication(text,*,kind,flags,container,grouped):
     """A local subject and property hypothesis, possibly inside an opaque antecedent.
 
@@ -3027,14 +3043,7 @@ def predication(text,*,kind,flags,container,grouped):
         body+=noun.end()
         if not re.search(r"[A-Za-z0-9]",text[body:end]) or text[body:end]!=text[body:end].strip():
             return gap("missing_class")
-    if determiner=="no":
-        readings=["exclusion"]
-    elif determiner in ("some","one","at least one"):
-        readings=["outside" if neg else "inside"]
-    elif determiner in ("all","every","each","any"):
-        readings=["exclusion","outside"] if neg else ["inclusion"]
-    else:
-        readings=["exclusion","outside"] if neg else ["inclusion","inside"]
+    readings=_quantifier_readings(determiner,neg)
     positions={"subject":[x,stop],"verb":[a,b],"property":[body,end]}
     for k,l,r in (("context",0,left),("determiner",left,x),("negation",t,pos),
                    ("article",pos,body),("end",end,len(text))):
@@ -3481,3 +3490,136 @@ def _write_snapshot_release(out, *, kind, header, release, source_milestone, des
         custody._fsync_directory(parent)
     return dict(manifest_sha256=digest, checks=check["checks"], files=len(selected)+1,
                 bytes=sum(x["bytes"] for x in selected.values())+len(raw), release=release)
+
+
+# Restrict the noun only. Keep the enclosing list, predicate, polarity and
+# attachment open, including when a relative clause mentions a third party.
+_NOMINAL_CUES = {s: kind for s, kind in _LIST_RELATION_KINDS.items()
+    if (kind in ("relative","complement","topic","agent") and
+        s.split()[-1] not in ("is","are","has")) or s in ("other than","excluding","except for")}
+_NOMINAL_JOIN = re.compile(r" (?P<cue>"+"|".join(map(re.escape, sorted(
+    _NOMINAL_CUES, key=lambda k: (-len(k), k))))+r")(?= |$)", re.I|re.ASCII)
+_NOMINAL_NONHEAD = re.compile(
+    r"\b(?:not|never|none|neither|nor|without|only|fewer|later|earlier|less|more|longer|greater|"
+    r"both|either|other than|at least|at most|now|after|before|than|of|to|in|within|by|for|under|"
+    r"over|on|during|between|from|as|and|or|so|since|however|unless|such as|but|until|hereby|"
+    r"that|among|above|below|underneath|whose|if|except|no|is|has|having|being|does|do|was|been|were|"
+    r"following|include|includes|constitutes?|refers?|specified|applies|required|occurs?|becomes?|"
+    r"meets?|serves?|represents?|contains?|enters?|owns?|establishes?|maintains?|remains?|makes?|"
+    r"receives?|performs?|takes?|pays?|may|must|should|can|could|will|shall|would|lies|means?)\b", re.I)
+_NOMINAL_ACTION = re.compile(
+    r"\b(?:consents?|agrees?|ends?|begins?|sends?|decides?|applies|applied|expires?|concludes?|"
+    r"exists?|accepts?|reveals?|reports?|fails?|files?|requests?|asserts?|indicates?|claims?|considers?|"
+    r"supports?|works?|writes?|reads?|visits?|chooses?|votes?|notifies|denies|submits?|initiates?|"
+    r"operates?|exercises?|transfers?|enters?|approves?|furnishes?|supplies|sets?|uses?|designates?|"
+    r"makes?|receives?|gives?|finds?|leaves?|suspends?|terminates?|continues?|"
+    r"waives?|takes?|orders?|approves?|disapproves?|occurs?|ceases?|enacts?|prefers?|pays?|"
+    r"raises?|lowers?|requires?|returns?|dies|passes|denies|retains?|rejects?|first|then)\b",
+    re.I)
+_NOMINAL_QUAL = re.compile(
+    r"\b(?:whether|when|unless|wherever|if|whenever|as if|provided that|except|would|could|can|should|"
+    r"will|in order to|but|and|or|does not include|means?)\b|[,:;!?—]", re.I)
+
+
+def nominal_segment(text, *, kind, flags, container):
+    """Open generalized quantifier proposals. Positions are lossless, even the join to the next item."""
+    from . import legal_temporal_event_proposer_v4 as event
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_routing as routing
+
+    require(type(text) is str and text.strip() and not re.search(r"[\r\n\t\0]", text)
+            and kind in ("s", "f") and type(flags) is int and 0 <= flags < 1 << len(_BODY_FLAGS),
+            "invalid nominal source")
+    first = _PREDICATE_HEAD.match(text)
+    if not first:
+        return None
+
+    def gap(reason):
+        return dict(status="open", gap=reason)
+
+    if flags & (8|16|128|256) or container != "content":
+        return gap("owner_or_boundary")
+    if len(text.encode()) > flat.MAX_SOURCE_BYTES or len(text.split()) > 64:
+        return gap("oversize")
+    spans, issues = flat._protect(text)
+    quoted, depths, errors = event._lex(text)
+    if issues or errors or any(t["kind"] == "editorial_heading" for t in spans):
+        return gap("uncertain_literal")
+    mask = flat._mask(text, spans)
+    if flat.MODAL.search(mask) or _REPORTED.match(mask) or _POSITION.match(mask):
+        return gap("modal_or_report")
+    if routing._DEFINITION.search(text) or routing._INTERPRETIVE.search(mask):
+        return gap("definition_or_construction")
+    # A cue, connective or punctuation inside an editorial note, quoted
+    # passage or bracket never defines an outer constituent.
+    mask = "".join(" " if i or q else c for i,q,c in zip(depths, quoted, mask, strict=True))
+    end = _ENUM_END.search(text)
+    hi = end.start() if end and mask[end.start():] == end[0] else len(text)
+    lo = first.end()
+    det = text[:lo-1].lower()
+    body = text[lo:hi]
+    if not body or body != body.strip() or mask[:lo] != first[0]:
+        return gap("incomplete")
+    link = _NOMINAL_JOIN.search(mask, lo, hi)
+    stop = link.start() if link else hi
+    head = text[lo:stop]
+    words = event._grammar_tokens(head)
+    if (not head or head != head.strip() or not re.fullmatch(r"[^\W\d_][\w’' -]*", head)
+            or len(words) > 8 or not event._np(words)
+            or _PREDICATE_EMBED.search(head) or _PREDICATE_CARVE.match(head)
+            or _SCOPE_FINITE.search(head) or _SCOPE_DANGLING.search(head)
+            or _NOMINAL_ACTION.search(head)
+            or any(t.endswith("ed") and t not in event.MODIFIERS for t in words[1:])
+            or any(t in event.REDUCED_MODIFIERS for t in words)
+            or _NOMINAL_NONHEAD.search(head) or _LIST_EVENT.search(head)
+            or _PREDICATE_HEAD.match(head) or _PREDICATE_PREP.match(head)
+            or _PREDICATE_NEG.match(head) or any(v in event.PREPOSITIONS for v in words)):
+        return gap("head")
+    positions = {"determiner":[0,lo-1], "head":[lo,stop]}
+    warnings = {"open_noun", "unknown_predicate", "governing_context"}
+    category = "bare"
+    cue = ""
+    if link:
+        a,b = link.span("cue")
+        cue = text[a:b].lower()
+        if mask[a:b] != text[a:b] or text[b:b+1] != " " or b+1 >= hi:
+            return gap("dangling")
+        category = _NOMINAL_CUES[cue]
+        payload = text[b+1:hi]
+        active = mask[b+1:hi]
+        if (not re.search(r"\w",active) or payload != payload.strip()
+                or _NOMINAL_QUAL.search(active) or _LIST_RELATION_END.search(active)
+                or _SCOPE_DANGLING.search(active.strip())):
+            return gap("qualification")
+        if category != "relative" and (not event._np(event._grammar_tokens(payload))
+                or _NOMINAL_ACTION.search(active) or _NOMINAL_NONHEAD.search(active.split(" ")[0])
+                or _SCOPE_FINITE.search(active) or _PREDICATE_EMBED.search(active)
+                or re.search(r"\b(?:than|including|excluding|instead|except|without|unless|other than|subject to)\b", active, re.I)):
+            return gap("complement")
+        if category == "relative" and (len(active.split()) < 2 or not re.search(r"[a-zA-Z]",active)
+                or not active.strip() or re.search(r"\b(?:not|never|alone|are|is|does|did|do|has|had|have|was|were|be|been|being|can|would|shall|will|must|may|whom|whose|which|that)$",active.strip(),re.I)
+                or _PREDICATE_AUX.fullmatch(active.strip())):
+            return gap("relative")
+        positions.update(connector=[a,b], complement=[b+1,hi])
+        warnings.update(("open_relation","attachment"))
+        if category == "relative":
+            warnings.add("opaque_relative")
+        if _INNER_NEGATION.search(active):
+            warnings.add("embedded_negative")
+        if re.search(r"\b(?:every|any|each|one|such|no|all|only)\b", active, re.I):
+            warnings.add("inner_quantifier")
+    if hi < len(text):
+        positions["end"] = [hi,len(text)]
+    if event._nominal(event._grammar_tokens(body)):
+        warnings.add("event_attachment")
+    if det in ("the","such"):
+        warnings.add("referent")
+    if det in ("one","at least one"):
+        warnings.add("cardinality")
+    if det in ("any","a","an","the","such"):
+        warnings.add("quantifier_scope")
+    if flat.REFERENCE.search(mask):
+        warnings.add("reference_scope")
+    warnings.update(v for j,v in enumerate(_BODY_FLAGS) if flags>>j&1)
+    return dict(status="hypothesis", determiner=det, relation=category, cue=cue, positions=positions,
+                readings=_quantifier_readings(det,False),
+                assumptions=sorted(warnings), complete_clause=False)

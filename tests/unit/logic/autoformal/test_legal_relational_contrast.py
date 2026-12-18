@@ -1201,3 +1201,53 @@ def test_shape_quotients_only_names_and_never_confuses_missing_or_repeated_candi
                 dict(b,label_key=4),dict(b,head={"text":"Fruit"})):
         with pytest.raises(ValueError):
             c._application_pattern([a,bad])
+
+
+
+def test_complement_semantics_preserve_live_universal_and_actual_witness():
+    assert c._nominal_denotations(1,1,0,0)==[1,0,1,0,1,0]
+    assert c._nominal_denotations(2,1,1,3)==[1,1,0,1,0,0]
+    assert c._nominal_denotations(2,1,1,1)==[1,1,0,1,1,1]
+    assert c._nominal_denotations(2,1,2,4)==[1,0,1,0,1,0]
+    assert c._nominal_choices("the","relative")==(["restrict"],["inclusion","inside"])
+    assert c._nominal_choices("no","excepted")==(["subtract"],["exclusion"])
+    assert c._nominal_choices("one","agent")==(["hasItem","allItems","liveAll"],["inside"])
+    with pytest.raises(ValueError):
+        c._nominal_choices("the","necessary")
+
+
+def _nominal_records():
+    return {k:dict(request_sha256=c.sha(c._attachment_request(k)),
+                description_logic=c._ATTACHMENT_CLASSES.get(k)) for k in (*c._NOMINAL_LINKS,"restrict","subtract")}
+
+
+def test_nominal_finite_models_round_trip_all_typed_and_description_logic_cases():
+    records=_nominal_records()
+    result=c._nominal_controls(records)
+    assert result["selection_assignments"]==264
+    assert result["cases"]==result["counts"]["typed_model_assignments"]==1040
+    assert result["counts"]["batches"]==20
+    assert result["counts"]["restrict/subtract:overlap"]==0
+    assert result["counts"]["hasItem/liveAll:inclusion"]==58
+    assert not result["meaning_selected"] and not result["independent_review_required"]
+    assert records["allItems"]["description_logic"]["tree"][2][2][0]=="only"
+    assert len({p["case"] for p in result["trials"]})==1040
+    for p in result["trials"]:
+        a,b,c0,x,y,z=p["extensions"]
+        assert not b&c0 and b|c0==a and x&y==z
+        assert not (p["readings"][3][1] == p["readings"][5][2] == "1")
+    pair=result["first_witness"]["hasItem/allItems:different"]
+    assert pair in {p["case"] for p in result["trials"] if p["extensions"][3]!=p["extensions"][4]}
+
+
+def test_nominal_bad_role_or_reversed_translation_is_rejected():
+    with pytest.raises(ValueError,match="unbound role"):
+        c._nominal_extension(("only","Other",("atom","Item")),{"Item":0},1,1)
+    records=_nominal_records()
+    records["subtract"]["description_logic"]=records["restrict"]["description_logic"]
+    with pytest.raises(ValueError,match="unary semantics"):
+        c._nominal_controls(records)
+    records=_nominal_records()
+    records["liveAll"]["request_sha256"]=records["allItems"]["request_sha256"]
+    with pytest.raises(ValueError,match="request identity"):
+        c._nominal_controls(records)

@@ -85,6 +85,11 @@ to check the recorded theorem set and book views using new local objects.
 to compare against the first matched 239-object run without executing Lean.
 Keep the source rebuild separate from rederiving projections in a newer checkout.
 
+[The first noun pass](guides/uscode_source_coordinates.md#comparing-noun-restrictions-without-assuming-a-predicate)
+replayed 16,951 additional open restrictions and 1,040 controls. Keep the
+direct count unchanged. Relative clauses can contain further assertions.
+Check such cases before deriving training cohorts.
+
 [Submit a USLM recovery bundle](OPERATIONS.md#stage-a-finished-us-code-release)
 before leaving a temporary worker. The existing publisher only sees staged
 requests. Check the saved receipt and the remote revision separately.

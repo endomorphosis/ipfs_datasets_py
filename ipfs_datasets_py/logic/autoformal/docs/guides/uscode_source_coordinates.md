@@ -4523,6 +4523,88 @@ Direct readings remain at 352,937 because an embedded query leaves
 the containing clause open. Look up the two indicators separately in
 `parts.tsv.gz`.
 
+## Comparing noun restrictions without assuming a predicate
+
+Run this after [rebuilding the fixed Lean sources](#recompiling-the-recovered-corpus).
+The input directories contain the three restored archives. Use the SHA-256
+printed by your own native rebuild for `RECEIPT`. No model, network call
+or independent review is needed.
+
+```bash
+ground=(--proof "$WORK/proof" --proof-sha256 d1da75007fffeb028daa8832ff283d3f8922eb995de8504ff0b9d70f88cf6495
+  --coordinates "$WORK/coordinates" --coordinates-sha256 86b8e113e1f0d6e7302b505627b6a9179868ff4970e8360e1e50d16fed49e325
+  --projections "$WORK/projections" --projections-sha256 5f2df68c56819bd912cdedf43769999a2a07ea100d8c26fa902ba287414c2cb7
+  --rebuilt "$WORK/native-01" --rebuilt-sha256 "$RECEIPT" --lake "$LAKE")
+python -B scripts/ops/legal_ir/run_uscode_formal_logic.py release nominals \
+  "${ground[@]}" --out "$WORK/nominals"
+```
+
+The reader joins the restored term applications, inventory, crosswalk,
+book data and previous part masks. Existing direct observations stay fixed.
+For each new candidate it keeps the determiner, head, connector, complement,
+ending, character and UTF-8 offsets, parent link, surrounding context flags
+and every local query. A query counts as a candidate for a particular role
+only when its two endpoints match. Embedded references stay separate. Read
+`sites.jsonl.gz` alongside the earlier `sets.jsonl.gz`. Neither spelling
+nor a matching position implies common meaning.
+
+The alternatives all keep the surrounding predicate P open. Bare nouns use
+a class H. A relative clause proposes H ∩ C. A carve-out proposes H ∩ ¬C.
+For a complement, compare the following extensions in the same model.
+
+| Operator | Selection for an individual x in H |
+| --- | --- |
+| hasItem | ∃y, Related(x,y) ∧ Item(y) |
+| allItems | ∀y, Related(x,y) → Item(y) |
+| liveAll | (∃z, Related(x,z)) ∧ (∀y, Related(x,y) → Item(y)) |
+
+A bearer with no edges satisfies the universal test vacuously. A bearer with
+two edges and just one matching target satisfies the existential test alone.
+The module proves that the intersection of these two tests is the third
+selection. It gives two proofs that excluding P on the existential selection
+conflicts with a witness for P in the third. Different predicates can still
+give a model. Two proofs supply alternative derivations of one statement.
+
+For each selection use the prior inclusion, exclusion or witness templates
+with the selected set as GroupMarker and P as HeadMarker. The alternatives
+for a definite noun remain probes. Uniqueness, reference resolution,
+cardinality, distribution, attachment and legal force remain open.
+`formulas.json` records typed requests, FOL, TDFOL, the deontic FOL
+frontend, and the applicable description logic projections. No obligation
+or temporal step is introduced for a noun alone. The occurrence frames
+round-trip through F-logic. `models.json` records explicit extensions,
+outcomes and separating assignments. A finite model is a hypothetical
+assignment, including all its specified relations. Unspecified facts in a
+statute cannot be treated as false.
+
+### First 119-102 noun pass
+
+An initial attempt compared path-normalized templates to their original
+byte digests. It stopped before any prediction. The corrected join checks
+the old receipt and each portable derivative using its own commitment.
+The first completed pass checked all 692,662 blocks and 771,908 nonblank
+parts. It proposed 16,951 restrictions, including 2,750 with a prior query
+and 14,201 previously without either kind of evidence. That gives 456,839
+parts with some local anchor and 315,069 with none in this census.
+The direct count stays at 352,937. There are 75,351 possible selection
+and quantifier combinations, not that many independent source occurrences.
+
+The 976 exact head matches include 46 with multiple definition candidates.
+With independent body assignments 44 allow a conflict. Tying assignments
+by terminal definition gives 40. Tying them by phrase gives 39. All 976
+admit compatible assignments under all three assumptions. None of this
+selects a definition. The compiled reader matched all 17,991 rows, including
+1,040 controls. The 36 declarations printed empty axiom reports. There
+were 264 choices of domain, matrix, item and edges. Varying the result
+class gives 1,040 membership checks. Varying P gives 1,040 outer tests.
+Column order is in `models.json`. Overlapping assignments are counted once
+within each comparison.
+
+The first grammar can absorb a second assertion into a relative clause.
+It can also miss a verbal use or read a prepositional attachment too broadly.
+The output is an alternative over an unresolved phrase. This first pass
+supplies a diagnostic, without approval for training or source admission.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

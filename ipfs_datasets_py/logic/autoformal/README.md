@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Compare noun restrictions](docs/guides/uscode_source_coordinates.md#comparing-noun-restrictions-without-assuming-a-predicate)
+under alternative readings. Keep the containing predicate open. Check
+both vacuous universals and actual witnesses.
+
 [Restore a pinned checkpoint or proof cache](docs/guides/uscode_source_coordinates.md#restoring-the-us-code-proof-and-model-snapshots)
 from the four verified releases. Start each worker with a separate output directory.
 [Rebuild from Lean sources](docs/guides/uscode_source_coordinates.md#recompiling-the-recovered-corpus)

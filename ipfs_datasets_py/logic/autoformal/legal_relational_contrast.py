@@ -5763,7 +5763,18 @@ def _attachment_request(style):
     def side(name,v):
         return exists(v,conjunction(linked(v),atom(name,v)))
     head=atom("Matrix","x")
-    if style in ("shared_and","shared_or","separate_and","separate_or"):
+    if style in ("hasItem", "allItems", "liveAll"):
+        # The y witness belongs to the x currently being tested. In the
+        # strong reading require at least one edge as well as universality.
+        if style=="hasItem":
+            restriction=side("Item","y")
+        else:
+            target=ast.mk_implies(fresh(),linked("y"),atom("Item","y"))
+            restriction=ast.mk_forall(fresh(),[ast.Binder("y",sort)],target)
+            if style=="liveAll":
+                restriction=conjunction(exists("z",linked("z")),restriction)
+        expr=ast.mk_iff(fresh(),atom("Result","x"),conjunction(head,restriction))
+    elif style in ("shared_and","shared_or","separate_and","separate_or"):
         quantifier,join=style.split("_")
         if quantifier=="shared":
             pair=both(atom("Left","y"),atom("Right","y"),join)
@@ -6904,3 +6915,315 @@ theorem scopeSeparation :
 '''
     names={base+"."+k:base+".lean" for k in re.findall(r"^theorem (\w+)",source,re.M)}
     return source+"".join("#print axioms "+k+"\n" for k in names)+"end "+base+"\n",names
+
+
+
+_NOMINAL_LINKS = ("hasItem", "allItems", "liveAll")
+
+
+def nominal_proofs(*, toolchain, template_sources, attachments, predications):
+    """Link existing object selections to the categorical reading library at one instant."""
+    import re
+    from . import legal_family_routes as routes
+
+    requests = {key:_attachment_request(key) for key in _NOMINAL_LINKS}
+    sources, targets, records = _modal_templates(toolchain,requests=requests,module_name="USCodeLists")
+    base = "USCodeNominals"
+    output = base+".lean"
+    for f in ("LegalRelationalAstPreservation/Prelude.lean","LegalRelationalAstPreservation/Semantics.lean"):
+        require(sha(sources[f].encode()) == template_sources[f], "changed selection vocabulary")
+    parts = ["import USCode", "import USCodeApplications", "import USCodePredication", "import USCodeAttachments"]
+    for key in _NOMINAL_LINKS:
+        record = records[key]
+        ident = record["instance"]
+        path = ident.replace(".", "/")+".lean"
+        require(sources[path].startswith("import LegalRelationalAstPreservation.Semantics\nnamespace "+ident),
+                "unexpected complement declaration")
+        parts.append(sources[path].partition("\n")[2])
+        arg = record["tdfol"]
+        plain = routes.prepare_native_fragment(family="fol",formula=arg["formula"],expected_ast=arg["native_ast"])
+        require(plain["lean_body"]==arg["lean_body"],"changed plain projection")
+        record["fol"] = plain
+    for keys, table, constructor in ((("restrict","subtract"),attachments,_attachment_request),
+                                     (_CATEGORY_KEYS,predications,_categorical_request)):
+        for key in keys:
+            raw = constructor(key)
+            row = table[key]
+            require(row["request_sha256"]==sha(raw) and row["request"]==json.loads(raw)
+                    and row["fol"]["lean_body"]==row["tdfol"]["lean_body"], "changed source-independent template")
+            records[key]=row
+    body = r'''
+namespace USCodeNominals
+open USCodePredication USCodeAttachments LegalRelationalAstPreservation
+set_option autoImplicit false
+
+def data : String := include_str "nominals.tsv"
+''' + _frame_correspondence(_TERM_SLOTS) + r'''
+
+def unary : List RelationalFOL := [@restrict@.typedNativeAst, @subtract@.typedNativeAst]
+def binaryForms : List RelationalFOL :=
+  [@hasItem@.typedNativeAst, @allItems@.typedNativeAst, @liveAll@.typedNativeAst]
+
+variable {E : Type}
+def Select (H C : E → Prop) (x : E) := H x ∧ C x
+def Except (H C : E → Prop) (x : E) := H x ∧ ¬ C x
+def WithSome (H I : E → Prop) (R : E → E → Prop) (x : E) := H x ∧ ∃ y, R x y ∧ I y
+def WithAll (H I : E → Prop) (R : E → E → Prop) (x : E) := H x ∧ ∀ y, R x y → I y
+def WithLive (H I : E → Prop) (R : E → E → Prop) (x : E) :=
+  H x ∧ (∃ y, R x y) ∧ ∀ y, R x y → I y
+
+theorem restrictMeaning {A : Type} (i : Interpretation E A) (t : Nat) :
+    @restrict@.formula_0 i t ↔ ∀ x, i.atom "Result" [x] t ↔
+      Select (fun y => i.atom "Matrix" [y] t) (fun y => i.atom "Group" [y] t) x := Iff.rfl
+theorem subtractMeaning {A : Type} (i : Interpretation E A) (t : Nat) :
+    @subtract@.formula_0 i t ↔ ∀ x, i.atom "Result" [x] t ↔
+      Except (fun y => i.atom "Matrix" [y] t) (fun y => i.atom "Group" [y] t) x := Iff.rfl
+theorem someMeaning {A : Type} (i : Interpretation E A) (t : Nat) :
+    @hasItem@.formula_0 i t ↔ ∀ x, i.atom "Result" [x] t ↔
+      WithSome (fun y => i.atom "Matrix" [y] t) (fun y => i.atom "Item" [y] t)
+        (fun a b => i.atom "Related" [a,b] t) x := Iff.rfl
+theorem allMeaning {A : Type} (i : Interpretation E A) (t : Nat) :
+    @allItems@.formula_0 i t ↔ ∀ x, i.atom "Result" [x] t ↔
+      WithAll (fun y => i.atom "Matrix" [y] t) (fun y => i.atom "Item" [y] t)
+        (fun a b => i.atom "Related" [a,b] t) x := Iff.rfl
+theorem liveMeaning {A : Type} (i : Interpretation E A) (t : Nat) :
+    @liveAll@.formula_0 i t ↔ ∀ x, i.atom "Result" [x] t ↔
+      WithLive (fun y => i.atom "Matrix" [y] t) (fun y => i.atom "Item" [y] t)
+        (fun a b => i.atom "Related" [a,b] t) x := Iff.rfl
+
+variable {H C I P : E → Prop} {R : E → E → Prop} {x : E}
+
+theorem byWitness (h : WithLive H I R x) : WithSome H I R x := by
+  obtain ⟨y,hy⟩ := h.2.1
+  exact ⟨h.1,y,hy,h.2.2 y hy⟩
+
+theorem byClass (h : WithLive H I R x) : WithSome H I R x :=
+  ⟨h.1,classToWitness (S := R x) (P := I) h.2.2 h.2.1⟩
+
+theorem allSomeLaw : WithLive H I R x ↔ WithAll H I R x ∧ WithSome H I R x := by
+  constructor
+  · exact fun h => ⟨⟨h.1,h.2.2⟩,byClass h⟩
+  · rintro ⟨a,_,y,link,_⟩
+    exact ⟨a.1,⟨y,link⟩,a.2⟩
+
+theorem functional (one : ∀ y z, R x y → R x z → y = z) :
+    WithSome H I R x ↔ WithLive H I R x := by
+  constructor
+  · rintro ⟨h,y,r,i⟩
+    exact ⟨h,⟨y,r⟩,fun z s => one y z r s ▸ i⟩
+  · exact byWitness
+
+theorem noEdges (h : H x) (none : ∀ y, ¬ R x y) :
+    WithAll H I R x ∧ ¬ WithSome H I R x := by
+  refine ⟨⟨h,fun y r => (none y r).elim⟩,?_⟩
+  rintro ⟨_,y,hy,_⟩
+  exact none y hy
+
+theorem mixedEdges :
+    ∃ h i : Bool → Prop, ∃ r : Bool → Bool → Prop,
+      WithSome h i r true ∧ ¬ WithAll h i r true := by
+  exact ⟨fun _ => True,fun y => y = true,fun _ _ => True,
+    ⟨True.intro,true,True.intro,rfl⟩,fun a => Bool.noConfusion (a.2 false True.intro)⟩
+
+theorem contrary (a : Select H C x) (b : Except H C x) : False := b.2 a.2
+
+theorem contraryBySubset (a : Select H C x) (b : Except H C x) : False :=
+  liveConflict (S := fun y => H y ∧ y = x) (P := C)
+    (fun _ h => h.2.symm ▸ a.2) (fun _ h => h.2.symm ▸ b.2) ⟨x,a.1,rfl⟩
+
+theorem separateDenotations :
+    ∃ h c : Bool → Prop, Select h c true ∧ Except h c false :=
+  ⟨fun _ => True,fun b => b = true,⟨True.intro,rfl⟩,⟨True.intro,fun h => Bool.noConfusion h⟩⟩
+
+theorem upward (a : Classifies (WithSome H I R) P) :
+    Classifies (WithLive H I R) P := fun y hy => a y (byWitness hy)
+
+theorem downward (a : SomeIn (WithLive H I R) P) : SomeIn (WithSome H I R) P := by
+  obtain ⟨y,h,p⟩ := a
+  exact ⟨y,byClass h,p⟩
+
+theorem conflictByExistence (a : Excludes (WithSome H I R) P) (b : SomeIn (WithLive H I R) P) :
+    False := noneAgainstSomeIn a (downward b)
+
+theorem conflictByMembership (a : Excludes (WithSome H I R) P) (b : SomeIn (WithLive H I R) P) :
+    False := by
+  obtain ⟨y,s,p⟩ := b
+  exact a y (byWitness s) p
+
+theorem separatePredicates :
+    ∃ h i p q : Bool → Prop, ∃ r : Bool → Bool → Prop,
+      Excludes (WithSome h i r) p ∧ SomeIn (WithLive h i r) q :=
+  ⟨fun _ => True,fun _ => True,fun _ => False,fun _ => True,fun _ _ => True,
+    fun _ _ a => a,true,⟨True.intro,⟨true,True.intro⟩,fun _ _ => True.intro⟩,True.intro⟩
+
+theorem noImportedClaim (h : ∃ y, Select H C y) :
+    ∃ p q, Classifies (Select H C) p ∧ ¬ Classifies (Select H C) q := by
+  obtain ⟨y,live⟩ := h
+  exact ⟨fun _ => True,fun _ => False,fun _ _ => True.intro,fun f => f y live⟩
+'''
+    for key, record in records.items():
+        ident = record["instance"]
+        require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}",ident),
+                "invalid nominal formula identifier")
+        body = body.replace("@"+key+"@",ident)
+    require("@" not in body, "unknown nominal slot")
+    paths = {name:output for name in targets}
+    paths.update({base+"."+k:output for k in re.findall(r"^theorem (\w+)",body,re.M)})
+    declarations = "\n".join(parts)+"\n"+body+"end "+base+"\n"
+    # Each relational source already prints its five declarations.
+    return declarations+"".join("#print axioms "+k+"\n" for k in paths if k.startswith(base+".")), paths, records
+
+
+_NOMINAL_DL = {
+    "hasItem": "some(Related, Item)",
+    "allItems": "only(Related, Item)",
+    # In the presence of only(R,I), having an R-successor is
+    # equivalent to having an R-successor in I.
+    "liveAll": "and(some(Related, Item), only(Related, Item))",
+}
+
+
+def _nominal_dl(key):
+    """Reopen an actual ALCQ tree, without extending the no-roles classification parser."""
+    from ..parsers import description_logic as dl
+    text = "EquivalentClasses(Result, and(Matrix, "+_NOMINAL_DL[key]+"))"
+    doc, _, eq = dl.parse_print_parse(text, dl.profile_legal_ontology())
+    require(doc.ok and eq and doc.root.extension.payload.get("world_assumption")=="open_world",
+            "failed role restriction round trip")
+
+    def visit(node):
+        ext=node.extension
+        if ext.payload_schema==dl.DL_CONCEPT_ATOMIC_SCHEMA:
+            return _concept(node)
+        require(len(ext.children)==2,"binary role or connective expected")
+        left, right = ext.children
+        if ext.payload_schema in (dl.DL_CONCEPT_SOME_SCHEMA,dl.DL_CONCEPT_ONLY_SCHEMA):
+            require(left.extension.payload_schema==dl.DL_ROLE_ATOMIC_SCHEMA
+                    and left.extension.payload["role_id"]=="Related" and not left.extension.children,
+                    "unexpected nominal role")
+            return ("some" if ext.payload_schema==dl.DL_CONCEPT_SOME_SCHEMA else "only",
+                    left.extension.payload["role_id"],visit(right))
+        require(ext.payload_schema in (dl.DL_CONCEPT_AND_SCHEMA,dl.DL_AXIOM_EQUIV_SCHEMA),
+                "unsupported nominal connective")
+        return ("and" if ext.payload_schema==dl.DL_CONCEPT_AND_SCHEMA else "iff",visit(left),visit(right))
+
+    return dict(printed=dl.print_description_logic(doc.root),tree=visit(doc.root),profile="ontology_legal_alcq")
+
+
+def _nominal_extension(tree, symbols, relation, n):
+    """Model checking on the supplied finite role, never a database closed-world assumption."""
+    op=tree[0]
+    if op=="atom":
+        return symbols[tree[1]]
+    if op in ("some","only"):
+        require(tree[1]=="Related","unbound role")
+        filler=_nominal_extension(tree[2],symbols,relation,n)
+        result=0
+        for x in range(n):
+            successors=(relation >> (x*n)) & ((1<<n)-1)
+            holds=bool(successors & filler) if op=="some" else not (successors & ~filler)
+            if holds:
+                result |= 1<<x
+        return result
+    require(op in ("and","iff"), "unhandled role expression")
+    lhs,rhs=(_nominal_extension(side,symbols,relation,n) for side in tree[1:])
+    return lhs & rhs if op=="and" else ((1<<n)-1) ^ (lhs ^ rhs)
+
+
+def _nominal_choices(det, relation):
+    """Alternative selection and test operators. An outer property stays a parameter."""
+    from . import uscode_uslm as u
+    require(relation in {"bare",*u._NOMINAL_CUES.values()}, "unknown noun relation")
+    selection = {"bare":["base"], "relative":["restrict"], "excepted":["subtract"]}.get(
+        relation, list(_NOMINAL_LINKS))
+    return selection, u._quantifier_readings(det, False)
+
+
+def _nominal_denotations(n, head, item, edges):
+    """Sets of possible bearers under all six explicitly different operations."""
+    domain=range(n)
+    objects={x for x in domain if head>>x&1}
+    items={y for y in domain if item>>y&1}
+    links={x:{y for y in domain if edges>>(x*n+y)&1} for x in domain}
+    viewed = [objects,objects & items,objects - items,
+             {x for x in objects if links[x] & items},
+             {x for x in objects if links[x] <= items},
+             {x for x in objects if links[x] and links[x] <= items}]
+    return [sum(1<<x for x in values) for values in viewed]
+
+
+_NOMINAL_VIEWS = ("base","restrict","subtract",*_NOMINAL_LINKS)
+
+
+def _nominal_controls(records):
+    """All unary and binary assignments on one and two objects. Check three routes separately."""
+    from itertools import product
+
+    dl={k:_nominal_dl(k) for k in _NOMINAL_LINKS}
+    for k in dl:
+        records[k]["description_logic"]=dl[k]
+    classes={k:_class_formula(records[k]["description_logic"],"item")[0] for k in ("restrict","subtract")}
+    rows, witnesses, counters = [], {}, Counter()
+    pack = {k:(_attachment_request(k),records[k]["request_sha256"]) for k in _NOMINAL_LINKS}
+    # Keep each comparison under the established finite model budget.
+    for n in (1,2):
+        xs = range(n)
+        masks=range(1<<n)
+        universe=(1<<n)-1
+        for head,item in product(masks,repeat=2):
+            models=[]
+            expected=[]
+            for edges in range(1<<(n*n)):
+                vals = _nominal_denotations(n,head,item,edges)
+                stem = f"n{n}h{head}i{item}r{edges}"
+                require(vals[5]==vals[3]&vals[4] and not vals[1]&vals[2] and head==vals[1]|vals[2],
+                        "live and partition law")
+                for j,k in enumerate(_NOMINAL_VIEWS):
+                    counters[k+":nonempty"]+=bool(vals[j])
+                for result in masks:
+                    atoms=dict(Matrix=head,Item=item,Result=result)
+                    for j,k in enumerate(_NOMINAL_LINKS):
+                        holds = _nominal_extension(dl[k]["tree"],atoms,edges,n)==universe
+                        require(holds==(vals[3+j]==result),"ALCQ restriction mismatch")
+                    for j,k in enumerate(classes):
+                        match = _evaluate_bits(classes[k],dict(Matrix=head,Group=item,Result=result),universe)
+                        require((match==universe)==(vals[1+j]==result), "changed unary semantics")
+                    bits = {k:[[0,i] for i in xs if v>>i&1] for k,v in atoms.items()}
+                    bits["Related"]=[[0,x,y] for x in xs for y in xs if edges>>(x*n+y)&1]
+                    case=stem+"s"+str(result)
+                    models.append(dict(case=case,worlds=1,at=0,domains={"Object":n},atoms=bits,modal={}))
+                    expected.append((case,[result==v for v in vals[3:]]))
+                for prop in masks:
+                    case=stem+"p"+str(prop)
+                    # A, E, I and O always use the same outer predicate.
+                    readings=[]
+                    for k,v in zip(_NOMINAL_VIEWS,vals,strict=True):
+                        inside, outside = v & prop, v & ~prop
+                        answers = [not outside, not inside, bool(inside), bool(outside)]
+                        readings.append("".join(str(int(b)) for b in answers))
+                        require((answers[0] and answers[1]) == (v==0), "unreported vacuity")
+                        counters[k+":split"]+=bool(inside and outside)
+                    require(not (readings[3][1] == readings[5][2] == "1"),"invalid containment")
+                    for i,j in combinations(range(len(vals)),2):
+                        tag=_NOMINAL_VIEWS[i]+"/"+_NOMINAL_VIEWS[j]
+                        if vals[i] != vals[j]:
+                            counters[tag+":different"]+=1
+                            witnesses.setdefault(tag+":different",case)
+                        if vals[i] & vals[j]:
+                            counters[tag+":overlap"]+=1
+                            witnesses.setdefault(tag+":overlap",case)
+                        for bit,q in enumerate(_CATEGORY_KEYS):
+                            if readings[i][bit] != readings[j][bit]:
+                                detail=tag+":"+q
+                                counters[detail]+=1
+                                witnesses.setdefault(detail,case)
+                    rows.append(dict(case=case, inputs=[n,head,item,edges,prop],extensions=vals,readings=readings))
+            probe=compare_alternatives(pack, models, subject_sha256=sha(wire([v for _,v in pack.values()])),
+                assumptions="All roles and results, fixed domain, head, and item. Edges run from bearer to item.")
+            require(not probe["errors"] and [(r["case"],r["values"]) for r in probe["comparison"]["observations"]]
+                    ==expected,"typed and native role semantics disagree")
+            counters["typed_model_assignments"]+=len(models)
+            counters["batches"]+=1
+    return dict(views=list(_NOMINAL_VIEWS), categories=list(_CATEGORY_KEYS), trials=rows, counts=counters,
+                first_witness=witnesses, cases=len(rows), selection_assignments=sum(1<<(2*n+n*n) for n in (1,2)), constraint="shared property on one or two bearers",
+                availability="fixed total interpretations only", meaning_selected=False, independent_review_required=False)

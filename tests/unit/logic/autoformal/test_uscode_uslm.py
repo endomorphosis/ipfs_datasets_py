@@ -1003,3 +1003,59 @@ def test_snapshot_pack_rolls_back_if_restore_or_selection_fails(tmp_path,extra):
     with pytest.raises(ValueError):
         _pack_policy(tmp_path/"failed",extras=extra)
     assert not list(tmp_path.iterdir())
+
+
+
+@pytest.mark.parametrize("text,category,det,choices", [
+    ("The café workers; or","bare","the",["inclusion","inside"]),
+    ("Any fee related to the application;","topic","any",["inclusion"]),
+    ("An office of the board.","complement","an",["inclusion","inside"]),
+    ("At least one candidate;","bare","at least one",["inside"]),
+    ("A person other than the applicant;","excepted","a",["inclusion","inside"]),
+    ("no person who served in such positions;","relative","no",["exclusion"]),
+    ("some farms excluding farms.","excepted","some",["inside"]),
+    ("the statement by the general partner;","agent","the",["inclusion","inside"]),
+    ("every covered entity;","bare","every",["inclusion"]),
+    ("such a companion;","open","such",[]),
+])
+def test_nominal_reading_retains_open_restrictions_and_utf8(text,category,det,choices):
+    item = u.nominal_segment(text,kind="f",flags=3,container="content")
+    if category=="open":
+        assert item["status"]=="open"
+        return
+    assert item["status"]=="hypothesis" and not item["complete_clause"]
+    assert (item["determiner"],item["relation"],item["readings"])==(det,category,choices)
+    parts={k:text[a:b] for k,(a,b) in item["positions"].items()}
+    assert parts["determiner"].lower()==det and ("connector" in parts)==(category!="bare")
+    assert "unknown_predicate" in item["assumptions"]
+    assert "structured_fragment" in item["assumptions"]
+    assert " ".join(parts[k] for k in ("determiner","head","connector","complement")
+                    if k in parts)+parts.get("end","")==text
+
+
+@pytest.mark.parametrize("text", [
+    "the Congress by law consents to the compact.", "the member works.", "the application is valid.",
+    "the result of", "a person that does not", "a member that is;", "a person who has;",
+    "No member shall do so.", "the staff submits records.", "an office of the board or agency.",
+    "the person if present.", "the term “member” means the applicant.", "All officers except for",
+    "any agency under section (A.", "a plan means a device.", "a vehicle without wheels;",
+    "the person of the board that appointed a clerk.", "The committee may act.", "the officer of;",
+    "any person who is present unless excused.",
+])
+def test_nominal_reading_refuses_assertion_or_incomplete_restriction(text):
+    item=u.nominal_segment(text,kind="s",flags=0,container="content")
+    assert item["status"]=="open" and item["gap"] and "positions" not in item
+
+
+def test_nominal_unknown_or_unsafe_input_has_no_fabricated_subject():
+    for flags,container in [(8,"content"),(16,"content"),(128,"content"),(256,"content"),(0,"chapeau")]:
+        assert u.nominal_segment("the worker;",kind="f",flags=flags,container=container)["status"]=="open"
+    for flags in (True,-1,512):
+        with pytest.raises(ValueError):
+            u.nominal_segment("the board;",kind="s",flags=flags,container="content")
+    assert u.nominal_segment("eachday;",kind="f",flags=0,container="content") is None
+    assert u.nominal_segment("Keep these roles.",kind="s",flags=0,container="content") is None
+    with pytest.raises(ValueError):
+        u._quantifier_readings("no",True)
+    with pytest.raises(ValueError):
+        u._quantifier_readings("outside",False)
