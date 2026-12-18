@@ -78,8 +78,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-and-purpose/v29"
-"""Preserve quoted cues and refuse unrepresented actor exclusions and coordinated predicates."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-and-purpose/v30"
+"""Preserve quoted cues and bind actor exclusions across abbreviations and line breaks."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -945,6 +945,8 @@ class _UnsupportedProjection:
 def _project_legal_norms(
     norms: Sequence[object],
     vocabulary: CanonicalAtomVocabulary,
+    *,
+    source_exclusions: frozenset[int] = frozenset(),
 ) -> tuple[tuple[_ProjectedRule, ...], tuple[_UnsupportedProjection, ...]]:
     from ipfs_datasets_py.logic.deontic.ir import (
         ACTION_UPPER_BOUND_UNREPRESENTED,
@@ -996,7 +998,11 @@ def _project_legal_norms(
                     norm=norm,
                     norm_index=norm_index,
                 ))
-            if SUBJECT_EXCEPTION_UNREPRESENTED in retained or subject_exception_spans(source_text):
+            if (
+                norm_index in source_exclusions
+                or SUBJECT_EXCEPTION_UNREPRESENTED in retained
+                or subject_exception_spans(source_text)
+            ):
                 unsupported.append(_UnsupportedProjection(
                     code=f"typed_deontic.{SUBJECT_EXCEPTION_UNREPRESENTED}",
                     message="The flat actor cannot represent an excluded class of participants.",
@@ -1348,6 +1354,7 @@ def _project_source_legal_norms(
     from .canonical_source_guards import (
         _local_span,
         _quoted_mask,
+        subject_exception_spans,
         unrepresented_deontic_operator_spans,
         unresolved_modal_disjunction_spans,
     )
@@ -1362,6 +1369,10 @@ def _project_source_legal_norms(
         ),)
     disjunction_ends = [end for _, end in disjunctions]
     disjunctive_norms: set[int] = set()
+    # A wrapped name can start a new parser segment after its exclusion
+    # cue. Bind through the original operator, never the surname alone.
+    excluded_modals = {span[2] for span in subject_exception_spans(source).values()}
+    excluded_norms: set[int] = set()
     quoted_norms: dict[int, tuple[int, int]] = {}
     owned = list(disjunctions)
     for index, norm in enumerate(norms):
@@ -1391,6 +1402,8 @@ def _project_source_legal_norms(
             if any(quoted[start:end]):
                 quoted_norms[index] = (start, end)
                 continue
+            if start in excluded_modals:
+                excluded_norms.add(index)
             owned.append((start, end))
         for field in ("conditions", "exceptions", "temporal_constraints", "overrides", "procedure"):
             for item in _many_values(data.get(field)):
@@ -1400,7 +1413,9 @@ def _project_source_legal_norms(
                 if span is not None:
                     owned.append((offsets[span[0]], offsets[span[1]]))
 
-    projected, existing = _project_legal_norms(norms, vocabulary)
+    projected, existing = _project_legal_norms(
+        norms, vocabulary, source_exclusions=frozenset(excluded_norms),
+    )
     observations = [
         _UnsupportedProjection(
             code="source.quoted_deontic_operator",
@@ -1499,7 +1514,7 @@ def _base_provenance(
         # Deliberate residual hygiene pin of current on-disk adapter bytes
         # (distinct from the historical selection identity above).
         "measured_adapter_raw_cid": MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID,
-        "parser_semantics_revision": "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_and_subject_exclusions_v5",
+        "parser_semantics_revision": "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_and_dotted_exclusions_v6",
         "atom_projection_revision": ATOM_PROJECTION_REVISION,
         "selection_lineage_is_historical": True,
         "implementation_representative_arm_id": (IMPLEMENTATION_REPRESENTATIVE_ARM_ID),

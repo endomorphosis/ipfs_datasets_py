@@ -764,6 +764,21 @@ toolchain identity. Weights order future attempts. Every future proof
 still requires verification. A policy update supplies no statutory
 interpretation, generator training permission or corpus admission.
 
+## Keep abbreviated names in the same duty
+
+Read “No officer other than Dr. Green shall sign” as one sentence for
+segmentation. The period in “Dr.” cannot make “Green shall sign” an
+independent duty. A supported exclusion protects the periods in Mr.,
+Mrs., Ms., Dr., Prof. and U.S. or U.S.C. The document selector still
+addresses the original characters and bytes. Other sentence stops remain
+in effect.
+
+For the operative head, ignore the exclusion when counting subject
+words. This keeps the negative quantifier visible even with a long
+department name. Read the literal exception separately. In projection,
+locate the modal in the original source so a line break cannot detach a
+surname from an earlier exclusion. The flat formula remains withheld.
+
 ## Distinguish an excluded participant from the regulated actor
 
 For LIR-23, keep the source span for an actor restriction before the

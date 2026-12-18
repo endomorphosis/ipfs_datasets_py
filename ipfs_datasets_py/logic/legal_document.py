@@ -100,13 +100,30 @@ def segment_paragraphs(text: str) -> list[str]:
     return _merge_amount_pairs(sentences)
 
 
+def _sentence_parts(flat: str) -> list[str]:
+    """Keep a dotted exclusion with the duty, slicing only the literal input."""
+    view = flat
+    if ". " in flat:
+        from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+            subject_exception_boundary_view,
+        )
+
+        view = subject_exception_boundary_view(flat)
+    start = 0
+    parts = []
+    for match in re.finditer(r"(?<=[.!?])\s+", view):
+        parts.append(flat[start:match.start()])
+        start = match.end()
+    parts.append(flat[start:])
+    return [part.strip() for part in parts if part.strip()]
+
+
 def _split_sentences(chunk: str) -> list[str]:
     stripped = chunk.strip()
     if _heading(stripped) and "\n" not in stripped:
         return [stripped]
     flat = re.sub(r"[ \t]+", " ", chunk).replace("\n", " ")
-    parts = [part.strip() for part in re.split(r"(?<=[.!?])\s+", flat) if part.strip()]
-    return parts or [stripped]
+    return _sentence_parts(flat) or [stripped]
 
 
 def _merge_amount_pairs(parts: list[str]) -> list[str]:
@@ -206,7 +223,7 @@ def classify_clause(text: str) -> dict[str, Any]:
     if not hits:
         reason = "no_pattern" if not _MODAL.search(text or "") else "no_numeric_pattern"
         return {"disposition": "abstain", "reason": reason, "pattern": None}
-    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", text)) if part.strip()]
+    sentences = _sentence_parts(re.sub(r"\s+", " ", text))
     busy = [sentence for sentence in sentences if find_hits(sentence) or _MODAL.search(sentence)]
     money = [hit for hit in hits if hit.unit == "money"]
     days = [hit for hit in hits if hit.unit == "day"]

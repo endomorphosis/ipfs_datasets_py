@@ -1,5 +1,19 @@
 # Current handoff
 
+## Keep a title and an excluded surname together
+
+The LIR-23 checks cover document segmentation, literal exclusion spans,
+negative subject scope and the compiler’s original operator coordinates.
+On af955704, 20 of the 21 focused cases failed. The first change held the
+flat rule but still lost the negative quantifier on a long department
+name. The integrated selection passed 1,286 local cases with projection
+v30. This evidence covers the tested name forms. It supplies no name
+resolution or statutory interpretation.
+
+Next check day-count exclusions. A deadline phrase followed by “Sundays
+excepted” can still lose the exclusion or the whole bound. Preserve the
+literal for review and withhold an unsupported calendar inference.
+
 ## Preserve excluded actors and distinguish quoted conditions
 
 Projection v29 retains the v28 coordination guard. The parser uses its
@@ -14,9 +28,9 @@ The local compiler, parser, rendering and capture selection passed 1,254
 cases. It includes the 45 failures reproduced on f4b4822f and both
 inherited quoted-condition failures. The first sparse checkout lacked
 two benchmark imports. The final check used the tracked support files.
-This is software evidence only. Test abbreviations inside an exclusion
-next. Splitting a title at a period can still detach the qualifying text.
-Statutory decisions, model fidelity and native checking remain separate.
+This is software evidence only. The later abbreviation checks above
+cover a detached name. Statutory decisions, model fidelity and native
+checking remain separate.
 
 ## Reconcile review evidence and typed proof-cache identities
 
