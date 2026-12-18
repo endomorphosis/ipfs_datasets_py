@@ -2293,6 +2293,55 @@ def test_reviewed_v2_cross_reference_version_consistency(owner, reviewed_case_v2
     assert expected_error is None, "invalid cross-reference population became eligible in a freshly signed review"
 
 
+@pytest.fixture(scope="module")
+def reviewed_v2_cross_reference_case(owner, reviewed_base_v2):
+    dependency_id = "fixture:reviewed-crosswalk"
+    dependency = b"Fictional crosswalk revision Alpha"
+    declaration = reviewed_base_v2["declaration"]
+    evidence = reviewed_base_v2["evidence"]
+    reference = {
+        "from_unit_id": declaration["units"][1]["unit_id"],
+        "dependency_artifact_id": dependency_id,
+        "dependency_sha256": sha(dependency),
+        "version": "fictional-crosswalk/v1",
+        "evidence_refs": [{"artifact_id": REVIEWED_PROCESS_ID,
+                           "sha256": sha(evidence[REVIEWED_PROCESS_ID])}],
+    }
+    return reviewed_norm_fixture_v2(
+        owner, cross_references=[reference], dependency_artifacts={dependency_id: dependency},
+    ), reference
+
+
+@pytest.mark.parametrize("observation", ["matching", "omitted", "conflicting"])
+def test_reviewed_v2_reconciles_supplied_cross_reference_bytes(owner, reviewed_v2_cross_reference_case, observation):
+    case, reference = reviewed_v2_cross_reference_case
+    dependency_id = reference["dependency_artifact_id"]
+    pinned_sha = reference["dependency_sha256"]
+    assert case["observed_artifacts"][dependency_id] == pinned_sha
+    evidence = dict(case["evidence"])
+    if observation == "omitted":
+        evidence.pop(dependency_id)
+    elif observation == "conflicting":
+        replacement = b"Fictional crosswalk revision Omega"
+        assert len(replacement) == len(evidence[dependency_id]) and sha(replacement) != pinned_sha
+        evidence[dependency_id] = replacement
+
+    report = assess_reviewed_fixture_v2(owner, case, evidence_artifacts=evidence)
+    authority = report["review_authority"]
+    assert all(row["status"] == "authenticated" for row in authority["reviews"])
+    assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+    assert [ref for unit in report["units"] for ref in unit["canonical_ir"]["cross_references"]] == [reference]
+    if observation == "conflicting":
+        assert authority["evidence_artifact_sha256s"][dependency_id] == sha(replacement)
+        assert report["semantic_use_eligible"] is False
+        assert report["permitted_uses"] == []
+        assert report["blockers"] == ["supplied_cross_reference_dependency_bytes_changed"]
+    else:
+        assert report["semantic_use_eligible"] is True
+        assert report["blockers"] == []
+        assert report["permitted_uses"] == case["declaration"]["permitted_uses"]
+
+
 @pytest.mark.parametrize("shape", ["independent", "identity", "nested-self-use"])
 def test_reviewed_v2_requires_nonrecursive_governing_definition(owner, reviewed_case_v2, shape, tmp_path):
     from ipfs_datasets_py.logic.autoformal import legal_relational_norm_v1 as relational

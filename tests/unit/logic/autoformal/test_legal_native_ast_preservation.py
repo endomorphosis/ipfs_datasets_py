@@ -1953,6 +1953,31 @@ def _positive_quantity_prepare(captured, **overrides):
         'toolchain':TOOLCHAIN} | overrides))
 
 
+@pytest.mark.parametrize("change", ["caller_threshold", "replayed_threshold_type"])
+def test_positive_quantity_preservation_fences_final_cardinality_replay(monkeypatch, change):
+    from ipfs_datasets_py.logic.autoformal import legal_counted_frame_threshold_v2 as counted
+
+    captured = _positive_quantity_preservation_capture("exactly", 1)
+    report, _ = captured
+    original_validate = counted.validate_counted_quantity_v4
+    observations = []
+
+    def validate_then_observe(*args, **kwargs):
+        replayed = original_validate(*args, **kwargs)
+        observations.append(replayed["threshold"])
+        if len(observations) == 2:
+            if change == "caller_threshold":
+                report["threshold"] = 2
+            else:
+                replayed["threshold"] = True
+        return replayed
+
+    monkeypatch.setattr(counted, "validate_counted_quantity_v4", validate_then_observe)
+    with pytest.raises(ValueError, match="quantity .*changed|quantity .*differs"):
+        _positive_quantity_prepare(captured)
+    assert observations == [1, 1]
+
+
 @pytest.mark.parametrize('quantity', ['at_least','exactly'])
 @pytest.mark.parametrize('threshold', [0,1,2,4])
 def test_positive_quantity_preservation_reuses_mixed_route_and_independent_Fin_contract(quantity, threshold):

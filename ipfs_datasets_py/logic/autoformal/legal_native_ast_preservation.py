@@ -3394,10 +3394,14 @@ def prepare_counted_quantity_ast_preservation(report, request_raw: bytes, *,
           "offered quantity report changed during preservation preparation")
     final = NativeAstPreservationPreparation(_wire(manifest, MAX_RECORD_BYTES).decode("utf-8"), tuple(sorted(files.items())))
     preparation_sha256(final)
-    # Closing regeneration still binds the complete original quantity declaration.
-    _need(counted.validate_counted_quantity_v4(report, request_raw,
-        expected_report_sha256=expected_report_sha256, expected_request_sha256=expected_request_sha256) == checked,
-        "quantity operation owners changed during complete preparation")
+    # Compare complete bytes because Python equality can conflate a natural
+    # threshold with a Boolean. Fence the caller after the final owner replay.
+    replayed = counted.validate_counted_quantity_v4(report, request_raw,
+        expected_report_sha256=expected_report_sha256, expected_request_sha256=expected_request_sha256)
+    _need(_wire(replayed, MAX_RECORD_BYTES) == _wire(checked, MAX_RECORD_BYTES) == report_raw,
+          "quantity replay differs from the complete original report")
+    _need(_wire(report, MAX_RECORD_BYTES) == report_raw,
+          "offered quantity report changed during preservation preparation")
     return final
 
 

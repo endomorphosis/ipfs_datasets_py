@@ -10888,3 +10888,27 @@ part's rows. The existing default, custody checks, and 16 MiB report
 bound stay in place. The three previously held 119-102 occurrences
 replayed through unsigned authoring with their original boundaries and
 all 1,206 spans. Their statutory review and admission remain pending.
+
+### Check the complete source predicate before crediting lexical projection
+
+A proposed actor and predicate must retain the observed source surfaces
+for a complete flat compilation. Substituted actors, altered objects
+and dropped action qualifiers produce a source-bound diagnostic. A
+complete quoted title supersedes a parser-cut fragment. Exact typed
+temporal suffixes are checked at their observed locations. Explicit
+partial mode retains historical lexical proposals with their losses,
+which block a full recompilation receipt.
+
+### Reconcile current dependency observations and quantity replay
+
+V2 admission checks raw cross-reference dependency observations against
+the reviewed digest when bytes are supplied. Positive quantity
+preparation compares complete replay bytes and checks caller custody
+after the final owner replay. Boolean and integer thresholds differ.
+
+### Measure complete civil-date observations
+
+The external benchmark's legacy surface coverage v3 requires a valid
+complete civil date or its explicit year-only form. Impossible dates
+and embedded date fragments withhold temporal credit. Historical v2
+coverage must be replayed for current promotion.
