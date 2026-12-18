@@ -11716,7 +11716,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-18T16:33:44+00:00",
+  "last_updated_at_utc": "2026-12-18T21:33:02+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41896,6 +41896,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "On 1,277 exposed TRAIN questions with 53,634 frozen proposals, two profiles preserved 425 readings and added 28 across 25 groups. Local Lean returned 137 empty axiom reports across 125 names. Verified 24 public files and 4,399 local tests. Retained the temporal exclusions and the wrong-position control. No held-out or semantic acceptance claim.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 725,
+      "id": "ipfs-uscode-ordered-wording-20261218-v1",
+      "observed_bytes": 16043,
+      "observed_sha256": "c85ccd7277a85081cc553be8a157367c370b74d755918d478d01a5d59902728e",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/ordered-wording-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "The ordered TRAIN inverse recovered 174,751 of 175,766 positions including 1,259 more than the section-only comparison. It withheld 97 and kept 918 prior refusals. Lean checked 502 conditional windows in 42 builds. A direct replay of 6,431 overlapping queries gave 6,334 exact positions. Verified 45 public files and 4,419 local software cases. No statutory or held-out qualification.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

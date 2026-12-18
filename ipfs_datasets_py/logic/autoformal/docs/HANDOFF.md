@@ -1,5 +1,21 @@
 # Current handoff
 
+## Check occurrence identity before rewarding a reconstruction
+
+The [ordered wording lookup](guides/uscode_source_coordinates.md#recovering-repeated-wording-in-order)
+uses the supplied sequence within a section. It withholds conflicting
+or ambiguous positions. On the pinned TRAIN material it recovered
+1,259 more positions than independent whole-span lookups and withheld
+97 of the 174,848 queries. Keep the 918 earlier refusals in the
+175,766-attempt denominator.
+
+An exchanged pair can still produce a plausible order. A stress test
+returned 42 wrong positions with identical text. Freeze the answer
+before comparing its complete selector to the independent reference.
+Lean checked the possible ranks under the stated order assumption.
+The order, legal meaning and eligibility for training need separate
+evidence. The existing model weights are unchanged.
+
 ## Check the actor and complete predicate of an inverted prohibition
 
 LIR-07 and LIR-23 now [replay the source roles](ARCHITECTURE.md#negative-clauses-with-an-inverted-subject)
