@@ -16,7 +16,14 @@ that revision reports overlapping ownership changes. The isolated patch
 preserves this branch's work. Actual Title 10 source responses and
 declarations still await independent signatures and reviewed legal choices.
 
-[Official source-response guide](guides/corpus_source_review_responses.md#assess-the-complete-original-population) · [Isolated qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-v2-source-history-pilot-9WeoqPDi/CLOSED-official-v2-source-history-candidate-replay.json) · [Published implementation](https://github.com/endomorphosis/ipfs_datasets_py/tree/03ac6b00301666efa83f679c0e4178f14a764899/ipfs_datasets_py/logic/autoformal)
+On a clean checkout of that published commit, 13 selected history and
+binding cases and 12 source-bound norm cases passed. The signed fictional
+fixtures reach the source-bound graph and Lean preservation preparation.
+The cases also exercise changed source references, unusable applicability
+evidence, and current trust revocation. The actual six unsigned Title 10
+records retain their documentary status.
+
+[Official source-response guide](guides/corpus_source_review_responses.md#assess-the-complete-original-population) · [Isolated qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-v2-source-history-pilot-9WeoqPDi/CLOSED-official-v2-source-history-candidate-replay.json) · [Published implementation](https://github.com/endomorphosis/ipfs_datasets_py/tree/03ac6b00301666efa83f679c0e4178f14a764899/ipfs_datasets_py/logic/autoformal) · [Published-checkout qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/published-official-source-chain-03ac6b00/CLOSED-published-official-chain-qualification.json)
 
 ## Use the checked compiled formula as a conditional premise
 
