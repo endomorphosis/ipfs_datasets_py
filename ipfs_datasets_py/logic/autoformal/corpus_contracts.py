@@ -26,17 +26,22 @@ class CorpusContractError(ValueError):
     """A record is malformed, unbound, oversized or unsupported."""
 
 
-def require_text(value, field, *, allow_empty=False, max_bytes=4096):
+def _text_byte_length(value, field, *, allow_empty, max_bytes):
     if type(value) is not str or "\x00" in value:
         raise CorpusContractError(f"{field} must be ordinary text without NUL")
     if not allow_empty and not value.strip():
         raise CorpusContractError(f"{field} must be nonblank")
     try:
-        size = len(value.encode("utf-8"))
+        size = len(value) if value.isascii() else len(value.encode("utf-8"))
     except UnicodeError as error:
         raise CorpusContractError(f"{field} must be valid UTF8") from error
     if size > max_bytes:
         raise CorpusContractError(f"{field} exceeds its byte bound")
+    return size
+
+
+def require_text(value, field, *, allow_empty=False, max_bytes=4096):
+    _text_byte_length(value, field, allow_empty=allow_empty, max_bytes=max_bytes)
     return value
 
 
@@ -90,38 +95,60 @@ def clone_json(value, *, max_depth=MAX_JSON_DEPTH):
     require_int(max_depth, "JSON maximum depth", minimum=0, maximum=96)
     remaining = MAX_JSON_NODES
     remaining_bytes = MAX_RECORD_BYTES
+    encoded_upper_bound = 0
+    nonfinite = False
+
+    def text(node, field, *, allow_empty, max_bytes):
+        nonlocal remaining_bytes, encoded_upper_bound
+        size = _text_byte_length(node, field, allow_empty=allow_empty, max_bytes=max_bytes)
+        remaining_bytes -= size
+        # Printable text without quotes or backslashes needs only delimiters.
+        # In the general case each input byte accounts for at most one
+        # six-byte JSON escape.
+        unescaped = node.isprintable() and '"' not in node and "\\" not in node
+        encoded_upper_bound += (size if unescaped else size * 6) + 2
 
     def visit(node, depth):
-        nonlocal remaining, remaining_bytes
+        nonlocal remaining, encoded_upper_bound, nonfinite
         remaining -= 1
         if remaining < 0 or depth > max_depth:
             raise CorpusContractError("record exceeds JSON node/depth bounds")
-        if type(node) is dict:
+        kind = type(node)
+        if kind is dict:
+            result = {}
             for key, item in node.items():
-                require_text(key, "JSON key", max_bytes=4096)
-                remaining_bytes -= len(key.encode("utf-8"))
-                visit(item, depth + 1)
-        elif type(node) is list:
-            for item in node:
-                visit(item, depth + 1)
-        elif type(node) is str:
-            require_text(node, "JSON string", allow_empty=True, max_bytes=MAX_RECORD_BYTES)
-            remaining_bytes -= len(node.encode("utf-8"))
-        elif type(node) is int:
-            require_int(node, "JSON integer", minimum=-MAX_INTEGER, maximum=MAX_INTEGER)
-        elif node is None or type(node) in (bool, float):
-            pass  # The existing canonical owner rejects non-finite floats.
+                text(key, "JSON key", allow_empty=False, max_bytes=4096)
+                result[key] = visit(item, depth + 1)
+            count = len(result)
+            encoded_upper_bound += 2 + count + max(0, count - 1)
+            result = dict(sorted(result.items()))
+        elif kind is list:
+            result = [visit(item, depth + 1) for item in node]
+            encoded_upper_bound += 2 + max(0, len(result) - 1)
         else:
-            raise CorpusContractError("record requires ordinary JSON values")
+            result = node
+            if kind is str:
+                text(node, "JSON string", allow_empty=True, max_bytes=MAX_RECORD_BYTES)
+            elif kind is int:
+                require_int(node, "JSON integer", minimum=-MAX_INTEGER, maximum=MAX_INTEGER)
+                encoded_upper_bound += len(str(node))
+            elif node is None or kind is bool:
+                encoded_upper_bound += 5
+            elif kind is float:
+                nonfinite = nonfinite or not (-float("inf") < node < float("inf"))
+                encoded_upper_bound += len(repr(node))
+            else:
+                raise CorpusContractError("record requires ordinary JSON values")
         if remaining_bytes < 0:
             raise CorpusContractError("record exceeds byte bound")
+        return result
 
     try:
-        visit(value, 0)
-        raw = canonical_dag_json_bytes(value)
-        if len(raw) > MAX_RECORD_BYTES:
-            raise CorpusContractError("record exceeds byte bound")
-        return json.loads(raw)
+        detached = visit(value, 0)
+        if nonfinite or encoded_upper_bound > MAX_RECORD_BYTES:
+            if len(canonical_dag_json_bytes(detached)) > MAX_RECORD_BYTES:
+                raise CorpusContractError("record exceeds byte bound")
+        return detached
     except (TypeError, ValueError, RecursionError, OverflowError) as error:
         if isinstance(error, CorpusContractError):
             raise

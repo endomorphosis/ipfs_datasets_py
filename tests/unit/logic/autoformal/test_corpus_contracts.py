@@ -73,11 +73,47 @@ def test_depth_nodes_and_aggregate_byte_bounds(monkeypatch):
         c.clone_json(["x" * 60, "y" * 60])
 
 
+@pytest.mark.parametrize("payload", [
+    {"words": ["é", "東京", "😀", 'a"b', "x\\y", "\x01\n\t", ""]},
+    {"f": [-0.0, -1.7976931348623157e308], "small": [True, False, None, -1]},
+    {"z": [], "a": {"y": {}, 'q"é': {"s": "x"}}},
+])
+def test_clone_matches_exact_canonical_byte_limit(monkeypatch, payload):
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                           separators=(",", ":"), allow_nan=False).encode()
+    monkeypatch.setattr(c, "MAX_RECORD_BYTES", len(canonical))
+    detached = c.clone_json(payload)
+    assert json.dumps(detached, ensure_ascii=False, separators=(",", ":")).encode() == canonical
+    assert detached is not payload
+
+    monkeypatch.setattr(c, "MAX_RECORD_BYTES", len(canonical) - 1)
+    with pytest.raises(c.CorpusContractError, match="record exceeds byte bound"):
+        c.clone_json(payload)
+
+
 def test_cyclic_input_refuses_without_recursion_overflow():
     value = []
     value.append(value)
     with pytest.raises(c.CorpusContractError):
         c.clone_json(value)
+
+
+def test_clone_retains_each_string_as_it_is_validated(monkeypatch):
+    payload = {"first": "verified", "last": "later check"}
+    clones_with_size_helper = hasattr(c, "_text_byte_length")
+    helper = "_text_byte_length" if clones_with_size_helper else "require_text"
+    validate_text = getattr(c, helper)
+
+    def after_text_check(value, *args, **kwargs):
+        result = validate_text(value, *args, **kwargs)
+        if value == "later check":
+            payload["first"] = "late NUL\x00"
+        return result
+
+    monkeypatch.setattr(c, helper, after_text_check)
+    result = c.clone_json(payload)
+    assert payload["first"] == "late NUL\x00"
+    assert result == {"first": "verified", "last": "later check"}
 
 
 @pytest.mark.parametrize("value", [True, 1.0, "1", -1])
