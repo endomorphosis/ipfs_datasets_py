@@ -9,9 +9,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from ipfs_datasets_py.utils import cid_utils
 from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
 
 from . import corpus_contracts as contracts
@@ -736,7 +738,7 @@ def _require_bound_context(old_context, supplied, *, official):
 def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         expected_binding_manifest_sha256, unit_bindings, expected_unit_bindings_sha256,
         norm_preparation_inputs, expected_norm_preparation_inputs_sha256, mixed_sort,
-        check_detached_source=None):
+        check_detached_source=None, observe_verified_opening=None):
     from . import legal_norm_content_adjudication_v1 as admission
     from . import legal_norm_interpretation_review_v1 as norm
 
@@ -775,6 +777,8 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
     checked = validate_source_bindings(binding_report, **binding_replay_inputs)
     if _digest(checked['manifest']) != expected_binding_manifest_sha256:
         _fail('current source binding manifest differs from independently selected root')
+    if observe_verified_opening is not None:
+        observe_verified_opening(checked)
     inputs = detached['norm_preparation_inputs']
     contracts.require_keys(inputs, {'declaration', 'expected_declaration_sha256',
         'source_inputs', 'relational_inputs', 'dependency_manifest', 'expected_manifest_sha256'},
@@ -1042,6 +1046,378 @@ def _recheck_bound_alignment_files(history_replay):
     return True
 
 
+class _UnprovenFinalSourceReadback(ValueError):
+    """Outside the complete legacy readback profile."""
+
+
+def _require_final_readback(condition):
+    if not condition:
+        raise _UnprovenFinalSourceReadback
+
+
+@dataclass(frozen=True)
+class _FinalSourceReadback:
+    manifest: dict
+    raw_specimen: bytes
+    raw_cid: str
+    signatures: tuple
+    physical_calls: tuple
+
+
+def _bound_cid_backend_identity():
+    """Fence the loaded providers used by the raw and DAG-JSON CID checks."""
+    try:
+        from multiformats import CID, multibase, multicodec, multihash
+        from multiformats.multibase import raw as raw_bases
+        from multiformats.multihash import raw as raw_hashes
+
+        raw, dag = (multicodec.get(name) for name in ('raw', 'dag-json'))
+        base32 = multibase.get('base32')
+        sha2, width = raw_hashes.get('sha2-256')
+        encoder = raw_bases.get('base32')
+        if (multicodec.get(code=raw.code) is not raw or multicodec.get(code=dag.code) is not dag
+                or multibase.get(code=base32.code) is not base32 or width != 32):
+            return None
+    except (ImportError, LookupError, OSError, RuntimeError, ValueError):
+        return None
+    encoding = type(encoder)
+    operations = (CID, CID.decode, multibase.decode, raw_bases.get, multihash.get, multihash.digest, sha2,
+                  encoding.encode, encoding.decode, getattr(encoding, '_encode', None),
+                  getattr(encoding, '_decode', None), cid_utils.cid_for_bytes, cid_utils.validate_cid,
+                  cid_utils._parse_canonical_cid, cid_utils._cid_string, cid_utils.b32encode,
+                  cid_utils._standard_base32, cid_utils._matches_digest_size, canonical_dag_json_bytes)
+    if not all(callable(operation) for operation in operations):
+        return None
+    return (tuple((id(entry), entry) for entry in (raw, dag, base32, encoder)),
+            tuple((entry, getattr(getattr(entry, '__func__', entry), '__code__', None))
+                  for entry in operations))
+
+
+def _final_physical_path(descriptor, paths):
+    location = descriptor["local_path"]
+    _require_final_readback(type(location) is str and Path(location).is_absolute()
+            and str(Path(location)) == location and ".." not in Path(location).parts)
+    digest, size = descriptor["sha256"], descriptor["bytes"]
+    contracts.require_sha256(digest, "independent physical replay descriptor digest")
+    _require_final_readback(type(size) is int and size > 0)
+    _require_final_readback(paths.setdefault(location, (digest, size)) == (digest, size))
+
+
+def _final_opening_report(raw, pins, maximum, hasher):
+    _require_final_readback(type(raw) is bytes and 0 < len(raw) <= maximum)
+    _require_final_readback(_sha(raw) == pins["raw_sha256"])
+    parsed = base._load(raw, maximum)
+    _require_final_readback(hasher(parsed) == pins["canonical_sha256"])
+    return parsed
+
+
+def _final_epoch_physical_calls(inputs, snapshot, paths):
+    from . import (
+        legal_cache_parent_occurrences as occurrences,
+        legal_norm_interpretation_review_v1 as norm,
+        legal_parent_source_alignment as parent_alignment,
+        legal_parent_text_views as text_views,
+        legal_producer_page_lineage as lineage,
+    )
+
+    _require_final_readback(not application._replay_profile(inputs))
+    selected = inputs["alignment_replay_inputs"]
+    _require_final_readback(type(selected) is dict and set(selected) == source.REPLAY_FIELDS)
+    prep = inputs["preparation"]["manifest"]
+    prep_digest = inputs["expected_preparation_manifest_sha256"]
+    _require_final_readback(source._digest(prep) == prep_digest == snapshot["preparation_manifest_sha256"])
+    _require_final_readback(prep["input_bindings"]["alignment_report"] == source._binding(
+        selected["alignment_report_bytes"], selected["expected_alignment_report_pins"]["canonical_sha256"]))
+    documents = selected["document_inputs"]
+    _require_final_readback(type(documents) is list and documents and all(
+        type(item) is dict and set(item) == alignment.DOCUMENT_FIELDS
+        and type(item["raw_bytes"]) is bytes for item in documents))
+
+    report_pins = selected["expected_alignment_report_pins"]
+    alignment_report = _final_opening_report(selected["alignment_report_bytes"], report_pins,
+        alignment.DEFAULT_LIMITS["max_alignment_report_bytes"], parent_alignment.parent_source_alignment_report_sha256)
+    parent_pins = selected["expected_base_report_pins"]["parent_text_views"]
+    parent_report = _final_opening_report(selected["base_report_bytes"]["parent_text_views"], parent_pins,
+        base.DEFAULT_LIMITS["max_report_bytes"], text_views.parent_text_views_report_sha256)
+    _require_final_readback(alignment_report["schema"] == parent_alignment.SCHEMA and alignment_report["profile"] == parent_alignment.PROFILE
+            and alignment_report["population_complete"] is True
+            and alignment_report["all_supplied_parent_document_pairs_compared"] is True
+            and alignment_report["limits"] == parent_alignment._limits(None)
+            and norm._snapshot_commitment(alignment_report["parent_text_views_report"])
+                == norm._snapshot_commitment(parent_report)
+            and parent_report["schema"] == text_views.SCHEMA and parent_report["population_complete"] is True
+            and all(view["text_view"] is not None for view in parent_report["views"])
+            and len(alignment_report["official_documents"]) == len(documents)
+            and all(document["rendered_field_view"] is not None for document in alignment_report["official_documents"]))
+
+    raw_base = selected["base_replay_inputs"]
+    _require_final_readback(type(raw_base) is dict and set(raw_base) == base.REPLAY_FIELDS)
+    parent_inputs = raw_base["parent_text_views_inputs"]
+    _require_final_readback(type(parent_inputs) is dict and occurrences.VIEW_FIELDS <= set(parent_inputs)
+            and set(parent_inputs) <= occurrences.VIEW_FIELDS | {"page_limits", "limits"})
+    _final_physical_path(parent_inputs["parent_descriptor"], paths)
+    lineage_inputs = raw_base["lineage_inputs"]
+    _require_final_readback(type(lineage_inputs) is dict and set(lineage_inputs) == occurrences.LINEAGE_FIELDS)
+    expected_lineage = raw_base["lineage_report"]
+    _require_final_readback(expected_lineage["schema"] == lineage.SCHEMA and expected_lineage["parent_profile"] == lineage.PARENT_PROFILE
+            and expected_lineage["parent_file_issues"] == []
+            and lineage.producer_page_lineage_report_sha256(expected_lineage) == raw_base["expected_lineage_report_sha256"])
+    manifest = lineage_inputs["witness_manifest"]
+    parents, reports = manifest["parents"], manifest["reports"]
+    inventories = expected_lineage["parent_row_inventories"]
+    report_observations = expected_lineage["producer_report_observations"]
+    _require_final_readback(type(parents) is list and parents and type(reports) is list and reports
+            and type(inventories) is list and len(inventories) == len(parents)
+            and type(report_observations) is list and len(report_observations) == len(reports)
+            and len(lineage_inputs["parent_page_inputs"]) == len(parents))
+    for parent, inventory in zip(parents, inventories, strict=True):
+        _require_final_readback(type(inventory) is dict and inventory["descriptor"] == parent["descriptor"])
+        _final_physical_path(parent["descriptor"], paths)
+    for report, observation in zip(reports, report_observations, strict=True):
+        _require_final_readback(observation["descriptor"] == report and observation["issues"] == [])
+        _final_physical_path(report, paths)
+        _final_physical_path(report["origin"]["container"], paths)
+
+    # The full page-lineage validator invokes both the fixed page-parent and
+    # original-report readers, then compares the entire regenerated report.
+    return (
+        {"kind": "lineage", "args": [expected_lineage, raw_base["provenance_reports"]],
+         "kwargs": {**lineage_inputs, "expected_report_sha256": raw_base["expected_lineage_report_sha256"]},
+         "expected": {"valid": True, "row_count": expected_lineage["row_count"], "parent_profile": lineage.PARENT_PROFILE,
+                      "legal_semantic_acceptance": False, "historical_invocation_verified": False}},
+        {"kind": "alignment", "args": [alignment_report, parent_report],
+         "kwargs": {"expected_report_sha256": report_pins["canonical_sha256"],
+                    "expected_parent_text_views_report_sha256": parent_pins["canonical_sha256"],
+                    "parent_text_views_inputs": parent_inputs, "document_inputs": documents,
+                    "expected_document_population_sha256": selected["expected_document_population_sha256"],
+                    "limits": alignment_report["limits"]},
+         "expected": {"valid": True, "row_count": alignment_report["row_count"],
+                      "comparison_count": alignment_report["comparison_count"],
+                      "alignment_count": alignment_report["alignment_count"],
+                      "all_source_correspondence_unverified": True, "legal_semantic_acceptance": False}},
+    )
+
+
+def _final_stage_signature_slots(owner, registry, policy, registry_pin, policy_pin, groups, pins,
+                 records, requests, subjects, at_time_utc, *, assessment_field,
+                 record_schema, request_field="request_cid"):
+    from . import legal_graph_review as auth
+
+    claim_schema, action, audience, assessment_schema = (
+        (CLAIM_SCHEMA, ACTION, AUDIENCE, ASSESSMENT_SCHEMA) if owner is None else
+        (owner.CLAIM_SCHEMA, owner.ACTION, owner.AUDIENCE, owner.ASSESSMENT_SCHEMA))
+    keys, _ = auth._trust(registry, policy, registry_pin, policy_pin,
+                         action=action, audience=audience)
+    _require_final_readback(all(type(items) is list for items in (groups, pins, records, requests, subjects)))
+    slots = []
+    for ordinal, (group, pin, record, request, subject) in enumerate(
+            zip(groups, pins, records, requests, subjects, strict=True)):
+        request_cid = request["record_cid"]
+        _require_final_readback(record["schema"] == record_schema
+                 and type(record["queue_ordinal"]) is int and record["queue_ordinal"] == ordinal
+                 and record[request_field] == group["request_cid"] == pin["request_cid"] == request_cid
+                 and subject["review_request_cid"] == request_cid)
+        assessment = record[assessment_field]
+        claims, rows = group["reviews"], assessment["reviews"]
+        _require_final_readback(type(claims) is list and type(rows) is list
+                 and assessment["schema"] == assessment_schema
+                 and assessment["structural_intake_valid"] is True
+                 and assessment["subject_sha256"] == auth.digest(subject)
+                 and assessment["registry_sha256"] == registry_pin
+                 and assessment["policy_sha256"] == policy_pin
+                 and assessment["evaluation_time_utc"] == at_time_utc
+                 and type(assessment["review_count"]) is int
+                 and assessment["review_count"] == len(claims) == len(rows)
+                 and assessment["reviews_sha256"] == pin["reviews_sha256"] == auth.digest(claims))
+        for claim, row in zip(claims, rows, strict=True):
+            key = keys[claim["key_id"]]
+            _require_final_readback(claim["schema"] == claim_schema
+                     and claim["action"] == action and claim["audience"] == audience
+                     and row["review_id"] == claim["review_id"]
+                     and row["principal_id"] == claim["principal_id"]
+                     and row["role"] == claim["role"]
+                     and row["key_id"] == claim["key_id"]
+                     and row["review_sha256"] == auth.digest(claim)
+                     and row["signature_status"] == "valid")
+            # Both values come from this operation's owned detached replay.
+            slots.append((claim, key))
+    return slots
+
+
+def _final_source_signature_slots(checked, binding_replay_inputs):
+    """Join every attempted legacy signature to its opening assessment and key."""
+    _require_final_readback(type(checked) is dict and set(checked) == set(COMPONENTS))
+    manifest = checked["manifest"]
+    _require_final_readback(manifest["schema"] == MANIFEST_SCHEMA
+             and manifest["profile"] == PROFILE
+             and manifest["population_complete"] is True)
+    replay = binding_replay_inputs["history_replay_inputs"]
+    history_manifest = checked["history_manifest"]
+    epochs = [(replay["genesis_epoch_id"], "genesis", replay["genesis_inputs"])]
+    epochs.extend((step["epoch_id"], "revision", step) for step in replay["revision_steps"])
+    _require_final_readback(len({epoch_id for epoch_id, _, _ in epochs}) == len(epochs)
+             and history_manifest["schema"] == history.MANIFEST_SCHEMA
+             and history_manifest["population_complete_for_supplied_history"] is True
+             and history_manifest["genesis_epoch_id"] == replay["genesis_epoch_id"]
+             and history_manifest["current_epoch_id"] == manifest["current_epoch_id"] == replay["current_epoch_id"]
+             and history_manifest["evaluation_time_utc"] == manifest["evaluation_time_utc"] == replay["at_time_utc"])
+    history_records = checked["history_records"]
+    epoch_manifests = checked["history_epoch_manifests"]
+    _require_final_readback(type(history_records) is list and type(epoch_manifests) is list
+             and history_manifest["counts"]["epochs"] == len(epochs)
+             and history_manifest["counts"]["total_groups"] == len(history_records))
+    slots = []
+    offset = 0
+    current = None
+    for (epoch_id, kind, epoch), epoch_manifest in zip(epochs, epoch_manifests, strict=True):
+        is_genesis = kind == "genesis"
+        snapshot_owner = application if is_genesis else history
+        snapshot_schema = application.GROUP_SCHEMA if is_genesis else history.REVISION_GROUP_SCHEMA
+        manifest_schema = application.MANIFEST_SCHEMA if is_genesis else history.REVISION_MANIFEST_SCHEMA
+        prefix = "application" if is_genesis else "revision"
+        original = epoch["adjudication_replay_inputs"]
+        _require_final_readback(not application._replay_profile(original)
+                 and original["preparation"]["manifest"]["schema"] == source.MANIFEST_SCHEMA)
+        requests = original["preparation"]["requests"]
+        subjects = original["preparation"]["subjects"]
+        count = len(requests)
+        at_time_utc = original["at_time_utc"]
+        snapshot_manifest = epoch_manifest["snapshot_manifest_record"]
+        _require_final_readback(count > 0 and count == history_manifest["counts"]["groups_per_epoch"]
+                 and epoch_manifest["schema"] == history.EPOCH_SCHEMA
+                 and epoch_manifest["epoch_id"] == epoch_id and epoch_manifest["kind"] == kind
+                 and snapshot_manifest["schema"] == manifest_schema
+                 and snapshot_manifest["population_complete"] is True
+                 and snapshot_manifest["evaluation_time_utc"] == at_time_utc
+                 and snapshot_manifest["counts"]["groups"] == count)
+        population = history_records[offset:offset + count]
+        _require_final_readback(len(population) == count)
+        offset += count
+        snapshots, adjudications, originals = [], [], []
+        for ordinal, wrap in enumerate(population):
+            snapshot = wrap["snapshot_group_record"]
+            adjudicated = snapshot["original_adjudication_group_record"]
+            typed = adjudicated["typed_response_group_record"]
+            original_record = typed["raw_source_assessment_record"]
+            request_cid = requests[ordinal]["record_cid"]
+            _require_final_readback(wrap["schema"] == history.GROUP_SCHEMA
+                     and wrap["epoch_id"] == epoch_id and wrap["queue_ordinal"] == ordinal
+                     and wrap["regenerated_at_explicit_epoch_trust_and_time"] is True
+                     and wrap["request_cid"] == typed["request_cid"] == request_cid
+                     and typed["schema"] == responses.GROUP_SCHEMA and typed["queue_ordinal"] == ordinal)
+            snapshots.append(snapshot)
+            adjudications.append(adjudicated)
+            originals.append(original_record)
+        slots.extend(_final_stage_signature_slots(
+            source, original["source_registry"], original["source_policy"],
+            original["expected_registry_sha256"], original["expected_policy_sha256"],
+            original["source_review_groups"], original["expected_review_group_pins"],
+            originals, requests, subjects, at_time_utc, assessment_field="assessment",
+            record_schema=source.GROUP_SCHEMA, request_field="review_request_cid"))
+        slots.extend(_final_stage_signature_slots(
+            adjudication, original["adjudication_registry"], original["adjudication_policy"],
+            original["expected_adjudication_registry_sha256"], original["expected_adjudication_policy_sha256"],
+            original["adjudication_groups"], original["expected_adjudication_group_pins"],
+            adjudications, requests, subjects, at_time_utc, assessment_field="authority_assessment",
+            record_schema=adjudication.GROUP_SCHEMA))
+        slots.extend(_final_stage_signature_slots(
+            snapshot_owner, epoch[f"{prefix}_registry"], epoch[f"{prefix}_policy"],
+            epoch[f"expected_{prefix}_registry_sha256"], epoch[f"expected_{prefix}_policy_sha256"],
+            epoch[f"{prefix}_groups"], epoch[f"expected_{prefix}_group_pins"],
+            snapshots, requests, subjects, at_time_utc, assessment_field="authority_assessment",
+            record_schema=snapshot_schema))
+        if epoch_id == replay["current_epoch_id"]:
+            current = (requests, subjects, population)
+    _require_final_readback(offset == len(history_records) and current is not None)
+    requests, subjects, current_records = current
+    _require_final_readback(len(checked["records"]) == manifest["counts"]["groups"] == len(current_records)
+             and manifest["binding_registry_sha256"] == binding_replay_inputs["expected_binding_registry_sha256"]
+             and manifest["binding_policy_sha256"] == binding_replay_inputs["expected_binding_policy_sha256"]
+             and manifest["binding_group_pins"] == binding_replay_inputs["expected_binding_group_pins"])
+    for row, current_record in zip(checked["records"], current_records, strict=True):
+        _require_final_readback(row["original_current_history_group_record"]["record_cid"] == current_record["record_cid"])
+    slots.extend(_final_stage_signature_slots(
+        None, binding_replay_inputs["binding_registry"], binding_replay_inputs["binding_policy"],
+        binding_replay_inputs["expected_binding_registry_sha256"], binding_replay_inputs["expected_binding_policy_sha256"],
+        binding_replay_inputs["binding_groups"], binding_replay_inputs["expected_binding_group_pins"],
+        checked["records"], requests, subjects, replay["at_time_utc"], assessment_field="authority_assessment",
+        record_schema=GROUP_SCHEMA))
+    return tuple(slots)
+
+
+def _build_final_source_readback(checked, binding_replay_inputs):
+    """Prepare a readback only from a previously verified, complete opening."""
+    from . import legal_norm_interpretation_review_v1 as norm
+
+    try:
+        manifest = checked['manifest']
+        replay = binding_replay_inputs['history_replay_inputs']
+        signatures = _final_source_signature_slots(checked, binding_replay_inputs)
+        _require_final_readback(signatures)
+        genesis = replay['genesis_inputs']
+        epochs = [genesis, *replay['revision_steps']]
+        paths, calls = {}, {}
+        raw_bytes_remaining = contracts.MAX_RECORD_BYTES
+        for epoch, retained in zip(epochs, checked['history_epoch_manifests'], strict=True):
+            adjudication_inputs = epoch['adjudication_replay_inputs']
+            selected = adjudication_inputs['alignment_replay_inputs']
+            # Retain at most one ordinary sealed record's worth of extra
+            # report parses. Larger histories still use the original replay.
+            raw_bytes_remaining -= (len(selected['alignment_report_bytes'])
+                                    + len(selected['base_report_bytes']['parent_text_views']))
+            _require_final_readback(raw_bytes_remaining >= 0)
+            plans = _final_epoch_physical_calls(adjudication_inputs, retained['snapshot_manifest_record'], paths)
+            for call in plans:
+                # The containing replay is already detached. Reuse its
+                # pinned inputs and commit the exact full reader request.
+                calls.setdefault(norm._snapshot_commitment(call), call)
+        _require_final_readback(paths and calls)
+        specimen = genesis['adjudication_replay_inputs']['alignment_replay_inputs']['document_inputs'][0]['raw_bytes']
+        return _FinalSourceReadback(manifest, specimen, cid_utils.cid_for_bytes(specimen, codec='raw'),
+                                    signatures, tuple(calls.items()))
+    except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
+        return None
+
+
+def _recheck_final_source_readback(plan):
+    """Run the original live readers and signature verifier after current review."""
+    from . import (
+        legal_graph_review as auth,
+        legal_norm_interpretation_review_v1 as norm,
+        legal_parent_source_alignment as parent_alignment,
+        legal_producer_page_lineage as lineage,
+    )
+
+    def check_cids():
+        current = cid_utils.cid_for_bytes(plan.raw_specimen, codec='raw')
+        if current != plan.raw_cid:
+            _fail('raw CID changed during final source custody')
+        contracts.require_cid(current, 'final source raw CID', codecs=('raw',))
+        contracts.validate_record(plan.manifest, schema=MANIFEST_SCHEMA, fields=MANIFEST_FIELDS)
+
+    try:
+        if _pins() != plan.manifest['producer_pins']:
+            _fail('source producers changed before final source custody')
+        check_cids()
+        owners = {'alignment': parent_alignment.validate_parent_source_alignment,
+                  'lineage': lineage.validate_producer_page_lineage}
+        for digest, call in plan.physical_calls:
+            if norm._snapshot_commitment(call) != digest:
+                _fail('detached final source reader inputs changed')
+            current = owners[call['kind']](*call['args'], **call['kwargs'])
+            if (norm._snapshot_commitment(current) != norm._snapshot_commitment(call['expected'])
+                    or norm._snapshot_commitment(call) != digest):
+                _fail('final source reader outcome or inputs changed')
+        for claim, key in plan.signatures:
+            if auth._verify_signature(claim, key) != 'valid':
+                _fail('original source signature changed during final custody')
+        check_cids()
+        if _pins() != plan.manifest['producer_pins']:
+            _fail('source producers changed during final source custody')
+    except (ValueError, TypeError, OSError, KeyError, IndexError, OverflowError, RecursionError) as error:
+        raise contracts.CorpusContractError('final source custody refused the opened history') from error
+
+
 def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admission_inputs, *,
         admission_version, current_source_binding_trust=None):
     """Replay source custody and any pinned current trust supplied for this use.
@@ -1113,17 +1489,36 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
             check_replayed_source('bound component source, current trust, explicit inputs or preparation owners changed')
         check_detached_source()
 
+    final_plan = None
+    opening_backends = None
+
+    def observe_verified_opening(checked_source):
+        nonlocal final_plan
+        if opening_backends is not None and final_backends() == opening_backends:
+            final_plan = _build_final_source_readback(checked_source, replay)
+
+    def final_backends():
+        review_backend = _bound_review_backend_identity()
+        cid_backend = _bound_cid_backend_identity()
+        return (review_backend, cid_backend) if review_backend is not None and cid_backend is not None else None
+
     def prepare_from_detached_source(**arguments):
+        nonlocal opening_backends
         if embedded:
             recheck = check_detached_source
         else:
             review_backend = _bound_review_backend_identity()
+            if admission_version == 'v3' and not official and review_backend is not None:
+                cid_backend = _bound_cid_backend_identity()
+                if cid_backend is not None:
+                    opening_backends = review_backend, cid_backend
 
             def recheck():
                 check_preparation_source(review_backend)
 
         return _prepare_bound_norm_component(**arguments, mixed_sort=admission_version == 'v3',
-            check_detached_source=recheck)
+            check_detached_source=recheck,
+            observe_verified_opening=observe_verified_opening if opening_backends is not None else None)
 
     try:
         inputs = detached['preparation_inputs']
@@ -1151,10 +1546,15 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     _require_current_binding_reviews(checked, detached['preparation_inputs'], preparation['at_time_utc'],
         trust_observations=trust_observations)
     if not embedded:
-        # Independently regenerate the entire file-backed history after the
-        # current trust decision, even after a successful intermediate readback.
+        # The final custody check always follows the independent current
+        # trust decision. Unsupported histories keep complete regeneration.
         check_detached_source()
-        check_replayed_source('source binding changed during current review')
+        if final_plan is not None and final_backends() == opening_backends:
+            _recheck_final_source_readback(final_plan)
+            if final_backends() != opening_backends:
+                _fail('source verification providers changed during final custody')
+        else:
+            check_replayed_source('source binding changed during current review')
     if fingerprint(bound_component_inputs) != commitment:
         _fail('bound component replay inputs changed during validation')
     check_detached_source()
