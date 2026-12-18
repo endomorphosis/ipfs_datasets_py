@@ -821,3 +821,53 @@ assert callable(module.prepare_definition_review_evidence_v2)
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
     )
     assert result.returncode == 0, result.stderr
+
+
+def different_dependency_requests():
+    from ipfs_datasets_py.logic.autoformal import legal_statutory_context_v2 as context
+
+    requests = [
+        {
+            "kind": kind,
+            "availability": "missing",
+            "locator": None,
+            "expected_view_id": None,
+            "candidate_selector": None,
+        }
+        for kind in context.DEPENDENCY_KINDS
+    ]
+    requests[0]["locator"] = "Different staged definition locator"
+    return requests
+
+
+@pytest.mark.parametrize("stage", ["candidate_replay", "artifact_inventory"])
+def test_context_index_request_substitution_refused(owner, case, monkeypatch, stage):
+    args = arguments(case)
+    prepare = owner.prepare_definition_review_evidence_v2
+    expected = prepare(**args)
+    context_inputs = args["context_inputs"]
+    genuine = context_inputs[0]
+    different = {**genuine, "dependency_requests": different_dependency_requests()}
+    if stage == "candidate_replay":
+        context_inputs[0] = different
+        with pytest.raises(ValueError, match="context packet failed"):
+            prepare(**args)
+        target, name = adapter, "validate_definition_only_candidate_v2"
+        replacement = genuine
+    else:
+        target, name = owner, "_artifact_inventory"
+        replacement = different
+    operation = getattr(target, name)
+
+    def replace_at_stage(*args, **kwargs):
+        result = operation(*args, **kwargs)
+        context_inputs[0] = replacement
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(target, name, replace_at_stage)
+        with pytest.raises(ValueError, match="context packet failed|context inputs changed"):
+            prepare(**args)
+    assert context_inputs[0] is replacement
+    context_inputs[0] = genuine
+    assert wire(prepare(**args)) == wire(expected)
