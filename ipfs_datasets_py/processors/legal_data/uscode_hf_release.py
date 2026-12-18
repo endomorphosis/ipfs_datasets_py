@@ -28,7 +28,7 @@ Acceptance invariants
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 import hashlib
 import io
@@ -1740,6 +1740,133 @@ def build_uscode_hf_release(
     )
 
 
+WIRE_REISSUE_CONTROL_PATHS = (
+    README_FILENAME, DATASET_CONFIGS_FILENAME, DATASET_INFOS_FILENAME,
+    ADMISSION_REPORT_PATH, QUALITY_REPORT_PATH, REPRODUCIBILITY_REPORT_PATH,
+    RELEASE_METADATA_FILENAME, MANIFEST_FILENAME,
+)
+
+
+def prepare_uscode_wire_metadata_reissue(
+    parent_controls: Mapping[str, bytes],
+    *,
+    expected_manifest_sha256: str,
+    expected_readme_sha256: str,
+    load_parquet: Callable[[str], bytes],
+) -> dict[str, bytes]:
+    """Regenerate the wire controls while retaining the parent's data descriptors.
+
+    Independently pin the parent manifest and the observed card. The latter may
+    include publisher prose edits made after the parent manifest was sealed.
+    Read and measure every selected data shard against its parent descriptor.
+    The returned controls are a local metadata proposal. Full release and
+    remote custody validation retain their existing owners.
+    """
+    controls = dict(parent_controls)
+    if set(controls) != set(WIRE_REISSUE_CONTROL_PATHS) or any(
+        type(raw) is not bytes or not raw for raw in controls.values()
+    ):
+        raise UscodeHFReleaseIntegrityError("exact retained wire reissue controls required")
+    for path, expected in ((MANIFEST_FILENAME, expected_manifest_sha256),
+                           (README_FILENAME, expected_readme_sha256)):
+        if hashlib.sha256(controls[path]).hexdigest() != normalize_sha256(expected):
+            raise UscodeHFReleaseIntegrityError(f"independent parent control pin differs: {path}")
+    records = {path: json.loads(raw) for path, raw in controls.items() if path != README_FILENAME}
+    manifest = records[MANIFEST_FILENAME]
+    manifest_digest = manifest.pop("manifest_digest", None)
+    if "wire_metadata" in manifest or manifest_digest != digest_mapping(manifest):
+        raise UscodeHFReleaseIntegrityError("sealed legacy parent manifest required")
+    parent = ReleaseManifest.from_mapping(manifest)
+    descriptors = {item.relative_path: item.to_dict() for item in parent.artifacts}
+    if len(descriptors) != len(parent.artifacts):
+        raise UscodeHFReleaseIntegrityError("duplicate parent artifact paths")
+    for path, raw in controls.items():
+        if path in (MANIFEST_FILENAME, README_FILENAME):
+            continue
+        descriptor = descriptors.get(path)
+        if (descriptor is None or descriptor["size_bytes"] != len(raw)
+                or descriptor["sha256"] != hashlib.sha256(raw).hexdigest()):
+            raise UscodeHFReleaseIntegrityError(f"retained parent control differs: {path}")
+    if README_FILENAME not in descriptors:
+        raise UscodeHFReleaseIntegrityError("parent card descriptor required")
+    legacy_metadata = records[RELEASE_METADATA_FILENAME]
+    config_record = records[DATASET_CONFIGS_FILENAME]
+    report_paths = ADMISSION_REPORT_PATH, QUALITY_REPORT_PATH, REPRODUCIBILITY_REPORT_PATH
+    configs = [ViewerConfig(**row) for row in manifest["configs"]]
+    assert_configs_schema_coherent(configs)
+    config_names = [config.config_name for config in configs]
+    max_rows = records[QUALITY_REPORT_PATH]["max_rows_per_physical_shard"]
+    shared_fields = ("source_revision", "release_point", "release_profile", "model_id",
+                     "model_revision", "tokenizer_id", "graph_ontology_version", "vector_space_id")
+    _, delimiter, prose = controls[README_FILENAME].decode("utf-8").partition("\n---\n")
+    if not controls[README_FILENAME].startswith(b"---\n") or not delimiter:
+        raise UscodeHFReleaseIntegrityError("retained card frontmatter required")
+    if (type(max_rows) is not int or not 1 <= max_rows <= MAX_ROWS_PER_PHYSICAL_SHARD
+            or config_record["configs"] != manifest["configs"]
+            or legacy_metadata["configs"] != config_names
+            or legacy_metadata["dataset_id"] != parent.dataset_repo_id
+            or any(legacy_metadata[key] != manifest[key] for key in shared_fields)
+            or any("wire_metadata" in records[path] for path in (RELEASE_METADATA_FILENAME, DATASET_CONFIGS_FILENAME))
+            or legacy_metadata["release_root_cid"] != manifest["release_root_cid"]
+            or any(records[path]["build_config_cid"] != parent.build_config_cid
+                   for path in (*report_paths, RELEASE_METADATA_FILENAME))
+            or _compute_build_config_cid(legacy_metadata, max_rows_per_shard=max_rows) != parent.build_config_cid
+            or _release_root_cid_from_descriptors(parent.dataset_repo_id, descriptors, parent.build_config_cid)
+               != manifest["release_root_cid"]):
+        raise UscodeHFReleaseIntegrityError("legacy parent release controls disagree")
+
+    paths = sorted(path for path in descriptors if path.startswith("data/") and path.endswith(".parquet"))
+    if not paths:
+        raise UscodeHFReleaseIntegrityError("wire profile requires an explicit Parquet population")
+    rows = arrow_bytes = 0
+    for path in paths:
+        descriptor = descriptors[path]
+        if descriptor["family"] not in DEFAULT_CONFIG_FAMILIES or descriptor["media_type"] != PARQUET_MEDIA_TYPE:
+            raise UscodeHFReleaseIntegrityError(f"wire profile contains a foreign data artifact: {path}")
+        raw = load_parquet(path)
+        if type(raw) is not bytes or len(raw) != descriptor["size_bytes"]:
+            raise UscodeHFReleaseIntegrityError(f"retained Parquet size differs: {path}")
+        artifact = ReleaseArtifact(
+            relative_path=path, content=raw, media_type=descriptor["media_type"],
+            family=descriptor["family"], row_count=descriptor["row_count"],
+            config_name=DEFAULT_CONFIG_NAME, sha256=descriptor["sha256"],
+        )
+        _, shard_rows, shard_bytes = measure_uscode_wire_parquet((artifact,))
+        rows += shard_rows
+        arrow_bytes += shard_bytes
+    declaration = _wire_declaration_from_measurement(paths, rows, arrow_bytes, configs)
+    legacy_metadata["wire_metadata"] = declaration
+    new_build = _compute_build_config_cid(legacy_metadata, max_rows_per_shard=max_rows)
+    for path in (*report_paths, RELEASE_METADATA_FILENAME):
+        records[path]["build_config_cid"] = new_build
+    config_record["wire_metadata"] = declaration
+    records[DATASET_INFOS_FILENAME] = _wire_dataset_infos(declaration)
+    card = render_dataset_card(
+        dataset_id=parent.dataset_repo_id, release_profile=parent.release_profile,
+        source_revision=parent.source_revision, release_point=parent.release_point, configs=configs,
+        vector_space_id=parent.vector_space_id, model_id=parent.model_id,
+        model_revision=parent.model_revision, wire_metadata=declaration,
+    )
+    header, _, _ = card.partition("\n---\n")
+    next_controls = {README_FILENAME: (header + delimiter + prose).encode("utf-8")}
+    for path in (DATASET_CONFIGS_FILENAME, DATASET_INFOS_FILENAME, *report_paths):
+        next_controls[path] = canonical_json_bytes(records[path]) + b"\n"
+    for path, raw in next_controls.items():
+        descriptors[path].update(size_bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    new_root = _release_root_cid_from_descriptors(parent.dataset_repo_id, descriptors, new_build)
+    legacy_metadata["release_root_cid"] = new_root
+    metadata_raw = canonical_json_bytes(legacy_metadata) + b"\n"
+    next_controls[RELEASE_METADATA_FILENAME] = metadata_raw
+    descriptors[RELEASE_METADATA_FILENAME].update(
+        size_bytes=len(metadata_raw), sha256=hashlib.sha256(metadata_raw).hexdigest())
+    manifest.update(build_config_cid=new_build, release_root_cid=new_root, wire_metadata=declaration,
+                    artifacts=[descriptors[row["relative_path"]] for row in manifest["artifacts"]])
+    manifest["manifest_digest"] = digest_mapping(manifest)
+    ReleaseManifest.from_mapping(manifest)
+    next_controls[MANIFEST_FILENAME] = canonical_json_bytes(manifest) + b"\n"
+    return next_controls
+
+
 def stage_uscode_hf_release(
     release: UscodeHuggingFaceRelease,
     output_dir: str | Path,
@@ -2417,6 +2544,12 @@ def _wire_metadata_declaration(
     artifacts: Sequence[ReleaseArtifact], configs: Sequence[ViewerConfig],
 ) -> dict[str, Any]:
     paths, rows, arrow_bytes = measure_uscode_wire_parquet(artifacts)
+    return _wire_declaration_from_measurement(paths, rows, arrow_bytes, configs)
+
+
+def _wire_declaration_from_measurement(paths, rows, arrow_bytes, configs):
+    if max(rows, arrow_bytes) > (1 << 63) - 1:
+        raise UscodeHFReleaseIntegrityError("wire Parquet counts exceed bounded integer profile")
     return {
         "schema": "uscode-hf-wire-metadata/v1", "profile": WIRE_METADATA_PROFILE,
         "default_config": _HUB_CONFIG_ALIASES[DEFAULT_CONFIG_NAME],
@@ -2597,6 +2730,19 @@ def _compute_release_root_cid(
         }
         for item in sorted(artifacts, key=lambda a: a.relative_path)
     ]
+    return _release_root_cid_from_inventory(dataset_id, inventory, build_config_cid)
+
+
+def _release_root_cid_from_descriptors(dataset_id, descriptors, build_config_cid):
+    inventory = [
+        {"relative_path": path, "sha256": item["sha256"], "size_bytes": item["size_bytes"],
+         "content_cid": cid_v1_from_digest(bytes.fromhex(item["sha256"]))}
+        for path, item in sorted(descriptors.items()) if path != RELEASE_METADATA_FILENAME
+    ]
+    return _release_root_cid_from_inventory(dataset_id, inventory, build_config_cid)
+
+
+def _release_root_cid_from_inventory(dataset_id, inventory, build_config_cid):
     payload = {
         "artifacts": inventory,
         "build_config_cid": build_config_cid,
@@ -2663,6 +2809,7 @@ __all__ = [
     "REPRODUCIBILITY_REPORT_PATH",
     "SCHEMA_VERSION",
     "WIRE_METADATA_PROFILE",
+    "WIRE_REISSUE_CONTROL_PATHS",
     "TASK_ID",
     "ReleaseArtifact",
     "UscodeHFReleaseBuilder",
@@ -2681,6 +2828,7 @@ __all__ = [
     "load_fixture_manifest",
     "releases_are_byte_identical",
     "render_dataset_card",
+    "prepare_uscode_wire_metadata_reissue",
     "stage_uscode_hf_release",
     "validate_uscode_hf_release",
 ]

@@ -10906,3 +10906,14 @@ part's rows. The existing default, custody checks, and 16 MiB report
 bound stay in place. The three previously held 119-102 occurrences
 replayed through unsigned authoring with their original boundaries and
 all 1,206 spans. Their statutory review and admission remain pending.
+
+
+### Reissue the retained release wire controls
+
+The full-release builder accepts retained legacy metadata and Parquet
+through `--reissue-retained`. On 119-102 it verified all 1,812 selected
+shards and generated eight replacement controls. The local proposal passed
+strict V2 metadata intake and replayed all three oversized coordinate
+joins against the original 1,206 physical rows. The published Hub law
+revision still uses its original metadata. Statutory review and corpus
+admission remain pending.
