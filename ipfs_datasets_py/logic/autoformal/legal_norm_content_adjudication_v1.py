@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import unicodedata
+from dataclasses import replace
 from pathlib import Path
 
 from ...processors.legal_data import uscode_identity
@@ -696,6 +698,21 @@ def _reviewed_subject(subject, manifest):
           and subject["required_dependency_ids"] == reachable, "complete reviewed dependency closure differs")
 
 
+def _reviewed_logical_provision_id(provision_id):
+    if not provision_id.lower().startswith("usc:"):
+        return provision_id
+    try:
+        identity = uscode_identity.parse_legal_id(provision_id, strict_qualifiers=True)
+        # Compare the two unambiguous spellings of a single subsection while
+        # retaining every other qualifier and the original signed source record.
+        embedded = re.fullmatch(r"([0-9][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*)\(([a-z0-9]+)\)", identity.section)
+        if embedded and identity.subsection in (None, embedded[2]):
+            identity = replace(identity, section=embedded[1], subsection=embedded[2])
+        return identity.legal_id
+    except ValueError as error:
+        raise ValueError("invalid U.S. Code provision identity") from error
+
+
 class _ReviewedSourceUseTracker:
     """Keep physical custody and declared logical-use identities independent.
 
@@ -734,13 +751,7 @@ class _ReviewedSourceUseTracker:
             _need(not any(parent == physical_parent and max(begin, start) < min(finish, end)
                 for parent, begin, finish in self.physical_norm_intervals),
                 "overlapping interpretations are not two distinct normative uses")
-        # Keep the signed source spelling while comparing the recognized compact identity.
-        provision_id = version["provision_id"]
-        if provision_id.lower().startswith("usc:"):
-            try:
-                provision_id = uscode_identity.parse_legal_id(provision_id, strict_qualifiers=True).legal_id
-            except ValueError as error:
-                raise ValueError("invalid U.S. Code provision identity") from error
+        provision_id = _reviewed_logical_provision_id(version["provision_id"])
         legal_revision = (version["release_id"], version["edition"], provision_id)
         _need(raw_sha not in self.raw_views or self.raw_views[raw_sha] == view_sha,
               "same raw source across different extracted views requires unsupported source-view alignment")

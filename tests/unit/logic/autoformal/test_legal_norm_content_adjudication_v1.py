@@ -1992,21 +1992,33 @@ def reviewed_repeated_permission_source_v2(case, mutation):
 
         identity["provision_id"] = "usc:us:99:10001;subsection=a"
         alias = "usc:us:099:010001;kind=section;subsection=a"
+        embedded_alias = mutation in (
+            "usc_embedded_subsection_alias", "usc_embedded_subsection_overlap", "usc_embedded_subsection_disjoint")
         if mutation == "usc_distinct_subsection":
             alias = "usc:us:99:10001;subsection=b"
+        elif mutation == "usc_embedded_distinct_subsection":
+            alias = "usc:us:99:10001(b)"
+        elif embedded_alias:
+            alias = "usc:us:99:10001(a)"
+            original_citation = uscode_identity.parse_legal_id(identity["provision_id"], strict_qualifiers=True)
+            alternate_citation = uscode_identity.parse_legal_id(alias, strict_qualifiers=True)
+            assert original_citation.legal_id != alternate_citation.legal_id
+            assert original_citation.canonical_citation == alternate_citation.canonical_citation
         elif mutation == "usc_malformed_alias":
             alias += ";subsection=b"
         else:
             assert uscode_identity.parse_legal_id(identity["provision_id"], strict_qualifiers=True) == (
                 uscode_identity.parse_legal_id(alias, strict_qualifiers=True))
-        disjoint = mutation == "usc_alias_disjoint"
+        disjoint = mutation in ("usc_alias_disjoint", "usc_embedded_subsection_disjoint")
         view = text + "\n" + text if disjoint else text
         raw = view.encode("utf-8")
         install(original, identity, view, raw, 0, original_length, "identity/v1")
         alternate_identity = {**identity, "provision_id": alias}
         start, end = {
             "usc_alias_disjoint": (original_length + 1, len(view)),
+            "usc_embedded_subsection_disjoint": (original_length + 1, len(view)),
             "usc_alias_overlap": (1, original_length - 1),
+            "usc_embedded_subsection_overlap": (1, original_length - 1),
         }.get(mutation, (0, original_length))
         install(alternate, alternate_identity, view, b"\xef\xbb\xbf" + raw,
                 start, end, "fixture:utf8-sig/v1")
@@ -2067,6 +2079,8 @@ def reviewed_refresh_signed_preparation_v2(owner, case):
     ("padded_provision", "unpadded source identity"),
     ("duplicate_repackage", "logical source occurrence"),
     ("usc_repackaged_alias", "logical source occurrence"),
+    ("usc_embedded_subsection_alias", "logical source occurrence"),
+    ("usc_embedded_subsection_overlap", "overlapping logical source"),
     ("usc_alias_overlap", "overlapping logical source"),
     ("usc_malformed_alias", "invalid U.S. Code provision identity"),
     ("overlapping_repackage", "overlapping logical source"),
@@ -2095,6 +2109,7 @@ def test_reviewed_v2_raw_repackaging_and_artifact_labels_do_not_create_legal_use
     "different_provision", "different_release", "different_edition",
     "nonoverlapping_paragraphs", "nonoverlapping_paragraphs_different_source_id",
     "usc_alias_disjoint", "usc_distinct_subsection",
+    "usc_embedded_subsection_disjoint", "usc_embedded_distinct_subsection",
 ])
 def test_reviewed_v2_distinct_legal_identities_and_nonoverlapping_uses_survive(owner, reviewed_case_v2, mutation):
     case = reviewed_case_v2

@@ -200,6 +200,31 @@ def assert_signatures_valid(case):
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(key['public_key_hex'])).verify(signature, cid.encode('ascii'))
 
 
+def test_mixed_preparation_replays_each_full_source_version_once(sibling, mixed_case, monkeypatch):
+    validate = sources.validate_source_version
+    observed = []
+
+    def count_source_version(record, **kwargs):
+        observed.append((record['record_cid'], kwargs.get('raw_bytes')))
+        return validate(record, **kwargs)
+
+    monkeypatch.setattr(sources, 'validate_source_version', count_source_version)
+    assert prepare(sibling, mixed_case) == mixed_case['preparation']
+    assert observed == [
+        (unit['source_version']['record_cid'], mixed_case['source_inputs'][unit['unit_id']]['raw_bytes'])
+        for unit in mixed_case['declaration']['units']
+    ]
+
+
+def test_mixed_preparation_refuses_resealed_invalid_typed_utf8_range(sibling, mixed_case):
+    # This damage retains the declared character range and source bytes but
+    # moves its UTF-8 end inside the existing slice.
+    coverage = mixed_case['declaration']['units'][0]['coverage'][0]
+    coverage['end_utf8'] -= 1
+    with pytest.raises(ValueError, match='occurrence text/hash/CID/selector lengths disagree'):
+        prepare(sibling, mixed_case)
+
+
 def test_full_fictional_definition_object_use_and_mixed_use_replay(sibling, mixed_case, tmp_path):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation_owner
@@ -427,6 +452,8 @@ def test_governing_definition_rejects_implication_instead_of_complete_equivalenc
     ('padded_provision', 'unpadded source identity'),
     ('duplicate_repackage', 'logical source occurrence'),
     ('usc_repackaged_alias', 'logical source occurrence'),
+    ('usc_embedded_subsection_alias', 'logical source occurrence'),
+    ('usc_embedded_subsection_overlap', 'overlapping logical source'),
     ('usc_alias_overlap', 'overlapping logical source'),
     ('usc_malformed_alias', 'invalid U.S. Code provision identity'),
     ('overlapping_repackage', 'overlapping logical source'),
@@ -453,6 +480,7 @@ def test_reviewed_v3_raw_repackaging_and_artifact_labels_do_not_create_legal_use
     'different_provision', 'different_release', 'different_edition',
     'nonoverlapping_paragraphs', 'nonoverlapping_paragraphs_different_source_id',
     'usc_alias_disjoint', 'usc_distinct_subsection',
+    'usc_embedded_subsection_disjoint', 'usc_embedded_distinct_subsection',
 ])
 def test_reviewed_v3_distinct_legal_identities_and_nonoverlapping_uses_survive(sibling, mixed_case, mutation):
     case = mixed_case

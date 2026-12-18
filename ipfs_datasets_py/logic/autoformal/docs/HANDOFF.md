@@ -10807,3 +10807,12 @@ chains of linked excerpts. Validation scans documents with a possible
 protected split crossing and reports the same half-open overlap pairs.
 The tracked 7,173-row corpus produced the same split manifest and guard
 report before and after the change.
+### Keep mixed source admission distinct and range validation bounded
+
+Positive admission treats a lower-case alphanumeric terminal subsection
+and its structured spelling as one provision when comparing overlapping
+reviewed occurrences. Signed source records retain their original identity.
+The V3 admission owner validates each full source view once per reviewed
+unit and then checks each typed range against that validated parent.
+Signed fictional controls cover overlapping aliases, disjoint passages,
+different subsections and resealed invalid UTF-8 positions.
