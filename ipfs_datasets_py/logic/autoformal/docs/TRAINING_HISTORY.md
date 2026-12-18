@@ -1,5 +1,31 @@
 # Training and experiment history
 
+## Test whether wider coverage improves quoted-rule decoding
+
+Both 8,295-parameter CPU GRUs used hidden width 16, the same initial
+weights and TRAIN-only vocabulary, and 240 Adam updates of eight
+examples. The treatment added 40 fictional sentences to the eight
+authored examples. The new rows varied predicate combinations, role
+order, implication direction, and literal placement. The two models'
+raw predictions were frozen before reading the eight new author
+judgments. Every selected challenge predicate triple was absent from
+both training pools.
+
+| Training rows | Exact TRAIN | Exact challenge | Correct predicates | Correct predicate and ordered role pair | Repeated TRAIN frame on challenge |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8 authored | 8 / 8 | 0 / 8 | 1 / 24 | 1 / 24 | 8 / 8 |
+| 48 combined | 8 / 48 | 0 / 8 | 7 / 24 | 4 / 24 | 0 / 8 |
+
+All sixteen learned predictions ended at EOS and were refused before
+Lean. Exact challenge reconstruction loss was 1.0 in both arms. The
+fixed lexical control compiled and reconstructed all eight rules in
+Lean 4.34.1 and matched the author judgments for the typed expression
+and ordered argument roles. This one-seed supervised study leaves
+proof-reward optimization, weight transfer, and statutory accuracy
+unmeasured. The original HOLDOUT remained unopened.
+
+[Matched numerical runs and Lean comparison](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/quoted-compositional-learning-A31m1gF6/CLOSED-matched-quoted-composition-experiment.json)
+
 ## Compare two widths on source-conditioned quoted-rule actions
 
 The existing sequence GRU architecture fit eight fictional TRAIN

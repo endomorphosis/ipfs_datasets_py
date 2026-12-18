@@ -1,5 +1,19 @@
 # Current handoff
 
+## Compare quoted-rule training coverage at fixed width
+
+Adding 40 balanced fictional compositions at hidden width 16 stopped
+the decoder from copying whole training frames on the eight new
+challenge sentences. Correct predicate and role-pair matches rose from
+1 of 24 clauses to 4 of 24. Both learned arms still missed all eight
+complete rules. Every learned output refused at the source-bound action
+validator. The fixed lexical reference passed all eight installed Lean
+builds and compiled-only reconstructions. The measurements support work
+on learning the predicates and argument roles independently of their
+position in a full frame. No statutory admission changed.
+
+[Matched training and reconstruction receipt](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/quoted-compositional-learning-A31m1gF6/CLOSED-matched-quoted-composition-experiment.json)
+
 ## Validate learned quoted-rule actions against their source
 
 The decoder now has an opt-in action frame for operator direction, the
