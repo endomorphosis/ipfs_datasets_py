@@ -888,6 +888,81 @@ def test_ranked_shorter_proposals_withhold_incumbent_after_toolchain_change(monk
     assert last.reasons == ("lean_proposal_toolchain_changed",)
 
 
+@pytest.mark.parametrize("changed_toolchain", [False, True], ids=["same", "changed"])
+def test_ranked_shorter_non_type_failure_checks_observed_toolchain(monkeypatch, tmp_path, changed_toolchain):
+    from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelBackend
+    from ipfs_datasets_py.logic.backends.process import RawProcessResult
+
+    task = _task()
+    shorter = _proposal(task)
+    incumbent = replace(shorter, proof="by\n  -- incumbent padding\n  decide")
+    # The existing registry fixture handles compiler output. Model version
+    # output at the same process boundary so the backend owns observation.
+    executable = tmp_path / "modeled-lean"
+    original_binary = b"inert baseline Lean fixture"
+    changed_binary = b"inert changed Lean fixture"
+    executable.write_bytes(original_binary)
+    executable.chmod(0o700)
+    fixture, _, _ = _bound_registry_backend()
+    runner = fixture._runner
+    execute = runner._executor
+    backend = LeanKernelBackend(executable=str(executable), runner=runner)
+    run = backend.run
+    outcomes = []
+    version_reads = []
+
+    def observe(request):
+        if outcomes and changed_toolchain:
+            executable.write_bytes(changed_binary)
+        outcome = run(request)
+        outcomes.append(outcome)
+        return outcome
+
+    def complete_or_fail(invocation, cancellation):
+        if invocation.argv[-1] == "--version":
+            assert invocation.argv == (str(executable), "--version")
+            inspected = executable.read_bytes()
+            version_reads.append(inspected)
+            version = "changed-fixture" if inspected == changed_binary else "test"
+            return RawProcessResult(returncode=0, stdout=f"Lean (version {version})\n")
+        if outcomes:
+            assert invocation.argv[-2:] == ("--json", "Main.lean")
+            return RawProcessResult(returncode=1, stdout="error: required object file does not exist\n")
+        return execute(invocation, cancellation)
+
+    monkeypatch.setattr(backend, "run", observe)
+    monkeypatch.setattr(runner, "_executor", complete_or_fail)
+    first, last = owner.validate_ranked_leanstral_proposals(
+        task, (incumbent, shorter), required_theorem_ids=(), proof_sample=_sample(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+        max_candidates=2, prefer_shorter=True,
+    )
+
+    original, failed = outcomes
+    assert original.receipt.accepted
+    assert failed.result.status.value == "error" and not failed.proof_type_mismatch
+    receipt = failed.receipt
+    assert not receipt.accepted and receipt.native_identity_checked_after_compile
+    assert receipt.request_digest == failed.request.digest
+    assert receipt.submitted_source == failed.request.payload["source"]
+    assert receipt.theorem_name == failed.request.payload["expected_declaration"]
+    assert receipt.expected_proposition == failed.request.payload["expected_proposition"]
+    assert receipt.native_identity.observation_kind == "bounded_native_version_probe"
+    compared_binary = changed_binary if changed_toolchain else original_binary
+    assert receipt.native_identity.executable_sha256 == sha256(compared_binary).hexdigest()
+    assert version_reads == ([original_binary, changed_binary] if changed_toolchain else [original_binary])
+    assert (receipt.toolchain != original.receipt.toolchain) is changed_toolchain
+    assert len(first.kernel_receipts) == 1
+    assert not last.accepted and last.proof_reward is None
+    if changed_toolchain:
+        assert (first.accepted, first.proof_reward is None, last.reasons) == (
+            False, True, ("lean_proposal_toolchain_changed",),
+        )
+    else:
+        assert last.reasons == ("lean_proposal_kernel_error",)
+        assert first.accepted and first.proof_reward is not None
+
+
 def test_ranked_proposals_refuse_the_first_toolchain_mismatch_without_reward():
     task = _task()
     backend, inputs, _ = _bound_registry_backend()

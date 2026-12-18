@@ -135,6 +135,13 @@ or toolchain drift clears acceptance and length rewards from the trace
 while retaining the attempted receipts. The default returns after the
 first acceptance.
 
+The shared checker compares a later executable identity even when
+the candidate fails. It requires the observed native identity to match
+the receipt's toolchain and the request's source, declaration, and
+proposition, with a successful post-compile identity check. Such an
+observation can invalidate earlier acceptance without making the later
+failure eligible for fallback or training.
+
 ## Temporal qualifiers and proof readiness
 
 For LIR-07 and LIR-23, the [deontic parser](../../deontic/utils/deontic_parser.py)

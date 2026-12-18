@@ -1,5 +1,37 @@
 # Current handoff
 
+## Preserve ranked proof authority through later failures
+
+Installed Lean accepted the 67-byte fictional LegalIR proof, rejected
+a shorter body with a source-bound type mismatch, and then accepted a
+9-byte alternative. An unclassified tactic error instead stopped at
+the earlier verified proof. The ranked verifier now also detects
+toolchain drift in a later failed candidate when the receipt binds a
+native observation rechecked after compilation. The controlled drift
+fixture confirms that the earlier proof loses its reward when the
+observed toolchain changes. The owning and related audit suites
+passed all 110 tests.
+
+[Installed Lean failure paths](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/leanstral-current-rejection-replay-A1iEsJtt/CLOSED-native-rejections-after-an-accepted-incumbent.json)
+[Toolchain-drift qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/ranked-non-type-toolchain-drift-jelzuehh/CLOSED-bound-non-type-toolchain-drift-test-qualification.json)
+
+## Project 15 more size-held sections from complete source custody
+
+The strict reader bound each full section before projecting its
+verified whole regions. Independent readback reopened 54 paired
+bundles and checked all 5,133 original clips without reopening the
+official archive. All 321 source and context review requests remain
+pending. No selected region exceeded the original paired-bundle limit.
+
+The ordinary physical aggregate contains 50,809 anchors and 458,787
+paired clips. The separately verified projections contain 16 more
+anchors and 5,342 clips including §1085, giving a disjoint total of
+50,825 anchors and 464,129 clips. Of the ten remaining capacity
+holds, nine contain an original region above the clip limit and one
+exceeds the full-view sentence limit.
+
+[Independent custody and paired-bundle readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-25-whole-original-region-capacity-v01-vqdZ0Mqx/CLOSED-independent-exact-15-capacity-custody-and-projections.json)
+
 ## Continue ranked verification for a shorter proof
 
 The existing Leanstral ranked verifier now accepts `prefer_shorter=True`.
