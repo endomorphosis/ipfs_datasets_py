@@ -1025,6 +1025,37 @@ def test_pointwise_preparation_replays_the_exact_conditional_without_authority(p
     assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
 
 
+@pytest.mark.parametrize("drift", ["ordered_roles", "actor_binder"])
+def test_pointwise_witness_is_checked_against_original_typed_value(pointwise_native_base, monkeypatch, drift):
+    report, raw, _, params = pointwise_native_base
+    params = {key: value for key, value in params.items() if key != "expected_preparation_sha256"}
+    describe = preparer._mixed_source_witness
+    real = describe(report["typed_expression"], report["argument_roles"], first_order=True)
+    offered = dict(real)
+    if drift == "ordered_roles":
+        offered["roles"] = offered["roles"].replace(
+            '["actor", "object",', '["object", "actor",', 1)
+        assert real["roles"] != offered["roles"]
+    else:
+        # A consistent alpha-renaming preserves the old well-formedness and
+        # implication. It still differs from the pinned typed source root.
+        offered["source"] = offered["source"].replace('"actor"', '"otherActor"')
+        assert real["source"] != offered["source"]
+    monkeypatch.setattr(preparer, "_mixed_source_witness", lambda *args, **kwargs: offered)
+    preparation = preparer.prepare_counted_relation_binding_ast_preservation(report, raw, **params)
+    instance, = (text for _, text in preparation.files if "theorem authored_pointwise_detail_bound" in text)
+    assert "def pointwiseRoles : List MixedRoleRow := " + offered["roles"] in instance
+    assert "def pointwiseAst : MixedFormula := " + offered["source"] in instance
+    root_value = preparer._counted_json_value(report["typed_expression"]["root"])
+    role_value = preparer._counted_json_value(report["argument_roles"])
+    assert "def pointwiseSourceRoot : NativeValue := " + root_value in instance
+    assert "def pointwiseSourceRoles : NativeValue := " + role_value in instance
+    assert "(mixedToTypedNodeValue pointwiseAst = pointwiseSourceRoot) ∧" in instance
+    assert "(mixedRoleRowsValue pointwiseRoles = pointwiseSourceRoles) ∧" in instance
+    assert "mixedRoleDenote i atoms pointwiseRoles pointwiseAst emptyCountedEnvironment traceTime" in instance
+    assert meta(preparation)["kernel_proofs_checked"] is False
+
+
 def test_pointwise_build_rejects_resealed_replacement_theorem_before_native(
         pointwise_native_base, tmp_path, monkeypatch):
     report, raw, preparation, params = pointwise_native_base

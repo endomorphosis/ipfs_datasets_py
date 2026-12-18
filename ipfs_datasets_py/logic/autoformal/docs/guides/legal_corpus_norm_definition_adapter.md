@@ -369,7 +369,9 @@ Supply the selected `expected_source_version_cid`, the aligned
 The signed source history must identify the same document observation.
 Even identical HTML retrieved at a different time can have a different
 observation. Direct source packets with no alignment observation and
-rendered-only selectors remain outside this profile.
+rendered-only selectors remain outside this profile. The graph closes its
+file-backed source replay after the official blocks are assembled. A parent
+file that changes during assembly makes the operation refuse the result.
 
 The result is a bounded candidate record. Each selected unit must occupy
 one complete statute paragraph in the original normalized document. Its

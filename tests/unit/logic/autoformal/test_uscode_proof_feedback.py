@@ -981,7 +981,8 @@ def test_numbered_proof_policy_requires_exact_native_readback(tmp_path):
     (tmp_path/"observed.tsv").write_bytes(expected)
     obs = dict(runtime="native",pid=7,command=["lean","--run","Replay.lean"],returncode=0,stderr="",error="",
                stdout="checked numbered roles\n",workspace_cleaned=True,output_truncated=False,
-               workspace_limit_exceeded=False,native_lifecycle={"cleanup_confirmed":True})
+               workspace_limit_exceeded=False,timed_out=False,cancelled=False,unavailable=False,
+               resource_exhausted=False,native_lifecycle={"cleanup_confirmed":True})
     (tmp_path/"replay.json").write_bytes(pr.wire(obs))
     h = pr.sha(expected)
     dispatch = dict(process_sha256=pr.sha(pr.wire(obs)),rows=1,expected=1,passed=True,match=True,
@@ -996,6 +997,61 @@ def test_numbered_proof_policy_requires_exact_native_readback(tmp_path):
     with pytest.raises(ValueError):
         check()
 
+
+
+@pytest.mark.parametrize("failed", [None, "timed_out", "cancelled", "unavailable", "resource_exhausted"])
+def test_numbered_proof_policy_requires_successful_saved_readback(tmp_path, failed):
+    # Authored evidence for the saved-policy consumer. No Lean process or model runs.
+    def put(name, value):
+        raw = value if isinstance(value, bytes) else pr.wire(value)
+        (tmp_path / name).write_bytes(raw)
+        return pr.sha(raw)
+
+    module = "USCodeNumbered"
+    code = "import USCode\n"
+    program = put(module + ".lean", code.encode())
+    compiled = {module + ".olean": put(module + ".olean", b"fixture object")}
+    paths = {"fixture": module}
+    theorems = put("theorems.json", paths)
+    cases = [{"id": "fictional case", "source": "a" * 64, "comparison": "b" * 64,
+              "both_exact": True, "duplicate": False, "bindings": {
+                  key: {"submitted": "c" * 64, "proof_utf8_bytes": len(body.encode())}
+                  for key, body in pr.pairs._LIST_BODIES.items()}}]
+    forecasts = [{"id": "fictional case"}]
+    design = {"eligible": 1, "attempts_sha256": put("attempts.json", cases),
+              "predictions_sha256": put("predictions.json", forecasts)}
+    design_sha256 = put("design.json", design)
+    def observation(stdout, command):
+        return dict(runtime="native", pid=7, command=command, returncode=0, stdout=stdout, stderr="",
+                    error="", workspace_cleaned=True, output_truncated=False, workspace_limit_exceeded=False,
+                    timed_out=False, cancelled=False, unavailable=False, resource_exhausted=False,
+                    native_lifecycle={"cleanup_confirmed": True})
+
+    exe = "fictional-lean"
+    binaries = {exe: "d" * 64}
+    build = observation("'fixture' does not depend on any axioms\n", [exe, "./" + module + ".lean"])
+    compiled_process = put("process.json", build)
+    replay = observation("checked numbered roles\n", [exe, "--run", "Replay.lean"])
+    if failed:
+        replay[failed] = True
+    expected = b"fictional case\tmarker\n"
+    observed_sha256 = put("observed.tsv", expected)
+    dispatch = dict(passed=True, match=True, rows=1, expected=1, observed_sha256=observed_sha256,
+                    expected_sha256=observed_sha256, process_sha256=put("replay.json", replay),
+                    source_sha256=put("Replay.lean", pr.pairs._list_replay_source().encode()))
+    pin = put("receipt.json", dict(
+        module=module, passed=True, import_passed=True, binary_match=True, binaries=binaries,
+        diagnostics=[], source_match=True, compiled=compiled, expected=1, axiom_reports=1,
+        source_sha256=program, imported_objects=0, theorems_sha256=theorems,
+        process_sha256=compiled_process, design_sha256=design_sha256, dispatch=dispatch, **design))
+    data = ({}, exe, binaries, forecasts, code, paths, cases, expected, design)
+    if failed:
+        with pytest.raises(ValueError, match="different argument replay"):
+            pr._cached_list_policy(data, tmp_path, pin)
+    else:
+        policy = pr._cached_list_policy(data, tmp_path, pin)
+        assert policy["updates"] == 1
+        assert policy["after"] != policy["before"]
 
 
 def test_operand_counterexample_preserves_genuine_alternatives():

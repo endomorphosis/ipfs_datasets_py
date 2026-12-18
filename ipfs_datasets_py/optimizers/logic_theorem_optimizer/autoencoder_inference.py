@@ -313,7 +313,8 @@ def _check_profiled_qwen_evaluation_outputs(cycle, request, evaluation, generati
             decoder = _replay_saved_source_inputs(
                 last, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope)
         else:
-            decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
+            decoder = _replay_saved_rich_generation_inputs(last, request, payload["producer_arguments"],
+                generation["input_commitment"], expected_tokens)
         for item in raw:
             _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
                 max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=True)
@@ -921,6 +922,47 @@ def _replay_saved_source_inputs(call, request, rows, contexts, contexts_sha256, 
             or call.get("source_records_sha256") != replayed["prepared_records_sha256"]):
         raise ValueError(f"{scope} saved source input replay differs from the original request")
     return tokenizer
+
+
+def _replay_saved_rich_generation_inputs(call, request, arguments, commitment, expected_tokens):
+    """Rebuild the exact rich source wires and tokens without reopening a model."""
+    from ...logic.autoformal import training_cycle_inputs as inputs
+    from . import autoencoder_training_worker as worker
+
+    training = request.get("training_context")
+    if type(training) is not dict or training.get("transport") not in ("shared_json_v2", "shared_json_v3", "shared_json_v4"):
+        raise ValueError("v10 saved rich generation input requires the requested lossless TRAIN context")
+    transport = training["transport"]
+    budget = request["generation_policy"]["context_budget_profile"]
+    if (training.get("context_budget_profile") != budget
+            or commitment.get("context_profile") != training.get("profile")
+            or commitment.get("context_inputs_sha256") != training.get("context_inputs_sha256")
+            or commitment.get("context_transport") != transport
+            or commitment.get("shared_context_schema") != inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS[transport]
+            or commitment.get("supplied_context_supported") != "complete_replayed_TRAIN_rich_examples"):
+        raise ValueError("v10 saved rich generation input differs from the request-pinned TRAIN context")
+
+    contexts = worker._parse_json(worker._reviewed_decoder_artifact(
+        worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
+    decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope="v10")
+    # The original callback arguments already contain the ordered source text
+    # and retrieved TRAIN records. The preparer receives no reference targets.
+    try:
+        replayed = inputs.prepare_reviewed_decoder_context_generation_inputs(
+            arguments, source_contexts=contexts,
+            expected_source_contexts_sha256=commitment["source_contexts_sha256"],
+            expected_context_records_sha256=commitment.get("context_records_sha256"),
+            tokenizer=decoder, max_source_tokens=request["max_source_tokens"],
+            context_transport=transport, context_budget_profile=budget)["receipt"]
+    except inputs.ReviewedDecoderInputValidationError as error:
+        raise ValueError("v10 saved rich generation input differs from the original source or TRAIN records") from error
+    if (inputs._reviewed_wire(call.get("input_receipt")) != inputs._reviewed_wire(replayed)
+            or call.get("source_arguments_sha256") != replayed["source_arguments_sha256"]
+            or call.get("source_records_sha256") != replayed["prepared_records_sha256"]
+            or any(type(commitment.get(key)) is not int or commitment[key] != replayed[key]
+                   for key in ("max_context_bytes", "max_context_tokens", "max_expanded_context_bytes"))):
+        raise ValueError("v10 saved rich generation input receipt differs from the replayed source and tokens")
+    return decoder
 
 
 def _replay_reviewed_generation_text(item, decoder, *, scope):

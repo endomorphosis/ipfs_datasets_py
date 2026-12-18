@@ -1927,6 +1927,7 @@ def _checked_numbered_readback(directory, proof, expected, executable, *, action
             and obs["command"]==[str(executable),"--run","Replay.lean"] and obs["runtime"]=="native"
             and obs["pid"] and obs["returncode"]==0 and not obs["stderr"] and not obs["error"]
             and not obs["output_truncated"] and not obs["workspace_limit_exceeded"]
+            and all(obs.get(flag) is False for flag in ("timed_out", "cancelled", "unavailable", "resource_exhausted"))
             and obs["workspace_cleaned"] and obs["native_lifecycle"]["cleanup_confirmed"]
             and obs["stdout"]==message, "different argument replay")
 
