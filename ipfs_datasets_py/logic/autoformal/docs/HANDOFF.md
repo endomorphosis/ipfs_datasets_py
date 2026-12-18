@@ -34,8 +34,19 @@ the permission recipe includes only its direct dependency. Shared
 admission changes can also force conservative invalidation.
 
 This check covers the 20 preservation obligations in the V3 project.
-The incremental V1 realization selector still refuses the 40-obligation
-source-bound V2 profile. Use a fresh build for that profile.
+The separate [incremental V2 entry point](guides/legal_corpus_incremental.md#two-linked-definitions-in-one-reviewed-source-component)
+checks the complete 40-obligation realization. V1 still refuses this
+profile. With the signed fictional source fixture and simulated compiler,
+the cold build compiled 11 modules. Unchanged replay reused all 11 and
+all 40 observations. A signed correction to the governing definition on
+the same four occurrences rebuilt all 11. Its artifact bytes and root
+matched a clean build. A current source revocation and a re-sealed
+cache without the governing edge both stopped before compiler dispatch.
+
+This checks artifact reuse and current review replay with a simulated
+compiler. The earlier installed Lean result covers the full project.
+An installed incremental comparison and applicable statutory reviews
+remain open.
 
 ### Incremental cache identity includes installed version observations
 

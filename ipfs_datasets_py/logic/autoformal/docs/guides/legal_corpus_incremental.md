@@ -337,6 +337,33 @@ remain separate actual-native qualifications. Physical closing replay remains
 sequential, and supported logic remains the bounded unary Boolean FOL/TDFOL
 fragment with explicit alias and interpretation assumptions.
 
+## Two linked definitions in one reviewed source component
+
+Use `build_incremental_reviewed_source_bound_definition_realization_corpus_v2`
+for the [two-definition project](../ARCHITECTURE.md#checking-a-two-definition-dependency).
+Pass the V2 realization, original V4 preservation project, source-bound
+graph, admission and complete review replay arguments in that order. Keep
+the independent pins for those four inputs. Supply the original
+`bound_component_inputs` and `expected_bound_component_inputs_sha256`.
+Select both `instance_identity_profile="reviewed-source-use/v1"` and
+`definition_application_profile="nested-whole-norm-definition-expansion/v1"`.
+The original V1 entry point continues to reject this combination.
+
+The cache uses a separate profile. A single sealed table binds the source
+history, component digest, physical uses, both bodies, governing edge and
+ordered applications. Each module recipe names the table and the execution
+contract. Reuse requires the complete prior cache bytes, an independent
+SHA256 and every prior artifact. The builder replays the current source
+and review inputs even for an unchanged cache. It repeats the checks
+before publishing the receipt. Revocation blocks reuse.
+
+The four-unit fixture fits the existing 40-obligation and one MiB cache
+limits. Changing the governing interpretation invalidates all 11 recipes,
+including generic modules. This is more conservative than incremental
+V3 preservation. The dependent use still requires both original source
+premises. Reusing artifacts supplies no fresh proof, legal review or
+training permission.
+
 ## Dependency evidence during incremental compilation
 
 Before retaining a compiled module, the compiler checks the same complete
