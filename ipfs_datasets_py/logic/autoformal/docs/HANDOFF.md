@@ -1,5 +1,21 @@
 # Current handoff
 
+## Match the complete measured source roster to verified bundles
+
+The current OLRC 119-102 roster and the verified bundle readbacks agree
+on the exact set of 50,847 main-section anchors with complete source
+selections. The combined bundles contain 469,310 original clips. This
+adds 12 sections and 866 clips, including §6914a. The two oversized
+Title 26 sections retained their original clip indices across six
+bounded bundles. There are 9,597 main-section anchors outside the
+complete set. The archive and its index still differ at the title level.
+
+The new batches created 97 pending source and context review requests
+and reused the two for §6914a. Legal meaning, applicability, and Lean
+admission remain pending.
+
+[Exact roster and bundle-set reconciliation](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-6914a-exact-unclassified-child-W8Cvm4Vm/CLOSED-current-complete-roster-verified-source-union.json)
+
 ## Retain an external-law preamble before flat lowering
 
 The checked flat route now defers an unquoted “for purposes of any
