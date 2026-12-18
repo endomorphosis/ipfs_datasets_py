@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-and-citations/v18"
-"""Keep ordered roles and qualifier boundaries, and verify projected citation surfaces."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-and-counts/v19"
+"""Keep ordered roles, qualifier boundaries, citation surfaces and literal counts."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -155,6 +155,26 @@ _INSTITUTION_HEAD_RE: Final = re.compile(rf"\b{_INSTITUTION_NOUN}\Z")
 _ACTION_COORDINATION_RE: Final = re.compile(
     r"\b(?:and|or|nor)\b[\s,]*(?:(?P<sequence>then|afterward|thereafter)\b[\s,]*)?",
     re.IGNORECASE,
+)
+_CARDINAL_COMPARATOR: Final = (
+    r"(?:at least|at most|exactly|(?:(?:no|not) )?(?:more|less|fewer) than|"
+    r"(?:a )?(?:minimum|maximum) of)"
+)
+_CARDINAL_WORD: Final = (
+    r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+)
+_CARDINAL_VALUE: Final = rf"(?:[0-9]+|{_CARDINAL_WORD})"
+_CARDINAL_OBJECT_START_RE: Final = re.compile(
+    rf"\A(?:the )?(?:[0-9]+\b|{_CARDINAL_WORD}(?= |$)|(?:both|several|multiple)\b)"
+)
+_CARDINAL_CUE_RE: Final = re.compile(
+    rf"\b(?:{_CARDINAL_COMPARATOR}|(?:between|up to|only) (?={_CARDINAL_VALUE}\b))\b"
+)
+_DIRECT_COUNTED_OBJECT_RE: Final = re.compile(
+    rf"(?:the )?(?:{_CARDINAL_COMPARATOR} )?{_CARDINAL_VALUE} "
+    r"(?!(?:and|or|to|through|per|each)\b)(?P<entity>[^\W\d_].*)"
 )
 _ALLOWED_REQUEST_CONFIG: Final = frozenset({"document_type"})
 _SUPPORTED_NORM_TYPES: Final = frozenset({"", "obligation", "duty", "permission", "prohibition"})
@@ -584,6 +604,32 @@ def _readable_atom_key(atom: str) -> str:
     return _clean_text(atom.replace("_", " ")).casefold()
 
 
+def _has_cardinality(predicate: str, object_surface: str) -> bool:
+    """Recognize a bounded count cue without interpreting it."""
+    if _CARDINAL_OBJECT_START_RE.match(_readable_atom_key(object_surface)):
+        return True
+    predicate = _readable_atom_key(predicate)
+    cues = tuple(_CARDINAL_CUE_RE.finditer(predicate))
+    if not cues:
+        return False
+    from .canonical_source_guards import _quoted_mask
+
+    quoted = _quoted_mask(predicate)
+    return any(not any(quoted[match.start():match.end()]) for match in cues)
+
+
+def _literal_counted_atom(surface: str, candidates: Sequence[str]) -> str:
+    """Match a complete surface, including its comparator and exact number."""
+    if not surface.isascii():
+        return min((atom for atom in candidates if _clean_text(atom) == surface), default="")
+    key = _readable_atom_key(surface)
+    return min(
+        (atom for atom in candidates if atom.isascii() and _readable_atom_key(atom) == key),
+        key=lambda atom: (atom != surface, atom),
+        default="",
+    )
+
+
 def _unrepresented_actor_coordination(
     value: object, selected_actor: str, actor_vocabulary: Sequence[str],
 ) -> bool:
@@ -849,6 +895,38 @@ def _project_legal_norms(
             object_atoms,
             allow_empty=True,
         )
+        # The parser's lexical object can omit numeral tokens. For a
+        # direct counted object, recover its complete surface from the
+        # retained action after recognized temporal material is separated.
+        source_action = _clean_text(" ".join(_flatten_strings(action_text)))
+        source_verb, _, source_object = source_action.partition(" ")
+        if _has_cardinality(source_action, source_object):
+            counted = _DIRECT_COUNTED_OBJECT_RE.fullmatch(_readable_atom_key(source_object))
+            if (counted is not None
+                    and not _has_cardinality(counted["entity"], counted["entity"])
+                    and _readable_atom_key(source_verb) == _readable_atom_key(_clean_text(action_verb))):
+                action = _literal_counted_atom(source_verb, action_atoms)
+                object_atom = _literal_counted_atom(source_object, object_atoms)
+            else:
+                action = object_atom = ""
+            cardinality_changed = not action or not object_atom
+        else:
+            projected_action = f"{action} {object_atom}"
+            # An unchanged word sequence can divide a citation between
+            # atoms or unhyphenate a compound such as "zero-trust".
+            cardinality_changed = (
+                _tokens(projected_action) != _tokens(source_action)
+                and (_has_cardinality(projected_action, object_atom)
+                     or _has_cardinality("", _readable_atom_key(action).partition(" ")[2]))
+            )
+        if cardinality_changed:
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unrepresented_cardinality",
+                message="The flat profile requires the complete observed counted object and verb.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
         if not actor or not action:
             unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             missing = [
