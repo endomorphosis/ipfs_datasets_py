@@ -219,7 +219,16 @@ def _metadata(release, row):
 
 
 def _shard_rows(release, wrapped, verified_rows, wrapper_failures, *, metadata_budget):
+    """Decode wrapper dispositions for both inventory construction and full export."""
     decoded = importer._decode_corpus_shard(release, wrapped)
+    return _decoded_shard_rows(release, decoded, verified_rows, wrapper_failures,
+                               metadata_budget=metadata_budget)
+
+
+def _decoded_shard_rows(release, decoded: importer.CorpusShardResult, verified_rows, wrapper_failures,
+                        *, metadata_budget):
+    if not isinstance(decoded, importer.CorpusShardResult):
+        raise USCodeInventoryError("decoded corpus shard required")
     verified = {row.row_index: row for row in verified_rows}
     failures = {item.row_index: item for item in wrapper_failures}
     rows = []
@@ -527,6 +536,47 @@ class MaterializedUSCodeInventoryInputs:
         return importer._parse(self._receipt_artifact_json)
 
 
+def _match_inventory_release(data, release):
+    if _release_metadata(release) != data["release"] or [asdict(item) for item in sorted(
+            release.corpus_shards, key=lambda item: item.relative_path)] != [item["artifact"] for item in data["shards"]]:
+        raise USCodeInventoryError("inventory differs from exact release closure")
+
+
+def read_complete_inventory_shard(inventory, relative_path: str, *, release, resolver):
+    """Replay one declared all-ready corpus shard without extracting model inputs.
+
+    This read-only inspection returns verified physical rows. It does not
+    authorize a split, create an embedding batch or grant training access.
+    An excluded row (including a duplicate entry CID) blocks the whole
+    shard. Do not silently change a complete-shard census into a sample.
+    Multiple rows with different CIDs and the same legal ID are valid.
+    """
+    if type(inventory) is not USCodeSourceInventory or type(relative_path) is not str:
+        raise USCodeInventoryError("verified inventory and declared shard path required")
+    data = inventory.to_dict()
+    if any(s["status"] != "verified" for s in data["shards"]):
+        raise USCodeInventoryError("inspection requires complete declared corpus closure")
+    shard = next((s for s in data["shards"] if s["artifact"]["relative_path"] == relative_path), None)
+    if shard is None or any(r["status"] != "ready_published_text" for r in shard["rows"]):
+        raise USCodeInventoryError("select one all-ready declared corpus shard")
+    release = _root(release, resolver)
+    _match_inventory_release(data, release)
+    wrapped, verified, failures = importer._read_wrapped_shard_with_rows(release, relative_path, resolver=resolver)
+    decoded = importer._decode_corpus_shard(release, wrapped)
+    actual = _decoded_shard_rows(release, decoded, verified, failures,
+                                 metadata_budget=inventory.limits.max_metadata_bytes)
+    if (decoded.artifact != release.artifact(relative_path) or not decoded.complete
+            or decoded.rows_scanned != shard["artifact"]["row_count"]
+            or actual != shard["rows"] or len(decoded.records) != decoded.rows_scanned
+            or any(row.row_index != i or row.shard != decoded.artifact or row.release_id != release.release_id
+                   or row.entry_cid != actual[i]["entry_cid"] or row.legal_id != actual[i]["legal_id"]
+                   or row.record_sha256 != actual[i]["metadata"]["record_sha256"]
+                   or row.text_sha256 != actual[i]["metadata"]["text_sha256"]
+                   for i, row in enumerate(decoded.records))):
+        raise USCodeInventoryError("observed physical rows differ from frozen inventory")
+    return decoded.records
+
+
 def materialize_uscode_inventory_inputs(inventory, entry_cids: Sequence[str], output_directory, *, release, resolver):
     if not isinstance(inventory, USCodeSourceInventory):
         raise USCodeInventoryError("verified source inventory required")
@@ -540,9 +590,7 @@ def materialize_uscode_inventory_inputs(inventory, entry_cids: Sequence[str], ou
         _text(item, "selected entry CID")
     release = _root(release, resolver)
     data = inventory.to_dict()
-    if _release_metadata(release) != data["release"] or [asdict(item) for item in sorted(
-            release.corpus_shards, key=lambda item: item.relative_path)] != [item["artifact"] for item in data["shards"]]:
-        raise USCodeInventoryError("inventory differs from exact release closure")
+    _match_inventory_release(data, release)
     indexed = {row["entry_cid"]: (shard["artifact"], row)
                for shard in data["shards"] for row in shard["rows"] if row["status"] == "ready_published_text"}
     if any(item not in indexed for item in entry_cids):

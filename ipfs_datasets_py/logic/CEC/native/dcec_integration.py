@@ -128,6 +128,39 @@ def _prefix_call_token(expression: str) -> Optional[ParseToken]:
     return ParseToken(name, args)
 
 
+def _guarded_norm_token(expression: str) -> Optional[ParseToken]:
+    """Keep one atomic guard and a functional norm intact across an infix arrow.
+
+    The legacy comma splitter can turn the arrow into an implicit conjunction
+    and split the action's arguments into unrelated tokens. Parse each side
+    with the same complete-call reader used for prefix syntax. Do not infer a
+    precedence rule for chains or move negation inside the deontic operator.
+    """
+    left, arrow, right = expression.partition("->")
+    if not arrow or "->" in right:
+        return None
+    left, right = left.strip(), right.strip()
+    if (not re.match(r"[A-Za-z_]\w*\s*\(", left) or not left.endswith(")")
+            or not re.match(r"[OPF]\s*\(\s*[A-Za-z_]\w*\s*\(", right)):
+        return None
+    if left.count("(") > left.count(")"):
+        return None  # The arrow is inside another expression.
+    guard, norm = _prefix_call_token(left), _prefix_call_token(right)
+    if guard is None or norm is None:
+        return None
+    atom = guard
+    if guard.func_name.lower() == "not":
+        if len(guard.args) != 1:
+            raise DCECParsingError("An atomic guard can only negate a single formula")
+        atom = guard.args[0]
+    if (len(norm.args) != 1 or not isinstance(atom, ParseToken)
+            or not isinstance(norm.args[0], ParseToken)):
+        return None
+    if any(not isinstance(arg, str) for arg in (*atom.args, *norm.args[0].args)):
+        return None
+    return ParseToken("implies", [guard, norm])
+
+
 def parse_expression_to_token(
     expression: str, namespace: Optional[DCECPrototypeNamespace] = None
 ) -> Optional[ParseToken]:
@@ -185,6 +218,10 @@ def parse_expression_to_token(
         sub_token = parse_expression_to_token(sub_expr, namespace)
         if sub_token is not None:
             return ParseToken("not", [sub_token])
+
+    guarded = _guarded_norm_token(expr)
+    if guarded is not None:
+        return guarded
 
     functional = _prefix_call_token(expr)
     if functional is not None:

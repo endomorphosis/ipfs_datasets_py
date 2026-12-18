@@ -113,6 +113,22 @@ def _civil_calendar_date(text):
     return {"date": value.isoformat(), "date_ordinal": value.toordinal()}
 
 
+# Exact English tokens from the printed source. The active process locale
+# must not alter a date or the evidence produced by another worker.
+_MONTH_NAMES = ("January", "February", "March", "April", "May", "June",
+                "July", "August", "September", "October", "November", "December")
+MONTH_DAY_YEAR = re.compile(
+    r"(?P<month>" + "|".join(_MONTH_NAMES) + r") (?P<day>[1-9][0-9]?), (?P<year>[0-9]{4})")
+
+
+def parse_month_day_year_literal(literal):
+    """Read one complete civil date. No temporal operator or start day is implied."""
+    if type(literal) is not str or not (match := MONTH_DAY_YEAR.fullmatch(literal)):
+        raise ValueError("exact Month D, YYYY date literal required")
+    month = _MONTH_NAMES.index(match["month"]) + 1
+    return _civil_calendar_date(f'{match["year"]}-{month:02d}-{int(match["day"]):02d}')
+
+
 def _has_calendar(candidate):
     if type(candidate) is not dict or type(candidate.get("canonical_ir")) is not dict:
         return False

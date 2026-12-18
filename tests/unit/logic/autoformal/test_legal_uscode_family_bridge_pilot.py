@@ -129,3 +129,2465 @@ def test_model_slots_have_distinct_source_bound_candidate_identity():
     assert first["candidate"]["canonical_ir"] == second["candidate"]["canonical_ir"]
     assert first["candidate"]["candidate_id"] != second["candidate"]["candidate_id"]
     assert first["interpretation"]["candidate_sha256"] != second["interpretation"]["candidate_sha256"]
+
+
+TOOLCHAIN = "leanprover/lean4:v4.34.1"
+
+
+@pytest.mark.parametrize("input_text", [
+    "The agency shall retain records!", "The agency shall retain records. ",
+    "The agency shall retain records, on Tuesdays.", "The agency shall  retain records.",
+    "The agency shall retain, records.", "The agency shall retain\nrecords.",
+    "The agency shall retain other records.", "The agency shall retain here records.",
+    "Except that The agency shall retain records.", "The agency shall retain records..",
+])
+def test_indexed_request_does_not_fill_gaps_even_when_pilot_can_bind(input_text):
+    source, prediction = example(text=input_text)
+    assert pilot.request_for_prediction(source, prediction, "model")
+    with pytest.raises(pilot.Refusal):
+        pilot.indexed_request_for_prediction(source, prediction, "model")
+
+
+@pytest.mark.parametrize("cue,modality", [("shall", "O"), ("may not", "F"), ("must", "O"), ("may", "P")])
+def test_indexed_request_reuses_original_enabled_pointer_contract(cue, modality):
+    source, pred = example(text=f"The agency {cue} retain records.", cue=cue, modality=modality)
+    before = deepcopy(pred)
+    result = pilot.indexed_request_for_prediction(source, pred, "untouched")
+    assert result == pilot.request_for_prediction(source, pred, "untouched")
+    assert pred == before
+    pred["grounding_diagnostics"]["trigger_residual_enabled"] = False
+    with pytest.raises(pilot.Refusal, match="no_enabled"):
+        pilot.indexed_request_for_prediction(source, pred, "untouched")
+
+
+def test_indexed_request_single_action_required_no_hidden_reinterpretation():
+    source, pred = example(text="The agency shall not retain or destroy records.", cue="shall not",
+                           modality="F", action="retain or destroy")
+    assert pilot.request_for_prediction(source, pred, "model")
+    with pytest.raises(pilot.Refusal):
+        pilot.indexed_request_for_prediction(source, pred, "model")
+
+
+def test_indexed_mode_exclusive_with_frozen_evaluation(monkeypatch, tmp_path):
+    def fail(*a, **kw):
+        pytest.fail("unexpected preparation or native execution")
+
+    monkeypatch.setattr(pilot, "run", fail)
+    monkeypatch.setattr(pilot, "prepare_indexed_review", fail)
+    shared = ["--output", str(tmp_path / "out"), "--toolchain", TOOLCHAIN]
+    old = ["--evaluation-summary", "summary", "--lake-executable", "lake"]
+    current = [["--quote", "some text."], ["--train-split", "a", "b", "c", "d"],
+               ["--grounded-checkpoint", "model", "1" * 64], ["--graphrag-revision", "2" * 40],
+               ["--graphrag-root", str(tmp_path)]]
+    for i in range(len(current)):
+        with pytest.raises(SystemExit):
+            pilot.main(shared + sum(current[:i] + current[i+1:], []))
+    for add in current + [["--insert-phrase", "may"]]:
+        with pytest.raises(SystemExit):
+            pilot.main(shared + old + add)
+    for add in (old, old[:2], old[2:]):
+        with pytest.raises(SystemExit):
+            pilot.main(shared + sum(current, []) + add)
+    with pytest.raises(SystemExit):
+        pilot.main(shared + old[:2])
+    assert not (tmp_path / "out").exists()
+
+
+def test_frozen_evaluation_cli_unchanged(monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(pilot, "run", lambda *a, **kw: seen.append((a, kw)) or "ok")
+    assert pilot.main(["--evaluation-summary", "manifest", "--output", "out", "--toolchain", TOOLCHAIN,
+                       "--lake-executable", "lake"]) == 0
+    assert seen == [(("manifest", "out"), {"toolchain": TOOLCHAIN, "lake_executable": "lake"})]
+    assert capsys.readouterr().out.strip() == "ok"
+
+
+def _inference_example(predictions):
+    return dict(schema="source-grounded-span-inference/v1", checkpoint_sha256="a" * 64, trigger_ablation="none",
+                model_state_unchanged=True, target_access=False, teacher_forcing=False,
+                training_executed=False, rows=predictions)
+
+
+@pytest.mark.parametrize("drift", ["checkpoint_sha256", "trigger_ablation", "target_access", "teacher_forcing",
+                                   "training_executed", "model_state_unchanged", "schema", "rows", "order"])
+def test_indexed_refuses_wrong_model_or_source_order(drift):
+    src, pred = example()
+    generation = _inference_example([pred])
+    if drift == "order":
+        pred["source_sha256"] = "e" * 64
+    elif drift == "rows":
+        generation["rows"] = []
+    else:
+        generation[drift] = int(bool(generation[drift]))
+    with pytest.raises(pilot.Refusal, match="indexed_inference"):
+        pilot._indexed_decisions([dict(src, query_indices=[0])], generation, "a" * 64)
+
+
+def test_indexed_retains_decoder_abstentions_and_modal_refusals():
+    sources, predictions = [], []
+    for i in range(4):
+        src, pred = example()
+        src.update(id=f"source-{i}", query_indices=[i])
+        if i == 1:
+            pred["status"] = "abstained"
+        if i == 2:
+            pred["canonical_ir"]["rules"][0]["modality"] = "F"
+        sources.append(src)
+        predictions.append(pred)
+    decisions, requests = pilot._indexed_decisions(sources, _inference_example(predictions), "a" * 64)
+    assert [r["status"] for r in decisions] == ["surface_only", "refused", "refused", "surface_only"]
+    assert [r.get("reason") for r in decisions[1:3]] == [
+        "decoder_did_not_produce_candidate", "unsupported_or_inconsistent_modality_cue"]
+    assert [r["source_id"] for r in decisions] == [s["id"] for s in sources]
+    assert [r["family"] for r in requests] == list(pilot.FAMILIES) * 2
+    assert requests[0]["candidate"]["candidate_id"] != requests[-1]["candidate"]["candidate_id"]
+
+
+def test_indexed_cli_refuses_invalid_pins_before_lookup(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **kw: pytest.fail("unexpected lookup"))
+    opts = dict(revision="a" * 40, release_root=tmp_path, partitions=object(), checkpoint="unused",
+                checkpoint_sha256="2" * 64, toolchain=TOOLCHAIN)
+    for bad in ({"release_root": None}, {"partitions": None}, {"checkpoint_sha256": "bad"}, {"toolchain": "lean"}):
+        with pytest.raises(pilot.Refusal):
+            pilot.prepare_indexed_review(["words"], tmp_path / "new", **(opts | bad))
+    assert not (tmp_path / "new").exists()
+    with pytest.raises(FileExistsError):
+        pilot.prepare_indexed_review(["words"], tmp_path, **opts)
+
+
+def test_indexed_lookup_empty_no_model_no_lean(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, PINNED_REVISION
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="insertion_cases")
+    cids = tuple(f"sha256:{i:064x}" for i in (1, 2))
+    parts = SimpleNamespace(sha256="3" * 64, inventory=SimpleNamespace(sha256="4" * 64))
+    population = dict(split="train", partitions_sha256=parts.sha256, inventory_sha256=parts.inventory.sha256)
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+    monkeypatch.setattr(ingest, "_training_population", lambda *_: (cids, population))
+    monkeypatch.setattr(pilot, "_indexed_generation", lambda *_: pytest.fail("model invocation"))
+    monkeypatch.setattr(pilot.gate, "prepare_ground_family_comparison", lambda *a, **kw: pytest.fail("Lean generation"))
+    result = pilot.prepare_indexed_review(["unknown", "A may test.", "shall not test."], tmp_path / "out",
+             revision=PINNED_REVISION, release_root=root, partitions=parts, checkpoint="unopened",
+             checkpoint_sha256="a" * 64, toolchain=TOOLCHAIN)
+    summary = pilot.evaluation.read(result)
+    assert summary["location_counts"] == {"no_match": 1, "multiple_alignments": 1, "not_whole_span": 1}
+    assert summary["unique_spans"] == summary["candidate_count"] == 0
+    assert summary["verified"] is summary["sources"] is summary["generation"] is None
+    assert not summary["inference_performed"] and summary["groups"] == []
+    assert pilot.evaluation.read(summary["decisions"]) == pilot.evaluation.read(summary["requests"]) == []
+    assert not (tmp_path / "out" / "parents").exists()
+
+
+@pytest.mark.parametrize("issue", ["missing", "extra", "shared", "abstain", "drift", "ambiguous", "dispatch",
+                                   "other_revision", "row_reordered", "empty_owner", "changed_span"])
+def test_indexed_review_rechecks_occurrence_and_deduplicates_inference(tmp_path, monkeypatch, issue):
+    """Stub search and model. Real source partitions, physical re-read and Lean source generation."""
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_uscode_inventory import _build, _release, _row
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_source_partitions import _parts, _only_split
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import ArtifactDescriptor
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_uscode_import import read_corpus_shard
+
+    src, pred = example()
+    root = tmp_path / "release"
+    fixture = _release(root, [[_row(1, text="Café. " + src["source_text"])]])
+    release = fixture.release
+    parts = _parts(_build(fixture), policy=_only_split("train"))
+    shard, = release.corpus_shards
+    physical = root / shard.relative_path
+    physical.parent.mkdir(parents=True)
+    physical.write_bytes(fixture.resolve(shard.reference).read_bytes())
+    record, = read_corpus_shard(release, shard.relative_path, resolver=fixture.resolve).records
+    hit = {key: getattr(record, key) for key in (
+        "entry_cid", "legal_id", "text", "text_sha256", "title", "section", "canonical_citation",
+        "record_sha256", "row_index", "release_point", "release_id")}
+    hit.update(retrieval_profile="uscode-direct-root/v1", retrieval_method="literal_insertion",
+               legal_id_occurrences=1, shard=shard.relative_path, shard_sha256=shard.sha256)
+    report, selectors = ingest.uscode_occurrence_span_selectors(hit)
+    pin = ArtifactDescriptor("manifest.json", release.manifest_reference["bytes"],
+                             release.manifest_reference["sha256"])
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+
+    def search(q, **kw):
+        assert kw["train_partitions"] is parts and kw["release_root"] == root and kw["locate_spans"] is True
+        assert kw["revision"] == release.revision and kw["insert_phrases"] == ["shall", "agency"]
+        rows = [dict(status="unique_span", selector=selectors[-1], source_span=report["spans"][-1],
+                     query_index=i, alignments=1) for i in range(len(q))]
+        page = dict(quote_locations=rows, release_id=release.release_id, manifest_sha256=pin.sha256,
+                    population=dict(split="train", inventory_sha256=parts.inventory.sha256,
+                                    partitions_sha256=parts.sha256),
+                    training_qualified=False, proof_authority=False, legal_authority=False)
+        if issue == "drift":
+            physical.write_bytes(b"modified")
+        elif issue == "missing":
+            rows.pop()
+        elif issue == "extra":
+            rows.append(dict(rows[0], query_index=len(rows)))
+        elif issue == "ambiguous":
+            rows[1]["alignments"] = 2
+        elif issue == "dispatch":
+            page["training_qualified"] = True
+        elif issue == "other_revision":
+            page["release_id"] += "other"
+        elif issue == "row_reordered":
+            rows.reverse()
+        elif issue == "empty_owner":
+            page["population"]["split"] = "holdout"
+        elif issue == "changed_span":
+            rows[0]["source_span"] = report["spans"][0]
+        return page
+
+    calls = []
+
+    def decode(texts, *unused):
+        assert texts == [src["source_text"]]
+        calls.append(texts)
+        if issue == "abstain":
+            pred["status"] = "abstained"
+        return _inference_example([pred])
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", search)
+    monkeypatch.setattr(pilot, "_indexed_generation", decode)
+    path = tmp_path / "evidence"
+
+    def prepare():
+        return pilot.prepare_indexed_review(
+            ["The agency retain records.", "The shall retain records."], path,
+            revision=release.revision, release_root=root, partitions=parts, checkpoint="unused",
+            checkpoint_sha256="a" * 64, toolchain=TOOLCHAIN, insert_phrases=["shall", "agency"])
+
+    if issue not in ("shared", "abstain"):
+        with pytest.raises(ValueError):
+            prepare()
+        assert not calls and not (path / "summary.json").exists()
+        return
+
+    summary = pilot.evaluation.read(prepare())
+    assert len(calls) == summary["unique_spans"] == 1
+    assert summary["query_count"] == 2
+    assert summary["location_counts"] == {"unique_span": 2}
+    assert not any(summary[k] for k in ("training_qualified", "admitted", "formalized", "backend_executed",
+                                        "lean_checked", "proof_authority", "legal_authority", "source_semantics_verified"))
+    decision, = pilot.evaluation.read(summary["decisions"])
+    assert decision["query_indices"] == [0, 1] and decision["source_id"] == selectors[-1]["source_span_id"]
+    requests = pilot.evaluation.read(summary["requests"])
+    if issue == "abstain":
+        assert not requests and not summary["groups"]
+        assert decision["status"] == "refused" and summary["candidate_count"] == 0
+    else:
+        assert decision["status"] == "surface_only" and summary["candidate_count"] == 1
+        group, = summary["groups"]
+        comparison = pilot.evaluation.read(group["report"])
+        assert pilot.gate.validate_ground_family_comparison(comparison, requests, toolchain=TOOLCHAIN)
+        assert (path / "comparison-000.lean").read_bytes() == comparison["lean_source"].encode()
+        assert [r["family"] for r in requests] == list(pilot.FAMILIES)
+        assert requests[0]["candidate"]["source_text"] == src["source_text"]
+
+
+def test_section_cli_routes_one_literal_id_without_insertion_or_legacy_execution(tmp_path, monkeypatch, capsys):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+
+    def forbidden(*a, **kw):
+        pytest.fail("unselected execution")
+
+    monkeypatch.setattr(pilot, "run", forbidden)
+    monkeypatch.setattr(pilot, "prepare_indexed_review", forbidden)
+    token = object()
+    monkeypatch.setattr(cli, "_load_train_split", lambda *a: token)
+    calls = []
+    monkeypatch.setattr(pilot, "prepare_indexed_section_review",
+                        lambda *a, **kw: calls.append((a, kw)) or {"path": "checked"})
+    common = ["--output", str(tmp_path / "out"), "--toolchain", TOOLCHAIN, "--graphrag-root", str(tmp_path),
+              "--train-split", "a", "1" * 64, "c", "2" * 64, "--graphrag-revision", "a" * 40,
+              "--grounded-checkpoint", "model", "b" * 64]
+    section = ["--legal-id", "usc:us:1:2"]
+    options = ["--entry-cid", "sha256:" + "d" * 64, "--span-offset", "9", "--span-limit", "32"]
+    for mode in (["--quote", "text"], ["--evaluation-summary", "frozen", "--lake-executable", "lake"]):
+        for option in (section, options[:2], options[2:4], options[4:]):
+            with pytest.raises(SystemExit):
+                pilot.main(common + mode + option)
+    for option in (["--insert-phrase", "shall"], ["--lake-executable", "lake"], section):
+        with pytest.raises(SystemExit):
+            pilot.main(common + section + option)
+    assert not calls
+    assert pilot.main(common + section + options) == 0
+    (args, kwargs), = calls
+    assert args == ("usc:us:1:2", common[1])
+    assert kwargs["partitions"] is token and kwargs["entry_cid"] == options[1]
+    assert kwargs["span_offset"] == 9 and kwargs["span_limit"] == 32
+    assert '"path": "checked"' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("offset,limit,cid", [(-1, 1, None), (True, 1, None), (0, False, None),
+                                                (0, 0, None), (0, 65, None), (1, 1, "alias")])
+def test_bad_section_parameters_are_refused_before_output(tmp_path, offset, limit, cid):
+    with pytest.raises(ValueError):
+        pilot.prepare_indexed_section_review("usc:us:1:2", tmp_path / "result", revision="a"*40,
+            release_root=tmp_path, partitions=object(), entry_cid=cid, span_offset=offset, span_limit=limit,
+            checkpoint="absent", checkpoint_sha256="b"*64, toolchain=TOOLCHAIN)
+    assert not (tmp_path / "result").exists()
+
+
+@pytest.mark.parametrize("mode", ["implicit", "alias", "explicit", "absent", "wrong_cid", "past_end",
+                                  "holdout", "wrong_legal_id", "reused_entry", "graph_scope",
+                                  "physical_drift", "missing_alias", "misplaced_graph_node"])
+def test_indexed_section_replays_unambiguous_page_or_stops(tmp_path, monkeypatch, mode):
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_uscode_inventory import _build, _release, _row
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_source_partitions import _parts, _only_split
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import ArtifactDescriptor
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_uscode_import import read_corpus_shard
+
+    source, prediction = example()
+    root = tmp_path / "release"
+    rows = [_row(1, text="Café. " + source["source_text"] + " Further text.")]
+    if mode in ("alias", "explicit", "missing_alias", "reused_entry"):
+        rows.append(_row(2, legal_id="usc:us:5:1", section="1"))
+    fixture = _release(root, [rows])
+    release = fixture.release
+    parts = _parts(_build(fixture), policy=_only_split("train"))
+    shard, = release.corpus_shards
+    physical = root / shard.relative_path
+    physical.parent.mkdir(parents=True)
+    physical.write_bytes(fixture.resolve(shard.reference).read_bytes())
+    records = read_corpus_shard(release, shard.relative_path, resolver=fixture.resolve).records
+    pin = ArtifactDescriptor("manifest.json", release.manifest_reference["bytes"], release.manifest_reference["sha256"])
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+    section_id = "usc:us:5:1"
+    cid = rows[0]["entry_cid"]
+
+    def lookup(ids, **kw):
+        assert ids == [section_id]
+        assert kw["with_graph"] and kw["train_partitions"] is parts and kw["release_root"] == root
+        hits = []
+        for record in records:
+            hit = {k: getattr(record, k) for k in (
+                "entry_cid", "legal_id", "text", "text_sha256", "title", "section", "canonical_citation",
+                "record_sha256", "row_index", "release_point", "release_id")}
+            hit.update(retrieval_profile="uscode-direct-root/v1", retrieval_method="exact_legal_id",
+                       legal_id_occurrences=len(rows), shard=shard.relative_path, shard_sha256=shard.sha256)
+            hits.append(hit)
+        if mode == "absent":
+            hits.clear()
+        elif mode == "physical_drift":
+            physical.write_bytes(b"modified")
+        elif mode == "wrong_legal_id":
+            hits[0]["legal_id"] = "usc:us:5:2"
+        elif mode == "reused_entry":
+            hits[1] = dict(hits[0])
+        elif mode == "missing_alias":
+            hits.pop()
+        graph_id = "sha256:" + "3" * 64
+        return dict(schema="uscode-published-sections/v1", missing=[] if hits else ids,
+                    occurrences={section_id: len(hits)}, results=hits, release_id=release.release_id,
+                    graph={"section_nodes": {section_id: [graph_id]} if hits else {},
+                           "nodes": {graph_id: {"node_type": "section", "legal_id":
+                               "usc:us:5:2" if mode == "misplaced_graph_node" else section_id}} if hits else {},
+                           "context_complete": False, "source_occurrences_bound": False, "legal_authority": False,
+                           "proof_authority": False, "cited_legal_ids": [], "edges": []},
+                    cited_documents={}, manifest_sha256=pin.sha256,
+                    population=dict(split="holdout" if mode == "holdout" else "train",
+                        graph_policy="all" if mode == "graph_scope" else "selected_section_endpoints_only",
+                        semantic_isolation_verified=False, inventory_sha256=parts.inventory.sha256,
+                        partitions_sha256=parts.sha256),
+                    training_qualified=False, proof_authority=False, legal_authority=False)
+
+    def decode(texts, *unused):
+        assert texts == [source["source_text"]] and mode in ("implicit", "explicit")
+        return _inference_example([prediction])
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lookup)
+    monkeypatch.setattr(pilot, "_indexed_generation", decode)
+    output = tmp_path / "out"
+    entry = cid if mode == "explicit" else "sha256:" + "9" * 64 if mode == "wrong_cid" else None
+
+    def prepare():
+        return pilot.prepare_indexed_section_review(section_id, output, revision=release.revision, release_root=root,
+                   partitions=parts, entry_cid=entry, span_offset=3 if mode == "past_end" else 1, span_limit=1,
+                   checkpoint="unused", checkpoint_sha256="a"*64, toolchain=TOOLCHAIN)
+
+    if mode in ("holdout", "wrong_legal_id", "reused_entry", "graph_scope", "physical_drift",
+                "missing_alias", "misplaced_graph_node"):
+        with pytest.raises(ValueError):
+            prepare()
+        assert not (output / "summary.json").exists()
+        return
+    summary = pilot.evaluation.read(prepare())
+    assert summary["schema"] == "legal-uscode-local-section-review/v1"
+    assert summary["section"]["legal_id"] == section_id
+    assert not any(summary[k] for k in ("training_qualified", "admitted", "formalized", "backend_executed",
+                                        "lean_checked", "proof_authority", "legal_authority", "source_semantics_verified"))
+    if mode in ("implicit", "explicit"):
+        section = summary["section"]
+        assert section["status"] == "page" and section["selected_entry_cid"] == cid
+        assert section["next_span_offset"] == 2 and section["total_spans"] == 3
+        assert section["span_offset"] == 1 and section["span_count"] == 1
+        assert summary["candidate_count"] == 1 and len(summary["groups"]) == 1 and summary["inference_performed"]
+        actual, = pilot.evaluation.read(summary["verified"])["rows"]
+        assert actual["selector"]["entry_cid"] == cid and actual["char_start"] == 6 and actual["byte_start"] == 7
+        assert len(pilot.evaluation.read(summary["requests"])) == 3
+    else:
+        assert summary["section"]["status"] == {"alias": "ambiguous_entry", "absent": "missing_from_train",
+                "wrong_cid": "entry_not_found", "past_end": "no_span_at_offset"}[mode]
+        assert not summary["inference_performed"] and not summary["groups"] and not (output / "parents").exists()
+
+
+@pytest.mark.parametrize("cue,start,action", [
+    ("May", "issued prior to", "1,"),
+    ("MAY", "The board", "3RD"),
+    ("may", "The board", "2nd"),
+    ("May", "The board", "2001"),
+    ("May", "The board on 5", "received"),
+    ("May", "The board on the 4th day of", "received"),
+])
+def test_month_is_never_selected_as_a_permission_even_with_exact_pointers(cue, start, action):
+    # Regression from the layout diagnostic at 22 USC 1393. A perfect
+    # surface copy can assign May as a permission and 1, as the action.
+    source, prediction = example(text=f"The agency {start} {cue} {action} records.",
+                                 modality="P", cue=cue, action=action)
+    actor = "The agency " + start
+    prediction["canonical_ir"]["rules"][0]["actor"] = actor
+    prediction["span_diagnostics"]["facets"]["actor"].update(text=actor, char_end=len(actor))
+    with pytest.raises(pilot.Refusal, match="calendar"):
+        pilot.indexed_request_for_prediction(source, prediction, "a" * 64)
+    decisions, requests = pilot._indexed_decisions(
+        [dict(source, query_indices=[0])], _inference_example([prediction]), "a" * 64)
+    assert not requests and decisions[0]["status"] == "refused"
+    assert decisions[0]["reason"] == "calendar_month_not_modal_permission"
+
+
+@pytest.mark.parametrize("cue,modality", [("May", "P"), ("MAY", "P"), ("may", "P"), ("may not", "F")])
+def test_calendar_check_preserves_nondate_cues(cue, modality):
+    source, prediction = example(text=f"The agency {cue} retain records.", modality=modality, cue=cue)
+    assert pilot.indexed_request_for_prediction(source, prediction, "b"*64)["candidate"]["canonical_ir"] == prediction["canonical_ir"]
+
+
+@pytest.mark.parametrize("actor", ["A party under section 5", "Executors of the estate of Mayfield"])
+def test_ordinary_numbers_and_embedded_name_are_not_mistaken_for_months(actor):
+    text = actor + " may retain records."
+    source, prediction = example(text="The agency may retain records.", modality="P", cue="may")
+    delta = len(actor) - len("The agency")
+    source.update(source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+    prediction["source_sha256"] = source["source_sha256"]
+    facets = prediction["span_diagnostics"]["facets"]
+    facets["actor"].update(text=actor, char_end=len(actor))
+    prediction["canonical_ir"]["rules"][0]["actor"] = actor
+    trigger = prediction["grounding_diagnostics"]
+    for f in (trigger["trigger"], facets["action"], facets["object"]):
+        f["char_start"] += delta
+        f["char_end"] += delta
+    trigger["trigger_span"] = [x + delta for x in trigger["trigger_span"]]
+    assert pilot.indexed_request_for_prediction(source, prediction, "c"*64)["candidate"]["source_text"] == text
+
+
+def _ground_terms(cue="shall", operation="retain", *, suffix="records"):
+    """Only the emitted term and dictionary reach the reverse search."""
+    src, answer = example(text=f"The agency {cue} {operation} records.",
+                          cue=cue, modality=pilot.CUES[cue], action=operation)
+    if suffix != "records":
+        text = src["source_text"].replace("records.", suffix + ".")
+        src.update(source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+        answer["source_sha256"] = src["source_sha256"]
+        answer["canonical_ir"]["rules"][0]["object"] = suffix
+        answer["span_diagnostics"]["facets"]["object"].update(text=suffix, char_end=len(text)-1)
+    req = pilot.indexed_request_for_prediction(src, answer, "a"*64)
+    terms = []
+    for family in pilot.FAMILIES:
+        report = pilot.bridge.prepare_source_family(**req, family=family)
+        terms.append({"family": family, "lean_body": report["lean_body"], "symbol_table": report["symbol_table"]})
+    return terms
+
+
+@pytest.mark.parametrize("cue,possible", [
+    ("shall", ["must", "shall"]), ("must", ["must", "shall"]), ("may", ["may"]),
+    ("may not", ["must not", "shall not", "may not"]),
+])
+def test_inverse_quotes_use_exactly_the_declared_lexicon_for_the_ir(cue, possible):
+    terms = _ground_terms(cue)
+    assert pilot.ground_wording_options(terms) == [f"The agency {x} retain records." for x in possible]
+    if cue == "must":
+        assert terms == _ground_terms("shall")  # two wordings really are indistinguishable
+
+
+@pytest.mark.parametrize("issue", ["wrong_order", "partial", "extra", "source_hint", "body",
+                                   "dictionary", "disagreement", "composite", "duplicate"])
+def test_no_external_text_or_unchecked_family_can_choose_the_spelling(issue):
+    terms = _ground_terms()
+    if issue == "wrong_order":
+        terms.reverse()
+    elif issue == "partial":
+        terms.pop()
+    elif issue == "extra":
+        terms.append(terms[0])
+    elif issue == "source_hint":
+        terms[0]["source_text"] = "An expected quote."
+    elif issue == "body":
+        terms[1]["lean_body"] += "\n"
+    elif issue == "dictionary":
+        terms[0]["symbol_table"][0]["value"] = "modified"
+    elif issue == "disagreement":
+        terms[1] = _ground_terms(cue="may")[1]
+    elif issue == "duplicate":
+        terms[1] = terms[0]
+    else:
+        # Compose through the generic compiler in order to test the narrower inverse.
+        src, ans = example(text="The agency shall retain or destroy records.", action="retain or destroy")
+        req = pilot.request_for_prediction(src, ans, "model")
+        for term in terms:
+            report = pilot.bridge.prepare_source_family(**req, family=term["family"])
+            term.update(lean_body=report["lean_body"], symbol_table=report["symbol_table"])
+    with pytest.raises(ValueError):
+        pilot.ground_wording_options(terms)
+
+
+@pytest.mark.parametrize("scenario,expected", [
+    ("empty", "no_match"), ("one", "unique_span"), ("partial", "not_whole_span"),
+    ("two_copies", "multiple_alignments"), ("both", "multiple_alignments"),
+    ("one_and_partial", "multiple_alignments"), ("other_split", None),
+    ("mismatch", None), ("query_order", None), ("discarded_query", None), ("route", None), ("alias_conflict", None),
+])
+@pytest.mark.parametrize("guarded", [False, True])
+@pytest.mark.parametrize("shared", [False, True])
+def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_path, monkeypatch, scenario, expected,
+                                                                    guarded, shared):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    parts = SimpleNamespace(sha256="d"*64, inventory=SimpleNamespace(sha256="e"*64))
+    parts.entry_cids_for = lambda split: ("first", "second", "third")
+    revision = "b"*40
+    pin = SimpleNamespace(sha256="a"*64)
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+    calls = []
+
+    expected_quotes = (["The agency " + cue + " retain the records" + sep + "if the agency agrees."
+                        for cue in ("must", "shall") for sep in (" ", ", ")] if guarded else
+                       ["The agency must retain records.", "The agency shall retain records."])
+
+    def search(quotes, **options):
+        assert options["revision"] == revision and options["train_partitions"] is parts
+        assert options["release_root"] == tmp_path and options["locate_spans"] is True
+        assert options.get("shared_scan", False) is shared
+        assert "insert_phrases" not in options
+        assert list(quotes) == expected_quotes
+        calls.append(quotes)
+        locs, queries = [], []
+        for i, text in enumerate(quotes):
+            hits = (0 if i > 1 or scenario == "empty" or i == 1 and scenario not in {"both", "one_and_partial", "alias_conflict"}
+                    else 2 if scenario == "two_copies" else 1)
+            status = ("no_match" if not hits else "multiple_alignments" if hits > 1 else
+                      "not_whole_span" if scenario == "partial" or i and scenario == "one_and_partial" else "unique_span")
+            selector = span = None
+            if status == "unique_span":
+                h = hashlib.sha256(text.encode()).hexdigest()
+                key = "6"*64 if scenario == "alias_conflict" else h
+                selector = {"source_span_id": "uscode-span-" + key, "entry_cid": "sha256:" + "7"*64,
+                            "source_text_sha256": h, "shard_sha256": "9"*64, "coordinate_report_sha256": "a"*64}
+                span = {"source_span_id": selector["source_span_id"], "source_text_sha256": h,
+                        "source_text": "wrong" if scenario == "mismatch" else text}
+            locs.append(dict(query_index=i, alignments=hits, status=status, selector=selector, source_span=span))
+            queries.append(dict(quote=text, occurrences=hits, quote_sha256=hashlib.sha256(text.encode()).hexdigest()))
+        if scenario == "query_order":
+            queries.reverse()
+        elif scenario == "discarded_query":
+            locs.pop()
+        page = dict(schema="uscode-published-quotes/v1", normalization="identity",
+                    fetch_trace={"verification_state": "verified", "route_justified": scenario != "route"},
+                    queries=queries, quote_locations=locs, manifest_sha256=pin.sha256,
+                    match_count=sum(q["occurrences"] for q in queries),
+                    population=dict(inventory_sha256=parts.inventory.sha256, partitions_sha256=parts.sha256,
+                                    split="test" if scenario == "other_split" else "train"),
+                    release_id=f"hf:justicedao/ipfs_uscode@{revision}#manifest-sha256:{pin.sha256}",
+                    training_qualified=False, legal_authority=False, proof_authority=False)
+
+        if shared:
+            digest = pilot._digest([q["quote_sha256"] for q in queries])
+            page.update(document_count=3, shared_scan=dict(
+                schema="uscode-shared-literal-scan/v1", query_digests_sha256=digest,
+                population_rows=3, possible_pairs=3*len(quotes), exact_checks=4,
+                filtered_pairs=3*len(quotes)-4))
+            page["fetch_trace"]["files"] = [dict(verified=True, route=dict(
+                family="corpus", reason="replay", keys=[digest]))]
+        return page
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", search)
+    options = dict(release_root=tmp_path, partitions=parts, revision=revision, shared_scan=shared)
+    if guarded:
+        recover = pilot.recover_guarded_wording
+        terms = [_guard_terms("if", "shall"), _guard_terms("if", "must", comma=True)]
+    else:
+        recover = pilot.recover_indexed_wording
+        terms = [_ground_terms("shall"), _ground_terms("must")]
+    if shared and scenario == "one":
+        terms *= 33  # 66 term sets, still only one query per distinct wording
+    if expected is None:
+        with pytest.raises(ValueError):
+            recover(terms, **options)
+        return
+    answer = recover(terms, **options)
+    assert len(calls) == 1 and answer["unique_queries"] == len(expected_quotes)
+    assert len(answer["rows"]) == len(terms) and len(answer["traces"]) == 1
+    assert ("shared_scan" in answer["traces"][0]) is shared
+    if shared:
+        assert answer["traces"][0]["shared_scan"]["possible_pairs"] == 3*len(expected_quotes)
+    assert answer["rows"][0] == answer["rows"][1]
+    for row in answer["rows"]:
+        assert row["status"] == expected and row["terms_sha256"] == pilot._digest(terms[0])
+        if expected == "unique_span":
+            assert row["text"] == expected_quotes[0] and row["selector"]["source_span_id"]
+        else:
+            assert row["text"] is None and row["selector"] is None
+    assert answer["index_accessed"] and not answer["source_withheld"]
+    assert not any(answer[k] for k in ("proof_authority", "legal_authority", "formalized", "training_qualified",
+                                       "semantic_acceptance", "lean_checked", "model_executed"))
+
+
+def test_wording_splits_by_actual_wire_limit_and_deduplicates_at_request_level():
+    q = ["ab" + str(i) for i in range(71)]
+    assert list(pilot._wording_batches(q)) == [q[:64], q[64:]]
+    values = [("ç" * 1980) + str(i) for i in range(21)]
+    assert list(pilot._wording_batches(values)) == [values[:16], values[16:]]
+    with pytest.raises(ValueError):
+        list(pilot._wording_batches(["ç"*2049]))
+
+
+def test_wording_legacy_mode_is_not_an_index_query(tmp_path):
+    with pytest.raises(SystemExit):
+        pilot.main(["--evaluation-summary", "frozen", "--lake-executable", "lake", "--recover-wording",
+                    "--output", str(tmp_path), "--toolchain", TOOLCHAIN])
+
+
+@pytest.mark.parametrize("mode", ["terms", "wrong_body", "wrong_table", "changed_file"])
+def test_review_wording_transfers_only_body_and_table_from_matching_comparisons(mode, tmp_path, monkeypatch):
+    src, answer = example()
+    req = pilot.indexed_request_for_prediction(src, answer, "a"*64)
+    requests = [dict(req, family=f) for f in pilot.FAMILIES]
+    groups = pilot._indexed_comparisons(tmp_path, requests, TOOLCHAIN)
+    calls = []
+
+    def recover(triples, *, release_root, revision, partitions):
+        assert release_root is tmp_path and revision == "b"*40 and partitions is token
+        assert triples == [_ground_terms()]
+        calls.append(triples)
+        return {"rows": [{"status": "no_match"}]}
+
+    token = object()
+    monkeypatch.setattr(pilot, "recover_indexed_wording", recover)
+    local = dict(release_root=tmp_path, revision="b"*40)
+
+    if mode == "terms":
+        result = pilot._review_wording(tmp_path, requests, groups, local, token)
+        assert result["counts"] == {"no_match": 1}
+        assert pilot.evaluation.read(result["terms"]) == calls[0] and len(calls) == 1
+        assert pilot.evaluation.read(result["answer"]) == {"rows": [{"status": "no_match"}]}
+    else:
+        if mode == "changed_file":
+            (tmp_path / "comparison-000.lean").write_text("replacement")
+        else:
+            report = pilot.evaluation.read(groups[0]["report"])
+            key = "body_sha256" if mode == "wrong_body" else "bridge_sha256"
+            report["comparisons"][0]["families"][1][key] = "1"*64
+            groups[0]["report"] = pilot.evaluation.write(tmp_path / "modified.json", report)
+        with pytest.raises(ValueError, match="wording"):
+            pilot._review_wording(tmp_path, requests, groups, local, token)
+        assert not calls and not (tmp_path / "terms.json").exists()
+
+
+@pytest.mark.parametrize("option", ["--quote", "--legal-id"])
+def test_recovery_enabled_only_on_explicit_flag(tmp_path, monkeypatch, option):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+    monkeypatch.setattr(cli, "_load_train_split", lambda *_: object())
+    args = [option, "x", "--output", str(tmp_path), "--toolchain", TOOLCHAIN, "--graphrag-root", str(tmp_path),
+            "--train-split", "a", "1"*64, "b", "2"*64, "--graphrag-revision", "3"*40,
+            "--grounded-checkpoint", "model", "4"*64]
+    mode = "prepare_indexed_review" if option == "--quote" else "prepare_indexed_section_review"
+    flags = []
+    monkeypatch.setattr(pilot, mode, lambda *_, **options: flags.append(options["recover_wording"]) or {})
+    assert pilot.main(args) == 0
+    assert pilot.main(args + ["--recover-wording"]) == 0
+    assert flags == [False, True]
+
+
+@pytest.mark.parametrize("operation,object_,reason", [
+    ("never", "retain records", "negation"),
+    ("not", "retain records", "negation"),
+    ("1,", "1934 records", "calendar"),
+    ("retain", "records when it must act", "ambiguous"),
+])
+def test_external_ground_terms_cannot_bypass_reviewer_cue_checks(operation, object_, reason):
+    # The generic family emitter permits arbitrary content-addressed
+    # constants. The inverse index profile is deliberately narrower.
+    src, ans = example(text="The agency may retain records.", cue="may", modality="P")
+    candidate = pilot.indexed_request_for_prediction(src, ans, "c"*64)
+    src_text = "The agency may " + operation + " " + object_ + "."
+    candidate["candidate"].update(source_text=src_text, source_sha256=hashlib.sha256(src_text.encode()).hexdigest())
+    rule = candidate["candidate"]["canonical_ir"]["rules"][0]
+    rule.update(action=operation, object=object_)
+    interpretation = pilot.bridge.interpretation_skeleton(candidate["candidate"])
+    interpretation.update(activation_scope=pilot.bridge.ACTIVATION_SCOPE, exception_scope=pilot.bridge.EXCEPTION_SCOPE)
+    candidate["interpretation"] = interpretation
+    binding = candidate["occurrence_bindings"][0]
+    binding.update(source_text=src_text, end_char=len(src_text))
+    start = len("The agency may ")
+    for name, value in (("action", operation), ("object", object_)):
+        binding["facets"][name].update(start_char=start, end_char=start+len(value), source_text=value, canonical_value=value)
+        start += len(value) + 1
+    terms = []
+    for family in pilot.FAMILIES:
+        report = pilot.bridge.prepare_source_family(**candidate, family=family)
+        terms.append({k: report[k] for k in ("family", "lean_body", "symbol_table")})
+    with pytest.raises(ValueError, match=reason):
+        pilot.ground_wording_options(terms)
+
+
+@pytest.mark.parametrize("actor,suffix", [
+    ("The last Monday in", "is Memorial Day"),
+    ("The third Friday of", "as National Transportation Week"),
+    ("The term ends in the following", "or June"),
+    ("Officials in", "or June of any year"),
+    ("The second Sunday in", "is Mother’s Day"),
+    ("The fourth Tuesday of", "and September"),
+])
+def test_calendar_may_without_day_number(actor, suffix):
+    text = f"{actor} May {suffix}."
+    with pytest.raises(pilot.Refusal, match="calendar_month"):
+        pilot._validate_literal_cue(text, len(actor) + 1, len(actor) + 4, "P")
+
+
+@pytest.mark.parametrize("actor,suffix", [
+    ("The agency", "issue guidelines in June"),
+    ("The agency on Monday", "issue records"),
+    ("The council of Mayfield", "schedule its own meetings"),
+    ("The board", "and should release additional notices"),
+])
+def test_calendar_context_needs_a_real_date_pattern(actor, suffix):
+    text = f"{actor} may {suffix}."
+    pilot._validate_literal_cue(text, len(actor) + 1, len(actor) + 4, "P")
+
+
+def _literal_prediction(actor, cue, action, remainder):
+    s = f"{actor} {cue} {action} {remainder}."
+    src, pred = example()
+    src.update(source_text=s, source_sha256=hashlib.sha256(s.encode()).hexdigest())
+    pred["source_sha256"] = src["source_sha256"]
+    pred["canonical_ir"]["rules"][0].update(actor=actor, modality=pilot.CUES[cue.lower()],
+                                            action=action, object=remainder)
+    trigger = pred["grounding_diagnostics"]
+    i = 0
+    for field, value in [("actor", actor), ("modality", cue), ("action", action), ("object", remainder)]:
+        if field == "modality":
+            trigger["trigger"].update(text=value, char_start=i, char_end=i+len(value))
+            trigger.update(trigger_text=value, trigger_span=[i, i+len(value)])
+        else:
+            pred["span_diagnostics"]["facets"][field].update(text=value, char_start=i, char_end=i+len(value))
+        i += len(value) + 1
+    return src, pred
+
+
+@pytest.mark.parametrize("actor,cue,action,rest,reason", [
+    ("(b) When Compensation", "May", "Be", "Accepted .—\nSubsection (a) does not prevent use", "heading"),
+    ("Statements which", "may", "be", "filed.—\nThe court hears the application", "heading"),
+    ("(l)", "May", "make", "such loans and advances", "continuation"),
+    ("The Corporation—\n(a)", "Shall", "have", "succession in its name", "continuation"),
+    ("The following conditions apply or\n(2)(i)", "may", "be", "lawfully distributed", "continuation"),
+    ("Whoever acts as described—", "Shall", "be", "fined as provided", "continuation"),
+    ("Conduct subject to a fine—", "shall", "be", "reported", "continuation"),
+])
+def test_indexed_profile_withholds_headings_and_dependent_list_items(actor, cue, action, rest, reason):
+    src, pred = _literal_prediction(actor, cue, action, rest)
+    req = pilot.request_for_prediction(src, pred, "diagnostic")
+    with pytest.raises(pilot.Refusal, match=reason):
+        pilot.indexed_request_for_prediction(src, pred, "a"*64)
+    terms = []
+    for family in pilot.FAMILIES:
+        report = pilot.bridge.prepare_source_family(**req, family=family)
+        terms.append({k: report[k] for k in ("family", "lean_body", "symbol_table")})
+    with pytest.raises(pilot.Refusal, match=reason):
+        pilot.ground_wording_options(terms)
+
+
+@pytest.mark.parametrize("actor", ["(l) The Corporation", "Reports .—\n(a) The agency", "The person in paragraph (3)"])
+def test_indexed_context_check_does_not_drop_every_paragraph_marker(actor):
+    src, pred = _literal_prediction(actor, "may", "file", "a report")
+    req = pilot.indexed_request_for_prediction(src, pred, "a"*64)
+    assert req["candidate"]["source_text"] == src["source_text"]
+
+
+@pytest.mark.parametrize("word,field", [("if", "conditions"), ("unless", "exceptions")])
+@pytest.mark.parametrize("separator", [" ", ", "])
+@pytest.mark.parametrize("cue", ["may", "must", "shall", "must not", "shall not", "may not"])
+def test_trailing_guard_lens_copies_unicode_literal_and_preserves_delimiter(word, field, separator, cue):
+    actor, action, obj, payload = "The café", "retain", "the résumé", "the agent consents"
+    text = actor + " " + cue + " " + action + " " + obj + separator + word + " " + payload + "."
+    value = pilot.trailing_guard_positions(text)
+    assert set(value) == {"actor", "modality", "action", "object", "guard", "field", "marker", "separator"}
+    assert (value["field"], value["separator"]) == (field, separator)
+    assert [text[slice(*value[k])] for k in ("actor", "modality", "action", "object", "marker", "guard")] == [
+        actor, cue, action, obj, word, payload]
+
+
+@pytest.mark.parametrize("text", [
+    "The agency shall file records.",
+    "The agency shall file records except when the auditor objects.",
+    "The agency shall file records if licensed unless the judge objects.",
+    "The agency shall file records if licensed or if exempt.",
+    "If licensed, the agency shall file records.",
+    "The agency shall, if qualified, file records.",
+    "The agency shall file records only if the court orders.",
+    "The agency shall file records only, if the court orders.",
+    "The agency shall file records if and only if the court orders.",
+    "The agency shall file records even if the court disagrees.",
+    "The agency shall file records as if the court agreed.",
+    "The agency shall file records unless and until the court agrees.",
+    "The agency shall determine if the court agrees.",
+    "The agency shall determine eligibility if the court agrees, unless directed otherwise.",
+    "The agency shall file records subject to approval if requested by counsel.",
+    "The agency shall file records if the agent must consent.",
+    "The agency shall file records unless within 30 days.",
+    "The agency shall file records if always.",
+    "The agency shall file records if  the clerk consents.",
+    "The agency shall file records,  if the clerk consents.",
+    "The agency shall file records , if the clerk consents.",
+    "The agency shall file records if the clerk consents .",
+    "The agency shall file records if .",
+    "The agency shall file records unless—the court objects.",
+    "The agency shall file records if the clerk agrees; the client decides.",
+    "The agency shall file records if the clerk agrees. The judge dissents.",
+    "The agency shall file records under , if required by law.",
+    "The agency shall file records IF the clerk agrees.",
+    "No agency shall file records if the clerk consents.",
+    "The agency shall not only file records if the clerk consents.",
+    "(i) shall file records if the clerk consents.",
+    "The agency shall file records if the clerk consents",
+    "The agency shall file records if the clerk consents..",
+    "The agency shall file records, provided, if the clerk consents.",
+    "The agency shall file records if the clerk consents provided, application is timely.",
+    "The agency shall file records if the clerk consents\tto it.",
+    "The agency shall file records if the clerk consents\u2028to it.",
+    "The agency shall file records if the clerk consents\0to it.",
+    "The meeting on May 2, 2018 if authorized by law.",
+    "Fees May Apply .—\nThe agency applies fees if the court agrees.",
+    0, None, "", pytest.param("x" * 16385, id="over-size"),
+])
+def test_trailing_guard_lens_withholds_incomplete_or_competing_context(text):
+    with pytest.raises(pilot.Refusal):
+        pilot.trailing_guard_positions(text)
+
+
+def _guard_prediction(word="if", cue="shall", payload="the agency agrees", *, comma=False, actor="The agency"):
+    main = "the records"
+    body = main + (", " if comma else " ") + word + " " + payload
+    src, pred = _literal_prediction(actor, cue, "retain", body)
+    name = "conditions" if word == "if" else "exceptions"
+    pred["canonical_ir"]["rules"][0].update({"object": main, name: [payload]})
+    diagnostics = pred["span_diagnostics"]["facets"]
+    diagnostics["object"].update(char_end=diagnostics["object"]["char_start"] + len(main), text=main)
+    start = len(src["source_text"]) - 1 - len(payload)
+    diagnostics[name].update(char_start=start, char_end=start + len(payload), text=payload, present=True)
+    return src, pred
+
+
+@pytest.mark.parametrize("word,field", [("if", "conditions"), ("unless", "exceptions")])
+@pytest.mark.parametrize("cue", ["may", "shall not", "must"])
+@pytest.mark.parametrize("comma", [False, True])
+def test_guarded_index_request_is_opt_in_and_all_facet_pointers_match(word, field, cue, comma):
+    src, pred = _guard_prediction(word, cue, "l’agent reçoit l’offre", comma=comma)
+    before = deepcopy((src, pred))
+    for fn in (pilot.request_for_prediction, pilot.indexed_request_for_prediction):
+        with pytest.raises(pilot.Refusal, match="unreviewed_qualifier"):
+            fn(src, pred, "c"*64)
+    bound = pilot.indexed_guard_request_for_prediction(src, pred, "c"*64)
+    assert (src, pred) == before and bound["candidate"]["canonical_ir"] == pred["canonical_ir"]
+    rule = pred["canonical_ir"]["rules"][0]
+    literal = rule[field][0]
+    declaration = bound["interpretation"]["rules"][0]
+    assert declaration[field] == [{"literal": literal, "expression": pilot.bridge.literal_guard_expression(literal)}]
+    assert bound["interpretation"]["activation_scope"] == pilot.bridge.ACTIVATION_SCOPE
+    assert bound["interpretation"]["exception_scope"] == pilot.bridge.EXCEPTION_SCOPE
+    occurrence, = bound["occurrence_bindings"]
+    span, = occurrence["facets"][field]
+    assert literal == span["canonical_value"] == src["source_text"][span["start_char"]:span["end_char"]]
+    for family in ("deontic_fol", "tdfol"):
+        answer = pilot.bridge.prepare_source_family(**bound, family=family)
+        assert not answer["source_semantics_verified"] and not answer["formalized"]
+        assert pilot.bridge.read_literal_guard_lean_rule(
+            answer["lean_body"], family=family, symbol_table=answer["symbol_table"]
+        ).to_dict() == pred["canonical_ir"]
+    with pytest.raises(ValueError):
+        pilot.bridge.prepare_source_family(**bound, family="dcec")
+
+
+@pytest.mark.parametrize("change", [
+    "drop", "move", "add", "calendar", "wrong_position", "other_occurrence", "swap_actor",
+    "literal", "wrong_type", "overlap", "gap", "whole", "abstain", "unmarked",
+    "swap_modality", "disabled", "wrong_source", "missing_diagnostic", "wrong_absence",
+])
+def test_guarded_index_never_invents_a_payload_or_repairs_the_predicted_span(change):
+    src, pred = _guard_prediction("unless", payload="the records")
+    rule = pred["canonical_ir"]["rules"][0]
+    facets = pred["span_diagnostics"]["facets"]
+    if change == "drop":
+        rule["exceptions"] = []
+        facets["exceptions"] = deepcopy(facets["conditions"])
+    elif change == "move":
+        rule["conditions"], rule["exceptions"] = rule["exceptions"], []
+        facets["conditions"], facets["exceptions"] = facets["exceptions"], facets["conditions"]
+    elif change == "add":
+        rule["conditions"] = ["the records"]
+        facets["conditions"] = deepcopy(facets["exceptions"])
+    elif change == "calendar":
+        rule["temporal"] = ["the records"]
+        facets["temporal"] = deepcopy(facets["exceptions"])
+    elif change == "wrong_position":
+        facets["exceptions"]["char_start"] += 1
+    elif change == "other_occurrence":
+        facets["exceptions"] = deepcopy(facets["object"])
+    elif change == "swap_actor":
+        facets["actor"] = deepcopy(facets["exceptions"])
+        rule["actor"] = "the records"
+    elif change == "literal":
+        rule["exceptions"] = ["some records"]
+    elif change == "wrong_type":
+        rule["exceptions"] = "the records"
+    elif change == "overlap":
+        facets["object"] = deepcopy(facets["exceptions"])
+    elif change == "gap":
+        rule["object"] = "records"
+        facets["object"].update(text="records", char_start=facets["object"]["char_start"]+4)
+    elif change == "whole":
+        src, pred = _literal_prediction("The agency", "shall", "retain", "the records unless the records")
+    elif change == "unmarked":
+        src, pred = example()
+    elif change == "abstain":
+        pred["status"] = "abstained"
+    elif change == "swap_modality":
+        rule["modality"] = "P"
+    elif change == "disabled":
+        pred["grounding_diagnostics"]["trigger_residual_enabled"] = False
+    elif change == "wrong_source":
+        src["source_sha256"] = "0"*64
+    elif change == "missing_diagnostic":
+        del facets["exceptions"]
+    elif change == "wrong_absence":
+        facets["temporal"]["present"] = True
+    before = deepcopy((src, pred))
+    with pytest.raises(pilot.Refusal):
+        pilot.indexed_guard_request_for_prediction(src, pred, "c"*64)
+    assert (src, pred) == before
+
+
+def _guard_terms(word="if", cue="shall", *, comma=False):
+    src, guess = _guard_prediction(word, cue, comma=comma)
+    bound = pilot.indexed_guard_request_for_prediction(src, guess, "c"*64)
+    return [_as_term(pilot.bridge.prepare_source_family(**bound, family=f)) for f in ("deontic_fol", "tdfol")]
+
+
+def _as_term(report):
+    return {k: report[k] for k in ("family", "lean_body", "symbol_table")}
+
+
+@pytest.mark.parametrize("word", ["if", "unless"])
+@pytest.mark.parametrize("cue,choices", [
+    ("shall", ["must", "shall"]), ("may", ["may"]), ("must not", ["must not", "shall not", "may not"]),
+])
+def test_guard_inverse_enumerates_every_cue_and_comma_without_position_hints(word, cue, choices):
+    terms = _guard_terms(word, cue)
+    assert _guard_terms(word, cue, comma=True) == terms
+    assert pilot.guard_wording_options(terms) == [
+        f"The agency {option} retain the records{sep}{word} the agency agrees."
+        for option in choices for sep in (" ", ", ")]
+    with pytest.raises(ValueError):
+        pilot.ground_wording_options(terms)
+
+
+@pytest.mark.parametrize("change", ["first", "order", "polarity", "duplicate", "extra", "family",
+                                     "empty", "nonliteral", "source", "ground"])
+def test_guard_inverse_refuses_wrong_or_disagreeing_terms(change):
+    terms = _guard_terms()
+    if change == "first":
+        terms.pop()
+    elif change == "order":
+        terms.reverse()
+    elif change == "polarity":
+        terms[1] = _guard_terms("unless")[1]
+    elif change == "duplicate":
+        terms[1] = terms[0]
+    elif change == "extra":
+        terms.append(_ground_terms()[-1])
+    elif change == "family":
+        terms[1]["family"] = "dcec"
+    elif change == "empty":
+        terms.clear()
+    elif change == "nonliteral":
+        terms[0]["symbol_table"][0]["value"] = "new payload"
+    elif change == "source":
+        terms[0]["source_id"] = "explicit clue"
+    elif change == "ground":
+        terms = _ground_terms()[:2]
+    with pytest.raises(ValueError):
+        pilot.guard_wording_options(terms)
+
+
+def test_guard_pair_preserves_all_input_positions_and_legacy_path(tmp_path, monkeypatch):
+    examples = [_guard_prediction("unless", "shall", comma=True),
+                _literal_prediction("The agency", "must", "retain", "the records unless the agency agrees"),
+                example(), _guard_prediction("if", "may")]
+    src = [dict(s, query_indices=[i], id=f"source-{i}") for i, (s, _) in enumerate(examples)]
+    frozen = _inference_example([v for _, v in examples])
+    legacy, orig = pilot._indexed_decisions(src, frozen, "a"*64)
+    assert [r["status"] for r in legacy] == ["refused", "surface_only", "surface_only", "refused"]
+    assert len(orig) == 6
+    decisions, rows = pilot._indexed_decisions(src, frozen, "a"*64, trailing_guard=True)
+    assert [r["source_id"] for r in decisions] == [s["id"] for s in src]
+    assert [r["status"] for r in decisions] == ["surface_only", "refused", "refused", "surface_only"]
+    assert [r["family"] for r in rows] == ["deontic_fol", "tdfol"]*2
+    groups = pilot._indexed_comparisons(tmp_path, rows, TOOLCHAIN, trailing_guard=True)
+    assert len(groups) == 1 and groups[0]["request_count"] == 4
+    report = pilot.evaluation.read(groups[0]["report"])
+    assert [c["guard_field"] for c in report["comparisons"]] == ["exceptions", "conditions"]
+    seen = []
+    def recovery(pairs, **kwargs):
+        seen.extend(pairs)
+        return {"rows": [{"status": "no_match"} for _ in pairs]}
+    monkeypatch.setattr(pilot, "recover_guarded_wording", recovery)
+    answer = pilot._review_wording(tmp_path, rows, groups, {"release_root": tmp_path, "revision": "b"*40},
+                                   object(), trailing_guard=True)
+    assert answer["counts"] == {"no_match": 2}
+    assert seen == [_guard_terms("unless", "shall"), _guard_terms("if", "may")]
+
+
+@pytest.mark.parametrize("which", ["--quote", "--legal-id"])
+def test_guard_argument_is_an_explicit_local_option(tmp_path, monkeypatch, which):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+    monkeypatch.setattr(cli, "_load_train_split", lambda *_: object())
+    flags = []
+    fn = "prepare_indexed_review" if which == "--quote" else "prepare_indexed_section_review"
+    monkeypatch.setattr(pilot, fn, lambda *_, **kw: flags.append((kw["trailing_guard"], kw["recover_wording"])) or {})
+    common = ["--output", str(tmp_path), "--toolchain", TOOLCHAIN]
+    args = common + [which, "x", "--graphrag-root", str(tmp_path), "--train-split", "a", "1"*64, "b",
+                     "2"*64, "--graphrag-revision", "3"*40, "--grounded-checkpoint", "x", "4"*64]
+    assert pilot.main(args) == 0
+    assert pilot.main(args + ["--trailing-guard"]) == 0
+    assert pilot.main(args + ["--trailing-guard", "--recover-wording"]) == 0
+    assert flags == [(False, False), (True, False), (True, True)]
+    with pytest.raises(SystemExit):
+        pilot.main(common + ["--evaluation-summary", "x", "--lake-executable", "lake", "--trailing-guard"])
+
+
+@pytest.mark.parametrize("unexpected", [1, 0, None, "false", object()])
+@pytest.mark.parametrize("section", [True, False])
+def test_guard_input_is_strict_boolean_before_output(tmp_path, unexpected, section):
+    mode = pilot.prepare_indexed_section_review if section else pilot.prepare_indexed_review
+    with pytest.raises(pilot.Refusal, match="guard_flag"):
+        mode("x", tmp_path / "out", revision="b"*40, release_root=tmp_path, partitions=None,
+             checkpoint=None, checkpoint_sha256="c"*64, toolchain=TOOLCHAIN, trailing_guard=unexpected)
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("payload", [
+    "any, who is ordered to pay",
+    "any, and suggest actions",
+    "necessary, identifying the sensitivity",
+    "appropriate, options to consider",
+    "applicable, on the cost",
+    "relevant, that contained in a report",
+    "ordered, during the hearing",  # also screened for time
+    "sûr, les documents sont rendus",
+])
+@pytest.mark.parametrize("word", ["if", "unless"])
+@pytest.mark.parametrize("comma", [True, False])
+def test_single_guard_requires_review_of_a_possible_interruption(payload, word, comma):
+    src, pred = _guard_prediction(word=word, payload=payload, comma=comma)
+    before = deepcopy((src, pred))
+    reason = "clock_profile" if "during" in payload else "interrupted_guard"
+    with pytest.raises(pilot.Refusal, match=reason):
+        pilot.trailing_guard_positions(src["source_text"])
+    with pytest.raises(pilot.Refusal, match=reason):
+        pilot.indexed_guard_request_for_prediction(src, pred, "b"*64)
+    assert (src, pred) == before
+
+
+@pytest.mark.parametrize("payload", [
+    "any applicant files a report",
+    "any of the parties makes a request",
+    "the agency approves, in writing",
+    "a rule applies",
+    "any records are found",
+    "otherwise provided by law",
+    "the claimant owes 5,000 dollars",
+])
+@pytest.mark.parametrize("word", ["if", "unless"])
+def test_single_guard_conservative_screen_keeps_longer_layouts(payload, word):
+    src, pred = _guard_prediction(word=word, payload=payload)
+    x, y = pilot.trailing_guard_positions(src["source_text"])["guard"]
+    assert src["source_text"][x:y] == payload
+    reply = pilot.indexed_guard_request_for_prediction(src, pred, "d"*64)
+    assert reply["candidate"]["canonical_ir"] == pred["canonical_ir"]
+
+
+
+@pytest.mark.parametrize("word", ["if", "unless"])
+@pytest.mark.parametrize("payload", [
+    "agreed to by the parties, restitution to other persons",
+    "that tax, fee, or payment applies",
+    "specifically waived, and from confiscation",
+])
+def test_guard_screen_withholds_delimited_attachment_but_retains_all_reverse_choices(word, payload):
+    src, pred = _guard_prediction(word=word, payload=payload, comma=True)
+    with pytest.raises(pilot.Refusal, match="guard_delimited"):
+        pilot.indexed_guard_request_for_prediction(src, pred, "a"*64)
+    alternate, alt_pred = _guard_prediction(word=word, payload=payload, comma=False)
+    request = pilot.indexed_guard_request_for_prediction(alternate, alt_pred, "a"*64)
+    terms = []
+    for family in pilot.GUARD_FAMILIES:
+        full = pilot.bridge.prepare_source_family(**dict(request, family=family))
+        terms.append({k: full[k] for k in ("family", "lean_body", "symbol_table")})
+    # Commas outside the guard are absent from the terms. Do not suppress a
+    # distinct real alignment and thereby make an ambiguous query look unique.
+    choices = pilot.guard_wording_options(terms)
+    assert src["source_text"] in choices and alternate["source_text"] in choices
+
+
+@pytest.mark.parametrize("payload", ["an amount exceeds 5,000 dollars", "any records are found"])
+def test_guard_delimiter_avoids_numeric_commas(payload):
+    src, pred = _guard_prediction(payload=payload, comma=True)
+    request = pilot.indexed_guard_request_for_prediction(src, pred, "a"*64)
+    assert request["candidate"]["source_text"] == src["source_text"]
+
+
+def _comparison_geometry():
+    span = {
+        "selector": {"source_span_id": "span", "entry_cid": "cid", "shard_sha256": "shard"},
+        "document_text_sha256": "doc", "record_sha256": "record", "shard": "part", "legal_id": "usc:us:1:1",
+        "row_index": 3, "split": "train", "char_start": 4, "char_end": 20, "byte_start": 6, "byte_end": 25,
+    }
+    view = {
+        "entry_cid": "cid", "shard_sha256": "shard", "text_sha256": "doc", "record_sha256": "record",
+        "shard": "part", "legal_id": "usc:us:1:1", "row_index": 3, "legal_id_occurrences": 1,
+        "sections": [{"status_attribute": None}], "gaps": [], "comparison": "matches_no_references",
+    }
+    return span, view
+
+
+@pytest.mark.parametrize("chars,byte_range,contact", [
+    ((0, 1), (0, 1), False), ((1, 4), (3, 6), True), ((4, 4), (6, 6), True),
+    ((6, 8), (9, 11), True), ((16, 16), (21, 21), True), ((19, 20), (24, 25), True),
+    ((20, 20), (25, 25), True), ((20, 21), (25, 26), True), ((21, 22), (26, 27), False),
+])
+def test_guard_comparison_respects_zero_width_and_touching_gaps(chars, byte_range, contact):
+    span, view = _comparison_geometry()
+    gap = dict(char_start=chars[0], char_end=chars[1], byte_start=byte_range[0], byte_end=byte_range[1])
+    view.update(comparison="matches_after_omitting_references_nonspace_only", gaps=[gap, dict(gap)])
+    before = deepcopy((span, view))
+    assert pilot._guard_reference_risk(span, view) == {
+        "source_id": "span", "contact_indices": [0, 1] if contact else [],
+        "review_reasons": ["reference_interval"] if contact else [],
+    }
+    assert (span, view) == before
+
+
+@pytest.mark.parametrize("field,value", [
+    ("char_start", -1), ("char_start", True), ("char_end", 3), ("char_end", 21.0),
+    ("byte_start", 4.), ("byte_start", 3), ("byte_end", None), ("byte_end", 21),
+])
+def test_guard_comparison_rejects_malformed_or_disagreeing_geometry(field, value):
+    span, view = _comparison_geometry()
+    span[field] = value
+    with pytest.raises(pilot.Refusal):
+        pilot._guard_reference_risk(span, view)
+
+
+@pytest.mark.parametrize("drift", ["entry_cid", "shard_sha256", "text_sha256", "record_sha256", "legal_id",
+                                   "row_index", "shard", "split", "contact"])
+def test_guard_comparison_binds_full_occurrence_and_contact(drift):
+    span, view = _comparison_geometry()
+    if drift == "split":
+        span[drift] = "other"
+    elif drift == "contact":
+        view["gaps"] = [dict(char_start=19, char_end=20, byte_start=28, byte_end=29)]
+    else:
+        view[drift] = "changed"
+    with pytest.raises(pilot.Refusal):
+        pilot._guard_reference_risk(span, view)
+
+
+@pytest.mark.parametrize("status", ["different_text", "no_section_in_view", "multiple_sections_in_view",
+                                    "matches_arbitrary", "", None])
+def test_guard_comparison_never_assumes_unknown_alignments_are_safe(status):
+    span, view = _comparison_geometry()
+    view["comparison"] = status
+    assert pilot._guard_reference_risk(span, view)["review_reasons"] == ["section_unaligned"]
+
+
+def test_guard_comparison_records_concurrent_risks_without_inserting_missing_text():
+    span, view = _comparison_geometry()
+    view.update(comparison="different_text", legal_id_occurrences=2,
+                sections=[{"status_attribute": "repealed"}],
+                gaps=[dict(char_start=6, char_end=6, byte_start=9, byte_end=9, value="not in the corpus")])
+    row = pilot._guard_reference_risk(span, view)
+    assert row["review_reasons"] == ["alias", "section_unaligned", "status_attribute", "reference_interval"]
+    assert "not in the corpus" not in str(row)
+
+
+def _candidate_screen():
+    s, d = _guard_prediction()
+    t, e = _guard_prediction("unless", "may")
+    u, v = _guard_prediction(actor="An officer")
+    for i, x in enumerate((s, t, u)):
+        x.update(id=f"case-{i}", query_indices=[i])
+    frozen = {"rows": [d, e, dict(v, status="abstained")], "checkpoint_sha256": "b"*64,
+              "schema": "source-grounded-span-inference/v1", "trigger_ablation": "none",
+              "target_access": False, "teacher_forcing": False, "training_executed": False, "model_state_unchanged": True}
+    decisions, requests = pilot._indexed_decisions([s, t, u], frozen, "b"*64, trailing_guard=True)
+    warnings = [dict(source_id=x["id"], review_reasons=["reference_interval"] if i != 1 else [])
+                for i, x in enumerate((s, t, u))]
+    return decisions, requests, warnings
+
+
+def test_guard_review_only_withholds_whole_pairs_and_keeps_original_refusals():
+    d, q, w = _candidate_screen()
+    before = deepcopy((d, q, w))
+    a, retained = pilot._withhold_guard_pairs(d, q, w)
+    assert retained == q[2:] and len(retained) == 2 and a[1:] == d[1:]
+    assert a[0]["reason"] == "separate_review/reference_interval" and "candidate_id" not in a[0]
+    assert a[-1]["reason"] == "decoder_did_not_produce_candidate"
+    assert (d, q, w) == before
+
+
+@pytest.mark.parametrize("drift", ["short", "order", "extra", "swap", "missing", "wrong", "caller", "source"])
+def test_guard_review_rejects_mismatched_predictions_even_for_withheld_rows(drift):
+    d, q, w = _candidate_screen()
+    if drift == "short":
+        w.pop()
+    elif drift == "order":
+        w.reverse()
+    elif drift == "extra":
+        q.extend(q[:2])
+    elif drift == "swap":
+        q[0], q[1] = q[1], q[0]
+    elif drift == "missing":
+        q.pop()
+    elif drift == "wrong":
+        d[0]["status"] = "ignored"
+    elif drift == "caller":
+        q[0]["candidate"]["candidate_id"] = "another"
+    elif drift == "source":
+        q[1]["candidate"]["source_sha256"] = "f"*64
+    with pytest.raises(pilot.Refusal):
+        pilot._withhold_guard_pairs(d, q, w)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("row_index", True), ("row_index", 3.0), ("legal_id_occurrences", True),
+    ("legal_id_occurrences", 1.0), ("legal_id_occurrences", 0),
+])
+def test_guard_comparison_disallows_numeric_aliases(field, value):
+    span, view = _comparison_geometry()
+    if value is True:
+        span["row_index"] = 1
+    view[field] = value
+    with pytest.raises(pilot.Refusal):
+        pilot._guard_reference_risk(span, view)
+
+
+@pytest.mark.parametrize("guard,data", [
+    (False, b"abc"), (True, b""), (True, bytearray(b"abc")), (True, b"123"), (True, b"abcd"),
+])
+def test_guard_archive_pin_checked_before_output_or_lookup(tmp_path, monkeypatch, guard, data):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "_HOUSE_COMPARISON_ARCHIVE", (3, pilot.hashlib.sha256(b"abc").hexdigest()))
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lambda *_a, **_kw: pytest.fail("unexpected lookup"))
+    with pytest.raises(pilot.Refusal, match="guard_archive"):
+        pilot.prepare_indexed_section_review(
+            "usc:us:1:1", tmp_path / "out", revision="b"*40, release_root=tmp_path, partitions=None,
+            checkpoint=None, checkpoint_sha256="a"*64, toolchain=TOOLCHAIN, trailing_guard=guard,
+            guard_archive=data)
+    assert not (tmp_path / "out").exists()
+
+
+def test_guard_archive_only_for_a_guarded_section_and_never_downloaded(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+
+    archive = tmp_path / "comparison.zip"
+    monkeypatch.setattr(ingest, "_HOUSE_COMPARISON_ARCHIVE", (3, pilot.hashlib.sha256(b"abc").hexdigest()))
+    monkeypatch.setattr(cli, "_load_train_split", lambda *_: object())
+    calls = []
+    monkeypatch.setattr(pilot, "prepare_indexed_section_review", lambda *a, **kw: calls.append((a, kw)) or {})
+    args = ["--output", str(tmp_path / "out"), "--toolchain", TOOLCHAIN,
+            "--graphrag-root", str(tmp_path), "--train-split", "a", "1"*64, "b", "2"*64,
+            "--graphrag-revision", "3"*40, "--grounded-checkpoint", "x", "4"*64, "--guard-uslm", str(archive)]
+    page = ["--legal-id", "usc:us:1:1", "--trailing-guard"]
+    with pytest.raises(SystemExit) as error:
+        pilot.main(args + page)
+    assert error.value.code == 2 and not calls
+    archive.write_bytes(b"abcXYZ")
+    for params in (page[:2], ["--quote", "x", "--trailing-guard"], ["--evaluation-summary", "x"]):
+        with pytest.raises(SystemExit) as error:
+            pilot.main(args + params)
+        assert error.value.code == 2
+    assert not calls and pilot.main(args + page) == 0
+    assert len(calls) == 1 and calls[0][0][0] == "usc:us:1:1" and calls[0][1]["trailing_guard"] is True
+    # Keep one byte beyond the expected length so an appended byte is detectable.
+    assert calls[0][1]["guard_archive"] == b"abcX"
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("variation", [
+    "single", "other_occurrence", "filtered", "unverified", "duplicate", "route", "cited",
+    "graph", "other_release", "wrong_entry", "unknown_selection", "wrong_occurrences",
+    "missing", "claim", "authority", "alias_count_drift", "coordinates", "hash", "edition",
+])
+def test_guard_archive_second_route_never_mixes_other_hits_or_inflates_scope(monkeypatch, variation):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    span, view = _comparison_geometry()
+    key = view["legal_id"]
+    release = "hf:demo#manifest-sha256:manifest"
+    local = {"repo_id": "demo", "revision": "r", "release_root": "release"}
+    info = {"legal_id": key, "selected_entry_cid": "wrong" if variation == "unknown_selection" else "cid"}
+    evidence = {"release_id": release, "rows": [span]}
+    multiple = variation in ("other_occurrence", "duplicate", "alias_count_drift")
+    n = 2 if multiple else 1
+    rows = [dict(legal_id=key, entry_cid="cid", release_id=release, legal_id_occurrences=n)]
+    if multiple:
+        rows.append(dict(rows[0], entry_cid="cid" if variation == "duplicate" else "other"))
+    view.update(legal_id_occurrences=1 if variation == "alias_count_drift" else n)
+    if variation == "wrong_entry":
+        span["selector"]["entry_cid"] = "different"
+    page = dict(schema="uscode-published-sections/v1", graph={} if variation == "graph" else None,
+                release_id=release + "_new" if variation == "other_release" else release, manifest_sha256="manifest",
+                results=rows, occurrences={key: 3 if variation == "wrong_occurrences" else n},
+                missing=[key] if variation == "missing" else [], cited_documents={"x": []} if variation == "cited" else {},
+                fetch_trace=dict(verification_state="partial" if variation == "unverified" else "verified",
+                                 route_justified=variation != "route"),
+                training_qualified=variation == "claim", legal_authority=False, proof_authority=False)
+    if variation == "filtered":
+        page.update(population={})
+    result = dict(schema="uscode-indexed-reference-comparison/v1", release_id=release, rows=[view],
+                  house_publication=ingest._HOUSE_PUBLICATION,
+                  house_archive_sha256="other" if variation == "hash" else ingest._HOUSE_COMPARISON_ARCHIVE[1],
+                  coordinate_system="bytes" if variation == "coordinates" else "indexed-text-half-open-codepoints-and-utf8-bytes",
+                  requires_review=True, edition_equivalence_verified=variation == "edition", source_text_replaced=False,
+                  training_qualified=False, admitted=False, formalized=False, proof_authority=variation == "authority")
+    log = []
+    before = deepcopy((info, evidence, page, result))
+
+    def direct(ids, **kw):
+        assert ids == [key] and kw == local
+        log.append("direct")
+        return page
+
+    def compare(selected, **kw):
+        assert selected == rows[:1] and kw == dict(release_id=release, house_archive=b"test")
+        log.append("comparison")
+        return result
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", direct)
+    monkeypatch.setattr(ingest, "compare_uscode_reference_views", compare)
+    if variation in ("single", "other_occurrence"):
+        record = pilot._guard_reference_observation(local, info, evidence, b"test")
+        assert record["source_comparison"] == result and record["fetch_trace"] == page["fetch_trace"]
+        assert record["positions"] == [dict(source_id="span", contact_indices=[], review_reasons=["alias"] if multiple else [])]
+        assert all(record[k] is False for k in ("training_qualified", "model_input_changed",
+                                               "source_text_replaced", "formalized", "legal_authority"))
+        assert log == ["direct", "comparison"]
+    else:
+        with pytest.raises(pilot.Refusal):
+            pilot._guard_reference_observation(local, info, evidence, b"test")
+    assert (info, evidence, page, result) == before
+
+
+def _guarded_three(word="if", cue="shall", *, comma=False):
+    src, pred = _guard_prediction(word, cue, comma=comma)
+    req = pilot.indexed_guard_request_for_prediction(src, pred, "c"*64)
+    return [_as_term(pilot.bridge.prepare_source_family(**req, family=f, dcec_literal_guard=f == "dcec"))
+            for f in pilot.FAMILIES]
+
+
+@pytest.mark.parametrize("word", ["if", "unless"])
+@pytest.mark.parametrize("cue", ["shall", "may", "must", "may not", "shall not", "must not"])
+def test_guarded_dcec_inverse_requires_three_exact_views_before_lookup(word, cue):
+    terms = _guarded_three(word, cue)
+    assert terms == _guarded_three(word, cue, comma=True)
+    assert pilot.guard_wording_options(terms, include_dcec=True) == pilot.guard_wording_options(terms[:2])
+    assert terms[:2] == _guard_terms(word, cue)
+    with pytest.raises(ValueError):
+        pilot.guard_wording_options(terms)
+    with pytest.raises(ValueError):
+        pilot.guard_wording_options(terms[:2], include_dcec=True)
+    with pytest.raises(ValueError):
+        pilot.ground_wording_options(terms)
+
+
+@pytest.mark.parametrize("fault", ["section_hint", "changed", "wrong_family", "sign", "modality", "order", "extra"])
+def test_changed_guarded_dcec_input_fails_before_reading_any_index(monkeypatch, fault):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **k: pytest.fail("lookup before full agreement"))
+    terms = _guarded_three("if", "shall")
+    if fault == "section_hint":
+        terms[-1]["source_id"] = "clue"
+    elif fault == "changed":
+        terms[-1]["symbol_table"][0]["value"] += "!"
+    elif fault == "wrong_family":
+        terms[-1] = terms[1]
+    elif fault == "sign":
+        terms[-1] = _guarded_three("unless")[-1]
+    elif fault == "modality":
+        terms[-1] = _guarded_three("if", "may")[-1]
+    elif fault == "order":
+        terms.reverse()
+    elif fault == "extra":
+        terms.extend(deepcopy(terms))
+    with pytest.raises(ValueError):
+        pilot.recover_guarded_wording([_guarded_three(), terms], release_root=object(), partitions=object(),
+                                      revision="f"*40, include_dcec=True)
+
+
+def test_guarded_dcec_comparison_only_extends_survivors_after_whole_pair_veto(tmp_path, monkeypatch):
+    d, q, w = _candidate_screen()
+    decision, retained = pilot._withhold_guard_pairs(d, q, w)
+    prior = deepcopy(retained)
+    triples = pilot._add_guarded_dcec(retained)
+    assert retained == prior and triples[:2] == prior and triples[2] == dict(prior[0], family="dcec")
+    assert [a["status"] for a in decision] == ["refused", "surface_only", "refused"]
+    groups = pilot._indexed_comparisons(tmp_path, triples, TOOLCHAIN, trailing_guard=True, include_dcec=True)
+    g, = groups
+    assert g["request_count"] == 3
+    doc = pilot.evaluation.read(g["report"])
+    assert pilot.gate.validate_literal_guard_comparison(doc, triples, toolchain=TOOLCHAIN, include_dcec=True)
+    seen = []
+    def recovery(views, **kw):
+        assert kw["include_dcec"] is True
+        seen.extend(views)
+        return {"rows": [{"status": "no_match"}]}
+    monkeypatch.setattr(pilot, "recover_guarded_wording", recovery)
+    out = pilot._review_wording(tmp_path, triples, groups, {"release_root": tmp_path, "revision": "b"*40},
+                                 object(), trailing_guard=True, include_dcec=True)
+    assert out["counts"] == {"no_match": 1} and seen == [_guarded_three("unless", "may")]
+    assert all(set(v) == {"family", "symbol_table", "lean_body"} for v in seen[0])
+
+
+@pytest.mark.parametrize("error", ["partial", "order", "family", "changed", "before"])
+def test_guarded_dcec_expansion_rejects_drift_even_if_no_model_runs(error):
+    _, q, _ = _candidate_screen()
+    q = deepcopy(q)
+    if error == "partial":
+        q.pop()
+    elif error == "order":
+        q.reverse()
+    elif error == "family":
+        q[1]["family"] = "dcec"
+    elif error == "changed":
+        q[1]["occurrence_bindings"] = []
+    else:
+        q[1] = q[3]
+    with pytest.raises(pilot.Refusal):
+        pilot._add_guarded_dcec(q)
+
+
+@pytest.mark.parametrize("which", ["--quote", "--legal-id"])
+def test_dcec_selection_requires_explicit_local_guard_mode(tmp_path, monkeypatch, which):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+    monkeypatch.setattr(cli, "_load_train_split", lambda *_: object())
+    calls = []
+    mode = "prepare_indexed_review" if which == "--quote" else "prepare_indexed_section_review"
+    monkeypatch.setattr(pilot, mode, lambda *a, **kw: calls.append(kw) or {})
+    common = ["--output", str(tmp_path), "--toolchain", TOOLCHAIN]
+    params = common + [which, "x", "--graphrag-root", str(tmp_path), "--train-split", "a", "1"*64, "b",
+                       "2"*64, "--graphrag-revision", "3"*40, "--grounded-checkpoint", "a", "4"*64]
+    with pytest.raises(SystemExit):
+        pilot.main(params + ["--guard-dcec"])
+    with pytest.raises(SystemExit):
+        pilot.main(common + ["--evaluation-summary", "x", "--lake-executable", "lake", "--guard-dcec"])
+    assert calls == []
+    assert pilot.main(params + ["--trailing-guard", "--guard-dcec", "--recover-wording"]) == 0
+    assert calls[-1]["trailing_guard"] and calls[-1]["include_dcec"] and calls[-1]["recover_wording"]
+    assert pilot.main(params + ["--trailing-guard"]) == 0
+    assert calls[-1].get("include_dcec", False) is False
+
+
+@pytest.mark.parametrize("guard,dcec", [(False, True), (True, 1), (True, "true"), (True, None)])
+@pytest.mark.parametrize("section", [True, False])
+def test_guarded_dcec_uses_boolean_selection_before_output(tmp_path, section, guard, dcec):
+    mode = pilot.prepare_indexed_section_review if section else pilot.prepare_indexed_review
+    with pytest.raises(pilot.Refusal, match="dcec"):
+        mode("x", tmp_path / "new", revision="b"*40, release_root=tmp_path, partitions=None,
+             checkpoint=None, checkpoint_sha256="c"*64, toolchain=TOOLCHAIN, trailing_guard=guard,
+             include_dcec=dcec)
+    assert not (tmp_path / "new").exists()
+
+
+@pytest.mark.parametrize("issue", [
+    "no_receipt", "schema", "pop", "documents", "pair_count", "filter_count", "bool", "negative", "order",
+    "route", "replay", "missing", "verified",
+])
+def test_shared_scan_requires_matching_work_and_ordered_digest(issue):
+    from types import SimpleNamespace
+
+    queries = ["é season", "test"]
+    digest = pilot._digest([hashlib.sha256(q.encode()).hexdigest() for q in queries])
+    part = SimpleNamespace(entry_cids_for=lambda split: ("first", "second"))
+    row = dict(verified=True, route=dict(family="corpus", reason="replay", keys=[digest]))
+    work = dict(schema="uscode-shared-literal-scan/v1", query_digests_sha256=digest,
+                population_rows=2, possible_pairs=4, filtered_pairs=3, exact_checks=1)
+    page = dict(document_count=2, shared_scan=work, fetch_trace={"files": [row]})
+    pilot._check_shared_wording_scan(page, queries, part)
+    if issue == "no_receipt":
+        page.pop("shared_scan")
+    elif issue == "schema":
+        work["schema"] += "x"
+    elif issue == "pop":
+        work.update(population_rows=3, possible_pairs=6, filtered_pairs=5)
+        page["document_count"] = 3
+    elif issue == "documents":
+        page["document_count"] = True
+    elif issue == "pair_count":
+        work.update(possible_pairs=5, exact_checks=2)
+    elif issue == "filter_count":
+        work["filtered_pairs"] = 2
+    elif issue == "bool":
+        work["exact_checks"] = True
+    elif issue == "negative":
+        work.update(filtered_pairs=5, exact_checks=-1)
+    elif issue == "order":
+        queries.reverse()
+    elif issue == "route":
+        row["route"]["keys"].append(digest)
+    elif issue == "replay":
+        row["route"]["reason"] = "hydrate_hit"
+    elif issue == "missing":
+        page["fetch_trace"]["files"].clear()
+    else:
+        row["verified"] = False
+    with pytest.raises(ValueError, match="shared_wording_scan_differs"):
+        pilot._check_shared_wording_scan(page, queries, part)
+
+
+@pytest.mark.parametrize("kind", ["guard", "ground"])
+def test_shared_recovery_limits_checked_before_io(kind, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *_args, **_kwargs: pytest.fail("index I/O"))
+    name = "guard_wording_options" if kind == "guard" else "ground_wording_options"
+    recover = pilot.recover_guarded_wording if kind == "guard" else pilot.recover_indexed_wording
+    options = dict(release_root="root", revision="r", partitions=object())
+    for n, flag in [(1, 1), (1, "1"), (1, None), (0, True), (65, False), (1001, True)]:
+        with pytest.raises(ValueError):
+            recover([None]*n, shared_scan=flag, **options)
+    for answers in (["λ"*2049], [str(i) for i in range(4097)], ["Z"*4090+str(i) for i in range(516)]):
+        monkeypatch.setattr(pilot, name, lambda _: answers)
+        with pytest.raises(ValueError, match="ground_wording_too_long|shared_wording_batch_limit"):
+            recover([None], shared_scan=True, **options)
+
+
+def test_shared_wording_flag_is_an_explicit_reverse_only_option(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        pilot.main(["--quote", "text", "--toolchain", TOOLCHAIN, "--shared-wording-scan",
+                    "--output", str(tmp_path / "bad")])
+    assert exc.value.code == 2 and "requires --recover-wording" in capsys.readouterr().err
+    opts = dict(revision="b"*40, release_root=tmp_path, partitions=object(), checkpoint=None,
+                checkpoint_sha256="c"*64, toolchain=TOOLCHAIN)
+    for func in (pilot.prepare_indexed_review, pilot.prepare_indexed_section_review):
+        for shared, recover in [(True, False), (1, True), ("no", False), (None, False)]:
+            with pytest.raises(ValueError, match="shared_scan"):
+                func("X", tmp_path / "bad", shared_scan=shared, recover_wording=recover, **opts)
+    assert not (tmp_path / "bad").exists()
+
+
+@pytest.mark.parametrize("guard,flag", [(True, True), (False, 0), (False, "false"), (False, None)])
+@pytest.mark.parametrize("section", [True, False])
+def test_content_check_only_for_explicit_ground_requests(tmp_path, flag, guard, section):
+    func = pilot.prepare_indexed_section_review if section else pilot.prepare_indexed_review
+    with pytest.raises(pilot.Refusal, match="content"):
+        func("x", tmp_path / "new", revision="b"*40, release_root=tmp_path, partitions=None,
+             checkpoint=None, checkpoint_sha256="c"*64, toolchain=TOOLCHAIN, trailing_guard=guard,
+             include_content=flag)
+    assert not (tmp_path / "new").exists()
+
+
+@pytest.mark.parametrize("selector", [["--legal-id", "usc:us:1:2"], ["--quote", "text"]])
+def test_content_flag_routed_with_unchanged_norm_order(tmp_path, monkeypatch, selector):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+    monkeypatch.setattr(cli, "_load_train_split", lambda *a: object())
+    seen = []
+    for method in ("prepare_indexed_section_review", "prepare_indexed_review"):
+        monkeypatch.setattr(pilot, method, lambda *a, label=method, **kw:
+                            seen.append((label, a, kw)) or {"path": "checked"})
+    base = ["--output", str(tmp_path / "out"), "--toolchain", TOOLCHAIN]
+    opts = ["--graphrag-root", str(tmp_path), "--train-split", "a", "1"*64, "c", "2"*64,
+            "--graphrag-revision", "a"*40, "--grounded-checkpoint", "model", "b"*64]
+    assert pilot.main(base + selector + opts + ["--compare-content", "--recover-wording"]) == 0
+    assert len(seen) == 1
+    assert seen[0][0] == ("prepare_indexed_section_review" if selector[0] == "--legal-id" else "prepare_indexed_review")
+    assert seen[0][2]["include_content"] is True and seen[0][2]["recover_wording"] is True
+    for invalid in (base + selector + opts + ["--trailing-guard"],
+                    base + ["--evaluation-summary", "old", "--lake-executable", "lake"]):
+        with pytest.raises(SystemExit) as err:
+            pilot.main(invalid + ["--compare-content"])
+        assert err.value.code == 2
+    assert len(seen) == 1 and not (tmp_path / "out").exists()
+
+
+def test_ground_content_preparation_preserves_reverse_questions(tmp_path, monkeypatch):
+    src, answer = example(text="The agency shall retain records.", cue="shall", modality="O", action="retain")
+    bound = pilot.indexed_request_for_prediction(src, answer, "a"*64)
+    requests = [dict(bound, family=f) for f in pilot.FAMILIES]
+    group, = pilot._indexed_comparisons(tmp_path, requests, TOOLCHAIN, include_content=True)
+    report = pilot.evaluation.read(group["report"])
+    assert group["request_count"] == 3 and group["request_start"] == 0
+    assert report["schema"] == "legal-source-ground-content-comparison/v1"
+    assert pilot.gate.validate_ground_family_comparison(report, requests, toolchain=TOOLCHAIN, include_content=True)
+    comparison, = report["comparisons"]
+    assert [f["family"] for f in comparison["content"]] == ["fol", "temporal_fol"]
+    assert [f["family"] for f in comparison["families"]] == list(pilot.FAMILIES)
+    assert pilot.Path(group["lean"]["path"]).read_text() == report["lean_source"]
+    called = []
+    def inverse(terms, **kwargs):
+        called.append(terms)
+        return {"rows": []}
+    monkeypatch.setattr(pilot, "recover_indexed_wording", inverse)
+    response = pilot._review_wording(tmp_path, requests, [group], {"release_root": tmp_path, "revision": "d"*40},
+                                     object(), trailing_guard=False)
+    assert called == [[_ground_terms()]]
+    assert pilot.evaluation.read(response["terms"]) == called[0]
+
+
+@pytest.mark.parametrize("section", [False, True])
+def test_literal_ceiling_review_routes_new_mode_without_changing_inputs(tmp_path, monkeypatch, section):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+
+    seen = []
+    monkeypatch.setattr(cli, "_load_train_split", lambda *args: object())
+    method = "prepare_indexed_section_review" if section else "prepare_indexed_review"
+    original = getattr(pilot, method)
+    monkeypatch.setattr(pilot, method, lambda *a, **kw: seen.append((a, kw)) or {"path": "ok"})
+    args = ["--output", str(tmp_path / "new"), "--toolchain", TOOLCHAIN, "--compare-ceilings"]
+    mode = ["--legal-id", "usc:us:1:2"] if section else ["--quote", "A grant may not exceed $10."]
+    local = ["--graphrag-root", str(tmp_path), "--train-split", "a", "1"*64, "b", "2"*64,
+             "--graphrag-revision", "c"*40, "--grounded-checkpoint", "d", "3"*64]
+    assert pilot.main(args + mode + local + ["--recover-wording"]) == 0
+    assert len(seen) == 1
+    _, kw = seen[0]
+    assert kw["include_ceilings"] is True and kw["recover_wording"] and not kw["trailing_guard"]
+    for bad in [mode + local + ["--trailing-guard"], ["--evaluation-summary", "old", "--lake-executable", "lake"]]:
+        with pytest.raises(SystemExit) as e:
+            pilot.main(args + bad)
+        assert e.value.code == 2
+    assert len(seen) == 1
+    for guard, flag in [(True, True), (False, 0), (False, "no"), (False, None)]:
+        with pytest.raises(ValueError, match="ceiling"):
+            original("X", tmp_path / "bad", revision="c"*40, release_root=tmp_path, partitions=object(),
+                     checkpoint="d", checkpoint_sha256="3"*64, toolchain=TOOLCHAIN,
+                     trailing_guard=guard, include_ceilings=flag)
+    assert not (tmp_path / "bad").exists() and not (tmp_path / "new").exists()
+
+
+def test_literal_ceiling_receipt_keeps_unsupported_candidates(tmp_path):
+    src, answer = example()
+    q = pilot.indexed_request_for_prediction(src, answer, "a"*64)
+    requests = [dict(q, family=f) for f in pilot.FAMILIES]
+    group, = pilot._indexed_comparisons(tmp_path, requests, TOOLCHAIN, include_ceilings=True)
+    report = pilot.evaluation.read(group["report"])
+    assert group["request_count"] == 3 and report["comparisons"][0]["ceiling"]["status"] == "out_of_profile"
+    assert report["comparisons"][0]["ceiling_goal"] is None
+    assert pilot.gate.validate_ground_family_comparison(report, requests, toolchain=TOOLCHAIN, include_ceilings=True)
+
+
+def _wording_graph(tmp_path, monkeypatch, *, scenario="section_wording"):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, PINNED_REVISION
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect=scenario, graph=True)
+    ids = tuple(f"sha256:{x:064x}" for x in (1, 2, 3))
+    parts = SimpleNamespace(sha256="c"*64, inventory=SimpleNamespace(sha256="d"*64),
+                            entry_cids_for=lambda _: ids)
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+    monkeypatch.setattr(ingest, "_training_population", lambda *_: (ids, dict(
+        split="train", partitions_sha256=parts.sha256, inventory_sha256=parts.inventory.sha256)))
+    return dict(release_root=root, partitions=parts, revision=PINNED_REVISION)
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("kind", ["ground", "pair", "guarded_dcec"])
+def test_section_wording_limits_each_reconstruction_without_rewriting_global_results(
+        tmp_path, monkeypatch, shared, kind):
+    options = _wording_graph(tmp_path, monkeypatch)
+    first, second, missing = [f"sha256:{i:064x}" for i in (4, 5, 77)]
+    scopes = [first, second, missing]
+    if kind == "ground":
+        items = [_ground_terms()] * 3
+        recover = pilot.recover_indexed_wording
+    else:
+        with_dcec = kind == "guarded_dcec"
+        items = [(_guarded_three() if with_dcec else _guard_terms())] * 3
+        recover = pilot.recover_guarded_wording
+        options["include_dcec"] = with_dcec
+    original = recover(items, **options, shared_scan=shared)
+    assert "section_rows" not in original and "section_context" not in original
+    answer = recover(items, **options, section_node_cids=scopes, shared_scan=shared)
+    assert original["rows"] == answer["rows"]
+    assert all(x["status"] == "multiple_alignments" and x["selector"] is x["text"] is None
+               for x in answer["rows"])
+    a, b, c = answer["section_rows"]
+    assert [x["section_node_cid"] for x in answer["section_rows"]] == scopes
+    assert all(x["terms_sha256"] == original["rows"][0]["terms_sha256"] for x in answer["section_rows"])
+    assert a["alignments"] == (2 if kind == "ground" else 1)
+    if kind == "ground":
+        # Two different wordings in two physical entries of a single section.
+        assert a["status"] == "multiple_alignments" and a["text"] is a["selector"] is None
+    else:
+        assert a["status"] == "unique_span" and a["selector"]["entry_cid"] == f"sha256:{1:064x}"
+        assert a["text"] == "The agency shall retain the records if the agency agrees."
+    assert b["status"] == "unique_span" and b["selector"]["entry_cid"] == f"sha256:{3:064x}"
+    assert b["text"] == ("The agency must retain records." if kind == "ground" else
+                         "The agency must retain the records, if the agency agrees.")
+    assert c["status"] == "no_match" and c["selector"] is c["text"] is None
+    assert not answer["section_context"]["original_position_verified"]
+    assert not answer["legal_authority"] and not answer["semantic_acceptance"]
+    assert answer["section_context"]["node_cids_sha256"] == pilot._digest(scopes)
+    assert answer["unique_queries"] == original["unique_queries"] == (2 if kind == "ground" else 4)
+    trace, = answer["traces"]
+    assert trace["graph_scan"] == {"nodes": 3, "edges": 2}
+    assert len(trace["section_locations_sha256"]) == 64
+
+
+def test_section_wording_cannot_select_one_of_two_identical_sentences_or_a_cited_section(tmp_path, monkeypatch):
+    options = _wording_graph(tmp_path, monkeypatch)
+    scope = [f"sha256:{i:064x}" for i in (4, 5, 5, 4)]
+    terms = [_ground_terms("may")] * 2 + [_ground_terms(operation="file")] * 2
+    answer = pilot.recover_indexed_wording(terms, **options, section_node_cids=scope)
+    a, b, c, d = answer["section_rows"]
+    assert a["status"] == "multiple_alignments" and a["alignments"] == 2
+    assert b["status"] == "unique_span" and b["selector"]["entry_cid"] == f"sha256:{3:064x}"
+    assert c["status"] == "no_match"
+    assert answer["rows"][2]["status"] == d["status"] == "unique_span"
+    assert answer["rows"][2]["selector"] == d["selector"]
+    assert a["text"] is a["selector"] is c["text"] is c["selector"] is None
+
+
+@pytest.mark.parametrize("nodes", [1, False, "", "sha256:"+"1"*64, [], [None], [1], ["abc"],
+                                   ["SHA256:"+"1"*64], ["sha256:"+"a"*65], ["sha256:"+"G"*64],
+                                   ["sha256:"+"1"*64]*2])
+def test_section_wording_checks_node_vector_before_lookup(nodes, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **kw: pytest.fail("premature lookup"))
+    with pytest.raises(pilot.Refusal, match="section_node"):
+        pilot.recover_indexed_wording([_ground_terms()], release_root=object(), revision="a"*40,
+                                      partitions=object(), section_node_cids=nodes)
+
+
+@pytest.mark.parametrize("change", ["count", "wrong_section", "wrong_parent", "authority", "scope",
+                                     "moved", "repeated", "missing", "substituted", "position"])
+def test_section_wording_rejects_inconsistent_groups(tmp_path, monkeypatch, change):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    options = _wording_graph(tmp_path, monkeypatch)
+    actual = ingest.retrieve_uscode_quotes
+    def tamper(*args, **kwargs):
+        page = actual(*args, **kwargs)
+        locations = page["section_quote_locations"]
+        first = locations[0]
+        if change == "count":
+            first["alignments"] = True
+        elif change == "wrong_section":
+            first["section_node_cid"] = "sha256:" + "a"*64
+        elif change == "wrong_parent":
+            first["selector"]["entry_cid"] = f"sha256:{3:064x}"
+        elif change == "authority":
+            page["graph"]["legal_authority"] = True
+        elif change == "scope":
+            page["population"]["graph_policy"] = "all"
+        elif change == "moved":
+            first["legal_id"] = "usc:us:5:10005"
+        elif change == "repeated":
+            locations.append(deepcopy(first))
+        elif change == "missing":
+            locations.pop()
+        elif change == "position":
+            first["query_index"] = False
+        else:
+            first["source_span"]["source_text"] = "bad"
+        return page
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", tamper)
+    with pytest.raises(ValueError, match="section|alignment"):
+        pilot.recover_indexed_wording([_ground_terms()], section_node_cids=[f"sha256:{4:064x}"], **options)
+
+
+def test_section_wording_cli_requires_section_and_reverse(tmp_path, monkeypatch, capsys):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+    monkeypatch.setattr(cli, "_load_train_split", lambda *a: object())
+    seen = []
+    monkeypatch.setattr(pilot, "prepare_indexed_section_review", lambda *a, **kw: seen.append(kw) or {})
+    flags = ["--toolchain", TOOLCHAIN, "--output", str(tmp_path / "missing"), "--wording-by-section",
+             "--graphrag-root", str(tmp_path), "--train-split", "i", "a"*64, "s", "b"*64,
+             "--graphrag-revision", "c"*40, "--grounded-checkpoint", "m", "d"*64]
+    for extra in (["--quote", "test", "--recover-wording"], ["--legal-id", "usc:us:5:552"]):
+        with pytest.raises(SystemExit) as exc:
+            pilot.main(flags + extra)
+        assert exc.value.code == 2 and "requires --legal-id and --recover-wording" in capsys.readouterr().err
+    assert not seen
+    assert pilot.main(flags + ["--legal-id", "usc:us:5:552", "--recover-wording"]) == 0
+    assert seen[0]["wording_by_section"] and seen[0]["recover_wording"]
+    assert not (tmp_path / "missing").exists()
+
+
+def _section_origin_example(tmp_path, monkeypatch):
+    options = _wording_graph(tmp_path, monkeypatch)
+    # Find two spellings of the same guarded terms in separate sections.
+    nodes = [f"sha256:{i:064x}" for i in (4, 5, 77)]
+    terms = [_guard_terms()] * 3
+    answer = pilot.recover_guarded_wording(terms, **options, section_node_cids=nodes, shared_scan=True)
+    first, second, missing = answer["section_rows"]
+    assert first["text"] != second["text"] and missing["selector"] is None
+    inputs = dict(terms=terms, original_selectors=[first["selector"]] * 3, release_id=answer["release_id"],
+                  partitions=options["partitions"])
+    return answer, inputs
+
+
+def test_section_wording_compares_position_only_after_lookup(tmp_path, monkeypatch):
+    answer, opts = _section_origin_example(tmp_path, monkeypatch)
+    frozen = deepcopy(answer)
+    result = pilot.compare_section_wording_origins(answer, **opts)
+    assert answer == frozen
+    assert result["counts"] == {"same_occurrence": 1, "different_occurrence": 1, "withheld": 1}
+    assert [r["status"] for r in result["rows"]] == ["same_occurrence", "different_occurrence", "withheld"]
+    assert result["answer_sha256"] == pilot._digest(frozen)
+    assert result["selectors_sha256"] == pilot._digest(opts["original_selectors"])
+    assert not any(result[k] for k in ("proof_authority", "legal_authority", "training_qualified",
+                                       "source_semantics_verified", "admitted", "formalized"))
+
+
+def test_section_wording_rejects_identical_text_in_wrong_physical_record(tmp_path, monkeypatch):
+    options = _wording_graph(tmp_path, monkeypatch)
+    terms = [_ground_terms("may")]
+    answer = pilot.recover_indexed_wording(terms, **options, section_node_cids=[f"sha256:{5:064x}"])
+    physical, = answer["section_rows"]
+    for name in physical["selector"]:
+        original = dict(physical["selector"])
+        original[name] = original[name][:-1] + ("0" if original[name][-1] != "0" else "1")
+        result = pilot.compare_section_wording_origins(answer, terms=terms, original_selectors=[original],
+                                                      release_id=answer["release_id"], partitions=options["partitions"])
+        assert result["counts"] == {"different_occurrence": 1}
+
+
+@pytest.mark.parametrize("change", ["scoped", "global", "terms", "moved", "release", "split", "inventory",
+                                     "empty", "key", "truth", "text", "alias", "hidden", "numeric"])
+def test_section_wording_origin_mismatch_is_never_credit(tmp_path, monkeypatch, change):
+    answer, opts = _section_origin_example(tmp_path, monkeypatch)
+    first = answer["section_rows"][0]
+    if change == "scoped":
+        answer["section_rows"].pop()
+    elif change == "global":
+        answer["rows"].pop()
+    elif change == "terms":
+        opts["terms"] = [_guard_terms("unless")] * 3
+    elif change == "moved":
+        answer["section_rows"].reverse()
+    elif change == "release":
+        opts["release_id"] += "0"
+    elif change == "split":
+        answer["population"]["split"] = "holdout"
+    elif change == "inventory":
+        answer["population"]["inventory_sha256"] = "e"*64
+    elif change == "empty":
+        opts["original_selectors"] = []
+    elif change == "key":
+        opts["original_selectors"] = [{"source_span_id": "x"}] * 3
+    elif change == "truth":
+        answer["legal_authority"] = True
+    elif change == "text":
+        first["text"] = "wrong"
+    elif change == "alias":
+        answer["section_rows"][2]["selector"] = first["selector"]
+    elif change == "hidden":
+        first["selector"] = None
+    elif change == "numeric":
+        first["alignments"] = True
+    with pytest.raises(pilot.Refusal, match="origin"):
+        pilot.compare_section_wording_origins(answer, **opts)
+
+
+def _deadline_terms(ticks=6, event="receipt of notice", *, operation="retain", obj="records"):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    terms = _ground_terms(operation=operation, suffix=obj)
+    vocab = pilot.deadline_atom_names(terms, event)
+    a, b = vocab["trigger_atom"], vocab["response_atom"]
+    typed, raw = deadline._expanded_formulas(a, b, ticks)
+    return {"trigger_literal": event, "response_terms": terms,
+            "declarations": deadline._lean_declarations(a, b, ticks, typed),
+            "native_expression": pilot.gate.emitters.FormulaRenderer().formula(deadline.modal_projections._ast(raw))}
+
+
+@pytest.mark.parametrize("ticks,quantities", [(1, [1]), (6, [1, 2, 3, 6]), (7, [1, 7]),
+                                               (30, [1, 2, 3, 5, 6, 10, 15, 30])])
+def test_deadline_wording_inverse_has_no_cue_or_clock_hint(ticks, quantities):
+    terms = _deadline_terms(ticks)
+    before = deepcopy(terms)
+    variants = pilot.deadline_wording_options(terms)
+    assert terms == before
+    assert len(variants) == len(set(variants)) == len(quantities) * 8
+    assert set(variants) == {
+        f"The agency {cue} retain records {when} later than {n} {unit}{'s' if n != 1 else ''} after receipt of notice."
+        for cue in ("must", "shall") for when in ("not", "no") for unit in ("day", "hour") for n in quantities}
+    assert all("receipt of notice" not in terms[k] for k in ("declarations", "native_expression"))
+    assert not any("calendar" in v or "business" in v or "month" in v for v in variants)
+
+
+@pytest.mark.parametrize("error", ["actor", "mislinked", "formula", "event", "event_text", "source_id", "unit",
+                                   "input", "clock", "altered", "dcec", "extra_hint", "node", "deontic", "wrong_kind"])
+def test_deadline_wording_rejects_forged_terms_before_retrieval(monkeypatch, error):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **k: pytest.fail("premature index read"))
+    v = _deadline_terms()
+    if error == "actor":
+        v["response_terms"][0]["symbol_table"][0]["value"] += "x"
+    elif error == "mislinked":
+        v["response_terms"] = _ground_terms(operation="submit")
+    elif error == "event":
+        v["trigger_literal"] = "receipt of a new notice"
+    elif error == "event_text":
+        v["trigger_literal"] += "\n"
+    elif error == "formula":
+        v["declarations"] += " "
+    elif error == "clock":
+        v["declarations"] = v["declarations"].replace("triggerTick + 6", "triggerTick + 3")
+    elif error == "altered":
+        v["native_expression"] = _deadline_terms(5)["native_expression"]
+    elif error == "dcec":
+        v["response_terms"][2]["lean_body"] += " "
+    elif error == "deontic":
+        v["response_terms"] = _ground_terms("may")
+    elif error == "wrong_kind":
+        v = list(v)
+    else:
+        v[error] = "source hint"
+    with pytest.raises(ValueError):
+        pilot.recover_indexed_deadline_wording([v], release_root="snapshot", revision="a"*40, partitions=object())
+
+
+@pytest.mark.parametrize("event", ["", "\n", "an event.", "a" * 4097, "x and y", "receipt  of notice",
+                                   None, ["a"], " an event", "until further notice", "a or b"])
+def test_deadline_wording_narrow_literal_dictionary(event):
+    with pytest.raises(ValueError):
+        pilot.deadline_atom_names(_ground_terms(), event)
+
+
+def test_deadline_wording_needs_one_positive_response():
+    for terms in (_ground_terms("may"), _ground_terms("may not"), _ground_terms(suffix="records or receipt"),
+                  _ground_terms(suffix="records if practicable"), _ground_terms()[:2]):
+        with pytest.raises(ValueError):
+            pilot.deadline_atom_names(terms, "the call ends")
+
+
+def test_deadline_wording_same_six_ticks_multiple_days_hours_and_ambiguous_section(tmp_path, monkeypatch):
+    settings = _wording_graph(tmp_path, monkeypatch, scenario="deadline_wording")
+    one, two, absent = [f"sha256:{i:064x}" for i in (4, 5, 7)]
+    terms = [_deadline_terms() for _ in range(3)] + [_deadline_terms(7)]
+    result = pilot.recover_indexed_deadline_wording(
+        terms, section_node_cids=[one, two, absent, one], **settings)
+    assert result["schema"] == "legal-uscode-indexed-deadline-wording/v1"
+    assert result["unique_queries"] == 40 and result["index_accessed"]
+    assert not any(result[k] for k in ("model_executed", "training_qualified", "source_withheld", "formalized",
+                                       "semantic_acceptance", "proof_authority", "legal_authority", "lean_checked"))
+    assert len(result["traces"]) == 1
+    assert [x["alignments"] for x in result["rows"]] == [3, 3, 3, 0]
+    assert all(x["text"] is None and x["selector"] is None for x in result["rows"])
+    a, b, c, d = result["section_rows"]
+    assert a["alignments"] == 2 and a["status"] == "multiple_alignments"
+    assert a["text"] is a["selector"] is c["text"] is c["selector"] is None
+    assert c["status"] == d["status"] == "no_match"
+    assert b["status"] == "unique_span" and b["alignments"] == 1
+    assert b["text"] == "The agency must retain records no later than 2 hours after receipt of notice."
+    assert b["selector"]["entry_cid"] == f"sha256:{3:064x}"
+
+
+def test_deadline_wording_refuses_excess_and_does_not_accept_shape_from_another_scope(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **k: pytest.fail("unexpected lookup"))
+    v = _deadline_terms()
+    for group in ([], [v]*65, [_ground_terms()], [v, {"wrong": 1}]):
+        with pytest.raises(ValueError):
+            pilot.recover_indexed_deadline_wording(group, release_root="snapshot", revision="a"*40, partitions=object())
+
+
+def _day_statement(dt="2000-02-29", days=90, marker="a"):
+    from datetime import date, timedelta
+
+    start = date.fromisoformat(dt)
+    end = start + timedelta(days=days)
+    rows = [{"date": d.isoformat(), "date_ordinal": d.toordinal()} for d in (start, end)]
+    return pilot.gate._printed_day_lemma("day_" + marker*64, dict(origin=rows[0], upper=rows[1], days=days))
+
+
+@pytest.mark.parametrize("dt,n,literal", [
+    ("0001-01-01", 1, "1 day after January 1, 0001"), ("2000-02-29", 90, "90 days after February 29, 2000"),
+    ("2024-05-31", 2, "2 days after May 31, 2024"), ("2025-12-18", 15, "15 days after December 18, 2025"),
+    ("9999-12-30", 1, "1 day after December 30, 9999"),
+])
+def test_printed_day_wording_uses_calendar_without_source_side_information(dt, n, literal):
+    terms = _day_statement(dt, n)
+    expected = [s + " later than " + literal for s in ["Not", "not", "No", "no"]]
+    assert pilot.printed_day_wording_options(terms) == expected
+    assert pilot.printed_day_wording_options(_day_statement(dt, n, "0")) == expected
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_printed_day_wording_graph_surfaces_partial_and_duplicate_locations(tmp_path, monkeypatch, scoped):
+    args = _wording_graph(tmp_path, monkeypatch, scenario="deadline_dates")
+    ids = [f"sha256:{i:064x}" for i in (4, 5, 6, 5)]
+    terms = [_day_statement(marker=s) for s in ("a", "b", "c")] + [_day_statement(days=91)]
+    reply = pilot.recover_indexed_printed_day_wording(terms, section_node_cids=ids if scoped else None, **args)
+    assert reply["schema"] == "legal-uscode-indexed-printed-day-wording/v1"
+    assert reply["unique_queries"] == 8 and [r["alignments"] for r in reply["rows"]] == [3, 3, 3, 0]
+    assert all(x["containment"] is None and x["selector"] is None and x["text"] is None for x in reply["rows"])
+    assert not any(reply[k] for k in ("formalized", "legal_authority", "training_qualified", "semantic_acceptance",
+                                       "model_executed", "proof_authority", "lean_checked"))
+    if not scoped:
+        assert "section_rows" not in reply
+        return
+    duplicate, row, absent, wrong = reply["section_rows"]
+    assert duplicate["status"] == "multiple_alignments" and duplicate["alignments"] == 2
+    assert absent["status"] == wrong["status"] == "no_match"
+    assert all(v["containment"] is None and v["text"] is v["selector"] is None for v in (duplicate, absent, wrong))
+    assert row["text"] == "no later than 90 days after February 29, 2000" and row["status"] == "unique_fragment"
+    assert row["alignments"] == 1 and row["selector"] is None
+    bound = row["containment"]
+    assert bound["selector"]["entry_cid"] == f"sha256:{3:064x}"
+    assert bound["document"] == bound["relative"]
+    assert bound["document"]["char_start"] == len("Board shall submit notice ")
+    assert bound["quote_sha256"] == hashlib.sha256(row["text"].encode()).hexdigest()
+    assert reply["traces"][0]["shared_scan"]["population_rows"] == 3
+    with pytest.raises(pilot.Refusal):
+        pilot.compare_section_wording_origins(reply, terms=terms, original_selectors=[bound["selector"]]*4,
+                                              release_id=reply["release_id"], partitions=args["partitions"])
+
+
+@pytest.mark.parametrize("fault", ["scope", "wrong_place", "quote", "entry", "drop", "global"])
+def test_printed_day_wording_revalidates_fragments(tmp_path, monkeypatch, fault):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    args = _wording_graph(tmp_path, monkeypatch, scenario="deadline_dates")
+    fetch = ingest.retrieve_uscode_quotes
+
+    def corrupt(*a, **kw):
+        page = fetch(*a, **kw)
+        row = next(v for v in page["section_quote_locations"] if v["containment"])
+        if fault == "scope":
+            row["section_node_cid"] = "sha256:" + "0"*64
+        elif fault == "wrong_place":
+            row["containment"]["document"]["byte_start"] += 1
+        elif fault == "quote":
+            row["containment"]["quote_sha256"] = "0"*64
+        elif fault == "entry":
+            row["containment"]["selector"]["entry_cid"] = "sha256:" + "0"*64
+        elif fault == "drop":
+            del row["containment"]
+        else:
+            page["quote_locations"][0]["containment"] = row["containment"]
+        return page
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", corrupt)
+    with pytest.raises(pilot.Refusal):
+        pilot.recover_indexed_printed_day_wording([_day_statement()], section_node_cids=[f"sha256:{5:064x}"], **args)
+
+
+@pytest.mark.parametrize("value", ["none", "shape", "extra", "false_date", "forged", "missing", "oversize"])
+def test_printed_day_wording_bad_statement_or_graph_rejected_before_lookup(monkeypatch, value):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **k: pytest.fail("opened index"))
+    declaration = _day_statement()
+    nodes = ["sha256:" + "1"*64]
+    group = [declaration]
+    if value == "none":
+        group = []
+    elif value == "shape":
+        group = [{"source": "forbidden", "theorem": declaration}]
+    elif value == "extra":
+        group = [declaration + "\n#eval 10"]
+    elif value == "false_date":
+        group = [declaration.replace("civil 2000", "civil 1900", 1)]
+    elif value == "forged":
+        nodes = ["unknown"]
+    elif value == "missing":
+        nodes = []
+    else:
+        group = [declaration]*1001
+        nodes = None
+    with pytest.raises(ValueError):
+        pilot.recover_indexed_printed_day_wording(group, release_root="snapshot", partitions=object(),
+                                                   revision="a"*40, section_node_cids=nodes)
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+def test_printed_day_action_matches_modal_plus_word_in_same_span(tmp_path, monkeypatch, scoped):
+    opts = _wording_graph(tmp_path, monkeypatch, scenario="printed_day_actions")
+    a, b, c = (f"sha256:{i:064x}" for i in (4, 5, 6))
+    keys = ["submit", "submit", "establish", "act", "publish", "sub", "submit", None, "Submit", "resubmit"]
+    nodes = [a, b, a, a, a, a, c, a, a, b] if scoped else None
+    terms = [_day_statement()] * len(keys)
+    original = pilot.recover_indexed_printed_day_wording(terms, section_node_cids=nodes, **opts)
+    page = pilot.recover_indexed_printed_day_wording(terms, section_node_cids=nodes, action_words=keys, **opts)
+    for k in ("rows", "population", "unique_queries", "section_rows", "section_context"):
+        assert original.get(k) == page.get(k)
+    assert all(row["alignments"] == 6 and row["text"] is None for row in page["rows"])
+    assert "action_rows" not in original and "section_action_rows" not in original
+    assert [row["action"] for row in page["action_rows"]] == keys
+    assert [row["alignments"] for row in page["action_rows"]] == [2, 2, 1, 2, 0, 0, 2, None, 0, 1]
+    assert page["action_rows"][7]["status"] == "missing_action"
+    assert page["action_rows"][0]["status"] == page["action_rows"][3]["status"] == "multiple_alignments"
+    for name in ("action_rows", "section_action_rows"):
+        for row in page.get(name, []):
+            assert row["terms_sha256"] == pilot._digest(terms[0])
+            if row["status"] != "unique_fragment":
+                assert row["containment"] is None and row["text"] is None and row["selector"] is None
+    assert ("section_action_rows" in page) is scoped
+    if scoped:
+        hits = page["section_action_rows"]
+        assert [row["section_node_cid"] for row in hits] == nodes
+        assert [row["alignments"] for row in hits] == [1, 1, 1, 2, 0, 0, 0, None, 0, 1]
+        assert [hits[i]["containment"]["selector"]["entry_cid"] for i in (0, 1, 2)] == [
+            f"sha256:{j:064x}" for j in (1, 3, 2)]
+        assert hits[0]["text"] == "Not later than 90 days after February 29, 2000"
+        assert hits[0]["containment"]["document"]["byte_start"] == len("Café 𝄞. ".encode())
+        assert hits[0]["containment"]["relative"]["byte_start"] == 0
+        assert hits[2]["text"].startswith("no later") and hits[2]["selector"] is None
+        assert hits[3]["status"] == "multiple_alignments"
+
+
+@pytest.mark.parametrize("bad", ["submit", ["submit", None], [], [1], [False], ["prefix submit"],
+                                 ["a"*49], ["a-b"], [""], [".*"], ["submit\n"], ["ſubmit"]])
+def test_printed_day_action_requires_one_bounded_word_per_item(monkeypatch, bad):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **k: pytest.fail("opened index"))
+    with pytest.raises(pilot.Refusal, match="action"):
+        pilot.recover_indexed_printed_day_wording([_day_statement()], action_words=bad, release_root="snapshot",
+                                                  revision="a"*40, partitions=object())
+
+
+def test_printed_day_action_never_claims_the_verb_is_linked(tmp_path, monkeypatch):
+    opts = _wording_graph(tmp_path, monkeypatch, scenario="deadline_dates")
+    result = pilot.recover_indexed_printed_day_wording([_day_statement()], action_words=["submit"],
+                                                       section_node_cids=[f"sha256:{4:064x}"], **opts)
+    assert result["action_rows"][0]["alignments"] == 3
+    assert result["section_action_rows"][0]["alignments"] == 2
+    assert result["section_action_rows"][0]["containment"] is None
+    assert not result["action_context"]["attachment_verified"]
+    assert not result["action_context"]["legal_authority"]
+    assert result["action_context"]["words_sha256"] == pilot._digest(["submit"])
+
+
+def _clock_prediction(word="Not"):
+    timing = word + " later than 90 days after February 29, 2000"
+    text = "(a) " + timing + " , the Registrar shall retain records."
+    src, pred = example(text=text.replace("the Registrar", "The agency"))
+    src["source_text"] = text
+    src["source_sha256"] = pred["source_sha256"] = hashlib.sha256(text.encode()).hexdigest()
+    rule = pred["canonical_ir"]["rules"][0]
+    rule.update(actor="the Registrar", temporal=[timing])
+    facets = pred["span_diagnostics"]["facets"]
+    for name in ("actor", "action", "object", "temporal"):
+        literal = timing if name == "temporal" else rule[name]
+        pos = text.index(literal)
+        facets[name] = dict(char_start=pos, char_end=pos + len(literal), text=literal, present=True)
+    g = pred["grounding_diagnostics"]
+    pos = text.index("shall")
+    g.update(trigger=dict(char_start=pos, char_end=pos+5, text="shall"), trigger_span=[pos, pos+5])
+    day = {"source_text": text, "receipt": {"source_binding": {"source_id": src["id"]}}}
+    return src, pred, day
+
+
+def _response_view():
+    symbol = pilot.bridge._Symbols("deontic_fol")
+    pred = symbol.bind("predicate", "retain", 2)
+    actor = symbol.bind("constant", "the Registrar")
+    obj = symbol.bind("constant", "records")
+    fields = dict(actor=actor, obj=obj, pred=pred, force="deontic:O",
+                  fnActor="S" + actor[7:], fnObj="S" + obj[7:])
+    return dict(symbols=fields, symbol_table=[symbol.rows[k] for k in sorted(symbol.rows)], day_statement=_day_statement())
+
+
+@pytest.mark.parametrize("word", ["No", "Not"])
+def test_dated_action_pointer_binding_keeps_the_unchanged_temporal_field(word):
+    src, prediction, day = _clock_prediction(word)
+    before = deepcopy((src, prediction, day))
+    request = pilot.indexed_printed_day_request_for_prediction(src, prediction, "8"*64, day=day)
+    assert (src, prediction, day) == before
+    assert set(request) == {"candidate", "occurrence_bindings", "day"}
+    assert request["candidate"]["canonical_ir"] == prediction["canonical_ir"]
+    bound, = request["occurrence_bindings"]
+    clock, = bound["facets"]["temporal"]
+    assert clock["start_char"] == 4 and clock["source_text"].startswith(word + " later than ")
+    day["source_text"] = ""
+    assert request["day"] == before[2]
+    with pytest.raises(pilot.Refusal):
+        pilot.indexed_request_for_prediction(src, prediction, "8"*64)
+    # The synthetic address is sufficient to test the prediction binding.
+    # The actual comparison still needs a complete regenerated day question.
+    with pytest.raises(ValueError):
+        pilot.gate.prepare_ground_printed_day_comparison(
+            [request], toolchain="leanprover/lean4:v4.34.1", convention=dict(pilot.gate._DAY_CONVENTION))
+
+
+@pytest.mark.parametrize("change", ["digest", "extra", "clock", "diagnostic", "model", "rule",
+                                    "cue", "status", "address", "text", "pair"])
+def test_dated_action_pointer_binding_refuses_repairs(change):
+    source, prediction, day = _clock_prediction()
+    rule = prediction["canonical_ir"]["rules"][0]
+    model = "a"*64
+    if change == "digest":
+        prediction["source_sha256"] = "f"*64
+    elif change == "extra":
+        rule["exceptions"] = ["unless"]
+    elif change == "clock":
+        rule["temporal"] = []
+    elif change == "diagnostic":
+        prediction["span_diagnostics"]["facets"]["temporal"]["char_start"] -= 1
+    elif change == "model":
+        model = "latest"
+    elif change == "rule":
+        rule["actor"] = "the Board"
+    elif change == "cue":
+        prediction["grounding_diagnostics"]["annotations_accessed"] = True
+    elif change == "status":
+        prediction["status"] = "abstained"
+    elif change == "address":
+        day["receipt"]["source_binding"]["source_id"] = "another"
+    elif change == "text":
+        day["source_text"] += "."
+    elif change == "pair":
+        rule["temporal"] *= 2
+    with pytest.raises(pilot.Refusal):
+        pilot.indexed_printed_day_request_for_prediction(source, prediction, model, day=day)
+
+
+def test_dated_action_inverse_preserves_trigger_uncertainty_in_both_factors():
+    view = _response_view()
+    expected = [lead + " later than 90 days after February 29, 2000 , the Registrar " + word + " retain records."
+                for lead in ("Not", "not", "No", "no") for word in ("must", "shall")]
+    assert pilot.dated_action_wording_options(view) == expected
+    assert pilot.dated_action_wording_options(dict(view, day_statement=_day_statement(marker="0"))) == expected
+
+
+@pytest.mark.parametrize("issue", ["id", "word", "symbol", "clock", "dictionary", "bounds", "force"])
+def test_dated_action_inverse_rejects_malformed_terms_before_read(monkeypatch, issue):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **k: pytest.fail("unexpected lookup"))
+    view = _response_view()
+    items = [view]
+    if issue == "id":
+        view["source_id"] = "training-example"
+    elif issue == "word":
+        view["trigger"] = "shall"
+    elif issue == "symbol":
+        del view["symbols"]["obj"]
+    elif issue == "clock":
+        view["day_statement"] += "\n#check Nat"
+    elif issue == "dictionary":
+        view["symbol_table"] = view["symbol_table"][:-1]
+    elif issue == "bounds":
+        items *= 513
+    elif issue == "force":
+        view["symbols"]["force"] = "deontic:P"
+    with pytest.raises(ValueError):
+        pilot.recover_indexed_dated_action_wording(items, release_root="fixture", revision="a"*40, partitions=object())
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+def test_dated_action_inverse_counts_whole_phrases_and_wrong_section(tmp_path, monkeypatch, scoped):
+    args = _wording_graph(tmp_path, monkeypatch, scenario="dated_action")
+    v = _response_view()
+    keys = [f"sha256:{i:064x}" for i in (4, 5, 6, 5)]
+    views = [v, v, v, dict(v, day_statement=_day_statement(days=91))]
+    answer = pilot.recover_indexed_dated_action_wording(
+        views, section_node_cids=keys if scoped else None, **args)
+    assert answer["schema"] == "legal-uscode-indexed-dated-action-wording/v1"
+    assert answer["unique_queries"] == 16 and [r["alignments"] for r in answer["rows"]] == [3, 3, 3, 0]
+    assert all(not r["containment"] and not r["text"] for r in answer["rows"])
+    assert not any(answer[k] for k in ("formalized", "semantic_acceptance", "legal_authority", "proof_authority"))
+    if not scoped:
+        assert "section_rows" not in answer
+        return
+    duplicate, found, wrong, none = answer["section_rows"]
+    assert [r["alignments"] for r in (duplicate, found, wrong, none)] == [2, 1, 0, 0]
+    assert found["status"] == "unique_fragment" and found["selector"] is None
+    assert found["text"] == "No later than 90 days after February 29, 2000 , the Registrar shall retain records."
+    location = found["containment"]
+    assert location["selector"]["entry_cid"] == f"sha256:{3:064x}"
+    assert location["document"]["char_start"] == len("(c) Écologie 📆\n")
+    assert location["document"]["byte_start"] == len("(c) Écologie 📆\n".encode())
+    assert not answer["section_context"]["original_position_verified"]
+
+
+def _dated_screen_fixture():
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as proposer
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_occurrence_provenance as occurrence
+
+    source, pred, _ = _clock_prediction()
+    text = source["source_text"]
+    document = "📘\n" + text + "\nEnd."
+    receipt = occurrence.build_occurrence_receipt(text, source_id=source["id"], document_id="fictional",
+                                                  document_text=document, clause_start=2)
+    day = dict(receipt=receipt, proposal_receipt=proposer.propose(text), source_text=text,
+               document_text=document, rule_rows=[])
+    q, = deadline.build_deadline_requests(**day)["requests"]
+    day.update(request_id=q["request_id"], request_sha256=q["request_sha256"])
+    pred.update(source_input_conditioned=True, teacher_forcing=False, target_access=False,
+                training_executed=False, sample_memory_used=False, latent_input_enabled=False, qualified=False,
+                admitted=False, formalized=False, roundtrip_ok=False, proof_authority=False,
+                semantic_correctness_verified=False, publication_performed=False, promotion_performed=False)
+    convention = dict(calendar="proleptic_gregorian", epoch="0001-01-01", epoch_ordinal=1, origin="printed_date",
+                      tick="one_civil_day", lower_inclusive=True, upper_inclusive=True, adjustments="none",
+                      response="arbitrary_predicate")
+    return source, pred, dict(day=day, convention=convention, toolchain="leanprover/lean4:v4.34.1")
+
+
+@pytest.mark.parametrize("winning_slot", [0, 1, 2])
+def test_dated_screen_accepts_the_unchanged_minority_response(winning_slot):
+    source, pred, options = _dated_screen_fixture()
+    missing = deepcopy(pred)
+    missing["canonical_ir"]["rules"][0]["temporal"] = []
+    missing["span_diagnostics"]["facets"]["temporal"] = dict(present=False, text=None, char_start=None, char_end=None)
+    proposals = [(c * 64, deepcopy(pred if i == winning_slot else missing)) for i, c in enumerate("abc")]
+    frozen = deepcopy((source, proposals, options))
+    result = pilot.select_indexed_printed_day_prediction(source, proposals, **options)
+    assert frozen == (source, proposals, options)
+    assert result["status"] == "one_supported_reading" and result["selected_index"] == winning_slot
+    winning = proposals[winning_slot][0]
+    request = pilot.indexed_printed_day_request_for_prediction(source, pred, winning, day=options["day"])
+    assert result["request"] == request and result["request"]["candidate"]["canonical_ir"] == pred["canonical_ir"]
+    for i, ((digest, proposed), slot) in enumerate(zip(proposals, result["slots"], strict=True)):
+        assert slot["index"] == i and slot["checkpoint_sha256"] == digest
+        assert slot["prediction_sha256"] == pilot._digest(proposed)
+        if i != winning_slot:
+            assert slot["status"] == "refused" and slot["reason"] == "one_predicted_printed_timing_literal_required"
+            assert slot["reading_sha256"] is None and slot["submission_sha256"] is None
+        else:
+            assert slot["status"] == "supported" and slot["submission_sha256"] == pilot._digest(request)
+    assert all(result[k] is False for k in (
+        "target_access", "prediction_repaired", "legal_authority", "proof_authority", "backend_executed",
+        "admitted", "formalized", "checkpoint_authenticated", "semantic_acceptance", "original_position_verified",
+        "training_qualified"))
+    prepared = pilot.gate.prepare_ground_printed_day_comparison(
+        [result["request"]], convention=options["convention"], toolchain=options["toolchain"])
+    row, = prepared["comparisons"]
+    assert row["checkpoint_label"] == winning and row["calendar"]["date_evidence_sha256"] == result["date_evidence_sha256"]
+    assert row["calendar"]["upper"]["date"] == "2000-05-29"
+    result["request"]["candidate"]["canonical_ir"]["rules"].clear()
+    assert frozen == (source, proposals, options)
+
+
+def test_dated_screen_order_changes_only_checkpoint_and_receipt_for_identical_readings():
+    source, pred, opts = _dated_screen_fixture()
+    proposals = [("f"*64, pred), ("2"*64, dict(pred, detail="Other model"))]
+    a, b = [pilot.select_indexed_printed_day_prediction(source, order, **opts)
+            for order in (proposals, proposals[::-1])]
+    assert a["selected_index"] == b["selected_index"] == 0
+    assert a["input_sha256"] != b["input_sha256"] and a["request"] != b["request"]
+    assert len({s["reading_sha256"] for v in (a, b) for s in v["slots"]}) == 1
+    assert len({s["submission_sha256"] for v in (a, b) for s in v["slots"]}) == 2
+    # No two different surviving readings may be resolved by vote, even 2 to 1.
+    assert pilot._choose_dated_response([{"reading_sha256": d} for d in ("a"*64, None, "b"*64, "a"*64)]) == (
+        "conflicting_responses", None)
+
+
+@pytest.mark.parametrize("field", ["actor", "action", "object", "temporal"])
+def test_dated_screen_withholds_bad_spans_and_keeps_abstentions(field):
+    source, pred, opts = _dated_screen_fixture()
+    pred["span_diagnostics"]["facets"][field]["char_end"] -= 1
+    abstain = dict(pred, status="abstained", canonical_ir=None, reason="source_too_long")
+    x = pilot.select_indexed_printed_day_prediction(source, [("c"*64, pred), ("d"*64, abstain)], **opts)
+    assert x["status"] == "no_supported_response" and x["request"] is None and x["selected_index"] is None
+    assert [s["status"] for s in x["slots"]] == ["refused", "abstained"]
+    assert [s["reason"] for s in x["slots"]] == ["predicted_facet_exact_source_disagreement", "source_too_long"]
+
+
+def test_dated_screen_rejects_a_copied_but_incomplete_clock():
+    source, pred, opts = _dated_screen_fixture()
+    truncated = pred["canonical_ir"]["rules"][0]["temporal"][0][:-1]
+    pred["canonical_ir"]["rules"][0]["temporal"] = [truncated]
+    f = pred["span_diagnostics"]["facets"]["temporal"]
+    f.update(text=truncated, char_end=f["char_end"] - 1)
+    x = pilot.select_indexed_printed_day_prediction(source, [("f"*64, pred)], **opts)
+    assert x["status"] == "no_supported_response" and x["request"] is None
+    assert "complete printed timing qualifier" in x["slots"][0]["reason"]
+
+
+@pytest.mark.parametrize("bad", ["checkpoint", "duplicate", "extra", "size", "shape", "source", "day", "digest",
+                                  "convention", "chain", "mislabel", "abstention", "reason", "missing_witness",
+                                  "nonfinite", "witness_alias", "no_source", "decoded_source"])
+def test_dated_screen_rejects_an_invalid_submission_even_with_a_good_first_row(bad):
+    source, pred, opts = _dated_screen_fixture()
+    second = dict(pred, status="abstained", reason="source_too_long", canonical_ir=None)
+    proposals = [("a"*64, pred), ("b"*64, second)]
+    if bad == "checkpoint":
+        proposals[1] = ("f"*63, second)
+    elif bad == "duplicate":
+        proposals[1] = ("a"*64, second)
+    elif bad == "extra":
+        source["answer"] = "forbidden"
+    elif bad == "size":
+        proposals = [(c*64, pred) for c in "abcdef123"]
+    elif bad == "shape":
+        proposals[1] = ("b"*64, second, 1)
+    elif bad == "source":
+        source["id"] += "-other"
+    elif bad == "day":
+        opts["day"]["document_text"] = "Unrelated document."
+    elif bad == "digest":
+        opts["day"]["request_sha256"] = "f"*64
+    elif bad == "convention":
+        opts["convention"]["lower_inclusive"] = 1
+    elif bad == "chain":
+        opts["toolchain"] = "latest"
+    elif bad == "mislabel":
+        second["checkpoint_sha256"] = "e"*64
+    elif bad == "abstention":
+        second["canonical_ir"] = pred["canonical_ir"]
+    elif bad == "reason":
+        second.pop("reason")
+    elif bad == "missing_witness":
+        second.pop("target_access")
+    elif bad == "nonfinite":
+        second["score"] = float("nan")
+    elif bad == "witness_alias":
+        second["target_access"] = 0
+    elif bad == "no_source":
+        second["source_input_conditioned"] = False
+    else:
+        second["source_sha256"] = "f"*64
+    with pytest.raises(ValueError):
+        pilot.select_indexed_printed_day_prediction(source, proposals, **opts)
+
+
+@pytest.mark.parametrize("flag", [
+    "teacher_forcing", "target_access", "training_executed", "sample_memory_used", "latent_input_enabled",
+    "qualified", "admitted", "formalized", "roundtrip_ok", "proof_authority", "semantic_correctness_verified",
+    "publication_performed", "promotion_performed"])
+def test_dated_screen_refuses_credit_or_supervision_claims(flag):
+    source, pred, opts = _dated_screen_fixture()
+    pred[flag] = True
+    with pytest.raises(pilot.Refusal, match="frozen_source_only_prediction_required"):
+        pilot.select_indexed_printed_day_prediction(source, [("1"*64, pred)], **opts)
+
+
+@pytest.mark.parametrize("kind", ["printed-day", "dated-action"])
+def test_dated_screen_never_promotes_fragment_origin_to_whole_occurrence(kind):
+    with pytest.raises(pilot.Refusal, match="fragment_requires_exact_position_comparison"):
+        pilot.compare_section_wording_origins(
+            {"schema": "legal-uscode-indexed-" + kind + "-wording/v1"},
+            terms=[], original_selectors=[], release_id="other", partitions=object())

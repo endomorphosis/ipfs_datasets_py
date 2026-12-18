@@ -1330,3 +1330,35 @@ def test_quoted_effective_date_markers_keep_structural_route(literal):
     sidecar = interpreted(row)
     assert sidecar["schema"] == previous.INTERPRETATION_SCHEMA
     assert calendar.prepare_canonical_qualified(row, sidecar) == previous.prepare_canonical_qualified(row, sidecar)
+
+
+@pytest.mark.parametrize("printed,iso,ordinal", [
+    ("January 1, 0001", "0001-01-01", 1),
+    ("October 15, 1582", "1582-10-15", 577736),
+    ("February 29, 2000", "2000-02-29", 730179),
+    ("March 1, 2000", "2000-03-01", 730180),
+    ("December 31, 9999", "9999-12-31", 3652059),
+])
+def test_printed_date_is_a_civil_literal_without_an_operator(printed, iso, ordinal):
+    actual = calendar.parse_month_day_year_literal(printed)
+    assert actual == {"date": iso, "date_ordinal": ordinal}
+    assert actual == calendar.parse_calendar_literal("before " + iso)
+    with pytest.raises(ValueError):
+        calendar.parse_calendar_literal(printed)
+
+
+@pytest.mark.parametrize("text", [
+    "February 29, 1900", "February 29, 2100", "April 31, 2025", "June 0, 2000", "April 9, 0000",
+    "April 10, 20000", "April 01, 1974", "April 2, ２000", "April ٢, 2020", "April 2, 2020\n",
+    " April 2, 2020", "April  2, 2020", "April 2,2020", "April 2 , 2020", "April 2,\t2020",
+    "APRIL 2, 2020", "Apr 2, 2020", "Foo 2, 2020", "before March 4, 2020", None, 123, b"March 1, 1979",
+])
+def test_printed_date_rejects_invalid_dates_and_normalized_input(text):
+    with pytest.raises(ValueError):
+        calendar.parse_month_day_year_literal(text)
+
+
+def test_printed_date_maps_each_english_month_without_locale_inference():
+    months = "January February March April May June July August September October November December".split()
+    for index, month in enumerate(months, 1):
+        assert calendar.parse_month_day_year_literal(f"{month} 17, 1998")["date"] == f"1998-{index:02d}-17"

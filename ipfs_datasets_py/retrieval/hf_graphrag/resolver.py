@@ -410,6 +410,19 @@ class ResolvedArtifact:
     schema_id: str = ""
     duration_ms: float = 0.0
 
+    def read_verified(self) -> bytes:
+        """Verify the bytes actually consumed, even if the path has since changed."""
+        if self.path.is_symlink():
+            raise SymlinkRejectedError(f"symlinks are rejected: {self.relative_path}")
+        try:
+            with self.path.open("rb") as stream:
+                raw = stream.read(self.size_bytes + 1)
+        except OSError as exc:
+            raise ResolverError(f"cannot read verified artifact: {self.relative_path}") from exc
+        if len(raw) != self.size_bytes or hashlib.sha256(raw).hexdigest() != self.sha256:
+            raise DigestDriftError(f"artifact changed after resolution: {self.relative_path}")
+        return raw
+
     def to_trace_entry(self) -> dict[str, Any]:
         entry: dict[str, Any] = {
             "cache_hit": self.cache_hit,
@@ -479,6 +492,15 @@ class LocalRootTransport:
         token: str | None = None,
     ) -> Path:
         del repo_id, revision, token  # pin is enforced by the resolver
+        source = self.source_path(relative_path)
+        try:
+            shutil.copyfile(source, destination)
+        except OSError as exc:
+            raise TransportError(f"failed to stage local artifact: {relative_path}") from exc
+        return destination
+
+    def source_path(self, relative_path: str) -> Path:
+        """Resolve a regular local file under the selected release root."""
         safe = safe_relative_path(relative_path)
         source = self.root.joinpath(*safe.parts)
         try:
@@ -491,13 +513,7 @@ class LocalRootTransport:
             )
         if not source.is_file():
             raise MissingArtifactError(f"release file is missing: {safe.as_posix()}")
-        try:
-            shutil.copyfile(source, destination)
-        except OSError as exc:
-            raise TransportError(
-                f"failed to stage local artifact: {safe.as_posix()}"
-            ) from exc
-        return destination
+        return source
 
 
 class HuggingFaceHubTransport:
@@ -843,6 +859,10 @@ class ImmutableHubResolver:
         Accepted release ``schema_version`` / descriptor ``schema_id`` values.
     require_descriptor:
         When true, :meth:`resolve` requires a descriptor for every path.
+    read_only_local:
+        Resolve in place under a real local root. This mode always requires
+        artifact descriptors and never creates a cache, copies, or downloads.
+        A fresh lookup checks the file again, including for repeated requests.
     """
 
     repo_id: str
@@ -858,6 +878,7 @@ class ImmutableHubResolver:
     )
     require_descriptor: bool = False
     path_prefix: str = ""
+    read_only_local: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "repo_id", validate_repo_id(self.repo_id))
@@ -883,9 +904,19 @@ class ImmutableHubResolver:
             safe_relative_path(prefix, name="path_prefix")
         object.__setattr__(self, "path_prefix", prefix)
 
-        cache_root = Path(self.cache_dir or DEFAULT_CACHE_DIR).expanduser()
-        object.__setattr__(self, "cache_dir", cache_root)
-        object.__setattr__(self, "_cache", RevisionScopedCache(cache_root))
+        if type(self.read_only_local) is not bool:
+            raise ResolverError("read_only_local must be boolean")
+        if self.read_only_local:
+            if self.local_root is None or self.transport is not None or self.cache_dir is not None:
+                raise ResolverError("read_only_local requires local_root without transport or cache_dir")
+            if Path(self.local_root).expanduser().is_symlink():
+                raise SymlinkRejectedError("local root must not be a symlink")
+            object.__setattr__(self, "require_descriptor", True)
+            object.__setattr__(self, "_cache", None)
+        else:
+            cache_root = Path(self.cache_dir or DEFAULT_CACHE_DIR).expanduser()
+            object.__setattr__(self, "cache_dir", cache_root)
+            object.__setattr__(self, "_cache", RevisionScopedCache(cache_root))
 
         local: Path | None
         if self.local_root is not None:
@@ -919,7 +950,7 @@ class ImmutableHubResolver:
         *,
         descriptor: ArtifactDescriptor | Mapping[str, Any] | None = None,
     ) -> ResolvedArtifact:
-        """Fetch, verify, and cache one release-relative artifact."""
+        """Verify one release-relative artifact, using the cache unless reading in place."""
 
         started = time.perf_counter()
         safe = safe_relative_path(relative_path)
@@ -936,28 +967,40 @@ class ImmutableHubResolver:
         if desc is not None:
             self._enforce_descriptor_bounds(desc)
 
-        expected_sha = desc.sha256 if desc is not None else None
-        cache_hit = False
-        # lookup returns None on a clean miss; integrity/collision failures raise.
-        cached = self._cache.lookup(
-            repo_id=self.repo_id,
-            revision=self.revision,
-            relative_path=rel,
-            expected_sha256=expected_sha,
-        )
-
-        if cached is not None:
-            path = cached
-            cache_hit = True
-            digest, size = file_sha256_and_size(path)
-            if expected_sha is not None:
-                self._verify_against_descriptor(path, desc)  # type: ignore[arg-type]
-            elif size > self.max_artifact_bytes:
-                raise OversizedArtifactError(
-                    f"artifact exceeds max_artifact_bytes: {rel}"
-                )
+        if self.read_only_local:
+            if desc is None or not isinstance(self.transport, LocalRootTransport):
+                raise ResolverError("a descriptor and local transport are required")
+            name = f"{self.path_prefix}/{rel}" if self.path_prefix else rel
+            path = self.transport.source_path(name)
+            if path != path.resolve():
+                raise SymlinkRejectedError(f"symlink in release path: {rel}")
+            if path.stat().st_size > self.max_artifact_bytes:
+                raise OversizedArtifactError(f"artifact exceeds max_artifact_bytes: {rel}")
+            self._verify_against_descriptor(path, desc)
+            digest, size, cache_hit = desc.sha256, desc.size_bytes, False
         else:
-            path, digest, size = self._fetch_and_verify(rel, desc)
+            expected_sha = desc.sha256 if desc is not None else None
+            cache_hit = False
+            # lookup returns None on a clean miss; integrity/collision failures raise.
+            cached = self._cache.lookup(
+                repo_id=self.repo_id,
+                revision=self.revision,
+                relative_path=rel,
+                expected_sha256=expected_sha,
+            )
+
+            if cached is not None:
+                path = cached
+                cache_hit = True
+                digest, size = file_sha256_and_size(path)
+                if expected_sha is not None:
+                    self._verify_against_descriptor(path, desc)  # type: ignore[arg-type]
+                elif size > self.max_artifact_bytes:
+                    raise OversizedArtifactError(
+                        f"artifact exceeds max_artifact_bytes: {rel}"
+                    )
+            else:
+                path, digest, size = self._fetch_and_verify(rel, desc)
 
         duration_ms = (time.perf_counter() - started) * 1000.0
         resolved = ResolvedArtifact(
@@ -993,13 +1036,7 @@ class ImmutableHubResolver:
     ) -> bytes:
         """Resolve and return verified artifact bytes."""
 
-        artifact = self.resolve(relative_path, descriptor=descriptor)
-        try:
-            return artifact.path.read_bytes()
-        except OSError as exc:
-            raise ResolverError(
-                f"cannot read verified artifact: {artifact.relative_path}"
-            ) from exc
+        return self.resolve(relative_path, descriptor=descriptor).read_verified()
 
     def resolve_json(
         self,

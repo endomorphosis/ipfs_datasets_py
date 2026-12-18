@@ -221,3 +221,192 @@ def test_report_symbol_rebinding_tamper_is_rejected_after_hash_repair():
     report["report_sha256"] = bridge.digest({k: v for k, v in report.items() if k != "report_sha256"})
     with pytest.raises(ValueError, match="authoritative regeneration"):
         bridge.validate_definition_norm(report, request)
+
+
+# Deliberately fictional direct-layout hits. No fixture claims corpus membership.
+def _indexed_hit(*, cue="shall", head="Curator", description="the Gallery Curator",
+                 actor=None, verb="show the café register", scope="In this section, ",
+                 suffix="", digit="a"):
+    import hashlib
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    first = f'Fictional rules\n{scope}the term “{head}” means {description}.'
+    second = f'The {actor or head} {cue} {verb}.'
+    text = first + "\n" + second + suffix
+    hit = dict(retrieval_profile="uscode-direct-root/v1", retrieval_method="exact_legal_id",
+        entry_cid="sha256:" + digit * 64, legal_id="usc:us:99:101", text=text,
+        text_sha256=hashlib.sha256(text.encode()).hexdigest(), record_sha256="b" * 64,
+        release_point="fixture", release_id="fixture-release", shard="data/corpus/part-00000.parquet",
+        row_index=0, shard_sha256="c" * 64, canonical_citation="99 U.S.C. 101",
+        title="99", section="101", legal_id_occurrences=1)
+    spans, keys = ingest.uscode_occurrence_span_selectors(hit)
+    assert [x["source_text"] for x in spans["spans"][:2]] == [first, second]
+    return dict(hit=hit, definition_selector=keys[0], norm_selector=keys[1])
+
+
+@pytest.mark.parametrize("cue,mode", [("shall", "O"), ("may", "P"), ("shall not", "F")])
+def test_indexed_roles_keep_modal_order_and_source_bytes(cue, mode):
+    args = _indexed_hit(cue=cue)
+    result = bridge.prepare_indexed_definition_norm(**args)
+    assert bridge.validate_indexed_definition_norm(result, **args)
+    assert result["modality"] == mode
+    assert all(result[k] is False for k in (*bridge.FALSE_FLAGS, "formalized", "source_binding_verified",
+        "section_applicability_verified", "unique_holder_verified", "existence_verified"))
+    text = args["hit"]["text"]
+    for term in result["literals"].values():
+        assert term["text"] == text[term["char_start"]:term["char_end"]]
+        assert term["text"].encode() == text.encode()[term["byte_start"]:term["byte_end"]]
+    assert result["literals"]["head"]["byte_start"] > result["literals"]["head"]["char_start"]
+    c = result["readings"]
+    assert list(c["Definition"]["fragments"]) == ["fol", "tdfol"]
+    assert list(c["Term"]["fragments"]) == list(c["Expansion"]["fragments"]) == ["deontic_fol", "tdfol"]
+    names = result["roles"]
+    assert names["head"] in c["Term"]["lean_body"] and names["body"] not in c["Term"]["lean_body"]
+    assert names["body"] in c["Expansion"]["lean_body"] and names["head"] not in c["Expansion"]["lean_body"]
+    for key in ("Term", "Expansion"):
+        assert names["phrase"] in c[key]["lean_body"] and f'deontic:{mode}' in c[key]["lean_body"]
+    words = bridge.recover_indexed_definition_words(
+        {k: v["lean_body"] for k, v in c.items()}, symbols=dict(reversed(result["symbols"].items())))
+    assert words["definition"] == text.splitlines()[1]
+    assert words["norm"] == text.splitlines()[2]
+    assert words["cue"] == cue and words["description"] == "the Gallery Curator"
+
+
+def test_indexed_roles_reject_a_different_entry_even_with_identical_text_and_legal_id():
+    a = _indexed_hit()
+    b = _indexed_hit(digit="d")
+    x, y = (bridge.prepare_indexed_definition_norm(**p) for p in (a, b))
+    assert x["scope_key"] != y["scope_key"] and x["symbols"].keys().isdisjoint(y["symbols"])
+    for key in a:
+        with pytest.raises(ValueError):
+            bridge.prepare_indexed_definition_norm(**{**a, key: b[key]})
+    with pytest.raises(ValueError):
+        bridge.validate_indexed_definition_norm(x, **b)
+
+
+@pytest.mark.parametrize("args", [
+    {"scope": "In this title, "}, {"actor": "Gallery Curator"}, {"verb": "file and may amend"},
+    {"verb": "not never pay"}, {"cue": "must"}, {"verb": "notify"},
+    {"description": "a Curator"}, {"description": "a Keeper or Artist"},
+    {"description": "the person defined in section four"},
+    {"suffix": ' The term “Curator” means the Keeper.'},
+])
+def test_indexed_roles_refuse_other_scopes_mentions_and_partial_readings(args):
+    request = _indexed_hit(**args)
+    with pytest.raises(ValueError):
+        bridge.prepare_indexed_definition_norm(**request)
+
+
+@pytest.mark.parametrize("defect", ["same", "identity", "alias", "position", "foreign", "swapped", "unknown"])
+def test_indexed_roles_replay_the_exact_two_selectors(defect):
+    request = _indexed_hit()
+    if defect == "same":
+        request["norm_selector"] = request["definition_selector"]
+    elif defect == "alias":
+        request["hit"]["legal_id_occurrences"] = 2
+    elif defect == "identity":
+        request["hit"]["release_id"] += "-later"
+    elif defect == "position":
+        request["hit"]["row_index"] += 1
+    elif defect == "foreign":
+        request["norm_selector"]["shard_sha256"] = "e" * 64
+    elif defect == "swapped":
+        a, b = request["definition_selector"], request["norm_selector"]
+        request.update(definition_selector=b, norm_selector=a)
+    else:
+        request["definition_selector"]["approved"] = True
+    with pytest.raises(ValueError):
+        bridge.prepare_indexed_definition_norm(**request)
+
+
+@pytest.mark.parametrize("mutation", ["body", "reversed", "modal", "extra", "vocabulary", "arity", "missing"])
+def test_indexed_roles_inverse_cannot_smuggle_a_different_reading(mutation):
+    args = _indexed_hit()
+    report = bridge.prepare_indexed_definition_norm(**args)
+    other = bridge.prepare_indexed_definition_norm(**_indexed_hit(description="a Keeper"))
+    symbols = deepcopy(report["symbols"])
+    bodies = {k: v["lean_body"] for k, v in report["readings"].items()}
+    if mutation == "body":
+        bodies["Definition"] = other["readings"]["Definition"]["lean_body"]
+    elif mutation == "reversed":
+        bodies["Expansion"], bodies["Term"] = bodies["Term"], bodies["Expansion"]
+    elif mutation == "modal":
+        bodies["Expansion"] = bodies["Expansion"].replace("deontic:O", "deontic:P")
+    elif mutation == "extra":
+        bodies["Term"] += " "
+    elif mutation == "vocabulary":
+        symbols[report["roles"]["phrase"]]["source_literal"] += " always"
+    elif mutation == "arity":
+        symbols[report["roles"]["body"]]["arity"] = True
+    elif mutation == "missing":
+        bodies.pop("Definition")
+    with pytest.raises(ValueError):
+        bridge.recover_indexed_definition_words(bodies, symbols=symbols)
+    altered = deepcopy(report)
+    altered["admitted"] = True
+    altered["report_sha256"] = bridge.digest({k: v for k, v in altered.items() if k != "report_sha256"})
+    with pytest.raises(ValueError):
+        bridge.validate_indexed_definition_norm(altered, **args)
+
+
+def test_indexed_role_comparison_preserves_converse_counterexamples_and_named_premise():
+    request = _indexed_hit()
+    toolchain = "leanprover/lean4:v4.23.0"
+    report = gate.prepare_indexed_role_comparison(request, toolchain=toolchain)
+    assert gate.validate_indexed_role_comparison(report, request, toolchain=toolchain)
+    source = report["lean_source"]
+    assert "café" not in source and "Curator" not in source
+    assert [s.rsplit(".", 1)[1] for s in report["goals"]] == [
+        "substitute", "namedHolder", "missingConverse", "missingForward", "noHolder"]
+    assert all(source.count("#print axioms " + name) == 1 for name in report["goals"])
+    assert "(identity : ∀ x : E," in source and "(definition : Definition.formula_0 i t)" in source
+    forged = {**report, "lean_source": source.replace("namedHolder", "weaker")}
+    forged["lean_sha256"] = gate.shared._sha(forged["lean_source"])
+    with pytest.raises(ValueError):
+        gate.validate_indexed_role_comparison(forged, request, toolchain=toolchain)
+
+
+
+@pytest.mark.parametrize("invalid", [
+    dict(scope="Not In this section, "),
+    dict(scope="In this section:\n(1) Unrelated\n"),
+    dict(scope="In this section:\n(1) Except as allowed\n"),
+    dict(suffix=' Another term "Curator" means the Keeper.'),
+    dict(suffix=' The term ‘Curator’ means a Keeper.'),
+    dict(suffix=' The term “Curator”  means the Keeper.'),
+    dict(suffix=' Another term “Curator”\nmeans a Keeper.'),
+    dict(suffix=' The term “curator” means a Keeper.'),
+    dict(description="the Senior Curator or"),
+    dict(head="K" * 129),
+])
+def test_indexed_roles_refer_conflicting_labels_and_repeated_heads_for_review(invalid):
+    request = _indexed_hit(**invalid)
+    with pytest.raises(ValueError):
+        bridge.prepare_indexed_definition_norm(**request)
+
+
+@pytest.mark.parametrize("scope", ["In this section, ", "In this section:\n(1) Curator\n"])
+def test_indexed_roles_an_exact_subject_can_precede_the_definition(scope):
+    import hashlib
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    request = _indexed_hit(scope=scope)
+    hit = request["hit"]
+    declaration, norm = hit["text"].rsplit("\n", 1)
+    text = norm + "\n" + declaration
+    hit.update(text=text, text_sha256=hashlib.sha256(text.encode()).hexdigest())
+    report, (first, second) = ingest.uscode_occurrence_span_selectors(hit)
+    assert report["spans"][0]["source_text"] == norm
+    reading = bridge.prepare_indexed_definition_norm(hit, definition_selector=second, norm_selector=first)
+    assert reading["literals"]["mention"]["byte_end"] < reading["literals"]["head"]["byte_start"]
+    for kind, phrase in (("head", "Curator"), ("body", "the Gallery Curator")):
+        pointer = reading["literals"][kind]
+        assert pointer["text"] == text[pointer["char_start"]:pointer["char_end"]] == phrase
+
+
+@pytest.mark.parametrize("key", ["row_index", "legal_id_occurrences"])
+def test_indexed_roles_numeric_metadata_types_are_exact(key):
+    request = _indexed_hit()
+    request["hit"][key] = bool(request["hit"][key])
+    with pytest.raises(ValueError):
+        bridge.prepare_indexed_definition_norm(**request)

@@ -208,6 +208,8 @@ def test_default_payload_matches_on_disk_recipe_structure():
         built["default_pin"]["model_revision"]
         == on_disk["default_pin"]["model_revision"]
     )
+    assert built["default_pin"] == on_disk["default_pin"]
+    assert built["corpus_root_cid"] == on_disk["corpus_root_cid"]
     built_ids = [c["case_id"] for c in built["cases"]]
     disk_ids = [c["case_id"] for c in on_disk["cases"]]
     assert built_ids == disk_ids

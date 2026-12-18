@@ -194,3 +194,1658 @@ def test_native_lowercase_target_reaches_invalid_nonfirst_candidate():
             max_workspace_bytes=128 * 1024**2)))
     assert result.pid is not None and result.returncode != 0
     assert "Candidate0001" in result.stdout + result.stderr
+
+
+
+def _ground_requests(**options):
+    from tests.unit.logic.autoformal.test_legal_source_family_bridge import case
+
+    candidate, interpretation, binding = case(qualified=False, **options)
+    return [deepcopy({"candidate": candidate, "interpretation": interpretation,
+                      "occurrence_bindings": binding, "family": name})
+            for name in ("deontic_fol", "tdfol", "dcec")]
+
+
+@pytest.mark.parametrize("force", ["O", "P", "F"])
+@pytest.mark.parametrize("obj", ["", "ledger", "Agency"])
+def test_ground_comparison_checks_actual_lean_terms_and_symbol_correspondence(force, obj):
+    requests = _ground_requests(modality=force, obj=obj)
+    before = deepcopy(requests)
+    report = gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN)
+    assert requests == before
+    assert gate.validate_ground_family_comparison(report, requests, toolchain=TOOLCHAIN)
+    assert report["input_sha256"] == gate._sha(gate._json(requests))
+    assert report["schema"] == "legal-source-ground-family-comparison/v1"
+    assert not any(report[k] for k in ("proof_authority", "admitted", "backend_executed", "formalized",
+        "source_semantics_verified", "cross_family_equivalence_verified", "all_logic_families_supported"))
+    code = report["lean_source"]
+    assert gate._sha(code) == report["lean_sha256"]
+    assert "#print axioms LegalSourceFamily.OccurrenceView0000.preserved" in code
+    assert "⟨rfl, rfl⟩" in code and "consistency" not in code
+    row, = report["comparisons"]
+    assert row["goal"] == "LegalSourceFamily.OccurrenceView0000.preserved"
+    assert row["source_sha256"] == requests[0]["candidate"]["source_sha256"]
+    expected = []
+    for literal in dict.fromkeys(["Agency"] + ([obj] if obj else [])):
+        pin = gate.bridge.digest({"kind": "constant", "value": literal})
+        expected.append({"function": "S" + pin, "constant": "entity:" + pin})
+        assert code.count(f'if k = "S{pin}" then i.constant "entity:{pin}"') == 1
+    assert row["aliases"] == expected
+    assert "| _ :: _ => i.function k args" in code
+    for entry, saved in zip(requests, row["families"], strict=True):
+        emitted = gate.bridge.prepare_source_family(**entry)
+        assert saved["body_sha256"] == gate._sha(emitted["lean_body"])
+        assert saved["bridge_sha256"] == gate._sha(gate._json(emitted))
+        assert saved["family"] == entry["family"]
+        assert emitted["lean_body"] in code
+
+
+def test_ground_comparison_keeps_untrusted_literals_out_of_lean_and_indexes_both_goals():
+    odd = 'Málaga #eval "False"'
+    first = _ground_requests(actor=odd, obj="αβ")
+    second = [request(f, identity="separate") for f in ("deontic_fol", "tdfol", "dcec")]
+    report = gate.prepare_ground_family_comparison(first + second, toolchain=TOOLCHAIN)
+    goals = [x["goal"] for x in report["comparisons"]]
+    assert goals == ["LegalSourceFamily.OccurrenceView0000.preserved",
+                     "LegalSourceFamily.OccurrenceView0001.preserved"]
+    assert [x["candidate_id"] for x in report["comparisons"]] == ["candidate-test", "separate"]
+    assert all(report["lean_source"].count("#print axioms " + goal) == 1 for goal in goals)
+    assert "#eval" not in report["lean_source"] and "αβ" not in report["lean_source"]
+
+
+@pytest.mark.parametrize("fault", [
+    "empty", "partial", "reordered", "duplicate", "alternative", "id", "input",
+    "interpretation", "occurrence", "qualified", "source_change", "repeated", "toolchain",
+])
+def test_ground_comparison_requires_complete_source_identical_fragment(fault):
+    requests = _ground_requests(repeat=fault == "repeated")
+    if fault == "empty":
+        requests = []
+    if fault == "partial":
+        requests.pop()
+    if fault == "reordered":
+        requests.reverse()
+    if fault == "duplicate":
+        requests += deepcopy(requests)
+    if fault == "alternative":
+        requests[1]["family"] = "fol"
+    if fault == "id":
+        requests[1]["candidate"]["candidate_id"] = "other"
+    if fault == "input":
+        requests[1]["lean_source"] = "example : True := by trivial"
+    if fault == "interpretation":
+        requests[2]["interpretation"]["modal_context"] = "different"
+    if fault == "occurrence":
+        requests[2]["occurrence_bindings"][0]["occurrence_id"] += "-different"
+    if fault == "qualified":
+        requests = [request(f, qualifiers=True) for f in ("deontic_fol", "tdfol", "dcec")]
+    if fault == "source_change":
+        requests[2] = _ground_requests(modality="P")[2]
+    with pytest.raises(ValueError):
+        gate.prepare_ground_family_comparison(requests, toolchain="latest" if fault == "toolchain" else TOOLCHAIN)
+
+
+@pytest.mark.parametrize("change", ["proof", "predicate", "redirect", "renamed", "authority", "pin", "goal"])
+def test_ground_comparison_requires_regeneration_even_after_rehash(change):
+    items = _ground_requests()
+    report = gate.prepare_ground_family_comparison(items, toolchain=TOOLCHAIN)
+    before = deepcopy(report)
+    row = report["comparisons"][0]
+    if change == "proof":
+        report["lean_source"] = report["lean_source"].replace("⟨rfl, rfl⟩", "by sorry")
+    if change == "predicate":
+        report["lean_source"] = report["lean_source"].replace("deontic:O", "deontic:P", 1)
+    if change == "redirect":
+        row["aliases"][0]["constant"] = row["aliases"][1]["constant"]
+    if change == "renamed":
+        items[0]["occurrence_bindings"][0]["occurrence_id"] += "-changed"
+        for r in items[1:]:
+            r["occurrence_bindings"] = deepcopy(items[0]["occurrence_bindings"])
+    if change == "authority":
+        report["formalized"] = 0
+    if change == "pin":
+        report["producer_pins"].clear()
+    if change == "goal":
+        row["goal"] = "Other"
+    report["lean_sha256"] = gate._sha(report["lean_source"])
+    report["input_sha256"] = gate._sha(gate._json(items))
+    assert gate._json(report) != gate._json(before)
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_family_comparison(report, items, toolchain=TOOLCHAIN)
+
+
+def _literal_pair(word="if", payload="the judge agrees"):
+    out = []
+    for family in ("deontic_fol", "tdfol"):
+        req = request(family)
+        c = req["candidate"]
+        text = c["source_text"][:-1] + " " + word + " " + payload + "."
+        c.update(source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+        field = "conditions" if word == "if" else "exceptions"
+        c["canonical_ir"]["rules"][0][field] = [payload]
+        b = req["occurrence_bindings"][0]
+        b.update(source_text=text, end_char=len(text))
+        b["facets"][field] = [{"start_char": len(text)-1-len(payload), "end_char": len(text)-1,
+                               "source_text": payload, "canonical_value": payload}]
+        d = bridge.interpretation_skeleton(c)
+        d.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+        d["rules"][0][field][0]["expression"] = bridge.literal_guard_expression(payload)
+        req["interpretation"] = d
+        out.append(req)
+    return out
+
+
+@pytest.mark.parametrize("word", ["if", "unless"])
+@pytest.mark.parametrize("literal", ["the judge agrees", "agency", 'Café "東京" end axiom sorry'])
+def test_literal_guard_comparison_keeps_both_branches_and_distinct_family_terms(word, literal):
+    requests = _literal_pair(word, literal)
+    before = deepcopy(requests)
+    report = gate.prepare_literal_guard_comparison(requests, toolchain=TOOLCHAIN)
+    assert gate.validate_literal_guard_comparison(report, requests, toolchain=TOOLCHAIN)
+    assert requests == before
+    assert report["schema"] == "legal-source-literal-guard-comparison/v1"
+    assert all(report[k] is False for k in ("backend_executed", "admitted", "formalized", "source_semantics_verified",
+                                            "proof_authority", "all_logic_families_supported"))
+    body = report["lean_source"]
+    row, = report["comparisons"]
+    assert row["guard_field"] == ("conditions" if word == "if" else "exceptions")
+    assert [x["family"] for x in row["families"]] == ["deontic_fol", "tdfol"]
+    assert "Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i" in body
+    assert "def payload " in body and "def consequent " in body
+    assert ("¬ payload i t" if word == "unless" else "payload i t") + " → (" in body
+    assert ("payload i t" if word == "unless" else "¬ payload i t") + " → Deontic." in body
+    assert literal not in body and "adaptGround" not in body and "Dcec" not in body
+    assert body.count("#print axioms ") == 1 and "#print axioms " + row["goal"] in body
+    with pytest.raises(ValueError):
+        gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("edit", ["one", "wrong_order", "ground", "wrong_family", "source", "symbol", "scope",
+                                  "condition", "same_formula_other_binding", "changed_source_span", "repeated"])
+def test_guard_pair_comparison_refuses_missing_or_incompatible_requests(edit):
+    requests = _literal_pair()
+    if edit == "one":
+        requests.pop()
+    elif edit == "wrong_order":
+        requests.reverse()
+    elif edit == "ground":
+        requests = [request(f) for f in ("deontic_fol", "tdfol")]
+    elif edit == "wrong_family":
+        requests[1]["family"] = "dcec"
+    elif edit == "source":
+        requests[0]["candidate"]["source_sha256"] = "f"*64
+    elif edit == "symbol":
+        for r in requests:
+            r["interpretation"]["rules"][0]["conditions"][0]["expression"]["predicate"]["name"] = "Proxy"
+    elif edit == "scope":
+        for r in requests:
+            r["interpretation"]["activation_scope"] = "invented"
+    elif edit == "condition":
+        requests[1] = _literal_pair("unless")[1]
+    elif edit == "same_formula_other_binding":
+        requests[1]["occurrence_bindings"][0]["occurrence_id"] = "different"
+    elif edit == "changed_source_span":
+        for r in requests:
+            r["occurrence_bindings"][0]["facets"]["conditions"][0]["end_char"] -= 1
+    elif edit == "repeated":
+        requests.extend(deepcopy(requests))
+    with pytest.raises(ValueError):
+        gate.prepare_literal_guard_comparison(requests, toolchain=TOOLCHAIN)
+
+
+def test_literal_guard_comparison_rechecks_theorem_when_hash_repaired():
+    requests = _literal_pair("unless")
+    report = gate.prepare_literal_guard_comparison(requests, toolchain=TOOLCHAIN)
+    report["lean_source"] = report["lean_source"].replace("¬ payload i t", "payload i t")
+    report["lean_sha256"] = gate._sha(report["lean_source"])
+    with pytest.raises(ValueError):
+        gate.validate_literal_guard_comparison(report, requests, toolchain=TOOLCHAIN)
+
+
+def _literal_triple(word="if", literal="the judge agrees"):
+    pair = _literal_pair(word, literal)
+    return pair + [dict(deepcopy(pair[0]), family="dcec")]
+
+
+@pytest.mark.parametrize("word", ["if", "unless"])
+@pytest.mark.parametrize("literal", ["the judge agrees", "agency", "record", "café 東京", 'end "sorry" axiom'])
+def test_three_guarded_families_map_only_attested_nullary_functions(word, literal):
+    batch = _literal_triple(word, literal)
+    original = deepcopy(batch)
+    doc = gate.prepare_literal_guard_comparison(batch, toolchain=TOOLCHAIN, include_dcec=True)
+    assert batch == original
+    assert gate.validate_literal_guard_comparison(doc, batch, toolchain=TOOLCHAIN, include_dcec=True)
+    assert doc["schema"] == "legal-source-literal-guard-triple/v1"
+    assert all(doc[k] is False for k in ("admitted", "backend_executed", "formalized", "proof_authority",
+                                         "cross_family_equivalence_verified", "source_semantics_verified"))
+    comparison, = doc["comparisons"]
+    assert [r["family"] for r in comparison["families"]] == ["deontic_fol", "tdfol", "dcec"]
+    assert comparison["guard_field"] == ("conditions" if word == "if" else "exceptions")
+    aliases = comparison["aliases"]
+    assert len(aliases) == len(set(("agency", "record", literal)))
+    assert all(a["constant"] == "entity:" + a["function"][1:] for a in aliases)
+    source = doc["lean_source"]
+    assert source.count("if k = ") == len(aliases)
+    assert "TemporalGround.Occurrence0000.formula_0 i = Dcec.Occurrence0000.formula_0 (adaptGround i)" in source
+    assert ("¬ payload i t" if word == "unless" else "payload i t") + " → (" in source
+    assert ("payload i t" if word == "unless" else "¬ payload i t") + " → Deontic." in source
+    assert source.count("#print axioms ") == 1 and literal not in source
+    for alias in aliases:
+        assert f'if k = "{alias["function"]}" then i.constant "{alias["constant"]}"' in source
+    with pytest.raises(ValueError):
+        gate.prepare_literal_guard_comparison(batch, toolchain=TOOLCHAIN)
+    with pytest.raises(ValueError):
+        gate.prepare_ground_family_comparison(batch, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("mismatch", [
+    "missing", "mixed", "order", "duplicates", "pair", "boolean", "different_guard", "different_qualifier",
+    "aliases", "remove_polarity", "remove_conversion", "changed_function", "drop_direction", "unsound_validation",
+])
+def test_dcec_triple_compares_only_bound_ordered_inputs_and_unedited_proof(mismatch):
+    batch = _literal_triple("unless")
+    kwargs = {"toolchain": TOOLCHAIN, "include_dcec": True}
+    if mismatch == "missing":
+        batch.pop(0)
+    elif mismatch == "mixed":
+        batch[2]["occurrence_bindings"][0]["occurrence_id"] = "shift"
+    elif mismatch == "order":
+        batch.reverse()
+    elif mismatch == "duplicates":
+        batch += deepcopy(batch)
+    elif mismatch == "pair":
+        batch.pop()
+    elif mismatch == "boolean":
+        kwargs["include_dcec"] = 1
+    elif mismatch == "different_guard":
+        batch[2] = _literal_triple("if")[2]
+    elif mismatch == "different_qualifier":
+        for req in batch:
+            req["interpretation"]["rules"][0]["exceptions"][0]["expression"]["predicate"]["name"] = "Other"
+    else:
+        doc = gate.prepare_literal_guard_comparison(batch, **kwargs)
+        prev = deepcopy(doc)
+        src = doc["lean_source"]
+        if mismatch == "aliases":
+            doc["comparisons"][0]["aliases"].pop()
+        elif mismatch == "unsound_validation":
+            kwargs["include_dcec"] = False
+        elif mismatch == "remove_polarity":
+            src = src.replace("¬ payload i t", "payload i t")
+        elif mismatch == "remove_conversion":
+            src = src.replace("(adaptGround i)", "i")
+        elif mismatch == "changed_function":
+            src = src.replace('if k = "S', 'if k = "T', 1)
+        elif mismatch == "drop_direction":
+            src = src.replace("↔ consequent i t", "→ consequent i t")
+        doc["lean_source"] = src
+        doc["lean_sha256"] = gate._sha(src)
+        assert mismatch == "unsound_validation" or doc != prev
+        with pytest.raises(ValueError):
+            gate.validate_literal_guard_comparison(doc, batch, **kwargs)
+        return
+    with pytest.raises(ValueError):
+        gate.prepare_literal_guard_comparison(batch, **kwargs)
+
+
+@pytest.mark.parametrize("force", ["O", "P", "F"])
+@pytest.mark.parametrize("obj", ["", "ledger", "Agency"])
+def test_content_comparison_retains_force_and_checks_separation(force, obj):
+    requests = _ground_requests(modality=force, obj=obj)
+    old = deepcopy(requests)
+    report = gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN, include_content=True)
+    assert gate.validate_ground_family_comparison(report, requests, toolchain=TOOLCHAIN, include_content=True)
+    assert requests == old
+    default = gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN)
+    assert default == gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN, include_content=False)
+    assert report["schema"] == "legal-source-ground-content-comparison/v1"
+    assert default["schema"] == "legal-source-ground-family-comparison/v1"
+    assert report["input_sha256"] == default["input_sha256"]
+    assert not any(report[k] for k in ("proof_authority", "formalized", "admitted", "source_semantics_verified",
+                                        "backend_executed", "all_logic_families_supported",
+                                        "cross_family_equivalence_verified"))
+    row, = report["comparisons"]
+    assert row["modality"] == force and row["content_is_complete_norm"] is False
+    assert {k: row[k] for k in default["comparisons"][0]} == default["comparisons"][0]
+    receipt = gate.bridge.prepare_source_family(**requests[0])
+    predicate = receipt["formulas"][0]["native_ast"]["formula"]
+    code = report["lean_source"]
+    assert report["lean_sha256"] == gate._sha(code)
+    for record, name in zip(row["content"], ("fol", "temporal_fol"), strict=True):
+        rebuilt = gate.bridge.routes.prepare_native_fragment(family=name, formula=record["formula"],
+                                                             expected_ast=predicate)
+        assert record["family"] == name
+        assert record["native_ast_sha256"] == rebuilt["native_ast_sha256"]
+        assert record["formula_sha256"] == gate._sha(rebuilt["formula"])
+        assert record["fragment_sha256"] == gate._sha(gate._json(rebuilt))
+        assert record["body_sha256"] == gate._sha(rebuilt["lean_body"])
+        assert rebuilt["lean_body"] in code and "i.modal" not in rebuilt["lean_body"]
+    assert "FolContent.formula_0 i = TemporalContent.formula_0 i" in code
+    assert f'= i.modal "deontic:{force}" [] none (FolContent.formula_0 i)' in code
+    assert "∃ j : Interpretation E A, FolContent.formula_0 j 0 ∧ ¬ Deontic.Occurrence0000.formula_0 j 0" in code
+    assert "Dcec.Occurrence0000.formula_0 (adaptGround i)" in code
+    assert code.count("#print axioms " + row["goal"]) == 1
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_family_comparison(report, requests, toolchain=TOOLCHAIN)
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_family_comparison(default, requests, toolchain=TOOLCHAIN, include_content=True)
+
+
+@pytest.mark.parametrize("other", [None, 0, 1, "yes", [], {}])
+def test_content_comparison_requires_explicit_boolean(other):
+    with pytest.raises(ValueError, match="content"):
+        gate.prepare_ground_family_comparison(_ground_requests(), toolchain=TOOLCHAIN, include_content=other)
+
+
+@pytest.mark.parametrize("fault", ["force", "counterexample", "content_ast", "dictionary", "retag", "claim",
+                                  "content_order", "code", "syntax", "report"])
+def test_content_comparison_rejects_rehashed_substitutions(fault):
+    requests = _ground_requests()
+    r = gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN, include_content=True)
+    row, = r["comparisons"]
+    before = deepcopy(r)
+    if fault == "force":
+        r["lean_source"] = r["lean_source"].replace('i.modal "deontic:O"', 'i.modal "deontic:P"')
+    elif fault == "counterexample":
+        r["lean_source"] = r["lean_source"].replace("∧ ¬ Deontic.", "∧ Deontic.")
+    elif fault == "content_ast":
+        row["content"][1]["native_ast_sha256"] = "f" * 64
+    elif fault == "dictionary":
+        row["aliases"][0]["constant"] = row["aliases"][1]["constant"]
+    elif fault == "retag":
+        row["modality"] = "F"
+    elif fault == "claim":
+        row["content_is_complete_norm"] = True
+    elif fault == "content_order":
+        row["content"].reverse()
+    elif fault == "code":
+        r["lean_source"] = r["lean_source"].replace("TemporalContent.formula_0 i", "FolContent.formula_0 i")
+    elif fault == "syntax":
+        row["content"][0]["formula"] = "P(" + row["content"][0]["formula"] + ")"
+        row["content"][0]["formula_sha256"] = gate._sha(row["content"][0]["formula"])
+    else:
+        row["content"][0]["fragment_sha256"] = row["content"][1]["fragment_sha256"]
+    r["lean_sha256"] = gate._sha(r["lean_source"])
+    assert before != r
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_family_comparison(r, requests, toolchain=TOOLCHAIN, include_content=True)
+
+
+def test_content_comparison_checks_odd_literals_and_keeps_both_goals():
+    odd = 'Córdoba #eval "False"'
+    requests = _ground_requests(actor=odd, obj="ℤ") + [
+        request(f, identity="other") for f in ("deontic_fol", "tdfol", "dcec")]
+    r = gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN, include_content=True)
+    code = r["lean_source"]
+    assert "#eval" not in code and "ℤ" not in code and code.count("#print axioms ") == 2
+    assert len(r["comparisons"]) == 2 and len({x["goal"] for x in r["comparisons"]}) == 2
+    assert r["comparisons"][0]["content"] != r["comparisons"][1]["content"]
+    assert gate.validate_ground_family_comparison(r, requests, toolchain=TOOLCHAIN, include_content=True)
+
+
+@pytest.mark.parametrize("fault", ["predicate", "constant", "dictionary", "modality", "guard", "operator"])
+def test_content_fragments_must_match_verified_modal_spine(fault):
+    requests = _ground_requests()
+    full = gate.bridge.prepare_source_family(**requests[0])
+    rule = deepcopy(requests[0]["candidate"]["canonical_ir"]["rules"][0])
+    if fault == "predicate":
+        rule["action"] = "destroy"
+    elif fault == "constant":
+        rule["actor"], rule["object"] = rule["object"], rule["actor"]
+    elif fault == "dictionary":
+        full["symbol_table"][0]["value"] = "different"
+    elif fault == "modality":
+        rule["modality"] = "P"
+    elif fault == "guard":
+        rule["conditions"] = ["uninterpreted"]
+    else:
+        full["formulas"][0]["native_ast"]["operator"]["value"] = "P"
+    with pytest.raises(ValueError):
+        gate.bridge._ground_content_fragments(rule, full)
+
+
+@pytest.mark.parametrize("key", ["family", "native_ast", "formula", "lean_body"])
+def test_content_fragments_check_returned_native_emission(monkeypatch, key):
+    original = gate.bridge.routes.prepare_native_fragment
+    def changed(**options):
+        x = original(**options)
+        if options["family"] == "temporal_fol":
+            x[key] = {} if key == "native_ast" else "changed"
+        return x
+    monkeypatch.setattr(gate.bridge.routes, "prepare_native_fragment", changed)
+    with pytest.raises(ValueError, match="reconstitute"):
+        gate.prepare_ground_family_comparison(_ground_requests(), toolchain=TOOLCHAIN, include_content=True)
+
+
+@pytest.mark.parametrize("actor,obj,threshold", [
+    ("The grant", "$1,250", "125000 < amount"),
+    ("The number of beacons", "17", "17 < amount"),
+    ("The subsidy", "12 per centum of fuel costs", "12 * basis < 100 * amount"),
+])
+def test_literal_ceiling_preserves_arithmetic_force_and_all_native_views(actor, obj, threshold):
+    queries = _ground_requests(actor=actor, modality="F", action="exceed", obj=obj)
+    legacy = gate.prepare_ground_family_comparison(queries, toolchain=TOOLCHAIN, include_content=True)
+    report = gate.prepare_ground_family_comparison(queries, toolchain=TOOLCHAIN, include_ceilings=True)
+    assert gate.validate_ground_family_comparison(report, queries, toolchain=TOOLCHAIN, include_ceilings=True)
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_family_comparison(report, queries, toolchain=TOOLCHAIN, include_content=True)
+    assert report["schema"] == "legal-source-ground-ceiling-comparison/v1"
+    row, = report["comparisons"]
+    assert "ceiling" not in legacy["comparisons"][0]
+    assert legacy["comparisons"][0].items() <= row.items()
+    result = row["ceiling"]
+    assert result["status"] == "projected" and result["literal"] > 0
+    assert row["ceiling_goal"] == "LegalSourceFamily.OccurrenceView0000.ceilingPreserved"
+    body = report["lean_source"]
+    assert actor not in body and json.dumps(obj) not in body and threshold in body
+    assert obj.isdecimal() or obj not in body
+    assert body.count("#print axioms ") == 2
+    assert "#print axioms " + row["ceiling_goal"] in body
+    assert result["subject_symbol"] in body and result["object_symbol"] in body
+    if result["unit"] == "percent":
+        assert result["basis_symbol"] in body and "fuel costs" not in body
+    for s in ("TemporalGround.Occurrence0000.formula_0", "Dcec.Occurrence0000.formula_0",
+              "Deontic.Occurrence0000.formula_0", "FolContent.formula_0", "TemporalContent.formula_0",
+              'i.modal "deontic:F" [] none', "¬ exceeds", "≤"):
+        assert s in body.split("theorem ceilingPreserved", 1)[1]
+    assert report["lean_sha256"] == hashlib.sha256(body.encode()).hexdigest()
+    assert not any(report[k] for k in ("backend_executed", "admitted", "proof_authority", "formalized",
+                                       "source_semantics_verified"))
+
+
+def test_literal_ceiling_refuses_silent_scalarization_without_dropping_base_comparisons():
+    first = _ground_requests(actor="A grant", modality="F", action="exceed", obj="$15")
+    other = _ground_requests(actor="A grant", modality="P", action="exceed", obj="$15")
+    for request in other:
+        request["candidate"]["candidate_id"] = "other"
+        request["interpretation"] = bridge.interpretation_skeleton(request["candidate"])
+        request["interpretation"].update(activation_scope=bridge.ACTIVATION_SCOPE,
+                                         exception_scope=bridge.EXCEPTION_SCOPE)
+    report = gate.prepare_ground_family_comparison(first + other, toolchain=TOOLCHAIN, include_ceilings=True)
+    yes, no = report["comparisons"]
+    assert yes["ceiling_goal"] and no["ceiling_goal"] is None
+    assert no["ceiling"]["status"] == "out_of_profile" and no["ceiling"]["reason"]
+    assert len(no["content"]) == 2 and len(no["families"]) == 3
+    assert report["lean_source"].count("#print axioms ") == 3
+
+
+@pytest.mark.parametrize("change", ["amount", "force", "inclusive", "boundary", "basis", "subject", "goal"])
+def test_literal_ceiling_regeneration_detects_repaired_hashes(change):
+    q = _ground_requests(actor="A grant", modality="F", action="exceed", obj="33 percent of wages")
+    report = gate.prepare_ground_family_comparison(q, toolchain=TOOLCHAIN, include_ceilings=True)
+    row, = report["comparisons"]
+    if change == "boundary":
+        row["ceiling"]["boundary"]["amount"] = 34
+    elif change == "goal":
+        row["ceiling_goal"] = row["goal"]
+    else:
+        key, replacement = {
+            "subject": (row["ceiling"]["subject_symbol"], row["ceiling"]["object_symbol"]),
+            "basis": (row["ceiling"]["basis_symbol"], row["ceiling"]["subject_symbol"]),
+            "amount": ("33 * basis", "34 * basis"),
+            "inclusive": (" < 100 * amount", " ≤ 100 * amount"),
+            "force": ("deontic:F", "deontic:P"),
+        }[change]
+        old = report["lean_source"]
+        report["lean_source"] = old.replace(key, replacement)
+        assert old != report["lean_source"]
+        report["lean_sha256"] = gate._sha(report["lean_source"])
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_family_comparison(report, q, toolchain=TOOLCHAIN, include_ceilings=True)
+
+
+@pytest.mark.parametrize("flag", [1, 0, "yes", [], None])
+def test_literal_ceiling_selects_only_a_boolean_profile(flag):
+    with pytest.raises(ValueError, match="ceiling"):
+        gate.prepare_ground_family_comparison(_ground_requests(), toolchain=TOOLCHAIN, include_ceilings=flag)
+
+
+def _ceiling_terms(actor, obj):
+    requests = _ground_requests(actor=actor, modality="F", action="exceed", obj=obj)
+    report = gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN, include_ceilings=True)
+    row, = report["comparisons"]
+    bodies = [bridge.prepare_source_family(**x)["lean_body"] for x in requests]
+    value = row["ceiling"]
+    arithmetic = row["ceiling_lean"]
+    assert arithmetic in report["lean_source"]
+    assert row["ceiling_lean_sha256"] == gate._sha(arithmetic)
+    return dict(arithmetic=arithmetic, subject=actor, basis=value["basis"], family_bodies=bodies), requests
+
+
+@pytest.mark.parametrize("actor,obj,unit", [
+    ("Each fee", "$1234", "usdCents"),
+    ("Each fee", "$1,234", "usdCents"),
+    ("The number of filings", "1000", "count"),
+    ("The number of returns", "1,000", "count"),
+    ("The local share", "10 percent of costs", "common"),
+    ("The summer allowance", "an amount equal to 10 per centum of all wages", "common"),
+    ("The local share", "0 per centum of the budget", "common"),
+    ("Le supplément", "$0", "usdCents"),
+])
+def test_literal_ceiling_inverse_recovers_bound_without_object_text(actor, obj, unit):
+    inputs, requests = _ceiling_terms(actor, obj)
+    before = deepcopy(inputs)
+    assert f"def unit : CeilingUnit := .{unit}" in inputs["arithmetic"]
+    assert all(obj not in body for body in inputs["family_bodies"])
+    restored = gate.recover_ceiling_terms(**inputs)
+    assert before == inputs
+    assert len(restored) == 3 and [x["family"] for x in restored] == list(bridge.SUPPORTED_FAMILIES)
+    for term, request in zip(restored, requests, strict=True):
+        assert bridge.read_ground_lean_rule(**term).to_dict() == request["candidate"]["canonical_ir"]
+        generated = bridge.prepare_source_family(**request)
+        assert term == {k: generated[k] for k in ("family", "lean_body", "symbol_table")}
+
+
+@pytest.mark.parametrize("fault", [
+    "basis", "unit", "number", "scale", "polarity", "subject", "boundary", "suffix", "other",
+    "missing", "wrong_arity", "bool", "unsafe", "fractional_cents", "bogus_basis",
+])
+def test_literal_ceiling_inverse_refuses_inconsistent_triple_or_reading(fault):
+    obj = "$100" if fault in ("fractional_cents", "bogus_basis") else "25 percent of receipts"
+    args, _ = _ceiling_terms("The local share", obj)
+    b = args["arithmetic"]
+    if fault in ("basis", "bogus_basis"):
+        args["basis"] = "revenues"
+    elif fault == "unit":
+        args["arithmetic"] = b.replace(".common", ".usdCents")
+    elif fault == "number":
+        args["arithmetic"] = b.replace("25 * basis", "20 * basis")
+    elif fault == "scale":
+        args["arithmetic"] = b.replace("100 * amount", "10 * amount")
+    elif fault == "fractional_cents":
+        args["arithmetic"] = b.replace("10000 < amount", "10001 < amount")
+    elif fault == "polarity":
+        args["family_bodies"][0] = args["family_bodies"][0].replace("deontic:F", "deontic:P")
+    elif fault == "other":
+        args["family_bodies"][1] = _ceiling_terms("The local share", "$5")[0]["family_bodies"][1]
+    elif fault == "missing":
+        args["family_bodies"].pop()
+    elif fault == "wrong_arity":
+        args["family_bodies"].append(args["family_bodies"][0])
+    elif fault == "bool":
+        args["arithmetic"] = True
+    elif fault == "boundary":
+        args["arithmetic"] = b.replace("exceeds 26 100", "exceeds 25 100")
+    elif fault == "subject":
+        args["subject"] = "An annual subsidy"
+    elif fault == "suffix":
+        args["arithmetic"] += "\n"
+    else:
+        args["arithmetic"] = b.replace("by unfold exceeds", "by sorry")
+    with pytest.raises(ValueError):
+        gate.recover_ceiling_terms(**args)
+
+
+@pytest.mark.parametrize("force", ["O", "P", "F"])
+@pytest.mark.parametrize("obj", ["ledger", "Agency", "récépissé 35-ß", 'message "quoted"; #eval'])
+def test_shared_ground_binds_the_five_original_views(force, obj):
+    batch = _ground_requests(modality=force, obj=obj)
+    before = deepcopy(batch)
+    got = gate.prepare_shared_ground_comparison(batch, toolchain=TOOLCHAIN)
+    old = gate.prepare_ground_family_comparison(batch, toolchain=TOOLCHAIN, include_content=True)
+    assert got["unshared_lean_sha256"] == old["lean_sha256"] == gate._sha(old["lean_source"])
+    assert got["unshared_lean_bytes"] == len(old["lean_source"].encode())
+    assert got["input_sha256"] == old["input_sha256"] == gate._sha(gate._json(batch))
+    assert got["schema"] == "legal-source-shared-ground-comparison/v1"
+    assert gate.validate_shared_ground_comparison(got, batch, toolchain=TOOLCHAIN)
+    assert batch == before
+    assert not any(got[k] for k in ("admitted", "formalized", "proof_authority", "backend_executed",
+                                    "all_logic_families_supported", "source_semantics_verified"))
+    one, = got["comparisons"]
+    frame = one["frame"]
+    assert one["original_goal"] == old["comparisons"][0]["goal"]
+    assert frame["source"] == batch[0]["candidate"]["source_sha256"]
+    assert frame["force"] == "deontic:" + force and frame["request"] == got["input_sha256"]
+    assert frame["actor"] == "entity:" + bridge.digest({"kind": "constant", "value": "Agency"})
+    assert frame["obj"] == "entity:" + bridge.digest({"kind": "constant", "value": obj})
+    assert frame["fnActor"] == "S" + frame["actor"][7:]
+    assert frame["fnObj"] == "S" + frame["obj"][7:]
+    assert frame["pred"] == "S" + bridge.digest({"kind": "predicate", "value": "retain", "arity": 2})
+    text = got["lean_source"]
+    assert obj not in text and "Agency" not in text and one["candidate_id"] not in text
+    assert text.count("#print axioms " + one["goal"] + "\n") == 1
+    assert "r.fnActor" in text and "r.fnObj" in text and "∃ j : Interpretation" in text
+    definitions, _, helper = text.partition("theorem agreement ")
+    assert definitions.count("i.modal r.force [] none") == 4
+    assert helper.count("i.modal r.force [] none") == 1
+    assert f'#guard row_{frame["request"]}.actor == "{frame["actor"]}" && ' in text
+    assert f'row_{frame["request"]}.obj == "{frame["obj"]}"' in text
+    assert "if k = r.fnActor ∨ k = r.fnObj then" in text
+    assert "theorem convert " in text and "theorem liftAgreement (r : Frame) : Preserves r" in text
+    assert gate._sha(text) == got["lean_sha256"]
+
+
+def test_shared_ground_duplicate_text_retains_distinct_occurrence_ids():
+    batch = _ground_requests()
+    extra = deepcopy(batch)
+    for r in extra:
+        r["candidate"]["candidate_id"] = "other-observation"
+        r["occurrence_bindings"][0]["occurrence_id"] = "other-observation-0"
+    with pytest.raises(ValueError, match="interpretation identity"):
+        gate.prepare_shared_ground_comparison(batch + extra, toolchain=TOOLCHAIN)
+    for r in extra:
+        r["interpretation"]["candidate_sha256"] = bridge.digest(r["candidate"])
+    got = gate.prepare_shared_ground_comparison(batch + extra, toolchain=TOOLCHAIN)
+    a, b = got["comparisons"]
+    assert a["goal"] != b["goal"] and a["frame"]["request"] != b["frame"]["request"]
+    assert dict(a["frame"], request=None) == dict(b["frame"], request=None)
+    assert "other-observation" not in got["lean_source"]
+    with pytest.raises(ValueError):
+        gate.validate_shared_ground_comparison(got, extra + batch, toolchain=TOOLCHAIN)
+    with pytest.raises(ValueError):
+        gate.prepare_shared_ground_comparison(batch + batch, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("key", ["force", "pred", "source", "actor", "obj", "fnActor", "fnObj", "request",
+                                 "goal", "proof", "scope", "authority", "schema", "dependency", "omit"])
+def test_shared_ground_mutations_do_not_self_authenticate(key):
+    batch = _ground_requests()
+    r = gate.prepare_shared_ground_comparison(batch, toolchain=TOOLCHAIN)
+    row, = r["comparisons"]
+    if key in row["frame"]:
+        value = row["frame"][key]
+        row["frame"][key] = "deontic:F" if key == "force" else value[::-1]
+        r["lean_source"] = r["lean_source"].replace(value, row["frame"][key])
+    elif key == "proof":
+        r["lean_source"] = r["lean_source"].replace("temporalNorm r i = dcec", "temporalNorm r i = temporalNorm")
+    elif key == "authority":
+        r["admitted"] = True
+    elif key == "goal":
+        row["goal"] += "wrong"
+    elif key == "omit":
+        r["comparisons"].clear()
+    elif key == "dependency":
+        r["unshared_lean_sha256"] = r["lean_sha256"]
+    else:
+        r[key] = "replacement"
+    r["lean_sha256"] = gate._sha(r["lean_source"])
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_shared_ground_comparison(r, batch, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("bad", ["empty", "unary", "reordered", "toolchain", "qualifier", "differ", "incomplete"])
+def test_shared_ground_keeps_the_existing_entry_contract(bad):
+    batch = _ground_requests(obj="" if bad == "unary" else "item")
+    if bad == "empty":
+        batch = []
+    if bad == "reordered":
+        batch.reverse()
+    if bad == "qualifier":
+        batch = [request(f, qualifiers=True) for f in bridge.SUPPORTED_FAMILIES]
+    if bad == "differ":
+        batch[-1]["candidate"]["candidate_id"] += "other"
+    if bad == "incomplete":
+        batch = batch[:2]
+    with pytest.raises(ValueError):
+        gate.prepare_shared_ground_comparison(batch, toolchain="none" if bad == "toolchain" else TOOLCHAIN)
+
+
+@pytest.mark.parametrize("position", range(5))
+def test_shared_ground_declines_a_changed_native_expression(monkeypatch, position):
+    batch = _ground_requests()
+    before = gate.prepare_ground_family_comparison(batch, toolchain=TOOLCHAIN, include_content=True)
+    lines = before["lean_source"].splitlines(keepends=True)
+    i = [j for j, s in enumerate(lines) if s.startswith("def formula_0 ")][position]
+    lines[i] = lines[i].replace("i.atom", "i.otherAtom")
+    before["lean_source"] = "".join(lines)
+    before["lean_sha256"] = gate._sha(before["lean_source"])
+    monkeypatch.setattr(gate, "prepare_ground_family_comparison", lambda *a, **kw: before)
+    with pytest.raises(ValueError, match="regenerated native terms"):
+        gate.prepare_shared_ground_comparison(batch, toolchain=TOOLCHAIN)
+
+
+def _shared_inverse_inputs(batch):
+    row, = gate.prepare_shared_ground_comparison(batch, toolchain=TOOLCHAIN)["comparisons"]
+    symbols = {k: v for k, v in row["frame"].items() if k not in ("source", "request")}
+    first = bridge.prepare_source_family(**batch[0])
+    return symbols, first["symbol_table"]
+
+
+@pytest.mark.parametrize("obj", ["record", "Agency", "£ 45.00", "retain"])
+@pytest.mark.parametrize("force", ["O", "F", "P"])
+def test_shared_inverse_returns_exact_native_bodies_without_source_or_positions(obj, force):
+    batch = _ground_requests(obj=obj, modality=force)
+    symbols, table = _shared_inverse_inputs(batch)
+    table.reverse()
+    prior = deepcopy((symbols, table))
+    got = gate.recover_shared_ground_terms(symbols, symbol_table=table)
+    assert (symbols, table) == prior
+    for term, entry in zip(got, batch, strict=True):
+        reference = bridge.prepare_source_family(**entry)
+        assert term == {k: reference[k] for k in ("family", "lean_body", "symbol_table")}
+        assert bridge.read_ground_lean_rule(**term).to_dict() == entry["candidate"]["canonical_ir"]
+
+
+@pytest.mark.parametrize("field", ["source", "request", "cue", "section", "force", "pred", "actor",
+                                   "obj", "fnActor", "fnObj", "missing", "duplicate", "extra",
+                                   "tabular", "arity", "raw", "role", "spelling", "empty", "mixed"])
+def test_shared_inverse_rejects_crossed_symbols_edited_labels_and_source_leaks(field):
+    batch = _ground_requests(obj="ledger")
+    keys, table = _shared_inverse_inputs(batch)
+    if field in ("source", "request", "cue", "section"):
+        keys[field] = "annotated"
+    elif field == "force":
+        keys["force"] = "deontic:O\nend Frame"
+    elif field in keys:
+        keys[field] = keys[field][:-1] + ("f" if keys[field][-1] != "f" else "a")
+    elif field == "missing":
+        del keys["fnObj"]
+    elif field == "duplicate":
+        table[-1] = deepcopy(table[0])
+    elif field == "extra":
+        table.append(deepcopy(table[1]))
+    elif field == "tabular":
+        table = tuple(table)
+    elif field == "arity":
+        next(x for x in table if x["kind"] == "predicate")["arity"] = True
+    elif field == "raw":
+        table[0]["original"] = "Agency must retain ledger."
+    elif field == "role":
+        keys["actor"], keys["obj"] = keys["obj"], keys["actor"]
+    elif field == "spelling":
+        table[1]["value"] += "x"
+    elif field == "empty":
+        table = []
+    else:
+        keys["obj"] = 100
+    with pytest.raises(ValueError):
+        gate.recover_shared_ground_terms(keys, symbol_table=table)
+
+
+def test_shared_inverse_meaningful_role_swap_needs_separate_source_comparison():
+    symbols, table = _shared_inverse_inputs(_ground_requests(obj="ledger"))
+    symbols["actor"], symbols["obj"] = symbols["obj"], symbols["actor"]
+    symbols["fnActor"], symbols["fnObj"] = symbols["fnObj"], symbols["fnActor"]
+    for term in gate.recover_shared_ground_terms(symbols, symbol_table=table):
+        rule, = bridge.read_ground_lean_rule(**term).to_dict()["rules"]
+        assert (rule["actor"], rule["action"], rule["object"]) == ("ledger", "retain", "Agency")
+
+
+def _negative_subject_request(identity="subject", *, actor="No permit"):
+    action, obj = "be", "issued without a résumé"
+    t = f"{actor} may {action} {obj}."
+    candidate = {"candidate_id": identity, "source_text": t, "source_sha256": hashlib.sha256(t.encode()).hexdigest(),
+                 "canonical_ir": {"rules": [{"actor": actor, "action": action, "object": obj,
+                     "modality": "P", "temporal": [], "conditions": [], "exceptions": []}]}}
+    interpretation = bridge.interpretation_skeleton(candidate)
+    interpretation.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+    facets = {"conditions": [], "exceptions": [], "temporal": []}
+    start = 0
+    for k, word in zip(("actor", "modality", "action", "object"), (actor, "may", action, obj)):
+        facets[k] = {"start_char": start, "end_char": start + len(word), "source_text": word,
+                     "canonical_value": "P" if k == "modality" else word}
+        start += len(word) + 1
+    bindings = [{"occurrence_id": "one", "rule_index": 0, "start_char": 0, "end_char": len(t),
+                 "source_text": t, "facets": facets}]
+    return [deepcopy({"candidate": candidate, "occurrence_bindings": bindings, "family": family,
+                      "interpretation": interpretation}) for family in ("deontic_fol", "tdfol")]
+
+
+def test_permission_uses_checked_relational_owners_and_exact_alternatives():
+    from ipfs_datasets_py.logic.autoformal import legal_compact_content_v1 as compact
+    from ipfs_datasets_py.logic.autoformal import legal_relational_norm_v1 as relational
+
+    pairs = _negative_subject_request() + _negative_subject_request("other", actor="No license")
+    original = deepcopy(pairs)
+    v = gate.prepare_negative_subject_comparison(pairs, toolchain=TOOLCHAIN)
+    assert v["families"] == ["deontic_fol", "tdfol"] and len(v["comparisons"]) == 2
+    assert gate.validate_negative_subject_comparison(v, pairs, toolchain=TOOLCHAIN)
+    assert all(v[k] is False for k in ("source_semantics_verified", "backend_executed", "formalized",
+        "proof_authority", "cross_family_equivalence_verified", "original_reading_equivalence_verified",
+        "training_qualified", "admitted"))
+    assert pairs == original and "quantified_dcec" in v["unsupported"]
+    source = v["lean_source"]
+    assert hashlib.sha256(source.encode()).hexdigest() == v["lean_sha256"]
+    assert source.count("#print axioms ") == 6 and source.count("theorem redistribute ") == 2
+    assert "theorem distinguish" in source and 'i.modal "deontic:F" [] none p s ↔ ¬ i.modal "deontic:P"' in source
+    assert "résumé" not in source
+    for r, pair in zip(v["comparisons"], pairs[::2], strict=True):
+        assert all(source.count("#print axioms " + name + "\n") == 1 for name in r["goals"])
+        views = r["readings"]
+        assert set(views) == {"Outer", "Point", "Force", "Inner", "Dropped"}
+        assert len({x["lean_body"] for x in views.values()}) == 5
+        assert views["Outer"]["content"]["tree"][0] == "not"
+        assert views["Outer"]["content"]["tree"][1][:2] == ["exists", 0]
+        assert views["Point"]["content"]["tree"][:2] == ["forall", 0]
+        for name, term in views.items():
+            assert "\nnamespace " + name + "\n" + term["lean_body"] + "\nend " + name in source
+            c, vocabulary = term["content"], r["context"]
+            x = compact.decode_prediction_v1(bridge._wire(c), bridge._wire(vocabulary),
+                     expected_content_sha256=bridge.digest(c), expected_context_sha256=bridge.digest(vocabulary))
+            receipt = relational.prepare_relational_norm_v1(bridge._wire(x["request"]),
+                         expected_request_sha256=term["request_sha256"])
+            assert receipt["lean_body"] == term["lean_body"]
+            assert receipt["native_ast"] == term["native_ast"]
+            assert receipt["source_bound"] is False
+            assert relational.relational_norm_report_sha256(receipt) == term["relational_sha256"]
+        option = bridge.recover_negative_subject_terms(views["Outer"]["lean_body"], symbols=r["projection"]["symbols"])
+        assert option["option"] == pair["candidate"]["source_text"]
+        assert option["verb_phrase"] == "be issued without a résumé"
+        assert option["source_bound"] is option["formalized"] is option["admitted"] is False
+
+
+@pytest.fixture(scope="module")
+def negative_subject_snapshot():
+    return gate.prepare_negative_subject_comparison(_negative_subject_request(), toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("change", ["Point", "Force", "Inner", "Dropped", "edited", "role", "phrase",
+                                    "scope", "reversed", "missing", "tag", "declared_source"])
+def test_negative_subject_inverse_rejects_different_scope_or_terms(negative_subject_snapshot, change):
+    r = deepcopy(negative_subject_snapshot["comparisons"][0])
+    symbols = r["projection"]["symbols"]
+    body = r["readings"]["Outer"]["lean_body"]
+    if change in r["readings"]:
+        body = r["readings"][change]["lean_body"]
+    elif change == "edited":
+        body = body.replace("deontic:P", "deontic:F")
+    elif change == "role":
+        symbols[1]["role"] = "agent"
+    elif change == "phrase":
+        symbols[1]["value"] += " today"
+    elif change == "scope":
+        symbols[1]["scope"] = "d" * 64
+    elif change == "reversed":
+        symbols.reverse()
+    elif change == "missing":
+        symbols.pop()
+    elif change == "tag":
+        symbols[0]["symbol"] = symbols[1]["symbol"]
+    else:
+        symbols[1]["source_text"] = "untrusted"
+    with pytest.raises(ValueError):
+        bridge.recover_negative_subject_terms(body, symbols=symbols)
+
+
+@pytest.mark.parametrize("change", ["odd", "reordered", "dcec", "aliased", "inconsistent", "outside",
+                                    "unselected", "moving_toolchain"])
+def test_negative_subject_requires_original_requests_and_typed_profile(change):
+    requests = _negative_subject_request()
+    chain = TOOLCHAIN
+    if change == "odd":
+        requests.pop()
+    elif change == "reordered":
+        requests.reverse()
+    elif change == "dcec":
+        requests[1]["family"] = "dcec"
+    elif change == "aliased":
+        requests += deepcopy(requests)
+    elif change == "inconsistent":
+        requests[1]["occurrence_bindings"][0]["occurrence_id"] = "changed"
+    elif change == "outside":
+        requests = _negative_subject_request(actor="A permit")
+    elif change == "unselected":
+        for entry in requests:
+            entry["interpretation"]["activation_scope"] = None
+    else:
+        chain = "leanprover/lean4:stable"
+    with pytest.raises(ValueError):
+        gate.prepare_negative_subject_comparison(requests, toolchain=chain)
+
+
+@pytest.mark.parametrize("field", ["body", "reading", "control", "goal", "producer", "constraint", "authority"])
+def test_negative_subject_regenerates_scope_and_proof(negative_subject_snapshot, field):
+    altered = deepcopy(negative_subject_snapshot)
+    r = altered["comparisons"][0]
+    if field == "body":
+        altered["lean_source"] = altered["lean_source"].replace("Point.formula_0 i t", "Inner.formula_0 i t")
+        altered["lean_sha256"] = hashlib.sha256(altered["lean_source"].encode()).hexdigest()
+    elif field == "reading":
+        r["readings"]["Outer"]["content"]["tree"] = r["readings"]["Inner"]["content"]["tree"]
+    elif field == "control":
+        del r["readings"]["Force"]
+    elif field == "goal":
+        r["goals"].pop()
+    elif field == "producer":
+        altered["producer_pins"].clear()
+    elif field == "constraint":
+        r["projection"]["inner_qualifiers_resolved"] = True
+    else:
+        altered["source_semantics_verified"] = True
+    with pytest.raises(ValueError, match="authoritative regeneration"):
+        gate.validate_negative_subject_comparison(altered, _negative_subject_request(), toolchain=TOOLCHAIN)
+
+
+def _window_request(length=2, unit="days", *, factor=1, uid="one", trigger="notice_received",
+                    response="report_submitted", anchor="Registry shall submit the report"):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as proposer
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_occurrence_provenance as occurrence
+
+    text = f"{anchor} not later than {length} {unit} after receipt of notice."
+    prefix = "Chapter Δ.\n"
+    document = prefix + text + "\nAppendix."
+    receipt = occurrence.build_occurrence_receipt(
+        text, source_id="fictional-" + uid, document_id="section-" + uid,
+        document_text=document, clause_start=len(prefix))
+    proposal = proposer.propose(text)
+    data = dict(receipt=receipt, proposal_receipt=proposal, source_text=text, document_text=document, rule_rows=[])
+    row, = deadline.build_deadline_requests(**data)["requests"]
+    assert row["status"] == "awaiting_caller_interpretation"
+    supplied = deepcopy(row["declaration_skeleton"])
+    supplied.update(response_source_span={"char_start": 0, "char_end": len(anchor)},
+                    response_source_text=anchor, trigger_atom=trigger, response_atom=response, ticks_per_source_unit=factor,
+                    trigger_scope="each_trigger_at_or_after_evaluation_origin",
+                    deadline_origin="each_trigger_occurrence_time", lower_inclusive=True, upper_inclusive=True,
+                    time_domain="discrete_unbounded_nat", evaluation_origin="caller_supplied_evaluation_time",
+                    modal_scope="temporal_property_only", response_reuse="one_response_may_satisfy_multiple_triggers")
+    return dict(data, declaration=supplied)
+
+
+@pytest.mark.parametrize("n,unit,factor", [(1, "day", 1), (1, "hour", 3), (6, "hours", 4), (30, "days", 1)])
+def test_source_window_keeps_native_event_and_interval_readings(n, unit, factor):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    query = _window_request(n, unit, factor=factor)
+    original = deepcopy(query)
+    artifact = deadline.prepare_deadline_interpretation(**query)
+    record = gate.prepare_deadline_comparison([query], toolchain=TOOLCHAIN)
+    assert record["schema"] == "legal-source-deadline-comparison/v1"
+    assert query == original
+    assert gate.validate_deadline_comparison(record, [query], toolchain=TOOLCHAIN) is True
+    assert record["input_sha256"] == gate._sha(gate._json([query]))
+    assert record["lean_sha256"] == hashlib.sha256(record["lean_source"].encode()).hexdigest()
+    assert all(not record[k] for k in ("formalized", "admitted", "proof_authority", "backend_executed",
+               "source_semantics_verified", "all_logic_families_supported", "cross_family_equivalence_verified"))
+    row, = record["comparisons"]
+    assert row["ticks"] == n * factor
+    assert row["declaration_sha256"] == artifact["declaration_sha256"]
+    assert row["artifact_sha256"] == deadline.digest(artifact)
+    assert row["source_binding"] == artifact["source_binding"]
+    assert row["request_id"] == query["declaration"]["request_id"]
+    src = record["lean_source"]
+    assert artifact["lean_declarations"] in src
+    assert artifact["native_renderer_diagnostic"]["expression"] in src
+    assert query["source_text"] not in src and "structure Interpretation " in src
+    assert "∀" in src and "∃ responseTick" in src and "responseTick ≤ triggerTick + " + str(n * factor) in src
+    assert "i with atom" in src and "t + n + 1" in src
+    assert len(row["goals"]) == len(set(row["goals"])) == 3
+    assert [line[14:] for line in src.splitlines() if line.startswith("#print axioms ")] == row["goals"]
+    assert record["producer_pins"].items() >= artifact["producer_pins"].items()
+    assert gate.recover_deadline_lean_terms(
+        artifact["lean_declarations"], native_expression=artifact["native_renderer_diagnostic"]["expression"]
+    ) == {"trigger_atom": "notice_received", "response_atom": "report_submitted", "deadline_ticks": n * factor}
+
+
+def test_source_window_inverse_cannot_distinguish_calendars_or_duplicate_occurrences():
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    records = [_window_request(2, "hours", factor=3), _window_request(6, "days", uid="two"),
+               _window_request(6, "days", uid="three")]
+    artifacts = [deadline.prepare_deadline_interpretation(**x) for x in records]
+    assert len({x["lean_source"] for x in artifacts}) == 1
+    report = gate.prepare_deadline_comparison(records, toolchain=TOOLCHAIN)
+    assert len(set(goal for c in report["comparisons"] for goal in c["goals"])) == 9
+    assert [c["ticks"] for c in report["comparisons"]] == [6, 6, 6]
+    assert len({c["request_id"] for c in report["comparisons"]}) == 3
+    assert report["lean_source"].count("structure Interpretation ") == 1
+    with pytest.raises(ValueError):
+        gate.validate_deadline_comparison(report, list(reversed(records)), toolchain=TOOLCHAIN)
+    with pytest.raises(ValueError, match="duplicate"):
+        gate.prepare_deadline_comparison(records[:1] * 2, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("fault", ["trigger", "response", "late", "early", "origin", "expanded", "native",
+                                   "body", "identity", "length", "code", "atom", "numeric", "diagnostic", "type"])
+def test_source_window_inverse_rejects_unfaithful_expressions(fault):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    a = deadline.prepare_deadline_interpretation(**_window_request())
+    text, native = a["lean_declarations"], a["native_renderer_diagnostic"]["expression"]
+    if fault == "diagnostic":
+        native = native.replace("nextTime", "alwaysTime", 1)
+    elif fault == "type":
+        native = None
+    elif fault == "identity":
+        text = text.replace("report_submitted", "notice_received")
+        native = native.replace("report_submitted", "notice_received")
+    elif fault == "length":
+        text += " " * 500000
+    else:
+        before, after = {
+            "trigger": ("notice_received", "notice_withdrawn"),
+            "response": ("report_submitted", "report_opened"),
+            "late": ("triggerTick + 2", "triggerTick + 3"),
+            "early": ("triggerTick ≤ responseTick", "triggerTick < responseTick"),
+            "origin": ("origin ≤ triggerTick", "origin < triggerTick"),
+            "expanded": ("report_submitted\") 2 t", "report_submitted\") 1 t"),
+            "native": ("nextTime", "alwaysTime"),
+            "body": ("response t ∨", "response t ∧"),
+            "code": ("structure", "theorem malicious : True := trivial\nstructure"),
+            "atom": ("notice_received", "notice\\\"x"),
+            "numeric": ("triggerTick + 2", "triggerTick + 02"),
+        }[fault]
+        assert before in text
+        text = text.replace(before, after, 1)
+    with pytest.raises(ValueError):
+        gate.recover_deadline_lean_terms(text, native_expression=native)
+
+
+@pytest.mark.parametrize("fault", ["unknown", "missing", "not_json", "origin", "meaning", "budget", "actor",
+                                   "padding", "transferred", "event", "injected", "oversize", "clock", "unit"])
+def test_source_window_refuses_invalid_input_before_proof(fault):
+    item = _window_request()
+    if fault == "unknown":
+        item["lean_source"] = "theorem smaller : True := trivial"
+    elif fault == "missing":
+        del item["receipt"]
+    elif fault == "not_json":
+        item["rule_rows"] = {1, 2}
+    elif fault == "origin":
+        item["declaration"]["lower_inclusive"] = 1
+    elif fault == "meaning":
+        item["declaration"]["modal_scope"] = "obligation"
+    elif fault == "budget":
+        item["declaration"]["ticks_per_source_unit"] = 16
+    elif fault == "actor":
+        item["declaration"]["response_source_span"]["char_start"] = 3
+    elif fault == "padding":
+        item["document_text"] += " "
+    elif fault == "transferred":
+        item["declaration"] = _window_request(uid="other")["declaration"]
+    elif fault == "event":
+        item["proposal_receipt"]["proposals"][0]["event_span"]["char_start"] += 1
+    elif fault == "injected":
+        item["declaration"]["trigger_atom"] = 'x"\nunsafe def f'
+    elif fault == "oversize":
+        item["document_text"] = " "*gate.shared.MAX_INPUT_BYTES
+    elif fault == "clock":
+        item["declaration"]["ticks_per_source_unit"] = None
+    else:
+        item["declaration"]["deadline_surface"]["source_unit"] = "hour"
+    with pytest.raises(ValueError):
+        gate.prepare_deadline_comparison([item], toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("fault", ["force", "inequality", "zero", "tick", "event", "proof", "missing",
+                                   "name", "producer", "world", "scope", "duplicate", "reading"])
+def test_source_window_regeneration_binds_exact_proofs_and_scope(fault):
+    items = [_window_request()]
+    report = gate.prepare_deadline_comparison(items, toolchain=TOOLCHAIN)
+    c, = report["comparisons"]
+    if fault in ("force", "inequality", "zero", "tick", "event", "proof", "missing"):
+        before, after = {"force": ("→\n    ∃ responseTick", "∧\n    ∃ responseTick"),
+                         "inequality": ("responseTick ≤ triggerTick", "responseTick < triggerTick"),
+                         "zero": ("origin ≤ triggerTick", "0 ≤ triggerTick"),
+                         "tick": ("triggerTick + 2", "triggerTick + 1"),
+                         "event": ("notice_received", "replacement"),
+                         "proof": ("t + n + 1", "t + n"),
+                         "missing": ("#print axioms ", "-- #print axioms ")}[fault]
+        assert before in report["lean_source"]
+        report["lean_source"] = report["lean_source"].replace(before, after, 1)
+        report["lean_sha256"] = gate._sha(report["lean_source"])
+    elif fault == "name":
+        c["goals"].pop()
+    elif fault == "producer":
+        report["producer_pins"].clear()
+    elif fault == "world":
+        report["backend_executed"] = True
+    elif fault == "scope":
+        report["admitted"] = 0
+    elif fault == "duplicate":
+        report["comparisons"].append(deepcopy(c))
+    else:
+        c["ticks"] = 2.0
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_deadline_comparison(report, items, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("chain", [None, True, "leanprover/lean4:stable", "leanprover/lean4:v4.34.1\n"])
+def test_source_window_needs_explicit_toolchain(chain):
+    with pytest.raises(ValueError, match="toolchain"):
+        gate.prepare_deadline_comparison([_window_request()], toolchain=chain)
+
+
+@pytest.mark.parametrize("values", [None, [], [None], [{}], [1]*129])
+def test_source_window_needs_bounded_complete_inputs(values):
+    with pytest.raises(ValueError):
+        gate.prepare_deadline_comparison(values, toolchain=TOOLCHAIN)
+
+
+def test_source_window_detects_mid_generation_change(monkeypatch):
+    actual = gate._pins
+    replies = iter([actual(), {}])
+    monkeypatch.setattr(gate, "_pins", lambda: next(replies))
+    with pytest.raises(ValueError, match="producer"):
+        gate.prepare_deadline_comparison([_window_request()], toolchain=TOOLCHAIN)
+
+
+def _timed_response(*, n=2, step=1, uid="first", modality="O", obj="the report"):
+    triple = _ground_requests(modality=modality, actor="Registry", action="submit", obj=obj)
+    anchor = triple[0]["candidate"]["source_text"][:-1]
+    query = _window_request(n, "day" if n == 1 else "days", uid=uid, factor=step, anchor=anchor)
+    name = "a"*64 + "::deadline-response-" + query["declaration"]["request_sha256"]
+    for rv in triple:
+        rv["candidate"]["candidate_id"] = name
+        rv["interpretation"] = bridge.interpretation_skeleton(rv["candidate"])
+        rv["interpretation"].update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+    return query, triple
+
+
+@pytest.mark.parametrize("n,factor", [(1, 1), (2, 3), (30, 1)])
+def test_source_window_joins_action_without_treating_action_as_duty(n, factor):
+    query, triple = _timed_response(n=n, step=factor)
+    original = deepcopy((query, triple))
+    selection = gate.deadline_response_source(query)
+    assert selection["source_text"] == "Registry must submit the report."
+    assert selection["source_sha256"] == gate._sha(selection["source_text"])
+    assert selection["id"] == "deadline-response-" + query["declaration"]["request_sha256"]
+    assert selection["derived"] and not selection["published_occurrence"]
+    assert selection["anchored_interval"] == query["declaration"]["response_source_span"]
+    joined = gate.prepare_ground_deadline_comparison(query, triple, toolchain=TOOLCHAIN)
+    assert joined["schema"] == "legal-source-ground-deadline-comparison/v1"
+    assert gate.validate_ground_deadline_comparison(joined, query, triple, toolchain=TOOLCHAIN)
+    assert original == (query, triple)
+    temporal = gate.prepare_deadline_comparison([query], toolchain=TOOLCHAIN)
+    response = gate.prepare_ground_family_comparison(triple, include_content=True, toolchain=TOOLCHAIN)
+    assert joined["temporal_sha256"] == gate._sha(gate._json(temporal))
+    assert joined["ground_sha256"] == gate._sha(gate._json(response))
+    assert joined["response_source"] == selection
+    assert joined["deadline_ticks"] == n * factor
+    assert not any(joined[k] for k in ("source_semantics_verified", "proof_authority", "admitted", "formalized",
+        "cross_family_equivalence_verified", "backend_executed", "modal_scope_selected"))
+    body = joined["lean_source"]
+    assert body.count("structure Interpretation ") == 1
+    assert response["lean_source"] in body
+    assert temporal["lean_source"].removeprefix(gate._prelude()) in body
+    assert "Registry" not in body
+    assert "scopeOrder" in body and "noForce" in body and "pulse" in body
+    assert joined["lean_sha256"] == gate._sha(body)
+    assert [v[14:] for v in body.splitlines() if v.startswith("#print axioms ")] == joined["goals"]
+    assert len(set(joined["goals"])) == 8
+
+
+@pytest.mark.parametrize("drift", ["split", "binding", "foreign", "pair", "label", "action", "extra", "order",
+                                  "partial", "condition", "permission", "negation", "side", "declaration"])
+def test_source_window_join_rejects_shifted_response_and_wrong_scope(drift):
+    query, triple = _timed_response()
+    if drift == "split":
+        key = query["declaration"]
+        key["response_source_span"]["char_end"] -= 1
+        key["response_source_text"] = key["response_source_text"][:-1]
+    elif drift == "binding":
+        triple[0]["occurrence_bindings"][0]["facets"]["action"]["start_char"] -= 1
+    elif drift == "foreign":
+        other, triple = _timed_response(uid="second")
+        assert other["source_text"] == query["source_text"]
+    elif drift == "pair":
+        triple.pop()
+    elif drift == "label":
+        for item in triple:
+            item["family"] = "fol"
+    elif drift == "action":
+        for item in triple:
+            item["candidate"]["canonical_ir"]["rules"][0]["action"] = "destroy"
+    elif drift == "extra":
+        triple.append(triple[0])
+    elif drift == "order":
+        triple.reverse()
+    elif drift == "partial":
+        query["declaration"].pop("response_reuse")
+    elif drift == "condition":
+        query, triple = _timed_response(obj="the report or receipt")
+    elif drift == "permission":
+        query, triple = _timed_response(modality="P")
+    elif drift == "negation":
+        query, triple = _timed_response(modality="F")
+    elif drift == "side":
+        query["declaration"]["response_source_span"] = {"char_start": 0, "char_end": 8}
+        query["declaration"]["response_source_text"] = "Registry"
+    else:
+        query["declaration"]["trigger_atom"] = query["declaration"]["response_atom"]
+    with pytest.raises(ValueError):
+        gate.prepare_ground_deadline_comparison(query, triple, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("field", ["lean_source", "temporal_sha256", "ground_sha256", "modal_scope_selected",
+                                  "goals", "deadline_ticks", "response_source"])
+def test_source_window_join_rebuilds_both_branches_before_replay(field):
+    query, triple = _timed_response()
+    report = gate.prepare_ground_deadline_comparison(query, triple, toolchain=TOOLCHAIN)
+    if field == "lean_source":
+        report[field] = report[field].replace("requireWindow", "windowOfNorm")
+        report["lean_sha256"] = gate._sha(report[field])
+    elif field == "response_source":
+        report[field]["published_occurrence"] = True
+    elif field == "goals":
+        report[field].pop()
+    elif field == "modal_scope_selected":
+        report[field] = True
+    elif field == "deadline_ticks":
+        report[field] = 2.0
+    else:
+        report[field] = "a"*64
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_deadline_comparison(report, query, triple, toolchain=TOOLCHAIN)
+
+
+PRINTED_DAY_HYPOTHESIS = {
+    "calendar": "proleptic_gregorian", "epoch": "0001-01-01", "epoch_ordinal": 1,
+    "origin": "printed_date", "tick": "one_civil_day", "lower_inclusive": True,
+    "upper_inclusive": True, "adjustments": "none", "response": "arbitrary_predicate",
+}
+
+
+def _day_question(literal="December 18, 2025", duration="15 days", uid="q1", prefix="Registry shall submit notice",
+                  suffix=".", index=0):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as proposer
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_occurrence_provenance as occurrence
+
+    text = f"{prefix} not later than {duration} after {literal}{suffix}"
+    document = "📆\n" + text + "\nEnd."
+    receipt = occurrence.build_occurrence_receipt(text, source_id="fixture-" + uid, document_id="section-" + uid,
+                                                  document_text=document, clause_start=2)
+    args = dict(receipt=receipt, proposal_receipt=proposer.propose(text),
+                source_text=text, document_text=document, rule_rows=[])
+    item = deadline.build_deadline_requests(**args)["requests"][index]
+    return dict(args, request_id=item["request_id"], request_sha256=item["request_sha256"])
+
+
+def _day_comparison(*items, convention=None, chain=TOOLCHAIN):
+    return gate.prepare_printed_day_comparison(
+        list(items), convention=PRINTED_DAY_HYPOTHESIS if convention is None else convention, toolchain=chain)
+
+
+@pytest.mark.parametrize("literal,duration,end", [
+    ("January 1, 0001", "1 day", "0001-01-02"),
+    ("October 4, 1582", "1 day", "1582-10-05"),
+    ("February 27, 1900", "2 days", "1900-03-01"),
+    ("February 27, 2000", "2 days", "2000-02-29"),
+    ("December 18, 2025", "15 days", "2026-01-02"),
+    ("January 1, 2024", "365 days", "2024-12-31"),
+    ("March 1, 2099", "365 days", "2100-03-01"),
+    ("May 1, 2024", "999 days", "2027-01-25"),
+    ("December 30, 9999", "1 day", "9999-12-31"),
+])
+def test_printed_window_ordinal_and_compact_intervals(literal, duration, end):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    q = _day_question(literal, duration)
+    before = deepcopy(q)
+    result = _day_comparison(q)
+    assert q == before and deadline.MAX_DEADLINE_TICKS == 30
+    assert result["convention"] == PRINTED_DAY_HYPOTHESIS and result["schema"] == "legal-printed-day-comparison/v1"
+    assert not any(result[k] for k in ("admitted", "formalized", "legal_authority", "proof_authority", "backend_executed",
+                                        "source_semantics_verified", "legal_deadline_computed", "event_occurrence_attested"))
+    row, = result["comparisons"]
+    assert row["request_id"] == q["request_id"] and row["request_status"] == "excluded"
+    expected_reasons = ["unsupported_event_shape"]
+    if literal.startswith("May "):
+        expected_reasons.insert(0, "ambiguous_unpunctuated_clause_boundary")
+    assert row["boundary_reason_codes"] == expected_reasons
+    assert row["date_source"]["source_text"] == literal
+    assert row["upper"]["date"] == end and row["upper"]["date_ordinal"] == row["origin"]["date_ordinal"] + row["days"]
+    assert row["days"] == int(duration.split()[0])
+    assert row["source_binding"] == q["receipt"]["source_binding"]
+    code = result["lean_source"]
+    assert len(code.encode()) < 14000 and "nextTime" not in code and "boundedResponse" in code
+    assert result["lean_sha256"] == hashlib.sha256(code.encode()).hexdigest()
+    assert result["goals"] == [line.split()[-1] for line in code.splitlines() if line.startswith("#print axioms ")]
+    assert len(result["goals"]) == len(set(result["goals"])) == 4
+    assert row["goal"] == result["goals"][-1] and "Registry" not in code
+    assert gate.validate_printed_day_comparison(result, [q], convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+
+
+def test_printed_window_repeated_dates_retain_distinct_target_positions():
+    source = "For records before December 18, 2025, and current on December 18, 2025, Registry shall report"
+    first = _day_question(prefix=source, index=-1)
+    second = _day_question(prefix=source, index=-1, uid="q2")
+    one, two = _day_comparison(first, second)["comparisons"]
+    assert one["origin"] == two["origin"] and one["goal"] != two["goal"]
+    assert one["date_source"]["source_span"]["char_start"] == first["source_text"].rindex("December 18")
+    assert one["request_id"] != two["request_id"]
+    with pytest.raises(ValueError):
+        _day_comparison(first, deepcopy(first))
+
+
+@pytest.mark.parametrize("change", [
+    {"lower_inclusive":1}, {"upper_inclusive":False}, {"epoch_ordinal":True}, {"epoch_ordinal":1.0},
+    {"calendar":"business"}, {"adjustments":"weekends"}, {"tick":"month"}, {"origin":"effective_date"},
+    {"response":"obligation"}, {"owner":"given"}, {"response":{1,2}}, {"response":float("nan")},
+])
+def test_printed_window_requires_typed_explicit_convention(change):
+    with pytest.raises(ValueError, match="convention"):
+        _day_comparison(_day_question(), convention=PRINTED_DAY_HYPOTHESIS | change)
+
+
+@pytest.mark.parametrize("args", [
+    {"literal":"December 31, 9999"}, {"literal":"February 29, 2100"}, {"duration":"2 years"},
+    {"duration":"2 months"}, {"duration":"4 hours"}, {"duration":"1 days"}, {"duration":"2 day"},
+    {"literal":"December 18, 2025-26"}, {"literal":"receipt of notice"},
+    {"literal":"May 4, 2020", "prefix":"(Registry shall submit notice"},
+    {"literal":"May 4, 2020", "prefix":"words "*270},
+    {"prefix":"(" + "Registry shall submit notice"}, {"prefix":("words "*270)},
+])
+def test_printed_window_rejects_invalid_or_other_temporal_domains(args):
+    q = _day_question(**args)
+    with pytest.raises(ValueError):
+        _day_comparison(q)
+
+
+@pytest.mark.parametrize("fault", [
+    "input_hash", "receipt", "position", "order", "extra", "bounded", "deadline", "observation", "year",
+    "malformed", "boundary_reasons", "goal", "output_hash", "authority", "proof", "schema", "operator", "pins", "endpoint",
+])
+def test_printed_window_replay_guards(fault):
+    items = [_day_question(uid="one"), _day_question(literal="April 1, 2020", uid="two")]
+    result = _day_comparison(*items)
+    row = result["comparisons"][0]
+    if fault == "malformed":
+        result["goal"] = object()
+    elif fault == "boundary_reasons":
+        row["boundary_reason_codes"] = []
+    elif fault == "input_hash":
+        items[0]["request_sha256"] = "0"*64
+    elif fault == "receipt":
+        items[0]["receipt"] = items[1]["receipt"]
+    elif fault == "position":
+        items[0]["source_text"] += "."
+    elif fault == "order":
+        items.reverse()
+    elif fault == "extra":
+        items[0]["terms"] = []
+    elif fault == "bounded":
+        items *= gate.MAX_ROWS
+    elif fault == "deadline":
+        row["days"] += 1
+    elif fault == "observation":
+        row["date_source"]["source_text"] = "another date"
+    elif fault == "year":
+        row["origin"]["date"] = "2026-12-18"
+    elif fault == "goal":
+        result["goals"].pop()
+    elif fault == "output_hash":
+        result["lean_sha256"] = "0"*64
+    elif fault == "authority":
+        result["legal_authority"] = 0
+    elif fault == "proof":
+        result["lean_source"] += "\n"
+        result["lean_sha256"] = hashlib.sha256(result["lean_source"].encode()).hexdigest()
+    elif fault == "schema":
+        result["schema"] += "x"
+    elif fault == "operator":
+        result["convention"]["tick"] = "calendar_year"
+    elif fault == "pins":
+        result["producer_pins"] = {}
+    else:
+        row["upper"]["date_ordinal"] += 1
+    with pytest.raises(ValueError):
+        gate.validate_printed_day_comparison(result, items, convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+
+
+def test_printed_window_requires_complete_input_and_version():
+    for args in ([], [None], [{}], [_day_question()]*(gate.MAX_ROWS+1)):
+        with pytest.raises(ValueError):
+            _day_comparison(*args)
+    with pytest.raises(ValueError):
+        _day_comparison(_day_question(), chain="lean:latest")
+
+
+@pytest.mark.parametrize("literal,days,start,stop", [
+    ("January 1, 0001", 1, "0001-01-01", "0001-01-02"),
+    ("December 18, 2025", 15, "2025-12-18", "2026-01-02"),
+    ("February 28, 2000", 1, "2000-02-28", "2000-02-29"),
+    ("May 1, 2024", 999, "2024-05-01", "2027-01-25"),
+    ("December 30, 9999", 1, "9999-12-30", "9999-12-31"),
+])
+def test_printed_day_inverse_ignores_id_and_returns_only_arithmetic(literal, days, start, stop):
+    report = _day_comparison(_day_question(literal, f"{days} day" + ("s" if days != 1 else "")))
+    lemma = next(v for v in report["lean_source"].split("\n\n") if v.startswith("theorem day_"))
+    expected = {"start": start, "days": days, "stop": stop}
+    assert gate.recover_printed_day_lean_terms(lemma) == expected
+    assert gate.recover_printed_day_lean_terms("theorem day_" + "0"*64 + lemma[76:]) == expected
+
+
+@pytest.mark.parametrize("before,after", [
+    ("theorem day_", "def day_"), ("theorem day_", "theorem day_0"),
+    ("civil 2025 12 18", "civil 2025 12 19"), ("civil 2025", "civil 0000"),
+    ("2025 12 18", "2025 2 29"), ("civil 2026 1 2", "civil 2026 1 3"),
+    ("ordinal 2025", "ordinal 2024"), ("ordinal 2026", "ordinal 2027"),
+    ("739603 + 15", "739603 + 14"), ("739618", "739617"),
+    ("boundedResponse p 15", "boundedResponse p 0"), ("boundedResponse p 15", "boundedResponse p 015"),
+    ("boundedResponse p 15", "boundedResponse p 9999"), ("739603 ≤ u", "739603 < u"),
+    ("u ≤ 739618", "u < 739618"), ("∧ p u", "∧ True"), ("by decide", "by sorry"),
+    ("translate p 15", "translate p 16"), ("⟩", "⟩\n"), ("⟩", "⟩\n#eval 3"),
+])
+def test_printed_day_inverse_rejects_drift(before, after):
+    source = _day_comparison(_day_question())["lean_source"]
+    lemma = next(v for v in source.split("\n\n") if v.startswith("theorem day_"))
+    assert before in lemma
+    with pytest.raises(ValueError):
+        gate.recover_printed_day_lean_terms(lemma.replace(before, after, 1))
+
+
+@pytest.mark.parametrize("invalid", [None, {}, 22, b"hello", "theorem day", "1"*4097, ""])
+def test_printed_day_inverse_requires_one_bounded_declaration(invalid):
+    with pytest.raises(ValueError):
+        gate.recover_printed_day_lean_terms(invalid)
+
+
+def _dated_response_fixture(*, uid="test", lead="(2) Fictional file 📆\n(a) ", word="Not",
+                            literal="February 28, 2000", quantity="1 day", actor="the Registrar",
+                            verb="record", obj="the café numbers", joiner=" , ", cue="shall"):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as proposer
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_occurrence_provenance as occurrence
+
+    time = f"{word} later than {quantity} after {literal}"
+    text = lead + time + joiner + f"{actor} {cue} {verb} {obj}."
+    document = "📖\n" + text + "\nEnd."
+    receipt = occurrence.build_occurrence_receipt(text, source_id=uid, document_id="doc-" + uid,
+                                                  document_text=document, clause_start=2)
+    day = dict(receipt=receipt, proposal_receipt=proposer.propose(text),
+               source_text=text, document_text=document, rule_rows=[])
+    q = deadline.build_deadline_requests(**day)["requests"][0]
+    day.update(request_id=q["request_id"], request_sha256=q["request_sha256"])
+    fields = {"actor": actor, "action": verb, "object": obj, "modality": "O",
+              "temporal": [time], "conditions": [], "exceptions": []}
+    identity = "d" * 64 + "::" + uid
+    c = dict(candidate_id=identity, source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest(),
+             canonical_ir={"rules": [fields]})
+
+    def span(literal, minimum, value=None):
+        left = text.index(literal, minimum)
+        return dict(start_char=left, end_char=left + len(literal), source_text=literal,
+                    canonical_value=value if value is not None else literal)
+
+    start = len(lead) + len(time) + len(joiner)
+    trigger = span(cue, start + len(actor), "O")
+    operation = span(verb, trigger["end_char"])
+    facets = dict(actor=span(actor, start), modality=trigger, action=operation,
+                  object=span(obj, operation["end_char"]), conditions=[], exceptions=[],
+                  temporal=[span(time, len(lead))])
+    o = dict(occurrence_id=identity + "::whole-view-candidate", rule_index=0, start_char=0,
+             end_char=len(text), source_text=text, facets=facets)
+    return dict(day=day, candidate=c, occurrence_bindings=[o])
+
+
+def _joint_days(*items):
+    return gate.prepare_ground_printed_day_comparison(
+        items, convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+
+
+def test_dated_action_replays_the_full_claim_and_two_unselected_orders():
+    items = [_dated_response_fixture(),
+             _dated_response_fixture(uid="another", word="No", lead="", literal="January 1, 2025",
+                                     quantity="90 days", actor="the Secretary of Energy",
+                                     obj="a duplicate record if the office agrees")]
+    prev = deepcopy(items)
+    r = _joint_days(*items)
+    assert items == prev and len(r["goals"]) == len(set(r["goals"])) == 11
+    assert r["goals"] == [s[14:] for s in r["lean_source"].splitlines() if s.startswith("#print axioms ")]
+    assert r["lean_sha256"] == hashlib.sha256(r["lean_source"].encode()).hexdigest()
+    assert r["input_sha256"] == bridge.digest(prev)
+    assert gate.validate_ground_printed_day_comparison(
+        r, prev, convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+    for key in ("admitted", "formalized", "source_semantics_verified", "proof_authority", "backend_executed",
+                "modal_scope_selected", "event_occurrence_attested", "checkpoint_authenticated",
+                "legal_deadline_computed", "legal_authority", "cross_family_equivalence_verified"):
+        assert r[key] is False
+    assert "requireWithin r j n t ∧ ¬ normWithin r j n t" in r["lean_source"]
+    assert "temporalNorm r i u" in r["lean_source"] and "dcec r (adapt r i) u" in r["lean_source"]
+    assert "café" not in r["lean_source"] and "Secretary" not in r["lean_source"]
+    for item, row in zip(items, r["comparisons"], strict=True):
+        candidate = item["candidate"]
+        text = candidate["source_text"]
+        fields, = candidate["canonical_ir"]["rules"]
+        response = row["response"]
+        assert row["complete_candidate_sha256"] == bridge.digest(candidate)
+        assert row["complete_ir_sha256"] == bridge.digest(candidate["canonical_ir"])
+        assert row["timing"]["source_text"] == fields["temporal"][0]
+        assert row["calendar"]["request_status"] == "excluded" and row["response_is_derived"]
+        assert not row["independent_norm"] and not row["header_interpreted"] and row["object_is_opaque"]
+        body = text[slice(*row["body_interval"])]
+        head = text[slice(*row["header_interval"])]
+        phrase = text[slice(*row["response_interval"])]
+        assert head + body == text and body == fields["temporal"][0] + " , " + phrase
+        assert row["response_sha256"] == response["source_sha256"] == hashlib.sha256(phrase.encode()).hexdigest()
+        assert response["canonical_ir_sha256"] == bridge.digest({"rules": [dict(fields, temporal=[])]})
+        assert response["frame"]["force"] == "deontic:O"
+        assert row["calendar"]["goal"] + " p).2.2.2.2" in r["lean_source"]
+        assert response["goal"] in r["goals"] and row["goal"] in r["goals"]
+        with pytest.raises(ValueError, match="another explicit profile"):
+            bridge.interpretation_skeleton(candidate)
+    assert r["comparisons"][0]["calendar"]["upper"]["date"] == "2000-02-29"
+
+
+@pytest.mark.parametrize("changes", [
+    {"lead": "Unless otherwise directed, "}, {"word": "not"}, {"joiner": ", "}, {"joiner": " ; "},
+    {"actor": "the registrar"}, {"verb": "not"}, {"verb": "never"}, {"verb": "issue an"},
+    {"verb": "be"}, {"cue": "must"}, {"obj": "the records and shall report"},
+    {"obj": "the records\nif necessary"}, {"obj": "the records "},
+])
+def test_dated_action_unsupported_layout_or_modal_is_refused(changes):
+    with pytest.raises(ValueError):
+        _joint_days(_dated_response_fixture(**changes))
+
+
+@pytest.mark.parametrize("field", [
+    "extra", "wrong_id", "unknown_model", "bad_subrecord", "missing", "qualifier", "wrong_date_request",
+    "displaced", "duplicate", "source", "wrong_day", "no_cue", "not_complete", "boolean", "rule_rows",
+    "short_tail", "swapped", "wrong_model", "partial_clock", "no_date", "wrong_scope", "wrong_role",
+])
+def test_dated_action_requires_exact_full_original_submission(field):
+    item = _dated_response_fixture()
+    c = item["candidate"]
+    r = c["canonical_ir"]["rules"][0]
+    o = item["occurrence_bindings"][0]
+    f = o["facets"]
+    if field == "extra":
+        item["frame"] = {}
+    elif field == "wrong_id":
+        c["candidate_id"] += "x"
+        o["occurrence_id"] = c["candidate_id"] + "::whole-view-candidate"
+    elif field == "unknown_model":
+        c["candidate_id"] = "invalid::test"
+    elif field == "bad_subrecord":
+        c["trusted"] = True
+    elif field == "missing":
+        del item["day"]
+    elif field == "qualifier":
+        r["conditions"] = ["always"]
+    elif field == "wrong_date_request":
+        item["day"] = _dated_response_fixture(uid="other")["day"]
+    elif field == "displaced":
+        f["temporal"][0]["end_char"] += 1
+    elif field == "duplicate":
+        item["occurrence_bindings"].append(deepcopy(o))
+    elif field == "source":
+        c["source_text"] += "x"
+        c["source_sha256"] = hashlib.sha256(c["source_text"].encode()).hexdigest()
+    elif field == "wrong_day":
+        item["day"]["request_sha256"] = "0" * 64
+    elif field == "no_cue":
+        del f["modality"]
+    elif field == "not_complete":
+        o["start_char"] = 1
+        o["source_text"] = o["source_text"][1:]
+    elif field == "boolean":
+        o["rule_index"] = False
+    elif field == "rule_rows":
+        item["day"]["rule_rows"] = [{}]
+    elif field == "short_tail":
+        f["object"]["end_char"] -= 1
+        r["object"] = f["object"]["source_text"] = f["object"]["canonical_value"] = r["object"][:-1]
+    elif field == "swapped":
+        f["actor"], f["object"] = f["object"], f["actor"]
+        r["actor"], r["object"] = r["object"], r["actor"]
+    elif field == "wrong_model":
+        o["occurrence_id"] = "d" * 64
+    elif field == "partial_clock":
+        f["temporal"][0]["start_char"] += 4
+        r["temporal"][0] = f["temporal"][0]["canonical_value"] = f["temporal"][0]["source_text"] = r["temporal"][0][4:]
+    elif field == "no_date":
+        r["temporal"] = []
+        f["temporal"] = []
+    elif field == "wrong_scope":
+        r["modality"] = f["modality"]["canonical_value"] = "P"
+    elif field == "wrong_role":
+        f["actor"]["start_char"] += 1
+    with pytest.raises(ValueError):
+        _joint_days(item)
+
+
+@pytest.mark.parametrize("drift", ["date", "mode", "frame", "formula", "time", "regeneration", "label",
+                                   "projection", "derived", "branch", "goal", "occurrence"])
+def test_dated_action_regeneration_checks_both_parents_and_every_joint_claim(drift):
+    inputs = [_dated_response_fixture()]
+    report = _joint_days(*inputs)
+    row = report["comparisons"][0]
+    if drift == "date":
+        row["calendar"]["days"] += 1
+    elif drift == "mode":
+        report["modal_scope_selected"] = True
+    elif drift == "frame":
+        row["response"]["frame"]["force"] = "deontic:F"
+    elif drift == "formula":
+        report["lean_source"] = report["lean_source"].replace("¬ normWithin", "normWithin")
+        report["lean_sha256"] = hashlib.sha256(report["lean_source"].encode()).hexdigest()
+    elif drift == "time":
+        row["timing"]["end_char"] -= 1
+    elif drift == "regeneration":
+        report["calendar_sha256"] = report["response_family_sha256"]
+    elif drift == "label":
+        row["checkpoint_label"] = "0" * 64
+    elif drift == "projection":
+        row["body_interval"][0] += 1
+    elif drift == "derived":
+        row["response_is_derived"] = False
+    elif drift == "branch":
+        report["comparisons"].clear()
+    elif drift == "goal":
+        report["goals"].pop()
+    elif drift == "occurrence":
+        inputs[0] = _dated_response_fixture(uid="other")
+    with pytest.raises(ValueError, match="differs"):
+        gate.validate_ground_printed_day_comparison(
+            report, inputs, convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("bad", ["empty", "extra", "duplicate", "nested", "scope", "version", "nonfinite"])
+def test_dated_action_batch_and_calendar_contracts(bad):
+    r = _dated_response_fixture()
+    opts = dict(convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+    items = [r]
+    if bad == "empty":
+        items.clear()
+    elif bad == "extra":
+        items *= gate.MAX_ROWS // 3 + 1
+    elif bad == "duplicate":
+        items.append(deepcopy(r))
+    elif bad == "nested":
+        r["day"]["calendar_accepted"] = True
+    elif bad == "scope":
+        opts.update(convention=dict(PRINTED_DAY_HYPOTHESIS, upper_inclusive=1))
+    elif bad == "version":
+        opts.update(toolchain="nightly")
+    elif bad == "nonfinite":
+        r["day"]["rule_rows"] = [float("nan")]
+    with pytest.raises(ValueError):
+        gate.prepare_ground_printed_day_comparison(items, **opts)
+
+
+def test_dated_screen_public_ground_entrypoints_include_preparation_and_validation():
+    for name in ("prepare_ground_printed_day_comparison", "validate_ground_printed_day_comparison"):
+        assert name in gate.__all__ and gate.__all__.count(name) == 1
+        assert callable(getattr(gate, name))

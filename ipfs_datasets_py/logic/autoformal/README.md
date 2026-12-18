@@ -1,5 +1,80 @@
 # Legal autoformalization
 
+## Query the existing U.S. Code index
+
+Use the [pinned ipfs_uscode release](docs/guides/uscode_source_coordinates.md#query-the-published-index)
+for exact sections, lexical or hybrid ranking and one-hop citation evidence.
+Keep each returned occurrence until its source and scope have been reviewed.
+
+[Inspect an intact passage in a section with gaps](docs/guides/uscode_source_coordinates.md#inspect-an-intact-passage-in-a-section-with-gaps)
+while retaining the strict result for the whole section.
+
+[Inspect a deadline in its indexed passage](docs/guides/uscode_source_coordinates.md#check-a-deadline-against-its-physical-passage)
+and compare different orders of a timing window and an obligation.
+
+[Reuse the dated span checkpoints and conditional Lean cache](docs/guides/uscode_source_coordinates.md#check-a-dated-response-against-its-section)
+and test whether identical words identify the correct section.
+
+[Trace a dated response through Lean and back to the index](docs/guides/uscode_source_coordinates.md#recover-a-dated-response)
+and compare the position of the time qualifier across local models.
+
+[Compare printed dates and recover the exact phrase](docs/guides/uscode_source_coordinates.md#find-a-date-phrase-using-a-section-node)
+using a Lean day count, the section graph and an optional decoder word.
+
+[Retrieve exact sections in the training split](docs/guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split)
+and keep all physical records for each selected identifier.
+
+[Check a definition in the same section](docs/guides/uscode_source_coordinates.md#check-a-definition-in-the-same-section)
+using exact selectors, even when the definition follows the rule.
+
+[Look up a definition by its quoted term](docs/guides/uscode_source_coordinates.md#look-up-a-definition-by-its-quoted-term)
+and inspect the quantifier scope before using a deontic rule.
+
+[Inspect a shared Lean comparison](docs/guides/uscode_source_coordinates.md#inspect-a-shared-lean-comparison)
+and recover its three normative expressions before looking up the wording.
+
+[Locate the original wording by section](docs/guides/uscode_source_coordinates.md#locate-the-original-wording-by-section)
+and distinguish an exact location from a repeated sentence.
+
+[Check a literal limit](docs/guides/uscode_source_coordinates.md#check-a-literal-limit)
+using the published GraphRAG release, three ground norms, two action
+views and an explicit unit. Keep the external measurement assumptions.
+
+[Rank sections with prior proof examples](docs/guides/uscode_source_coordinates.md#rank-sections-with-prior-proof-examples)
+in the existing U.S. Code GraphRAG index. Reuse the recipe and check
+the declarations again for the new section.
+
+[Separate the action from its legal force](docs/guides/uscode_source_coordinates.md#separate-the-action-from-its-legal-force)
+on a pinned section or quotation. Check three complete expressions
+and two projections of the action under the original operator.
+
+[Inspect one complete training shard](docs/guides/uscode_source_coordinates.md#inspect-a-training-shard-without-running-the-decoder)
+to recover source selectors across all training entries in a published
+corpus file. The file is checked in full even though the other splits
+are absent from the output.
+
+[Locate a passage or recover a missing phrase](docs/guides/uscode_source_coordinates.md#recover-a-phrase-from-the-index).
+Use the original occurrence and byte coordinates when passing indexed text
+to a decoder. Searching or restoring the words leaves interpretation open.
+
+[Prepare a Lean comparison from an indexed quotation](docs/guides/uscode_source_coordinates.md#review-an-indexed-passage-in-lean).
+Keep the original text, predicted fields and review decision together.
+The comparison checks a ground representation. Legal interpretation
+requires separate evidence.
+
+[Add a guarded DCEC comparison](docs/guides/uscode_source_coordinates.md#compare-three-guarded-representations)
+to compare the same proposal across three logic families. Verify the
+source and candidate independently before using proof feedback.
+
+[Review a literal condition or exception](docs/guides/uscode_source_coordinates.md#review-one-trailing-condition-or-exception)
+to see the exact intervals behind a proposed rule, both branches
+of its Lean comparison and the reasons a passage was withheld.
+
+[Start with a section ID](docs/guides/uscode_source_coordinates.md#inspect-a-section-by-id)
+to review consecutive passages. Keep every occurrence of a repeated ID
+until a specific entry is selected. Reverse lookup can recover missing
+modal wording from the pinned index. It can also find multiple answers.
+
 ## Current Lean verifier profile
 
 New proof receipts and cache reuse require `lean-kernel-verification/v8`.

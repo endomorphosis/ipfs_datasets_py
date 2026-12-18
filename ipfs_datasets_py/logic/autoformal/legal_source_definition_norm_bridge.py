@@ -1,8 +1,8 @@
 """Explicit section-local definition-to-quantified-unary-norm composition.
 
-This is a compiler for caller declarations, not a natural-language extractor.
-Official-shaped authored HTML is accepted only with explicit fixture provenance;
-URL shape and deterministic extraction never authenticate a statutory source.
+The original API compiles caller declarations. A second, narrow profile
+compares hypothetical role guards for two literal U.S. Code passages in
+one supplied index entry. Neither operation authenticates statutory text.
 """
 from __future__ import annotations
 
@@ -154,3 +154,209 @@ def validate_definition_norm(report, request):
     require(wire(report) == wire(prepare_definition_norm(request)),
             "definition-norm report differs from authoritative regeneration")
     return True
+
+
+# Analytical profile for two exact physical selectors from one published hit.
+# The HTML declaration API above retains its original paragraph contract.
+INDEXED_PROFILE = "uscode-indexed-unary-role-hypothesis/v1"
+_NAME_WORD = r"[A-Za-z]+(?:-[A-Za-z]+)*"
+_LOCAL_DEFINITION = re.compile(
+    r"(?m)^(?P<scope>In this section)(?:, |:\n(?:\(1\) )?(?:(?P<title>[A-Z][A-Za-z -]{0,78})\n)?)"
+    r"[Tt]he term “(?P<head>" + _NAME_WORD + r"(?: " + _NAME_WORD + r"){0,6})” "
+    r"(?P<cue>means) (?P<body>(?:a|an|the) " + _NAME_WORD + r"(?: " + _NAME_WORD + r"){0,15})\.\Z"
+)
+_COMPOUND = re.compile(
+    r"\b(and|or|other|if|any|has|that|defined|for|who|with|under|in|subject|means?|as|but|when|such|not|"
+    r"to|except|including|includes?|which|on|by|unless|is|where|only|from|shall|may|must|cited|specified|"
+    r"described|provided|consisting|established|designated|appointed|required|authorized|listed|set|referred|"
+    r"determined|pursuant|before|after|section|subsection|title|this|those|within|without|all|both|through)\b",
+    re.I,
+)
+
+
+def _indexed_pair(hit, definition_selector, norm_selector):
+    """Reproduce both selectors from one untrusted direct-layout occurrence."""
+    from . import uscode_ingest as ingest
+
+    for selector in (definition_selector, norm_selector):
+        ingest.validate_uscode_span_selector(selector)
+    require(definition_selector != norm_selector, "different definition and norm selectors required")
+    wire(hit)
+    report, selectors = ingest.uscode_occurrence_span_selectors(hit)
+    require(hit["legal_id_occurrences"] == 1, "ambiguous legal identifier")
+    pair = []
+    for wanted in (definition_selector, norm_selector):
+        copies = [row for row, actual in zip(report["spans"], selectors, strict=True) if actual == wanted]
+        require(len(copies) == 1, "both selectors must match one physical entry")
+        pair.append(copies[0])
+    return pair
+
+
+def _indexed_literal(span, match, group):
+    """Use document coordinates, including the UTF-8 width of opening quotes."""
+    a, b = match.span(group)
+    t = span["source_text"]
+    offset = span["source_utf8_byte_start"] + len(t[:a].encode())
+    return dict(text=t[a:b], char_start=span["source_char_start"] + a,
+                char_end=span["source_char_start"] + b, byte_start=offset,
+                byte_end=offset + len(t[a:b].encode()))
+
+
+def _indexed_lexicon(declaration, condition):
+    match = _LOCAL_DEFINITION.search(declaration)
+    require(match and match.start() <= 150, "literal section-local unary definition required")
+    name, role = match["head"], match["body"].split(" ", 1)[1]
+    require(len(name) <= 128 and match["title"] in (None, name), "unsupported name or conflicting heading")
+    require(not _COMPOUND.search(name + " " + role) and name.casefold() != role.casefold()
+            and not re.search(r"\b(of|the)$", role, re.I), "unsupported or reflexive role phrase")
+    subject = re.fullmatch(
+        r"The (?P<mention>" + re.escape(name) + r") (?P<modal>shall not|shall|may) "
+        r"(?P<phrase>[a-z]+ [^\n]+)\.", condition)
+    require(subject and subject["phrase"] == subject["phrase"].strip()
+            and len(subject["phrase"].encode()) <= 4096
+            and not re.search(r"\b(shall|may|must|not|never)\b", subject["phrase"], re.I),
+            "literal subject and one complete modal phrase required")
+    return match, subject
+
+
+def _indexed_reading(hit, definition, norm):
+    from . import uscode_ingest as ingest
+
+    match, subject = _indexed_lexicon(definition["source_text"], norm["source_text"])
+    name = match["head"]
+
+    # Cover all quote pairs the direct-index introduction search accepts.
+    # Count different capitalizations and intervening whitespace as potential
+    # conflicts. Only the exact canonical spelling can be the selected marker.
+    phrases = ingest._quoted_definition_terms((name,))
+    markers = "|".join(re.escape(q.removesuffix(" means")) for q in phrases)
+    mentions = re.finditer(r"(?:" + markers + r")\s+means\b", hit["text"], re.I)
+    require(next(mentions, None) is not None and next(mentions, None) is None, "repeated definition marker")
+    parts = {key: _indexed_literal(definition, match, key) for key in ("scope", "head", "cue", "body")}
+    parts.update({key: _indexed_literal(norm, subject, key) for key in ("mention", "modal", "phrase")})
+    return parts
+
+
+def _indexed_native(typed, families):
+    checks = {family: routes.prepare_native_fragment(
+        family=family, formula=typed.to_string(), expected_ast=_ast(typed)) for family in families}
+    left, right = checks.values()
+    require(left["native_ast"] == right["native_ast"] and left["lean_body"] == right["lean_body"],
+            "indexed fragment readings differ")
+    return dict(formula=typed.to_string(), ast=left["native_ast"], lean_body=left["lean_body"],
+                fragments={key: digest(value) for key, value in checks.items()})
+
+
+def _indexed_guard(symbol, action, mode):
+    x = t.Variable("x")
+    guarded = t.DeonticFormula(t.DeonticOperator(mode), t.Predicate(action, (x,)), agent=None, context=None)
+    conditional = t.BinaryFormula(t.LogicOperator.IMPLIES, t.Predicate(symbol, (x,)), guarded)
+    return _indexed_native(t.QuantifiedFormula(t.Quantifier.FORALL, x, conditional), FAMILIES)
+
+
+def prepare_indexed_definition_norm(hit, *, definition_selector, norm_selector):
+    """Compare hypothetical class readings within one exact U.S. Code hit.
+
+    The supplied selectors and text can be checked here. Replay the published
+    shard and graph through their owners independently. This operation assumes
+    the supplied definition is relevant and treats the entire verb phrase as
+    one unary predicate. A definite article alone establishes neither universal
+    force nor the existence or uniqueness of an office holder.
+    """
+    from . import legal_source_definition_bridge_v2 as unary
+    from . import uscode_ingest as ingest
+
+    require(producer_pins() == _PINS, "definition-norm compiler changed since import")
+    ingest_file = Path(ingest.__file__).resolve()
+    ingest_sha256 = hashlib.sha256(ingest_file.read_bytes()).hexdigest()
+    definition, norm = _indexed_pair(hit, definition_selector, norm_selector)
+    literals = _indexed_reading(hit, definition, norm)
+    identity = {key: hit[key] for key in ("release_id", "release_point", "entry_cid", "legal_id",
+        "text_sha256", "shard", "shard_sha256", "row_index", "record_sha256")}
+    scope = digest(dict(profile=INDEXED_PROFILE, origin=identity, definition=definition_selector))
+    declaration = {"head": literals["head"], "body": {"op": "atom", "span": literals["body"]}}
+
+    def literal(value, *, head=False):
+        require(value == literals["head" if head else "body"], "literal role differs")
+        return value["text"]
+
+    defined, symbols, occurrences, head = unary._encode_unary_definition(
+        declaration, scope_key=scope, atom_span=literal,
+        bounds=unary.PARENT_DEFAULT_LIMITS, family="fol", routes=routes)
+    body = occurrences[1]["symbol"]
+    action = "V" + digest(dict(scope=scope, literal=literals["phrase"]["text"], arity=1))
+    symbols[action] = dict(symbol=action, source_literal=literals["phrase"]["text"], arity=1, scope_key=scope)
+    mode = next(key for key, word in CUES.items() if word == literals["modal"]["text"])
+    common = _indexed_native(routes.qualification._strict_tdfol(defined["formula"])[0], unary.FAMILIES)
+    require(common["fragments"]["fol"] == digest(defined), "definition failed native replay")
+    pins = {**_PINS, **unary.producer_pins()}
+    require(hashlib.sha256(ingest_file.read_bytes()).hexdigest() == ingest_sha256,
+            "index reader changed during preparation")
+    pins[str(ingest_file)] = ingest_sha256
+    report = dict(schema=INDEXED_PROFILE, origin=identity, definition_selector=dict(definition_selector),
+        norm_selector=dict(norm_selector), scope_key=scope, literals=literals, symbols=symbols,
+        roles=dict(head=head.name, body=body, phrase=action), modality=mode,
+        readings=dict(Definition=common, Term=_indexed_guard(head.name, action, mode),
+                      Expansion=_indexed_guard(body, action, mode)),
+        interpretation="unreviewed_universal_role_guard_at_evaluation_time",
+        occurrence_consistent=True, source_binding_verified=False, section_applicability_verified=False,
+        existence_verified=False, unique_holder_verified=False, inner_qualifiers_resolved=False,
+        legal_authority=False, formalized=False, producer_pins=pins, **FALSE_FLAGS)
+    report["report_sha256"] = digest(report)
+    wire(report)
+    return report
+
+
+def validate_indexed_definition_norm(report, hit, *, definition_selector, norm_selector):
+    """Replay instead of accepting a self-reported success or arbitrary formula."""
+    expected = prepare_indexed_definition_norm(
+        hit, definition_selector=definition_selector, norm_selector=norm_selector)
+    require(wire(report) == wire(expected), "indexed definition-norm report differs from regeneration")
+    return True
+
+
+def recover_indexed_definition_words(bodies, *, symbols):
+    """Read three exact generated Lean definitions with their scoped dictionary.
+
+    Reproduce the modal direction and head/body order from executable text.
+    Formatting, headings and source authority cannot be recovered this way.
+    """
+    from . import legal_source_definition_bridge_v2 as unary
+
+    wire([bodies, symbols])
+    closed(bodies, ("Definition", "Term", "Expansion"), "indexed Lean bodies")
+    require(type(symbols) is dict and len(symbols) == 3, "three symbols required")
+    scopes, roles, actions = set(), [], []
+    for key, row in symbols.items():
+        closed(row, ("symbol", "scope_key", "source_literal", "arity"), "indexed unary symbol")
+        scope, name = row["scope_key"], row["source_literal"]
+        require(type(scope) is str and re.fullmatch("[0-9a-f]{64}", scope)
+                and type(name) is str and name.strip() == name and 0 < len(name.encode()) <= 4096
+                and type(row["arity"]) is int and row["arity"] == 1, "invalid scoped literal")
+        require(type(key) is str and re.fullmatch("[DV][0-9a-f]{64}", key)
+                and key == row["symbol"] == key[0] + digest(dict(scope=scope, literal=name, arity=1)),
+                "symbol does not commit to this literal")
+        scopes.add(scope)
+        (roles if key.startswith("D") else actions).append(key)
+    require(len(scopes) == 1 and len(roles) == 2, "two roles and a phrase in the same scope required")
+    action, = actions
+    x = t.Variable("x")
+    for head, body in (roles, roles[::-1]):
+        relation = t.BinaryFormula(t.LogicOperator.IFF, t.Predicate(head, (x,)), t.Predicate(body, (x,)))
+        template = _indexed_native(t.QuantifiedFormula(t.Quantifier.FORALL, x, relation), unary.FAMILIES)
+        if template["lean_body"] != bodies["Definition"]:
+            continue
+        for mode, word in CUES.items():
+            if (_indexed_guard(head, action, mode)["lean_body"] == bodies["Term"]
+                    and _indexed_guard(body, action, mode)["lean_body"] == bodies["Expansion"]):
+                term = symbols[head]["source_literal"]
+                description = symbols[body]["source_literal"]
+                phrase = symbols[action]["source_literal"]
+                definition = f'In this section, the term “{term}” means {description}.'
+                norm = f'The {term} {word} {phrase}.'
+                match, subject = _indexed_lexicon(definition, norm)
+                require((match["head"], match["body"], subject["modal"], subject["phrase"])
+                        == (term, description, word, phrase), "inconsistent indexed vocabulary")
+                return {"definition": definition, "norm": norm, "term": term,
+                        "description": description, "cue": word, "phrase": phrase}
+    raise ValueError("the generated indexed Lean triple differs from its dictionary")

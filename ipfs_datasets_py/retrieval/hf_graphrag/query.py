@@ -107,6 +107,7 @@ ROUTE_FAMILIES: Final = frozenset(
     {
         "control_plane",
         "routing_index",
+        "bm25_documents",
         "bm25_postings",
         "vectors",
         "corpus",
@@ -1960,7 +1961,9 @@ class BoundedRemoteQueryEngine:
             charge_rows=0,
         )
         try:
-            payload = json.loads(artifact.path.read_bytes().decode("utf-8"))
+            payload = json.loads(artifact.read_verified().decode("utf-8"))
+        except ResolverError as exc:
+            raise QueryIntegrityError(f"manifest changed: {self.manifest_path}") from exc
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise QueryIntegrityError(
                 f"manifest is not valid JSON: {self.manifest_path}"

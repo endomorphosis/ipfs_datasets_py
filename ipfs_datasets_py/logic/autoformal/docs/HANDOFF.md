@@ -251,6 +251,270 @@ Lean 4.34.1 controls passed on the earlier source revision. These checks
 establish software behavior only. No statutory use or model promotion
 follows from them.
 
+## Inspect references in incomplete sections
+
+Use the [optional child review](guides/uscode_source_coordinates.md#inspect-an-intact-passage-in-a-section-with-gaps)
+to inspect a requested passage even when its section lost references
+elsewhere. Keep the 641 distinct locations separate from the 430 strict
+matches. Of the 641, a lexical check flagged 197 with numbered parts
+such as paragraph references. Do not infer completeness from a clean
+slice. The local ordinary and native runs passed 3,491 distinct tests
+after counting the 674 shared identities once.
+
+## Recheck a time phrase against its graph node
+
+Use the [deadline comparison](guides/uscode_source_coordinates.md#check-a-deadline-against-its-physical-passage)
+to inspect the exact sentence before interpreting a deadline. The
+training scan found 9,426 candidate cues. Of 142 pending requests,
+92 passed the surface check and 47 of those contained the cue inside
+the copied object. The five experimental clocks used explicit hypotheses.
+All 40 conditional Lean checks passed. The six deliberately altered
+checks failed. Ordinary and native suites passed 3,710 distinct tests
+after removing 755 shared identities. Keep the original interpretations
+open and the evaluation split sealed.
+
+## Reuse the dated checkpoint and proof releases
+
+[Check each response against its section](guides/uscode_source_coordinates.md#check-a-dated-response-against-its-section).
+The two immutable release manifests cover 24 local runs and 349 conditional
+comparisons. Reverify the original hashes. In the training partition,
+six exact word matches were ambiguous across sections. Preserve the
+928 unresolved cases and the deterministic comparison. The 4,403 distinct
+passing software checks on the candidate do not qualify a model or a legal
+reading. The evaluation split remains sealed.
+
+## Keep the time field separate from the actor
+
+[Recover a dated response](guides/uscode_source_coordinates.md#recover-a-dated-response)
+using a saved source-only prediction, the original date observation
+and a pinned section. Adding explicit time spans helped resist a
+wording change. The reversible rank-one edit lost ordinary cases.
+No update was promoted. Keep all three training starts and the five
+disagreements. The 64 complete returns require a separate index read.
+The conditional comparisons and 4,360 distinct passing software checks
+leave interpretation, held-out performance and operational use open.
+
+## Trace the date in a repeated phrase
+
+Follow [the 50 U.S.C. example](guides/uscode_source_coordinates.md#find-a-date-phrase-using-a-section-node).
+The source still excludes the underlying event. Across 3,166 observed
+dates, 1,277 day statements passed the conditional Lean comparison.
+The indexed section and a decoder word together recovered 1,134 exact
+locations. Review the 143 unresolved positions before using these
+features to rank candidates. The model put the time inside the actor
+field in 766 of the 808 structurally aligned outputs. Preserve the
+unfiltered lookup and the abstentions. Local suites passed 4,282
+distinct software cases. No portion of this experiment used a held-out
+target or qualified a statement of law.
+
+## Reproduce training section lookups
+
+Use [the filtered example](guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split)
+to replay source membership and inspect duplicates before selecting
+a passage. Record empty results within the requested split and retain
+every occurrence. The independent literal query verified case 91817.
+The newest 3,461 distinct checks include the earlier 3,457.
+
+## Check local terms before borrowing definitions
+
+Use [the two-selector example](guides/uscode_source_coordinates.md#check-a-definition-in-the-same-section).
+Keep both refusal cases, all 42 wrong-section substitutions and the
+three invalid Lean variants. The nine accepted comparisons in two
+physical entries overlap prior layout observations. None supplies an
+approved semantic target. Evidence `ipfs-uscode-section-role-20261217`
+records source binding, conditional conclusions, wording and test overlap.
+
+## Inspect definition candidates and quantified subjects
+
+Use the [definition guide](guides/uscode_source_coordinates.md#look-up-a-definition-by-its-quoted-term)
+to inspect the 97 negative subjects and the separate comparison with
+320 eligible references. Verify physical occurrences even when a
+single candidate remains. Preserve all 3,236 referral dispositions.
+The 291 Lean checks concern an explicit reading. None authorizes
+selecting a governing definition or admitting a training label.
+
+Record training retrieval separately from conditioning. Retain the
+three-start width comparison and the discarded boundary edits.
+The measured copying gains concern earlier misses only.
+
+## Verify shared ground comparisons
+
+Follow the [shared layout guide](guides/uscode_source_coordinates.md#inspect-a-shared-lean-comparison)
+for `ipfs-uscode-shared-layouts-20261217`. Preserve all 918 refusals and the
+257,190 training spans outside the screen. The 174,848 conditional Lean
+checks concern structural agreement. Preserve quantifier, exception,
+definition and reference review as separate issues.
+
+## Compare source positions after retrieval
+
+Use the [section comparison](guides/uscode_source_coordinates.md#locate-the-original-wording-by-section)
+only with an independently supplied section. Evidence
+`ipfs-uscode-section-wording-20261217` resolved 27 of the 31 earlier
+ambiguities. Keep four withheld. A different section can reproduce every
+word at a different position. Score original selectors separately after
+lookup. No new trained examples or legal approvals follow from this check.
+
+## Preserve numeric units and reference scope
+
+The [literal limit study](guides/uscode_source_coordinates.md#check-a-literal-limit)
+`ipfs-uscode-typed-ceilings-20261217` used the frozen source-only decoder.
+Count 149 conditional proposals, including 19 earlier ground examples.
+The 31 ambiguous wording returns still need provenance. Preserve all
+refusals. The separate multilingual comparison missed its preset target.
+Do not promote a teacher from the character error alone.
+
+## Retrieve an earlier proof example
+
+[Rank only sections with prior examples](guides/uscode_source_coordinates.md#rank-sections-with-prior-proof-examples).
+Evidence `ipfs-uscode-ranked-proof-examples-20261217` records 11
+rankings, both original depth failures and a later tactic comparison.
+Recheck every new submission. Keep the cache entry as a proposal.
+
+## Review the action and the operator together
+
+[Compare five representations of a passage](guides/uscode_source_coordinates.md#separate-the-action-from-its-legal-force)
+and check the exact statement before checking its proof. Evidence
+`ipfs-uscode-ground-content-20261217` preserves a counterexample to
+removing the operator and two mutations that still compiled.
+
+## Inspect one entire source file
+
+[Verify a training shard](guides/uscode_source_coordinates.md#inspect-a-training-shard-without-running-the-decoder)
+to get sentence coordinates for all its training rows without running
+a model. Evidence `ipfs-uscode-ordered-coverage-20261217` records the
+16-shard census and subsequent copy and parser diagnostics separately.
+A text match does not settle the scope of a legal rule.
+
+## Recheck many reverse wordings in one local pass
+
+[Combine literal alternatives](guides/uscode_source_coordinates.md#share-one-pass-over-many-possible-wordings)
+when a large comparison would reread the same files. Evidence
+`ipfs-uscode-shared-wording-20261217` retained every earlier answer
+and ambiguity. Keep the ordinary path for small requests.
+
+## Check three representations of one indexed proposal
+
+[Reproduce the comparison](guides/uscode_source_coordinates.md#compare-three-guarded-representations)
+from `ipfs-uscode-three-views-20261217`. The same 613 proposals now
+have checked DCEC views. All 635 refusals remain. Count the panel
+once. Inspect the original section before accepting any field.
+Both the model and an English parser can select a preposition as an
+action. A proof of consistent encoding can survive a wrong modality.
+
+## Inspect conditional proposals from the index
+
+[Run a guarded section review](guides/uscode_source_coordinates.md#review-one-trailing-condition-or-exception)
+with the recorded checkpoint and optional historical archive.
+`ipfs-uscode-guarded-index-20261217` includes the decoder, 1,248
+positions, 613 checked pairs and 635 refusals. The earlier 64 and 645
+pair runs overlap this evidence. Preserve their individual records.
+A syntactic attachment or action may still be wrong. Training and
+proof caches must keep structural checks separate from legal approval.
+
+## Resume a section review
+
+[Use the pinned section lookup](guides/uscode_source_coordinates.md#inspect-a-section-by-id).
+Retain ambiguous entries, rejected proposals and unresolved scope.
+Evidence `ipfs-uscode-section-replay-20261217` records 825 structural
+comparisons and six refusals from 831 selected training passages.
+Keep the exact index and cue alternatives when reproducing recovery.
+Six earlier fit rows would be refused by the later context guards.
+Check scope and context before any interpretation or training credit.
+
+## Inspect local decoder output against the index
+
+The [indexed review procedure](guides/uscode_source_coordinates.md#review-an-indexed-passage-in-lean)
+keeps all query positions, physically verifies every selected training
+span and binds generated comparisons to unchanged decoder fields.
+`ipfs-uscode-lean-review-20261217` contains 257 distinct passages,
+four refusals and 253 checked ground comparisons. The earlier 252
+occurrences are included in that count. Keep the 12 fictional controls
+separate. Verify the original text and scope before proposing legal
+meaning or optimization credit.
+
+## Follow literal locators separately from retrieval predictions
+
+Use [one-hop review](guides/uscode_source_coordinates.md#locate-one-cited-section-or-passage-for-review)
+when a source comparison has a literal internal reference. The
+`ipfs-uscode-lookup-20261217` evidence includes two distinct checks.
+A 64-case diagnostic on training records found the known target among
+the first ten hybrid results 12 times with opening terms and 24 times
+with words near a supplied gap position. Explicit locator lookup found
+all 64 with the answer ID supplied. Across the index, independent reading
+of the Parquet rows and XML children confirmed 625 links to 430 distinct
+text intervals. Preserve all unresolved links. Never infer statutory scope
+or optimization eligibility from these mechanical matches.
+
+## Restore a missing source phrase
+
+Use the [source lookup guide](guides/uscode_source_coordinates.md#recover-a-phrase-from-the-index)
+to distinguish literal recovery from looser ranked retrieval. Evidence
+`ipfs-uscode-context-20261217` rechecks 256 physical source matches,
+the complete ordering of the scored query and document pairs, and a
+separate 512-sentence comparison of reversible model edits. Keep each
+population distinct. The stored failures remain part of the record.
+
+## Reuse search during decoder development
+
+[Replay a training-only batch](guides/uscode_source_coordinates.md#replay-a-frozen-search-for-decoder-development)
+from the local `ipfs_uscode` release. Evidence `ipfs-uscode-ranks-20261217`
+retains the 620 queries, checked native receipts, word-level comparisons
+and the separate trial of proof-length credit. Keep the two inference
+populations distinct. The comparison of two proof strategies checks
+structural obligations for proposed rules. No legal meaning was approved.
+
+## Recover quoted evidence
+
+[Locate exact wording](guides/uscode_source_coordinates.md#find-an-exact-quote-and-keep-its-source)
+before trying ranked search. Evidence `ipfs-uscode-passages-20261217`
+preserves 169 locations for 132 strings and an independent check of the
+physical source bytes. Keep ambiguity visible. Only 108 of 145 selected
+passages survived a separate normalized overlap screen for the local
+retrieval diagnostic. No statutory interpretation has been qualified.
+
+## Find related material without a model
+
+[Use an indexed occurrence](guides/uscode_source_coordinates.md#find-related-sections-from-a-stored-occurrence)
+to search published vectors, with optional BM25 context. Evidence
+`ipfs-uscode-stored-20261217` covers a 64-pair pilot followed by 128
+disjoint pairs. Vector search alone found 66 of 128 known targets in
+the first ten. The corresponding automatic fusion found 61. This is
+retrieval evidence on selected training records. Review citations,
+scope and legal dependencies separately.
+
+## Reference discrepancies in the indexed source
+
+Use the [House comparison](guides/uscode_source_coordinates.md#check-for-missing-references-in-the-indexed-text)
+when selecting review candidates from `ipfs_uscode`. The optional
+`--compare-uslm` flag preserves the original text and stores a separate
+diagnostic. The complete observed index contained 9,868 occurrences that
+matched the separate House body after omitting reference labels and
+normalizing whitespace. Another 11,654 matched only when all whitespace
+was removed too. There were 60,084 reference positions across those two
+classes. Sixty-seven pilot spans had affected parent sections. None of
+the observed positions fell directly in or at the boundary of those 145
+sentences. The two release labels differ, so keep editorial and edition
+review open. See `ipfs-uscode-reference-review-20261217`.
+
+## Pinned U.S. Code retrieval
+
+The [local retrieval path](guides/uscode_source_coordinates.md#query-the-published-index)
+reads the direct Parquet layout of `justicedao/ipfs_uscode`. Use it before
+building any derived corpus. The retained `us/pl/119/102` snapshot has
+62,931 occurrences and 59,520 distinct section identifiers. It has 26
+resolved and 13 unresolved citation edges. A missing edge cannot establish
+the absence of a legal dependency.
+
+The latest engineering check for this path is
+`ipfs-uscode-release-reuse-20261217` in the work catalog. Independent
+rescoring matched 420 ranked positions across an unrestricted search and
+a train-only search. A 145-span exploratory train-split sample produced
+435 ground Lean definitions and 145 conditional bridge checks. The
+independent source parser agreed with zero complete model representations.
+No legal meaning was approved. Retain the disagreement report, inspect
+argument and qualifier loss, and resolve duplicated text across partitions
+before treating any result as evidence of semantic generalization.
+
 ## Checked nested definitions on a fictional source component
 
 LIR-09, LIR-14 and LIR-21. The existing source-bound V2 realization

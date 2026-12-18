@@ -1,5 +1,146 @@
 # Operations and evidence ownership
 
+## Reuse ipfs_uscode offline
+
+Follow the [published index guide](guides/uscode_source_coordinates.md#query-the-published-index).
+Use `--retrieve-only` with a new output file for each request. With a pinned
+local root and no explicit cache, concurrent readers validate the publisher's
+files in place. Keep the release immutable while it is in use. Put outputs
+and per-job logs in the existing workspace outside the release. Preserve
+every `entry_cid` when a section number resolves to several texts.
+The search result has no review, proof or training authority.
+
+For [optional passage inspection](guides/uscode_source_coordinates.md#inspect-an-intact-passage-in-a-section-with-gaps),
+pair `--review-uslm-children` with `--lookup-uslm-targets` and the
+pinned `--compare-uslm` archive. Use unrestricted local retrieval only.
+Keep the resulting comparison outside training and scoring, including
+cases where both entries are in the training split.
+
+For [deadline inspection](guides/uscode_source_coordinates.md#check-a-deadline-against-its-physical-passage),
+add one `--deadline-span ENTRY_CID SOURCE_SPAN_ID` to a single local
+training-section lookup with `--with-graph` and `--retrieve-only`.
+Keep the external graph key separate from the corpus entry selector.
+Inspect the pending request before supplying any interpretation.
+
+When [reusing a dated checkpoint or proof](guides/uscode_source_coordinates.md#check-a-dated-response-against-its-section),
+check the producer, model, request, source position and toolchain.
+Preserve all refusals and the original coverage denominator. Keep one
+directory per Lean batch to avoid mixing modules of the same name.
+
+For [dated responses](guides/uscode_source_coordinates.md#recover-a-dated-response),
+preserve the original request, proof file, checkpoint digest and both
+reverse scopes. Restore a heading only from the returned physical
+location. Keep copied vocabulary and generated text costs separate.
+
+For [printed dates](guides/uscode_source_coordinates.md#find-a-date-phrase-using-a-section-node),
+inspect the optional `date_evidence` in the passage lookup. Keep all
+event exclusions. Supply the day convention explicitly and verify the
+Lean statement before testing a reverse lookup with external keys.
+
+For [exact training lookups](guides/uscode_source_coordinates.md#retrieve-exact-sections-in-the-training-split),
+use the frozen source inventory and partition pins with the local release.
+An empty response preserves the requested population. Do not silently
+repeat the search on the unrestricted index.
+
+For [section-local definitions](guides/uscode_source_coordinates.md#check-a-definition-in-the-same-section),
+keep the physical occurrence and two exact selectors. Rebuild the
+three generated expressions and scoped symbol dictionary. Verify
+all five obligations separately. Preserve the distinct interpretation
+assumptions and any unresolved qualifiers.
+
+For [definition candidates](guides/uscode_source_coordinates.md#look-up-a-definition-by-its-quoted-term),
+freeze the ranks and verify physical coordinates before any
+comparison to a separate archive. Leave each proposed reference
+unresolved until its scope has been independently reviewed.
+
+For [shared ground comparisons](guides/uscode_source_coordinates.md#inspect-a-shared-lean-comparison),
+regenerate from the ordered requests and verify every named theorem.
+Score frozen lookup answers only after opening the original selectors.
+Use the existing local resource owner for native jobs.
+
+For [wording by section](guides/uscode_source_coordinates.md#locate-the-original-wording-by-section),
+retain both lookup results and the subsequent comparison with the
+original selectors. Do not convert a verbal match into location credit.
+
+Use [the literal limit option](guides/uscode_source_coordinates.md#check-a-literal-limit)
+for supported whole-dollar, count and percentage ceilings. Resolve the
+subject and basis independently. Retain both the ground proof result and
+any arithmetic refusal for each candidate.
+
+For [proof example retrieval](guides/uscode_source_coordinates.md#rank-sections-with-prior-proof-examples)
+repeat `--candidate-entry` with `--similar-to-entry`. Keep whole
+section groups and verify the recorded pool digest. Restriction applies
+to ranked hits alone. Review graph neighbors separately.
+
+For [ground action comparisons](guides/uscode_source_coordinates.md#separate-the-action-from-its-legal-force)
+pass `--compare-content` on an unguarded request. Independently
+regenerate each report before checking the exact Lean file. A theorem
+about a different norm can compile with an empty axiom report.
+
+For [batch source diagnostics](guides/uscode_source_coordinates.md#inspect-a-training-shard-without-running-the-decoder)
+use `--inspect-training-shard` with `--train-split` and `--retrieve-only`.
+Keep the path relative to the pinned manifest. Preserve any failure and
+check the declared file and frozen inventory before treating the output
+as a complete shard.
+
+For source review add [`--compare-uslm`](guides/uscode_source_coordinates.md#check-for-missing-references-in-the-indexed-text)
+with the exact local historical XML archive. Retain the separation between
+the indexed text and the comparison. Never use external reference labels
+as hidden inputs to the train-only search.
+
+Add [`--lookup-uslm-targets`](guides/uscode_source_coordinates.md#locate-one-cited-section-or-passage-for-review)
+only to an unfiltered comparison. Review `status` and `passage_status`
+separately. The comparison leaves published edges untouched. A train
+source can point to holdout text, so leave this evidence outside the
+training data path.
+
+For a missing phrase, [check the original source](guides/uscode_source_coordinates.md#recover-a-phrase-from-the-index)
+with `--quote` and the supplied `--insert-phrase` alternatives. Keep multiple
+alignments unresolved. `--locate-windows` supplies approximate lexical
+context and can cross a sentence boundary.
+
+For [three guarded views](guides/uscode_source_coordinates.md#compare-three-guarded-representations),
+preserve all three term dictionaries and recheck the ground conversion
+against the same source request. Recheck the producer under current
+paths after relocation. Never substitute an earlier producer hash.
+Report the split for every graph query. The complete graph is for
+diagnostic use only when the model is bound to the training split.
+
+For [conditional passages](guides/uscode_source_coordinates.md#review-one-trailing-condition-or-exception)
+retain the exact span and frozen prediction before any independent
+XML comparison. Record whether that review ran. Keep aliases and gaps
+visible. Verify both family terms and the active and inactive branches
+under the designated Lean toolchain. No status here authorizes inserting
+a missing reference, promoting a model or changing the published graph.
+
+For [section review](guides/uscode_source_coordinates.md#inspect-a-section-by-id),
+resolve ambiguous occurrences explicitly. Keep the revision, partition
+hashes, entry CID and zero-based page offset together. Run each page
+into a new directory. Record whether wording recovery used the index.
+Retain the search results even when no single spelling can be selected.
+
+For the [local quotation review](guides/uscode_source_coordinates.md#review-an-indexed-passage-in-lean),
+keep ambiguous and partial results in the response. Verify unique selectors
+against the frozen training population. The indexed decoder command emits
+Lean files for review. Its summary is separate from a native check and
+from any legal approval.
+
+Use [training rank batches](guides/uscode_source_coordinates.md#replay-a-frozen-search-for-decoder-development)
+to share the published keyword and vector shards across local queries.
+Use the frozen training groups for candidate selection and keep the query
+text, model receipts and source assignments independently reproducible.
+
+Use [literal lookup](guides/uscode_source_coordinates.md#find-an-exact-quote-and-keep-its-source)
+for supplied wording. Repeat `--quote` and inspect every physical match.
+Preserve the exact interval, row and release when materializing passages.
+Rerun overlap checks when changing split or release.
+
+For [stored-vector search](guides/uscode_source_coordinates.md#find-related-sections-from-a-stored-occurrence),
+pass the exact `entry_cid` to `--similar-to-entry`. Keep the origin and
+vector provenance with each result. Use `--context-query` only for
+explicit lexical hints. Published search vectors lack the independent
+input bindings required for supervised teacher features.
+
 ## Unattended provider policy-stop handling
 
 Use the existing `agent-turn-recovery --inputs frontier.json --observation owner-turn.json --output checkpoint.json` command as the saved-turn failure hook of the existing supervisor. Copy the original structured error without dropping `codexErrorInfo`. The exact value `"cyberPolicy"` establishes a review hold even when the message is absent, null or localized; legacy policy selectors and the known refusal message remain supported.

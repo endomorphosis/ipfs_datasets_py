@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Bind frozen real-source decoder outputs to explicit native family profiles.
 
-No decoding, fitting, semantic repair, reference-label construction or qualifier
-meaning inference occurs here.  Every model/source/family slot remains visible.
+The frozen evaluation retains every model/source/family slot and executes
+Lake. The separate local index mode decodes verified train-split text and
+only prepares Lean for review. Neither path fits weights, repairs decoded
+rules, creates reference labels or infers qualifier semantics.
 Only exact predicted facet intervals and one saved, enabled trigger with a recognized cue
 can enter the qualifier-free profile.  A native build never establishes that a
 single decoded rule captures a whole statutory paragraph or section.
@@ -23,10 +25,12 @@ sys.path.insert(0, str(ROOT))
 
 from ipfs_datasets_py.logic.autoformal import legal_source_family_bridge as bridge
 from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as gate
+from ipfs_datasets_py.logic.bridge import multiview
 from scripts.ops.legal_ir import evaluate_legal_uscode_fidelity as evaluation
 
 SCHEMA = "legal-uscode-decoder-family-pilot/v1"
 FAMILIES = ("deontic_fol", "tdfol", "dcec")
+GUARD_FAMILIES = ("deontic_fol", "tdfol")
 MAX_BATCH_REQUESTS = 126
 MAX_BATCH_BYTES = 3 * 1024**2
 CUES = {"must": "O", "shall": "O", "may": "P", "must not": "F", "shall not": "F", "may not": "F"}
@@ -65,6 +69,36 @@ def predicted_span(text, literal, diagnostic):
     return {"start_char": start, "end_char": end, "source_text": literal, "canonical_value": literal}
 
 
+def _calendar_may(source, start, end):
+    """Exclude date spellings at one known cue interval. No modal is inferred."""
+    if source[start:end].lower() != "may":
+        return False
+    # A holiday may name a weekday in a month without a numeric day.
+    # Also exclude explicit month alternatives such as "May or June".
+    return bool(re.search(r"\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
+                          r"\s+(?:in|of)\s+\Z", source[:start], re.IGNORECASE)
+                or re.match(r"\s+(?:or|and)\s+(?:January|February|March|April|June|July|"
+                            r"August|September|October|November|December)\b", source[end:], re.IGNORECASE)
+                or not multiview._contextual_modal_cue_count(_CUE_PATTERN, source)
+                or re.match(r"\s+(?:of\s+)?\d{4}\b", source[end:], re.IGNORECASE)
+                or re.search(r"\b(?:on|by|after|before|until|from|as of|through|to)\s+(?:the\s+)?"
+                             r"\d{1,2}(?:st|nd|rd|th)?(?:\s+day)?(?:\s+of)?\s+\Z",
+                             source[:start], re.IGNORECASE))
+
+
+def _validate_literal_cue(source, start, end, modality):
+    """Apply identical surface exclusions to decoded and reconstructed strings."""
+    text = source[start:end]
+    _require(text.lower() in CUES and CUES[text.lower()] == modality, "unsupported_or_inconsistent_modality_cue")
+    if modality != "F":
+        _require(re.match(r"\s+(?:not|never)\b", source[end:], re.IGNORECASE) is None,
+                 "cue_has_unmodeled_negation")
+    # Do not choose just one cue from several possible rules.
+    matches = list(_CUE_PATTERN.finditer(source))
+    _require(len(matches) == 1 and matches[0].span() == (start, end), "ambiguous_or_partial_modality_cue")
+    _require(not _calendar_may(source, start, end), "calendar_month_not_modal_permission")
+
+
 def _trigger(source, prediction, modality):
     diagnostics = prediction.get("grounding_diagnostics")
     _require(type(diagnostics) is dict and diagnostics.get("trigger_residual_enabled") is True,
@@ -77,18 +111,16 @@ def _trigger(source, prediction, modality):
     text = source[start:end]
     _require(text == trigger.get("text") and diagnostics.get("trigger_span") == [start, end]
              and diagnostics.get("trigger_text") == text, "trigger_diagnostic_span_disagreement")
-    _require(text.lower() in CUES and CUES[text.lower()] == modality, "unsupported_or_inconsistent_modality_cue")
-    if modality != "F":
-        _require(re.match(r"\s+(?:not|never)\b", source[end:], re.IGNORECASE) is None,
-                 "cue_has_unmodeled_negation")
-    # A saved pointer cannot authorize choosing one of several statutory norms.
-    matches = list(_CUE_PATTERN.finditer(source))
-    _require(len(matches) == 1 and matches[0].span() == (start, end), "ambiguous_or_partial_modality_cue")
+    _validate_literal_cue(source, start, end, modality)
     return {"start_char": start, "end_char": end, "source_text": text, "canonical_value": modality}
 
 
 def request_for_prediction(source, prediction, model_name):
     """Prepare a candidate-only request without changing any decoded facet."""
+    return _bind_prediction(source, prediction, model_name, positions=None)
+
+
+def _candidate_and_occurrence(source, prediction, model_name, *, positions, printed=False):
     text = source["source_text"]
     _require(hashlib.sha256(text.encode()).hexdigest() == source["source_sha256"] == prediction.get("source_sha256"),
              "source_prediction_hash_disagreement")
@@ -101,15 +133,28 @@ def request_for_prediction(source, prediction, model_name):
              "malformed_canonical_rule")
     for facet in ("conditions", "exceptions", "temporal"):
         _require(type(rule[facet]) is list, "malformed_canonical_qualifier_list")
-        _require(not rule[facet], "unreviewed_qualifier_interpretation:" + facet)
+        if printed and facet == "temporal":
+            _require(len(rule[facet]) == 1 and type(rule[facet][0]) is str and rule[facet][0].strip(),
+                     "one_predicted_printed_timing_literal_required")
+        elif positions and facet == positions["field"]:
+            _require(rule[facet] == [text[slice(*positions["guard"])]], "missing_or_changed_guard_literal")
+        else:
+            _require(not rule[facet], "unreviewed_qualifier_interpretation:" + facet)
     diagnostics = prediction.get("span_diagnostics", {}).get("facets")
     _require(type(diagnostics) is dict, "missing_predicted_facet_diagnostics")
     facets = {facet: predicted_span(text, rule[facet], diagnostics.get(facet)) for facet in ("actor", "action")}
     _require(type(rule["object"]) is str, "malformed_canonical_object")
     facets["object"] = predicted_span(text, rule["object"], diagnostics.get("object"))
     for facet in ("conditions", "exceptions", "temporal"):
-        predicted_span(text, "", diagnostics.get(facet))
-    facets.update(modality=_trigger(text, prediction, rule["modality"]), conditions=[], exceptions=[], temporal=[])
+        value = rule[facet][0] if rule[facet] else ""
+        binding = predicted_span(text, value, diagnostics.get(facet))
+        facets[facet] = [binding] if binding else []
+    facets["modality"] = _trigger(text, prediction, rule["modality"])
+    if positions:
+        for key in ("actor", "modality", "action", "object", "guard"):
+            binding = facets[positions["field"]][0] if key == "guard" else facets[key]
+            _require(binding and [binding["start_char"], binding["end_char"]] == positions[key],
+                     "guarded_source_pointer_disagrees:" + key)
     # Do not bind a copied facet to part of its own modal cue.
     trigger = facets["modality"]
     for name in ("actor", "action", "object"):
@@ -119,11 +164,124 @@ def request_for_prediction(source, prediction, model_name):
     identity = model_name + "::" + source["id"]
     candidate = {"candidate_id": identity, "source_text": text, "source_sha256": source["source_sha256"],
                  "canonical_ir": deepcopy(ir)}
-    interpretation = bridge.interpretation_skeleton(candidate)
-    interpretation.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
     occurrence = {"occurrence_id": identity + "::whole-view-candidate", "rule_index": 0,
                   "start_char": 0, "end_char": len(text), "source_text": text, "facets": facets}
+    return candidate, occurrence
+
+
+def _bind_prediction(source, prediction, model_name, *, positions):
+    candidate, occurrence = _candidate_and_occurrence(source, prediction, model_name, positions=positions)
+    interpretation = bridge.interpretation_skeleton(candidate)
+    interpretation.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+    if positions:
+        declaration, = interpretation["rules"][0][positions["field"]]
+        declaration["expression"] = bridge.literal_guard_expression(declaration["literal"])
     return {"candidate": candidate, "interpretation": interpretation, "occurrence_bindings": [occurrence]}
+
+
+def indexed_printed_day_request_for_prediction(source, prediction, checkpoint_sha256, *, day):
+    """Bind the original evidence to one unchanged candidate for the dated-action comparison.
+
+    This step checks source identity and predicted spans. The preparation
+    function regenerates and validates the date before extracting a response.
+    This function neither authenticates the checkpoint nor selects a duty.
+    """
+    _require(type(checkpoint_sha256) is str and re.fullmatch(r"[0-9a-f]{64}", checkpoint_sha256),
+             "checkpoint_digest_required")
+    _require(type(source) is dict and all(type(source.get(k)) is str and source[k].strip()
+             for k in ("id", "source_text", "source_sha256")), "missing_printed_day_source")
+    _require(type(day) is dict and day.get("source_text") == source["source_text"]
+             and type(day.get("receipt")) is dict and type(day["receipt"].get("source_binding")) is dict
+             and day["receipt"]["source_binding"].get("source_id") == source["id"],
+             "printed_day_source_address_disagrees")
+    _require(type(prediction) is dict and type(prediction.get("span_diagnostics")) is dict,
+             "missing_predicted_facet_diagnostics")
+    candidate, occurrence = _candidate_and_occurrence(
+        source, prediction, checkpoint_sha256, positions=None, printed=True)
+    return {"day": deepcopy(day), "candidate": candidate, "occurrence_bindings": [occurrence]}
+
+
+def _choose_dated_response(slots):
+    """Return the earliest survivor only when all survivors share a reading."""
+    eligible = [i for i, s in enumerate(slots) if s["reading_sha256"] is not None]
+    if not eligible:
+        return "no_supported_response", None
+    if len({slots[i]["reading_sha256"] for i in eligible}) != 1:
+        return "conflicting_responses", None
+    return "one_supported_reading", eligible[0]
+
+
+def select_indexed_printed_day_prediction(source, proposals, *, day, convention, toolchain):
+    """Screen frozen source-only predictions before the full comparison.
+
+    Supply one to eight ordered pairs of checkpoint digest and unaltered
+    prediction row. The caller authenticates those pairs and checks physical
+    index membership, partition and provenance separately. There is no input
+    for a reference answer, vote threshold, training score or model rank.
+
+    Recreate the independent date evidence even if every decoder abstains.
+    Keep the first identical reading in caller order. Never splice, repair,
+    choose between conflicting readings or treat missing time as implicit.
+    The returned request still needs preparation and external proof checks.
+    """
+    _require(type(source) is dict and set(source) == {"id", "source_text", "source_sha256"}
+             and all(type(v) is str and v.strip() for v in source.values()), "one_dated_source_required")
+    _require(type(proposals) in (list, tuple) and 1 <= len(proposals) <= 8, "bounded_dated_predictions_required")
+    inputs = [source, proposals, day, convention, toolchain]
+    raw = bridge._wire(inputs, bound=bridge.MAX_REPORT_BYTES)
+    result = gate.prepare_printed_day_comparison([day], convention=convention, toolchain=toolchain)
+    clock, = result["comparisons"]
+    binding = clock["source_binding"]
+    _require(not day["rule_rows"] and day["source_text"] == source["source_text"]
+             and binding["source_id"] == source["id"] and binding["source_text_sha256"] == source["source_sha256"]
+             and hashlib.sha256(source["source_text"].encode()).hexdigest() == source["source_sha256"],
+             "printed_day_source_address_disagrees")
+    seen, slots, requests = set(), [], {}
+    for i, pair in enumerate(proposals):
+        _require(type(pair) in (list, tuple) and len(pair) == 2, "one_checkpoint_and_prediction_required")
+        checkpoint, prediction = pair
+        _require(type(checkpoint) is str and re.fullmatch(r"[a-f0-9]{64}", checkpoint) and checkpoint not in seen,
+                 "distinct_checkpoint_digests_required")
+        seen.add(checkpoint)
+        _require(type(prediction) is dict and prediction.get("source_sha256") == source["source_sha256"]
+                 and prediction.get("status") in ("abstained", "decoded")
+                 and prediction.get("checkpoint_sha256", checkpoint) == checkpoint
+                 and prediction.get("source_input_conditioned") is True
+                 and all(prediction.get(k) is False for k in (
+                     "teacher_forcing", "target_access", "training_executed", "sample_memory_used",
+                     "latent_input_enabled", "qualified", "admitted", "formalized", "roundtrip_ok",
+                     "proof_authority", "semantic_correctness_verified", "publication_performed",
+                     "promotion_performed")), "frozen_source_only_prediction_required")
+        slot = dict(index=i, checkpoint_sha256=checkpoint, prediction_sha256=_digest(prediction),
+                    status=prediction["status"], reason=None, reading_sha256=None, submission_sha256=None)
+        slots.append(slot)
+        if prediction["status"] == "abstained":
+            reason = prediction.get("reason")
+            _require(prediction.get("canonical_ir") is None and type(reason) is str and reason.strip(),
+                     "malformed_decoder_abstention")
+            slot["reason"] = reason
+            continue
+        try:
+            item = indexed_printed_day_request_for_prediction(source, prediction, checkpoint, day=day)
+            # Reuse the exact layout validation used when emitting the Lean comparison.
+            gate._dated_response(item, clock)
+        except ValueError as error:
+            slot.update(status="refused", reason=str(error))
+            continue
+        occurrence, = item["occurrence_bindings"]
+        reading = [day, dict(item["candidate"], candidate_id=""), dict(occurrence, occurrence_id="")]
+        slot.update(status="supported", reading_sha256=_digest(reading), submission_sha256=_digest(item))
+        requests[i] = item
+    status, index = _choose_dated_response(slots)
+    _require(raw == bridge._wire(inputs, bound=bridge.MAX_REPORT_BYTES), "dated_inputs_changed")
+    return dict(schema="legal-uscode-dated-prediction-screen/v1", input_sha256=hashlib.sha256(raw).hexdigest(),
+                source_id=source["id"], source_sha256=source["source_sha256"], request_id=day["request_id"],
+                date_evidence_sha256=clock["date_evidence_sha256"], calendar_input_sha256=result["input_sha256"],
+                toolchain=toolchain, convention=result["convention"], status=status, slots=slots,
+                selected_index=index, request=requests.get(index), target_access=False, prediction_repaired=False,
+                legal_authority=False, proof_authority=False, backend_executed=False, admitted=False,
+                formalized=False, checkpoint_authenticated=False, semantic_acceptance=False,
+                original_position_verified=False, training_qualified=False)
 
 
 def partition_requests(requests):
@@ -142,6 +300,7 @@ def partition_requests(requests):
 
 def _pins():
     return bridge.producer_pins() | gate._pins() | {
+        str(Path(multiview.__file__).resolve()): hashlib.sha256(Path(multiview.__file__).read_bytes()).hexdigest(),
         str(Path(__file__).resolve()): hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         str(Path(evaluation.__file__).resolve()): hashlib.sha256(Path(evaluation.__file__).read_bytes()).hexdigest()}
 
@@ -261,11 +420,1305 @@ def run(summary_path, output, *, toolchain, lake_executable):
             "No independent statutory reference annotations, model promotion or latent 8D/384D/768D qualification occurs."]})
 
 
-if __name__ == "__main__":
+def _validate_indexed_context(text, start, end):
+    """Do not treat a heading's verb or a bare continuation as a new local norm."""
+    before = text[:start].rsplit("\n", 1)[-1].rstrip()
+    _require(before and not before.endswith("—") and not re.fullmatch(
+        r"\s*(?:\([A-Za-z0-9]{1,6}\)\s*)+", before), "list_continuation_requires_context")
+    _require(not re.match(r"[^\r\n.]{0,192}\.[ \t]*—[ \t]*(?:\r?\n|\Z)", text[end:]),
+             "heading_contains_modal_cue")
+
+
+# This profile is narrower than ordinary literal copy. The only additional
+# declaration is a single opaque proposition after a final "if" or "unless".
+_GUARD_MARKER = re.compile(
+    r"\b(?:if|unless|except|provided\s*,?\s+that|subject\s+to|notwithstanding|but\s+only|"
+    r"whenever|when|as\s+long\s+as|in\s+the\s+event\s+that|whether|regardless|provided(?=\s*,)|"
+    r"so\s+long\s+as|on\s+condition\s+that)\b", re.IGNORECASE)
+_GUARD_PREFIX = re.compile(
+    r"\b(?:only|even|except|as|and|but|what|whether|than|or|however|any|where|unless|provided|"
+    r"which|that|particularly|also|then|nor|solely|especially|so|not|just|determine|verify|"
+    r"ascertain|inquire|decide|ask|check|consider)$", re.IGNORECASE)
+_CLOCK_WORD = re.compile(
+    r"\b(?:within|before|after|until|during|upon|always|eventually|days?|hours?|weeks?|months?|"
+    r"years?|earlier|later|annually|deadline|time|date|expires?|expiration)\b", re.IGNORECASE)
+
+
+def trailing_guard_positions(text):
+    """Describe a restricted literal layout, without choosing a legal reading.
+
+    Offsets are half-open Unicode code point intervals. The connective and
+    punctuation are outside the copied argument. No leading, chained or
+    reversed implication is interpreted here. This screen is conservative
+    and cannot decide grammatical attachment or legal scope.
+    """
+    _require(type(text) is str and 0 < len(text) <= 16384, "bounded_guard_source_required")
+    _require(text.isprintable() and text == text.strip() and text.endswith(".") and not text.endswith("..")
+             and not re.search(r'[;:—“”"!?]|\.\s|\s[.,]|  ', text), "guard_needs_clause_context")
+    _require(not _CLOCK_WORD.search(text), "guard_requires_clock_profile")
+    cues = list(_CUE_PATTERN.finditer(text))
+    _require(len(cues) == 1 and cues[0][0] in CUES, "single_lowercase_guard_modality_required")
+    cue = cues[0]
+    start, end = cue.span()
+    _validate_literal_cue(text, start, end, CUES[cue[0]])
+    _validate_indexed_context(text, start, end)
+    _require(start > 1 and text[start-1] == " " and text[end:end+1] == " "
+             and not re.search(r"\b(?:no|neither|none|nothing|not|never|nor)\b", text[:start], re.IGNORECASE)
+             and not re.match(r"(?:only|merely|just|never|not)\b", text[end+1:], re.IGNORECASE),
+             "guard_requires_simple_actor_and_force")
+    found = list(_GUARD_MARKER.finditer(text))
+    _require(len(found) == 1 and found[0][0] in ("if", "unless"), "single_trailing_guard_required")
+    marker = found[0]
+    left, right = marker.span()
+    _require(left > end + 2 and text[left-1] == " " and text[right:right+1] == " ",
+             "expected_trailing_guard_boundary")
+    sep = ", " if text[left-2] == "," else " "
+    stop = left - len(sep)
+    split = text.find(" ", end + 1, stop)
+    _require(end + 1 < split < stop - 1, "expected_action_and_guarded_object")
+    main, payload = text[:stop], text[right+1:-1]
+    _require(not main.endswith((",", "-", " ")) and not _GUARD_PREFIX.search(main)
+             and not re.match(r"(?:and|or|only|even)\b", payload, re.IGNORECASE)
+             and len(payload.split()) >= 2 and payload == payload.strip()
+             and not payload.endswith(("-", ",")) and not payload.startswith(","),
+             "unsupported_guard_attachment")
+    # "if any, who ..." can modify an argument inside a longer clause.
+    # Do not bind everything after that marker as the antecedent of the norm.
+    _require(not re.match(r"^[^\s,]+, ", payload), "possible_interrupted_guard")
+    fields = {"actor": [0, start - 1], "modality": [start, end], "action": [end + 1, split],
+              "object": [split + 1, stop], "guard": [right + 1, len(text) - 1], "marker": [left, right]}
+    for a, b in fields.values():
+        literal = text[a:b]
+        _require(literal and literal == literal.strip() and len(literal.encode()) <= 4096, "bounded_guard_field_required")
+    return {**fields, "separator": sep, "field": "conditions" if marker[0] == "if" else "exceptions"}
+
+
+def indexed_guard_request_for_prediction(source, prediction, checkpoint_sha256):
+    """Check five predicted intervals against the single trailing guard profile.
+
+    This explicit opt-in declares the literal to be an opaque guard. It never
+    splits a predicted object, adds a missing condition or chooses a polarity
+    for the decoder. Every predicted field must already agree.
+    """
+    text = source["source_text"]
+    positions = trailing_guard_positions(text)
+    # A comma on both sides can introduce an embedded qualification. Keep
+    # both punctuation variants in the inverse search to expose ambiguities.
+    _require(positions["separator"] != ", " or ", " not in text[slice(*positions["guard"])],
+             "guard_delimited_attachment_needs_review")
+    return _bind_prediction(source, prediction, checkpoint_sha256, positions=positions)
+
+
+def indexed_request_for_prediction(source, prediction, checkpoint_sha256):
+    """Restrict the existing binding to a contiguous literal copy with a final period.
+
+    The object is an opaque remainder. It may contain qualifications or
+    additional norms. This test of surface coverage cannot rule them out.
+    """
+    request = request_for_prediction(source, prediction, checkpoint_sha256)
+    facets = request["occurrence_bindings"][0]["facets"]
+    start, parts = 0, []
+    for name in ("actor", "modality", "action", "object"):
+        facet = facets[name]
+        _require(facet and facet["start_char"] == start, "uncovered_or_out_of_order")
+        start = facet["end_char"] + 1
+        parts.append(facet["source_text"])
+    _require(not any(c.isspace() for c in parts[2]), "composite_action")
+    _require(" ".join(parts) + "." == source["source_text"], "incomplete_literal_copy")
+    _validate_indexed_context(source["source_text"], facets["modality"]["start_char"],
+                              facets["modality"]["end_char"])
+    return request
+
+
+def _indexed_generation(texts, checkpoint, checkpoint_sha256):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_grounding as ground
+
+    model = ground.GroundedSpanDecoder(ground.load_checkpoint(checkpoint, expected_sha256=checkpoint_sha256))
+    return model.decode_formal_logic(texts, trigger_ablation="none")
+
+
+def _indexed_decisions(sources, generation, checkpoint_sha256, *, trailing_guard=False):
+    families = GUARD_FAMILIES if trailing_guard else FAMILIES
+    bind = indexed_guard_request_for_prediction if trailing_guard else indexed_request_for_prediction
+    _require(generation["schema"] == "source-grounded-span-inference/v1"
+             and generation["checkpoint_sha256"] == checkpoint_sha256
+             and generation["trigger_ablation"] == "none"
+             and generation["model_state_unchanged"] is True
+             and all(generation[k] is False for k in ("target_access", "teacher_forcing", "training_executed"))
+             and len(generation["rows"]) == len(sources), "indexed_inference_contract_differs")
+    decisions, requests = [], []
+    for source, prediction in zip(sources, generation["rows"], strict=True):
+        _require(prediction["source_sha256"] == source["source_sha256"], "indexed_inference_order_differs")
+        row = {"source_id": source["id"], "query_indices": source["query_indices"],
+               "source_sha256": source["source_sha256"], "prediction_sha256": _digest(prediction)}
+        try:
+            request = bind(source, prediction, checkpoint_sha256)
+        except Refusal as error:
+            decisions.append(dict(row, status="refused", reason=str(error)))
+            continue
+        requests.extend(dict(request, family=family) for family in families)
+        decisions.append(dict(row, status="surface_only", candidate_id=request["candidate"]["candidate_id"]))
+    return decisions, requests
+
+
+def _review_families(trailing_guard, include_dcec):
+    _require(type(trailing_guard) is bool, "guard_flag_required")
+    _require(type(include_dcec) is bool and (not include_dcec or trailing_guard),
+             "dcec_extension_requires_guard_mode")
+    return GUARD_FAMILIES if trailing_guard and not include_dcec else FAMILIES
+
+
+def _add_guarded_dcec(requests):
+    """Extend only complete matching pairs that survived the source checks.
+
+    No prediction is made or altered here. Each third request must still
+    pass the DCEC parser, term inverse and comparison checks independently.
+    """
+    _require(len(requests) % 2 == 0, "guard_pair_required")
+    triples = []
+    for i in range(0, len(requests), 2):
+        a, b = requests[i:i+2]
+        _require(a["family"] == GUARD_FAMILIES[0] and
+                 _wire(dict(a, family=GUARD_FAMILIES[1])) == _wire(b), "guard_pair_disagrees")
+        triples.extend((a, b, dict(a, family="dcec")))
+    return triples
+
+
+def _check_content_mode(trailing_guard, include_content, include_ceilings):
+    _require(type(include_ceilings) is bool and not (include_ceilings and trailing_guard),
+             "ceiling_requires_unguarded_ground_review")
+    _require(type(include_content) is bool and not (include_content and trailing_guard),
+             "content_requires_unguarded_ground_review")
+
+
+def _indexed_comparisons(output, requests, toolchain, *, trailing_guard=False, include_dcec=False,
+                         include_content=False, include_ceilings=False):
+    """Regenerate complete pairs or triples. Leave Lean execution to its owner."""
+    _check_content_mode(trailing_guard, include_content, include_ceilings)
+    groups = []
+    prepare = gate.prepare_literal_guard_comparison if trailing_guard else gate.prepare_ground_family_comparison
+    validate = gate.validate_literal_guard_comparison if trailing_guard else gate.validate_ground_family_comparison
+    width = 18 * len(_review_families(trailing_guard, include_dcec))
+    options = {"include_dcec": True} if include_dcec else {}
+    if include_content:
+        options["include_content"] = True
+    if include_ceilings:
+        options["include_ceilings"] = True
+    for offset in range(0, len(requests), width):
+        batch = requests[offset:offset+width]
+        report = prepare(batch, toolchain=toolchain, **options)
+        validate(report, batch, toolchain=toolchain, **options)
+        name = f"comparison-{len(groups):03d}"
+        path = output / (name + ".lean")
+        with path.open("xb") as stream:
+            stream.write(report["lean_source"].encode())
+        lean = evaluation.reference(path)
+        _require(lean["sha256"] == report["lean_sha256"], "generated_lean_file_differs")
+        groups.append({"request_start": offset, "request_count": len(batch), "lean": lean,
+                       "report": evaluation.write(output / (name + ".json"), report)})
+    return groups
+
+
+def _indexed_pins():
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        autoencoder_source_partitions, autoencoder_uscode_import, autoencoder_uscode_inventory,
+    )
+    from ipfs_datasets_py.processors.legal_data import uscode_query
+
+    return {str(Path(m.__file__).resolve()): hashlib.sha256(Path(m.__file__).read_bytes()).hexdigest()
+            for m in (uscode_ingest, uscode_query, autoencoder_uscode_import,
+                      autoencoder_uscode_inventory, autoencoder_source_partitions)}
+
+
+def _indexed_selection(locations):
+    indices, selectors = {}, {}
+    for i, row in enumerate(locations):
+        count, state = row["alignments"], row["status"]
+        _require(type(row["query_index"]) is int and row["query_index"] == i
+                 and type(count) is int and count >= 0, "quote_selector_status_differs")
+        if state == "unique_span":
+            _require(count == 1 and type(row["source_span"]) is dict and type(row["selector"]) is dict,
+                     "quote_selector_status_differs")
+            selector = row["selector"]
+            key = selector["source_span_id"]
+            _require(selectors.setdefault(key, selector) == selector, "quote_span_alias_differs")
+            indices.setdefault(key, []).append(i)
+        else:
+            expected = "no_match" if not count else "not_whole_span" if count == 1 else "multiple_alignments"
+            _require(state == expected and row["selector"] is None and row["source_span"] is None,
+                     "quote_selector_status_differs")
+    return indices, selectors
+
+
+def _open_indexed_review(output, revision, release_root, partitions, toolchain, checkpoint_sha256):
+    _require(release_root is not None and partitions is not None, "local_root_and_train_split_required")
+    _require(type(toolchain) is str and gate.shared._TOOLCHAIN.fullmatch(toolchain), "pinned_toolchain_required")
+    _require(type(checkpoint_sha256) is str and re.fullmatch("[0-9a-f]{64}", checkpoint_sha256),
+             "checkpoint_sha256_required")
+    output = Path(output).absolute()
+    _require(output.resolve() == output, "canonical_output_path_required")
+    output.mkdir(mode=0o700, exist_ok=False)
+    pins = _pins() | _indexed_pins()
+    local = dict(repo_id="justicedao/ipfs_uscode", revision=revision, release_root=release_root)
+    return output, pins, local
+
+
+def _validate_indexed_lookup(page, local, partitions, *, kind):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    revision = local["revision"]
+    manifest = ingest.published_uscode_manifest(local["repo_id"], revision)
+    _require(manifest is not None and page["manifest_sha256"] == manifest.sha256
+             and page["release_id"] == f"hf:justicedao/ipfs_uscode@{revision}#manifest-sha256:{manifest.sha256}"
+             and all(page[k] is False for k in ("training_qualified", "legal_authority", "proof_authority")),
+             f"{kind}_scope_differs")
+    population = page["population"]
+    _require(population["split"] == "train" and population["partitions_sha256"] == partitions.sha256
+             and population["inventory_sha256"] == partitions.inventory.sha256, f"{kind}_population_differs")
+
+
+def ground_wording_options(terms):
+    """Invert one ground triple before consulting the index.
+
+    The dictionaries carry the actor, action and (opaque) object. The Lean
+    bodies determine roles and modality, but cannot distinguish synonymous
+    modal spellings. Enumerate exactly this pilot's lower-case cue vocabulary.
+    No source identifier, section, spelling hint or expected text is accepted.
+    """
+    return _wording_options(terms, trailing_guard=False)
+
+
+def guard_wording_options(terms, *, include_dcec=False):
+    """Enumerate lower-case cues with and without a comma before the guard.
+
+    Read the payload, sign and action from all the requested views. The
+    optional DCEC term must invert independently to the same rule. Neither
+    cue synonym nor delimiter is present in the terms.
+    """
+    return _wording_options(terms, trailing_guard=True, include_dcec=include_dcec)
+
+
+def _wording_options(terms, *, trailing_guard, include_dcec=False):
+    families = _review_families(trailing_guard, include_dcec)
+    read = bridge.read_literal_guard_lean_rule if trailing_guard else bridge.read_ground_lean_rule
+    _require(type(terms) in (list, tuple) and len(terms) == len(families),
+             "guard_triple_required" if include_dcec else
+             "guard_pair_required" if trailing_guard else "ground_triple_required")
+    rules = []
+    for family, term in zip(families, terms, strict=True):
+        _require(type(term) is dict and set(term) == {"family", "lean_body", "symbol_table"}
+                 and type(term["family"]) is str and term["family"] == family, "ground_family_order_or_keys")
+        inverse = read(**term)
+        rules.append(inverse.to_dict()["rules"][0])
+    first = rules[0]
+    _require(all(r == first for r in rules), "ground_inverses_disagree")
+    actor, action, obj = (first[k] for k in ("actor", "action", "object"))
+    _require(all(v and v == v.strip() for v in (actor, action, obj))
+             and not any(c.isspace() for c in action), "expected_contiguous_ground_profile")
+    options = []
+    start = len(actor) + 1
+    for cue, modality in CUES.items():
+        if modality == first["modality"]:
+            main = " ".join((actor, cue, action, obj))
+            if trailing_guard:
+                field, marker = ("conditions", "if") if first["conditions"] else ("exceptions", "unless")
+                payload, = first[field]
+                for separator in (" ", ", "):
+                    option = main + separator + marker + " " + payload + "."
+                    pos = trailing_guard_positions(option)
+                    values = [option[slice(*pos[k])] for k in ("actor", "modality", "action", "object", "guard")]
+                    _require(values == [actor, cue, action, obj, payload] and pos["field"] == field
+                             and pos["separator"] == separator, "guard_wording_positions_differ")
+                    options.append(option)
+                continue
+            option = main + "."
+            _validate_literal_cue(option, start, start + len(cue), modality)
+            _validate_indexed_context(option, start, start + len(cue))
+            options.append(option)
+    _require(bool(options), "unsupported_ground_modality")
+    return options
+
+
+def _wording_batches(queries, *, shared_scan=False):
+    """Split legacy requests, or refuse an oversized single-pass request."""
+    count, budget = (4096, 2 * 1024**2) if shared_scan else (64, 65536)
+    batch, size = [], 0
+    for q in queries:
+        width = len(q.encode("utf-8"))
+        _require(0 < width <= 4096, "ground_wording_too_long")
+        if len(batch) == count or size + width > budget:
+            _require(not shared_scan, "shared_wording_batch_limit")
+            yield batch
+            batch, size = [], 0
+        batch.append(q)
+        size += width
+    if batch:
+        yield batch
+
+
+def _check_shared_wording_scan(page, batch, partitions):
+    """Require one bound set of literal digests across all corpus replay routes."""
+    expected = _digest([hashlib.sha256(q.encode()).hexdigest() for q in batch])
+    documents = len(partitions.entry_cids_for("train"))
+    routes = [f for f in page["fetch_trace"].get("files", []) if f["route"]["family"] == "corpus"]
+    work = page.get("shared_scan")
+    _require(type(work) is dict and work.get("schema") == "uscode-shared-literal-scan/v1"
+             and work.get("query_digests_sha256") == expected
+             and type(page.get("document_count")) is int and page["document_count"] == documents
+             and all(type(work.get(k)) is int and work[k] >= 0
+                     for k in ("population_rows", "possible_pairs", "filtered_pairs", "exact_checks"))
+             and work["population_rows"] == documents
+             and work["possible_pairs"] == len(batch) * documents == work["filtered_pairs"] + work["exact_checks"]
+             and routes and all(f["verified"] is True and f["route"]["keys"] == [expected]
+                                and f["route"]["reason"] == "replay" for f in routes), "shared_wording_scan_differs")
+
+
+def _check_wording_page(page, batch, local, partitions):
+    _validate_indexed_lookup(page, local, partitions, kind="wording")
+    locations = page["quote_locations"]
+    trace = page["fetch_trace"]
+    _require(page["schema"] == "uscode-published-quotes/v1" and page["normalization"] == "identity"
+             and trace["verification_state"] == "verified" and trace["route_justified"] is True
+             and len(page["queries"]) == len(batch) == len(locations), "wording_route_or_scope_differs")
+    _indexed_selection(locations)
+    for text, q, loc in zip(batch, page["queries"], locations, strict=True):
+        h = hashlib.sha256(text.encode()).hexdigest()
+        _require(q["quote"] == text and q["quote_sha256"] == h and type(q["occurrences"]) is int
+                 and q["occurrences"] == loc["alignments"], "wording_query_differs")
+        if loc["status"] == "unique_span":
+            span, selector = loc["source_span"], loc["selector"]
+            _require(span["source_span_id"] == selector["source_span_id"]
+                     and span["source_text_sha256"] == selector["source_text_sha256"] == h
+                     and span["source_text"] == text, "wording_span_differs")
+    _require(type(page["match_count"]) is int and page["match_count"] == sum(row["alignments"] for row in locations),
+             "wording_match_count_differs")
+
+
+def _section_wording_locations(page, batch, spans, *, fragments=False, candidates=None):
+    """Rebind each scoped answer to the same raw matches. Never filter by physical CID."""
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    _require(page.get("cited_documents_omitted") is True and page.get("cited_documents") == {}
+             and page["population"].get("graph_policy") == "selected_section_endpoints_only"
+             and page["population"].get("semantic_isolation_verified") is False,
+             "wording_section_population_differs")
+    scoped = []
+    # Check both lists from the same in-memory rows, with no second index query.
+    global_rows = ingest._quote_span_locations(page, batch, None, section_locations=scoped,
+                                                locate_fragments=fragments, fragment_candidates=candidates)
+    _require(_wire(scoped) == _wire(page.get("section_quote_locations"))
+             and _wire(global_rows) == _wire(page["quote_locations"]), "wording_section_locations_differ")
+    graph = page["graph"]
+    scan = graph.get("scanned")
+    _require(type(scan) is dict and all(type(scan.get(k)) is int and scan[k] >= 0
+                                       for k in ("nodes", "edges")), "wording_section_scan_differs")
+    locations = {}
+    for loc in scoped:
+        q = batch[loc["query_index"]]
+        node = loc["section_node_cid"]
+        if loc["status"] == "unique_span":
+            key = loc["selector"]["source_span_id"]
+            _require(spans.setdefault(key, q) == q, "wording_section_alias_conflict")
+        _require((node, q) not in locations, "duplicate_wording_section")
+        locations[node, q] = loc
+    return locations, {"section_locations_sha256": _digest(scoped), "graph_sha256": _digest(graph),
+                       "graph_scan": scan, "section_nodes": graph["section_nodes"]}
+
+
+def _wording_result(terms, options, locations, *, fragments=False):
+    counts = [{"quote": q, "alignments": locations[q]["alignments"], "status": locations[q]["status"]}
+              for q in options]
+    total = sum(x["alignments"] for x in counts)
+    status = "multiple_alignments" if total else "no_match"
+    text = selector = None
+    if total == 1:
+        match, = (x for x in counts if x["alignments"])
+        status = match["status"]
+        if status == "unique_span":
+            text = match["quote"]
+            selector = locations[text]["selector"]
+    result = {"terms_sha256": _digest(terms), "options": counts, "alignments": total,
+              "status": status, "text": text, "selector": selector}
+    if fragments:
+        bound = locations[match["quote"]]["containment"] if total == 1 else None
+        result["containment"] = bound
+        if bound is not None and bound["relation"] == "proper_substring":
+            result.update(status="unique_fragment", text=match["quote"])
+    return result
+
+
+def recover_indexed_wording(triples, *, release_root, partitions, revision, shared_scan=False,
+                            section_node_cids=None):
+    """Search *all* spellings and withhold ambiguous, missing or partial hits.
+
+    Uniqueness is relative to the pinned training population and this closed
+    surface vocabulary. This is retrieval with access to the published text.
+    It is neither independent generation nor evidence of legal equivalence.
+    With shared_scan, recover up to 1,000 term sets in one literal lookup.
+    Aggregate query and hit limits still apply. No truncation or retry.
+
+    Optionally supply one published graph section node CID per triple.
+    This returns a second list of answers restricted to those sections.
+    The section key is independent side information. A unique match does
+    not verify that the key was correct. Keep the original selector for
+    a separate check before accepting any reconstructed occurrence.
+    """
+    return _recover_wording(triples, release_root, partitions, revision, trailing_guard=False,
+                            shared_scan=shared_scan, section_node_cids=section_node_cids)
+
+
+def recover_guarded_wording(pairs, *, release_root, partitions, revision, include_dcec=False, shared_scan=False,
+                            section_node_cids=None):
+    """Search all guarded wordings. Optional section context follows recover_indexed_wording."""
+    return _recover_wording(pairs, release_root, partitions, revision, trailing_guard=True, include_dcec=include_dcec,
+                            shared_scan=shared_scan, section_node_cids=section_node_cids)
+
+
+def _deadline_dictionary(response_terms, trigger_literal):
+    _require(type(trigger_literal) is str and 0 < len(trigger_literal) <= 4096
+             and re.fullmatch(r"[A-Za-z]+(?: [A-Za-z]+)*", trigger_literal)
+             and not re.search(r"\b(?:if|unless|except|and|or|not|nor|until|before|after|shall|must|may)\b",
+                               trigger_literal, re.I), "expected_one_literal_trigger")
+    options = ground_wording_options(response_terms)
+    _require(all(gate.is_deadline_response_anchor(text[:-1]) for text in options),
+             "expected_positive_deadline_response")
+    # A single 64-character identifier per event. Order and spacing of the
+    # three checked term views are bound. Neither name commits to the clock.
+    return {"trigger_atom": "evt_" + _digest(trigger_literal)[:60],
+            "response_atom": "act_" + _digest(response_terms)[:60]}, options
+
+
+def deadline_atom_names(response_terms, trigger_literal):
+    """Name both lexical roles for the optional deadline wording comparison.
+
+    These content addresses link the dictionary to the native expressions.
+    They cannot authenticate the dictionary or choose a legal interpretation.
+    """
+    return _deadline_dictionary(response_terms, trigger_literal)[0]
+
+
+def deadline_wording_options(view):
+    """Invert a bounded clock and the three independent ground response terms.
+
+    No source ID, modal spelling, quantity, unit or tick scale is supplied.
+    Enumerate the exact positive integer divisors of the tick count, both
+    plain units and both deadline connectives. Do not infer a calendar.
+    """
+    _require(type(view) is dict and set(view) == {
+        "response_terms", "trigger_literal", "declarations", "native_expression"}, "expected_deadline_terms")
+    terms = gate.recover_deadline_lean_terms(view["declarations"], native_expression=view["native_expression"])
+    trigger = view["trigger_literal"]
+    names, answers = _deadline_dictionary(view["response_terms"], trigger)
+    _require(all(terms[k] == v for k, v in names.items()), "deadline_dictionary_binding_differs")
+    ticks = terms["deadline_ticks"]
+    options = []
+    for text in answers:
+        for cue in ("not", "no"):
+            for amount in range(1, ticks + 1):
+                if ticks % amount:
+                    continue
+                for unit in ("day", "hour"):
+                    noun = unit if amount == 1 else unit + "s"
+                    q = f"{text[:-1]} {cue} later than {amount} {noun} after {trigger}."
+                    _require(len(q.encode()) <= 4096, "deadline_wording_too_long")
+                    options.append(q)
+    return options
+
+
+def recover_indexed_deadline_wording(views, *, release_root, partitions, revision, section_node_cids=None):
+    """Use one local training-split literal scan over all reconstructed deadline readings.
+
+    An optional graph node is a separate, caller-supplied context key. Keep
+    the original occurrence selectors separate until comparing the result.
+    """
+    return _recover_wording(views, release_root, partitions, revision, trailing_guard=False, deadline=True,
+                            shared_scan=True, section_node_cids=section_node_cids)
+
+
+def printed_day_wording_options(declaration):
+    """Recover four literal alternatives from one day statement without a source key."""
+    from datetime import date
+    from ipfs_datasets_py.logic.autoformal import legal_canonical_calendar as calendar
+
+    terms = gate.recover_printed_day_lean_terms(declaration)
+    d = date.fromisoformat(terms["start"])
+    n = terms["days"]
+    literal = f"{calendar._MONTH_NAMES[d.month - 1]} {d.day}, {d.year:04d}"
+    _require(calendar.parse_month_day_year_literal(literal)["date"] == terms["start"], "printed_date_differs")
+    noun = "day" if n == 1 else "days"
+    return [f"{cue} later than {n} {noun} after {literal}" for cue in ("Not", "not", "No", "no")]
+
+
+def dated_action_wording_options(view):
+    """Invert a date lemma and response frames with only the supplied symbol dictionary.
+
+    Preserve uncertainty in the opening word and modal. The submitted date
+    statement has no heading. A unique suffix may locate an enclosing passage.
+    A literal match cannot attest the pairing or qualify a date interpretation.
+    """
+    _require(type(view) is dict and set(view) == {"day_statement", "symbols", "symbol_table"},
+             "expected_unlocated_date_and_response_terms")
+    dates = printed_day_wording_options(view["day_statement"])
+    terms = gate.recover_shared_ground_terms(view["symbols"], symbol_table=view["symbol_table"])
+    _require(view["symbols"]["force"] == "deontic:O", "expected_positive_dated_response")
+    responses = ground_wording_options(terms)
+    return [date + " , " + text for date in dates for text in responses]
+
+
+def recover_indexed_dated_action_wording(views, *, release_root, partitions, revision, section_node_cids=None):
+    """Search exact time-plus-response fragments without known positions or source hashes.
+
+    Supply one view per reading. The symbol dictionary carries the words.
+    The optional external graph keys are used separately from global retrieval.
+    """
+    return _recover_wording(views, release_root, partitions, revision, trailing_guard=False,
+                            printed_day=True, dated_action=True, shared_scan=True,
+                            section_node_cids=section_node_cids)
+
+
+def _printed_action_locations(candidates, queries):
+    """Index co-occurring words for this one replay, never for other pages."""
+    modal = re.compile(r"(?<!\w)(?:shall|must|may)(?: not)? ([A-Za-z]{1,48})(?!\w)")
+    hits = {q: [] for q in queries}
+    for row in candidates:
+        bound = row["containment"]
+        if bound is None:
+            continue
+        at = bound["relative"]
+        # Count each time phrase once per key, even if several modal verbs
+        # match in that span. Neither side of a removed phrase may be joined.
+        words = {m[1] for m in modal.finditer(row["host"])
+                 if m.end() <= at["char_start"] or m.start() >= at["char_end"]}
+        if words:
+            hits[queries[row["query_index"]]].append((row["section_node_cid"], words, bound))
+    return hits
+
+
+def _printed_action_result(terms, choices, word, matches, node=None):
+    """Keep an optional lexical filter distinct from the original alignments."""
+    result = dict(terms_sha256=_digest(terms), action=word, alignments=None, status="missing_action",
+                  text=None, selector=None, containment=None)
+    if node is not None:
+        result["section_node_cid"] = node
+    if word is None:
+        return result
+    found = [(q, b) for q in choices for key, words, b in matches[q]
+             if word in words and (node is None or node == key)]
+    result.update(alignments=len(found), status="multiple_alignments" if found else "no_match")
+    if len(found) == 1:
+        q, bound = found[0]
+        # A match must include a separate modal sequence outside the quote.
+        _require(bound["relation"] == "proper_substring", "action_quote_containment_differs")
+        result.update(text=q, status="unique_fragment", containment=deepcopy(bound))
+    return result
+
+
+def recover_indexed_printed_day_wording(declarations, *, release_root, partitions, revision, section_node_cids=None,
+                                         action_words=None):
+    """Locate printed date phrases globally and optionally within graph sections.
+
+    Supply one isolated generated declaration per item. Names do not enter
+    the search. Only one alignment across every supported spelling can
+    identify a fragment. Its enclosing selector is in containment. Keep the
+    original coordinates and theorem receipts out of this lookup for scoring.
+
+    Optional action_words supplies one external word or None per item.
+    Keep the unfiltered rows. Additional action rows count timing phrases
+    with a modal followed by this word elsewhere in the same passage. The
+    phrase and action may still refer to different rules.
+    """
+    return _recover_wording(declarations, release_root, partitions, revision, trailing_guard=False,
+                            printed_day=True, shared_scan=True, section_node_cids=section_node_cids,
+                            action_words=action_words)
+
+
+def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False,
+                     shared_scan=False, section_node_cids=None, deadline=False, printed_day=False, action_words=None,
+                     dated_action=False):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    _require(release_root is not None and partitions is not None, "local_root_and_train_split_required")
+    families = _review_families(trailing_guard, include_dcec)
+    _require(type(shared_scan) is bool, "shared_scan_boolean_required")
+    _require(not deadline or (shared_scan and not trailing_guard and not include_dcec), "deadline_scope_differs")
+    _require(not printed_day or (shared_scan and not deadline and not trailing_guard and not include_dcec),
+             "printed_day_scope_differs")
+    _require(not dated_action or (printed_day and action_words is None), "dated_action_scope_differs")
+    limit = 512 if dated_action else 1000 if shared_scan and not deadline else 64
+    unit = "deadline_views" if deadline else "pairs" if families == GUARD_FAMILIES else "triples"
+    if printed_day:
+        unit = "dated_action_views" if dated_action else "printed_day_declarations"
+    _require(type(views) in (tuple, list) and 1 <= len(views) <= limit, f"expected_1_to_{limit}_{unit}")
+    if action_words is not None:
+        _require(printed_day and type(action_words) in (tuple, list) and len(action_words) == len(views)
+                 and all(w is None or type(w) is str and re.fullmatch("[A-Za-z]{1,48}", w) for w in action_words),
+                 "one_plain_action_word_or_none_per_view_required")
+        action_words = tuple(action_words)
+    if section_node_cids is not None:
+        _require(type(section_node_cids) in (tuple, list) and len(section_node_cids) == len(views)
+                 and all(type(cid) is str and re.fullmatch(r"sha256:[0-9a-f]{64}", cid)
+                         for cid in section_node_cids), "one_section_node_cid_per_view_required")
+        section_node_cids = tuple(section_node_cids)
+    local = dict(repo_id="justicedao/ipfs_uscode", revision=revision, release_root=release_root)
+    enumerate_options = deadline_wording_options if deadline else (
+        guard_wording_options if trailing_guard else ground_wording_options)
+    if printed_day:
+        enumerate_options = dated_action_wording_options if dated_action else printed_day_wording_options
+    options = {"include_dcec": True} if include_dcec else {}
+    choices = [enumerate_options(terms, **options) for terms in views]
+    queries = dict.fromkeys(text for options in choices for text in options)
+    # Validate every spelling and the complete request before the first file read.
+    batches = list(_wording_batches(queries, shared_scan=shared_scan))
+    scan = {"shared_scan": True} if shared_scan else {}
+    if printed_day:
+        scan["locate_fragments"] = True
+    locations, traces, spans = {}, [], {}
+    candidates = [] if action_words is not None else None
+    scoped = {}
+    if section_node_cids is not None:
+        scan.update(with_graph=True, locate_by_section=True, include_cited_documents=False)
+    population = None
+    for batch in batches:
+        page = ingest.retrieve_uscode_quotes(batch, **local, train_partitions=partitions, locate_spans=True, **scan)
+        _check_wording_page(page, batch, local, partitions)
+        if shared_scan:
+            _check_shared_wording_scan(page, batch, partitions)
+        if population is None:
+            population = page["population"]
+        _require(population == page["population"], "wording_population_changed")
+        for q, loc in zip(batch, page["quote_locations"], strict=True):
+            if loc["status"] == "unique_span":
+                key = loc["selector"]["source_span_id"]
+                _require(spans.setdefault(key, q) == q, "wording_alias_conflict")
+            locations[q] = loc
+        traces.append({"queries_sha256": _digest(batch), "queries": len(batch), "matches": page["match_count"],
+                       "locations_sha256": _digest(page["quote_locations"]), "fetch": page["fetch_trace"]})
+        if shared_scan:
+            traces[-1]["shared_scan"] = page["shared_scan"]
+
+        if section_node_cids is not None:
+            subset, evidence = _section_wording_locations(
+                page, batch, spans, fragments=printed_day, candidates=candidates)
+            scoped.update(subset)
+            traces[-1].update(evidence)
+        elif printed_day:
+            replay = ingest._quote_span_locations(
+                page, batch, None, locate_fragments=True, fragment_candidates=candidates)
+            _require(_wire(page["quote_locations"]) == _wire(replay), "wording_fragment_locations_differ")
+
+    rows = [_wording_result(terms, options, locations, fragments=printed_day)
+            for terms, options in zip(views, choices, strict=True)]
+    context = {}
+    if section_node_cids is not None:
+        selected = []
+        missing = {"alignments": 0, "status": "no_match"}
+        for terms, options, node in zip(views, choices, section_node_cids, strict=True):
+            subset = {q: scoped.get((node, q), missing) for q in options}
+            selected.append(dict(_wording_result(terms, options, subset, fragments=printed_day),
+                                 section_node_cid=node))
+        context = {"section_rows": selected, "section_context": {
+            "schema": "legal-uscode-wording-section-context/v1",
+            "node_cids_sha256": _digest(section_node_cids), "original_position_verified": False,
+            "scope": "External section node per view. All matching physical occurrences count. "
+                     "A missing match does not establish whether the node exists."}}
+    if candidates is not None:
+        _require(len(batches) == 1 and len(candidates) == traces[0]["matches"], "action_phrase_roster_differs")
+        matches = _printed_action_locations(candidates, batches[0])
+        context["action_context"] = {
+            "schema": "legal-uscode-printed-day-action/v1", "words_sha256": _digest(action_words),
+            "attachment_verified": False, "legal_authority": False,
+            "scope": "Count contained phrases with a separate shall, may or must sequence, optional not and "
+                     "the supplied word in the same raw span. Case and spaces are exact. No binding inferred."}
+        context["action_rows"] = [_printed_action_result(v, opts, word, matches)
+                                  for v, opts, word in zip(views, choices, action_words, strict=True)]
+        if section_node_cids is not None:
+            context["section_action_rows"] = [
+                _printed_action_result(v, opts, word, matches, node)
+                for v, opts, word, node in zip(views, choices, action_words, section_node_cids, strict=True)]
+    if dated_action:
+        schema = "legal-uscode-indexed-dated-action-wording/v1"
+        scope = ("One timing and response fragment in the training split. The lexical dictionary is supplied. "
+                 "Headings, attachment, legal force and effect remain unverified.")
+    elif printed_day:
+        schema = "legal-uscode-indexed-printed-day-wording/v1"
+        scope = ("Single exact printed-day phrase in one enclosing span of the selected training split. "
+                 "No source occurrence, year of effect or legal deadline certified.")
+    elif deadline:
+        schema = "legal-uscode-indexed-deadline-wording/v1"
+        scope = ("One alignment across all positive integer clock divisors, ordinary days or hours, "
+                 "and lower-case lexical choices. No time or legal semantics verified.")
+    elif trailing_guard:
+        schema = ("legal-uscode-indexed-guard-triple-wording/v1" if include_dcec
+                  else "legal-uscode-indexed-guard-wording/v1")
+        scope = "One alignment across all lower-case cue and comma options in the selected training split."
+    else:
+        schema = "legal-uscode-indexed-ground-wording/v1"
+        scope = "One literal alignment across the lower-case cue options in the selected training split."
+    return {"schema": schema, "release_id": page["release_id"], **context,
+            "population": population, "traces": traces, "unique_queries": len(queries), "rows": rows,
+            "scope": scope,
+            "index_accessed": True, "source_withheld": False, "model_executed": False, "lean_checked": False,
+            "training_qualified": False, "legal_authority": False, "proof_authority": False,
+            "formalized": False, "semantic_acceptance": False}
+
+
+def compare_section_wording_origins(answer, *, terms, original_selectors, release_id, partitions):
+    """Compare a frozen reverse lookup with caller-held physical source selectors.
+
+    Supply the same ordered terms used in the reverse query. Keep the
+    original selectors out of that query. This comparison assumes trusted
+    input receipts. It checks equality of positions without authenticating
+    a caller, deciding meaning, or granting permission to train.
+    """
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    _require(type(answer) is not dict or answer.get("schema") not in (
+                 "legal-uscode-indexed-printed-day-wording/v1", "legal-uscode-indexed-dated-action-wording/v1"),
+             "fragment_requires_exact_position_comparison")
+    context = answer.get("section_context") if type(answer) is dict else None
+    _require(type(context) is dict and context.get("schema") == "legal-uscode-wording-section-context/v1"
+             and context.get("original_position_verified") is False and answer.get("release_id") == release_id
+             and type(release_id) is str and release_id.startswith("hf:justicedao/ipfs_uscode@")
+             and all(answer.get(k) is False for k in ("legal_authority", "proof_authority", "formalized",
+                                                       "semantic_acceptance", "training_qualified")),
+             "wording_origin_scope_differs")
+    pop = answer.get("population")
+    _require(type(pop) is dict and pop.get("inventory_sha256") == partitions.inventory.sha256
+             and pop.get("partitions_sha256") == partitions.sha256 and pop.get("split") == "train"
+             and pop.get("graph_policy") == "selected_section_endpoints_only", "wording_origin_population_differs")
+    scoped, global_rows = answer.get("section_rows"), answer.get("rows")
+    _require(type(terms) in (tuple, list) and 1 <= len(terms) <= 1000 and
+             all(type(xs) in (tuple, list) and len(xs) == len(terms)
+                 for xs in (scoped, global_rows, original_selectors)), "wording_origin_length_differs")
+    _require(all(type(r) is dict and type(r.get("section_node_cid")) is str and
+                 re.fullmatch(r"sha256:[0-9a-f]{64}", r["section_node_cid"]) for r in scoped)
+             and context.get("node_cids_sha256") == _digest([r["section_node_cid"] for r in scoped]),
+             "wording_origin_node_order_differs")
+    result = []
+    for view, expected, row, total in zip(terms, original_selectors, scoped, global_rows, strict=True):
+        count, state = row.get("alignments"), row.get("status")
+        _require(type(total) is dict and row.get("terms_sha256") == total.get("terms_sha256") == _digest(view)
+                 and type(count) is int and type(total.get("alignments")) is int and 0 <= count <= total["alignments"]
+                 and "selector" in row and "text" in row, "wording_origin_binding_differs")
+        try:
+            ingest.validate_uscode_span_selector(expected)
+            if state == "unique_span":
+                ingest.validate_uscode_span_selector(row["selector"])
+        except ingest.USCodeSourceCoordinatesError as exc:
+            raise Refusal("wording_origin_selector_invalid") from exc
+        if state == "unique_span":
+            _require(count == 1 and type(row["text"]) is str
+                     and hashlib.sha256(row["text"].encode()).hexdigest() == row["selector"]["source_text_sha256"],
+                     "wording_origin_content_differs")
+            status = "same_occurrence" if row["selector"] == expected else "different_occurrence"
+        else:
+            _require(state == ("no_match" if not count else "not_whole_span" if count == 1 else "multiple_alignments")
+                     and row["selector"] is None and row["text"] is None, "wording_origin_ambiguous_return")
+            status = "withheld"
+        result.append({"status": status, "lookup": state, "terms_sha256": row["terms_sha256"],
+                       "original_selector_sha256": _digest(expected),
+                       "returned_selector_sha256": _digest(row["selector"]) if row["selector"] else None})
+    return {"schema": "legal-uscode-wording-origin-comparison/v1", "release_id": release_id,
+            "answer_sha256": _digest(answer), "selectors_sha256": _digest(original_selectors),
+            "rows": result, "counts": dict(Counter(r["status"] for r in result)),
+            "legal_authority": False, "proof_authority": False, "training_qualified": False,
+            "source_semantics_verified": False, "admitted": False, "formalized": False}
+
+
+def _review_wording(output, requests, groups, local, partitions, *, trailing_guard=False, include_dcec=False,
+                    shared_scan=False, section_node_cid=None):
+    """Freeze only term data, check it against the comparison, then perform lookup."""
+    views = []
+    families = _review_families(trailing_guard, include_dcec)
+    recover = recover_guarded_wording if trailing_guard else recover_indexed_wording
+    for group in groups:
+        report = evaluation.read(group["report"])
+        _require(evaluation.reference(group["lean"]["path"]) == group["lean"]
+                 and report["lean_sha256"] == group["lean"]["sha256"], "wording_comparison_differs")
+        for comparison in report["comparisons"]:
+            _require(tuple(row["family"] for row in comparison["families"]) == families and
+                     (len(views) + 1) * len(families) <= len(requests), "wording_family_scope_differs")
+            terms = []
+            for row in comparison["families"]:
+                entry = requests[len(views) * len(families) + len(terms)]
+                bound = bridge.prepare_source_family(
+                    **entry, dcec_literal_guard=include_dcec and entry["family"] == "dcec")
+                _require(entry["family"] == row["family"]
+                         and hashlib.sha256(bound["lean_body"].encode()).hexdigest() == row["body_sha256"]
+                         and _digest(bound) == row["bridge_sha256"], "wording_term_differs")
+                terms.append({"family": row["family"], "lean_body": bound["lean_body"],
+                              "symbol_table": bound["symbol_table"]})
+            views.append(terms)
+    _require(len(views) * len(families) == len(requests), "wording_term_count_differs")
+    terms_ref = evaluation.write(output / "terms.json", views)
+    options = {"include_dcec": True} if include_dcec else {}
+    if shared_scan:
+        options["shared_scan"] = True
+    if section_node_cid is not None:
+        options["section_node_cids"] = [section_node_cid] * len(views)
+    answer = recover(evaluation.read(terms_ref), release_root=local["release_root"],
+                     partitions=partitions, revision=local["revision"], **options)
+    review = {"terms": terms_ref, "answer": evaluation.write(output / "wording.json", answer),
+              "counts": dict(Counter(r["status"] for r in answer["rows"]))}
+    if section_node_cid is not None:
+        review["section_counts"] = dict(Counter(r["status"] for r in answer["section_rows"]))
+    return review
+
+
+def prepare_indexed_review(quotes, output, *, revision, release_root, partitions, checkpoint,
+                           checkpoint_sha256, toolchain, insert_phrases=None, recover_wording=False,
+                           trailing_guard=False, include_dcec=False, shared_scan=False, include_content=False, include_ceilings=False):
+    """Search local train parents and prepare review material without executing Lean.
+
+    No submitted quote or supplied completion is used as inference text.
+    Repeated queries selecting the same physical span share one prediction.
+    A completed review directory has a summary.json written last.
+    """
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    _require(type(recover_wording) is bool, "wording_flag_required")
+    _require(type(shared_scan) is bool and (not shared_scan or recover_wording), "shared_scan_requires_wording")
+    _review_families(trailing_guard, include_dcec)
+    _check_content_mode(trailing_guard, include_content, include_ceilings)
+    output, pins, local = _open_indexed_review(
+        output, revision, release_root, partitions, toolchain, checkpoint_sha256)
+    page = ingest.retrieve_uscode_quotes(quotes, train_partitions=partitions, insert_phrases=insert_phrases,
+                                        locate_spans=True, **local)
+    _validate_indexed_lookup(page, local, partitions, kind="quote")
+    locations = page["quote_locations"]
+    _require(len(locations) == len(quotes), "quote_scope_differs")
+    return _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
+                                  checkpoint_sha256, toolchain, recover_wording=recover_wording,
+                                  trailing_guard=trailing_guard, include_dcec=include_dcec, shared_scan=shared_scan,
+                                  include_content=include_content, include_ceilings=include_ceilings)
+
+
+def _section_page(page, legal_id, entry_cid, offset, limit):
+    """Resolve one occurrence. Retain ambiguous identities for an explicit choice."""
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    hits = page["results"]
+    graph = page["graph"]
+    _require(page["schema"] == "uscode-published-sections/v1"
+             and page["population"]["graph_policy"] == "selected_section_endpoints_only"
+             and page["population"]["semantic_isolation_verified"] is False
+             and type(hits) is list and page["occurrences"] == {legal_id: len(hits)}
+             and page["missing"] == ([] if hits else [legal_id])
+             and all(graph[k] is False for k in ("context_complete", "source_occurrences_bound",
+                                                  "legal_authority", "proof_authority")),
+             "section_population_differs")
+    ids = []
+    for hit in hits:
+        cid = hit["entry_cid"]
+        _require(type(cid) is str and re.fullmatch("sha256:[0-9a-f]{64}", cid)
+                 and hit["legal_id"] == legal_id and hit["release_id"] == page["release_id"]
+                 and hit["retrieval_method"] == "exact_legal_id"
+                 and type(hit["legal_id_occurrences"]) is int and hit["legal_id_occurrences"] == len(hits),
+                 "section_occurrence_differs")
+        ids.append(cid)
+    _require(len(set(ids)) == len(ids), "duplicate_section_entry")
+    nodes = graph["section_nodes"].get(legal_id, [])
+    _require(set(graph["section_nodes"]) == ({legal_id} if hits else set())
+             and len(nodes) == int(bool(hits))
+             and all(graph["nodes"][key]["node_type"] == "section"
+                     and graph["nodes"][key]["legal_id"] == legal_id for key in nodes),
+             "section_graph_identity_differs")
+    info = {"legal_id": legal_id, "section_nodes": nodes, "entry_cids": ids,
+            "requested_entry_cid": entry_cid, "selected_entry_cid": None,
+            "span_offset": offset, "span_limit": limit, "total_spans": None,
+            "span_count": 0, "next_span_offset": None}
+    if not hits:
+        return dict(info, status="missing_from_train"), []
+    if entry_cid is None and len(hits) != 1:
+        return dict(info, status="ambiguous_entry"), []
+    if entry_cid is not None and entry_cid not in ids:
+        return dict(info, status="entry_not_found"), []
+    selected = hits[0 if entry_cid is None else ids.index(entry_cid)]
+    report, selectors = ingest.uscode_occurrence_span_selectors(selected)
+    n = len(selectors)
+    _require(len(report["spans"]) == n, "section_selector_count_differs")
+    info.update(selected_entry_cid=selected["entry_cid"], total_spans=n)
+    if offset >= n:
+        return dict(info, status="no_span_at_offset"), []
+    end = min(n, offset + limit)
+    locations = [{"query_index": i - offset, "span_ordinal": i, "status": "unique_span",
+                  "alignments": 1, "selector": selectors[i], "source_span": report["spans"][i]}
+                 for i in range(offset, end)]
+    return dict(info, status="page", span_count=end - offset, next_span_offset=end if end < n else None), locations
+
+
+def _guard_reference_risk(span, reference):
+    """Compare the selected interval to gaps in an independent House view.
+
+    Both coordinate systems are half open. A missing label at exactly the
+    start or end could still belong to this passage, so contact counts.
+    Neither gap contents nor the linked section can supply a missing field.
+    """
+    _require(type(span["row_index"]) is int and span["row_index"] >= 0
+             and type(reference["row_index"]) is int
+             and type(reference["legal_id_occurrences"]) is int and reference["legal_id_occurrences"] > 0
+             and span["selector"]["entry_cid"] == reference["entry_cid"] and
+             span["selector"]["shard_sha256"] == reference["shard_sha256"] and
+             span["document_text_sha256"] == reference["text_sha256"] and
+             span["record_sha256"] == reference["record_sha256"] and
+             span["legal_id"] == reference["legal_id"] and span["row_index"] == reference["row_index"] and
+             span["shard"] == reference["shard"] and span["split"] == "train",
+             "guard_reference_occurrence_differs")
+    intervals = ("char_start", "char_end", "byte_start", "byte_end")
+
+    def bounds(row, *, empty):
+        a, b, c, d = [row[k] for k in intervals]
+        _require(all(type(v) is int and v >= 0 for v in (a, b, c, d)) and
+                 a <= c <= 4*a and b <= d <= 4*b and b-a <= d-c <= 4*(b-a) and
+                 (a < b and c < d or empty and a == b and c == d), "guard_reference_interval_differs")
+        return a, b, c, d
+
+    a, b, c, d = bounds(span, empty=False)
+    matches = []
+    for i, gap in enumerate(reference["gaps"]):
+        lo, hi, left, right = bounds(gap, empty=True)
+        touching = lo <= b and hi >= a
+        _require(touching == (left <= d and right >= c), "guard_reference_contact_differs")
+        if touching:
+            matches.append(i)
+    sections = reference["sections"]
+    aligned = {
+        mode + suffix
+        for mode in ("matches_no_references", "matches_with_references", "matches_after_omitting_references")
+        for suffix in ("", "_nonspace_only")
+    }
+    why = []
+    if reference["legal_id_occurrences"] != 1:
+        why.append("alias")
+    if reference["comparison"] not in aligned or len(sections) != 1:
+        why.append("section_unaligned")
+    if any(s["status_attribute"] is not None for s in sections):
+        why.append("status_attribute")
+    if matches:
+        why.append("reference_interval")
+    return {"source_id": span["selector"]["source_span_id"], "contact_indices": matches, "review_reasons": why}
+
+
+def _guard_reference_observation(local, section, evidence, house_archive):
+    """After inference only, compare one exact entry using the unfiltered reader."""
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    key = section["legal_id"]
+    cid = section["selected_entry_cid"]
+    page = ingest.retrieve_uscode_sections([key], **local)
+    rows, trace = page["results"], page["fetch_trace"]
+    _require("population" not in page and page["graph"] is None and not page["cited_documents"]
+             and all(page[k] is False for k in ("training_qualified", "proof_authority", "legal_authority"))
+             and page["schema"] == "uscode-published-sections/v1" and page["release_id"] == evidence["release_id"]
+             and page["manifest_sha256"] == evidence["release_id"].split("#manifest-sha256:")[-1]
+             and trace["verification_state"] == "verified" and trace["route_justified"] is True
+             and not page["missing"] and page["occurrences"] == {key: len(rows)}
+             and len({r["entry_cid"] for r in rows}) == len(rows) and
+             all(r["legal_id"] == key and r["release_id"] == page["release_id"]
+                 and type(r["legal_id_occurrences"]) is int and r["legal_id_occurrences"] == len(rows) for r in rows),
+             "guard_reference_route_differs")
+    chosen = [r for r in rows if r["entry_cid"] == cid]
+    _require(len(chosen) == 1 and all(r["selector"]["entry_cid"] == cid for r in evidence["rows"]),
+             "guard_reference_entry_differs")
+    # Keep any other occurrences outside the comparison. The count on the
+    # chosen hit still records the full population and can withhold a match.
+    result = ingest.compare_uscode_reference_views(
+        chosen, release_id=page["release_id"], house_archive=house_archive)
+    _require(result["schema"] == "uscode-indexed-reference-comparison/v1"
+             and result["coordinate_system"] == "indexed-text-half-open-codepoints-and-utf8-bytes"
+             and result["release_id"] == page["release_id"] and len(result["rows"]) == 1
+             and result["house_archive_sha256"] == ingest._HOUSE_COMPARISON_ARCHIVE[1]
+             and result["house_publication"] == ingest._HOUSE_PUBLICATION and result["requires_review"] is True
+             and result["rows"][0]["legal_id_occurrences"] == len(rows)
+             and all(result[k] is False for k in ("source_text_replaced", "edition_equivalence_verified",
+                 "training_qualified", "proof_authority", "admitted", "formalized")), "guard_reference_scope_differs")
+    return {"schema": "guarded-index-reference-review/v1", "source_comparison": result, "fetch_trace": trace,
+            "positions": [_guard_reference_risk(s, result["rows"][0]) for s in evidence["rows"]],
+            "compared_after_inference": True, "training_qualified": False, "legal_authority": False,
+            "model_input_changed": False, "source_text_replaced": False, "formalized": False}
+
+
+def _withhold_guard_pairs(decisions, requests, positions):
+    """Apply a review veto to whole ordered pairs only. Never repair a prediction."""
+    _require(len(decisions) == len(positions), "guard_reference_count_differs")
+    kept, answers = [], []
+    offset = 0
+    for d, observation in zip(decisions, positions, strict=True):
+        _require(d["source_id"] == observation["source_id"], "guard_reference_order_differs")
+        if d["status"] == "refused":
+            answers.append(d)
+            continue
+        pair = requests[offset:offset+len(GUARD_FAMILIES)]
+        offset += len(GUARD_FAMILIES)
+        _require(d["status"] == "surface_only" and tuple(q["family"] for q in pair) == GUARD_FAMILIES
+                 and all(q["candidate"]["candidate_id"] == d["candidate_id"] and
+                         q["candidate"]["source_sha256"] == d["source_sha256"] for q in pair),
+                 "guard_reference_pair_differs")
+        reasons = observation["review_reasons"]
+        if reasons:
+            row = {k: v for k, v in d.items() if k != "candidate_id"}
+            answers.append(dict(row, status="refused", reason="separate_review/" + reasons[0],
+                                review_reasons=list(reasons)))
+        else:
+            answers.append(d)
+            kept.extend(pair)
+    _require(offset == len(requests), "guard_reference_unused_requests")
+    return answers, kept
+
+
+def prepare_indexed_section_review(legal_id, output, *, revision, release_root, partitions, checkpoint,
+                                   checkpoint_sha256, toolchain, entry_cid=None, span_offset=0, span_limit=64,
+                                   recover_wording=False, trailing_guard=False, guard_archive=None, include_dcec=False,
+                                   shared_scan=False, include_content=False, include_ceilings=False,
+                                   wording_by_section=False):
+    """Review a bounded page in one train-split section by its published ID.
+
+    With a guard archive the separate unfiltered occurrence comparison is
+    consulted after the generation is fixed. It can only withhold whole
+    pairs and has no role in learning or choosing alternative text.
+
+    Page positions are zero-based. A section node identifies a legal ID,
+    never a particular occurrence. Re-read every selected source span from
+    the pinned corpus. Adjacent graph text is never sent to the decoder.
+    """
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    if guard_archive is not None:
+        _require(trailing_guard is True and type(guard_archive) is bytes,
+                 "guard_archive_requires_guarded_section")
+        size, digest = ingest._HOUSE_COMPARISON_ARCHIVE
+        _require(len(guard_archive) == size and hashlib.sha256(guard_archive).hexdigest() == digest,
+                 "guard_archive_pin_differs")
+    _require(type(wording_by_section) is bool and (not wording_by_section or recover_wording is True),
+             "wording_by_section_requires_recovery")
+    _require(type(span_offset) is int and span_offset >= 0 and type(span_limit) is int
+             and 1 <= span_limit <= 64, "section_page_bounds")
+    _require(entry_cid is None or type(entry_cid) is str and re.fullmatch("sha256:[0-9a-f]{64}", entry_cid),
+             "section_entry_cid_required")
+    _require(type(recover_wording) is bool, "wording_flag_required")
+    _require(type(shared_scan) is bool and (not shared_scan or recover_wording), "shared_scan_requires_wording")
+    _review_families(trailing_guard, include_dcec)
+    _check_content_mode(trailing_guard, include_content, include_ceilings)
+    output, pins, local = _open_indexed_review(
+        output, revision, release_root, partitions, toolchain, checkpoint_sha256)
+    page = ingest.retrieve_uscode_sections([legal_id], train_partitions=partitions, with_graph=True, **local)
+    _validate_indexed_lookup(page, local, partitions, kind="section")
+    info, locations = _section_page(page, legal_id, entry_cid, span_offset, span_limit)
+    page["section_locations"] = locations
+    return _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
+                                  checkpoint_sha256, toolchain, section=info, recover_wording=recover_wording,
+                                  trailing_guard=trailing_guard, guard_archive=guard_archive, include_dcec=include_dcec,
+                                  wording_by_section=wording_by_section,
+                                  shared_scan=shared_scan, include_content=include_content, include_ceilings=include_ceilings)
+
+
+def _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
+                           checkpoint_sha256, toolchain, *, section=None, recover_wording=False, trailing_guard=False,
+                           guard_archive=None, include_dcec=False, shared_scan=False, include_content=False,
+                           include_ceilings=False, wording_by_section=False):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    families = _review_families(trailing_guard, include_dcec)
+    lookup = evaluation.write(output / "lookup.json", page)
+    indices, selectors = _indexed_selection(locations)
+    verified = frozen = generation_ref = review_ref = None
+    sources, decisions, requests = [], [], []
+    if selectors:
+        _, inputs, evidence = ingest.materialize_local_uscode_train_spans(
+            list(selectors.values()), partitions=partitions, output_directory=output / "parents", **local)
+        _require(evidence["release_id"] == page["release_id"]
+                 and evidence["inventory_sha256"] == partitions.inventory.sha256
+                 and evidence["partitions_sha256"] == partitions.sha256
+                 and not any(evidence["authority"].values()), "quote_materialization_differs")
+        verified = evaluation.write(output / "spans.json", evidence)
+        for key, item, row in zip(selectors, inputs, evidence["rows"], strict=True):
+            _require(row["selector"] == selectors[key] and row["input_id"] == item.input_id
+                     and row["split"] == "train" and type(item.text) is str
+                     and hashlib.sha256(item.text.encode()).hexdigest() == selectors[key]["source_text_sha256"],
+                     "span_order_or_content_differs")
+            for index in indices[key]:
+                span = locations[index]["source_span"]
+                _require(span["source_span_id"] == key and span["source_text"] == item.text
+                         and span["source_text_sha256"] == selectors[key]["source_text_sha256"]
+                         and (span["source_char_start"], span["source_char_end"]) == (row["char_start"], row["char_end"])
+                         and (span["source_utf8_byte_start"], span["source_utf8_byte_end"])
+                         == (row["byte_start"], row["byte_end"]), "lookup_and_physical_span_differ")
+            sources.append({"id": key, "query_indices": indices[key], "source_text": item.text,
+                            "source_sha256": selectors[key]["source_text_sha256"]})
+        frozen = evaluation.write(output / "sources.json", sources)
+        generation = _indexed_generation([s["source_text"] for s in sources], checkpoint, checkpoint_sha256)
+        generation_ref = evaluation.write(output / "generation.json", generation)
+        decisions, requests = _indexed_decisions(sources, generation, checkpoint_sha256, trailing_guard=trailing_guard)
+        if guard_archive is not None:
+            _require(trailing_guard and section is not None, "guard_archive_requires_guarded_section")
+            review = _guard_reference_observation(local, section, evidence, guard_archive)
+            review_ref = evaluation.write(output / "guard-review.json", review)
+            decisions, requests = _withhold_guard_pairs(decisions, requests, review["positions"])
+    if include_dcec:
+        requests = _add_guarded_dcec(requests)
+    decisions_ref = evaluation.write(output / "decisions.json", decisions)
+    requests_ref = evaluation.write(output / "requests.json", requests)
+    groups = _indexed_comparisons(output, requests, toolchain, trailing_guard=trailing_guard,
+                                  include_dcec=include_dcec, include_content=include_content, include_ceilings=include_ceilings)
+    wording = None
+    if recover_wording and requests:
+        wording = _review_wording(output, requests, groups, local, partitions,
+                                  trailing_guard=trailing_guard, include_dcec=include_dcec, shared_scan=shared_scan,
+                                  section_node_cid=section["section_nodes"][0] if wording_by_section else None)
+        if wording_by_section:
+            # Only open the original positions after the independent lookup is frozen.
+            accepted = [row for row in decisions if row["status"] == "surface_only"]
+            _require(len(requests) == len(families) * len(accepted)
+                     and all(row["candidate_id"] == req["candidate"]["candidate_id"]
+                             for row, req in zip(accepted, requests[::len(families)], strict=True)),
+                     "wording_origin_request_order_differs")
+            comparison = compare_section_wording_origins(
+                evaluation.read(wording["answer"]), terms=evaluation.read(wording["terms"]),
+                original_selectors=[selectors[row["source_id"]] for row in accepted],
+                release_id=page["release_id"], partitions=partitions)
+            wording["origin_comparison"] = evaluation.write(output / "wording-origins.json", comparison)
+            wording["origin_counts"] = comparison["counts"]
+    _require((_pins() | _indexed_pins()) == pins, "pilot_or_gate_producer_changed")
+    if include_ceilings:
+        schema = ("legal-uscode-local-indexed-ceiling-review/v1" if section is None
+                  else "legal-uscode-local-section-ceiling-review/v1")
+        scope = ("Exact unguarded ground comparisons, with a separate projection or reason for declining "
+                 "arithmetic. Measurements and percentage bases are external. No legal conclusions.")
+    elif include_content:
+        schema = ("legal-uscode-local-indexed-content-review/v1" if section is None
+                  else "legal-uscode-local-section-content-review/v1")
+        scope = ("Three ground norms and two projections of their action. No new temporal operators. The object "
+                 "remains an opaque literal that may hide qualifications. No legal conclusions.")
+    elif include_dcec:
+        schema = ("legal-uscode-local-guarded-triple-review/v1" if section is None
+                  else "legal-uscode-local-guarded-triple-section-review/v1")
+        scope = ("One declared opaque trailing literal guards each surface norm. Three ground views include "
+                 "DCEC under explicit nullary conversion. No legal or grammatical conclusions.")
+    elif trailing_guard:
+        schema = ("legal-uscode-local-guarded-review/v1" if section is None
+                  else "legal-uscode-local-guarded-section-review/v1")
+        scope = ("Unreviewed literal copies under an explicit single trailing guard assumption. An if clause "
+                 "activates the norm and an unless clause waives it. Opaque payloads, no DCEC or legal conclusions.")
+    else:
+        schema = "legal-uscode-local-indexed-review/v1" if section is None else "legal-uscode-local-section-review/v1"
+        scope = ("Unreviewed literal copies. The object may hide conditions, exceptions, timing and other rules. "
+                 "The files compare ground encodings under an explicit conversion. No legal conclusions.")
+    return evaluation.write(output / "summary.json", {
+        "schema": schema,
+        **({"query_count": len(locations)}
+           if section is None else {"section": section,
+                                    "query_indices_mean": "zero-based position within the requested span page"}),
+        "release_id": page["release_id"], "population": page["population"], "toolchain": toolchain,
+        "producer_pins": pins, "families": list(families),
+        **({"content_families": ["fol", "temporal_fol"]} if include_content or include_ceilings else {}),
+        "lookup": lookup,
+        **({"indexed_wording": wording} if recover_wording else {}),
+        **({"wording_by_section": True} if wording_by_section else {}),
+        **({"guard_source_review": review_ref} if guard_archive is not None else {}),
+        "location_counts": dict(Counter(r["status"] for r in locations)), "unique_spans": len(sources),
+        "verified": verified, "sources": frozen, "generation": generation_ref,
+        "requested_checkpoint_sha256": checkpoint_sha256, "inference_performed": bool(sources),
+        "decisions": decisions_ref, "decision_counts": dict(Counter(r["status"] for r in decisions)),
+        "requests": requests_ref, "candidate_count": len(requests) // len(families), "groups": groups,
+        "fitting_performed": False, "training_qualified": False, "admitted": False, "formalized": False,
+        "backend_executed": False, "lean_checked": False, "source_semantics_verified": False,
+        "proof_authority": False, "legal_authority": False,
+        "scope": scope})
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--evaluation-summary", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--evaluation-summary", help="Run the original 18-model frozen evaluation through Lake.")
+    mode.add_argument("--quote", action="append", help="Review exact local train-split quotes. No Lean execution.")
+    mode.add_argument("--legal-id", action="append", help="Review one indexed train section by its canonical ID.")
+    parser.add_argument("--entry-cid", help="Choose a physical occurrence for a repeated legal ID.")
+    parser.add_argument("--span-offset", type=int, help="Zero-based position in this section.")
+    parser.add_argument("--span-limit", type=int, help="Review one to 64 consecutive spans. Defaults to 64.")
     parser.add_argument("--output", required=True)
     parser.add_argument("--toolchain", required=True)
-    parser.add_argument("--lake-executable", required=True)
-    args = parser.parse_args()
-    print(run(args.evaluation_summary, args.output, toolchain=args.toolchain, lake_executable=args.lake_executable))
+    parser.add_argument("--lake-executable")
+    parser.add_argument("--graphrag-root")
+    parser.add_argument("--graphrag-revision")
+    parser.add_argument("--train-split", nargs=4, metavar=("INVENTORY", "SHA256", "PARTITIONS", "SHA256"))
+    parser.add_argument("--grounded-checkpoint", nargs=2, metavar=("CHECKPOINT", "SHA256"))
+    parser.add_argument("--insert-phrase", action="append", help="Search all single insertions before review.")
+    parser.add_argument("--recover-wording", action="store_true",
+                        help="Search the local train split for one exact wording per comparison.")
+    parser.add_argument("--wording-by-section", action="store_true",
+                        help="Also restrict reverse matches to the chosen section node. Never select by row or offset.")
+    parser.add_argument("--shared-wording-scan", action="store_true",
+                        help="Check all reverse spellings in a single literal scan with --recover-wording.")
+    parser.add_argument("--trailing-guard", action="store_true",
+                        help="Require one predicted trailing if or unless. Compare deontic FOL and TDFOL.")
+    parser.add_argument("--compare-ceilings", action="store_true",
+                        help="Include ground content and an explicit arithmetic check for supported literal ceilings.")
+    parser.add_argument("--compare-content", action="store_true",
+                        help="Also compare the action atom in FOL and temporal FOL for unguarded indexed review.")
+    parser.add_argument("--guard-dcec", action="store_true",
+                        help="With --trailing-guard, also compare the same norm in ground DCEC.")
+    parser.add_argument("--guard-uslm", type=Path, metavar="HOUSE_ZIP",
+                        help="For a guarded section, withhold comparisons with independent source alignment warnings.")
+    args = parser.parse_args(argv)
+    if args.wording_by_section and (not args.legal_id or not args.recover_wording):
+        parser.error("--wording-by-section requires --legal-id and --recover-wording")
+    if args.shared_wording_scan and not args.recover_wording:
+        parser.error("--shared-wording-scan requires --recover-wording")
+    if args.compare_ceilings and (args.trailing_guard or args.evaluation_summary is not None):
+        parser.error("--compare-ceilings requires unguarded local index review")
+    if args.compare_content and (args.trailing_guard or args.evaluation_summary is not None):
+        parser.error("--compare-content requires unguarded local index review")
+    if args.guard_dcec and not args.trailing_guard:
+        parser.error("--guard-dcec requires --trailing-guard")
+    if args.guard_uslm is not None and (args.legal_id is None or not args.trailing_guard):
+        parser.error("--guard-uslm requires --legal-id and --trailing-guard")
+    local = (args.graphrag_root, args.graphrag_revision, args.train_split, args.grounded_checkpoint)
+    if args.legal_id is not None:
+        if len(args.legal_id) != 1 or args.insert_phrase:
+            parser.error("use one --legal-id without --insert-phrase")
+    elif any(v is not None for v in (args.entry_cid, args.span_offset, args.span_limit)):
+        parser.error("section selection options require --legal-id")
+    if args.evaluation_summary is not None:
+        if (not args.lake_executable or any(v is not None for v in local) or args.insert_phrase
+                or args.recover_wording or args.trailing_guard):
+            parser.error("--evaluation-summary requires --lake-executable and no local index options")
+        print(run(args.evaluation_summary, args.output, toolchain=args.toolchain, lake_executable=args.lake_executable))
+    else:
+        if not all(local) or args.lake_executable is not None:
+            parser.error("local index review requires --graphrag-root, --graphrag-revision, --train-split, "
+                         "--grounded-checkpoint and no --lake-executable")
+        from scripts.ops.legal_ir.run_uscode_on_sparse_graphrag import _load_train_split
+
+        options = dict(revision=args.graphrag_revision, release_root=args.graphrag_root,
+                       partitions=_load_train_split(args.train_split), checkpoint=args.grounded_checkpoint[0],
+                       checkpoint_sha256=args.grounded_checkpoint[1], toolchain=args.toolchain,
+                       recover_wording=args.recover_wording, trailing_guard=args.trailing_guard,
+                       include_dcec=args.guard_dcec)
+        if args.wording_by_section:
+            options["wording_by_section"] = True
+        if args.shared_wording_scan:
+            options["shared_scan"] = True
+        if args.compare_ceilings:
+            options["include_ceilings"] = True
+        if args.compare_content:
+            options["include_content"] = True
+        if args.guard_uslm is not None:
+            from ipfs_datasets_py.logic.autoformal.uscode_ingest import _HOUSE_COMPARISON_ARCHIVE
+            if not args.guard_uslm.is_file():
+                parser.error("--guard-uslm requires a local House archive")
+            with args.guard_uslm.open("rb") as archive:
+                options["guard_archive"] = archive.read(_HOUSE_COMPARISON_ARCHIVE[0] + 1)
+        if args.legal_id:
+            result = prepare_indexed_section_review(
+                args.legal_id[0], args.output, entry_cid=args.entry_cid,
+                span_offset=0 if args.span_offset is None else args.span_offset,
+                span_limit=64 if args.span_limit is None else args.span_limit, **options)
+        else:
+            result = prepare_indexed_review(args.quote, args.output, insert_phrases=args.insert_phrase, **options)
+        print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

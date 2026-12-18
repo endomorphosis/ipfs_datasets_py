@@ -427,6 +427,37 @@ class EmbeddingProductionReceipt:
         return {**receipt.verification_summary(),
                 **_verify_sources(receipt.inputs, receipt.to_dict()["results"], resolver)}
 
+    def diagnostic_query_vector(self, query: str, *, release_id: str, resolver: Callable) -> tuple[float, ...]:
+        """Read one complete diagnostic query from a single-input receipt."""
+        vector, = self.diagnostic_query_vectors((query,), release_id=release_id, resolver=resolver)
+        return vector
+
+    def diagnostic_query_vectors(self, queries: Sequence[str], *, release_id: str,
+                                 resolver: Callable) -> tuple[tuple[float, ...], ...]:
+        """Read all complete diagnostic queries in receipt order, without inference.
+
+        Validate every source and reject omissions, excerpts, or substitutions.
+        A declared native profile identifies the producer format. It cannot
+        authenticate execution or qualify training vectors. Diagnostic inputs
+        remain ineligible for conversion to corpus records.
+        """
+        receipt = EmbeddingProductionReceipt(self._raw)
+        if (not receipt.native_execution_profile or type(queries) not in (list, tuple)
+                or len(queries) != len(receipt.inputs)):
+            raise EmbeddingProductionError("expected every query from one native-profile diagnostic receipt")
+        results = receipt.to_dict()["results"]
+        for query, item, result in zip(queries, receipt.inputs, results, strict=True):
+            span = item.source
+            if (type(query) is not str or not query.strip() or item.text != query
+                    or type(release_id) is not str or span.release_id != release_id
+                    or span.source_kind != "diagnostic" or span.language != "en"
+                    or span.normalization != "identity" or span.byte_start != 0
+                    or span.byte_end != span.artifact.bytes or result["status"] != "embedded"
+                    or result["input_id"] != item.input_id):
+                raise EmbeddingProductionError("expected a complete query for the selected release")
+        receipt.validate_sources(resolver)
+        return tuple(_decode_vector(r["vector"]) for r in results)
+
     def to_corpus_records(self, *, resolver) -> tuple[SourceSampleRecord, ...]:
         receipt = EmbeddingProductionReceipt(self._raw)
         receipt.validate_sources(resolver)
