@@ -2400,6 +2400,23 @@ def test_retained_managed_modal_body_receipt_validates_wall_observation(
     assert validate(*args, **options) == selected
 
 
+@pytest.mark.parametrize("version", (2, 3))
+def test_retained_managed_modal_only_v3_requires_the_writer_receipt_bytes(
+        physical_modal_managed_fixture, version):
+    args, options, receipt = _managed_modal_kernel_packet_inputs(physical_modal_managed_fixture)
+    receipt["schema"] = f"legal-corpus-source-bound-physical-modal-native-kernel-replay/v{version}"
+    raw = canonical(seal(receipt)) + b"\n"
+    (args[0] / "build-receipt.json").write_bytes(raw)
+    options["expected_managed_receipt_sha256"] = sha(raw)
+    validate = elaboration_native.validate_retained_managed_modal_type_capture_v2
+    if version == 3:
+        with pytest.raises(ValueError, match="canonical retained output-bounded replay receipt"):
+            validate(*args, **options)
+    else:
+        result = validate(*args, **options)
+        assert result["retained_output_accounting"]["terminal_receipt_bytes"] == len(raw)
+
+
 def test_retained_managed_modal_kernel_packet_replays_the_fresh_observation(physical_modal_managed_fixture):
     f = physical_modal_managed_fixture
     args, options, receipt = _managed_modal_kernel_packet_inputs(f)
