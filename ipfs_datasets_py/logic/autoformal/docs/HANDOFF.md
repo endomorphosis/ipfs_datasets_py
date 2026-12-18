@@ -1,5 +1,22 @@
 # Current handoff
 
+## Regenerate the fictional original-parent handoff inputs
+
+The existing D preparation fixture regenerated matching public
+native inputs, an exact closure request, and the fixture lineage
+for the A V3 original-parent route. The prior temporary files were
+missing. The one selected test passed without invoking Lean or
+issuing an original-parent handle. These inputs are a distinct
+fictional generation with their own byte pins.
+
+The live issuer still requires approved compatible resource
+bindings. A predecessor ledger uses a different byte limit and
+scratch-root identity from the current request. The D physical
+consumer still needs a genuine handle from the same process and
+native thread. All actual Title 10 reviews remain pending.
+
+[Fresh fictional input lineage](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/fictional-A-v3-public-fixture-exact-namespaces-EIx5Jpxe/pytestdata/test_prepare_original_parent_v0/same-physical-public-fixture-lineage-v3.json) · [Preparation test](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/fictional-A-v3-public-fixture-exact-namespaces-EIx5Jpxe/junit.xml)
+
 ## Keep installed String checks in the existing native CI gate
 
 The pinned Lean 4.34.1 preservation job already selected the two
