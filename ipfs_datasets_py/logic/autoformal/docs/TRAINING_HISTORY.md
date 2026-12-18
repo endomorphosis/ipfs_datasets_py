@@ -1,5 +1,29 @@
 # Training and experiment history
 
+## Fit proof recipes after compiled String fidelity checks
+
+Two fictional TRAIN sources each had one matching typed rule and
+three mutations. The compiled evaluator replayed the four frozen
+arms from retained Native receipts. The two correct rules reached the
+proof fit. Six compiled mutations lost the source-target check.
+
+The two accepted conditional goals take the respective authored rule
+as a premise. For the dispatch goal, Lean accepted 128-byte and
+381-byte proof bodies. For the cradle goal, it accepted 115-byte and
+329-byte proof bodies. A swapped-role proof and a proof that changed
+the Unicode literal each received zero reward after a bounded native
+type mismatch. The first dispatch distractor yielded an application
+diagnostic outside the rejection classifier and consumed no update.
+The rerun expressed the same wrong role as a local typed assertion.
+
+The existing policy started with equal logits for the three fixed
+recipes and applied two full-information expected-reward updates.
+The short recipe's probability rose from 0.33333 to 0.40645. The
+invalid recipe fell from 0.33333 to 0.22915. No holdout result or
+free-generation result follows from this fit.
+
+[Matched inputs, policy weights, and exact native receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/compiled-string-fidelity-XNZOTbDG/CLOSED-fidelity-and-length-fit-qualification.json)
+
 ## Measure four frozen proof candidates on fresh Lean goals
 
 An independent eight-goal panel compared the two step-192 models

@@ -31,6 +31,36 @@ The three inputs are original UTF-8 JSON byte transports with independently supp
 
 Output schema: `legal-relational-batch-evaluation/v1`. Profile: `full-selected-authored-relational-output-diagnostics/v1`.
 
+## Compiled String source-target comparison
+
+`legal_compiled_string_evaluation_v1.prepare_compiled_string_evaluation_v1`
+uses the same original population, reference and prediction transports.
+Available references use the authored String-literal preparation profile.
+Supply one additional byte transport with an independent
+`expected_compiled_sha256`. Its schema is
+`legal-compiled-string-batch-evidence/v1` and its
+`predictions_sha256` binds the exact frozen prediction bytes. Each row
+provides its occurrence `id`, the original `build_utf8` receipt and
+the original `readback_utf8` receipt. Place only completed native
+observations in this transport.
+
+The scorer regenerates the exact selected String request and joins the
+readback to the successful build and its four compiled artifacts.
+It then compares the recovered expression and argument roles with the
+independently selected target. The complete typed-structure check
+preserves literal values and ordered roles while allowing transport IDs
+and declaration ordering to differ. Its loss is zero for a match and
+one for every other occurrence, including missing compiled evidence
+and unavailable references. The separate comparable-only rate exposes
+the number of actual pair comparisons.
+
+The evaluator consumes references only at scoring time. Keep reference
+bytes in separate custody from prediction generation and compiled
+readback. Independently selecting exact hashes is an integrity check;
+the caller supplies evidence of generation and split custody. Optional
+proof feedback still needs the existing independent obligation and
+native proof checks.
+
 ## Three complete input populations
 
 The population envelope uses `legal-relational-batch-population/v1`. It contains a partition label, selection hash and ordered rows with `id`, `source_sha256` and `context_sha256`. IDs represent occurrences and must be unique. Distinct IDs may share source and context hashes. This complete independently pinned population supplies the selected denominator, **N**. Partition, selection and source/context commitments remain caller declarations; their presence does not authenticate source custody, split membership or legal applicability.

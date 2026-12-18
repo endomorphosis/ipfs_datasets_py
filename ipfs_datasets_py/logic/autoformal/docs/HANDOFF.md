@@ -1,5 +1,30 @@
 # Current handoff
 
+## Compare compiled String rules with independently selected targets
+
+The compiled String evaluator joins each frozen prediction to the exact
+request in its Lean build, then verifies that the detached readback
+belongs to that build. It compares the recovered typed expression and
+ordered roles with the separately selected target for the same
+occurrence. The full population includes missing evidence, duplicates,
+abstentions, and mismatches. The paired substitution regression refused
+an intact build and readback from a different prediction.
+
+All eight retained fictional variants passed compilation and
+source-withheld readback. The evaluator matched the two authored
+positives and withheld the source-target check from the six changed
+rules. The selected software suites passed 236 cases.
+
+The matched TRAIN rules supplied two conditional Lean goals for a
+separate proof-recipe fit. Lean accepted four proofs and identified two
+localized type mismatches. Using the existing length-shaped policy
+update, the short recipe's probability rose from 33.3% to 40.6% after
+two updates. The fit used fixed proof recipes and left the holdout
+unopened. Statutory training and formalization remain open.
+
+[Qualification and proof receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/compiled-string-fidelity-XNZOTbDG/CLOSED-fidelity-and-length-fit-qualification.json)
+[Scoring contract](guides/legal_relational_batch_evaluation_v1.md#compiled-string-source-target-comparison)
+
 ## Reconstruct controlled String rules from compiled Lean
 
 The native String preservation adapter reopens the four pinned
