@@ -1,5 +1,21 @@
 # Current handoff
 
+## Compare decoder output against a fixed population
+
+Contextual inspection and scoring use one copy of the codec, predictions
+and references. A saved source-only comparison reconstructs the selected
+interpretation and source records and checks every recorded access flag.
+An incomplete generation must agree with its own token limit. A comparison
+also rejects different output limits when each trace is internally valid.
+
+The integrated software checks passed 198 output cases and 339 retention
+cases across separate local runs. All ten prechange failures were included.
+The frozen tokenizer fixtures used their original mapping with tokenizers
+0.21.4 and transformers 4.52.1. The modern Llama cache controls ran
+separately. The earlier broad run had eight tokenizer setup errors and
+one unexpected refusal message. These are software and fixture results.
+They provide no statutory accuracy or pretrained quality estimate.
+
 ## Export blank review guides from retained official XML
 
 The source census CLI can recreate a blank review packet from a saved

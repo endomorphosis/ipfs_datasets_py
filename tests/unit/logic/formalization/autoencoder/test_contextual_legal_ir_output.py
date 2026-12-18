@@ -208,3 +208,37 @@ def test_text_evaluator_rejects_unknown_ids_or_hidden_data():
         output.score_legal_text_reconstructions(refs, [{"id": "y", "reconstructed_text": "One."}])
     with pytest.raises(ValueError):
         output.score_legal_text_reconstructions(refs, [{"id": "x", "reconstructed_text": "One.", "target": {}}])
+
+
+def test_inspection_keeps_the_codec_selected_before_contract_validation(monkeypatch):
+    codec = deepcopy(CODEC)
+    candidates = [prediction("x", [rule()]), prediction("y", [rule()])]
+    expected = output.inspect_contextual_legal_predictions(candidates, codec=codec)
+    validate = output._validate_rule
+
+    def validate_and_refresh_codec(wrapper):
+        result = validate(wrapper)
+        codec["target_vocabulary"][VOCABULARY.index('"trustee"')] = '"clerk"'
+        return result
+
+    monkeypatch.setattr(output, "_validate_rule", validate_and_refresh_codec)
+    assert output.inspect_contextual_legal_predictions(candidates, codec=codec) == expected
+
+
+def test_scoring_uses_one_selected_evaluation_population(monkeypatch):
+    codec = deepcopy(CODEC)
+    references = [reference("x", [rule()]), reference("y", [rule("P", "notary")])]
+    candidates = [prediction("x", [rule()]), prediction("y", [rule("P", "notary")])]
+    expected = output.score_contextual_legal_predictions(references, candidates, codec=codec)
+    validate = output._validate_rule
+
+    def validate_and_refresh_inputs(wrapper):
+        result = validate(wrapper)
+        references[0]["target"]["rules"][0]["actor"] = "notary"
+        candidates[0]["token_ids"] = prediction("x", [rule("O", "notary")])["token_ids"]
+        codec["target_vocabulary"][-1] = " }"
+        return result
+
+    monkeypatch.setattr(output, "_validate_rule", validate_and_refresh_inputs)
+    actual = output.score_contextual_legal_predictions(references, candidates, codec=codec)
+    assert actual == expected

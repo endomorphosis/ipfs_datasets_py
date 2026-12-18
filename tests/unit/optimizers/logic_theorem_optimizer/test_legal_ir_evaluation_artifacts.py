@@ -3197,6 +3197,44 @@ def test_reviewed_retention_rejects_json_type_aliases_in_frozen_tokenized_receip
         _compare_reviewed_retention(before, changed)
 
 
+@pytest.mark.parametrize("damage", (
+    "source-wire", "selection", "token-digest", "source-profile", "target-access",
+    "training-access", "numeric-authority", "unknown-field",
+))
+def test_reviewed_retention_replays_shared_impossible_source_only_receipt(
+        reviewed_normal_retention_artifacts, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    panels = []
+    for artifact in reviewed_normal_retention_artifacts["complete"]:
+        offered = artifact.to_dict()
+        receipt = offered["metadata"]["source_generation_observation"]["last_call"]["input_receipt"]
+        if damage == "source-wire":
+            receipt["row_commitments"][0]["source_wire_sha256"] = "0" * 64
+        elif damage == "selection":
+            receipt["selection_context_sha256"] = "0" * 64
+        elif damage == "token-digest":
+            receipt["row_commitments"][0]["source_token_ids_sha256"] = "invalid digest"
+        elif damage == "source-profile":
+            receipt["source_profile"] = "unrelated-source-profile/v1"
+        elif damage == "target-access":
+            receipt["target_access_performed"] = True
+        elif damage == "training-access":
+            receipt["training_stage_access_performed"] = True
+        elif damage == "numeric-authority":
+            receipt["proof_authority"] = 0
+        else:
+            receipt["extra_field"] = False
+        panels.append(type(artifact).from_dict(offered))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("impossible source-only receipt reached retention scoring")
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", forbidden)
+    with pytest.raises(ValueError, match="normal retention source-only"):
+        _compare_reviewed_retention(*panels)
+
+
 @pytest.mark.parametrize("field", ("max_source_tokens", "max_output_tokens"))
 def test_reviewed_mixed_retention_rejects_json_type_aliases_after_consistent_recommit(
         reviewed_mixed_normal_retention_artifacts, field, monkeypatch):
@@ -3494,7 +3532,8 @@ def test_compare_reviewed_llama_cache_profiles_distinguishes_missing_and_bos_onl
     ("source-context", "context|frozen"),
     ("out-of-vocab", "raw generation tokens"),
     ("terminal-reason", "incomplete output contradicts"),
-    ("output-budget", "budget|frozen"),
+    ("output-budget", "frozen producer inputs"),
+    ("inconsistent-output-budget", "incomplete output contradicts the token limit"),
     ("reversed", "profile"),
     ("baseline-pin", "commitment|digest|SHA"),
     ("shared-prefix-pin", "commitment|digest|SHA"),
@@ -3534,6 +3573,12 @@ def test_compare_reviewed_llama_cache_profiles_refuses_changed_custody(
             commitment["max_output_tokens"] += 1
             payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
             payload["configuration"]["input_profile"]["max_output_tokens"] = commitment["max_output_tokens"]
+            if damage == "output-budget":
+                # Keep each row internally consistent under the larger limit.
+                # The comparison must still reject unequal frozen budgets.
+                for row in observation["last_call"]["raw_generation_outputs"]:
+                    if row["reason"] == "output_limit_without_eos":
+                        row["reason"] = "generation_time_limit_without_eos"
         shared_prefix = _recommit_profiled_retention(shared_prefix, offered)
     with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=message):
         _compare_reviewed_llama_cache_profiles(baseline, shared_prefix, **pins)
@@ -3659,8 +3704,9 @@ def test_reviewed_profiled_retention_metadata_comparison_does_not_import_numeric
     before,after = reviewed_profiled_retention_artifacts["normal"]
     original = builtins.__import__
     def metadata_only(name,*args,**kwargs):
-        if name.split(".",1)[0] in("torch","transformers","tokenizers") or name.endswith("autoencoder_training_worker"):
-            pytest.fail("retention metadata comparison imported numerical worker/runtime")
+        if (name.split(".", 1)[0] in ("torch", "transformers", "tokenizers")
+                or name.rsplit(".", 1)[-1] in ("autoencoder_training_worker", "training_cycle_inputs")):
+            pytest.fail("retention metadata comparison imported a generation owner")
         return original(name,*args,**kwargs)
     monkeypatch.setattr(builtins,"__import__",metadata_only)
     assert _compare_reviewed_retention(before,after)["denominator"] == 3

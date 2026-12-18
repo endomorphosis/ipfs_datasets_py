@@ -216,6 +216,13 @@ The screen rejects that exact subtree and its SHA256 with or without the
 `sha256:` prefix. A different expression may still be used if it satisfies
 the existing source, split and review requirements.
 
+For completed source-only preparations, a saved retention comparison
+reconstructs the interpretation context and source wire from the
+reviewed rows. It checks the exact producer receipt fields, access flags,
+input commitments and token digest formats. It uses the recorded tokens
+without repeating tokenization, generation or training. Compare output
+limits only after checking that each trace stopped for the reported reason.
+
 The screen also checks JSON in text, including quoted examples, object keys,
 nested strings and examples surrounded by annotations. It leaves accepted
 source bytes unchanged. Ordinary quotations and citations can pass. Duplicate
