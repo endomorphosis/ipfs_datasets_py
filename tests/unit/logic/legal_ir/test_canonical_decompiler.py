@@ -716,20 +716,20 @@ def test_opaque_subject_to_cannot_add_a_separate_condition(
     )
     compiler = TypedDeonticCanonicalCompiler()
     rebuilt = compiler.compile(CompilerRequest(surface, "scope", vocabulary))
+    loss = None
     if conditions or exceptions:
-        # A nested subject-to clause now fails strict projection. The old
-        # projected shape remains observable only in explicit partial mode.
+        loss = "typed_deontic.overlapping_qualifiers"
+    elif facet == "action":
+        # The selected predicate also changes the complete authored action.
+        loss = "typed_deontic.unrepresented_predicate_surface"
+    if loss is not None:
         assert rebuilt.status is OperationStatus.ABSTAINED
         assert rebuilt.canonical_ir is None
-        assert [item.code for item in rebuilt.unsupported_semantics] == [
-            "typed_deontic.overlapping_qualifiers",
-        ]
+        assert [item.code for item in rebuilt.unsupported_semantics] == [loss]
         rebuilt = compiler.compile(CompilerRequest(
             surface, "partial-scope", vocabulary, allow_explicit_partial=True,
         ))
-        assert [item.code for item in rebuilt.unsupported_semantics] == [
-            "typed_deontic.overlapping_qualifiers",
-        ]
+        assert [item.code for item in rebuilt.unsupported_semantics] == [loss]
     assert rebuilt.status is OperationStatus.SUCCESS
     assert len(rebuilt.canonical_ir.rules) == 1
     assert rebuilt.canonical_ir.rules[0].conditions == tuple(sorted({"consent", *conditions}))

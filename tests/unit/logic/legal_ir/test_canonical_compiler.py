@@ -1531,11 +1531,6 @@ def test_partial_projection_keeps_independent_norm_after_predicate_coordination_
             _vocabulary(qualifiers=("the_trustee_approves_the_lender", "the_lender_approves_the_trustee")),
             "conditions", ("the_lender_approves_the_trustee",), id="other-explicit-role-order",
         ),
-        pytest.param(
-            "The agency shall submit backup report.",
-            _vocabulary(actors=("agency_b", "agency_a")),
-            "actor", "agency_a", id="historical-fuzzy-tie",
-        ),
     ],
 )
 def test_compiler_prefers_complete_ordered_surface_over_lexical_tie(
@@ -1909,3 +1904,107 @@ def test_complete_whether_or_not_reporting_object_remains_literal():
     assert result.status is OperationStatus.SUCCESS
     assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "report", object_atom),)
     assert not result.unsupported_semantics
+
+
+@pytest.mark.parametrize(("source", "vocabulary", "issue"), [
+    ("The county agency must file notice.", _vocabulary(actors=("federal_agency",)), "actor"),
+    ("The designated clerk must file notice.", _vocabulary(actors=("clerk",)), "actor"),
+    ("The agency must file notice.", _vocabulary(actors=("agency_b", "agency_a")), "actor"),
+    ("Each agency must file notice.", _vocabulary(), "actor"),
+    ("Every agency must file notice.", _vocabulary(), "actor"),
+    ("The agency must file a final notice.", _vocabulary(objects=("draft_notice",)), "predicate"),
+    ("The agency must file notice in Oregon.", _vocabulary(), "predicate"),
+    ("The agency must file notice only once.", _vocabulary(), "predicate"),
+    ("The agency must file notice every month.", _vocabulary(), "predicate"),
+    ("The agency must file notice in triplicate.", _vocabulary(), "predicate"),
+    ("The agency must file notice in writing.", _vocabulary(), "predicate"),
+    ("The agency must send notice.", _vocabulary(actions=("file_notice",)), "predicate"),
+    ("The agency must sign and send notice.", _vocabulary(actions=("sign",)), "predicate"),
+])
+def test_core_role_loss_requires_an_explicit_partial_disposition(source, vocabulary, issue):
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    assert [item.code for item in strict.unsupported_semantics] == [
+        f"typed_deontic.unrepresented_{issue}_surface",
+    ]
+    explicit = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert explicit.status is OperationStatus.SUCCESS
+    assert explicit.canonical_ir is not None
+    assert [item.code for item in explicit.unsupported_semantics] == [
+        f"typed_deontic.unrepresented_{issue}_surface",
+    ]
+    assert explicit.unsupported_semantics[0].disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+    item = explicit.unsupported_semantics[0]
+    assert explicit.source_map[0].source_cid == item.source_cid
+    assert source[item.start:item.end].rstrip(".") == source.rstrip(".")
+
+
+@pytest.mark.parametrize(("source", "vocabulary", "actor", "action", "object_atom"), [
+    ("Each agency must file notice.", _vocabulary(actors=("each_agency",)),
+     "each_agency", "file", "notice"),
+    ("The agency must file notice.", _vocabulary(actors=("the_agency",)),
+     "the_agency", "file", "notice"),
+    ("The agency must file a final notice.", _vocabulary(objects=("final_notice",)),
+     "agency", "file", "final_notice"),
+    ('The agency must file the "Notice and Submit Backup Report".',
+     _vocabulary(objects=("notice_and_submit_backup_report",)),
+     "agency", "file", "notice_and_submit_backup_report"),
+    ("The agency must apply for a permit.", _vocabulary(actions=("apply_for",), objects=("permit",)),
+     "agency", "apply_for", "permit"),
+    ("The agency must file notice every month.", _vocabulary(objects=("notice_every_month",)),
+     "agency", "file", "notice_every_month"),
+])
+def test_core_role_surface_retains_exact_atoms_and_controlled_spacing(
+        source, vocabulary, actor, action, object_atom):
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert not result.unsupported_semantics
+    assert result.canonical_ir.rules == (CanonicalRule("O", actor, action, object_atom),)
+
+
+def test_source_bound_quote_cannot_be_replaced_by_its_parser_cut():
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        'The clerk may file a notice titled "Only if".',
+        vocabulary=_vocabulary(actors=("clerk",), objects=('a notice titled "only',)),
+    ))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_predicate_surface",
+    ]
+
+
+def test_incomplete_quoted_title_cannot_be_completed_from_vocabulary():
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        'The agency may file a notice titled "Only if.',
+        vocabulary=_vocabulary(objects=('a notice titled "only if"',)),
+    ))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_predicate_surface",
+    ]
+
+
+def test_partial_actor_substitution_cannot_receive_a_recompilation_receipt():
+    from ipfs_datasets_py.logic.bridge.recompilation import evaluate_semantic_recompilation_gate
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTrip
+
+    request = _request(
+        "The county agency must file notice.",
+        vocabulary=_vocabulary(actors=("federal_agency",)),
+        allow_explicit_partial=True,
+    )
+    cycle = CanonicalSemanticRoundTrip().run(request)
+    assert cycle.status is OperationStatus.SUCCESS
+    assert cycle.l1_result.canonical_ir == cycle.l2_result.canonical_ir
+    assert [item.code for item in cycle.l1_result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_actor_surface",
+    ]
+
+    gate = evaluate_semantic_recompilation_gate(cycle)
+    assert not gate.admitted
+    assert gate.status is OperationStatus.ABSTAINED and gate.receipt is None
+    assert gate.declared_loss == ("partially_compiled_semantics",)

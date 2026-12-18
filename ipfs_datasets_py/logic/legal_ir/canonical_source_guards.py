@@ -71,12 +71,13 @@ def _participant_identity(text: str) -> str | None:
     return " ".join(words)
 
 
-def _quoted_mask(text: str) -> bytearray:
+def _quoted_mask(text: str, *, include_unclosed: bool = True) -> bytearray:
     """Mask quoted spans without treating in-word apostrophes as delimiters.
 
     Ignoring a quoted pattern prevents metalinguistic examples becoming actor
     diagnoses. An unmatched opening quote is conservatively masked to the end;
     this helper does not attest that quotations themselves are well formed.
+    Use include_unclosed=False when a complete quoted span is required.
     """
     mask = bytearray(len(text))
     closing, start = None, None
@@ -94,7 +95,7 @@ def _quoted_mask(text: str) -> bytearray:
                 closing, start = None, None
         elif character in pairs and (character != "'" or not before.isalnum()):
             closing, start = pairs[character], index
-    if closing is not None:
+    if closing is not None and include_unclosed:
         mask[start:] = b"\x01" * (len(text) - start)
     return mask
 
