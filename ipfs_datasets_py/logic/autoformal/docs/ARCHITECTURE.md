@@ -1317,6 +1317,29 @@ preparation, root and scheduler policy checks, admission and cleanup.
 A saved selection conveys no lease, budget renewal or permission to
 run a model. See [worker setup](HANDOFF.md#reuse-an-approved-validation-binding-after-a-restart).
 
+## Check complete Lake fixtures
+
+For LIR-13 and LIR-14, the [Lake probe](../lake_probe.py) checks a batch
+only when every submitted rule can be rendered within the byte limit.
+The [statute and term renderer](../lean_units.py) keeps complete source
+bytes for the selected entries. An entry limit leaves an explicit list
+of omitted IDs. The [span cache](../span_cache.py) records that overflow
+and withholds the check. A later complete request can use the same text
+and still needs a check. Entries skipped by the term budget also remain
+eligible for a later pass.
+
+The probe screens the fixture text conservatively before dispatch. The
+build result uses the entire output and an exact target name. Only the log
+excerpt is shortened. Preserve the full generated text when comparing an
+autoencoder response with a source fragment. A trailing exception can
+change the comparison.
+
+The indexed span status and the seal flag must agree before exporting a
+checkpoint. Census completion writes both together and clears the completed
+claim. Reopen a saved database and compare the Parquet and database views
+when checking progress across agents. A span seal records the compiler
+result. Legal review and the kernel evidence below are separate decisions.
+
 ## Current Lean verifier profile
 
 New proof receipts and cache reuse require `lean-kernel-verification/v8`.

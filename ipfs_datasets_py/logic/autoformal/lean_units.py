@@ -2,15 +2,22 @@
 
 Each file is a self-contained ``lake build Legal`` package. A successful
 build locks the identity fingerprint of the statute or term. That is not a
-legal admit and not a proof of the clause. Imports, sorry, admit, and axiom
-are refused.
+legal admit and not a proof of the clause. Imports, sorry, admit, axiom,
+sorryAx, unsafe, constant, and the kernel's unsupported command forms are
+refused before Lake runs.
 """
 from __future__ import annotations
 
 import hashlib
 from typing import Any, Callable, Mapping, Sequence
 
-from .lake_probe import MAX_SOURCE, _MODALITY_CODE, lake_check, pattern_from_rule, render_norm
+from .lake_probe import (
+    _MODALITY_CODE,
+    check_rendered_source,
+    pattern_from_rule,
+    render_norm,
+    source_refusal,
+)
 
 
 KIND_CODE = {
@@ -79,12 +86,7 @@ def render_statute_lean(
             pattern = pattern_from_rule(rule)
             if pattern is not None:
                 lines.append(render_norm(pattern, suffix=str(index)).rstrip())
-    source = "\n".join(lines) + "\n"
-    if len(source.encode("utf-8")) > MAX_SOURCE:
-        source = source.encode("utf-8")[: MAX_SOURCE - 1].decode("utf-8", errors="ignore")
-        if not source.endswith("\n"):
-            source += "\n"
-    return source
+    return "\n".join(lines) + "\n"
 
 
 def _mappings(clauses: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
@@ -150,29 +152,10 @@ def lake_receipt(
     verify: bool = False,
     check: Callable[[str], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Reuse a stored Lake result when the source hash is unchanged."""
+    """Reuse an actual result for the same complete, currently permitted unit."""
 
     digest = _sha(source)
-    if isinstance(previous, Mapping) and str(previous.get("source_sha256") or "") == digest:
-        return {
-            "admitted": False,
-            "checked": False,
-            "formalized": False,
-            "lake_error": str(previous.get("lake_error") or ""),
-            "lake_ok": bool(previous.get("lake_ok")),
-            "source_sha256": digest,
-        }
-    if verify:
-        probed = probe_lean_source(source, check=check)
-        return {
-            "admitted": False,
-            "checked": True,
-            "formalized": False,
-            "lake_error": str(probed.get("error") or ""),
-            "lake_ok": bool(probed.get("lake_ok")),
-            "source_sha256": digest,
-        }
-    return {
+    result = {
         "admitted": False,
         "checked": False,
         "formalized": False,
@@ -180,6 +163,23 @@ def lake_receipt(
         "lake_ok": False,
         "source_sha256": digest,
     }
+    refusal = source_refusal(source)
+    if refusal:
+        result["lake_error"] = refusal
+        return result
+    if isinstance(previous, Mapping) and previous.get("source_sha256") == digest:
+        error = str(previous.get("lake_error") or "")
+        if error not in {"lake_not_run", "lean_unit_overflow"}:
+            result.update(lake_ok=previous.get("lake_ok") is True and not error, lake_error=error)
+            return result
+    if verify:
+        probed = probe_lean_source(source, check=check)
+        result.update(
+            checked=True,
+            lake_ok=probed["lake_ok"],
+            lake_error=str(probed.get("error") or ""),
+        )
+    return result
 
 
 def render_term_lean(
@@ -213,12 +213,7 @@ def render_term_lean(
         lines.append(f"theorem usedStatuteDefined{index} : usedStatute{index} = {fp} := by")
         lines.append(f"  unfold usedStatute{index}")
         lines.append("  decide")
-    source = "\n".join(lines) + "\n"
-    if len(source.encode("utf-8")) > MAX_SOURCE:
-        source = source.encode("utf-8")[: MAX_SOURCE - 1].decode("utf-8", errors="ignore")
-        if not source.endswith("\n"):
-            source += "\n"
-    return source
+    return "\n".join(lines) + "\n"
 
 
 def probe_lean_source(
@@ -228,8 +223,6 @@ def probe_lean_source(
 ) -> dict[str, Any]:
     """Run ``lake build Legal`` on one unit. Not an admit."""
 
-    probed = dict((check or lake_check)(source))
-    probed["admitted"] = False
-    probed["formalized"] = False
+    probed = check_rendered_source(source, check=check)
     probed["source_sha256"] = _sha(source)
     return probed

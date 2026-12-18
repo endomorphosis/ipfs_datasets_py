@@ -1,7 +1,10 @@
 """Lake probe reports lake build Legal errors without admitting."""
 from __future__ import annotations
 
+import pytest
+
 from ipfs_datasets_py.logic.autoformal.lake_probe import (
+    MAX_SOURCE,
     lake_check,
     pattern_from_fixture,
     pattern_from_rule,
@@ -33,6 +36,233 @@ def test_probe_reports_injected_lake_errors_without_admitting() -> None:
     assert receipt["theorem_count"] == 1
     assert receipt["admitted"] is False
     assert receipt["formalized"] is False
+
+
+@pytest.mark.parametrize("source", [
+    "theorem t : False := (sorry)\n",
+    "theorem t : False := by exact (sorry)\n",
+    "theorem t : False := sorry;\n",
+    "theorem t : False := sorryAx\n",
+    "theorem t : False := (sorryAx False)\n",
+    "theorem t : False := (admit)\n",
+    "axiom t : False\n",
+    "theorem t : True := by sorry\n",
+    "unsafe def foo : Nat := 0\n",
+    "constant t : False\n",
+    "-- note\nunsafe def foo : Nat := 0\n",
+    "theorem t : False := (unsafe)\n",
+])
+def test_incomplete_lean_tokens_are_refused_before_lake(source: str, monkeypatch) -> None:
+    from ipfs_datasets_py.logic.autoformal import lake_probe
+
+    monkeypatch.setattr(lake_probe, "lake_executable", lambda: pytest.fail("unexpected Lake lookup"))
+    receipt = lake_check(source)
+    assert receipt == {
+        "lake_ok": False,
+        "error": "sorry_or_axiom",
+        "log": "",
+        "admitted": False,
+        "formalized": False,
+    }
+
+
+@pytest.mark.parametrize("source", [
+    "def notsorry : Nat := 0\n",
+    "def axiomCount : Nat := 0\n",
+    "def admission : Nat := 0\n",
+    "def important : Nat := 0\n",
+    "def unsafely : Nat := 0\n",
+    "def constantCount : Nat := 0\n",
+    "def locally : Nat := 0\n",
+    "def opening : Nat := 0\n",
+    "def instanceCount : Nat := 0\n",
+    "def notationId : Nat := 0\n",
+])
+def test_identifier_substrings_are_not_incomplete_tokens(source: str, monkeypatch) -> None:
+    from ipfs_datasets_py.logic.autoformal import lake_probe
+
+    monkeypatch.setattr(lake_probe, "lake_executable", lambda: None)
+    assert lake_check(source)["error"] == "lake_not_on_path"
+
+
+@pytest.mark.parametrize("source", [
+    "import Init\n",
+    "import\tInit\n",
+    "-- note\nimport Init\n",
+    "-- note\nimport\tInit\n",
+    "-- note\nimport\nInit\n",
+])
+def test_import_tokens_are_refused_before_lake(source: str, monkeypatch) -> None:
+    from ipfs_datasets_py.logic.autoformal import lake_probe
+
+    monkeypatch.setattr(lake_probe, "lake_executable", lambda: pytest.fail("unexpected Lake lookup"))
+    receipt = lake_check(source)
+    assert receipt == {
+        "lake_ok": False,
+        "error": "imports_refused",
+        "log": "",
+        "admitted": False,
+        "formalized": False,
+    }
+
+
+def test_a_refused_source_is_not_written_and_an_accepted_source_is(monkeypatch) -> None:
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    from ipfs_datasets_py.logic.autoformal import lake_probe
+
+    calls = {"n": 0}
+
+    def fake_run(cmd, cwd=None, **kwargs):
+        if cwd is None:
+            return subprocess.CompletedProcess(cmd, 0, stdout="Lean (version 4.26.0)\n", stderr="")
+        calls["n"] += 1
+        legal = Path(cwd).joinpath("Legal.lean").read_text(encoding="utf-8")
+        calls["text"] = legal
+        calls["cmd"] = list(cmd)
+        shutil.rmtree(cwd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="Built Legal\n", stderr="")
+
+    monkeypatch.setattr(lake_probe, "lake_executable", lambda: "/usr/bin/lake")
+    monkeypatch.setattr(lake_probe.subprocess, "run", fake_run)
+    refused = lake_check("theorem t : False := sorry\n")
+    assert calls["n"] == 0
+    assert refused["lake_ok"] is False
+    assert refused["error"] == "sorry_or_axiom"
+    assert refused["admitted"] is False
+    receipt = lake_check("\n  theorem boundary : True := trivial\n")
+    assert calls["n"] == 1
+    assert calls["text"] == "theorem boundary : True := trivial\n"
+    assert calls["cmd"][1:] == ["build", "Legal"]
+    assert receipt["lake_ok"] is True
+    assert receipt["admitted"] is False
+    assert receipt["formalized"] is False
+
+
+@pytest.mark.parametrize("source", [
+    "#eval IO.println 1\n",
+    "run_cmd check\n",
+    "set_option autoImplicit true\n",
+    "initialize def boot : Nat := 0\n",
+    "-- note\n#eval 1\n",
+    "@[inline] def f : Nat := 0\n",
+])
+def test_unsupported_lean_commands_are_refused_before_lake(source: str, monkeypatch) -> None:
+    from ipfs_datasets_py.logic.autoformal import lake_probe
+
+    monkeypatch.setattr(lake_probe, "lake_executable", lambda: pytest.fail("unexpected Lake lookup"))
+    receipt = lake_check(source)
+    assert receipt == {
+        "lake_ok": False,
+        "error": "unsupported_lean",
+        "log": "",
+        "admitted": False,
+        "formalized": False,
+    }
+
+
+def _norm(index: int) -> dict[str, str]:
+    return {"modality": "obligation", "actor": "Agency", "action": f"make{index}", "object": "records"}
+
+
+def test_norm_batch_overflow_is_not_a_partial_lake_success() -> None:
+    piece = render_norm(pattern_from_rule(_norm(0)), suffix="0")
+    width = max(1, len(piece.encode("utf-8")))
+    rules = [_norm(index) for index in range((MAX_SOURCE // width) + 2)]
+
+    def check(_source: str) -> dict:
+        raise AssertionError("partial batch must not reach lake")
+
+    receipt = probe_census_rules(rules, check=check)
+    assert receipt == {
+        "admitted": False,
+        "formalized": False,
+        "lake_ok": False,
+        "error": "source_too_large",
+        "log": "",
+        "theorem_count": 0,
+        "target": "Legal",
+    }
+
+
+def test_unrenderable_rule_blocks_the_norm_batch() -> None:
+    rules = [_norm(0), {"modality": "penalty", "actor": "Agency", "action": "fine", "object": "records"}]
+
+    def check(_source: str) -> dict:
+        raise AssertionError("dropped rule must not leave a successful subset")
+
+    receipt = probe_census_rules(rules, check=check)
+    assert receipt["lake_ok"] is False
+    assert receipt["error"] == "unrenderable_rule"
+    assert receipt["theorem_count"] == 0
+    assert receipt["admitted"] is False
+    assert receipt["formalized"] is False
+    assert receipt["log"] == ""
+
+
+def test_two_norms_still_reach_the_injected_check(monkeypatch) -> None:
+    seen: dict[str, str] = {}
+
+    def check(source: str) -> dict:
+        seen["source"] = source
+        return {"lake_ok": True, "error": "", "log": "stub", "admitted": True, "formalized": True}
+
+    receipt = probe_census_rules([_norm(0), _norm(1)], check=check)
+    assert receipt["theorem_count"] == 2
+    assert receipt["lake_ok"] is True
+    assert receipt["admitted"] is False
+    assert receipt["formalized"] is False
+    assert "theorem normBoundary0" in seen["source"]
+    assert "theorem normBoundary1" in seen["source"]
+    from ipfs_datasets_py.logic.autoformal import lake_probe
+
+    monkeypatch.setattr(lake_probe, "lake_executable", lambda: None)
+    assert lake_check(seen["source"])["error"] == "lake_not_on_path"
+
+
+def test_logic_batch_does_not_drop_an_unknown_modality() -> None:
+    from ipfs_datasets_py.logic.autoformal.family_supervision import lake_build_projection
+
+    projection = {
+        "rules": [_norm(0), {"modality": "mystery", "actor": "Agency", "action": "make", "object": "records"}],
+        "stitch_rules": [{"modality": "Frame", "actor": "", "action": "slot", "object": ""}],
+    }
+
+    def check(_source: str) -> dict:
+        raise AssertionError("must not probe a subset")
+
+    receipt = lake_build_projection(projection, check=check)
+    assert receipt["error"] == "unrenderable_rule"
+    assert receipt["lake_ok"] is False
+    assert receipt["theorem_count"] == 0
+    assert receipt["admitted"] is False
+    assert receipt["formalized"] is False
+
+
+def test_one_frame_fixture_still_reaches_the_injected_check(monkeypatch) -> None:
+    from ipfs_datasets_py.logic.autoformal.family_supervision import lake_build_projection
+
+    seen: dict[str, str] = {}
+
+    def check(source: str) -> dict:
+        seen["source"] = source
+        return {"lake_ok": True, "error": "", "log": "stub", "admitted": True, "formalized": True}
+
+    receipt = lake_build_projection(
+        {"rules": [], "stitch_rules": [{"modality": "Frame", "actor": "", "action": "slot", "object": ""}]},
+        check=check,
+    )
+    assert receipt["theorem_count"] == 1
+    assert receipt["lake_ok"] is True
+    assert receipt["admitted"] is False
+    assert receipt["formalized"] is False
+    assert "theorem fixtureBoundary0" in seen["source"]
+    from ipfs_datasets_py.logic.autoformal import lake_probe
+
+    monkeypatch.setattr(lake_probe, "lake_executable", lambda: None)
+    assert lake_check(seen["source"])["error"] == "lake_not_on_path"
 
 
 def test_belief_knowledge_and_actorless_prohibition_are_definitional_fixtures() -> None:
@@ -128,3 +358,50 @@ def test_loop_logs_census_spans_and_lake_errors(tmp_path) -> None:
     census = (tmp_path / "loop.todo.census.json").read_text(encoding="utf-8")
     assert "unknown identifier" in census
     assert "census_spans" in census
+
+
+@pytest.mark.parametrize("report", [
+    {"lake_ok": "false"}, {"lake_ok": 1}, {"lake_ok": True, "error": "build_failed"},
+    {"lake_ok": True, "returncode": 1}, {"log": "not checked"},
+])
+@pytest.mark.parametrize("route", ["norm", "projection", "unit"])
+def test_probe_needs_a_consistent_success_observation(route, report):
+    from ipfs_datasets_py.logic.autoformal.family_supervision import lake_build_projection
+    from ipfs_datasets_py.logic.autoformal.lean_units import probe_lean_source
+
+    def check(_):
+        return {**report, "formalized": True, "admitted": True}
+
+    if route == "norm":
+        result = probe_census_rules([_norm(0)], check=check)
+    elif route == "projection":
+        result = lake_build_projection({"rules": [_norm(0)]}, check=check)
+    else:
+        result = probe_lean_source(render_norm(pattern_from_rule(_norm(0))), check=check)
+    assert result["lake_ok"] is False
+    assert result["error"]
+    assert result["admitted"] is result["formalized"] is False
+
+
+@pytest.mark.parametrize("first, last, expected", [
+    ("error: Legal.lean:1:0: rejected", "Built Legal", False),
+    ("Built Legal", "build complete", True),
+    ("no result", "Built LegalExtra", False),
+])
+def test_probe_uses_complete_output_before_bounding_the_log(monkeypatch, tmp_path, first, last, expected):
+    import subprocess
+    from ipfs_datasets_py.logic.autoformal import lake_probe
+
+    def run(cmd, **kwargs):
+        output = first + "\n" + "x" * 9000 + "\n" + last + "\n"
+        return subprocess.CompletedProcess(cmd, 0, stdout=output, stderr="")
+
+    monkeypatch.setattr(lake_probe, "lake_executable", lambda: "/fixture/lake")
+    monkeypatch.setattr(lake_probe, "_lean_toolchain", lambda: "fixture")
+    monkeypatch.setattr(lake_probe.tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(lake_probe.subprocess, "run", run)
+    result = lake_check("theorem t : True := trivial")
+    assert result["lake_ok"] is expected
+    assert len(result["log"]) <= 8000
+    if first.startswith("error:"):
+        assert first in result["error"]

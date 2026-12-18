@@ -1957,13 +1957,22 @@ class SpanCache:
         text = str(row.get("text") or row.get("source_text") or "")
         decompiled = str(row.get("decompiled") or "")
         rule = dict(row.get("rule") or {}) if isinstance(row.get("rule"), Mapping) else {}
+        # DuckDB 1.4.3 can omit secondary-index columns from OR REPLACE.
+        # Update the indexed status together with the payload and seal.
         self._db.execute(
             """
-            INSERT OR REPLACE INTO span_cache (
+            INSERT INTO span_cache (
                 source_span_id, source_sha256, legal_id, source_text, decompiled,
                 reason, status, sealed, code_identity, rule_json, path_hashes,
                 admitted, formalized
             ) VALUES (?, ?, ?, ?, ?, '', 'sealed', TRUE, ?, ?, ?, FALSE, FALSE)
+            ON CONFLICT (source_span_id) DO UPDATE SET
+                source_sha256 = excluded.source_sha256, legal_id = excluded.legal_id,
+                source_text = excluded.source_text, decompiled = excluded.decompiled,
+                reason = '', status = 'sealed', sealed = TRUE,
+                code_identity = excluded.code_identity, rule_json = excluded.rule_json,
+                path_hashes = excluded.path_hashes, claim_worker = '', claim_token = '',
+                admitted = FALSE, formalized = FALSE
             """,
             [
                 span_id,
@@ -2370,25 +2379,30 @@ class SpanCache:
         verify: bool = True,
         max_term_checks: int = 8,
     ) -> dict[str, Any]:
-        """Render per-statute and per-term Lean files. Lake-check changed sources."""
+        """Check complete statute and term files and retain omitted identifiers."""
 
-        from .lean_units import probe_lean_source, render_statute_lean, render_term_lean
+        from .lean_units import lake_receipt, statute_lean_unit, term_lean_unit
+
+        def observe(unit, previous, *, enabled):
+            if unit["overflow_ids"]:
+                return False, "lean_unit_overflow", False
+            saved = None
+            if previous:
+                saved = dict(source_sha256=previous[0], lake_ok=previous[1], lake_error=previous[2])
+            result = lake_receipt(unit["lean"], saved, verify=enabled, check=check)
+            return result["lake_ok"], result["lake_error"], result["checked"]
 
         statutes = []
         terms = []
         for legal_id, clauses in self.statute_groups().items():
-            source = render_statute_lean(legal_id, clauses)
-            digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+            unit = statute_lean_unit(legal_id, clauses)
+            source = unit["lean"]
+            digest = unit["source_sha256"]
             previous = self._db.execute(
                 "SELECT source_sha256, lake_ok, lake_error FROM lean_statutes WHERE legal_id = ?",
                 [legal_id],
             ).fetchone()
-            lake_ok = bool(previous[1]) if previous and previous[0] == digest else False
-            lake_error = str(previous[2] or "") if previous and previous[0] == digest else "lake_not_run"
-            if verify and (not previous or previous[0] != digest):
-                probed = probe_lean_source(source, check=check)
-                lake_ok = bool(probed.get("lake_ok"))
-                lake_error = str(probed.get("error") or "")
+            lake_ok, lake_error, _ = observe(unit, previous, enabled=verify)
             self._db.execute(
                 """
                 INSERT OR REPLACE INTO lean_statutes (
@@ -2396,35 +2410,37 @@ class SpanCache:
                     clause_count, admitted, formalized
                 ) VALUES (?, ?, ?, ?, ?, ?, FALSE, FALSE)
                 """,
-                [legal_id, source, digest, lake_ok, lake_error, len(clauses)],
+                [legal_id, source, digest, lake_ok, lake_error, unit["count"]],
             )
             statutes.append(
                 {
                     "admitted": False,
-                    "clause_count": len(clauses),
+                    "clause_count": unit["count"],
                     "formalized": False,
                     "lake_error": lake_error,
                     "lake_ok": lake_ok,
                     "legal_id": legal_id,
+                    "overflow_ids": list(unit["overflow_ids"]),
                 }
             )
         term_checks = 0
         for item in self.term_groups():
-            source = render_term_lean(
-                item["kind"], item["value"], statute_ids=item["statute_ids"]
+            unit = term_lean_unit(
+                item["kind"],
+                item["value"],
+                statute_ids=item["statute_ids"],
+                term_id=item["term_id"],
             )
-            digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+            source = unit["lean"]
+            digest = unit["source_sha256"]
             previous = self._db.execute(
                 "SELECT source_sha256, lake_ok, lake_error FROM lean_terms WHERE term_id = ?",
                 [item["term_id"]],
             ).fetchone()
-            lake_ok = bool(previous[1]) if previous and previous[0] == digest else False
-            lake_error = str(previous[2] or "") if previous and previous[0] == digest else "lake_not_run"
-            should_check = verify and (not previous or previous[0] != digest)
-            if should_check and term_checks < max_term_checks:
-                probed = probe_lean_source(source, check=check)
-                lake_ok = bool(probed.get("lake_ok"))
-                lake_error = str(probed.get("error") or "")
+            lake_ok, lake_error, checked = observe(
+                unit, previous, enabled=verify and term_checks < max_term_checks,
+            )
+            if checked:
                 term_checks += 1
             self._db.execute(
                 """
@@ -2441,7 +2457,7 @@ class SpanCache:
                     digest,
                     lake_ok,
                     lake_error,
-                    len(item["statute_ids"]),
+                    unit["count"],
                 ],
             )
             terms.append(
@@ -2451,7 +2467,8 @@ class SpanCache:
                     "kind": item["kind"],
                     "lake_error": lake_error,
                     "lake_ok": lake_ok,
-                    "statute_count": len(item["statute_ids"]),
+                    "overflow_ids": list(unit["overflow_ids"]),
+                    "statute_count": unit["count"],
                     "term_id": item["term_id"],
                     "value": item["value"],
                 }
