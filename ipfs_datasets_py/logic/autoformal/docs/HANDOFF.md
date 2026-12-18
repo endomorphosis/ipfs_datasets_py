@@ -1,5 +1,31 @@
 # Current handoff
 
+## Compare typed proof feedback on cloned state
+
+The research runner compares an untouched clone, verified typed feedback,
+and a control that exchanges the primary target distributions of one pair
+of distinct samples. All other targets stay fixed. The report retains the
+baseline gain and requires improvement over both controls and the existing
+guardrails before recording benefit. The research receipt grants no
+production write authority.
+
+The local qualification uses authored proof records and cloned state. It
+also checks the existing legacy controls and production write refusals.
+
+## Rebuild the normal V12 evaluation identity
+
+The parent verifier derives the held-out evaluation configuration and
+cache key from the original request, split, source and exposure records,
+matched checkpoint declarations, and checked generation output. It also
+checks the saved payload digest. Reissuing the outer artifact descriptor
+cannot replace those commitments or attach physical corpus evidence to
+a V12 request that selected no such evidence.
+
+The source-bound fixture uses a signed fictional query and an analytic
+decoder. It exercises five substituted identities. Statutory admission and model quality remain
+separate measurements.
+
+
 ## Replay physical corpus evidence in held-out scoring
 
 The reviewed evaluator can bind a physical V4 handoff to the exact review
@@ -11740,6 +11766,11 @@ at the same review clock. It checks the current signed assessment, source
 component, and occurrence, then records the typed input and corpus row
 hashes. Existing split and exposure checks apply. The signed fictional test
 keeps its training mask at zero. V5 retains its own staging checks.
+
+Reviewed norm admission treats checked corpus occurrence receipts and
+corpus training and evaluation handoffs as machine evidence. They may
+accompany signed reviews. Each obligation and selected definition or
+cross-reference still requires separate evidence of the review process.
 
 The source-bound Native corpus observer joins the live conditional build to
 the independently selected V4 graph and its verified local corpus rows.

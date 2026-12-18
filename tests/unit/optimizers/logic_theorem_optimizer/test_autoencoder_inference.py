@@ -5077,6 +5077,9 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
     from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import (
+        LegalIREvaluationCacheKey, stable_digest,
+    )
     from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_complete_case
     from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import _CompleteReviewedSGDBackend
     from tests.unit.optimizers.logic_theorem_optimizer.test_legal_span_consumer_binding import (
@@ -5230,6 +5233,44 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
 
     saved = {role: worker._parse_json(Path(reference["path"]).read_bytes())
              for role, reference in cycle["output_artifacts"].items()}
+    # Reissue the outer descriptor as well as internally consistent keys and
+    # seals. The original request and observed generation remain untouched.
+    accepted = []
+    for damage in ("cache-key", "payload-seal", "split", "output-commitment", "unselected-physical"):
+        tampered = deepcopy(cycle)
+
+        def change_identity(artifact):
+            if damage == "cache-key":
+                artifact["key"]["state_hash"] = "0" * 64
+                return
+            if damage == "payload-seal":
+                artifact["metadata"]["content_sha256"] = "0" * 64
+                return
+            payload = artifact["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+            configuration = payload["configuration"]
+            if damage == "split":
+                configuration["input_sha256s"]["split_manifest"] = "0" * 64
+            elif damage == "output-commitment":
+                configuration["producer_outputs_sha256"] = "0" * 64
+            else:
+                configuration["physical_corpus_handoff"] = {"sha256": "0" * 64, "receipt": {}}
+            key = artifact["key"]
+            artifact["key"] = LegalIREvaluationCacheKey.for_sample(
+                {"rows": rows}, compiler_commit=key["compiler_commit"], state_hash=key["state_hash"],
+                metric_schema=key["metric_schema"], configuration=configuration).to_dict()
+            artifact["metadata"]["content_sha256"] = stable_digest(payload)
+
+        try:
+            change_saved_output("evaluation", change_identity, tampered)
+            inference._check_reviewed_evaluation_outputs(tampered, request)
+        except ValueError as error:
+            assert "saved source-bound evaluation identity" in str(error), damage
+        else:
+            accepted.append(damage)
+        finally:
+            change_saved_output("evaluation", lambda artifact: artifact.update(saved["evaluation"]), deepcopy(cycle))
+    assert not accepted, f"saved evaluation accepted substituted identities: {accepted}"
+
     for damage, message in (
             ("unit", "v12 exact raw unit"),
             ("missing_tokens", "v12 exact raw unit"),

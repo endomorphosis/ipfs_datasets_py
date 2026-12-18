@@ -776,3 +776,175 @@ def test_zero_minimum_does_not_make_a_tied_control_a_win(control):
     )
     assert report.heldout_improvement > 0.0
     assert not report.production_writes_allowed
+
+
+def _typed_ablation_panel(views=("deontic.ir", "TDFOL.prover")):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackPartitionPolicy,
+        ProofFeedbackTrainingTarget,
+        build_legal_ir_proof_feedback_record,
+        proof_feedback_sample_digest,
+    )
+    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
+    from tests.unit.logic.legal_ir.test_proof_cache import _bound_feedback_fixture
+
+    first, holdout = _samples()
+    second = build_us_code_sample(
+        title="40", section="1034", text="An archivist shall deliver the report within ten days of the annual count.",
+    )
+    versions = _versions()
+    records, targets = [], {}
+    for index, (sample, view) in enumerate(zip((first, second), views, strict=True)):
+        sample, proof, obligation, context = _bound_feedback_fixture(sample, f"fictional-typed-ablation-{index}")
+        versions = replace(_versions(), checked_lean_toolchain_sha256=stable_digest(context["toolchain"]))
+        receipt, = proof.theorem_receipt_results(
+            expected_context=context, obligation_id=obligation.obligation_id,
+        )
+        target = ProofFeedbackTrainingTarget(
+            sample_id=sample.sample_id,
+            sample_sha256=proof_feedback_sample_digest(sample),
+            obligation_id=obligation.obligation_id,
+            obligation_type="fictional_matched_control",
+            legal_ir_view=view,
+            formal_obligation_sha256=obligation.digest,
+            reviewed_target_sha256=context["interpretation_digest"],
+            dependency_manifest_sha256=stable_digest(context["dependency_versions"]),
+            current_sample=sample,
+            legal_proof_record=proof,
+            expected_artifact_digest=proof.artifact_digest,
+            expected_legal_proof_digest=proof.content_digest,
+            expected_proof_receipt_digest=receipt.digest,
+            expected_proof_context=context,
+        )
+        record = build_legal_ir_proof_feedback_record(
+            obligation, training_target=target, versions=versions,
+            partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=0.0),
+        )
+        target = replace(target, expected_feedback_record_id=record.record_id)
+        assert record.positive and target.matches(record)
+        targets[target.obligation_id] = target
+        records.append(record)
+    return (first, second), holdout, records, targets, versions
+
+
+def test_matched_typed_ablation_changes_only_primary_target_distribution():
+    train, holdout, records, targets, versions = _typed_ablation_panel()
+    original_records = tuple(record.to_dict() for record in records)
+    checkpoints = {}
+
+    def inspect_checkpoint(autoencoder, samples, arm, repeat_index):
+        checkpoints[arm] = autoencoder.state.to_dict()
+        metric_arm = VERIFIED_LEANSTRAL_HAMMER_ARM if arm == "verified_typed" else arm
+        return _evaluator(autoencoder, samples, metric_arm, repeat_index)
+
+    autoencoder = AdaptiveModalAutoencoder()
+    before = autoencoder.state.to_dict()
+    report = run_proof_feedback_ablation(
+        autoencoder, train, [holdout], proof_feedback=[records[0], records[1].to_dict()],
+        current_proof_targets=targets, expected_versions=versions,
+        config=ProofFeedbackAblationConfig(repeat_count=1), metric_evaluator=inspect_checkpoint,
+    )
+    candidate = checkpoints["verified_typed"]
+    control = checkpoints[SHUFFLED_LABEL_CONTROL_ARM]
+    ids = [record.record_id for record in records]
+    assert candidate["applied_leanstral_guidance_ids"] == control["applied_leanstral_guidance_ids"] == ids
+    assert candidate["applied_proof_feedback_ids"] == control["applied_proof_feedback_ids"] == ids
+    assert candidate["proof_auxiliary_head_logits"] == control["proof_auxiliary_head_logits"]
+    assert candidate["feature_legal_ir_view_logits"] != control["feature_legal_ir_view_logits"]
+    assert candidate["legal_ir_view_logits"] != checkpoints[NO_FEEDBACK_ARM]["legal_ir_view_logits"]
+    assert not report.production_weight_writes_allowed
+    assert report.heldout_benefit and report.to_trusted_feedback_ablation_evidence().heldout_benefit
+    assert report.block_reasons == ("typed_ablation_research_only",)
+    assert report.to_dict()["typed_control_donors"] == {ids[0]: ids[1], ids[1]: ids[0]}
+    assert report.trial["typed_control_scope"] == "one_pair_swap_with_other_targets_fixed"
+    assert report.to_dict()["arms"] == [NO_FEEDBACK_ARM, "verified_typed", SHUFFLED_LABEL_CONTROL_ARM]
+    assert tuple(record.to_dict() for record in records) == original_records
+    assert autoencoder.state.to_dict() == before
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_learned_guidance import (
+        TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION,
+    )
+
+    offered = replace(
+        report.to_trusted_feedback_ablation_evidence(),
+        schema_version=TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION, block_reasons=(),
+    )
+    assert offered.production_writes_allowed
+    trainer = TrustedFeedbackTrainer(
+        autoencoder, expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+    )
+    payloads = (
+        offered.to_dict(),
+        offered.to_dict() | {"ablation_id": "fixture-legacy-id", "report_schema_version": report.report_schema_version},
+    )
+    for payload in payloads:
+        update = trainer.train(
+            records, {sample.sample_id: sample for sample in train},
+            current_proof_targets=targets, ablation_evidence=payload,
+        )
+        assert update.block_reasons == {"heldout_ablation_not_passed": 2}
+    assert autoencoder.state.to_dict() == before
+
+
+@pytest.mark.parametrize(("view", "message"), [
+    ("TDFOL.prover", "requires distinct primary targets"),
+    ("TDFOL.native", "has no primary optimization target"),
+])
+def test_matched_typed_ablation_refuses_unmatched_views_before_cloning(view, message, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import proof_feedback_ablation
+
+    train, holdout, records, targets, versions = _typed_ablation_panel((view, view))
+
+    def fail_before_clone(*args, **kwargs):
+        pytest.fail("ineligible matched control reached baseline capture")
+
+    monkeypatch.setattr(proof_feedback_ablation, "_capture_ablation_baseline", fail_before_clone)
+    with pytest.raises(ValueError, match=message):
+        run_proof_feedback_ablation(
+            AdaptiveModalAutoencoder(), train, [holdout], proof_feedback=records,
+            current_proof_targets=targets, expected_versions=versions,
+        )
+
+
+def test_matched_typed_ablation_distinguishes_baseline_gain_from_control_benefit():
+    train, holdout, records, targets, versions = _typed_ablation_panel()
+
+    def evaluate(model, samples, arm, repeat):
+        metric_arm = NO_FEEDBACK_ARM if arm == NO_FEEDBACK_ARM else VERIFIED_LEANSTRAL_HAMMER_ARM
+        return _evaluator(model, samples, metric_arm, repeat)
+
+    report = run_proof_feedback_ablation(
+        AdaptiveModalAutoencoder(), train, [holdout], proof_feedback=records,
+        current_proof_targets=targets, expected_versions=versions,
+        config=ProofFeedbackAblationConfig(repeat_count=1), metric_evaluator=evaluate,
+    )
+    assert report.heldout_improvement > 0
+    assert "verified_feedback_not_better_than_shuffled_control" in report.block_reasons
+    assert not report.heldout_benefit
+    evidence = report.to_trusted_feedback_ablation_evidence()
+    assert evidence.heldout_improvement == report.heldout_improvement
+    assert not evidence.heldout_benefit
+    assert not evidence.production_writes_allowed
+
+
+def test_matched_typed_ablation_does_not_train_shuffled_arm_with_rejected_donor():
+    train, holdout, records, targets, versions = _typed_ablation_panel()
+    obligation = records[0].obligation_id
+    targets[obligation] = replace(targets[obligation], expected_feedback_record_id=records[1].record_id)
+
+    def evaluate(model, samples, arm, repeat):
+        return _evaluator(model, samples, VERIFIED_LEANSTRAL_HAMMER_ARM if arm == "verified_typed" else arm, repeat)
+
+    model = AdaptiveModalAutoencoder()
+    before = model.state.to_dict()
+    report = run_proof_feedback_ablation(
+        model, train, [holdout], proof_feedback=records,
+        current_proof_targets=targets, expected_versions=versions,
+        config=ProofFeedbackAblationConfig(repeat_count=1), metric_evaluator=evaluate,
+    )
+    arms = {arm.arm: arm for arm in report.arm_results}
+    assert arms["verified_typed"].training_report["applied_feedback_ids"] == [records[1].record_id]
+    assert arms[SHUFFLED_LABEL_CONTROL_ARM].training_report == {}
+    assert "typed_feedback_updates_not_matched" in report.block_reasons
+    assert not report.heldout_benefit
+    assert model.state.to_dict() == before
