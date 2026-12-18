@@ -2032,6 +2032,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
     if _source_bound:
         from . import corpus_source_bindings
         modules += (corpus_source_bindings,)
+        source_openings = corpus_source_bindings._BoundSourceOpeningReuse(MAX_REVIEWED_ARTIFACT_BYTES)
     def implementation():
         return {str(Path(module.__file__).resolve()): hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
                 for module in modules}
@@ -2272,7 +2273,8 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                 selected = [rows[index] for index in indices]
                 exposed = [exposure[index] for index in indices]
                 admitted_sha = consumer.reviewed_admission_inputs_sha256(admitted)
-                bound_kwargs = {"bound_component_inputs": bound_copy[key]} if _source_bound else {}
+                bound_kwargs = ({"bound_component_inputs": bound_copy[key], "_opening_reuse": source_openings}
+                                if _source_bound else {})
                 binding, receipt, assessment = bind_training(selected, exposed, admitted,
                     prior_receipt["input_sha256s"]["rows"], hashlib.sha256(_reviewed_wire(exposed)).hexdigest(),
                     admitted_sha, bound_kwargs, component_id=key)

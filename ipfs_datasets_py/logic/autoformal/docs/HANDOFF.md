@@ -1,5 +1,14 @@
 # Current handoff
 
+## Reuse verified inputs across live decoder admission checks
+
+V5 preparation retains one verified source opening within its preparation scope. Each reuse reopens source evidence and checks current review, producer identity and final custody. The V12 parent calls the live admission provider on each acknowledgement and matches its four exact input roles against retained, detached values. Changes use the existing full commitment check. The parent runs that complete check again after waiting for the child.
+
+All 63 selected local software cases passed. In the matched fictional V5 preparation, CPU time fell from 26.6 to 15.5 seconds with identical output. In the paired parent check, median CPU time per acknowledgement fell from 0.44 to 0.14 seconds.
+
+The physical V12 fixture on the preceding d363262f composition acknowledged 106 callbacks before reaching the existing 120-second work limit. The owner reaped the child, drained the scheduler and retained the failure receipt. Complete physical V12 qualification remains open.
+
+
 ## Preserve the declared operator during replay
 
 For LIR-07 and LIR-23 the [typed operator checks](ARCHITECTURE.md#typed-operator-agreement)

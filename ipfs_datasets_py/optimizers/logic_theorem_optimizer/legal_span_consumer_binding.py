@@ -501,7 +501,7 @@ def _reviewed_assessment_for_version(admission_inputs, version):
     return report
 
 
-def _reviewed_bound_component(bound_component_inputs, admission_inputs, admission_version):
+def _reviewed_bound_component(bound_component_inputs, admission_inputs, admission_version, _opening_reuse=None):
     """Replay an explicitly requested current corpus-source handoff."""
     if bound_component_inputs is None:
         return None, None, False
@@ -512,8 +512,9 @@ def _reviewed_bound_component(bound_component_inputs, admission_inputs, admissio
     # the source owner validates. The owner snapshots and checks nested data.
     replay = bound_component_inputs.copy()
     try:
+        options = {} if _opening_reuse is None else {"_opening_reuse": _opening_reuse}
         identity, commitment = corpus_source_bindings.validate_bound_norm_component_for_admission_v1(
-            replay, admission_inputs, admission_version=admission_version)
+            replay, admission_inputs, admission_version=admission_version, **options)
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError) as error:
         raise SourceSpanConsumerBindingError(str(error)) from error
     return identity, commitment, "current_source_binding_trust" in replay
@@ -582,7 +583,8 @@ def prepare_reviewed_source_span_consumer_binding_v3(rows, *, expected_rows_sha2
         split_manifest, expected_split_manifest_sha256, admission_inputs,
         expected_admission_inputs_sha256, exposure_records, expected_exposure_sha256,
         operation, target_codec=REVIEWED_TARGET_CODEC, allow_fictional_fixture=False,
-        allow_heldout_evaluation=False, heldout_evaluation_purpose=None, bound_component_inputs=None):
+        allow_heldout_evaluation=False, heldout_evaluation_purpose=None, bound_component_inputs=None,
+        _opening_reuse=None):
     """Bind reviewed V3 mixed-sort targets with optional current source-history replay."""
     return _prepare_reviewed_source_span_consumer_binding(rows,
         expected_rows_sha256=expected_rows_sha256, split_manifest=split_manifest,
@@ -591,7 +593,7 @@ def prepare_reviewed_source_span_consumer_binding_v3(rows, *, expected_rows_sha2
         expected_exposure_sha256=expected_exposure_sha256, operation=operation, target_codec=target_codec,
         allow_fictional_fixture=allow_fictional_fixture, allow_heldout_evaluation=allow_heldout_evaluation,
         heldout_evaluation_purpose=heldout_evaluation_purpose, _admission_version="v3",
-        bound_component_inputs=bound_component_inputs)
+        bound_component_inputs=bound_component_inputs, _opening_reuse=_opening_reuse)
 
 
 def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256,
@@ -599,7 +601,7 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
         expected_admission_inputs_sha256, exposure_records, expected_exposure_sha256,
         operation, target_codec=REVIEWED_TARGET_CODEC, allow_fictional_fixture=False,
         allow_heldout_evaluation=False, heldout_evaluation_purpose=None, _admission_version,
-        bound_component_inputs=None):
+        bound_component_inputs=None, _opening_reuse=None):
     """Bind complete reviewed typed targets without projecting or training them.
 
     JSON commitments use CheckpointContentGuard. The admission-input commitment
@@ -633,8 +635,9 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
     rows_copy, manifest_copy, exposure = copies
     admission_copy, admission_sha = _reviewed_snapshot(admission_inputs)
     _require(admission_sha == expected_admission_inputs_sha256, "complete admission replay input commitment differs")
+    opening_kwargs = {} if _opening_reuse is None else {'_opening_reuse': _opening_reuse}
     bound_identity, bound_inputs_sha, has_source_trust = _reviewed_bound_component(
-        bound_component_inputs, admission_copy, _admission_version)
+        bound_component_inputs, admission_copy, _admission_version, **opening_kwargs)
     report = (_reviewed_assessment(admission_copy) if _admission_version == "v2"
               else _reviewed_assessment_for_version(admission_copy, "v3"))
     _require(type(rows_copy) is list and 1 <= len(rows_copy) <= MAX_ROWS,
@@ -779,16 +782,16 @@ def validate_reviewed_source_span_consumer_binding_v2(binding, rows, *, split_ma
 
 
 def validate_reviewed_source_span_consumer_binding_v3(binding, rows, *, split_manifest,
-        admission_inputs, exposure_records, bound_component_inputs=None):
+        admission_inputs, exposure_records, bound_component_inputs=None, _opening_reuse=None):
     """Replay current V3 admission and any selected bound-source handoff."""
     receipt, _ = _validate_reviewed_source_span_consumer_binding(binding, rows,
         split_manifest=split_manifest, admission_inputs=admission_inputs, exposure_records=exposure_records,
-        _admission_version="v3", bound_component_inputs=bound_component_inputs)
+        _admission_version="v3", bound_component_inputs=bound_component_inputs, _opening_reuse=_opening_reuse)
     return receipt
 
 
 def _validate_reviewed_source_span_consumer_binding(binding, rows, *, split_manifest,
-        admission_inputs, exposure_records, _admission_version, bound_component_inputs=None):
+        admission_inputs, exposure_records, _admission_version, bound_component_inputs=None, _opening_reuse=None):
     """Replay admission at the binding’s assessment time or later."""
     from ipfs_datasets_py.logic.autoformal import legal_graph_review
 
@@ -811,7 +814,7 @@ def _validate_reviewed_source_span_consumer_binding(binding, rows, *, split_mani
         allow_fictional_fixture=binding._allow_fictional_fixture,
         allow_heldout_evaluation=binding._allow_heldout_evaluation,
         heldout_evaluation_purpose=binding._heldout_evaluation_purpose, _admission_version=_admission_version,
-        bound_component_inputs=bound_component_inputs)
+        bound_component_inputs=bound_component_inputs, _opening_reuse=_opening_reuse)
     receipt = fresh.receipt()
     if receipt["admission_identity_sha256"] != binding._admission_identity_guard.sha256:
         receipt["status"] = "blocked"

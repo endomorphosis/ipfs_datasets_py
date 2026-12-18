@@ -754,7 +754,7 @@ def _require_no_editorial_overlap(choice, occurrence, catalog):
 def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         expected_binding_manifest_sha256, unit_bindings, expected_unit_bindings_sha256,
         norm_preparation_inputs, expected_norm_preparation_inputs_sha256, mixed_sort,
-        check_detached_source=None, observe_verified_opening=None):
+        check_detached_source=None, observe_verified_opening=None, read_verified_opening=None):
     from . import legal_norm_content_adjudication_v1 as admission
     from . import legal_norm_interpretation_review_v1 as norm
 
@@ -790,7 +790,10 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
     history_replay = binding_replay_inputs['history_replay_inputs']
     official = _replay_is_official(history_replay)
     pins = _bound_norm_source_pins(official)
-    checked = validate_source_bindings(binding_report, **binding_replay_inputs)
+    if read_verified_opening is None:
+        checked = validate_source_bindings(binding_report, **binding_replay_inputs)
+    else:
+        checked = read_verified_opening()
     if _digest(checked['manifest']) != expected_binding_manifest_sha256:
         _fail('current source binding manifest differs from independently selected root')
     if observe_verified_opening is not None:
@@ -1445,8 +1448,71 @@ def _recheck_final_source_readback(plan):
         raise contracts.CorpusContractError('final source custody refused the opened history') from error
 
 
+def _opening_content_fingerprint(projection, readback):
+    from . import legal_norm_interpretation_review_v1 as norm
+
+    return norm._parent_review_fingerprint([projection, [list(slot) for slot in readback.signatures]])
+
+
+@dataclass(frozen=True)
+class _RetainedSourceOpening:
+    projection: dict
+    readback: _FinalSourceReadback
+    backends: tuple
+    fingerprint: str
+
+    def check_content(self):
+        if _opening_content_fingerprint(self.projection, self.readback) != self.fingerprint:
+            _fail('retained verified opening data changed during source custody')
+
+
+class _BoundSourceOpeningReuse:
+    """Bounded scratch data within a single source-bound V5 preparation."""
+
+    def __init__(self, retained_bytes):
+        self._entries = {}
+        self._remaining = retained_bytes
+
+    def get(self, commitment):
+        return self._entries.get(commitment)
+
+    def retain(self, commitment, projection, readback, backends):
+        from sys import getsizeof
+
+        if commitment in self._entries or self._remaining <= 0:
+            return
+        remaining = self._remaining
+
+        def fits(value):
+            nonlocal remaining
+            remaining -= getsizeof(value)
+            if remaining < 0:
+                return False
+            if type(value) is dict:
+                return all(fits(key) and fits(item) for key, item in value.items())
+            if type(value) in (list, tuple):
+                return all(fits(item) for item in value)
+            return True
+
+        # Charge the retained readback inputs and verified projection together.
+        # Large supported histories keep the original opening replay.
+        if fits((projection, readback.raw_specimen, readback.signatures, readback.physical_calls)):
+            fingerprint = _opening_content_fingerprint(projection, readback)
+            self._entries[commitment] = _RetainedSourceOpening(projection, readback, backends, fingerprint)
+            self._remaining = remaining
+
+
+def _source_opening_projection(checked):
+    # Norm preparation needs only the manifest and these accepted binding rows.
+    # History remains represented by the independent live readback plan.
+    fields = ('request_cid', 'structured_source_binding_declared_under_selected_profile',
+              'binding_declaration_record', 'declared_binding_refs')
+    return {'manifest': checked['manifest'],
+            'records': [{key: row[key] for key in fields} for row in checked['records']]}
+
+
 def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admission_inputs, *,
-        admission_version, current_source_binding_trust=None):
+        admission_version, current_source_binding_trust=None, _opening_reuse=None):
     """Replay source custody and any pinned current trust supplied for this use.
 
     The admission clock must reach the independently selected history observation.
@@ -1518,19 +1584,36 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
 
     final_plan = None
     opening_backends = None
+    opening_projection = None
+    reused_opening = None
+    reuse = _opening_reuse if type(_opening_reuse) is _BoundSourceOpeningReuse else None
 
     def observe_verified_opening(checked_source):
-        nonlocal final_plan
+        nonlocal final_plan, opening_projection
         if opening_backends is not None and final_backends() == opening_backends:
             final_plan = _build_final_source_readback(checked_source, replay)
+            if reuse is not None and final_plan is not None:
+                opening_projection = _source_opening_projection(checked_source)
 
     def final_backends():
         review_backend = _bound_review_backend_identity()
         cid_backend = _bound_cid_backend_identity()
         return (review_backend, cid_backend) if review_backend is not None and cid_backend is not None else None
 
+    def read_verified_opening():
+        nonlocal final_plan
+        check_detached_source()
+        reused_opening.check_content()
+        _recheck_final_source_readback(reused_opening.readback)
+        if final_backends() != opening_backends:
+            _fail('source verification providers changed during opening custody')
+        reused_opening.check_content()
+        check_detached_source()
+        final_plan = reused_opening.readback
+        return reused_opening.projection
+
     def prepare_from_detached_source(**arguments):
-        nonlocal opening_backends
+        nonlocal opening_backends, reused_opening
         if embedded:
             recheck = check_detached_source
         else:
@@ -1539,13 +1622,18 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
                 cid_backend = _bound_cid_backend_identity()
                 if cid_backend is not None:
                     opening_backends = review_backend, cid_backend
+                    retained = reuse.get(commitment) if reuse is not None else None
+                    if retained is not None and retained.backends == opening_backends:
+                        reused_opening = retained
 
             def recheck():
                 check_preparation_source(review_backend)
 
         return _prepare_bound_norm_component(**arguments, mixed_sort=admission_version == 'v3',
             check_detached_source=recheck,
-            observe_verified_opening=observe_verified_opening if opening_backends is not None else None)
+            observe_verified_opening=(observe_verified_opening
+                if opening_backends is not None and reused_opening is None else None),
+            read_verified_opening=read_verified_opening if reused_opening is not None else None)
 
     try:
         inputs = detached['preparation_inputs']
@@ -1572,14 +1660,18 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         _fail('bound component original norm preparation inputs differ from admission replay')
     _require_current_binding_reviews(checked, detached['preparation_inputs'], preparation['at_time_utc'],
         trust_observations=trust_observations)
+    final_opening_verified = False
     if not embedded:
         # The final custody check always follows the independent current
         # trust decision. Unsupported histories keep complete regeneration.
         check_detached_source()
         if final_plan is not None and final_backends() == opening_backends:
+            if reused_opening is not None:
+                reused_opening.check_content()
             _recheck_final_source_readback(final_plan)
             if final_backends() != opening_backends:
                 _fail('source verification providers changed during final custody')
+            final_opening_verified = True
         else:
             check_replayed_source('source binding changed during current review')
     if fingerprint(bound_component_inputs) != commitment:
@@ -1598,6 +1690,11 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         'source_history_manifest_ref', 'current_epoch_id', 'unit_bindings_sha256',
         'norm_preparation_inputs_sha256', 'norm_preparation_sha256', 'producer_pins')}
     identity['bound_component_report_sha256'] = report_sha
+    if reused_opening is not None:
+        reused_opening.check_content()
+    elif opening_projection is not None and final_opening_verified:
+        # A complete, successful bound admission is the only cache seed.
+        reuse.retain(commitment, opening_projection, final_plan, opening_backends)
     return identity, commitment
 
 

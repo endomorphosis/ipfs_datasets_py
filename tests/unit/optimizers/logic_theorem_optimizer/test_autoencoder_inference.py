@@ -4859,6 +4859,141 @@ def test_reviewed_inference_v12_original_owner_ack_commits_four_current_roles(tm
             inference._source_bound_evaluation_commitment(request, live)
 
 
+def _observe_source_bound_full_commitments(monkeypatch):
+    original = inference._source_bound_evaluation_commitment
+    full = []
+
+    def observe(request, *current):
+        if current:
+            full.append(current[0])
+        return original(request, *current)
+
+    monkeypatch.setattr(inference, "_source_bound_evaluation_commitment", observe)
+    return original, full
+
+
+def test_reviewed_inference_v12_parent_admission_accepts_exact_copy_and_rechecks_after_wait(tmp_path, monkeypatch):
+    from copy import deepcopy
+
+    fixture = _source_bound_v12_request_data(tmp_path)
+    request, live = fixture.request, fixture.live
+    original, full = _observe_source_bound_full_commitments(monkeypatch)
+    calls = []
+
+    def provider():
+        offered = {role: deepcopy(value) for role, value in reversed(tuple(live.items()))}
+        calls.append(offered)
+        return offered
+
+    callback, after_wait = inference._source_bound_admission_callbacks(request, provider)
+    assert calls == full == []
+    expected = original(request, live)
+    result = callback()
+    assert result == expected and len(full) == 1
+    result["query_admission"] = "0" * 64
+    calls[0]["query_admission"]["query"] = b"mutated old provider object"
+    assert callback() == expected and len(full) == 1 and len(calls) == 2
+
+    live["query_admission"]["query"] = b"different after the child wait"
+    with pytest.raises(ValueError, match="current source-bound evaluation input differs: query_admission"):
+        after_wait()
+    assert len(full) == 2 and len(calls) == 3
+    live["query_admission"]["query"] = b"direct review"
+    assert callback() == expected and len(full) == 3 and len(calls) == 4
+
+
+@pytest.mark.parametrize("damage", ["query admission", "query bound", "checkpoint admission", "checkpoint bound",
+                                      "bool", "float", "signed zero", "tuple", "nonfinite", "missing role"])
+def test_reviewed_inference_v12_parent_admission_mutation_uses_original_verifier(tmp_path, monkeypatch, damage):
+    from copy import deepcopy
+
+    fixture = _source_bound_v12_request_data(tmp_path)
+    request, live = fixture.request, fixture.live
+    live["query_admission"]["typed_values"] = [False, 1, -0.0]
+    request["admission_inputs_sha256"] = fixture.consumer.reviewed_admission_inputs_sha256(live["query_admission"])
+    original, full = _observe_source_bound_full_commitments(monkeypatch)
+    calls = []
+
+    def provider():
+        offered = deepcopy(live)
+        calls.append(offered)
+        return offered
+
+    callback, _after_wait = inference._source_bound_admission_callbacks(request, provider)
+    assert callback() == original(request) and len(full) == 1
+    byte_fields = {
+        "query admission": (live["query_admission"], "query"),
+        "query bound": (live["query_bound_component_inputs"]["preparation_inputs"], "query"),
+        "checkpoint admission": (live["checkpoint_admission"]["train"], "admission"),
+        "checkpoint bound": (live["checkpoint_bound_component_inputs"]["train"]["preparation_inputs"], "train"),
+    }
+    if damage in byte_fields:
+        parent, key = byte_fields[damage]
+        old = parent[key]
+        parent[key] = bytes([old[0] ^ 1]) + old[1:]
+    elif damage == "missing role":
+        del live["query_bound_component_inputs"]
+    elif damage == "tuple":
+        live["query_admission"]["typed_values"] = tuple(live["query_admission"]["typed_values"])
+    else:
+        index, replacement = {"bool": (0, 0), "float": (1, 1.0), "signed zero": (2, 0.0),
+                              "nonfinite": (2, float("nan"))}[damage]
+        live["query_admission"]["typed_values"][index] = replacement
+    with pytest.raises(ValueError) as baseline:
+        original(request, live)
+    with pytest.raises(type(baseline.value)) as actual:
+        callback()
+    assert str(actual.value) == str(baseline.value)
+    assert len(full) == len(calls) == 2
+
+
+@pytest.mark.parametrize("selection", ["retention budget", "legacy role keys", "changed request"])
+def test_reviewed_inference_v12_parent_admission_preserves_full_fallback(tmp_path, monkeypatch, selection):
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    fixture = _source_bound_v12_request_data(tmp_path)
+    request, live = fixture.request, fixture.live
+    original, full = _observe_source_bound_full_commitments(monkeypatch)
+    calls = []
+
+    def provider():
+        offered = deepcopy(live)
+        calls.append(offered)
+        return offered
+
+    if selection == "retention budget":
+        monkeypatch.setattr(inputs, "MAX_REVIEWED_ARTIFACT_BYTES", 1)
+    callback, _after_wait = inference._source_bound_admission_callbacks(request, provider)
+    initial = callback()
+    assert initial == original(request) and len(full) == 1
+    if selection == "legacy role keys":
+        class RoleName(str):
+            pass
+
+        live = {RoleName(role): value for role, value in live.items()}
+    elif selection == "changed request":
+        live["query_admission"]["query"] = b"new reviewed bytes"
+        request["admission_inputs_sha256"] = fixture.consumer.reviewed_admission_inputs_sha256(live["query_admission"])
+    current = callback()
+    assert current == original(request, live)
+    assert (current != initial) == (selection == "changed request")
+    assert len(calls) == len(full) == 2
+
+
+def test_reviewed_inference_v12_parent_admission_retention_counts_container_aliases():
+    from sys import getsizeof
+
+    value = b"shared immutable source bytes"
+    repeated = [value]
+    aliased = [repeated, repeated]
+    one_copy = getsizeof(aliased) + getsizeof(repeated) + getsizeof(value)
+    both_copies = one_copy + getsizeof(repeated)
+    with pytest.raises(OverflowError, match="retention budget"):
+        inference._source_bound_snapshot_size(aliased, one_copy)
+    assert inference._source_bound_snapshot_size(aliased, both_copies) == both_copies
+
+
 def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_tilde=False, qwen_recipe_version=None):
     """Build a lossless local tokenizer fixture without a model or checkpoint."""
     from tokenizers import Tokenizer, decoders, models, pre_tokenizers
