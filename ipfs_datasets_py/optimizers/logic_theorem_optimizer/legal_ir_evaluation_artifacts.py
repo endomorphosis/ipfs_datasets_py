@@ -2187,6 +2187,10 @@ def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows,
             {key: receipt[key] for key in expected}):
         raise InvalidEvaluationArtifactError("normal retention rich input receipt transport or budget differs")
 
+    records_digest = receipt["prepared_records_sha256"]
+    if type(records_digest) is not str or re.fullmatch(r"[0-9a-f]{64}", records_digest) is None:
+        raise InvalidEvaluationArtifactError("normal retention rich prepared records digest must be SHA-256")
+
     selection, source_rows = _reviewed_retention_source_contexts(
         rows, commitment["source_contexts_sha256"], inputs.REVIEWED_DECODER_SOURCE_PROFILE,
         scope="normal retention rich",

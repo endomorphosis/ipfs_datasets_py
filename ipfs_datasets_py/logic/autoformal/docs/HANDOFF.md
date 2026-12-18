@@ -12042,6 +12042,8 @@ Reviewed retrieval checkpoint loading and saved separating-anchor recall verify 
 
 Saved retention replay compares normalized source text across the enrolled held-out population and the retained TRAIN examples before scoring rich context. The regression cases cover identical text and case or whitespace changes under different example identities.
 
+Saved rich retention replay requires a valid lowercase SHA-256 for the prepared producer records and compares it with the recorded producer call. The original prepared input bytes remain outside this replay.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -12073,6 +12075,13 @@ two-element list containing its path and raw bytes. V4 checks the compiled inven
 and reconstructs the declaration bindings from the executed inputs before joining
 them to the current verified corpus rows. The resulting observation keeps its
 conditional, historical scope. Proof authority and eligibility stay pending.
+
+The mixed-sort reconstruction diagnostics replay both retained §7214
+alternatives through the existing sorted relational validator. Each
+self-comparison matches all 111 typed paths. Both cross-comparisons keep
+the same signature and ordered roles. Their typed structures differ even
+after accounting for binder renaming. Equality operands retain their binder paths separately
+from predicate roles. Both alternatives remain unreviewed.
 
 The installed mixed-sort preservation test swaps two same-sort role labels
 in a separate Lean source witness. The original project closes five checks

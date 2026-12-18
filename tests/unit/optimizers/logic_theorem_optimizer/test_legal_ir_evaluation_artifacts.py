@@ -6062,15 +6062,13 @@ def reviewed_aggregate_rich_retention_artifacts():
                         for component in options["reviewed_training_context"]["components"]])
 
 
-@pytest.fixture(scope="module")
-def observed_shared_rich_retention_pair(tmp_path_factory):
+def _observed_shared_rich_retention_pair(directory, tokenizer):
     from pathlib import Path
 
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
 
-    directory = tmp_path_factory.mktemp("observed-shared-rich-retention")
-    fixture = models._aggregate_v4_structural_factory_case(directory,
-        tokenizer=models._aggregate_v4_existing_public_fast_tokenizer(), context_transport="shared_json_v4")
+    fixture = models._aggregate_v4_structural_factory_case(
+        directory, tokenizer=tokenizer, context_transport="shared_json_v4")
     backend = fixture.backend
     identity = {**backend.identity(),
                 "implementation_sha256": hashlib.sha256(Path(models.worker.__file__).read_bytes()).hexdigest()}
@@ -6108,6 +6106,44 @@ def observed_shared_rich_retention_pair(tmp_path_factory):
             path=str(path), bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
     after = observed(options)
     return before, after
+
+
+@pytest.fixture(scope="module")
+def observed_shared_rich_retention_pair(tmp_path_factory):
+    from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
+
+    return _observed_shared_rich_retention_pair(
+        tmp_path_factory.mktemp("observed-shared-rich-retention"),
+        models._aggregate_v4_existing_public_fast_tokenizer(),
+    )
+
+
+@pytest.fixture(scope="module")
+def observed_rich_retention_with_current_tokenizer(tmp_path_factory):
+    from pathlib import Path
+
+    from tokenizers import Tokenizer
+    from transformers import PreTrainedTokenizerFast
+
+    from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
+
+    # The public mapping supplies fixture input. Derive a fresh pipeline
+    # commitment under the installed tokenizer for these saved-replay tests.
+    path = (Path(__file__).resolve().parents[3] / "fixtures" / "legal_ir"
+            / "reviewed_context_tokenizer" / "frozen_native_mapping_v1.json")
+    raw = path.read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == "96e2847bb5d6ba940dd9a5e3fec599a0204b4a22f6d4c4fd6ad4d250e8d4be14"
+    frozen = json.loads(raw)
+    native = Tokenizer.from_str(json.dumps(frozen["backend"]["serialization"]))
+    frontend = PreTrainedTokenizerFast(
+        tokenizer_object=native, bos_token="[BOS]", eos_token="[EOS]",
+        unk_token="[UNK]", pad_token="[PAD]", model_max_length=4096,
+        clean_up_tokenization_spaces=False,
+    )
+    tokenizer = models.worker.ReviewedPretrainedTokenizer(
+        frontend, bos_token_id=257, eos_token_id=0, vocab_size=53549)
+    return _observed_shared_rich_retention_pair(
+        tmp_path_factory.mktemp("observed-rich-current-tokenizer"), tokenizer)
 
 
 def test_reviewed_retention_replays_observed_shared_rich_decoder(observed_shared_rich_retention_pair, monkeypatch):
@@ -6176,6 +6212,34 @@ def test_reviewed_retention_refuses_resealed_rich_decoder_observations(
     monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", forbidden)
     with pytest.raises(ValueError, match=message):
         _compare_reviewed_retention(before, changed)
+
+
+def test_reviewed_retention_keeps_valid_rich_prepared_record_digest(
+        observed_rich_retention_with_current_tokenizer):
+    before, after = observed_rich_retention_with_current_tokenizer
+    report = _compare_reviewed_retention(before, after)
+    assert report["producer_route"] == "normal_rich_context_producer"
+    assert report["denominator"] == 3
+    expected = before.metadata["source_generation_observation"]["last_call"]["source_records_sha256"]
+    assert report["before_source_generation"]["input_receipt"]["prepared_records_sha256"] == expected
+    assert report["after_source_generation"]["input_receipt"]["prepared_records_sha256"] == expected
+
+
+@pytest.mark.parametrize("invalid_digest", (None, "not-a-digest"), ids=("null", "non-digest"))
+def test_reviewed_retention_refuses_matching_invalid_rich_prepared_record_digests(
+        observed_rich_retention_with_current_tokenizer, invalid_digest):
+    panels = []
+    for artifact in observed_rich_retention_with_current_tokenizer:
+        offered = artifact.to_dict()
+        call = offered["metadata"]["source_generation_observation"]["last_call"]
+        receipt = call["input_receipt"]
+        assert len(receipt["prepared_records_sha256"]) == 64
+        assert receipt["prepared_records_sha256"] == call["source_records_sha256"]
+        receipt["prepared_records_sha256"] = call["source_records_sha256"] = invalid_digest
+        panels.append(_reseal_reviewed_retention(artifact, offered))
+
+    with pytest.raises(ValueError, match="normal retention rich prepared records digest"):
+        _compare_reviewed_retention(*panels)
 
 
 def test_reviewed_rich_field_layout_policy_retains_the_explicit_qwen_budget(observed_shared_rich_retention_pair):

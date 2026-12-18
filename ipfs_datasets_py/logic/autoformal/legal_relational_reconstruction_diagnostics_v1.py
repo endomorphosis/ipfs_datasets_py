@@ -13,6 +13,7 @@ from pathlib import Path
 
 SCHEMA = "legal-relational-reconstruction-diagnostics/v1"
 PROFILE = "paired-valid-existing-ledger-structural-groups/v1"
+MIXED_DIAGNOSTICS_PROFILE = "paired-valid-existing-mixed-ledger-structural-groups/v1"
 MAX_OUTPUT_BYTES = 8 * 1024 * 1024
 _SELF_PATH = Path(__file__).resolve()
 _SELF_PIN = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
@@ -39,6 +40,7 @@ _FIELDS = {
         "binding_quantifier_path", "quantifier_kind",
     ),
 }
+_EQUALITY_FIELDS = ("kind", "sort", "ordered_child_paths", "binding_quantifier_path", "quantifier_kind")
 _OUTPUT_FIELDS = {
     "schema", "profile", "status", "comparison", "comparison_sha256", "groups",
     "comparisons", "valid_input_pair_only", "invalid_inputs_refused",
@@ -70,13 +72,14 @@ def _member(name, features):
     if name == "modal_operator_placement":
         return features["modal_operator"] is not None or bool(features["modal_ancestry"])
     if name == "predicate_ordered_arguments_roles":
-        return kind in ("predicate", "variable")
+        return kind == "predicate" or (kind == "variable" and features["predicate_typed_path"] is not None)
+    if name == "ordered_equality_operands":
+        return kind == "equality" or (kind == "variable" and features["predicate_typed_path"] is None)
     return kind in _CONNECTIVES or bool(features["connective_ancestry"])
 
 
-def _group(name, comparison):
+def _group(name, comparison, fields):
     """Project exact ledger paths; never realign a child or traverse an AST."""
-    fields = _FIELDS[name]
     rows = []
     for entry in comparison["feature_ledger"]:
         left = entry["reference"] if _member(name, entry["reference"]) else None
@@ -117,7 +120,7 @@ def _group(name, comparison):
 def prepare_relational_reconstruction_diagnostics_v1(
         reference_report, candidate_report, *, reference_request_raw, candidate_request_raw,
         expected_reference_request_sha256, expected_candidate_request_sha256,
-        expected_reference_report_sha256, expected_candidate_report_sha256):
+        expected_reference_report_sha256, expected_candidate_report_sha256, comparison_profile=None):
     """Replay the original valid pair, then group its existing path features.
 
 Incomplete/invalid generated outputs have no valid candidate report and refuse.
@@ -134,14 +137,18 @@ this pair-only API neither supplies nor changes a corpus denominator.
             expected_candidate_request_sha256=expected_candidate_request_sha256,
             expected_reference_report_sha256=expected_reference_report_sha256,
             expected_candidate_report_sha256=expected_candidate_report_sha256,
+            comparison_profile=owner.PROFILE if comparison_profile is None else comparison_profile,
         )
-        groups = {name: _group(name, comparison) for name in _FIELDS}
+        mixed = comparison["profile"] == owner.MIXED_COMPARISON_PROFILE
+        groups = {name: _group(name, comparison, fields) for name, fields in _FIELDS.items()}
+        if mixed:
+            groups["ordered_equality_operands"] = _group("ordered_equality_operands", comparison, _EQUALITY_FIELDS)
         pins = dict(comparison["producer_pins"])
         _need(str(_SELF_PATH) not in pins or pins[str(_SELF_PATH)] == _SELF_PIN,
               "diagnostics source pin conflicts with original closure")
         pins[str(_SELF_PATH)] = _SELF_PIN
         result = {
-            "schema": SCHEMA, "profile": PROFILE,
+            "schema": SCHEMA, "profile": MIXED_DIAGNOSTICS_PROFILE if mixed else PROFILE,
             "status": "unreviewed_valid_relational_pair_diagnosed",
             "comparison": comparison,
             "comparison_sha256": owner.relational_reconstruction_comparison_sha256(comparison),
@@ -181,7 +188,7 @@ def relational_reconstruction_diagnostics_sha256(report):
     owner = _owner()
     try:
         _need(type(report) is dict and set(report) == _OUTPUT_FIELDS
-              and report["schema"] == SCHEMA and report["profile"] == PROFILE,
+              and report["schema"] == SCHEMA and report["profile"] in (PROFILE, MIXED_DIAGNOSTICS_PROFILE),
               "complete closed reconstruction diagnostics required")
         return owner._digest(report, MAX_OUTPUT_BYTES)
     except ValueError as error:

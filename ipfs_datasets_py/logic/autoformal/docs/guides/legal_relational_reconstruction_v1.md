@@ -30,6 +30,22 @@ The flat feature ledger retains every authoritative `structural_mapping` path, i
 
 Features expose ordered children, lexical binding quantifier paths, predicate argument positions and declared roles, and modal/connective ancestry. `binding_quantifier_path` names the quantifier node, such as `/root`; the binder row itself remains `/root/binders/0`. Artifact-ID differences are reported separately from declared feature differences. These features describe the existing validated syntax, not independently established denotation or source meaning.
 
+## Mixed-sort authored pairs
+
+Pass `comparison_profile=MIXED_COMPARISON_PROFILE` to the existing comparison
+and grouped diagnostics owners to replay two mixed-sort request and report
+pairs. Each pair uses the existing authored mixed relational validator.
+The ledger preserves Object, EventFrame and TimeFrame, the two ordered
+operands of each equality and their lexical binder paths. It records the
+validated `renderer_path` for each feature and leaves `native_path` null.
+The grouped diagnostics include ordered equality operands separately from
+predicate arguments and roles.
+
+The retained §7214 alternatives remain two authored readings of one
+occurrence. Structure, lexical alpha agreement and exact serialization each
+have their own result. Interpretation selection and legal equivalence remain
+open.
+
 ## Use in decoder work
 
 Use these comparisons alongside exact original UTF8, normalized source text, complete graph reconstruction, fixed-view CE and embedding MSE/cosine; each measures a different outcome. Reuse the existing [batch evaluator](legal_relational_batch_evaluation_v1.md) for the complete requested population, duplicate and missing IDs, invalid outputs and abstentions. Its UTF-8 request intake still needs a separately qualified bridge from the [relational decoder codec](legal_relational_decoder_target_contract_v1.md): preserve original generated IDs/bytes, invalid UTF-8, framing and incomplete outcomes without inventing requests or abstentions. Source/partition and actual generation/target-access evidence remain separate commitments. A successful pair must not stand in for complete coverage.
