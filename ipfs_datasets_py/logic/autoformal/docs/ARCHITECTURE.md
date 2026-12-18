@@ -996,6 +996,19 @@ proof promotion. The compiler also checks saved rows before projection.
 The diagnostic `inverted_modal_unresolved` prevents a second head from
 becoming part of an earlier action, even in partial mode.
 
+Projection v36 checks the whole head of the prohibition. For “Nor shall
+the clerk deny access to the clerk”, the subject span must select the
+first occurrence of “clerk”. A retained permission, a changed predicate
+or a subject shifted to the second occurrence cannot supply a proof
+candidate. The source also fixes the clause text, the verb, the object
+and any recipient. The parser derives these fields without calling the
+proof exporter or trusting the stored readiness flag.
+
+A comma can introduce another predicate. In “Nor shall grant a permit,
+deny access”, the first predicate cannot stand in for the actor.
+An unquoted second negation within the predicate also needs separate
+scope analysis. Keep these forms out of the flat prohibition profile.
+
 ## Temporal qualifiers and proof readiness
 
 For LIR-07 and LIR-23, the [deontic parser](../../deontic/utils/deontic_parser.py)

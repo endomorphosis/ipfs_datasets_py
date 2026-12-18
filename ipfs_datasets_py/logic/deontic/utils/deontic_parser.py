@@ -5668,16 +5668,18 @@ _INVERTED_SHALL_RE = re.compile(
     r"\b(?P<lead>nor|and|but|or)\s+(?P<modal>shall(?:\s+not)?|must(?:\s+not)?)\s+(?P<rest>.+)$",
     re.IGNORECASE,
 )
+_INVERTED_VERB = (
+    r"(?:be|deprive|deny|hold|make|have|take|accept|grant|lay|enter|pass|receive|"
+    r"enjoy|issue|appoint|nominate|subject)\b"
+)
 _INVERTED_SUBJECT_RE = re.compile(
     r"^(?P<subject>(?:any|a|an|the|no|each|every|such|private)\s+[^,;]{0,80}?)\s+"
-    r"(?P<action>(?:be|deprive|deny|hold|make|have|take|accept|grant|lay|enter|pass|receive|enjoy|issue|appoint|nominate|subject)\b.+)$",
+    rf"(?P<action>{_INVERTED_VERB}.+)$",
     re.IGNORECASE,
 )
 # "nor shall Vessels bound to, or from, one State, be obliged"
 _INVERTED_COMMA_SUBJECT_RE = re.compile(
-    r"^(?P<subject>.+?)\s*,\s*"
-    r"(?P<action>(?:be|deprive|deny|hold|make|have|take|accept|grant|lay|enter|pass|receive|enjoy|issue|appoint|nominate|subject)\b.+)$",
-    re.IGNORECASE,
+    rf"^(?P<subject>.+?)\s*,\s*(?P<action>{_INVERTED_VERB}.+)$", re.IGNORECASE,
 )
 _EMBEDDED_RELATIVE_SUBJECT_RE = re.compile(r"^(?:and|or|but)\s+those\b", re.IGNORECASE)
 _INFINITIVE_SUBJECT_RE = re.compile(r"^to\s+[A-Za-z]+$", re.IGNORECASE)
@@ -5926,7 +5928,51 @@ def _split_inverted_action(action_text: str, negative_modal: str | None) -> re.M
             r"\b(?:not|no|none|neither|nor|never)\b", match["subject"], re.I
         ):
             return None
+        # A comma can also separate two predicates with an omitted actor,
+        # as in "nor shall grant a permit, deny access".
+        if match.re is _INVERTED_COMMA_SUBJECT_RE:
+            actor = match["subject"]
+            if re.match(_INVERTED_VERB, actor, re.I) or re.match(
+                r"[A-Za-z-]+\s+(?:a|an|the|any|each|every|such)\s+", actor, re.I
+            ):
+                return None
+        if re.search(r"\b(?:not|never)\b", _opaque_quoted_view(match["action"]), re.I):
+            return None
     return match
+
+
+def _inverted_role_witness(
+    sentence: str, cue_start: int,
+) -> tuple[tuple[int, int], dict[str, str], dict[str, list[int]]] | None:
+    """Derive the head from its source without re-entering export readiness."""
+    # A semicolon duty includes the local qualifiers in the support span.
+    # Limit both modal matching and field searches to the owning clause.
+    scope = next((pair for pair in _explicit_duty_scope_ranges(sentence)
+                  if pair[0] <= cue_start < pair[1]), None)
+    head = _MODAL_RE.match(sentence, cue_start, scope[1] if scope else len(sentence))
+    if head is None:
+        return None
+    parts = _split_inverted_action(head["action"], head["modal"].lower())
+    if parts is None:
+        return None
+    actor = _clean_phrase(parts["subject"])
+    predicate = _clean_action(parts["action"])
+    if not actor or not predicate:
+        return None
+    offset = head.start("action")
+    start, end = offset + parts.start("action"), head.end("action")
+    if scope:
+        end = len(sentence[:end].rstrip(" ,;:\t\r\n"))
+    spans = _complete_field_spans(sentence[:end], actor, predicate, {
+        "subject": [offset + parts.start("subject"), offset + parts.end("subject")],
+        "action": [start, end], "modal": list(head.span("modal")),
+    })
+    values = {
+        "actor": actor, "action": predicate, "action_verb": _first_verb(predicate),
+        "action_object": _action_object(predicate), "mental_state": _mental_state(predicate),
+        "recipient": extract_action_recipient(predicate),
+    }
+    return scope or head.span(), values, spans
 
 
 def _with_condition(element: dict, surface: str) -> dict:

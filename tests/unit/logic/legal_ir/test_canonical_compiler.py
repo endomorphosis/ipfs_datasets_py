@@ -363,7 +363,7 @@ def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
         IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID
     )
     assert provenance["compiler_config_cid"] == (TYPED_DEONTIC_COMPILER_CONFIG_CID)
-    assert provenance["parser_semantics_revision"] == "source_bound_inverted_modal_negation_v11"
+    assert provenance["parser_semantics_revision"] == "source_bound_inverted_predicate_v12"
     assert provenance["atom_projection_revision"] == ATOM_PROJECTION_REVISION
     assert provenance["selection_lineage_is_historical"] is True
     assert provenance["fallback_used"] is False
@@ -3072,3 +3072,35 @@ def test_saved_modality_declarations_cannot_conflict_at_compiler_entry(monkeypat
     )
     assert result.canonical_ir is None
     assert any(d.code == "typed_deontic.typed_modality_unresolved" for d in result.diagnostics)
+
+
+@pytest.mark.parametrize("fault", [
+    "unchanged", "actor", "predicate", "support_text", "subject_span",
+    "modal_alias", "action_span", "verb_span", "object_span", "missing_object",
+])
+def test_negative_inversion_binds_saved_source_roles_even_for_in_vocabulary_changes(fault):
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    [row] = extract_normative_elements("Nor shall the clerk deny access.")
+    retained = LegalNormIR.from_parser_element(row).to_dict()
+    if fault == "actor":
+        retained["actor"] = "officer"
+    elif fault == "predicate":
+        retained.update(action="grant entry", action_verb="grant", action_object="entry")
+    elif fault == "support_text":
+        retained["support_text"] = "Nor shall the officer deny access"
+    elif fault == "missing_object":
+        del retained["action_object"]
+    elif fault != "unchanged":
+        slot = {"subject_span": "subject", "action_span": "action", "verb_span": "action_verb",
+                "object_span": "action_object", "modal_alias": "deontic_operator"}[fault]
+        retained["field_spans"][slot][1] -= 1
+    vocabulary = _vocabulary(actors=("clerk", "officer"), actions=("deny", "grant"), objects=("access", "entry"))
+    if fault == "unchanged":
+        ir = project_legal_norms((_Norm(retained),), vocabulary)
+        assert ir.rules == (CanonicalRule("F", "clerk", "deny", "access"),)
+    else:
+        retained.update(proof_ready=True, blockers=[])
+        with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+            project_legal_norms((_Norm(retained),), vocabulary)

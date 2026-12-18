@@ -678,3 +678,26 @@ def test_modality_declarations_gate_formula_decoder_and_prover_summaries(field, 
         projected, = project([element])
         assert projected["export_readiness"]["formula_proof_ready"] is ready
     assert element == before
+
+
+@pytest.mark.parametrize("field,value", [
+    ("action_verb", "grant"), ("action_object", "entry"), ("subject", ["officer"]),
+    ("support_text", "Nor shall the officer grant access"), ("subject", ["clerk"]),
+])
+def test_negative_inversion_rechecks_proof_and_decoder_exports(field, value):
+    element, = extract_normative_elements("Nor shall the clerk deny access.")
+    element[field] = value
+    before = deepcopy(element)
+    norm = LegalNormIR.from_parser_element(element)
+    ready = value == ["clerk"]
+    tables = build_document_export_tables_from_ir([norm])
+    for name in ("canonical", "formal_logic", "proof_obligations", "decoder_reconstructions",
+                 "prover_syntax_summaries"):
+        row, = tables[name]
+        assert row["proof_ready"] is ready
+        assert row["requires_validation"] is not ready
+    proof, = tables["proof_obligations"]
+    assert proof["theorem_candidate"] is ready
+    if not ready:
+        assert "inverted_modal_unresolved" in proof["blockers"]
+    assert element == before

@@ -1,5 +1,23 @@
 # Current handoff
 
+## Check the actor and complete predicate of an inverted prohibition
+
+LIR-07 and LIR-23 now [replay the source roles](ARCHITECTURE.md#negative-clauses-with-an-inverted-subject)
+for saved “nor shall”, “nor may” and “neither shall” clauses. A changed
+actor or verb could reach proof and decoder exports, and a substituted
+predicate could pass projection if both predicates were in the vocabulary.
+The parser also rejects an omitted actor before a second predicate and
+holds nested negatives. Projection v36 and parser semantics v12 keep the
+earlier receipt identities separate.
+
+The first 44 fictional controls on bc328ad96 exposed 34 failures.
+Seven follow-up controls exposed four more on the first repair.
+Run the negative inversion cases in the duty scope, formula export and
+canonical compiler tests together. Five older complex-clause renderings
+in the ontology and autoformal suites still fail with the same assertions,
+including shared actors, qualifications and coordinated predicates.
+These checks establish software behavior only. Statutory review is pending.
+
 ## Reuse verified inputs across live decoder admission checks
 
 V5 preparation retains one verified source opening within its preparation scope. Each reuse reopens source evidence and checks current review, producer identity and final custody. The V12 parent calls the live admission provider on each acknowledgement and matches its four exact input roles against retained, detached values. Changes use the existing full commitment check. The parent runs that complete check again after waiting for the child.

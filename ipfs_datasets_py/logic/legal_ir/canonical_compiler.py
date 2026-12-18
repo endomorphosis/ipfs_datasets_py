@@ -78,8 +78,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations/v35"
-"""Require a single declared operator for each projected rule."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads/v36"
+"""Bind each inverted prohibition to the declared actor and predicate in its source."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -997,6 +997,7 @@ def _project_legal_norms(
                 continue
             if inverted_modal_unresolved(
                 source_text, data.get("support_span"), field_spans, data.get("modality"), norm_type,
+                evidence=data,
             ):
                 unsupported.append(_UnsupportedProjection(
                     code=f"typed_deontic.{INVERTED_MODAL_UNRESOLVED}",
@@ -1609,7 +1610,7 @@ def _base_provenance(
         # Deliberate residual hygiene pin of current on-disk adapter bytes
         # (distinct from the historical selection identity above).
         "measured_adapter_raw_cid": MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID,
-        "parser_semantics_revision": "source_bound_inverted_modal_negation_v11",
+        "parser_semantics_revision": "source_bound_inverted_predicate_v12",
         "atom_projection_revision": ATOM_PROJECTION_REVISION,
         "selection_lineage_is_historical": True,
         "implementation_representative_arm_id": (IMPLEMENTATION_REPRESENTATIVE_ARM_ID),
