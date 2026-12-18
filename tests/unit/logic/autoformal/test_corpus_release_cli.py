@@ -4413,6 +4413,112 @@ def test_physical_v4_corpus_row_handoff_requires_the_same_current_heldout_bindin
         {"verified_corpus_row_bindings": [item["verified_corpus_row"] for item in receipt["rows"]]}, packet)
 
 
+@pytest.fixture(scope="module")
+def physical_bound_heldout_evaluation(source_bound_physical_context_packet):
+    from inspect import signature
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as fixtures
+
+    packet = source_bound_physical_context_packet
+    control = packet["control"]
+    bound = packet["source_options"]
+    _, admission, _, rows, options = fixtures.reviewed_public_mixed_consumer_case(
+        operation="heldout_evaluation", current=control["case"])
+    admitted = dict(signature(admission.assess_reviewed_norm_admission_v3).bind(
+        *control["args"], **control["kwargs"]).arguments)
+    options.update(admission_inputs=admitted,
+                   expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(admitted))
+    binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+        rows, **options, bound_component_inputs=bound["bound_component_inputs"])
+    current = _physical_v4_review_observation_inputs(control)
+    physical = {
+        "request_raw": packet["raw"], "expected_request_sha256": packet["request_sha256"],
+        "current_review": current,
+        "expected_reviewed_corpus_graph": (control["graph_sha"], control["graph"]["record_cid"]),
+        "expected_bound_component_inputs_sha256": bound["expected_bound_component_inputs_sha256"],
+    }
+    handoff = release.prepare_reviewed_corpus_evaluation_handoff_v1(
+        **physical, evaluation_binding=binding, evaluation_rows=rows,
+        split_manifest=options["split_manifest"], exposure_records=options["exposure_records"],
+        admission_inputs=admitted, bound_component_inputs=bound["bound_component_inputs"])
+    raw = canonical_dag_json_bytes(handoff)
+    physical.update(handoff_raw=raw, expected_handoff_sha256=hashlib.sha256(raw).hexdigest())
+    arguments = evaluation._producer_bridge_options((binding, rows, options, None))
+    arguments.update(allow_heldout_evaluation=True, bound_component_inputs=bound["bound_component_inputs"])
+    return arguments, physical, handoff
+
+
+@pytest.mark.parametrize("selection", ["current", "resealed-row", "after-callback"])
+def test_physical_heldout_evaluator_replays_receipt_around_scoring(
+        physical_bound_heldout_evaluation, selection):
+    from copy import deepcopy
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as evaluation
+
+    options, original, handoff = physical_bound_heldout_evaluation
+    physical = deepcopy(original)
+    calls = []
+    if selection == "resealed-row":
+        changed = deepcopy(handoff)
+        del changed["record_cid"], changed["cid_scope"]
+        changed["rows"][0]["verified_corpus_row"]["entry_cid"] = cid("different valid physical corpus entry")
+        raw = canonical_dag_json_bytes(seal_record(changed))
+        physical.update(handoff_raw=raw, expected_handoff_sha256=hashlib.sha256(raw).hexdigest())
+
+    def producer(arguments):
+        calls.append(arguments)
+        if selection == "after-callback":
+            physical["expected_request_sha256"] = "0" * 64
+        return [{"id": row["id"], "outcome": "complete", "candidate": deepcopy(row["canonical_ir"])}
+                for row in options["rows"]]
+
+    def evaluate():
+        return evaluation.evaluate_reviewed_source_span_producer_artifact(
+            **options, physical_corpus_inputs=physical, producer=producer)
+
+    if selection != "current":
+        with pytest.raises(ValueError, match="physical corpus"):
+            evaluate()
+        assert len(calls) == (1 if selection == "after-callback" else 0)
+        return
+
+    artifact = evaluate()
+    assert calls == [tuple({"id": row["id"], "source_text": row["source_text"],
+                            "context": {"permitted": [], "retrieved": []}} for row in options["rows"])]
+    observed = artifact.to_dict()
+    payload = observed["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    assert payload["configuration"]["physical_corpus_handoff"] == {
+        "sha256": physical["expected_handoff_sha256"], "receipt": handoff,
+    }
+    assert payload["corpus_admitted"] is payload["native_proof_verified"] is False
+    assert observed["metrics"]["complete_norm_payload"]["metric_numerators"]["full_nine_payload_exact"] == 3
+    unbound_configuration = dict(payload["configuration"])
+    del unbound_configuration["physical_corpus_handoff"]
+    assert artifact.key != evaluation.LegalIREvaluationCacheKey.for_sample(
+        {"rows": options["rows"]}, compiler_commit=artifact.key.compiler_commit,
+        state_hash=artifact.key.state_hash, metric_schema=artifact.key.metric_schema,
+        configuration=unbound_configuration)
+    digest = evaluation.stable_digest(observed)
+    evaluation.compare_reviewed_source_span_retention(
+        artifact, artifact, expected_before_sha256=digest, expected_after_sha256=digest)
+
+    changed = deepcopy(handoff)
+    del changed["record_cid"], changed["cid_scope"]
+    changed["heldout_evaluation"]["inference_context_enforced"] = 0
+    resealed = seal_record(changed)
+    payload["configuration"]["physical_corpus_handoff"] = {
+        "sha256": hashlib.sha256(canonical_dag_json_bytes(resealed)).hexdigest(), "receipt": resealed,
+    }
+    observed["metadata"]["content_sha256"] = evaluation.stable_digest(payload)
+    altered = type(artifact).from_dict(observed)
+    altered_digest = evaluation.stable_digest(altered.to_dict())
+    with pytest.raises(ValueError, match="physical corpus handoff differs from the observed heldout admission"):
+        evaluation.compare_reviewed_source_span_retention(
+            altered, altered, expected_before_sha256=altered_digest, expected_after_sha256=altered_digest)
+
+
 def test_source_bound_physical_closure_refuses_valid_foreign_modal_handoff(
         source_bound_physical_modal_packet, tmp_path):
     _, _, _, pins = _retained_modal_claim_cli_files(tmp_path / "elsewhere", mixed=True)
