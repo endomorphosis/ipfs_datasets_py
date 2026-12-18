@@ -1523,7 +1523,130 @@ theorem compareResponses (r : Frame) (n t stop : Nat)
            fun h => h⟩"""
 
 
-def _dated_response(item, calendar):
+# These compare possible readings of response content only. They never
+# distribute a modal operator over the entries or assert the reading premise.
+_LISTED_RESPONSE = """def Joint (r : Frame) (xs : List String) (n t : Nat) : Prop :=
+  (∀ {E A : Type} (i : Interpretation E A) (p : String → Nat → Prop),
+    (∀ u, temporal r i u ↔ ∀ x ∈ xs, p x u) →
+    boundedResponse (fol r i) n t → ∀ x ∈ xs, boundedResponse (p x) n t) ∧
+  ∃ p : String → Nat → Prop, (∀ x ∈ xs, boundedResponse (p x) n t) ∧
+    ¬ boundedResponse (fun u => ∀ x ∈ xs, p x u) n t
+
+def Alternative (r : Frame) (xs : List String) (n t : Nat) : Prop :=
+  ∀ {E A : Type} (i : Interpretation E A) (p : String → Nat → Prop),
+    (∀ u, temporal r i u ↔ ∃ x ∈ xs, p x u) →
+    (boundedResponse (fol r i) n t ↔ ∃ x ∈ xs, boundedResponse (p x) n t)
+
+theorem compareJoint (r : Frame) (a b : String) (rest : List String) (n t : Nat)
+    (diff : a ≠ b) (positive : 1 ≤ n) (shared : Preserves r) :
+    Joint r (a :: b :: rest) n t := by
+  constructor
+  · intro E A i p reading h x hx
+    rw [(shared i).1] at h
+    obtain ⟨u, lo, hi, ok⟩ := (window _ n t).mp h
+    exact (window _ n t).mpr ⟨u, lo, hi, (reading u).mp ok x hx⟩
+  · let p := fun (x : String) (u : Nat) => (x = a → u = t) ∧ (x ≠ a → u = t + 1)
+    refine ⟨p, ?_, ?_⟩
+    · intro x _
+      by_cases h : x = a
+      · exact (window _ n t).mpr ⟨t, Nat.le_refl _, Nat.le_add_right _ _,
+          fun _ => rfl, fun ne => False.elim (ne h)⟩
+      · exact (window _ n t).mpr ⟨t + 1, Nat.le_succ _, Nat.add_le_add_left positive t,
+          fun eq => False.elim (h eq), fun _ => rfl⟩
+    · intro h
+      obtain ⟨u, _, _, ok⟩ := (window _ n t).mp h
+      have first : u = t := (ok a (.head _)).1 rfl
+      have second : u = t + 1 := (ok b (.tail _ (.head _))).2 (fun h => diff h.symm)
+      exact Nat.succ_ne_self t (second.symm.trans first)
+
+theorem compareAlternative (r : Frame) (xs : List String) (n t : Nat) (shared : Preserves r) :
+    Alternative r xs n t := by
+  intro E A i p reading
+  rw [(shared i).1]
+  constructor
+  · intro h
+    obtain ⟨u, lo, hi, ok⟩ := (window _ n t).mp h
+    obtain ⟨x, hx, yes⟩ := (reading u).mp ok
+    exact ⟨x, hx, (window _ n t).mpr ⟨u, lo, hi, yes⟩⟩
+  · intro h
+    obtain ⟨x, hx, yes⟩ := h
+    obtain ⟨u, lo, hi, ok⟩ := (window _ n t).mp yes
+    exact (window _ n t).mpr ⟨u, lo, hi, (reading u).mpr ⟨x, hx, ok⟩⟩"""
+
+
+def _listed_object(source, field, binding):
+    """Recover a flat printed series from a single, already bound object."""
+    obj = field["source_text"]
+    stem, *lines = obj.split("\n")
+    if (not 2 <= len(lines) <= 16 or not stem.endswith("—") or obj.count("—") != 1
+            or not stem[:-1].strip() or stem[:-1] != stem[:-1].strip()
+            or any(not line.isprintable() for line in (stem, *lines))):
+        raise ValueError("expected an explicit flat series in one complete dated object")
+    if lines[-2].endswith("; and"):
+        connector = "and"
+    elif lines[-2].endswith("; or"):
+        connector = "or"
+    else:
+        raise ValueError("expected an explicit final and/or separator")
+    if lines[0].startswith("(1) "):
+        kind, markers = "decimal", [str(i) for i in range(1, 17)]
+    elif lines[0].startswith("(A) "):
+        kind, markers = "upper", "ABCDEFGHIJKLMNOP"
+    elif lines[0].startswith("(i) "):
+        kind, markers = "roman", "i ii iii iv v vi vii viii ix x xi xii xiii xiv xv xvi".split()
+    else:
+        raise ValueError("first dated list marker required")
+    start = field["start_char"]
+    pos, items = start + len(stem), []
+    for j, line in enumerate(lines):
+        marker = markers[j]
+        prefix = f"({marker}) "
+        separator = ";"
+        if j == len(lines) - 2:
+            separator = "; " + connector
+        elif j == len(lines) - 1:
+            separator = ""
+        if not line.startswith(prefix) or not line.endswith(separator):
+            raise ValueError("dated list order or separator differs")
+        a = pos + 1 + len(prefix)
+        pos += 1 + len(line)
+        b = pos - len(separator)
+        body = source[a:b]
+        if (not body or body != body.strip() or ";" in body or re.match(r"\([a-zA-Z0-9]+\)", body)
+                or prefix + body + separator != line):
+            raise ValueError("empty, nested or ambiguous dated list item")
+        # Symbols name occurrences. Duplicate words need distinct positions.
+        key = [binding["source_id"], binding["source_text_sha256"], a, b, _sha(body)]
+        items.append({"marker": marker, "interval": [a, b], "text_sha256": _sha(body),
+                      "utf8": [len(source[:a].encode()), len(source[:b].encode())],
+                      "symbol": _sha(_json(key))})
+    if pos != field["end_char"] or len(set(x["symbol"] for x in items)) != len(items):
+        raise ValueError("incomplete or collided dated list")
+    return {"numbering": kind, "connector": connector, "items": items,
+            "stem_interval": [start, start + len(stem) - 1], "object_sha256": _sha(obj),
+            "meaning_verified": False, "modal_distribution_assumed": False}
+
+
+def _listed_lemma(action, clock, listing, compared):
+    key = action["frame"]["request"]
+    obj = _json(action["frame"]["obj"])
+    name = "listed_" + _sha(_json([key, clock["goal"], listing]))
+    labels = [item["symbol"] for item in listing["items"]]
+    n, t, stop = clock["days"], clock["origin"]["date_ordinal"], clock["upper"]["date_ordinal"]
+    if listing["connector"] == "and":
+        reading = "Joint"
+        proof = (f"compareJoint row_{key} {_json(labels[0])} {_json(labels[1])} {_json(labels[2:])} "
+                 f"{n} {t} (by decide) (by decide) preserved_{key}")
+    else:
+        reading = "Alternative"
+        proof = f"compareAlternative row_{key} {_json(labels)} {n} {t} preserved_{key}"
+    return name, f"""theorem {name} :
+    Compares row_{key} {n} {t} {stop} ∧ row_{key}.obj = {obj} ∧
+    {reading} row_{key} {_json(labels)} {n} {t} :=
+  ⟨{compared}, rfl, {proof}⟩"""
+
+
+def _dated_response(item, calendar, *, listed_object=False):
     """Validate every interval in the full candidate before extracting its suffix."""
     candidate = item["candidate"]
     source = item["day"]["source_text"]
@@ -1553,7 +1676,7 @@ def _dated_response(item, calendar):
     begin = b + 3
     if (len(prefix) >= 280 or ("\n" not in prefix and a >= 60)
             or not re.fullmatch(r"(?:\([A-Za-z0-9]+\) )*", prefix.rsplit("\n", 1)[-1])
-            or "\n" in source[a:] or "\r" in source
+            or (not listed_object and "\n" in source[a:]) or "\r" in source
             or not timing["source_text"].startswith(("No later than ", "Not later than "))
             or source[b:begin] != " , " or not source.endswith(".")
             or re.findall(r"\b(?:shall|must|may)\b", source, re.I) != ["shall"]
@@ -1586,7 +1709,7 @@ def _dated_response(item, calendar):
     proposed.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
     triple = [dict(candidate=response, occurrence_bindings=[positions], interpretation=proposed, family=name)
               for name in bridge.SUPPORTED_FAMILIES]
-    return triple, {
+    row = {
         "input_sha256": key, "checkpoint_label": producer, "source_id": address,
         "source_sha256": _sha(source), "complete_candidate_sha256": bridge.digest(candidate),
         "complete_ir_sha256": bridge.digest(candidate["canonical_ir"]), "timing": timing,
@@ -1595,6 +1718,9 @@ def _dated_response(item, calendar):
         "response_sha256": _sha(text), "response_is_derived": True, "independent_norm": False,
         "header_interpreted": False, "object_is_opaque": True,
     }
+    if listed_object:
+        row["listed_object"] = _listed_object(source, facets["object"], binding)
+    return triple, row
 
 
 def _dated_lemma(action, clock):
@@ -1607,7 +1733,7 @@ def _dated_lemma(action, clock):
     preserved_{key} (fun p => ({clock["goal"]} p).2.2.2.2)"""
 
 
-def prepare_ground_printed_day_comparison(requests, *, convention, toolchain):
+def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, listed_object=False):
     """Compare explicit modal placements at the same printed date.
 
     Each request contains the complete original day question, a canonical
@@ -1616,10 +1742,17 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain):
     Keep the original, excluded clock and the full source in the joint input
     digest. The caller supplies the civil-day convention. No external graph
     node, model identity, guard interpretation or legal meaning is attested.
+
+    With listed_object=True, require an explicit flat list in every object.
+    Compare joint and separate day witnesses for a supplied conjunctive
+    reading or the two existential orders for a disjunctive reading. Neither
+    the content hypothesis nor the distribution of a duty is asserted.
     """
     from . import legal_canonical_calendar as calendar
     from . import legal_temporal_deadline_interpretation as deadline
 
+    if type(listed_object) is not bool:
+        raise ValueError("explicit boolean for listed_object required")
     if type(requests) not in (list, tuple) or not 1 <= len(requests) <= MAX_ROWS // 3:
         raise ValueError("bounded dated response batch required")
     for item in requests:
@@ -1634,19 +1767,28 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain):
                                              convention=convention, toolchain=toolchain)
     actions, rows = [], []
     for item, clock in zip(requests, clocks["comparisons"], strict=True):
-        triple, row = _dated_response(item, clock)
+        triple, row = _dated_response(item, clock, listed_object=listed_object)
         actions.extend(triple)
         rows.append(row)
     grounded = prepare_shared_ground_comparison(actions, toolchain=toolchain)
     ns = "LegalSourceFamily.DatedAction"
     parts = [grounded["lean_source"], clocks["lean_source"], _DATED_ACTION]
     extra = [ns + "." + n for n in ("distinctOrders", "compareResponses")]
+    if listed_object:
+        parts.append(_LISTED_RESPONSE)
+        extra.extend([ns + ".compareJoint", ns + ".compareAlternative"])
     goals = [a["goal"] for a in grounded["comparisons"]] + clocks["goals"]
     for row, action in zip(rows, grounded["comparisons"], strict=True):
         name, lemma = _dated_lemma(action, row["calendar"])
         parts.append(lemma)
         extra.append(ns + "." + name)
         row.update(response=action, goal=extra[-1])
+        if listed_object:
+            listing = row["listed_object"]
+            label, body = _listed_lemma(action, row["calendar"], listing, name)
+            listing["goal"] = ns + "." + label
+            parts.append(body)
+            extra.append(listing["goal"])
     goals.extend(extra)
     parts.append("end " + ns)
     parts.extend("#print axioms " + goal for goal in extra)
@@ -1657,8 +1799,10 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain):
             or _pins() != grounded["producer_pins"]
             or _pins() | deadline.producer_pins() | calendar.producer_pins() != clocks["producer_pins"]):
         raise ValueError("dated response source, goals or producer changed")
+    schema = ("legal-source-ground-printed-list-comparison/v1" if listed_object else
+              "legal-source-ground-printed-day-comparison/v1")
     return {
-        **_SCOPE, "schema": "legal-source-ground-printed-day-comparison/v1", "toolchain": toolchain,
+        **_SCOPE, "schema": schema, "toolchain": toolchain,
         "input_sha256": _sha(raw), "producer_pins": clocks["producer_pins"], "convention": clocks["convention"],
         "calendar_sha256": _sha(_json(clocks)), "response_family_sha256": _sha(_json(grounded)),
         "comparisons": rows, "goals": goals, "lean_source": source, "lean_sha256": _sha(source),
@@ -1670,9 +1814,10 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain):
     }
 
 
-def validate_ground_printed_day_comparison(report, requests, *, convention, toolchain):
+def validate_ground_printed_day_comparison(report, requests, *, convention, toolchain, listed_object=False):
     """Regenerate the clock, native frame and conditional comparisons from the original inputs."""
-    expected = prepare_ground_printed_day_comparison(requests, convention=convention, toolchain=toolchain)
+    expected = prepare_ground_printed_day_comparison(
+        requests, convention=convention, toolchain=toolchain, listed_object=listed_object)
     try:
         matches = type(report) is dict and _json(report) == _json(expected)
     except (TypeError, ValueError, RecursionError) as error:

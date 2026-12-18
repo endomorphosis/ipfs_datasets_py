@@ -2289,14 +2289,15 @@ def test_printed_day_action_never_claims_the_verb_is_linked(tmp_path, monkeypatc
     assert result["action_context"]["words_sha256"] == pilot._digest(["submit"])
 
 
-def _clock_prediction(word="Not"):
+def _clock_prediction(word="Not", obj="records"):
     timing = word + " later than 90 days after February 29, 2000"
     text = "(a) " + timing + " , the Registrar shall retain records."
     src, pred = example(text=text.replace("the Registrar", "The agency"))
+    text = text.removesuffix("records.") + obj + "."
     src["source_text"] = text
     src["source_sha256"] = pred["source_sha256"] = hashlib.sha256(text.encode()).hexdigest()
     rule = pred["canonical_ir"]["rules"][0]
-    rule.update(actor="the Registrar", temporal=[timing])
+    rule.update(actor="the Registrar", temporal=[timing], object=obj)
     facets = pred["span_diagnostics"]["facets"]
     for name in ("actor", "action", "object", "temporal"):
         literal = timing if name == "temporal" else rule[name]
@@ -2432,12 +2433,12 @@ def test_dated_action_inverse_counts_whole_phrases_and_wrong_section(tmp_path, m
     assert not answer["section_context"]["original_position_verified"]
 
 
-def _dated_screen_fixture():
+def _dated_screen_fixture(*, obj="records"):
     from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
     from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as proposer
     from ipfs_datasets_py.logic.autoformal import legal_temporal_occurrence_provenance as occurrence
 
-    source, pred, _ = _clock_prediction()
+    source, pred, _ = _clock_prediction(obj=obj)
     text = source["source_text"]
     document = "📘\n" + text + "\nEnd."
     receipt = occurrence.build_occurrence_receipt(text, source_id=source["id"], document_id="fictional",
@@ -2755,3 +2756,49 @@ def test_dated_origin_refuses_inconsistent_trace(tmp_path, monkeypatch, change):
         pytest.fail(change)
     with pytest.raises(pilot.Refusal):
         pilot.compare_dated_action_origins(answer, **options)
+
+
+def test_printed_list_screen_keeps_the_original_candidate():
+    source, pred, opts = _dated_screen_fixture(obj="a record—\n(A) its date; and\n(B) a copy")
+    incomplete = deepcopy(pred)
+    incomplete["canonical_ir"]["rules"][0]["object"] = "a record"
+    field = incomplete["span_diagnostics"]["facets"]["object"]
+    field.update(char_end=field["char_start"] + 8, text="a record")
+    rows = [("a" * 64, incomplete), ("b" * 64, pred)]
+    before = deepcopy((source, rows, opts))
+    ordinary = pilot.select_indexed_printed_day_prediction(source, rows, **opts)
+    assert ordinary["status"] == "no_supported_response"
+    result = pilot.select_indexed_printed_day_prediction(source, rows, **opts, listed_object=True)
+    assert before == (source, rows, opts)
+    assert result["schema"] == "legal-uscode-dated-list-prediction-screen/v1"
+    assert result["input_sha256"] != ordinary["input_sha256"]
+    assert [slot["status"] for slot in result["slots"]] == ["refused", "supported"]
+    assert result["selected_index"] == 1
+    raw = result["request"]
+    assert raw["candidate"]["canonical_ir"] == pred["canonical_ir"]
+    assert result["slots"][1]["submission_sha256"] == pilot._digest(raw)
+    assert not result["prediction_repaired"] and not result["semantic_acceptance"]
+    assert not result["admitted"] and not result["target_access"]
+    prepared = pilot.gate.prepare_ground_printed_day_comparison(
+        [raw], convention=opts["convention"], toolchain=opts["toolchain"], listed_object=True)
+    assert prepared["comparisons"][0]["listed_object"]["connector"] == "and"
+    assert result["input_sha256"] == pilot._digest([source, rows, opts["day"], opts["convention"],
+                                                     opts["toolchain"], "listed_object"])
+
+
+@pytest.mark.parametrize("flag", ["True", None, 0, 1])
+def test_printed_list_screen_requires_explicit_profile(flag):
+    source, pred, opts = _dated_screen_fixture()
+    with pytest.raises(ValueError):
+        pilot.select_indexed_printed_day_prediction(source, [("e" * 64, pred)], **opts, listed_object=flag)
+
+
+@pytest.mark.parametrize("obj", [
+    "records", "the reports—\n(A) one; and\n(C) three", "this notice—\n(1) a copy; and\n(2) a copy; or",
+])
+def test_printed_list_screen_withholds_other_layouts(obj):
+    source, pred, opts = _dated_screen_fixture(obj=obj)
+    result = pilot.select_indexed_printed_day_prediction(
+        source, [("c" * 64, pred)], **opts, listed_object=True)
+    assert result["request"] is None and result["status"] == "no_supported_response"
+    assert result["slots"][0]["status"] == "refused"
