@@ -5209,6 +5209,81 @@ def test_reviewed_inference_v12_saved_exact_resume_binds_checkpoint(tmp_path, ch
         })
 
 
+@pytest.mark.parametrize("retain", (True, False), ids=("retained", "retention-full"))
+def test_reviewed_inference_v12_child_role_matches_only_verified_typed_inputs(tmp_path, monkeypatch, retain):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+
+    role = "query_bound_component_inputs"
+    value = {"flag": True, "zero": -0.0, "payload": [b"original", {"a": 1, "b": 2}]}
+    visitor = iter(range(20))
+
+    def put(suffix, raw):
+        path = tmp_path / (str(next(visitor)) + suffix)
+        path.write_bytes(raw)
+        return {"path": str(path), "sha256": _sha(path), "bytes": len(raw)}
+
+    descriptor = _v12_fixture_transport(value, put, source=True)
+    expected = consumer.reviewed_admission_inputs_sha256(value)
+    acknowledgements = []
+    charges = []
+
+    def acknowledge():
+        acknowledgements.append(role)
+
+    def reserve(size):
+        charges.append(size)
+        return retain
+
+    reference = worker.CheckpointArtifact.from_dict(descriptor)
+    provider = inference._SourceBoundReplayRole(role, reference, expected, acknowledge, reserve)
+    # No caller-supplied registry, retained decode or method can seed a hit.
+    with pytest.raises(TypeError):
+        inference._SourceBoundReplayRole(role, reference, expected, acknowledge, reserve, registry=object())
+    with pytest.raises((AttributeError, TypeError)):
+        provider.matches_verified = lambda *_: True
+    with pytest.raises(AttributeError):
+        provider._SourceBoundReplayRole__retained = (value, ())
+    assert not provider.matches_verified(role, value, expected)
+    offered = provider()
+    assert offered == value and len(acknowledgements) == 1
+    assert provider.matches_verified(role, offered, expected) is retain
+    reads = []
+    original_digest = consumer.reviewed_admission_inputs_sha256
+
+    def checked(raw):
+        reads.append(raw)
+        return original_digest(raw)
+
+    monkeypatch.setattr(consumer, "reviewed_admission_inputs_sha256", checked)
+    matches = worker._reviewed_replay_role_matches
+    assert matches(provider, role, offered, expected) is True
+    assert len(reads) == (0 if retain else 1)
+    reads.clear()
+    assert matches(provider, "checkpoint_bound_component_inputs", offered, expected) is True
+    assert len(reads) == 1
+    assert not matches(provider, role, offered, "0" * 64)
+    for replacement in (
+        {**offered, "flag": 1}, {**offered, "zero": 0.0}, {**offered, "payload": list(reversed(offered["payload"]))},
+        {**offered, "payload": [b"modified", offered["payload"][1]]},
+    ):
+        assert not matches(provider, role, replacement, expected)
+
+    class PretendProvider:
+        def matches_verified(self, *_):
+            pytest.fail("a generic provider must not claim verified replay provenance")
+
+    assert not matches(PretendProvider(), role, {**offered, "flag": 1}, expected)
+    offered["payload"][1]["a"] = 9
+    assert provider() == value
+    assert len(acknowledgements) == 2
+    assert len(charges) == (1 if retain else 2)
+    crossed = inference._SourceBoundReplayRole(role, reference, "0" * 64, acknowledge, reserve)
+    with pytest.raises(ValueError, match="local source transport differs"):
+        crossed()
+    assert not crossed.matches_verified(role, value, "0" * 64)
+
+
 def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins(tmp_path, monkeypatch):
     from copy import deepcopy
     from dataclasses import replace
@@ -5415,9 +5490,36 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
     for name in (full, intermediate, review, readback):
         record_source_check(name)
 
-    cycle = inference._execute_reviewed_evaluation_request(fixture.write_request(), parent_client=client)
+    from collections import Counter
+
+    verified_roles = Counter()
+    producer_role_hashes = []
+    original_digest = consumer.reviewed_admission_inputs_sha256
+    original_match = inference._SourceBoundReplayRole.matches_verified
+
+    def observe_role_hash(value):
+        caller = sys._getframe(1).f_code
+        digest = original_digest(value)
+        # The in-process test parent also hashes these roles. Count just the
+        # worker's own verification, after its provider calls return.
+        if caller.co_filename == worker.__file__ and caller.co_name in {"replay_inputs", "_reviewed_replay_role_matches"}:
+            producer_role_hashes.append(digest)
+        return digest
+
+    def observe_verified(provider, role, value, expected):
+        matched = original_match(provider, role, value, expected)
+        if matched:
+            verified_roles[role] += 1
+        return matched
+
+    with monkeypatch.context() as observe:
+        observe.setattr(consumer, "reviewed_admission_inputs_sha256", observe_role_hash)
+        observe.setattr(inference._SourceBoundReplayRole, "matches_verified", observe_verified)
+        cycle = inference._execute_reviewed_evaluation_request(fixture.write_request(), parent_client=client)
     inference._check_reviewed_evaluation_outputs(cycle, request)
     assert source_checks == [full, intermediate, review, readback] + [readback, intermediate, review, readback] * 9
+    assert set(verified_roles) == set(live) and len(set(verified_roles.values())) == 1
+    assert not producer_role_hashes, f"rehashed {len(producer_role_hashes)} verified child roles"
     assert client.acknowledged and len(set(client.acknowledged)) == 1
     assert [call for call in calls if call[0] == "loader"] == [("loader", fixture.spec.canonical_sha256)]
     assert [call for call in calls if call[0] == "generate"] == [("generate", [row["id"] for row in rows])]

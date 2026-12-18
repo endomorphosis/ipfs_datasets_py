@@ -132,7 +132,7 @@ def run_inference_cycle(config, cli, *, executor_factory=None, pass_function=_pa
     return result
 
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -583,6 +583,112 @@ def _same_source_bound_role_value(current, retained):
     if kind is float:
         return current == retained and (current != 0 or copysign(1, current) == copysign(1, retained))
     return current == retained
+
+
+class _ReviewedReadOnlyArtifacts:
+    def __init__(self, reserve_read=None):
+        self._byte_references = {}
+        self._reserve_read = reserve_read
+    def bind_reference(self, item):
+        key = (item.sha256, item.bytes)
+        if key in self._byte_references and self._byte_references[key] != item:
+            raise ValueError("ambiguous physical path for pinned admission byte artifact")
+        self._byte_references[key] = item
+    def bind_transport(self, transport):
+        from . import autoencoder_training_worker as worker
+
+        # The authenticated existing v2 transport supplies full references;
+        # its registry protocol subsequently offers only {sha256,bytes}.
+        # Refuse ambiguous physical paths rather than invent a new lookup.
+        if type(transport) is not dict or type(transport.get("byte_leaves")) is not list:
+            raise ValueError("complete pinned byte-preserving admission transport required")
+        for leaf in transport["byte_leaves"]:
+            if type(leaf) is dict and leaf.get("kind") == "artifact_bytes":
+                self.bind_reference(worker.CheckpointArtifact.from_dict(leaf["artifact"]))
+    def resolve(self, descriptor):
+        from . import autoencoder_training_worker as worker
+
+        if type(descriptor) is dict and set(descriptor) == {"sha256", "bytes"}:
+            key = (descriptor["sha256"], descriptor["bytes"])
+            if key not in self._byte_references:
+                raise ValueError("admission artifact is absent from the authenticated transport")
+            return self._byte_references[key]
+        return worker.CheckpointArtifact.from_dict(descriptor)
+    def artifact_path(self, descriptor):
+        return Path(self.resolve(descriptor).path)
+    def read_artifact(self, descriptor, *, max_bytes):
+        from . import autoencoder_training_worker as worker
+
+        reference = self.resolve(descriptor)
+        if self._reserve_read is not None:
+            self._reserve_read(reference.bytes)
+        return worker._reviewed_decoder_artifact(reference, limit=max_bytes)
+
+@dataclass(frozen=True, slots=True)
+class _SourceBoundReplayRole:
+    """Authenticate one child transport and retain only its own verified decode."""
+
+    _role: str
+    _reference: object
+    _expected: str
+    _acknowledge: object
+    _reserve: object
+    __retained: tuple | None = field(default=None, init=False, compare=False, repr=False)
+
+    def __post_init__(self):
+        from .autoencoder_training_worker import CheckpointArtifact
+
+        if (type(self._role) is not str or self._role not in _SOURCE_BOUND_DIGEST_KEYS
+                or type(self._reference) is not CheckpointArtifact
+                or type(self._expected) is not str or len(self._expected) != 64
+                or any(c not in "0123456789abcdef" for c in self._expected)
+                or not callable(self._acknowledge) or not callable(self._reserve)):
+            raise ValueError("closed source-bound child replay role required")
+
+    def __call__(self):
+        from copy import deepcopy
+        from . import autoencoder_training_worker as worker
+        from ...logic.autoformal import training_cycle_inputs as inputs
+
+        self._acknowledge()
+        reference = self._reference
+        limit = inputs.MAX_REVIEWED_ARTIFACT_BYTES
+        if self.__retained is not None:
+            restored, leaves = self.__retained
+            # A verified decode does not vouch for present file contents.
+            for item in (reference, *leaves):
+                worker._reviewed_decoder_artifact(item, limit=limit, load=False)
+            return deepcopy(restored)
+
+        transport = worker._parse_json(worker._reviewed_decoder_artifact(reference, limit=limit))
+        registry = _ReviewedReadOnlyArtifacts()
+        registry.bind_transport(transport)
+        if self._role.endswith("_bound_component_inputs"):
+            restored = inputs._reviewed_restore_bound_component_inputs(transport,
+                lambda leaf: inputs._reviewed_read(registry, leaf))
+            digest_field = "bound_component_inputs_sha256"
+            label = "source"
+        else:
+            restored = inputs._reviewed_restore_admission(registry, transport)
+            digest_field = "admission_inputs_sha256"
+            label = "admission"
+        if transport[digest_field] != self._expected:
+            raise ValueError(f"pinned local {label} transport differs from original parent snapshot")
+
+        leaves = [worker.CheckpointArtifact.from_dict(leaf["artifact"])
+                  for leaf in transport["byte_leaves"] if leaf["kind"] == "artifact_bytes"]
+        if self._reserve(reference.bytes + sum(leaf.bytes for leaf in leaves)):
+            object.__setattr__(self, "_SourceBoundReplayRole__retained", (restored, tuple(dict.fromkeys(leaves))))
+            return deepcopy(restored)
+        return restored
+
+    def matches_verified(self, role, offered, expected):
+        if role != self._role or expected != self._expected or self.__retained is None:
+            return False
+        try:
+            return _same_source_bound_role_value(offered, self.__retained[0])
+        except (ValueError, KeyError, RuntimeError):
+            return False
 
 
 def _source_bound_snapshot_size(value, max_bytes):
@@ -1610,8 +1716,6 @@ def _read_reviewed_evaluation_request(request_artifact):
 
 def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
     """Fixed offline child entry; all effect callbacks cross the original parent."""
-    from copy import deepcopy
-
     parent_client.execution_guard()
     from . import autoencoder_training_worker as worker
     from ...logic.autoformal import training_cycle_inputs as inputs
@@ -1620,40 +1724,7 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
     if Path(request["output_directory"]).exists():
         raise ValueError("reviewed evaluation output already exists; no replay or retry")
 
-    class ReadOnlyArtifacts:
-        def __init__(self, reserve_read=None):
-            self._byte_references = {}
-            self._reserve_read = reserve_read
-        def bind_reference(self, item):
-            key = (item.sha256, item.bytes)
-            if key in self._byte_references and self._byte_references[key] != item:
-                raise ValueError("ambiguous physical path for pinned admission byte artifact")
-            self._byte_references[key] = item
-        def bind_transport(self, transport):
-            # The authenticated existing v2 transport supplies full references;
-            # its registry protocol subsequently offers only {sha256,bytes}.
-            # Refuse ambiguous physical paths rather than invent a new lookup.
-            if type(transport) is not dict or type(transport.get("byte_leaves")) is not list:
-                raise ValueError("complete pinned byte-preserving admission transport required")
-            for leaf in transport["byte_leaves"]:
-                if type(leaf) is dict and leaf.get("kind") == "artifact_bytes":
-                    self.bind_reference(worker.CheckpointArtifact.from_dict(leaf["artifact"]))
-        def resolve(self, descriptor):
-            if type(descriptor) is dict and set(descriptor) == {"sha256", "bytes"}:
-                key = (descriptor["sha256"], descriptor["bytes"])
-                if key not in self._byte_references:
-                    raise ValueError("admission artifact is absent from the authenticated transport")
-                return self._byte_references[key]
-            return worker.CheckpointArtifact.from_dict(descriptor)
-        def artifact_path(self, descriptor):
-            return Path(self.resolve(descriptor).path)
-        def read_artifact(self, descriptor, *, max_bytes):
-            reference = self.resolve(descriptor)
-            if self._reserve_read is not None:
-                self._reserve_read(reference.bytes)
-            return worker._reviewed_decoder_artifact(reference, limit=max_bytes)
-
-    registry = ReadOnlyArtifacts()
+    registry = _ReviewedReadOnlyArtifacts()
     def read_json(descriptor, *, artifact_registry=registry):
         raw = artifact_registry.read_artifact(descriptor, max_bytes=inputs.MAX_REVIEWED_ARTIFACT_BYTES)
         return worker._parse_json(raw)
@@ -1676,76 +1747,38 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
     if source_bound:
         root_sha256 = consumer.reviewed_admission_inputs_sha256(_source_bound_evaluation_commitment(request))
 
-        def acknowledge_role(expected):
+        def acknowledge_role():
             if parent_client.current_admission_digest(root_sha256) != root_sha256:
                 raise ValueError("original parent current source-bound evaluation commitment differs")
-            return expected
 
-        retained_replays = {}
         retained_replay_bytes = 0
 
-        def replay_source_bound(descriptor, expected, artifact_registry, *, source_component=False):
+        def reserve_role(size):
             nonlocal retained_replay_bytes
-            acknowledge_role(expected)
-            reference = worker.CheckpointArtifact.from_dict(descriptor)
-            key = (reference, expected)
-            if key in retained_replays:
-                restored, leaves = retained_replays[key]
-                # Keep the original live acknowledgement and reopen every
-                # selected input. A retained decode never vouches for files.
-                for item in (reference, *leaves):
-                    worker._reviewed_decoder_artifact(item, limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES, load=False)
-                return deepcopy(restored)
+            if retained_replay_bytes + size > inputs.MAX_REVIEWED_ARTIFACT_BYTES:
+                return False
+            retained_replay_bytes += size
+            return True
 
-            transport = read_json(descriptor, artifact_registry=artifact_registry)
-            artifact_registry.bind_transport(transport)
-            if source_component:
-                restored = inputs._reviewed_restore_bound_component_inputs(transport,
-                    lambda leaf: inputs._reviewed_read(artifact_registry, leaf))
-                digest_field = "bound_component_inputs_sha256"
-                label = "source"
-            else:
-                restored = inputs._reviewed_restore_admission(artifact_registry, transport)
-                digest_field = "admission_inputs_sha256"
-                label = "admission"
-            # The typed restore above verifies the transport's digest against
-            # the restored value. Join that digest to the original selection.
-            if transport[digest_field] != expected:
-                raise ValueError(f"pinned local {label} transport differs from original parent snapshot")
-
-            leaves = [worker.CheckpointArtifact.from_dict(leaf["artifact"])
-                      for leaf in transport["byte_leaves"] if leaf["kind"] == "artifact_bytes"]
-            size = reference.bytes + sum(leaf.bytes for leaf in leaves)
-            if retained_replay_bytes + size <= inputs.MAX_REVIEWED_ARTIFACT_BYTES:
-                retained_replay_bytes += size
-                retained_replays[key] = (restored, tuple(dict.fromkeys(leaves)))
-                return deepcopy(restored)
-            return restored
-
-        query_source_registry = ReadOnlyArtifacts()
-        checkpoint_admission_registry = ReadOnlyArtifacts()
-        checkpoint_source_registry = ReadOnlyArtifacts()
-        stage_registry = ReadOnlyArtifacts()
+        stage_registry = _ReviewedReadOnlyArtifacts()
         checkpoint_spec = _read_source_bound_checkpoint_job(request)
         stage_registry.bind_reference(checkpoint_spec.stage_artifact)
         for item in bound_replay["checkpoint_stage_artifacts"]:
             stage_registry.bind_reference(worker.CheckpointArtifact.from_dict(item))
-        def current_query_source():
-            return replay_source_bound(bound_replay["query_bound_component_transport_artifact"],
-                bound_replay["query_bound_component_inputs_sha256"], query_source_registry, source_component=True)
 
-        def current_checkpoint_admission():
-            return replay_source_bound(bound_replay["checkpoint_admission_transport_artifact"],
-                bound_replay["checkpoint_admission_inputs_sha256"], checkpoint_admission_registry)
+        def role_provider(role, descriptor, expected):
+            return _SourceBoundReplayRole(role, worker.CheckpointArtifact.from_dict(descriptor),
+                                          expected, acknowledge_role, reserve_role)
 
-        def current_checkpoint_source():
-            return replay_source_bound(bound_replay["checkpoint_bound_component_transport_artifact"],
-                bound_replay["checkpoint_bound_component_inputs_sha256"], checkpoint_source_registry,
-                source_component=True)
-
-        def current_admission():
-            return replay_source_bound(request["admission_transport_artifact"], request["admission_inputs_sha256"],
-                registry)
+        current_admission = role_provider("query_admission", request["admission_transport_artifact"],
+            request["admission_inputs_sha256"])
+        current_query_source = role_provider("query_bound_component_inputs",
+            bound_replay["query_bound_component_transport_artifact"], bound_replay["query_bound_component_inputs_sha256"])
+        current_checkpoint_admission = role_provider("checkpoint_admission",
+            bound_replay["checkpoint_admission_transport_artifact"], bound_replay["checkpoint_admission_inputs_sha256"])
+        current_checkpoint_source = role_provider("checkpoint_bound_component_inputs",
+            bound_replay["checkpoint_bound_component_transport_artifact"],
+            bound_replay["checkpoint_bound_component_inputs_sha256"])
     else:
         def current_admission():
             return replay_admission(request, parent_client.current_admission_digest, registry)
@@ -1803,9 +1836,9 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
             replay = {}
             for component in context["components"]:
                 identity = component["admission_id"]
-                value = {"admission_inputs": restore_admission(component, ReadOnlyArtifacts(reserve_read))}
+                value = {"admission_inputs": restore_admission(component, _ReviewedReadOnlyArtifacts(reserve_read))}
                 if "bound_component_transport_artifact" in component:
-                    source_registry = ReadOnlyArtifacts(reserve_read)
+                    source_registry = _ReviewedReadOnlyArtifacts(reserve_read)
                     transport = read_json(component["bound_component_transport_artifact"],
                                           artifact_registry=source_registry)
                     source_registry.bind_transport(transport)
@@ -1853,7 +1886,7 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
             "expected_context_inputs_sha256": context["context_inputs_sha256"],
             "context_policy_guard": parent_client.context_policy_guard, "context_transport": context["transport"]}
     elif context is not None:
-        training_registry = ReadOnlyArtifacts()
+        training_registry = _ReviewedReadOnlyArtifacts()
 
         def current_training_admission():
             return replay_admission(context, parent_client.current_training_admission_digest, training_registry)
