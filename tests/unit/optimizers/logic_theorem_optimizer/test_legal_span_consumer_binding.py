@@ -1715,6 +1715,61 @@ def test_direct_official_history_reaches_only_permitted_consumer_uses(direct_off
         assert observed == [rows]
 
 
+@pytest.mark.parametrize("revoke_during_callback", [False, True], ids=["current-source", "revoked-at-exit"])
+def test_direct_official_heldout_evaluation_replays_source_bound_reviews(
+        direct_official_mixed_source_handoff, revoke_during_callback):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as reviews
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    current, original_handoff = direct_official_mixed_source_handoff
+    handoff = deepcopy(original_handoff)
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(operation="heldout_evaluation", current=current)
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options, bound_component_inputs=handoff)
+    receipt = binding.receipt()
+    assert receipt["status"] == "ready"
+    evaluation_options = evaluation._producer_bridge_options((binding, rows, options, None))
+    evaluation_options.update(allow_heldout_evaluation=True, bound_component_inputs=handoff)
+    outputs = evaluation._producer_exact_outputs(rows)
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        if revoke_during_callback:
+            replay = handoff["preparation_inputs"]["binding_replay_inputs"]
+            registry, policy = deepcopy(replay["binding_registry"]), deepcopy(replay["binding_policy"])
+            source_signer_ids = {claim["key_id"] for group in replay["binding_groups"] for claim in group["reviews"]}
+            assert source_signer_ids.isdisjoint(claim["key_id"] for claim in options["admission_inputs"]["reviews"])
+            key = next(key for key in registry["keys"] if key["key_id"] in source_signer_ids)
+            key["revoked_at_utc"] = options["admission_inputs"]["at_time_utc"]
+            registry["generation"] += 1
+            registry["revocation_generation"] += 1
+            policy["registry_sha256"] = reviews.digest(registry)
+            handoff["current_source_binding_trust"] = {
+                "registry": registry, "policy": policy,
+                "expected_registry_sha256": policy["registry_sha256"],
+                "expected_policy_sha256": reviews.digest(policy),
+            }
+        return outputs
+
+    if revoke_during_callback:
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="current source binding trust veto: current_trust_key_revoked"):
+            evaluation._producer_evaluate(evaluation_options, producer)
+    else:
+        artifact = evaluation._producer_evaluate(evaluation_options, producer)
+        payload = evaluation._producer_payload(artifact)
+        for outcome in (payload["admission_before"], payload["admission_after"]):
+            identity = outcome["bound_component_identity"]
+            assert identity == receipt["bound_component_identity"]
+            assert identity["source_history_manifest_ref"] == handoff["report"]["source_history_manifest_ref"]
+            assert identity["binding_manifest_sha256"] == handoff["report"]["binding_manifest_sha256"]
+            assert outcome["training_mask"] == outcome["evaluation_gold_mask"] == 0
+        metrics = artifact.to_dict()["metrics"]["complete_norm_payload"]
+        assert metrics["denominator"] == metrics["metric_numerators"]["full_nine_payload_exact"] == len(rows) == 3
+        assert payload["accepted_semantic_count"] is None and payload["corpus_admitted"] is False
+    assert calls == [tuple({"id": row["id"], "source_text": row["source_text"],
+                            "context": {"permitted": [], "retrieved": []}} for row in rows)]
+
+
 @pytest.fixture(scope="module")
 def nested_governing_correction(tmp_path_factory):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources

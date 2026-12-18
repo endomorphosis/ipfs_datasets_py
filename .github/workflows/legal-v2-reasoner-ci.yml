@@ -1233,7 +1233,7 @@ jobs:
             raise SystemExit("expected all selected installed Lean preservation and whole-norm cases to pass exactly once")
         WHOLE_NORM_JUNIT
       if: ${{ matrix.group == 'native' }}
-    - name: Run one installed Lean physical replay control
+    - name: Run selected installed Lean physical replay controls
       if: ${{ matrix.group == 'physical-replay' }}
       env:
         PYTHONPATH: ${{ github.workspace }}
@@ -1241,6 +1241,7 @@ jobs:
       shell: bash
       run: |
         set -euo pipefail
+        replay_owner="$GITHUB_WORKSPACE/tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py"
         case "$PHYSICAL_REPLAY_SHARD" in
           0) EXPECTED_REPLAY_TEST=test_reviewed_physical_native_binds_planned_request_to_original_live_handle ;;
           1) EXPECTED_REPLAY_TEST='test_reviewed_physical_native_refuses_changed_release_pins[review-policy]' ;;
@@ -1253,22 +1254,47 @@ jobs:
           *) printf 'Unknown physical replay shard: %s\n' "$PHYSICAL_REPLAY_SHARD" >&2
              exit 2 ;;
         esac
-        export EXPECTED_REPLAY_TEST
+        replay_tests=("$EXPECTED_REPLAY_TEST")
+        if [[ "$PHYSICAL_REPLAY_SHARD" == 3 ]]; then
+          replay_tests+=(test_direct_official_source_bound_native_installed_preserves_signed_meaning)
+        fi
+        replay_nodes=()
+        for name in "${replay_tests[@]}"; do
+          replay_nodes+=("$replay_owner::$name")
+        done
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" --import-mode=importlib \
-          "$GITHUB_WORKSPACE/tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::$EXPECTED_REPLAY_TEST" \
+          "${replay_nodes[@]}" \
           --basetemp=physical-native-replay-cases -q --tb=short --junitxml=physical-native-replay-junit.xml
-        python - <<'PHYSICAL_REPLAY_JUNIT'
+        python - "${replay_tests[@]}" <<'PHYSICAL_REPLAY_JUNIT'
         import json
         import os
         from pathlib import Path
+        import sys
         import xml.etree.ElementTree as ET
 
         cases = list(ET.parse("physical-native-replay-junit.xml").getroot().iter("testcase"))
-        expected = ("test_legal_corpus_definition_use_native_v2", os.environ["EXPECTED_REPLAY_TEST"])
+        expected = [("test_legal_corpus_definition_use_native_v2", name) for name in sys.argv[1:]]
         observed = [(case.get("classname", "").rsplit(".", 1)[-1], case.get("name")) for case in cases]
-        if observed != [expected] or any(
+        if observed != expected or any(
                 child.tag in {"failure", "error", "skipped"} for case in cases for child in case):
-            raise SystemExit("expected the exact selected installed Lean replay case to pass once")
+            raise SystemExit("expected each selected installed Lean replay case to pass exactly once")
+
+        def read_receipt(directory, theorem_count):
+            receipts = [
+                path for path in Path("physical-native-replay-cases").glob(f"*/{directory}/build-receipt.json")
+                if path.resolve() == path.absolute()
+            ]
+            if len(receipts) != 1:
+                raise SystemExit(f"expected one retained physical replay build receipt in {directory}")
+            raw = receipts[0].read_bytes()
+            receipt = json.loads(raw)
+            axiom_lists = receipt["theorem_axiom_dependencies"]
+            if (receipt["backend_executed"] is not True or receipt["build_passed"] is not True
+                    or receipt["returncode"] != 0 or receipt["workspace_cleaned"] is not True
+                    or len(axiom_lists) != theorem_count
+                    or any(axioms != [] for axioms in axiom_lists.values())):
+                raise SystemExit(f"expected the full native build with empty axiom dependencies in {directory}")
+            return raw, receipt
 
         shard = os.environ["PHYSICAL_REPLAY_SHARD"]
         nested = shard in {"4", "5", "6"}
@@ -1278,20 +1304,7 @@ jobs:
             directory = "actual-source-bound-realization"
         elif modal:
             directory = "actual-modal-baseline"
-        receipts = [
-            path for path in Path("physical-native-replay-cases").glob(f"*/{directory}/build-receipt.json")
-            if path.resolve() == path.absolute()
-        ]
-        if len(receipts) != 1:
-            raise SystemExit("expected one retained physical replay build receipt")
-        raw = receipts[0].read_bytes()
-        receipt = json.loads(raw)
-        axiom_lists = receipt["theorem_axiom_dependencies"]
-        if (receipt["backend_executed"] is not True or receipt["build_passed"] is not True
-                or receipt["returncode"] != 0 or receipt["workspace_cleaned"] is not True
-                or len(axiom_lists) != (40 if nested else 30)
-                or any(axioms != [] for axioms in axiom_lists.values())):
-            raise SystemExit("expected the full selected native build with empty axiom dependencies")
+        raw, receipt = read_receipt(directory, 40 if nested else 30)
         if nested and (receipt["definition_application_profile"] != "nested-whole-norm-definition-expansion/v1"
                        or len(receipt["compiled_modules"]) != 11
                        or len(receipt["definition_application_obligations"]) != 6):
@@ -1301,6 +1314,18 @@ jobs:
                       or len(receipt["compiled_modules"]) != 10
                       or len(receipt["definition_application_obligations"]) != 4):
             raise SystemExit("expected the complete source-bound modal expansion and its compiled modules")
+        if shard == "3":
+            if receipt["schema"] != "legal-reviewed-physical-definition-realization-native-build/v2":
+                raise SystemExit("expected the official dual-view physical build receipt")
+            signed_raw, signed_receipt = read_receipt("actual-source-bound-realization", 30)
+            if (signed_receipt["schema"] != "legal-reviewed-source-bound-definition-realization-native-build/v2"
+                    or signed_receipt["definition_application_profile"] != "whole-norm-definition-expansion/v1"
+                    or signed_receipt["instance_identity_profile"] != "reviewed-source-use/v1"
+                    or len(signed_receipt["compiled_modules"]) != 10
+                    or len(signed_receipt["definition_application_obligations"]) != 4):
+                raise SystemExit("expected the complete direct signed-source expansion and its compiled modules")
+            with open("physical-native-direct-signed-build-receipt.json", "xb") as stream:
+                stream.write(signed_raw)
         with open("physical-native-replay-build-receipt.json", "xb") as stream:
             stream.write(raw)
         PHYSICAL_REPLAY_JUNIT
@@ -1325,6 +1350,7 @@ jobs:
           native-preservation-junit.xml
           physical-native-replay-junit.xml
           physical-native-replay-build-receipt.json
+          physical-native-direct-signed-build-receipt.json
           physical-native-replay-cases/**/checked-source-bound-component.json
           physical-native-replay-cases/**/mutated-role-stdout.txt
           physical-native-replay-cases/**/mutated-role-stderr.txt

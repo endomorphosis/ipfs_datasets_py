@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-and-source-bound-qualifiers/v17"
-"""Keep coordinated predicates, role order and qualifier boundaries explicit."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-and-citations/v18"
+"""Keep ordered roles and qualifier boundaries, and verify projected citation surfaces."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -306,7 +306,8 @@ def _citation_item_surfaces(item: object) -> list[str]:
     """Build citation phrases that can already live on a projected v1 atom."""
 
     if isinstance(item, Mapping):
-        kind = " ".join(str(item.get("type") or "").split()).casefold()
+        kind = _clean_text(item.get("type")).casefold()
+        identifier = _clean_text(item.get("value")).casefold()
         values: list[str] = []
         for key in _SLOT_TEXT_KEYS:
             raw = item.get(key)
@@ -321,10 +322,13 @@ def _citation_item_surfaces(item: object) -> list[str]:
                 surfaces.append(surface)
 
         for value in values:
-            if kind and not value.startswith(f"{kind} ") and not value.startswith(f"{kind}("):
+            qualified = value.startswith((f"{kind} ", f"{kind}("))
+            if kind and not qualified:
                 add(f"{kind} ({value})")
                 add(f"{kind} {value}")
-            if len(value) >= 3:
+            # A typed reference's bare identifier can occur in an unrelated
+            # atom, such as "form 120" for "section 120".
+            if len(value) >= 3 and (not kind or value != identifier or qualified):
                 add(value)
         return surfaces
     return [
@@ -334,34 +338,74 @@ def _citation_item_surfaces(item: object) -> list[str]:
     ]
 
 
-def _facet_already_in_projected_surface(data: Mapping[str, object], field_name: str) -> bool:
-    """True when a citation facet is already kept on a projected v1 atom."""
+def _projected_source_atom_surfaces(
+    data: Mapping[str, object],
+    rule: CanonicalRule,
+) -> set[str]:
+    """Return source-bound atoms retained in the final projected facets."""
 
-    if field_name not in {"cross_references", "resolved_cross_references"}:
-        return False
-    haystack = " ".join(
-        text
-        for key in (
-            "actor",
-            "action",
-            "action_object",
-            "action_verb",
-            "conditions",
-            "exceptions",
-            "temporal_constraints",
+    # Qualifiers already passed exact source projection or the independently
+    # checked clause-boundary reconstruction. Lexical core atoms still need
+    # an explicit same-facet match against their complete original surface.
+    matching = {_readable_atom_key(atom) for atom in (*rule.conditions, *rule.exceptions)}
+    for field, atoms in (
+        ("actor", (rule.actor,)),
+        ("action", (rule.action,)),
+        ("action_object", (rule.object,)),
+        ("temporal_constraints", rule.temporal),
+    ):
+        original = {_readable_atom_key(value) for value in _flatten_strings(data.get(field))}
+        matching.update(original.intersection(map(_readable_atom_key, atoms)))
+    # The typed object can omit numeric tokens even when the full action
+    # retains them. Credit an exact reconstruction only at the typed verb
+    # boundary, so a candidate cannot move citation text into the predicate.
+    verb = _readable_atom_key(_clean_text(data.get("action_verb")))
+    if verb and rule.object and _readable_atom_key(rule.action) == verb:
+        reconstructed = _readable_atom_key(f"{rule.action} {rule.object}")
+        if reconstructed in {_readable_atom_key(text) for text in _flatten_strings(data.get("action"))}:
+            matching.add(reconstructed)
+    return matching
+
+
+def _unrepresented_semantic_facets(
+    data: Mapping[str, object],
+    norm: object,
+    norm_index: int,
+    rule: CanonicalRule | None = None,
+) -> list[_UnsupportedProjection]:
+    citation_fields = {"cross_references", "resolved_cross_references"}
+    retained_surfaces = (
+        _projected_source_atom_surfaces(data, rule)
+        if rule is not None and any(data.get(field) for field in citation_fields)
+        else set()
+    )
+    unsupported = []
+    for field_name in _UNREPRESENTED_SEMANTIC_FIELDS:
+        value = data.get(field_name)
+        if not _has_semantic_value(value):
+            continue
+        if field_name in citation_fields and all(
+            any(
+                _token_span_in_text(phrase, surface)
+                for phrase in _citation_item_surfaces(item)
+                for surface in retained_surfaces
+            )
+            for item in _many_values(value)
+        ):
+            continue
+        unsupported.append(
+            _UnsupportedProjection(
+                code=f"typed_deontic.unrepresented_{field_name}",
+                message=(
+                    f"The typed deontic {field_name} facet is nonempty "
+                    "but CanonicalRoundTripIR@1 has no reviewed field for "
+                    "it."
+                ),
+                norm=norm,
+                norm_index=norm_index,
+            )
         )
-        for text in _flatten_strings(data.get(key))
-    ).casefold()
-    if not haystack.strip():
-        return False
-    items = _many_values(data.get(field_name))
-    if not items:
-        return False
-    for item in items:
-        surfaces = _citation_item_surfaces(item)
-        if not surfaces or not any(_token_span_in_text(surface, haystack) for surface in surfaces):
-            return False
-    return True
+    return unsupported
 
 
 def _project_qualifiers(
@@ -730,25 +774,8 @@ def _project_legal_norms(
             if len(unsupported) != previous_issue_count:
                 continue
 
-        for field_name in _UNREPRESENTED_SEMANTIC_FIELDS:
-            if not _has_semantic_value(data.get(field_name)):
-                continue
-            if _facet_already_in_projected_surface(data, field_name):
-                continue
-            unsupported.append(
-                _UnsupportedProjection(
-                    code=f"typed_deontic.unrepresented_{field_name}",
-                    message=(
-                        f"The typed deontic {field_name} facet is nonempty "
-                        "but CanonicalRoundTripIR@1 has no reviewed field for "
-                        "it."
-                    ),
-                    norm=norm,
-                    norm_index=norm_index,
-                )
-            )
-
         if norm_type not in _SUPPORTED_NORM_TYPES:
+            unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             unsupported.append(
                 _UnsupportedProjection(
                     code="typed_deontic.unsupported_norm_type",
@@ -798,6 +825,7 @@ def _project_legal_norms(
         actor_text = data.get("actor")
         actor = _best_atom(actor_text, vocabulary.actors)
         if _unrepresented_actor_coordination(actor_text, actor, vocabulary.actors):
+            unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             unsupported.append(_UnsupportedProjection(
                 code="typed_deontic.unrepresented_actor_coordination",
                 message="The flat profile cannot represent this coordinated actor without losing scope.",
@@ -807,6 +835,7 @@ def _project_legal_norms(
             continue
         action_verb = data.get("action_verb")
         if _unrepresented_action_coordination(action_text, action_verb, action_atoms):
+            unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             unsupported.append(_UnsupportedProjection(
                 code="typed_deontic.unrepresented_action_coordination",
                 message="The flat profile cannot preserve the coordinated predicates under this modal.",
@@ -821,6 +850,7 @@ def _project_legal_norms(
             allow_empty=True,
         )
         if not actor or not action:
+            unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             missing = [
                 field for field, value in (("actor", actor), ("action", action)) if not value
             ]
@@ -838,6 +868,7 @@ def _project_legal_norms(
             )
             continue
 
+        facet_issue_index = len(unsupported)
         if _clean_text(" ".join(_flatten_strings(object_text))) and not object_atom:
             unsupported.append(
                 _UnsupportedProjection(
@@ -916,6 +947,9 @@ def _project_legal_norms(
                 )
             )
 
+        unsupported[facet_issue_index:facet_issue_index] = _unrepresented_semantic_facets(
+            data, norm, norm_index, rule
+        )
         projected.append(
             _ProjectedRule(
                 rule=rule,
