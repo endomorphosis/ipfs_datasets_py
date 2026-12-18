@@ -12283,6 +12283,12 @@ assumption and premise slots in a projected legal proof key. A proof
 remains tied to the assumptions in its original envelope. Existing rows
 with separately changed slots remain stored, and their lookups are withheld.
 
+A prepared unit, its canonical legal IR, and its typed expression are
+review inputs even if separately attached. Signed fictional V2 and V3
+replays now require independent process evidence before dispatching a
+training or held-out evaluation consumer. Positive fixtures with
+independent process evidence still pass.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

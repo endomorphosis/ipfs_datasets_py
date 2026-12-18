@@ -643,9 +643,15 @@ def _is_review_input(raw, excluded_hashes):
 
 def _review_input_hashes(prepared):
     subject = prepared["subject"]
-    return {norm_content_adjudication_sha256(subject), norm_content_adjudication_sha256(prepared["units"]),
-            norm_content_adjudication_sha256(prepared["producer_pins"]),
-            subject["ast_sha256"], subject["source_binding_sha256"], subject["context_packet_sha256"]}
+    units = prepared["units"]
+    hashes = {norm_content_adjudication_sha256(subject), norm_content_adjudication_sha256(units),
+              norm_content_adjudication_sha256(prepared["producer_pins"]),
+              subject["ast_sha256"], subject["source_binding_sha256"], subject["context_packet_sha256"]}
+    for unit in units:
+        # The consumer can receive a single target from this signed population.
+        ir = unit["canonical_ir"]
+        hashes.update(norm_content_adjudication_sha256(value) for value in (unit, ir, ir["typed_expression"]))
+    return hashes
 
 
 def _nonprocess_document_ids(evidence, excluded_ids, excluded_hashes):

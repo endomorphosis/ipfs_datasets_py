@@ -2002,6 +2002,7 @@ def test_nested_definition_preserves_repeated_paths_without_matching_spelling_al
 @pytest.mark.parametrize("domain", ("v2", "v3"))
 @pytest.mark.parametrize("attachment", (
     "subject", "ast", "source_binding", "context_packet", "units",
+    "unit", "canonical_ir", "typed_expression",
     "producer_pins", "previous_declaration", "independent_with_reference",
 ))
 @pytest.mark.parametrize("mode", ("sole", "reformatted", "supplemental"))
@@ -2019,7 +2020,11 @@ def test_reviewed_subject_material_is_not_independent_process_evidence(
             refresh_signed_reviews(case, sibling)
     prepared = case["preparation"]
     subject = prepared["subject"]
+    unit = prepared["units"][-1]
     document = {
+        "unit": unit,
+        "canonical_ir": unit["canonical_ir"],
+        "typed_expression": unit["canonical_ir"]["typed_expression"],
         "producer_pins": prepared["producer_pins"],
         "previous_declaration": previous,
         "independent_with_reference": {

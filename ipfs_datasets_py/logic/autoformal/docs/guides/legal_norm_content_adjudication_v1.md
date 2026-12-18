@@ -18,6 +18,11 @@ top-level schema declarations even if a later duplicate key tries to hide
 one. An independent record may reference a draft, and a draft may accompany
 qualifying process evidence.
 
+A signed component's individual prepared unit, canonical typed target, and
+typed expression remain review inputs when attached on their own. Changing
+an attachment ID or reformatting its JSON does not make it a separate
+process record. This applies to current replay of an already prepared batch.
+
 An authenticated source-binding declaration and its review records establish
 source custody for the selected meaning proposal. Neither those records nor
 the complete source-binding report can supply the separate process evidence
