@@ -1849,3 +1849,126 @@ def test_dated_screen_public_ground_entrypoints_include_preparation_and_validati
     for name in ("prepare_ground_printed_day_comparison", "validate_ground_printed_day_comparison"):
         assert name in gate.__all__ and gate.__all__.count(name) == 1
         assert callable(getattr(gate, name))
+
+
+def _listed_days(*items):
+    return gate.prepare_ground_printed_day_comparison(
+        items, convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN, listed_object=True)
+
+
+@pytest.mark.parametrize("first,second,third,kind", [
+    ("1", "2", "3", "decimal"), ("A", "B", "C", "upper"), ("i", "ii", "iii", "roman")])
+@pytest.mark.parametrize("connector,term", [("and", "Joint"), ("or", "Alternative")])
+def test_printed_list_retains_every_position_and_occurrence(first, second, third, kind, connector, term):
+    obj = f"the café file—\n({first}) 📕 copies;\n({second}) 来源; {connector}\n({third}) 📕 copies"
+    item = _dated_response_fixture(obj=obj)
+    source = item["day"]["source_text"]
+    before = deepcopy(item)
+    with pytest.raises(ValueError):
+        _joint_days(item)
+    r = _listed_days(item)
+    row, = r["comparisons"]
+    listing = row["listed_object"]
+    assert item == before and r["schema"] == "legal-source-ground-printed-list-comparison/v1"
+    assert listing["connector"] == connector and listing["numbering"] == kind
+    assert listing["object_sha256"] == hashlib.sha256(obj.encode()).hexdigest()
+    assert listing["stem_interval"] == [source.index("the café"), source.index("—")]
+    expected = ["📕 copies", "来源", "📕 copies"]
+    assert [part["marker"] for part in listing["items"]] == [first, second, third]
+    cursor = source.index("—") + 1
+    symbols = []
+    for j, (part, value) in enumerate(zip(listing["items"], expected, strict=True)):
+        a, b = part["interval"]
+        assert source[cursor:a] == "\n(" + part["marker"] + ") "
+        assert source[a:b] == value
+        assert part["utf8"] == [len(source[:a].encode()), len(source[:b].encode())]
+        assert part["text_sha256"] == hashlib.sha256(value.encode()).hexdigest()
+        symbols.append(part["symbol"])
+        suffix = [";", "; " + connector, ""][j]
+        assert source[b:b + len(suffix)] == suffix
+        cursor = b + len(suffix)
+    assert source[cursor:] == "."
+    assert len(set(symbols)) == 3
+    assert not listing["meaning_verified"] and not listing["modal_distribution_assumed"]
+    assert row["object_is_opaque"] and not row["independent_norm"]
+    assert listing["goal"] in r["goals"] and row["goal"] in r["goals"]
+    assert r["goals"] == [s[14:] for s in r["lean_source"].splitlines() if s.startswith("#print axioms ")]
+    decl = r["lean_source"].split("theorem " + listing["goal"].split(".")[-1] + " :")[1].split("\n\n")[0]
+    assert term in decl and "compared_" in decl
+    assert [decl.index(key) for key in symbols] == sorted(decl.index(key) for key in symbols)
+    assert "来源" not in r["lean_source"] and "📕" not in r["lean_source"]
+    assert gate.validate_ground_printed_day_comparison(
+        r, [item], convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN, listed_object=True)
+    assert not any(r[k] for k in ("source_semantics_verified", "admitted", "formalized", "proof_authority",
+                                   "legal_authority", "modal_scope_selected", "checkpoint_authenticated"))
+
+
+@pytest.mark.parametrize("obj", [
+    "a list", "a list—\n(1) first", "a list—\n(1) first; and\n(1) repeated",
+    "a list—\n(1) first; and\n(3) gap", "a list—\n(1) first; and\n(B) mixed",
+    "a list—\n(2) later; and\n(3) first missing", "a list—\n(i) a; and\n(iii) skipped",
+    "a list—\n(A) one;\n(B) two", "a list—\n(A) one; and\n(B) two; or\n(C) three",
+    "a list—\n(A) one; and\n(B) two\ncontinued", "a list—\n(A) one—\n(i) inner; and\n(B) two",
+    "a list—\n(1) one; and\n(2)  two", "a list—\n(A) ; and\n(B) last",
+    "a list—\n(A) one; or\n(B) ", "a list—\n(A) a; and\n(B) last;",
+    "a list—\n(A) a; and\n(B) b; and (C) extra", "a list—\n(1) a; and\n(2) b—",
+    "a list—\n(1) a; or\n(2) (a) nested", "a list—\n(A) a; and\n(B) b\u2028continued",
+    "a list—\r\n(1) a; and\r\n(2) b", "a list—\n(A) a; and\n(B) it may do otherwise",
+    "a list—\n(A) a; and\n(B) it shall do otherwise", "—\n(A) a; and\n(B) b",
+    "a list—\n" + "\n".join(f"({i}) item;" for i in range(1, 17)) + " and\n(17) final",
+])
+def test_printed_list_withholds_unbound_or_unrecognized_sequences(obj):
+    with pytest.raises(ValueError):
+        _listed_days(_dated_response_fixture(obj=obj))
+
+
+@pytest.mark.parametrize("fault", ["connector", "table", "identity", "span", "goal", "proof", "byte", "order"])
+def test_printed_list_regenerates_source_positions_and_goals(fault):
+    item = _dated_response_fixture(obj="the logs—\n(A) α; and\n(B) β")
+    r = _listed_days(item)
+    seq = r["comparisons"][0]["listed_object"]
+    if fault == "connector":
+        seq["connector"] = "or"
+    elif fault == "table":
+        seq["items"][0]["symbol"] = "f" * 64
+    elif fault == "identity":
+        seq["items"][0]["text_sha256"] = seq["items"][1]["text_sha256"]
+    elif fault == "span":
+        seq["items"][0]["interval"][0] += 1
+    elif fault == "goal":
+        r["goals"].remove(seq["goal"])
+    elif fault == "proof":
+        r["lean_source"] = r["lean_source"].replace("Joint", "Alternative")
+        r["lean_sha256"] = hashlib.sha256(r["lean_source"].encode()).hexdigest()
+    elif fault == "byte":
+        seq["items"][0]["utf8"][0] += 1
+    elif fault == "order":
+        seq["items"].reverse()
+    with pytest.raises(ValueError):
+        gate.validate_ground_printed_day_comparison(
+            r, [item], convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN, listed_object=True)
+
+
+@pytest.mark.parametrize("flag", [None, 1, 0, "no", [], {}])
+def test_printed_list_rejects_coerced_opt_in(flag):
+    with pytest.raises(ValueError):
+        gate.prepare_ground_printed_day_comparison(
+            [_dated_response_fixture()], convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN, listed_object=flag)
+
+
+def test_printed_list_keeps_slots_and_delimiters_in_the_request():
+    first = _dated_response_fixture(obj="a copy—\n(1) a; and\n(2) b")
+    other = _dated_response_fixture(uid="b", obj="a copy—\n(1) a; or\n(2) b")
+    r = _listed_days(first, other)
+    x, y = r["comparisons"]
+    assert x["listed_object"]["goal"] != y["listed_object"]["goal"]
+    assert x["response"]["frame"]["obj"] != y["response"]["frame"]["obj"]
+    assert not r["legal_deadline_computed"]
+    assert "theorem compareJoint" in r["lean_source"] and "theorem compareAlternative" in r["lean_source"]
+    assert len(set(r["goals"])) == len(r["goals"]) == 2 * 4 + 7
+    with pytest.raises(ValueError):
+        _listed_days(first, _dated_response_fixture(uid="plain"))
+    bad = deepcopy(first)
+    bad["occurrence_bindings"][0]["facets"]["object"]["start_char"] += 1
+    with pytest.raises(ValueError):
+        _listed_days(bad)
