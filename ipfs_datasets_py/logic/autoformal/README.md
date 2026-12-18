@@ -1,5 +1,9 @@
 # Legal autoformalization
 
+[Compare shorter proofs for dated lists](docs/guides/uscode_source_coordinates.md#measuring-proof-length-for-dated-lists)
+by changing only the proof terms. Reuse the saved proposals and
+regenerate the source evidence in each worker checkout.
+
 [Check whether a restored response came from the correct passage](docs/guides/uscode_source_coordinates.md#score-the-exact-position-of-a-dated-response)
 with the offline proof companion and identical-word controls.
 

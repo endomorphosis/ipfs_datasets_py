@@ -1627,19 +1627,24 @@ def _listed_object(source, field, binding):
             "meaning_verified": False, "modal_distribution_assumed": False}
 
 
-def _listed_lemma(action, clock, listing, compared):
+def _listed_lemma(action, clock, listing, compared, *, proof_style=None):
     key = action["frame"]["request"]
     obj = _json(action["frame"]["obj"])
     name = "listed_" + _sha(_json([key, clock["goal"], listing]))
     labels = [item["symbol"] for item in listing["items"]]
     n, t, stop = clock["days"], clock["origin"]["date_ordinal"], clock["upper"]["date_ordinal"]
+    # Only the application arguments may be inferred. Keep the complete list
+    # and clock in the type, which constrains every placeholder.
+    infer_items = proof_style in ("infer_items", "infer_args")
+    row, start = ("_", "_ _") if proof_style == "infer_args" else (f"row_{key}", f"{n} {t}")
     if listing["connector"] == "and":
         reading = "Joint"
-        proof = (f"compareJoint row_{key} {_json(labels[0])} {_json(labels[1])} {_json(labels[2:])} "
-                 f"{n} {t} (by decide) (by decide) preserved_{key}")
+        args = "_ _ _" if infer_items else f"{_json(labels[0])} {_json(labels[1])} {_json(labels[2:])}"
+        proof = f"compareJoint {row} {args} {start} (by decide) (by decide) preserved_{key}"
     else:
         reading = "Alternative"
-        proof = f"compareAlternative row_{key} {_json(labels)} {n} {t} preserved_{key}"
+        args = "_" if infer_items else _json(labels)
+        proof = f"compareAlternative {row} {args} {start} preserved_{key}"
     return name, f"""theorem {name} :
     Compares row_{key} {n} {t} {stop} ∧ row_{key}.obj = {obj} ∧
     {reading} row_{key} {_json(labels)} {n} {t} :=
@@ -1723,17 +1728,34 @@ def _dated_response(item, calendar, *, listed_object=False):
     return triple, row
 
 
-def _dated_lemma(action, clock):
+def _dated_lemma(action, clock, *, proof_style=None):
     # Only fixed identifiers, digest suffixes and validated natural numbers.
     key = action["frame"]["request"]
     name = "compared_" + _sha(_json([key, clock["goal"]]))
     n, t, stop = clock["days"], clock["origin"]["date_ordinal"], clock["upper"]["date_ordinal"]
+    args = "_ _ _ _" if proof_style == "infer_args" else f"row_{key} {n} {t} {stop}"
     return name, f"""theorem {name} : Compares row_{key} {n} {t} {stop} :=
-  compareResponses row_{key} {n} {t} {stop} rfl (by decide)
+  compareResponses {args} rfl (by decide)
     preserved_{key} (fun p => ({clock["goal"]} p).2.2.2.2)"""
 
 
-def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, listed_object=False):
+def _listed_proof_sizes(input_sha256, clock, listing):
+    """Measure the generated terms only. Never accept a caller's proof or its cost."""
+    statements, bodies = [], []
+    for declaration in (clock, listing):
+        head, separator, proof = declaration.partition(" :=\n  ")
+        if not head or not separator or not proof or separator in proof or proof != proof.strip():
+            raise ValueError("expected one complete generated proof body")
+        statements.append(head + separator)
+        bodies.append(proof)
+    return {
+        "input_sha256": input_sha256,
+        "clock_bytes": len(bodies[0].encode("utf-8")), "list_bytes": len(bodies[1].encode("utf-8")),
+        "pair_sha256": _sha(_json(bodies)), "statements_sha256": _sha(_json(statements)),
+    }
+
+
+def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, listed_object=False, proof_style=None):
     """Compare explicit modal placements at the same printed date.
 
     Each request contains the complete original day question, a canonical
@@ -1747,12 +1769,23 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, li
     Compare joint and separate day witnesses for a supplied conjunctive
     reading or the two existential orders for a disjunctive reading. Neither
     the content hypothesis nor the distribution of a duty is asserted.
+
+    For lists, choose "explicit", "infer_items" or "infer_args" to get a
+    v2 report with per-pair UTF-8 costs. The latter styles let Lean infer
+    list arguments or all available arguments from the same statements.
+    Omit proof_style to keep the original v1 report. Regeneration alone
+    gives no compilation or reward credit.
     """
     from . import legal_canonical_calendar as calendar
     from . import legal_temporal_deadline_interpretation as deadline
 
     if type(listed_object) is not bool:
         raise ValueError("explicit boolean for listed_object required")
+    if proof_style is not None:
+        if not listed_object:
+            raise ValueError("proof_style requires listed_object=True")
+        if type(proof_style) is not str or proof_style not in ("explicit", "infer_items", "infer_args"):
+            raise ValueError("unknown dated list proof_style")
     if type(requests) not in (list, tuple) or not 1 <= len(requests) <= MAX_ROWS // 3:
         raise ValueError("bounded dated response batch required")
     for item in requests:
@@ -1778,14 +1811,17 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, li
         parts.append(_LISTED_RESPONSE)
         extra.extend([ns + ".compareJoint", ns + ".compareAlternative"])
     goals = [a["goal"] for a in grounded["comparisons"]] + clocks["goals"]
+    pairs = []
     for row, action in zip(rows, grounded["comparisons"], strict=True):
-        name, lemma = _dated_lemma(action, row["calendar"])
+        name, lemma = _dated_lemma(action, row["calendar"], proof_style=proof_style)
         parts.append(lemma)
         extra.append(ns + "." + name)
         row.update(response=action, goal=extra[-1])
         if listed_object:
             listing = row["listed_object"]
-            label, body = _listed_lemma(action, row["calendar"], listing, name)
+            label, body = _listed_lemma(action, row["calendar"], listing, name, proof_style=proof_style)
+            if proof_style is not None:
+                pairs.append(_listed_proof_sizes(row["input_sha256"], lemma, body))
             listing["goal"] = ns + "." + label
             parts.append(body)
             extra.append(listing["goal"])
@@ -1801,7 +1837,7 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, li
         raise ValueError("dated response source, goals or producer changed")
     schema = ("legal-source-ground-printed-list-comparison/v1" if listed_object else
               "legal-source-ground-printed-day-comparison/v1")
-    return {
+    report = {
         **_SCOPE, "schema": schema, "toolchain": toolchain,
         "input_sha256": _sha(raw), "producer_pins": clocks["producer_pins"], "convention": clocks["convention"],
         "calendar_sha256": _sha(_json(clocks)), "response_family_sha256": _sha(_json(grounded)),
@@ -1812,12 +1848,20 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, li
                   "during the window under arbitrary modal interpretations. No officeholder, start date, "
                   "adjustment, legal force, citation or temporal attachment is resolved."),
     }
+    if proof_style is not None:
+        report["schema"] = "legal-source-ground-printed-list-comparison/v2"
+        report["proof_metrics"] = {
+            "style": proof_style, "pairs": pairs, "source_bytes": len(source.encode("utf-8")),
+            "body_bytes": sum(pair["clock_bytes"] + pair["list_bytes"] for pair in pairs),
+        }
+    return report
 
 
-def validate_ground_printed_day_comparison(report, requests, *, convention, toolchain, listed_object=False):
+def validate_ground_printed_day_comparison(report, requests, *, convention, toolchain, listed_object=False,
+                                           proof_style=None):
     """Regenerate the clock, native frame and conditional comparisons from the original inputs."""
     expected = prepare_ground_printed_day_comparison(
-        requests, convention=convention, toolchain=toolchain, listed_object=listed_object)
+        requests, convention=convention, toolchain=toolchain, listed_object=listed_object, proof_style=proof_style)
     try:
         matches = type(report) is dict and _json(report) == _json(expected)
     except (TypeError, ValueError, RecursionError) as error:
