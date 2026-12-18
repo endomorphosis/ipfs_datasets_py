@@ -1848,6 +1848,21 @@ nonmodal profiles and a synthetic build packet. The software replay
 gave no proof receipt, no live authentication and zero masks. Installed
 execution and legal review remain unqualified for this new path.
 
+The physical Native-side validator now recomputes closing commitments
+directly from the caller inputs, working review inputs, and both project
+envelopes. Opening validation still takes detached copies. Both paths
+share the type-separated SHA-256 framing and the same structure and byte
+bounds. Large evidence bytes go straight into the hash after their length
+prefix. This preserves the original commitment for stored evidence.
+
+On one retained 11.8 MB fictional payload, median CPU time fell from
+0.200 to 0.159 seconds for a closing commitment and from 0.160 to 0.130
+seconds for a parent review fingerprint. The 153 distinct review cases
+passed across two invocations after restoring the tracked documentary
+fixture for the ten cases that needed it. This measures review
+commitments only. Managed Lean capture and detached replay have separate
+qualification.
+
 ### Preserve the assumptions of a definition inside a permission
 
 LIR-09, LIR-14 and LIR-21. The V4 command, validator and project builder

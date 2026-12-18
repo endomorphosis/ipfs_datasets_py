@@ -59,6 +59,63 @@ def _same(left, right):
     return _wire(left) == _wire(right)
 
 
+def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach):
+    budget, nodes = MAX_INPUT_BYTES, max_nodes
+    digest = hashlib.sha256()
+    update = digest.update
+
+    def token(tag, raw):
+        nonlocal budget
+        size = len(raw)
+        budget -= size + 16
+        if budget < 0:
+            raise ValueError("aggregate review input byte bound exceeded")
+        if size < 4096:
+            update(b"%s%d:%s" % (tag, size, raw))
+        else:
+            # Hash the same frame without allocating a second copy of large evidence.
+            update(b"%s%d:" % (tag, size))
+            update(raw)
+
+    def visit(item, depth):
+        nonlocal nodes
+        nodes -= 1
+        if nodes < 0 or depth > 96:
+            raise ValueError("bounded review input structure required")
+        kind = type(item)
+        if kind is dict:
+            count = len(item)
+            _need(count <= nodes and all(type(key) is str for key in item),
+                  "ordinary review mapping required")
+            token(b"d", str(count).encode())
+            if detach:
+                return {visit(key, depth + 1): visit(item[key], depth + 1) for key in sorted(item)}
+            for key in sorted(item):
+                visit(key, depth + 1)
+                visit(item[key], depth + 1)
+        elif kind is list:
+            count = len(item)
+            _need(count <= nodes, "bounded review list required")
+            token(b"l", str(count).encode())
+            if detach:
+                return [visit(child, depth + 1) for child in item]
+            for child in item:
+                visit(child, depth + 1)
+        elif kind is bytes:
+            _need(len(item) <= min(budget, 32 * 1024**2), "bounded exact review bytes required")
+            token(b"b", item)
+        else:
+            if scalar_wire is None:
+                raw = correspondence_owner._wire(item, budget)
+            else:
+                raw = scalar_wire(item, budget)
+            token(b"j", raw)
+        return item
+
+    detached = visit(value, 0)
+    return detached, digest.hexdigest()
+
+
 def _snapshot(value, *, max_nodes=1_500_000):
     """Detach bounded JSON/bytes with a type-separated streaming commitment.
 
@@ -67,39 +124,12 @@ def _snapshot(value, *, max_nodes=1_500_000):
     """
     _need(type(max_nodes) is int and 0 < max_nodes <= 4_000_000,
           "bounded positive integer snapshot node budget required")
-    budget, nodes = MAX_INPUT_BYTES, max_nodes
-    digest = hashlib.sha256()
+    return _review_input_snapshot(value, max_nodes, None, detach=True)
 
-    def token(tag, raw):
-        nonlocal budget
-        budget -= len(raw) + 16
-        _need(budget >= 0, "aggregate review input byte bound exceeded")
-        digest.update(tag + str(len(raw)).encode() + b":" + raw)
 
-    def visit(item, depth):
-        nonlocal nodes
-        nodes -= 1
-        _need(nodes >= 0 and depth <= 96, "bounded review input structure required")
-        if type(item) is dict:
-            _need(len(item) <= nodes and all(type(key) is str for key in item), "ordinary review mapping required")
-            token(b"d", str(len(item)).encode())
-            return {visit(key, depth + 1): visit(item[key], depth + 1) for key in sorted(item)}
-        if type(item) is list:
-            _need(len(item) <= nodes, "bounded review list required")
-            token(b"l", str(len(item)).encode())
-            return [visit(child, depth + 1) for child in item]
-        if type(item) is bytes:
-            _need(len(item) <= min(budget, 32 * 1024**2), "bounded exact review bytes required")
-            token(b"b", item)
-            return item
-        raw = correspondence_owner._wire(item, min(budget, MAX_INPUT_BYTES))
-        token(b"j", raw)
-        # _wire accepts only exact immutable JSON scalars on this branch.
-        # Containers above are still copied per occurrence, without memoization.
-        return item
-
-    detached = visit(value, 0)
-    return detached, digest.hexdigest()
+def _snapshot_commitment(value):
+    """Recheck an ordinary snapshot commitment without copying the tree."""
+    return _review_input_snapshot(value, 1_500_000, None, detach=False)[1]
 
 
 def _owners():
@@ -712,39 +742,7 @@ def _parent_review_fingerprint(value):
     scalar encoder is captured directly, bypassing the instrumentable general
     correspondence encoder used by the original detaching snapshot.
     """
-    budget, nodes = MAX_INPUT_BYTES, 1_500_000
-    digest = hashlib.sha256()
-
-    def token(tag, raw):
-        nonlocal budget
-        budget -= len(raw) + 16
-        _need(budget >= 0, "aggregate review input byte bound exceeded")
-        digest.update(tag + str(len(raw)).encode() + b":" + raw)
-
-    def visit(item, depth):
-        nonlocal nodes
-        nodes -= 1
-        _need(nodes >= 0 and depth <= 96, "bounded review input structure required")
-        if type(item) is dict:
-            _need(len(item) <= nodes and all(type(key) is str for key in item),
-                  "ordinary review mapping required")
-            token(b"d", str(len(item)).encode())
-            for key in sorted(item):
-                visit(key, depth + 1)
-                visit(item[key], depth + 1)
-        elif type(item) is list:
-            _need(len(item) <= nodes, "bounded review list required")
-            token(b"l", str(len(item)).encode())
-            for child in item:
-                visit(child, depth + 1)
-        elif type(item) is bytes:
-            _need(len(item) <= min(budget, 32 * 1024**2), "bounded exact review bytes required")
-            token(b"b", item)
-        else:
-            token(b"j", _PARENT_SCALAR_WIRE(item, min(budget, MAX_INPUT_BYTES)))
-
-    visit(value, 0)
-    return digest.hexdigest()
+    return _review_input_snapshot(value, 1_500_000, _PARENT_SCALAR_WIRE, detach=False)[1]
 
 
 def _parent_review_pure_wire(value):

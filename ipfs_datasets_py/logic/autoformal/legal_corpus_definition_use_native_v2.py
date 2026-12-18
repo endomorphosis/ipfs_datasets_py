@@ -5578,10 +5578,10 @@ def _reviewed_physical_definition_realization_native_operation(preparation, pres
               and all(_live_callable_matches(getattr(shared, name), state) for name, state in shared_callbacks)
               and all(_live_callable_matches(getattr(shared.contracts, name), state)
                       for name, state in application_contract_callbacks)
-              and reviewer.norm._snapshot(original)[1] == commitment
-              and reviewer.norm._snapshot(detached)[1] == commitment
-              and reviewer.norm._snapshot(_reviewed_preservation_native_document(preparation))[1] == project_pin
-              and reviewer.norm._snapshot(_reviewed_preservation_native_document(preservation))[1] == upstream_pin,
+              and reviewer.norm._snapshot_commitment(original) == commitment
+              and reviewer.norm._snapshot_commitment(detached) == commitment
+              and reviewer.norm._snapshot_commitment(_reviewed_preservation_native_document(preparation)) == project_pin
+              and reviewer.norm._snapshot_commitment(_reviewed_preservation_native_document(preservation)) == upstream_pin,
               "realization native source, upstream, callbacks or current observations changed")
 
     def replay():

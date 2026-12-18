@@ -1423,6 +1423,51 @@ def test_parent_review_reuse_fingerprint_matches_original_snapshot_without_encod
     assert owner._parent_review_fingerprint(detached) == commitment
 
 
+def test_review_snapshot_hash_only_preserves_framing_and_independent_detached_copies(owner):
+    repeated = [True, 1, 1.0, -0.0, b"1", "1"]
+    payload = b"x" * 4096
+    original = {"é": payload, "a": [repeated, repeated]}
+    scalar_frame = b"l1:6j4:truej1:1j3:1.0j4:-0.0b1:1j3:\"1\""
+    prefix = b'd1:2j3:"a"l1:2'
+    suffix = 'j4:"é"b4096:'.encode()
+    expected = sha(prefix + scalar_frame * 2 + suffix + payload)
+
+    detached, commitment = owner._snapshot(original)
+    assert detached == original
+    assert detached["a"][0] is not detached["a"][1]
+    assert commitment == owner._snapshot_commitment(original) == owner._parent_review_fingerprint(original) == expected
+    assert owner._snapshot_commitment(detached) == expected
+
+    # True and 1 compare equal in Python, but their review commitments differ.
+    repeated[0] = 1
+    assert owner._snapshot_commitment(original) != expected
+    assert owner._snapshot_commitment(detached) == expected
+    detached["a"][0][4] = "1"
+    assert owner._snapshot_commitment(detached) != expected
+    assert detached["a"][1][4] == b"1"
+
+
+def test_review_snapshot_hash_only_enforces_original_byte_and_structure_bounds(owner, monkeypatch):
+    def fingerprint_and_snapshot(value, message):
+        for commit in (owner._snapshot, owner._snapshot_commitment, owner._parent_review_fingerprint):
+            with pytest.raises(ValueError, match=message):
+                commit(value)
+
+    fingerprint_and_snapshot({1: "invalid key"}, "ordinary review mapping required")
+    fingerprint_and_snapshot("\ud800", "ordinary UTF8 strings required")
+    fingerprint_and_snapshot("a\x00b", "bounded UTF8 strings required")
+    fingerprint_and_snapshot(float("nan"), "finite JSON number required")
+    nested = None
+    for _ in range(97):
+        nested = [nested]
+    fingerprint_and_snapshot(nested, "bounded review input structure required")
+
+    monkeypatch.setattr(owner, "MAX_INPUT_BYTES", 64)
+    assert owner._snapshot_commitment(b"x" * 48) == owner._snapshot(b"x" * 48)[1]
+    fingerprint_and_snapshot(b"x" * 49, "aggregate review input byte bound exceeded")
+    fingerprint_and_snapshot(b"x" * 65, "bounded exact review bytes required")
+
+
 def _cold_parent_dependency_binding_owner(owner):
     name = "ipfs_datasets_py.logic.autoformal._parent_dependency_binding_review"
     spec = importlib.util.spec_from_file_location(name, Path(owner.__file__))
