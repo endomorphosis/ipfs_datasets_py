@@ -1,5 +1,23 @@
 # Current handoff
 
+## Check the full Lake input and persist the completed span state
+
+LIR-13 and LIR-14 now [reject incomplete fixture batches](ARCHITECTURE.md#check-complete-lake-fixtures).
+A rule that cannot be rendered blocks the batch. Oversized units keep
+their source intact for diagnosis. A later run can check a unit that was
+deferred. The family comparison keeps the complete decoder response and
+recognizes a duration supplied by the compiler. The unanchored “until
+Monday” fixture still abstains.
+
+On DuckDB 1.4.3 an indexed status could remain pending, claimed, unsealed
+or gap after the seal flag became true. New writes update both fields in
+one statement. Previously exported observations retain their original
+bytes. Replay from the original source before relying on a conflicting row.
+
+The local software run passed 301 checks including reopen, Parquet export,
+advisory resume and worker claim tests. Two installed Lake cases were
+excluded. The software results confer no statutory or proof authority.
+
 ## Reopen a consistent set of proof records
 
 The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) now

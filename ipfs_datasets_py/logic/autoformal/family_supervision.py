@@ -74,7 +74,8 @@ def select_families(text: str, rule: Mapping[str, Any]) -> list[str]:
     modality = str(rule.get("modality") or "")
     actor = str(rule.get("actor") or "").strip()
     action = str(rule.get("action") or "").strip()
-    temporal = _temporal(text)
+    # A parsed duration can be present without an explicit anchor word.
+    temporal = bool(rule.get("temporal")) or _temporal(text)
     deontic = modality in _DEONTIC_MODALITY or _text_deontic(text)
     if deontic and temporal:
         return ["tdfol"]
@@ -216,10 +217,13 @@ def lake_build_projection(
 ) -> dict[str, Any]:
     """``lake build Legal`` for the projected norms. A build is not an admit."""
 
-    from ipfs_datasets_py.logic.autoformal.lake_probe import lake_check, render_logic_batch
+    from ipfs_datasets_py.logic.autoformal.lake_probe import (
+        LakeProbeError,
+        check_rendered_source,
+        render_logic_batch,
+    )
 
     rules = list(projection.get("rules") or []) + list(projection.get("stitch_rules") or [])
-    source, count = render_logic_batch(rules)
     receipt = {
         "admitted": False,
         "error": "no_renderable_norms",
@@ -227,12 +231,17 @@ def lake_build_projection(
         "lake_ok": False,
         "log": "",
         "target": "Legal",
-        "theorem_count": count,
+        "theorem_count": 0,
     }
+    try:
+        source, count = render_logic_batch(rules)
+    except LakeProbeError as exc:
+        receipt["error"] = str(exc)
+        return receipt
+    receipt["theorem_count"] = count
     if count < 1 or not source.strip():
         return receipt
-    checked = dict((check or lake_check)(source))
-    receipt.update(checked)
+    receipt.update(check_rendered_source(source, check=check))
     receipt["admitted"] = False
     receipt["formalized"] = False
     receipt["target"] = "Legal"
@@ -352,8 +361,8 @@ def census_autoencoder_span(
 ) -> dict[str, Any]:
     """Recompile the autoencoder text and compare it with the source fragment.
 
-    A short holdout score is recorded against this round's threshold. Agreement
-    does not admit the sentence.
+    Record the full output for later comparison, including any trailing
+    qualifier. Agreement does not admit the sentence.
     """
 
     from ipfs_datasets_py.logic.autoformal.span_agreement import metric_misses, threshold_at_round
@@ -377,7 +386,7 @@ def census_autoencoder_span(
     else:
         reason = ""
     capture = {
-        "autoencoder_output": replica_text[:240],
+        "autoencoder_output": replica_text,
         "below_threshold": misses,
         "holdout_scores": {
             key: scores.get(key)
