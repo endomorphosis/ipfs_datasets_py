@@ -4169,10 +4169,34 @@ def test_source_bound_physical_closure_refuses_valid_foreign_modal_handoff(
     tool, result = run_cli([*pins, "--output", str(saved)], cwd=tmp_path)
     assert tool.returncode == 0, result
     args = _source_bound_modal_closure_args(source_bound_physical_modal_packet, tmp_path)
-    handoff = dict(replay_args=pins[1:-2], saved_path=saved,
+    handoff = dict(replay_args=pins[1:-4], saved_path=saved,
                    saved_sha256=hashlib.sha256(saved.read_bytes()).hexdigest())
     tool, refused = run_cli([*args, *_modal_handoff_args(handoff)], cwd=tmp_path)
     assert tool.returncode == 1 and "belongs to a different physical release request" in refused["error"], refused
+    assert "closure" not in refused and "retained_type_eligibility" not in refused
+
+
+def test_source_bound_physical_closure_refuses_resealed_foreign_graph_eligibility(
+        source_bound_physical_modal_retained_handoff, tmp_path, capsys):
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    selection = source_bound_physical_modal_retained_handoff
+    foreign_cid = cid("unrelated reviewed graph")
+    rebound = _reseal_retained_graph_eligibility(selection["observer_report"], foreign_cid)
+    path = tmp_path / "foreign-observer.json"
+    path.write_bytes(rebound)
+    pins = list(selection["replay_args"])
+    pins[pins.index("--checked-report") + 1] = str(path)
+    pins[pins.index("--checked-report-sha256") + 1] = hashlib.sha256(rebound).hexdigest()
+    saved = tmp_path / "foreign-handoff.json"
+    process, receipt = run_cli(["retained-type-eligibility", "--profile", "source-bound-physical-modal-v7",
+        "--graph-cid", foreign_cid, *pins, "--output", str(saved)], cwd=tmp_path)
+    assert process.returncode == 0, receipt
+    handoff = {"replay_args": pins, "saved_path": saved, "saved_sha256": receipt["artifact"]["sha256"]}
+    args = _source_bound_modal_closure_args(selection["packet"], tmp_path)
+    returncode = cli.main([*args, *_modal_handoff_args(handoff)])
+    refused = json.loads(capsys.readouterr().out)
+    assert returncode == 1 and "different reviewed graph CID" in refused["error"], refused
     assert "closure" not in refused and "retained_type_eligibility" not in refused
 
 
@@ -4428,6 +4452,7 @@ def test_source_bound_physical_closure_reopens_a_managed_kernel_replay(
     assert result["retained_type_eligibility"] == first["retained_type_eligibility"]
     assert result["planned_kernel_request_sha256"] == body_request.digest
     assert result["managed_kernel_replay_packet"]["receipt_sha256"] == receipt_pin
+    assert result["managed_kernel_replay_packet"]["runner_elapsed_seconds"] == built["runner_elapsed_seconds"]
     observed = json.loads((archive / "kernel-replay-observation.json").read_bytes())
     assert observed["theorem"] == body_request.declaration_id == source_request.declaration_id
     assert (observed["start"], observed["end"], observed["steps"]) == (123, 223, 100)
@@ -8127,8 +8152,8 @@ def _source_bound_physical_modal_retained_handoff(packet, directory, *, compiler
         "expected_preparation_sha256": elaboration.preparation_sha256(prepared),
         "expected_graph_sha256": context["graph_sha256"], "expected_unit_id": context["unit"]["unit_id"]})
     destination = directory / "handoff.json"
-    process, saved = run_cli([*argv, "--profile", "source-bound-physical-modal-v7", "--output", str(destination)],
-                             cwd=directory)
+    process, saved = run_cli([*argv, "--profile", "source-bound-physical-modal-v7",
+        "--graph-cid", control["graph"]["record_cid"], "--output", str(destination)], cwd=directory)
     assert process.returncode == 0, saved
     assert saved["validation_scope"] == "retained-v7-modal-claim-local-replay"
     raw = destination.read_bytes()
@@ -8148,7 +8173,8 @@ def _retained_modal_claim_cli_files(directory, *, mixed):
                  "expected_unit_id": context["unit"]["unit_id"]}
     case, raw, options, argv = _write_retained_type_eligibility_cli_files(
         directory, case, options["observer_report_raw"], selection)
-    return case, raw, options, [*argv, "--profile", "source-bound-physical-modal-v7"]
+    return case, raw, options, [*argv, "--graph-cid", case["modal_report"]["declared_qualification"]["artifact_cid"],
+                                "--profile", "source-bound-physical-modal-v7"]
 
 
 @pytest.mark.parametrize("mixed", [False, True], ids=["fol", "mixed"])
@@ -8223,15 +8249,53 @@ def test_retained_modal_claim_cli_refuses_valid_repinned_sibling(tmp_path, capsy
     assert saved.read_bytes() == raw
 
 
+def _reseal_retained_graph_eligibility(report, foreign_cid):
+    from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
+
+    previous = report["declared_qualification"]
+    assert foreign_cid != previous["artifact_cid"]
+    scope = {"artifact_cid": foreign_cid, "profile": previous["profile"]}
+    declared = qualification.prepare_qualification(
+        **scope, theorem_requested=True, dimensions=previous["dimensions"])
+    eligibility = qualification.derive_eligibility(declared, **scope)
+    assert eligibility["views"] == report["declared_eligibility"]["views"]
+    return canonical_dag_json_bytes({**report, "declared_qualification": declared, "declared_eligibility": eligibility})
+
+
+def test_retained_modal_claim_cli_refuses_resealed_foreign_graph_eligibility(tmp_path):
+    directory = tmp_path / "selection"
+    _, original_raw, _, argv = _retained_modal_claim_cli_files(directory, mixed=True)
+    rebound = _reseal_retained_graph_eligibility(json.loads(original_raw), cid("unrelated reviewed graph"))
+    (directory / "checked-report.data").write_bytes(rebound)
+    argv[argv.index("--checked-report-sha256") + 1] = hashlib.sha256(rebound).hexdigest()
+
+    destination = directory / "must-not-exist.json"
+    process, receipt = run_cli([*argv, "--output", str(destination)], cwd=directory)
+    assert process.returncode == 1 and "different reviewed graph CID" in receipt["error"], receipt
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("graph_cid", [None, "not-a-cid"])
+def test_retained_modal_claim_cli_requires_canonical_graph_cid(tmp_path, graph_cid):
+    directory = tmp_path / "selection"
+    _, _, _, argv = _retained_modal_claim_cli_files(directory, mixed=True)
+    index = argv.index("--graph-cid")
+    argv[index:index + 2] = [] if graph_cid is None else ["--graph-cid", graph_cid]
+    destination = directory / "must-not-exist.json"
+    process, receipt = run_cli([*argv, "--output", str(destination)], cwd=directory)
+    assert process.returncode == 1 and "selected reviewed graph CID must be a canonical CIDv1" in receipt["error"]
+    assert not destination.exists()
+
+
 @pytest.mark.parametrize("modal_input", [False, True], ids=["v4-to-v7", "v7-to-v4"])
 def test_retained_type_cli_refuses_cross_profile_evidence(tmp_path, capsys, modal_input):
     directory = tmp_path / "selection"
     if modal_input:
         _, _, _, argv = _retained_modal_claim_cli_files(directory, mixed=True)
-        argv = argv[:-2]
+        argv = argv[:-4]
     else:
         _, _, _, argv = _retained_type_eligibility_cli_files(directory, "one")
-        argv += ["--profile", "source-bound-physical-modal-v7"]
+        argv += ["--profile", "source-bound-physical-modal-v7", "--graph-cid", cid("selected reviewed graph")]
     destination = directory / "must-not-exist.json"
     rc, refused = _retained_type_eligibility_cli_call([*argv, "--output", str(destination)], capsys)
     assert rc == 1 and "different reviewed graph" in refused["error"]
@@ -8279,7 +8343,8 @@ def _large_retained_modal_claim_cli_files(directory):
         request, files, request.digest, options["expected_retained_receipt_sha256"],
         options["expected_retained_packet_sha256"])
     assert corpus_contracts.MAX_RECORD_BYTES < len(probe) <= native.MAX_INPUT_BYTES
-    return request, [*argv, "--profile", "source-bound-physical-modal-v7"]
+    return request, [*argv, "--profile", "source-bound-physical-modal-v7",
+                     "--graph-cid", case["modal_report"]["declared_qualification"]["artifact_cid"]]
 
 
 def test_retained_modal_claim_cli_saves_and_reloads_large_pinned_probe(tmp_path, capsys):

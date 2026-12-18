@@ -295,9 +295,8 @@ def test_mutated_route_constants_refuse_before_projection_replay(name, inputs, m
             bounds=bounds, **options)
 
 
-def test_retained_modal_request_cannot_dispatch_or_issue_a_theorem_receipt():
-    from ipfs_datasets_py.logic.backends.registry import UnknownBackendError, default_backend_registry
-
+@pytest.fixture(scope='module')
+def retained_modal_request():
     fixture = importlib.import_module(
         'tests.unit.logic.autoformal.test_legal_corpus_definition_use_preservation_kernel_claims_v2',
     )
@@ -311,16 +310,13 @@ def test_retained_modal_request_cannot_dispatch_or_issue_a_theorem_receipt():
         expected_definition_unit_id=document['source_definition']['unit_id'],
         bounds=protocols.ExecutionBounds(), **options,
     )
+    return claim, request
 
-    registry = default_backend_registry()
-    assert registry['lean'].backend_id == 'lean'
-    assert registry.supporting(request) == ()
-    with pytest.raises(UnknownBackendError):
-        registry[request.requested_backend_id]
 
+def _synthetic_modal_attempt(request, backend_id):
     attempt = protocols.BackendAttempt(
         attempt_id='fixture:modal-attempt', request_digest=request.digest,
-        backend_id=request.requested_backend_id, backend_version='synthetic-v1',
+        backend_id=backend_id, backend_version='synthetic-v1',
         bounds=request.bounds, status=protocols.AttemptStatus.SUCCEEDED,
         output_digest=sha(b'synthetic theorem protocol output'),
     )
@@ -328,6 +324,20 @@ def test_retained_modal_request_cannot_dispatch_or_issue_a_theorem_receipt():
         kind=request.query_kind.authority_kind, scope_digest=request.digest,
         issuer='fixture', method='synthetic-theorem-protocol',
     )
+    return attempt, authority
+
+
+def test_retained_modal_request_cannot_dispatch_or_issue_a_theorem_receipt(retained_modal_request):
+    from ipfs_datasets_py.logic.backends.registry import UnknownBackendError, default_backend_registry
+
+    claim, request = retained_modal_request
+    registry = default_backend_registry()
+    assert registry['lean'].backend_id == 'lean'
+    assert registry.supporting(request) == ()
+    with pytest.raises(UnknownBackendError):
+        registry[request.requested_backend_id]
+
+    attempt, authority = _synthetic_modal_attempt(request, request.requested_backend_id)
     diagnostic = protocols.ProofResult.for_attempt(
         request, attempt, result_id='fixture:modal-result', authority=authority,
         status=protocols.ResultStatus.UNKNOWN,
@@ -352,3 +362,65 @@ def test_retained_modal_request_cannot_dispatch_or_issue_a_theorem_receipt():
         protocols.ProofReceipt.issue(
             claim, request, attempt, proposed, receipt_id='fixture:receipt', verifier='fixture',
         )
+
+
+@pytest.mark.parametrize(('qualification', 'identity'), (
+    ('removed', 'complete'),
+    ('flipped', 'complete'),
+    ('removed', 'requested-backend'),
+    ('flipped', 'attempt-backend'),
+    ('removed', 'encoding'),
+    ('flipped', 'schema'),
+))
+@pytest.mark.parametrize('route', ('direct-verdict', 'detached-proof-receipt', 'detached-result-receipt'))
+def test_retained_modal_request_refuses_detached_affirmative_verdict(
+        retained_modal_request, qualification, identity, route):
+    claim, original = retained_modal_request
+    request_wire = original.to_dict()
+    payload = request_wire['payload']
+    for name in ('dispatch_qualified', 'execution_profile_qualified'):
+        if qualification == 'removed':
+            del payload[name]
+        else:
+            payload[name] = True
+    if identity != 'complete':
+        if identity != 'requested-backend':
+            request_wire['requested_backend_id'] = ''
+        for marker in ('encoding', 'schema'):
+            if identity != marker:
+                del payload[marker]
+    request = protocols.BackendRequest.from_dict(request_wire)
+    assert request.digest != original.digest
+    assert request.obligation_digest == original.obligation_digest
+    assert request.payload['kernel_proposition_json'] == original.payload['kernel_proposition_json']
+
+    backend_id = (
+        original.requested_backend_id
+        if identity in ('complete', 'requested-backend', 'attempt-backend')
+        else 'fixture:generic-theorem-backend'
+    )
+    attempt, authority = _synthetic_modal_attempt(request, backend_id)
+    arguments = dict(result_id='fixture:modal-result', authority=authority)
+
+    if route == 'direct-verdict':
+        with pytest.raises(protocols.AuthorityMismatchError, match='prospective kernel request'):
+            protocols.ProofResult.for_attempt(
+                request, attempt, status=protocols.ResultStatus.DISPROVED, **arguments,
+            )
+        return
+
+    unknown = protocols.ProofResult.for_attempt(
+        request, attempt, status=protocols.ResultStatus.UNKNOWN, **arguments,
+    )
+    proposed = protocols.BoundedResult.from_dict(
+        dict(unknown.to_dict(), status=protocols.ResultStatus.PROVED.value),
+    )
+    with pytest.raises(protocols.AuthorityMismatchError, match='prospective kernel request'):
+        if route == 'detached-proof-receipt':
+            protocols.ProofReceipt.issue(
+                claim, request, attempt, proposed, receipt_id='fixture:receipt', verifier='fixture',
+            )
+        else:
+            protocols.ResultReceipt.issue(
+                claim, request, attempt, proposed, receipt_id='fixture:receipt', issuer='fixture',
+            )
