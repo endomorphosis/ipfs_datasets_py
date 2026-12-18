@@ -376,6 +376,14 @@ for the interpretation and each dependency in a current reuse context.
 Keep each original digest spelling. A historical entry with mutable
 revision labels remains readable for inspection and earns no coverage.
 
+When building a binding, supply the original artifact and receipt together
+with the exact claim, request, attempt, result and reuse context. The builder
+copies these five inputs before decoding the artifact and receipt. When
+both envelopes are mappings, reading the receipt also triggers a check
+that the artifact still has the same digest. Keep the supplied objects
+stable until the call returns. A rejected binding must be rebuilt from
+the original evidence.
+
 A disk write takes a detached copy of the supplied proof record. The cache
 hashes the exact envelope it writes and checks the pending record again
 before updating either index. A late edit can invalidate a pending write
