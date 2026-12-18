@@ -5708,6 +5708,113 @@ def test_reviewed_local_loader_v5_restores_exact_builtin_pair_with_signed_source
     _assert_reviewed_local_v5_artifacts_unchanged(fixture)
 
 
+def test_reviewed_local_loader_v5_matches_verified_checkpoint_roles_at_every_guard(tmp_path, monkeypatch):
+    from collections import Counter
+    from sys import _getframe
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_inference import _v12_fixture_transport
+
+    fixture = _reviewed_local_v5_signed_fixture(tmp_path, monkeypatch, model_limit=4096, job_limit=4096,
+                                                compact_tokenizer=True)
+    data = fixture.data
+    acknowledgement, retained, transport_paths = Counter(), {}, {}
+    roles = ("checkpoint_admission", "checkpoint_bound_component_inputs")
+
+    def provider(role, offered, expected, *, source):
+        def put(suffix, raw):
+            return _complete_reviewed_artifact(tmp_path / (role + suffix), raw)
+
+        def acknowledge():
+            acknowledgement[role] += 1
+
+        def reserve(size):
+            retained[role] = size
+            return True
+
+        descriptor = _v12_fixture_transport(offered, put, source=source)
+        transport_paths[descriptor["path"]] = role
+        return inference._SourceBoundReplayRole(role, worker.CheckpointArtifact.from_dict(descriptor),
+                                                 expected, acknowledge, reserve)
+
+    admission = provider(roles[0], data.kwargs["current_admission_inputs"],
+                         fixture.spec.expected_admission_inputs_sha256, source=False)
+    bound = provider(roles[1], data.bound_component_inputs, fixture.bound_sha, source=True)
+    load_options = dict(fixture.load_options, current_admission_provider=admission,
+                        current_bound_component_inputs_provider=bound)
+
+    reads, source_actions, guard_digests = Counter(), Counter(), []
+    original_read = worker._reviewed_decoder_artifact
+
+    def read(artifact, *args, **kwargs):
+        role = transport_paths.get(artifact.path)
+        if role is not None:
+            reads[role] += 1
+        return original_read(artifact, *args, **kwargs)
+
+    def count_source(name):
+        operation = getattr(sources, name)
+
+        def checked(*args, **kwargs):
+            source_actions[name] += 1
+            return operation(*args, **kwargs)
+        monkeypatch.setattr(sources, name, checked)
+
+    for name in ("_require_current_binding_reviews", "_recheck_bound_alignment_files", "_recheck_final_source_readback"):
+        count_source(name)
+
+    digest = consumer.reviewed_admission_inputs_sha256
+
+    def observe_digest(value):
+        caller = _getframe(1)
+        if caller.f_code.co_name == "_reviewed_replay_role_matches":
+            caller = caller.f_back
+        if caller.f_code.co_name == "current" and caller.f_globals.get("__name__") == worker.__name__:
+            guard_digests.append(True)
+        return digest(value)
+
+    monkeypatch.setattr(worker, "_reviewed_decoder_artifact", read)
+    monkeypatch.setattr(consumer, "reviewed_admission_inputs_sha256", observe_digest)
+
+    runtime, receipt = worker.load_local_reviewed_source_bound_decoder_runtime_v5(**load_options)
+    assert source_actions == {"_require_current_binding_reviews": 15, "_recheck_bound_alignment_files": 15,
+                              "_recheck_final_source_readback": 29}
+    assert len(fixture.replays) == 3 and all(p == fixture.replays[0] for p in fixture.replays)
+    assert receipt["optimizer_steps"] == 0
+    assert runtime.backend.restored_checkpoint_matches(fixture.local.checkpoint["model_state"],
+                                                       fixture.local.checkpoint["optimizer_state"])
+    assert acknowledgement == reads == {
+        roles[0]: receipt["guard_calls"]["current_admission"],
+        roles[1]: receipt["guard_calls"]["current_bound_component_inputs"],
+    }
+    assert min(acknowledgement.values()) > 1 and set(retained) == set(roles)
+    unchanged_guard_digests = len(guard_digests)
+
+    # A bound provider can change a value returned by the admission callback.
+    # The independent comparison after the bound callback must still catch it.
+    offered_admissions = []
+    call_provider = inference._SourceBoundReplayRole.__call__
+
+    def change_previous_admission(role):
+        value = call_provider(role)
+        if role is admission:
+            offered_admissions.append(value)
+        elif role is bound:
+            offered_admissions[-1][data.key]["at_time_utc"] += " "
+        return value
+
+    monkeypatch.setattr(inference._SourceBoundReplayRole, "__call__", change_previous_admission)
+    with pytest.raises(worker.TrainingJobValidationError, match="current local decoder admission inputs changed"):
+        worker.load_local_reviewed_source_bound_decoder_runtime_v5(**load_options)
+    assert len(offered_admissions) == 1 and len(fixture.replays) == 3
+    assert digest(data.kwargs["current_admission_inputs"]) == fixture.spec.expected_admission_inputs_sha256
+    _assert_reviewed_local_v5_artifacts_unchanged(fixture)
+    assert unchanged_guard_digests == 0
+
+
+
 def test_reviewed_local_loader_v5_refuses_signed_records_over_model_capacity_before_restore(tmp_path, monkeypatch):
     model_limit, job_limit = 2048, 12288
     fixture = _reviewed_local_v5_signed_fixture(tmp_path, monkeypatch, model_limit=model_limit, job_limit=job_limit)

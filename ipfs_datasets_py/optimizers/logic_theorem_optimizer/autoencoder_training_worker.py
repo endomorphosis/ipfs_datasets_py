@@ -5705,16 +5705,21 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
         guards["asset_policy"] += 1
         admission = current_admission_provider()
         guards["current_admission"] += 1
-        if consumer.reviewed_admission_inputs_sha256(admission) != expected_admission_inputs_sha256:
+        admission_matches = (_reviewed_replay_role_matches(current_admission_provider, "checkpoint_admission",
+            admission, expected_admission_inputs_sha256) if source_bound
+            else consumer.reviewed_admission_inputs_sha256(admission) == expected_admission_inputs_sha256)
+        if not admission_matches:
             raise TrainingJobValidationError("current local decoder admission inputs changed")
         bound = None
         if source_bound:
             bound = _current_bound_component_inputs_provider()
             guards["current_bound_component_inputs"] += 1
             if (type(bound) is not dict or not bound or
-                    consumer.reviewed_admission_inputs_sha256(bound) != bound_inputs_sha256):
+                    not _reviewed_replay_role_matches(_current_bound_component_inputs_provider,
+                        "checkpoint_bound_component_inputs", bound, bound_inputs_sha256)):
                 raise TrainingJobValidationError("current local decoder bound component inputs changed")
-            if consumer.reviewed_admission_inputs_sha256(admission) != expected_admission_inputs_sha256:
+            if not _reviewed_replay_role_matches(current_admission_provider, "checkpoint_admission",
+                    admission, expected_admission_inputs_sha256):
                 raise TrainingJobValidationError("current local decoder admission inputs changed")
             if _source_bound_job.canonical_sha256 != job_spec_sha256:
                 raise TrainingJobValidationError("source-bound local decoder job changed")

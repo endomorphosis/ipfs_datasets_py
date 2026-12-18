@@ -1,5 +1,14 @@
 # Current handoff
 
+## Reuse verified checkpoint roles in the V5 loader
+
+Source-bound V5 loader guards now use the same exact role comparison as the V12 inference producer. In V12, each guard still asks the original parent for current admission and reopens the pinned transport and byte leaves. Admission is checked again after the bound-source callback. Ordinary and unretained providers keep the canonical digest check. The three live preparations before construction, before restore and after restore stay independent.
+
+The signed loader test reduced repeated guard digests from 57 to zero while retaining all 15 current reviews, 15 intermediate custody checks and 29 final source readbacks. In seven pairs over the saved transports, median CPU time per guard fell from 0.41 to 0.12 seconds. Each arm performed 434 pinned artifact readbacks. 24 distinct focused software cases passed across the recorded bases.
+
+The physical fixtures reached 183 and 206 acknowledgements on their respective bases under the unchanged 120-second work limit. Both original children were reaped and both leases released. Full physical qualification remains open.
+
+
 ## Reuse the canonical detached source at warm decoder fences
 
 Warm mixed-source V3 admission creates a bounded working copy and verifies its canonical commitment before downstream callbacks can reach it. The original detached tree stays private. Admission compares the working tree at the existing custody checks and uses the original fingerprint when the copy is unavailable or a comparison differs. The live caller input, file readbacks, review decisions, and provider pins keep their existing checks.
