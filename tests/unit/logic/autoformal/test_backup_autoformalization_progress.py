@@ -53,7 +53,9 @@ def test_parent_held_until_child_and_checked_after_push(monkeypatch):
     app = worker()
     commands = Mock(side_effect=[
         SimpleNamespace(stdout="commit\n"),
+        SimpleNamespace(stdout=b""), SimpleNamespace(stdout=b""),
         SimpleNamespace(stdout="commit\n"),
+        SimpleNamespace(stdout=b""), SimpleNamespace(stdout=b""),
         SimpleNamespace(stdout=b"/local/root/.git/hooks/pre-push\n"),
         SimpleNamespace(returncode=0),
     ])
@@ -646,3 +648,77 @@ def test_original_request_name_is_only_diagnostic(local_publication, tmp_path, m
     monkeypatch.setattr(app, "github", lambda *a, **kw: pytest.fail("unexpected duplicate"))
     assert app.main() is False
     assert receipt.read_bytes() == raw
+
+
+@pytest.mark.parametrize("execute", [False, True], ids=["preview", "apply"])
+@pytest.mark.parametrize("change", [
+    "other-origin", "same-pin-other-origin", "missing", "other-path",
+    "second-url", "second-path", "second-section", "correct", "metadata-only",
+])
+def test_outbox_uses_committed_child_registration(local_publication, execute, change):
+    app, parent, remote, base, repos = local_publication
+    child = Path(repos["child"]["path"])
+    url = repos["child"]["url"]
+    path = "external/child"
+    original = (parent / ".gitmodules").read_text()
+    other = parent.parent / "other.git"
+    local_git(parent, "clone", "--bare", url, str(other))
+    if change not in ("same-pin-other-origin", "metadata-only"):
+        local_git(child, "commit", "--allow-empty", "-m", "new child")
+        local_git(child, "push", url, "main")
+    tip = local_git(child, "rev-parse", "HEAD")
+    local_git(parent, "update-index", "--cacheinfo", f"160000,{tip},{path}")
+    config = parent / ".gitmodules"
+    if change == "missing":
+        local_git(parent, "rm", ".gitmodules")
+    else:
+        text = {
+            "other-origin": original.replace(url, other.as_uri()),
+            "same-pin-other-origin": original.replace(url, other.as_uri()),
+            "other-path": original.replace(path, "external/unrelated"),
+            "second-url": original + f"\turl = {url}\n",
+            "second-path": original + "\tpath = x\n",
+            "second-section": original + original.replace('"child"', '"alternate"'),
+            "correct": original,
+            "metadata-only": original + "\tbranch = main\n",
+        }[change]
+        config.write_text(text)
+        local_git(parent, "add", ".gitmodules")
+    job = selected(parent)
+    # A detached producer may move on immediately after sealing the commit.
+    config.write_text(original if change != "correct" else original.replace(url, other.as_uri()))
+    root = parent / "elsewhere"
+    root.mkdir()
+    repos["parent"]["path"] = str(root)
+    if change in ("correct", "metadata-only"):
+        status = app.github(job, repos, execute, local_ci_only=True)
+        assert status["status"] == ("verified" if execute else "ready")
+        expected = job["commit"] if execute else base
+        assert local_git(remote, "rev-parse", app.MAIN) == expected
+    else:
+        with pytest.raises(app.Deferred, match="registration"):
+            app.github(job, repos, execute, local_ci_only=True)
+        assert local_git(remote, "rev-parse", app.MAIN) == base
+
+
+@pytest.mark.parametrize("declared", [
+    "https://github.com/endomorphosis/ipfs_datasets_py",
+    "https://github.com/endomorphosis/ipfs_datasets_py.git",
+    "git@github.com:endomorphosis/ipfs_datasets_py.git",
+])
+def test_committed_registration_accepts_same_github_repository(local_publication, monkeypatch, declared):
+    app, parent, remote, base, _ = local_publication
+    (parent / ".gitmodules").write_text(
+        f'[submodule "qualified child"]\n\tpath = external/child\n\turl = {declared}\n'
+    )
+    local_git(parent, "add", ".gitmodules")
+    job = selected(parent)
+    child = REPOSITORIES["datasets"]
+    repos = {"parent": {"path": str(parent), "url": remote.as_uri(),
+                        "submodules": {"external/child": "datasets"}}, "datasets": child}
+    pin = app.gitlinks(parent, base)["external/child"]
+    observe = Mock(side_effect=[base, pin])
+    monkeypatch.setattr(app, "remote_tip", observe)
+    assert app.github(job, repos, execute=False)["status"] == "ready"
+    assert observe.call_args_list[-1] == call(child["path"], child["url"], app.MAIN)
+    assert local_git(remote, "rev-parse", app.MAIN) == base

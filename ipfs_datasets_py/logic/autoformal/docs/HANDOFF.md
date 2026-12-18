@@ -1,5 +1,15 @@
 # Current handoff
 
+## Check the committed child repository during outbox publication
+
+The [existing outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
+compares the selected parent registration with the configured child
+origin. Previously a parent could pass the child tip check even when
+its committed URL selected a different repository. The publisher checks
+both link and registration changes, including a URL change with the same
+commit. Tests use local bare remotes and alter the working copy after
+selection. Immutable backup refs retain their separate recovery rules.
+
 ## Bind held-out corpus rows and preservation-index replay
 
 Physical V4 now has a separate receipt for a complete held-out evaluation

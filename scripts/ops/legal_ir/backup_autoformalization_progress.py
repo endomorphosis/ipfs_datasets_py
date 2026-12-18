@@ -172,6 +172,69 @@ def push_selected(worktree, url, commit, ref, current):
                    check=False)
 
 
+def _registry_blob(repository, commit):
+    row = git(repository, "ls-tree", "--full-tree", "-z", commit, "--", ".gitmodules", raw=True).stdout
+    if not row:
+        return None
+    if not row.startswith((b"100644 blob ", b"100755 blob ")):
+        raise Deferred("expected a regular submodule registration file")
+    return row.split(b"\t", 1)[0].split()[2].decode("ascii")
+
+
+def _registrations(repository, blob):
+    if blob is None:
+        return {}
+    parsed = git(repository, "config", "--no-includes", "--null", "--blob", blob, "--list",
+                 raw=True, check=False)
+    if parsed.returncode:
+        raise Deferred("committed submodule registration is unavailable or invalid")
+    sections = {}
+    for entry in os.fsdecode(parsed.stdout).split("\0"):
+        key, _, value = entry.partition("\n")
+        section, _, field = key.rpartition(".")
+        if section.startswith("submodule.") and field in ("path", "url"):
+            sections.setdefault(section, {}).setdefault(field, []).append(value)
+    by_path = {}
+    for fields in sections.values():
+        for path in fields.get("path", ()):
+            by_path.setdefault(path, []).append(fields)
+    return by_path
+
+
+def _child_origin(url):
+    if url.startswith("git@github.com:"):
+        url = "https://github.com/" + url.split(":", 1)[1]
+    return url.removesuffix(".git") if url.startswith("https://github.com/") else url
+
+
+def check_children(repository, base, commit, before, after, submodules, repositories):
+    if before.keys() - after.keys():
+        raise Deferred("main candidate removes an existing gitlink")
+    if not after:
+        return
+    previous = _registry_blob(repository, base)
+    current = _registry_blob(repository, commit)
+    if before == after and previous == current:
+        return
+    # Use only committed bytes. The checkout can belong to a different agent.
+    new = _registrations(repository, current)
+    old = new if previous == current else _registrations(repository, previous)
+    for path, pin in after.items():
+        if before.get(path) == pin and old.get(path) == new.get(path):
+            continue
+        child = repositories.get(submodules.get(path))
+        if not child:
+            raise Deferred(f"missing configured child for {path}")
+        if previous or current:
+            entries = new.get(path, [])
+            if (len(entries) != 1 or entries[0]["path"] != [path]
+                    or len(entries[0].get("url", ())) != 1
+                    or _child_origin(entries[0]["url"][0]) != _child_origin(child["url"])):
+                raise Deferred(f"child registration differs from the configured repository for {path}")
+        if remote_tip(child["path"], child["url"], MAIN) != pin:
+            raise Deferred(f"publish the exact child main commit first for {path}")
+
+
 def github(job, repositories, execute, *, local_ci_only=False):
     repo = repositories[job["repository"]]
     worktree, url = repo["path"], repo["url"]
@@ -195,14 +258,7 @@ def github(job, repositories, execute, *, local_ci_only=False):
             raise Deferred("the selected base no longer matches main")
         before = gitlinks(worktree, current)
         after = gitlinks(worktree, commit)
-        if before.keys() - after.keys():
-            raise Deferred("main candidate removes an existing gitlink")
-        for path, child_commit in after.items():
-            if before.get(path) == child_commit:
-                continue
-            child = repositories.get(repo.get("submodules", {}).get(path))
-            if not child or remote_tip(child["path"], child["url"], MAIN) != child_commit:
-                raise Deferred(f"publish the exact child main commit first for {path}")
+        check_children(worktree, current, commit, before, after, repo.get("submodules", {}), repositories)
     elif current is not None:
         raise Deferred("the immutable backup ref already names a different commit")
     if not execute:
