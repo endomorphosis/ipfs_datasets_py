@@ -1,5 +1,25 @@
 # Current handoff
 
+## Reconcile review evidence and typed proof-cache identities
+
+Reviewed V2 and V3 admission compares supplied dependency bytes against
+the exact reviewed source-version, IR-request, and cross-reference pins.
+Matching current digest-only observations remain usable. A packet carrying
+another reviewed unit under the selected artifact ID stays ineligible
+even if the original reviewer signatures still authenticate.
+
+Typed cache and proof corpus writes require the result backend ID and
+version to match the requested key. A mismatched result leaves the key
+available for a correctly matched retry.
+
+The canonical compiler now abstains when a known second action follows
+an object under one modal. Ordinary document names and quoted titles
+retain their existing reading.
+
+All 1,847 selected software cases passed, including all 12 reproduced
+failures. This includes 21 physical V4 source-only replays and excludes
+14 installed Lean cases. Independent Title 10 review remains pending.
+
 ## Check complete captures before recording agreement
 
 Use the original span text and unique sample IDs in a finished capture.

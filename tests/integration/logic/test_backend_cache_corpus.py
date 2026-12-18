@@ -41,6 +41,7 @@ from ipfs_datasets_py.logic.backends.results import (
     SatisfiabilityResult,
     TheoremResult,
 )
+from ipfs_datasets_py.logic.common.duckdb_proof_store import DuckDBProofStore
 from ipfs_datasets_py.logic.families.models import EvidenceAuthority
 from ipfs_datasets_py.logic.ir_core.claims import FrozenMap
 from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds, ResourceUsage
@@ -476,6 +477,29 @@ def test_get_or_compute_returns_existing_hit_without_producer() -> None:
     assert calls["n"] == 0
 
 
+@pytest.mark.parametrize("cache_type", [ExactVerificationCache, DuckDBProofStore])
+@pytest.mark.parametrize(("field", "other"), [
+    ("backend_id", "solver.cvc5"),
+    ("backend_version", "4.11.0"),
+])
+def test_get_or_compute_refuses_typed_result_from_another_backend_identity(
+    cache_type, field, other,
+) -> None:
+    cache = cache_type()
+    key = _key()
+    with pytest.raises(VerificationCacheIntegrityError, match=field):
+        cache.get_or_compute(key, lambda: _theorem(**{field: other}), now=100.0)
+
+    missing = cache.lookup(key, now=100.0)
+    assert missing.reason is CacheLookupReason.MISS and missing.entry is None
+    stored = cache.get_or_compute(key, _theorem, now=100.0)
+    assert stored.usable and stored.entry is not None
+    current = cache.lookup(key, now=100.0)
+    assert current.usable and current.entry is not None
+    assert current.entry.result_payload["backend_id"] == key.backend_id
+    assert current.entry.result_payload["backend_version"] == key.backend_version
+
+
 # ---------------------------------------------------------------------------
 # Backend proof corpus store
 # ---------------------------------------------------------------------------
@@ -506,6 +530,21 @@ def test_corpus_stores_proof_and_counterexample_receipts() -> None:
     counterexamples = store.list_by_kind(BackendReceiptKind.COUNTEREXAMPLE)
     assert len(proofs) == 1
     assert len(counterexamples) == 1
+
+
+@pytest.mark.parametrize(("field", "other"), [
+    ("backend_id", "solver.cvc5"),
+    ("backend_version", "4.11.0"),
+])
+def test_corpus_refuses_typed_proof_from_another_backend_identity(field, other) -> None:
+    store = BackendProofCorpusStore()
+    key = _key()
+    with pytest.raises(BackendProofCorpusError, match=field):
+        store.put_proof(key, _theorem(**{field: other}))
+
+    assert store.get_by_key(key) is None
+    proof = store.put_proof(key, _theorem())
+    assert store.get_by_key(key) == proof
 
 
 def test_corpus_stores_attempt_and_negative_receipts() -> None:

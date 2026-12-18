@@ -641,6 +641,24 @@ def _nonprocess_document_ids(evidence, excluded_ids, excluded_hashes):
             if artifact_id not in excluded_ids and _is_review_input(raw, excluded_hashes)}
 
 
+def _reviewed_dependency_byte_blockers(body, manifest, evidence_digests):
+    """Require supplied bytes to agree with each reviewed dependency's version."""
+    cross_reference_ids = {ref["dependency_artifact_id"] for ref in body["cross_references"]}
+    blockers = set()
+    for dependency in manifest["artifacts"]:
+        identity = dependency["artifact_id"]
+        supplied = evidence_digests.get(identity)
+        # The component declaration has its own exact signed body check.
+        if identity == body["component_id"] or supplied is None:
+            continue
+        if supplied != dependency["artifact_sha256"]:
+            blockers.add(
+                "supplied_cross_reference_dependency_bytes_changed" if identity in cross_reference_ids
+                else "supplied_source_or_ir_dependency_bytes_changed"
+            )
+    return blockers
+
+
 def _reviewed_owners():
     from . import corpus_source, corpus_contracts, legal_relational_norm_v1, legal_graph_dependencies
     return corpus_source, corpus_contracts, legal_relational_norm_v1, legal_graph_dependencies
@@ -1175,13 +1193,8 @@ def assess_reviewed_norm_admission_v2(preparation, registry, policy, reviews, *,
                 and ref["sha256"] not in excluded_hashes]
             if obligation["disposition"] != "resolved_by_evidence" or body_ref not in refs or not independent:
                 blockers.append("whole_body_and_independent_process_evidence_required_for_each_review_obligation")
-    # Digest-only observations remain sufficient. Any supplied dependency
-    # bytes must agree with the version in the reviewed declaration.
-    evidence_digests = authority["evidence_artifact_sha256s"]
-    for ref in body["cross_references"]:
-        supplied_digest = evidence_digests.get(ref["dependency_artifact_id"])
-        if supplied_digest is not None and supplied_digest != ref["dependency_sha256"]:
-            blockers.append("supplied_cross_reference_dependency_bytes_changed")
+    blockers.extend(_reviewed_dependency_byte_blockers(
+        body, manifest, authority["evidence_artifact_sha256s"]))
     for item in body["definition_uses"] + body["cross_references"]:
         for ref in item["evidence_refs"]:
             raw = evidence.get(ref["artifact_id"])

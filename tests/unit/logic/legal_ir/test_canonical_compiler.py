@@ -1423,13 +1423,18 @@ def test_only_combined_actor_alias_cannot_establish_a_single_institution(actor, 
         "file notice and, afterward, notify the committee",
         "file notice and submit backup report",
         "file notice and record it",
+        "file notice and appear",
+        "file notice or appear",
         "file or submit",
     ],
 )
 def test_single_modal_coordination_cannot_lose_the_second_predicate(predicate):
     vocabulary = _vocabulary(
-        actions=("file", "notify", "record", "submit"),
-        objects=("notice", "backup_report", "notice_and_submit_backup_report"),
+        actions=("file", "notify", "record", "submit", "appear"),
+        objects=(
+            "notice", "backup_report", "notice_and_submit_backup_report",
+            "notice_and_appear", "notice_or_appear",
+        ),
     )
     source = f"The agency shall {predicate}."
     compiler = TypedDeonticCanonicalCompiler()
@@ -1452,10 +1457,11 @@ def test_single_modal_coordination_cannot_lose_the_second_predicate(predicate):
         ("file books and records", "books_and_records"),
         ("file the Health and Safety Code", "health_and_safety_code"),
         ('file the "Notice and Submit Backup Report"', "notice_and_submit_backup_report"),
+        ('file the "Notice and Appear"', "notice_and_appear"),
     ],
 )
 def test_predicate_coordination_guard_keeps_complete_document_names(predicate, expected_object):
-    vocabulary = _vocabulary(actions=("file", "record", "submit"), objects=(expected_object,))
+    vocabulary = _vocabulary(actions=("file", "record", "submit", "appear"), objects=(expected_object,))
     out = TypedDeonticCanonicalCompiler().compile(_request(
         f"The agency shall {predicate}.", vocabulary=vocabulary,
     ))

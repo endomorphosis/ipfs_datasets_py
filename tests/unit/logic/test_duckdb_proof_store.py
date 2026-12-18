@@ -154,8 +154,8 @@ def _sat(
 ) -> SatisfiabilityResult:
     return SatisfiabilityResult(
         result_id="result:sat-1",
-        backend_id="solver.cvc5",
-        backend_version="1.1.0",
+        backend_id="solver.z3",
+        backend_version="4.12.0",
         authority=ResultAuthority.SATISFIABILITY,
         status=status,
         assumptions=("assumption:model",),
@@ -671,7 +671,9 @@ def test_verification_cache_entry_can_be_put_directly() -> None:
         backend_id="solver.z3",
         backend_version="1",
     )
-    ventry = VerificationCacheEntry.from_typed_result(vkey, _theorem())
+    ventry = VerificationCacheEntry.from_typed_result(
+        vkey, _theorem(backend_version=vkey.backend_version),
+    )
     stored = store.put(ventry)
     assert stored.usable
     got = store.lookup(vkey)

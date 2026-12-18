@@ -424,13 +424,8 @@ def assess_reviewed_norm_admission_v3(preparation, registry, policy, reviews, *,
                 and ref["sha256"] not in excluded_hashes]
             if obligation["disposition"] != "resolved_by_evidence" or body_ref not in refs or not independent:
                 blockers.append("whole_body_and_independent_process_evidence_required_for_each_review_obligation")
-    # Digest-only dependency observations remain valid. When callers also
-    # supply bytes under a selected dependency ID, both observations must agree.
-    evidence_digests = authority["evidence_artifact_sha256s"]
-    for ref in body["cross_references"]:
-        supplied_digest = evidence_digests.get(ref["dependency_artifact_id"])
-        if supplied_digest is not None and supplied_digest != ref["dependency_sha256"]:
-            blockers.append("supplied_cross_reference_dependency_bytes_changed")
+    blockers.extend(legacy._reviewed_dependency_byte_blockers(
+        body, manifest, authority["evidence_artifact_sha256s"]))
     for item in body["definition_uses"] + body["cross_references"]:
         for ref in item["evidence_refs"]:
             raw = evidence.get(ref["artifact_id"])
