@@ -2055,3 +2055,46 @@ def test_duplicate_keys_cannot_hide_pending_source_collection(pending_source_doc
         raw = original.replace(label, label + b',"schema":"fixture:other/v1"', 1)
     assert raw != original
     assert legacy._is_review_input(raw, set())
+
+
+@pytest.mark.parametrize("supplied_body", ["matching", "omitted", "conflicting"])
+def test_reviewed_v3_checks_supplied_cross_reference_dependency_bytes(sibling, mixed_case, supplied_body):
+    case = mixed_case
+    dependency_id = "fixture:reviewed-crosswalk"
+    dependency = b"Fictional crosswalk revision Alpha"
+    case["declaration"]["cross_references"] = [{
+        "from_unit_id": case["declaration"]["units"][1]["unit_id"],
+        "dependency_artifact_id": dependency_id,
+        "dependency_sha256": fixture.sha(dependency),
+        "version": "fictional-crosswalk/v1",
+        "evidence_refs": [{
+            "artifact_id": fixture.REVIEWED_PROCESS_ID,
+            "sha256": fixture.sha(case["evidence"][fixture.REVIEWED_PROCESS_ID]),
+        }],
+    }]
+    case["preparation"] = prepare(sibling, case)
+    refresh_signed_reviews(case, sibling)
+    assert_signatures_valid(case)
+
+    if supplied_body == "matching":
+        case["evidence"][dependency_id] = dependency
+    elif supplied_body == "conflicting":
+        replacement = b"Fictional crosswalk revision Omega"
+        assert len(replacement) == len(dependency)
+        assert fixture.sha(replacement) != fixture.sha(dependency)
+        case["evidence"][dependency_id] = replacement
+    assert case["observed_artifacts"][dependency_id] == fixture.sha(dependency)
+
+    assessment = assess(sibling, case)
+    authority = assessment["review_authority"]
+    assert all(row["status"] == "authenticated" for row in authority["reviews"])
+    if supplied_body == "conflicting":
+        assert authority["evidence_artifact_sha256s"][dependency_id] == fixture.sha(replacement)
+        assert assessment["semantic_use_eligible"] is False
+        assert assessment["permitted_uses"] == []
+        assert "supplied_cross_reference_dependency_bytes_changed" in assessment["blockers"]
+    else:
+        assert assessment["semantic_use_eligible"] is True
+        assert assessment["blockers"] == []
+    assert assessment["fixture_only"]
+    assert assessment["training_mask"] == assessment["evaluation_gold_mask"] == 0

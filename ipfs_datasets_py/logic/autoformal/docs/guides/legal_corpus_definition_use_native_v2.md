@@ -96,7 +96,8 @@ and project inventory as `--probe-input`, and both probe streams as
 `--stdout` and `--stderr`. Each file requires its own matching
 `-sha256` option. Independently select the probe preparation, graph
 and reviewed unit with `--preparation-sha256`, `--graph-sha256` and
-`--unit-id`.
+`--unit-id`. For standalone V7 replay, also supply `--graph-cid` from the
+selected graph's `record_cid`. Both declarations must name that same CID.
 
 Write a new file with `--output`. Keep its returned SHA-256 with the
 selected inputs. Another process can repeat the same selection with
@@ -112,8 +113,10 @@ The original caller can use
 holds the live reviewed component and its admitted parent lease. Select the
 original request, preparation, Lake and Lean independently. The existing
 admitted runner builds the project with the type probe once. The observer
-checks the original evidence on both sides of that build. A saved report
-alone cannot authorize this operation.
+checks the original evidence on both sides of that build. The default
+admitted runner reports success only after the scheduler acknowledges the
+release and confirms that its reservation and descendants are gone.
+A saved report alone cannot authorize this operation.
 
 For offline verification, add both `--managed-capture DIRECTORY` and
 `--managed-receipt-sha256 SHA` to the V7 command above. Pin the
@@ -135,10 +138,11 @@ type still needs a separate proof check and legal review.
 Use `validate-closure` with the existing physical V4 profile
 `reviewed-source-use-whole-norm-physical-source-replay/v1`. Choose
 `--retained-type-profile source-bound-physical-modal-v7` to attach the
-saved V7 handoff. Supply the original request, its digest, the complete
-saved selection and the independent replay inputs above. The current
-review and source inputs are required. Keep the digest of the source
-transport separate from the digest of its decoded commitments.
+saved V7 handoff. Supply the original request, its digest and the complete
+saved selection. Closure replay reads the graph CID from the graph in the
+pinned physical request. The current review and source inputs are required.
+Keep the digest of the source transport separate from the digest of its
+decoded commitments.
 
 The observation in the current review must be at least as recent as
 the original observation. The original request, graph, preservation,
