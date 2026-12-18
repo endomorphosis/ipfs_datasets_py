@@ -90,6 +90,15 @@ updated test source. No new installed prover or model run was used.
 
 ## Compare decoder output against a fixed population
 
+For LIR-23, replay the [prepared row checks](ARCHITECTURE.md#compare-methods-on-the-same-evidence)
+before using the saved decoder comparison. Sixteen authored changes
+previously reached the sealed target file even after the vector and
+source-order checks. The reader now rejects each one before opening
+that file. These include an additional answer in preparation, changed
+grouping, altered visible targets and transfer rows claiming eligibility.
+Matching provenance and unlabeled transfer rows still pass. V1 retains
+its historical scope. This exercise did not run a model.
+
 Contextual inspection and scoring use one copy of the codec, predictions
 and references. A saved source-only comparison reconstructs the selected
 interpretation and source records and checks every recorded access flag.

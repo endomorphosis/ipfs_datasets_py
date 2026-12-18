@@ -3,6 +3,7 @@
 from copy import deepcopy
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -359,6 +360,94 @@ def test_comparison_binds_all_normal_vectors_to_prepared_inputs(saved_comparison
     view = "raw latent" if raw else "projected"
     with pytest.raises(ValueError, match=f"saved {view} inputs differ from prepared evaluation: {panel}"):
         comparison.summarize(saved_comparison)
+
+
+@pytest.mark.parametrize("change", [
+    "challenge-ir", "transfer-ir", "target_available", "training_qualified",
+    "added-field", "dropped-field", "embedding", "group",
+    "heldout-target", "regression-target", "tuning-source-pin", "training-extra",
+    "unplanned-panel", "declared-count", "boolean-count", "fit-target-access",
+])
+def test_prepared_corpus_copies_fail_before_sealed_target_access(saved_comparison, monkeypatch, change):
+    run = saved_comparison
+    prep_path = run / "prepared-inputs.json"
+    prepared = _read(prep_path)
+    plan_path, summary_path = run / "plan.json", run / "summary.json"
+    plan, summary = _read(plan_path), _read(summary_path)
+    challenge = prepared["challenge"][0]
+    answer = deepcopy(prepared["heldout"][0]["canonical_ir"])
+    if change == "challenge-ir":
+        challenge["canonical_ir"] = answer
+    elif change in ("transfer-ir", "target_available", "training_qualified"):
+        # Even a matching corpus must keep its unreviewed transfer rows free of labels.
+        corpus_path = run.parent / "prepared" / "corpus.json"
+        corpus = _read(corpus_path)
+        key, value = ("canonical_ir", answer) if change == "transfer-ir" else (change, True)
+        corpus["splits"]["oov"][0][key] = prepared["oov"][0][key] = value
+        plan["corpus_sha256"] = _write(corpus_path, corpus)["sha256"]
+    elif change == "added-field":
+        challenge["metadata"] = {"reference": answer}
+    elif change == "dropped-field":
+        del challenge["canonical_target_sha256"]
+    elif change == "embedding":
+        challenge["embedding"][0] = True  # Equal to integer 1 under ordinary dict equality.
+    elif change == "group":
+        challenge["family_group"] = "different"
+    elif change in ("heldout-target", "regression-target"):
+        prepared[change.split("-")[0]][0]["canonical_ir"]["rules"][0]["modality"] = "P"
+    elif change == "tuning-source-pin":
+        prepared["tuning"][0]["source_sha256"] = "0" * 64
+    elif change == "training-extra":
+        prepared["train"][0]["challenge_answers"] = [answer]
+    elif change == "unplanned-panel":
+        prepared["answers"] = [answer]
+    elif change == "declared-count":
+        plan["counts"]["challenge"] += 1
+    elif change == "boolean-count":
+        plan["counts"]["oov"] = True
+    elif change == "fit-target-access":
+        plan["challenge_targets_read_for_fit"] = True
+    else:
+        raise AssertionError(change)
+    # Reseal the altered preparation, including a matching plan and summary.
+    plan["prepared_inputs"] = _write(prep_path, prepared)
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    _write(summary_path, summary)
+    read_artifact = comparison._read_artifact
+    opened = []
+
+    def observe(path, **kwargs):
+        if Path(path).name == "sealed-evaluation-targets.json":
+            opened.append(path)
+        return read_artifact(path, **kwargs)
+
+    monkeypatch.setattr(comparison, "_read_artifact", observe)
+    with pytest.raises(ValueError, match="prepared corpus|prepared input|challenge target access"):
+        comparison.summarize(run)
+    assert not opened
+
+
+def test_prepared_corpus_copies_allow_matching_provenance_and_unlabeled_transfer(saved_comparison):
+    run = saved_comparison
+    corpus_path = run.parent / "prepared" / "corpus.json"
+    prep_path = run / "prepared-inputs.json"
+    plan_path, summary_path = run / "plan.json", run / "summary.json"
+    corpus, prepared = _read(corpus_path), _read(prep_path)
+    plan, summary = _read(plan_path), _read(summary_path)
+    for splits in (corpus["splits"], prepared):
+        splits["challenge"][0]["qualifier_pattern"] = "test"
+        splits["oov"][0].update(target_available=False, training_qualified=False, legal_ids=["fictional"])
+    plan["challenge_targets_read_for_fit"] = False
+    plan["corpus_sha256"] = _write(corpus_path, corpus)["sha256"]
+    plan["prepared_inputs"] = _write(prep_path, prepared)
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    _write(summary_path, summary)
+    report = comparison.summarize(run)
+    assert report["prepared_evaluation_inputs_verified"] is True
+    assert report["inputs"]["prepared_fitting_inputs"]["copied_rows_sha256"] == {
+        split: comparison.digest(rows) for split, rows in corpus["splits"].items()
+    }
+    assert report["statutory_semantic_accuracy_verified"] is False
 
 
 def test_prepared_evaluation_order_must_match_the_pinned_corpus(saved_comparison, monkeypatch):

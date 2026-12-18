@@ -190,6 +190,19 @@ match those inputs even with the latent residual disabled. The existing
 latent baseline uses the raw vector digests. Challenge interventions
 keep their own checks. The result records this coverage separately
 in `prepared_evaluation_inputs_verified`.
+
+Before opening sealed challenge targets, V2 checks all seven prepared
+partitions against their declared counts. Removing only the generated
+`latent` and `raw_latent` fields must recover the entire ordered row
+sequence from the pinned corpus for each split. The per-split digests
+are in `inputs.prepared_fitting_inputs.copied_rows_sha256`. Challenge
+and transfer rows must omit the canonical target. Transfer rows cannot
+claim a target or training eligibility. An explicit claim that fitting
+read the challenge targets invalidates the comparison.
+
+These checks compare saved records. They cannot show what a historical
+training process read or rule out information encoded in source text.
+
 Matching projected inputs establishes a comparison condition. It gives
 no credit for source fidelity or learned performance.
 

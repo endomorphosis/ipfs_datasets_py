@@ -126,11 +126,18 @@ def _prepared_fitting_inputs(directory, plan):
     prepared, artifact = _read_artifact(directory / "prepared-inputs.json",
                                         expected_sha256=reference.get("sha256"))
     counts = plan["counts"]
+    splits = {"train", "development", *_EVALUATION_SPLITS.values()}
+    require(type(prepared) is dict and set(prepared) == set(counts) == splits
+            and all(type(rows) is list and type(counts[split]) is int and len(rows) == counts[split]
+                    and all(type(row) is dict for row in rows) for split, rows in prepared.items()),
+            "prepared input partitions or counts differ from the plan")
+    require(plan.get("challenge_targets_read_for_fit", False) is False, "challenge target access during fitting")
+    require(all("canonical_ir" not in row for split in ("challenge", "oov") for row in prepared[split])
+            and all(row.get("target_available", False) is False and row.get("training_qualified", False) is False
+                    for row in prepared["oov"]), "prepared inputs contradict challenge or transfer isolation")
     fields = {"id", "source_text", "canonical_ir", "latent"}
-    require(type(prepared) is dict and all(type(prepared.get(split)) is list
-            and len(prepared[split]) == counts[split]
-            and all(type(row) is dict and fields <= row.keys() for row in prepared[split])
-            for split in ("train", "development", "tuning")), "prepared fitting population differs")
+    require(all(fields <= row.keys() for split in ("train", "development", "tuning") for row in prepared[split]),
+            "prepared fitting population differs")
     train = training_rows(prepared["train"] + prepared["development"])
     tune = training_rows(prepared["tuning"])
     manifests = {"training_manifest_sha256": digest(train), "tuning_manifest_sha256": digest(tune)}
@@ -141,16 +148,22 @@ def _prepared_fitting_inputs(directory, plan):
     evaluation_panels = {}
     for panel, split in _EVALUATION_SPLITS.items():
         rows = prepared.get(split)
-        require(type(rows) is list and all(type(row) is dict
-                and {"id", "source_text", "latent", "raw_latent"} <= row.keys() for row in rows),
+        require(all({"id", "source_text", "latent", "raw_latent"} <= row.keys() for row in rows),
                 "prepared evaluation rows missing: " + panel)
         evaluation_panels[panel] = {
             "sources_sha256": digest([(row["id"], row["source_text"]) for row in rows]),
             "latent_sha256": digest([digest(_latent(row["latent"], dimension)) for row in rows]),
             "raw_latent_sha256": digest([digest(_latent(row["raw_latent"], dimension)) for row in rows]),
         }
+    # Preparation copies every corpus field and adds only the two projections.
+    # Hash the full ordered copies so a new reference field or a changed group
+    # cannot hide behind intact IDs, text and vector digests.
+    copied = {
+        split: digest([{k: v for k, v in row.items() if k not in ("latent", "raw_latent")} for row in rows])
+        for split, rows in prepared.items()
+    }
     return manifests, {"artifact": artifact, "corpus_panels_sha256": source_panels,
-                       "evaluation_panels": evaluation_panels}
+                       "evaluation_panels": evaluation_panels, "copied_rows_sha256": copied}
 
 
 def _branch_fitting_commitment(checkpoint, config, anchor):
@@ -525,6 +538,9 @@ def summarize(directory, *, corpus_path=None, target_path=None):
             source_sha256 = digest([(row["id"], row["source_text"]) for row in corpus["splits"][split]])
             require(source_sha256 == prepared_fit["evaluation_panels"][panel]["sources_sha256"],
                     "prepared evaluation sources differ from the pinned corpus: " + panel)
+        require(prepared_fit["copied_rows_sha256"] == {
+            split: digest(rows) for split, rows in corpus["splits"].items()
+        }, "prepared corpus rows differ from the pinned corpus")
     challenge = corpus["splits"]["challenge"]
     require(all("canonical_ir" not in row for row in challenge), "challenge references must remain separate")
     require(len(challenge) >= 2, "challenge rotation requires multiple inputs")
