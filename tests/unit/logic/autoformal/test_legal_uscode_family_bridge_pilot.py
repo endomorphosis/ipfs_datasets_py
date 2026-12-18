@@ -2930,3 +2930,210 @@ def test_intervening_role_screen_retains_default_and_rejects_ambiguous_inputs():
         result = pilot.select_indexed_printed_day_prediction(
             src, [("e"*64, pred)], intervening_role=True, **opts)
         assert result["status"] == "no_supported_response" and result["slots"][0]["status"] == "refused"
+
+
+def test_ordered_wording_exact_support_oracle():
+    from itertools import combinations, product
+
+    # Independent enumeration includes gaps, impossible prefixes and empty rows.
+    ranks = range(4)
+    subsets = [s for n in range(5) for s in combinations(ranks, n)]
+    for size in range(1, 5):
+        increasing = list(combinations(ranks, size))
+        for rows in product(subsets, repeat=size):
+            feasible = [a for a in increasing if all(x in r for x, r in zip(a, rows, strict=True))]
+            bounds = pilot._ordered_wording_bounds(rows)
+            if not feasible:
+                assert bounds is None
+                continue
+            assert bounds == [(min(xs), max(xs)) for xs in zip(*feasible)]
+            for row, (lo, hi), values in zip(rows, bounds, zip(*feasible), strict=True):
+                assert {x for x in row if lo <= x <= hi} == set(values)
+
+
+@pytest.mark.parametrize("invalid", [
+    None, [], True, [[True]], [1], [[1, 1]], [[4, 1]], [[-1]], [[1.0]], [[None]], [[], [False]], ["a"], [range(2)]
+])
+def test_ordered_wording_malformed_rank_sets(invalid):
+    with pytest.raises(ValueError):
+        pilot._ordered_wording_bounds(invalid)
+
+
+@pytest.mark.parametrize("window", [False, True, 1.0, None, 0, -1, 1001, "1"])
+def test_ordered_wording_rejects_window_before_scan(tmp_path, window):
+    with pytest.raises(pilot.Refusal, match="ordered_wording_window"):
+        pilot.recover_ordered_indexed_wording([_ground_terms()], section_node_cids=None, window=window,
+                                               release_root=tmp_path, revision="c"*40, partitions=object())
+    assert not list(tmp_path.iterdir())
+
+
+def test_ordered_wording_retains_legacy_results_and_compares_whole_selectors(tmp_path, monkeypatch):
+    options = _wording_graph(tmp_path, monkeypatch)
+    a, b = (f"sha256:{i:064x}" for i in (4, 5))
+    # Section b intervenes without changing order inside section a.
+    obligation, permission, filing = _ground_terms(), _ground_terms("may"), _ground_terms(operation="file")
+    terms = [obligation, permission, obligation, permission, obligation, filing]
+    nodes = [a, a, b, a, a, a]
+    baseline = pilot.recover_indexed_wording(terms, section_node_cids=nodes, shared_scan=True, **options)
+    result = pilot.recover_ordered_indexed_wording(terms, section_node_cids=nodes, **options)
+    assert result["schema"] == "legal-uscode-indexed-ordered-wording/v1"
+    assert len(result["traces"]) == 1
+    for key in ("rows", "section_rows", "section_context", "population", "unique_queries", "release_id"):
+        assert result[key] == baseline[key]
+    assert "order_rows" not in baseline
+    context = result["order_context"]
+    assert context["window"] == 16 and context["windows"] == 2 and context["group_by_section"]
+    assert context["original_position_verified"] is False and len(context["candidates_sha256"]) == 64
+    assert all(result[k] is False for k in ("semantic_acceptance", "proof_authority", "legal_authority",
+                                           "training_qualified", "formalized", "lean_checked"))
+    rows = result["order_rows"]
+    assert all(r["status"] == "order_fixed" and r["first_rank"] == r["last_rank"] for r in rows)
+    assert [r["section_node_cid"] for r in rows] == nodes
+    assert [r["text"].split()[2] for r in rows] == ["shall", "may", "must", "may", "must", "shall"]
+    selectors = [r["selector"] for r in rows]
+    assert [s["entry_cid"] for s in selectors] == [f"sha256:{i:064x}" for i in (1, 1, 3, 1, 2, 2)]
+    assert selectors[1]["source_text_sha256"] == selectors[3]["source_text_sha256"]
+    assert selectors[1]["source_span_id"] != selectors[3]["source_span_id"]
+    # Independently regenerate the positions from the retrieved physical rows.
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    page = ingest.retrieve_uscode_quotes([rows[1]["text"]], repo_id="justicedao/ipfs_uscode",
+                                         release_root=options["release_root"], revision=options["revision"],
+                                         train_partitions=options["partitions"], shared_scan=True, locate_spans=True)
+    entry, = (h for h in page["results"] if h["entry_cid"] == selectors[1]["entry_cid"])
+    report, physical = ingest.uscode_occurrence_span_selectors(entry)
+    repeated = [s for span, s in zip(report["spans"], physical, strict=True) if span["source_text"] == rows[1]["text"]]
+    assert repeated == [selectors[1], selectors[3]]
+    data = dict(terms=terms, release_id=baseline["release_id"], partitions=options["partitions"],
+                original_selectors=selectors)
+    with pytest.raises(pilot.Refusal, match="order"):
+        pilot.compare_section_wording_origins(result, **data)
+    data["answer_sha256"] = pilot._digest(result)
+    outcome = pilot.compare_ordered_wording_origins(result, **data)
+    assert outcome["counts"] == {"same_occurrence": 6}
+    assert not outcome["admitted"] and not outcome["source_semantics_verified"]
+    swapped = list(selectors)
+    swapped[1], swapped[3] = swapped[3], swapped[1]
+    bad = pilot.compare_ordered_wording_origins(result, **dict(data, original_selectors=swapped))
+    assert bad["counts"] == {"same_occurrence": 4, "different_occurrence": 2}
+    for i in (1, 3):
+        assert bad["rows"][i]["status"] == "different_occurrence"
+    changed = deepcopy(result)
+    changed["order_rows"][1]["selector"] = selectors[3]
+    with pytest.raises(pilot.Refusal):
+        pilot.compare_ordered_wording_origins(changed, **data)
+    for updates in (dict(terms=terms[::-1]), dict(release_id="elsewhere"), dict(original_selectors=selectors[:-1]),
+                    dict(original_selectors=[{}] + selectors[1:])):
+        with pytest.raises(pilot.Refusal):
+            pilot.compare_ordered_wording_origins(result, **dict(data, **updates))
+
+
+def test_ordered_wording_global_conflicts_and_window_boundaries(tmp_path, monkeypatch):
+    options = _wording_graph(tmp_path, monkeypatch)
+    may, file = _ground_terms("may"), _ground_terms(operation="file")
+    # File is followed by exactly one of the three may positions in this release.
+    terms = [file, may, file, file, may]
+    outcome = pilot.recover_ordered_indexed_wording(terms, window=2, **options)
+    assert "section_rows" not in outcome and not outcome["order_context"]["group_by_section"]
+    assert outcome["order_context"]["windows"] == 3
+    rows = outcome["order_rows"]
+    assert [r["status"] for r in rows] == ["order_fixed", "order_fixed", "order_conflict",
+                                           "order_conflict", "order_ambiguous"]
+    assert rows[1]["selector"]["entry_cid"] == f"sha256:{3:064x}"
+    assert rows[-1]["first_rank"] < rows[-1]["last_rank"] and rows[-1]["whole_matches"] == 3
+    for row in rows[2:]:
+        assert row["selector"] is row["text"] is None
+    for row in rows[2:4]:
+        assert row["first_rank"] is row["last_rank"] is None
+    originals = [rows[i]["selector"] for i in (0, 1, 0, 0, 1)]
+    comparison = pilot.compare_ordered_wording_origins(
+        outcome, terms=terms, answer_sha256=pilot._digest(outcome), original_selectors=originals,
+        release_id=outcome["release_id"], partitions=options["partitions"])
+    assert comparison["counts"] == {"same_occurrence": 2, "withheld": 3}
+    assert comparison["training_qualified"] is False
+
+
+def test_ordered_wording_preserves_input_order_and_rejects_missing_members(tmp_path, monkeypatch):
+    options = _wording_graph(tmp_path, monkeypatch)
+    a = f"sha256:{4:064x}"
+    may, file = _ground_terms("may"), _ground_terms(operation="file")
+    terms = [file, may, file, _ground_terms(operation="replace"), may, may]
+    answer = pilot.recover_ordered_indexed_wording(terms, window=2, section_node_cids=[a]*6, **options)
+    rows = answer["order_rows"]
+    assert [r["status"] for r in rows] == ["order_conflict"]*4 + ["order_fixed"]*2
+    assert [r["whole_matches"] for r in rows] == [1, 2, 1, 0, 2, 2]
+    assert [r["terms_sha256"] for r in rows] == [pilot._digest(t) for t in terms]
+    singleton = pilot.recover_ordered_indexed_wording(terms[-2:], window=1, section_node_cids=[a]*2, **options)
+    assert all(r["status"] == "order_ambiguous" and r["selector"] is None for r in singleton["order_rows"])
+
+
+def test_ordered_wording_excludes_proper_substrings_and_missing_nodes(tmp_path, monkeypatch):
+    options = _wording_graph(tmp_path, monkeypatch)
+    src, answer = _literal_prediction("agency", "shall", "file", "records")
+    req = pilot.indexed_request_for_prediction(src, answer, "a"*64)
+    partial = []
+    for family in pilot.FAMILIES:
+        native = pilot.bridge.prepare_source_family(**req, family=family)
+        partial.append(dict(family=family, lean_body=native["lean_body"], symbol_table=native["symbol_table"]))
+    whole = _ground_terms(operation="file")
+    node, missing = (f"sha256:{i:064x}" for i in (4, 77))
+    found = pilot.recover_ordered_indexed_wording(
+        [partial, whole, whole], section_node_cids=[node, node, missing], window=1, **options)
+    assert found["section_rows"][0]["status"] == "not_whole_span"
+    assert found["order_context"]["candidate_count"] == 1
+    assert [r["status"] for r in found["order_rows"]] == ["order_conflict", "order_fixed", "order_conflict"]
+    assert [r["whole_matches"] for r in found["order_rows"]] == [0, 1, 0]
+
+
+def test_ordered_wording_does_not_rank_by_retrieval_position(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    options = _wording_graph(tmp_path, monkeypatch)
+    # These are consecutive rows of the same section. Reverse the retrieved
+    # documents *before* projection, leaving their actual coordinates intact.
+    page = ingest.retrieve_uscode_quotes(
+        ["The agency must retain records.", "The agency shall retain records."],
+        repo_id="justicedao/ipfs_uscode", revision=options["revision"], release_root=options["release_root"],
+        train_partitions=options["partitions"], shared_scan=True, locate_spans=True)
+    page["results"].sort(key=lambda x: x["row_index"], reverse=True)
+    batch = [q["quote"] for q in page["queries"]]
+    candidates = []
+    ingest._quote_span_locations(page, batch, None, locate_fragments=True, fragment_candidates=candidates)
+    matches = pilot._ordered_wording_matches(page, batch, candidates)
+    assert [s["entry_cid"] for _, (_, _, s) in matches] == [f"sha256:{i:064x}" for i in (1, 2, 3)]
+    with pytest.raises(pilot.Refusal, match="coordinate"):
+        pilot._ordered_wording_matches(page, batch, candidates + candidates)
+    page["results"].append(page["results"][0])
+    with pytest.raises(pilot.Refusal, match="duplicate_document"):
+        pilot._ordered_wording_matches(page, batch, candidates)
+
+
+@pytest.mark.parametrize("damage", ["null_text", "bool_rank", "changed_terms", "wrong_content", "false_uniqueness",
+                                    "partition_drift", "legal_authority", "wrong_schema"])
+def test_ordered_wording_comparison_rejects_malformed_answer(tmp_path, monkeypatch, damage):
+    options = _wording_graph(tmp_path, monkeypatch)
+    view = _ground_terms(operation="file")
+    answer = pilot.recover_ordered_indexed_wording([view], **options)
+    row, = answer["order_rows"]
+    original = deepcopy(row["selector"])
+    assert row["status"] == "order_fixed"
+    if damage == "null_text":
+        row["text"] = None
+    elif damage == "bool_rank":
+        row.update(first_rank=False, last_rank=False)
+    elif damage == "changed_terms":
+        row["terms_sha256"] = "0"*64
+    elif damage == "wrong_content":
+        row["text"] = "The agency shall retain records."
+        row["selector"]["source_text_sha256"] = hashlib.sha256(row["text"].encode()).hexdigest()
+    elif damage == "false_uniqueness":
+        row["status"] = "order_ambiguous"
+    elif damage == "partition_drift":
+        answer["population"]["partitions_sha256"] = "0"*64
+    elif damage == "legal_authority":
+        answer["legal_authority"] = True
+    elif damage == "wrong_schema":
+        answer["schema"] = "legal-uscode-indexed-ground-wording/v1"
+    with pytest.raises(pilot.Refusal):
+        pilot.compare_ordered_wording_origins(
+            answer, answer_sha256=pilot._digest(answer), terms=[view], original_selectors=[original],
+            release_id=answer["release_id"], partitions=options["partitions"])

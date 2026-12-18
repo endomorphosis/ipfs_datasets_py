@@ -880,6 +880,188 @@ def _wording_result(terms, options, locations, *, fragments=False):
     return result
 
 
+def _ordered_wording_bounds(candidates):
+    """Find the first and last possible ranks in strictly increasing assignments.
+
+    Each row contains all distinct matching training ranks for one input, in
+    ascending order. An empty row or impossible order precludes a complete
+    assignment. A forward greedy pass constructs the componentwise minimum,
+    since choosing a smaller predecessor never removes a later option.
+    The reverse pass gives the maximum. Equality means every assignment
+    uses that rank. The interval itself may contain gaps.
+    """
+    if type(candidates) not in (list, tuple) or not candidates:
+        raise ValueError("expected at least one ordered wording query")
+    for row in candidates:
+        if type(row) not in (tuple, list):
+            raise ValueError("expected a row of ordered wording ranks")
+        prior = -1
+        for rank in row:
+            if type(rank) is not int or rank <= prior:
+                raise ValueError("expected strictly increasing nonnegative wording ranks")
+            prior = rank
+    lower = []
+    previous = -1
+    for row in candidates:
+        for rank in row:
+            if rank > previous:
+                lower.append(rank)
+                previous = rank
+                break
+        else:
+            return None
+
+    bounds = []
+    following = None
+    for first, row in zip(reversed(lower), reversed(candidates), strict=True):
+        for rank in reversed(row):
+            if following is None or rank < following:
+                if rank < first:
+                    raise ValueError("inconsistent ordered wording bounds")
+                bounds.append((first, rank))
+                following = rank
+                break
+        else:
+            raise ValueError("missing ordered wording upper bound")
+    bounds.reverse()
+    return bounds
+
+
+def _ordered_wording_matches(page, batch, candidates):
+    """Rank complete literal matches by physical coordinates, independently of retrieval score."""
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    hits = {hit["entry_cid"]: hit for hit in page["results"]}
+    _require(len(hits) == len(page["results"]) == len({(h["shard"], h["row_index"]) for h in hits.values()}),
+             "ordered_wording_duplicate_document")
+    matches, identities = {}, set()
+    for item in candidates:
+        bound = item["containment"]
+        if bound is None or bound["relation"] != "whole_span":
+            continue
+        selector = bound["selector"]
+        ingest.validate_uscode_span_selector(selector)
+        hit = hits[selector["entry_cid"]]
+        coord = (hit["shard"], hit["row_index"], bound["document"]["char_start"])
+        text = batch[item["query_index"]]
+        _require(item["selector"] == selector and item["host"] == text
+                 and selector["source_text_sha256"] == bound["quote_sha256"] == hashlib.sha256(text.encode()).hexdigest()
+                 and selector["shard_sha256"] == hit["shard_sha256"]
+                 and selector["source_span_id"] not in identities and coord not in matches,
+                 "ordered_wording_coordinate_differs")
+        identities.add(selector["source_span_id"])
+        matches[coord] = (item["section_node_cid"], text, selector)
+    return sorted(matches.items())
+
+
+def _ordered_wording_results(matches, rows, choices, nodes, window):
+    index, groups = {}, {}
+    for rank, (_, (node, text, _)) in enumerate(matches):
+        index.setdefault((node, text), []).append(rank)
+    for i in range(len(rows)):
+        groups.setdefault(None if nodes is None else nodes[i], []).append(i)
+
+    ordered, windows = [None] * len(rows), 0
+    for node, indices in groups.items():
+        for start in range(0, len(indices), window):
+            block = indices[start:start + window]
+            windows += 1
+            candidates = [sorted(k for q in choices[i] for k in index.get((node, q), ())) for i in block]
+            bounds = _ordered_wording_bounds(candidates)
+            for j, i in enumerate(block):
+                lo, hi = bounds[j] if bounds is not None else (None, None)
+                status = "order_conflict" if bounds is None else "order_ambiguous"
+                text = selector = None
+                if lo is not None and lo == hi:
+                    status = "order_fixed"
+                    _, text, selector = matches[lo][1]
+                ordered[i] = dict(terms_sha256=rows[i]["terms_sha256"], section_node_cid=node, status=status,
+                                  first_rank=lo, last_rank=hi, whole_matches=len(candidates[j]),
+                                  text=text, selector=selector)
+    return {"order_rows": ordered, "order_context": {
+        "schema": "legal-uscode-wording-order-context/v1", "group_by_section": nodes is not None,
+        "window": window, "windows": windows, "original_position_verified": False,
+        "candidates_sha256": _digest(matches), "candidate_count": len(matches),
+        "rank": "Zero-based index of matching whole spans by shard path, physical row and character offset.",
+        "scope": "Strict order within each consecutive window of the supplied stream or section subsequence. "
+                 "Windows are independent. A feasible order does not authenticate the input order."}}
+
+
+def recover_ordered_indexed_wording(triples, *, release_root, partitions, revision,
+                                     section_node_cids=None, window=16):
+    """Use caller-supplied order to constrain whole-span inverses of ground triples.
+
+    Preserve input order within each section when graph nodes are given.
+    A fixed return requires agreement across all strictly increasing
+    assignments for the window. Infeasible windows withhold every answer.
+    Entries skipped by the forward pass are allowed. Windows have no
+    cross-boundary uniqueness guarantee. Keep the original selectors out
+    of this lookup and compare them separately before using any result.
+    """
+    _require(type(window) is int and 1 <= window <= 1000, "ordered_wording_window_required")
+    return _recover_wording(triples, release_root, partitions, revision, trailing_guard=False,
+                            shared_scan=True, section_node_cids=section_node_cids, order_window=window)
+
+
+def compare_ordered_wording_origins(answer, *, answer_sha256, terms, original_selectors, release_id, partitions):
+    """Compare a trusted, previously frozen answer to separately retained physical selectors.
+
+    Check full occurrence equality, including when swapped positions spell
+    identical words. The digest binds a receipt. It does not authenticate
+    the caller or establish that the supplied ordering was justified.
+    """
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    _require(type(answer) is dict and answer.get("schema") == "legal-uscode-indexed-ordered-wording/v1"
+             and type(answer_sha256) is str and _digest(answer) == answer_sha256
+             and type(release_id) is str and release_id.startswith("hf:justicedao/ipfs_uscode@")
+             and answer.get("release_id") == release_id and all(answer.get(k) is False for k in (
+                 "legal_authority", "proof_authority", "formalized", "semantic_acceptance", "training_qualified")),
+             "ordered_wording_receipt_differs")
+    context, pop = answer.get("order_context"), answer.get("population")
+    _require(type(context) is dict and context.get("schema") == "legal-uscode-wording-order-context/v1"
+             and context.get("original_position_verified") is False and type(pop) is dict
+             and pop.get("inventory_sha256") == partitions.inventory.sha256
+             and pop.get("partitions_sha256") == partitions.sha256 and pop.get("split") == "train",
+             "ordered_wording_scope_differs")
+    rows = answer.get("order_rows")
+    _require(type(terms) in (tuple, list) and 1 <= len(terms) <= 1000
+             and all(type(xs) in (tuple, list) and len(xs) == len(terms) for xs in (rows, original_selectors)),
+             "ordered_wording_length_differs")
+    results = []
+    for view, expected, row in zip(terms, original_selectors, rows, strict=True):
+        _require(type(row) is dict and row.get("terms_sha256") == _digest(view)
+                 and "selector" in row and "text" in row, "ordered_wording_binding_differs")
+        state, selector, text = row.get("status"), row["selector"], row["text"]
+        try:
+            ingest.validate_uscode_span_selector(expected)
+            if state == "order_fixed":
+                ingest.validate_uscode_span_selector(selector)
+        except ingest.USCodeSourceCoordinatesError as exc:
+            raise Refusal("ordered_wording_selector_invalid") from exc
+        lo, hi = row.get("first_rank"), row.get("last_rank")
+        if state == "order_fixed":
+            _require(type(lo) is type(hi) is int and 0 <= lo == hi < context["candidate_count"]
+                     and type(text) is str and text in ground_wording_options(view)
+                     and hashlib.sha256(text.encode()).hexdigest() == selector["source_text_sha256"],
+                     "ordered_wording_content_differs")
+            status = "same_occurrence" if selector == expected else "different_occurrence"
+        else:
+            _require(selector is text is None and (
+                (state == "order_conflict" and lo is hi is None) or
+                (state == "order_ambiguous" and type(lo) is type(hi) is int and 0 <= lo < hi < context["candidate_count"])),
+                "ordered_wording_ambiguous_return")
+            status = "withheld"
+        results.append({"status": status, "lookup": state, "terms_sha256": row["terms_sha256"],
+                        "original_selector_sha256": _digest(expected),
+                        "returned_selector_sha256": _digest(selector) if selector else None})
+    return {"schema": "legal-uscode-ordered-wording-origin-comparison/v1", "release_id": release_id,
+            "answer_sha256": answer_sha256, "selectors_sha256": _digest(original_selectors),
+            "rows": results, "counts": dict(Counter(r["status"] for r in results)),
+            "legal_authority": False, "proof_authority": False, "training_qualified": False,
+            "source_semantics_verified": False, "admitted": False, "formalized": False}
+
+
 def recover_indexed_wording(triples, *, release_root, partitions, revision, shared_scan=False,
                             section_node_cids=None):
     """Search *all* spellings and withhold ambiguous, missing or partial hits.
@@ -1067,8 +1249,13 @@ def recover_indexed_printed_day_wording(declarations, *, release_root, partition
 
 def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False,
                      shared_scan=False, section_node_cids=None, deadline=False, printed_day=False, action_words=None,
-                     dated_action=False):
+                     dated_action=False, order_window=None):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    ordered = order_window is not None
+    _require(not ordered or (shared_scan and not any((deadline, printed_day, trailing_guard, include_dcec))
+                             and type(order_window) is int and 1 <= order_window <= 1000),
+             "ordered_wording_scope_differs")
 
     _require(release_root is not None and partitions is not None, "local_root_and_train_split_required")
     families = _review_families(trailing_guard, include_dcec)
@@ -1103,10 +1290,10 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
     # Validate every spelling and the complete request before the first file read.
     batches = list(_wording_batches(queries, shared_scan=shared_scan))
     scan = {"shared_scan": True} if shared_scan else {}
-    if printed_day:
+    if printed_day or ordered:
         scan["locate_fragments"] = True
     locations, traces, spans = {}, [], {}
-    candidates = [] if action_words is not None else None
+    candidates = [] if action_words is not None or ordered else None
     scoped = {}
     if section_node_cids is not None:
         scan.update(with_graph=True, locate_by_section=True, include_cited_documents=False)
@@ -1131,10 +1318,10 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
 
         if section_node_cids is not None:
             subset, evidence = _section_wording_locations(
-                page, batch, spans, fragments=printed_day, candidates=candidates)
+                page, batch, spans, fragments=printed_day or ordered, candidates=candidates)
             scoped.update(subset)
             traces[-1].update(evidence)
-        elif printed_day:
+        elif printed_day or ordered:
             replay = ingest._quote_span_locations(
                 page, batch, None, locate_fragments=True, fragment_candidates=candidates)
             _require(_wire(page["quote_locations"]) == _wire(replay), "wording_fragment_locations_differ")
@@ -1154,7 +1341,7 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
             "node_cids_sha256": _digest(section_node_cids), "original_position_verified": False,
             "scope": "External section node per view. All matching physical occurrences count. "
                      "A missing match does not establish whether the node exists."}}
-    if candidates is not None:
+    if action_words is not None:
         _require(len(batches) == 1 and len(candidates) == traces[0]["matches"], "action_phrase_roster_differs")
         matches = _printed_action_locations(candidates, batches[0])
         context["action_context"] = {
@@ -1168,7 +1355,13 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
             context["section_action_rows"] = [
                 _printed_action_result(v, opts, word, matches, node)
                 for v, opts, word, node in zip(views, choices, action_words, section_node_cids, strict=True)]
-    if dated_action:
+    if ordered:
+        _require(len(batches) == 1 and len(candidates) == traces[0]["matches"], "ordered_wording_roster_differs")
+        matches = _ordered_wording_matches(page, batches[0], candidates)
+        context.update(_ordered_wording_results(matches, rows, choices, section_node_cids, order_window))
+        schema = "legal-uscode-indexed-ordered-wording/v1"
+        scope = "Whole-span ground inverse conditional on externally supplied order. Original position unverified."
+    elif dated_action:
         schema = "legal-uscode-indexed-dated-action-wording/v1"
         scope = ("One timing and response fragment in the training split. The lexical dictionary is supplied. "
                  "Headings, attachment, legal force and effect remain unverified.")
@@ -1205,6 +1398,8 @@ def compare_section_wording_origins(answer, *, terms, original_selectors, releas
     """
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
+    _require(type(answer) is not dict or answer.get("schema") != "legal-uscode-indexed-ordered-wording/v1",
+             "order_requires_ordered_wording_comparison")
     _require(type(answer) is not dict or answer.get("schema") not in (
                  "legal-uscode-indexed-printed-day-wording/v1", "legal-uscode-indexed-dated-action-wording/v1"),
              "fragment_requires_exact_position_comparison")
