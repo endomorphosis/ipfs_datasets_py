@@ -1183,6 +1183,65 @@ def test_nested_editorial_repeal_marker_uncertain_scope_stays_blocked(tmp_path, 
     assert "status_marked_descendant" in region["blockers"] and "footnote_segments" not in region
 
 
+@pytest.mark.parametrize(
+    ("style", "indent", "extra_text", "complete"),
+    (
+        ("I11", "indent0", "", True),
+        ("I11", "indent1", "", False),
+        ("I12", "indent0", "", False),
+        ("I11", "indent0", " Submit the register.", False),
+    ),
+    ids=("compact", "indent-mismatch", "style-mismatch", "operative-text"),
+)
+def test_nested_editorial_repeal_marker_requires_a_matching_presentation_pair(
+    tmp_path, style, indent, extra_text, complete,
+):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    marker = _nested_repeal_marker().replace(
+        'style="-uslm-lc:I12" class="indent1"', f'style="-uslm-lc:{style}" class="{indent}"',
+    ).replace(".]</content>", f".]{extra_text}</content>")
+    before = (f'<subsection identifier="{SECTION_ID}/a"><num>(a)</num>'
+              '<paragraph><num>(1)</num><content>Régler &amp; vérifier.</content></paragraph>')
+    after = '<paragraph><num>(3)</num><content>Conserver.</content></paragraph></subsection>'
+    section = f'<section identifier="{SECTION_ID}">{before}{marker}{after}</section>'
+    title = _document(section)
+    inputs = _write_inputs(tmp_path, [("usc01.xml", title)])
+    member, = inventory_official_xml_archive(**inputs, include_physical_span_counts=True)["member_inventory"]
+    row, = member["operative_sections"]
+    region, = row["regions"]
+    assert row["complete_body_selection"] is False
+    assert row["complete_body_selection_with_footnote_segments"] is complete
+    if not complete:
+        assert row["physical_span_counts"] is None
+        assert "status_marked_descendant" in region["blockers"]
+        assert "footnote_segments" not in region
+        return
+
+    assert row["physical_span_counts"]["clipped_spans"] == 2
+    assert len(region["footnote_segments"]) == 2
+    parent = {"member": member["member"], "occurrence_id": row["occurrence_id"], "child_path": region["child_path"]}
+    selectors = [{**parent, "footnote_segment": index} for index in range(2)]
+    args = {key: inputs[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")}
+    result = materialize_official_xml_review_sources(**args, selectors=selectors, require_operative=True)
+    document, = result["documents"]
+    assert document["raw_bytes"] == section.encode()
+    assert sha256(document["text"].encode()).hexdigest() == row["view_sha256"]
+    for selected, fragment, expected in zip(
+        result["selections"], (before, after), ("(a)(1)Régler & vérifier.", "(3)Conserver."), strict=True,
+    ):
+        assert title[selected["xml_start_byte"]:selected["xml_end_byte"]] == fragment.encode()
+        assert document["text"][selected["start_char"]:selected["end_char"]] == expected
+        assert document["text"].encode()[selected["start_utf8"]:selected["end_utf8"]] == expected.encode()
+    marker_selector = _review_selector(
+        member, member["sections"][0], ("subsection", f"{SECTION_ID}/a"), ("paragraph", f"{SECTION_ID}/a/2"),
+    )
+    with pytest.raises(UscodeReleaseCatalogError, match="status-marked"):
+        materialize_official_xml_review_sources(**args, selectors=[marker_selector], require_operative=True)
+
+
 def test_operative_footnote_segments_bind_original_geometry_and_complete_population(tmp_path):
     from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
         materialize_official_xml_review_sources,

@@ -1,5 +1,25 @@
 # Current handoff
 
+## Recognize the compact nested repeal presentation
+
+The pinned Title 10 release uses another exact presentation pair
+for direct nested repeal paragraphs. The source reader recognizes
+that pair inside the existing citation-only rule. It retains the
+original documentary text and still requires exact ancestry,
+citation, date and reporter markup. Mixed presentation attributes
+and substantive marked paragraphs remain held.
+
+Readback verified three additional source anchors, 27 pending
+source and context requests, and 77 paired clips. The new clips
+leave the three repeal markers and §652's linked footnote in the
+documentary views. All 117 source-reader tests passed. The
+disjoint physical total is now 50,809 anchors and 458,787 paired
+clips, with 9,635 anchors held by structural or capacity limits.
+Source and meaning review remain pending.
+
+[Independent physical readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-held-title10-three-exact-replay-v01-6h8zqlvn/CLOSED-three-compact-editorial-physical-independent-readback.json)
+[Source-reader JUnit](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-held-title10-three-exact-replay-v01-6h8zqlvn/green.xml)
+
 ## Compare proof search coverage and length at a fixed budget
 
 On eight fresh fictional goals, constructive-first verified five

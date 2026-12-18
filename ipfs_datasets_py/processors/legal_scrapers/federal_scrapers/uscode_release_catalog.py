@@ -2521,8 +2521,11 @@ class _XmlEditorialRepealMarker:
 
     @classmethod
     def from_attributes(cls, depth, parent_identifier, attrs, *, paragraph=False):
-        if (attrs.get("status") != "repealed" or attrs.get("class") != ("indent1" if paragraph else "indent0")
-                or attrs.get("style") != ("-uslm-lc:I12" if paragraph else "-uslm-lc:I11")
+        presentation = (attrs.get("class"), attrs.get("style"))
+        presentation_matches = presentation == ("indent0", "-uslm-lc:I11") or (
+            paragraph and presentation == ("indent1", "-uslm-lc:I12")
+        )
+        if (attrs.get("status") != "repealed" or not presentation_matches
                 or not attrs.keys() <= {"style", "class", "status", "id", "identifier"}
                 or not parent_identifier):
             return None
