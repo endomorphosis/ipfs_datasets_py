@@ -1,5 +1,25 @@
 # Current handoff
 
+## Compare proof styles on fixed list statements
+
+The [dated list API](guides/uscode_source_coordinates.md#measuring-proof-length-for-dated-lists)
+keeps v1 by default. The three opt-in styles return v2 proof lengths,
+pair hashes and statement hashes. All six Lean builds on the tested
+checkout passed. Inferring available arguments reduced the two
+proof bodies by 42.6% and the full source by 8.2% for the 60 cases
+together. A fixed rule matched the trained selectors' greedy choices
+on 19 previously examined diagnostic passages.
+
+The two local test runs for 9efea1b9 covered 4,792 distinct cases,
+including 20 new regressions. The first external replay compared a
+compiler probe record with its display string. After fixing that
+check, the previous parser receipts correctly failed validation.
+Fresh receipts preserved the source spans and all 60 parser
+inventories. The six new builds used their own request identities.
+Use the published inputs for the next worker and check its generated
+files independently. All examples remain conditional TRAIN cases.
+No added legal coverage or held-out improvement is claimed.
+
 ## Preserve the event in a deadline
 
 LIR-23 now keeps the full phrase “within 10 days of discovery” in

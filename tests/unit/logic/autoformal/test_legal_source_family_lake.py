@@ -1972,3 +1972,123 @@ def test_printed_list_keeps_slots_and_delimiters_in_the_request():
     bad["occurrence_bindings"][0]["facets"]["object"]["start_char"] += 1
     with pytest.raises(ValueError):
         _listed_days(bad)
+
+
+
+def _proof_style_inputs():
+    return [
+        _dated_response_fixture(uid="joint", obj="the café file—\n(1) 🧾 copies; and\n(2) 来源"),
+        _dated_response_fixture(uid="either", obj="a report—\n(i) α;\n(ii) β; or\n(iii) α"),
+    ]
+
+
+def _listed_proof_parts(report):
+    # Independent extraction from the emitted module, rather than the reported byte counts.
+    source = report["lean_source"]
+    cursor = 0
+    fixed, sizes = [], []
+    for row in report["comparisons"]:
+        statements, bodies = [], []
+        for goal in (row["goal"], row["listed_object"]["goal"]):
+            marker = "\ntheorem " + goal.rsplit(".", 1)[1] + " :"
+            assert source.count(marker) == 1
+            start = source.index(marker, cursor) + 1
+            boundary = source.index(" :=\n  ", start) + len(" :=\n  ")
+            end = source.index("\n\n", boundary)
+            fixed.append(source[cursor:boundary])
+            statements.append(source[start:boundary])
+            bodies.append(source[boundary:end])
+            cursor = end
+        sizes.append({
+            "input_sha256": row["input_sha256"],
+            "clock_bytes": len(bodies[0].encode("utf-8")),
+            "list_bytes": len(bodies[1].encode("utf-8")),
+            "pair_sha256": hashlib.sha256(json.dumps(
+                bodies, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest(),
+            "statements_sha256": hashlib.sha256(json.dumps(
+                statements, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest(),
+        })
+        assert len(bodies[1].encode()) > len(bodies[1])  # Count both UTF-8 angle brackets.
+        assert "preserved_" in bodies[0] and "preserved_" in bodies[1]
+    fixed.append(source[cursor:])
+    return fixed, sizes
+
+
+def test_printed_list_proof_style_only_changes_the_two_bodies_per_case():
+    items = _proof_style_inputs()
+    before = deepcopy(items)
+    opts = dict(convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN, listed_object=True)
+    legacy = gate.prepare_ground_printed_day_comparison(items, **opts)
+    fixed, baseline = _listed_proof_parts(legacy)
+    assert legacy["schema"] == "legal-source-ground-printed-list-comparison/v1"
+    assert "proof_metrics" not in legacy
+    total = []
+    for style in ("explicit", "infer_items", "infer_args"):
+        r = gate.prepare_ground_printed_day_comparison(items, **opts, proof_style=style)
+        assert r["schema"] == "legal-source-ground-printed-list-comparison/v2"
+        assert gate.validate_ground_printed_day_comparison(r, items, **opts, proof_style=style)
+        with pytest.raises(ValueError, match="differs"):
+            gate.validate_ground_printed_day_comparison(r, items, **opts)
+        frozen, sizes = _listed_proof_parts(r)
+        assert frozen == fixed
+        assert r["proof_metrics"] == {
+            "style": style, "pairs": sizes, "source_bytes": len(r["lean_source"].encode()),
+            "body_bytes": sum(x["clock_bytes"] + x["list_bytes"] for x in sizes),
+        }
+        total.append(r["proof_metrics"]["body_bytes"])
+        assert total[-1] + sum(len(part.encode()) for part in fixed) == len(r["lean_source"].encode())
+        for old, new in zip(baseline, sizes, strict=True):
+            assert (new["clock_bytes"] < old["clock_bytes"]) == (style == "infer_args")
+            assert (new["list_bytes"] < old["list_bytes"]) == (style != "explicit")
+        assert r["lean_sha256"] == hashlib.sha256(r["lean_source"].encode()).hexdigest()
+        assert (r["lean_source"] == legacy["lean_source"]) == (style == "explicit")
+        assert (r["lean_source"].count("compareResponses _ _ _ _ rfl") == len(items)) == (style == "infer_args")
+        same = dict(r, schema=legacy["schema"], lean_source=legacy["lean_source"], lean_sha256=legacy["lean_sha256"])
+        del same["proof_metrics"]
+        assert same == legacy and r["backend_executed"] is False and r["formalized"] is False
+    assert total[0] > total[1] > total[2] > 0
+    assert items == before
+
+
+@pytest.mark.parametrize("style", ["", "infer", "explicit ", "by simp", [], 1, False, b"infer_args"])
+def test_printed_list_proof_style_requires_closed_choice(style):
+    with pytest.raises(ValueError, match="proof_style"):
+        gate.prepare_ground_printed_day_comparison(
+            _proof_style_inputs(), convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN,
+            listed_object=True, proof_style=style)
+
+
+@pytest.mark.parametrize("style", ["explicit", "infer_items", "infer_args"])
+def test_printed_list_proof_style_requires_the_list_comparison(style):
+    with pytest.raises(ValueError, match="listed_object"):
+        gate.prepare_ground_printed_day_comparison(
+            [_dated_response_fixture()], convention=PRINTED_DAY_HYPOTHESIS,
+            toolchain=TOOLCHAIN, proof_style=style)
+
+
+@pytest.mark.parametrize("change", ["body", "statement", "size", "order", "digest", "flag", "recipe", "binding"])
+def test_printed_list_proof_style_regenerates_against_original_inputs(change):
+    items = _proof_style_inputs()
+    opts = dict(convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN, listed_object=True, proof_style="infer_args")
+    r = gate.prepare_ground_printed_day_comparison(items, **opts)
+    if change in ("body", "statement"):
+        old, new = (("compareResponses _ _ _ _", "by trivial") if change == "body"
+                    else (" : Compares row_", " : True ∧ Compares row_"))
+        assert old in r["lean_source"]
+        r["lean_source"] = r["lean_source"].replace(old, new, 1)
+        r["lean_sha256"] = hashlib.sha256(r["lean_source"].encode()).hexdigest()
+        r["proof_metrics"]["source_bytes"] = len(r["lean_source"].encode())
+    elif change == "size":
+        r["proof_metrics"]["body_bytes"] = 0
+    elif change == "order":
+        r["proof_metrics"]["pairs"].reverse()
+    elif change == "digest":
+        r["proof_metrics"]["pairs"][0]["pair_sha256"] = "0" * 64
+    elif change == "flag":
+        r["proof_authority"] = True
+    elif change == "recipe":
+        opts["proof_style"] = "infer_items"
+    else:
+        items[0]["occurrence_bindings"][0]["facets"]["object"]["start_char"] += 1
+    with pytest.raises(ValueError):
+        gate.validate_ground_printed_day_comparison(r, items, **opts)
