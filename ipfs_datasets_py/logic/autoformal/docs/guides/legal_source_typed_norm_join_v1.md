@@ -91,6 +91,36 @@ statutory norm. Formal norm, lowering, native output for source, graph and
 review/admission outputs remain null or false; training/evaluation masks remain
 integer zero. No model, training or native process executes in either join API.
 
+## Linked String correspondence
+
+`legal_source_typed_norm_join_linked_string_v1` provides a separate opt-in
+association for a linked source observation and an independently authored
+String hypothesis. The existing relational and counted entry points retain
+their original inputs and producer identities.
+
+Call `prepare_linked_label_typed_hypothesis_v1` with the original source
+bytes, custody bytes, authored String report, authored request bytes and
+reference bytes. Each input has its own expected SHA-256. The reference
+commits to the observation, the source version and the two ordered source
+occurrences. Its four clause entries identify the expected typed path,
+predicate, ordered roles and corresponding source anchor.
+
+The supported hypothesis has two universal Object binders and one
+implication. The antecedent conjoins the external-law scope and treatment
+predicates. The consequent conjoins the bearing and display predicates.
+Both consequent predicates must use the same String, which must match the
+original linked quote byte for byte. The association retains unresolved
+issues on every typed node, including the applicability of the external
+law. Actual modality and applicability remain unset, and authority and
+learning masks remain false or zero.
+
+`validate_linked_label_typed_hypothesis_v1` requires the complete report's
+independent digest and the original inputs. Compute the canonical digest
+with `source_typed_norm_join_sha256` when retaining the original report.
+Validation replays the complete association. The test fixture authors its
+own predicates and roles. The actual §6914a passage remains at source
+observation.
+
 ## Retained counted engineering qualification and public source review
 
 The [original counted correspondence receipt](../../../../../docs/autoformalization/evidence/legal-ir-counted-source-correspondence-20261021.json) records 158 authored cases: 98 existing relational/source-only controls and 60 counted v2 controls. No phase total is asserted. That frozen campaign used counted producer `72501580...`; its source/native/storage closeouts retain their original scope. It supplies no statutory meaning or complete norm.

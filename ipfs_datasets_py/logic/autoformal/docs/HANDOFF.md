@@ -1,5 +1,39 @@
 # Current handoff
 
+## Preserve the linked label in an authored hypothesis
+
+The opt-in linked String association replays the original source
+observation and an independently authored typed request. It checks
+the necessary-condition direction, the four typed clause positions
+and their ordered roles, and the same exact String in both consequence
+clauses. The original relational and counted owner stays byte-for-byte
+identical. The final owning run passed 22 cases. The prior run also
+passed all 257 existing join and compact-example cases.
+
+The positive fixture is fictional. The real §6914a passage remains a
+source observation with external-law applicability unresolved. The
+association supplies no accepted meaning, Lean proof, or learning credit.
+
+[API contract](guides/legal_source_typed_norm_join_v1.md#linked-string-correspondence) · [Exact test and source-identity evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/linked-label-join-boundary-D4y6m7Uk/CLOSED-linked-string-hypothesis-software-qualification.json)
+
+## Reopen held source occurrences from the official XML
+
+Of the 60,444 OLRC 119-102 main-section anchors, 50,847 have complete
+source selections and 9,597 remain held. Of the held anchors, 9,480
+carry a status attribute in the original roster. All 70 held solely
+for missing body regions were reopened against the pinned release XML.
+Their immediate children are headings, numbers, notes, or source
+credits. The classification records source structure and leaves
+legal applicability unresolved.
+
+For §2679c, the top-level subsections and the nested form repeat two
+subsection identifiers. Seven pending selections now use separate
+original XML paths and byte ranges. The existing strict selector
+refuses to treat the combined selection as one operative body. The
+complete-source count and the legal admission state are unchanged.
+
+[Held-roster accounting](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-residual-occurrences-Ozphggz8/residual-disposition-summary.json) · [Original XML readbacks](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-residual-occurrences-Ozphggz8/CLOSED-held-documentary-geometry.json) · [Distinct §2679c selections](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-residual-occurrences-Ozphggz8/CLOSED-2679c-separate-repeated-label-source-review.json)
+
 ## Regenerate the fictional original-parent handoff inputs
 
 The existing D preparation fixture regenerated matching public
