@@ -1850,6 +1850,7 @@ def test_legal_shadow_keeps_its_own_source_when_obligation_names_repeat(legal_pr
 
 @pytest.mark.parametrize("version", [
     "bound-v2-coherent-coverage/v7", "bound-v2-coherent-coverage/v8", "bound-v2-coherent-coverage/v9",
+    "bound-v2-coherent-coverage/v10",
 ])
 def test_retired_aggregate_cannot_be_relabelled_as_a_standalone_summary(legal_projection_rows, version):
     from dataclasses import replace

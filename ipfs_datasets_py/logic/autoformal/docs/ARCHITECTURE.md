@@ -413,13 +413,22 @@ stores. Either way the worker and coordinator must agree on both.
 For current reuse the authority configuration in the proved result must
 match the digest of the selected context. Validate and compare a single
 snapshot of the dependency revisions. The coverage projection uses
-`bound-v2-coherent-coverage/v10`. For each binding, the claim's reference
+`bound-v2-coherent-coverage/v11`. For each binding, the claim's reference
 IDs must include every source of the selected obligation and of the
 assumptions it cites. An assumption may come from another provision.
 An unused assumption imposes no such requirement. All references must
 resolve in the artifact's source map. A claim may cite an additional
 governing definition, but that citation alone cannot establish coverage
 of the clause being proved.
+
+When the artifact grounds an obligation or cited assumption by its ID,
+follow that binding's parent subjects and resolve each span to its source.
+Each source declared by the subject must occur in this lineage, and the
+claim must include every source reached. For example, a premise that
+names provision A while its only span points to provision B fails even
+when the overall claim includes both provisions. If the artifact only
+binds formulas, or a derivation cites evidence without specifying a
+source, the ordinary declared-source check still applies.
 
 A retained receipt can still be opened under its original identity.
 A missing or different configuration or a source mismatch prevents
@@ -1550,10 +1559,12 @@ alias or version string. The bound native identity in the checked
 receipt determines the actual executable and compiler version.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
-`LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v10`.
+`LeanKernelBackend@1`. Verifier v2 through v8 receipts remain readable as
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v11`.
 The claim must cover the sources of the selected obligation and each
-premise it uses. All references must resolve in the same artifact.
+premise it uses. When the artifact also maps one of those subjects to
+source material, check the direct references, spans and parent bindings.
+All references must resolve in the same artifact.
 The result authority configuration digest must match the exact proof context.
 See [claim source checks](HANDOFF.md#check-the-sources-of-a-cached-legal-claim) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
 

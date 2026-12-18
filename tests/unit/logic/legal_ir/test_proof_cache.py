@@ -17,7 +17,11 @@ from ipfs_datasets_py.logic.ir_core.claims import (
     ProofObligation,
     stable_digest,
 )
-from ipfs_datasets_py.logic.ir_core.provenance import SourceReviewStatus
+from ipfs_datasets_py.logic.ir_core.provenance import (
+    ProvenanceBinding,
+    SourceReviewStatus,
+    SourceSpan,
+)
 from ipfs_datasets_py.logic.ir_core.protocols import (
     AttemptStatus,
     AuthorityKind,
@@ -703,6 +707,72 @@ def test_bound_claim_source_references_follow_the_selected_obligation(tmp_path, 
     supported = selection in {
         "selected", "with-context", "two-sources", "own-premise", "two-premises", "unused-premise",
     }
+    _assert_claim_source_coverage(tmp_path, entry, supported, artifact, receipt, binding, context)
+
+
+@pytest.mark.parametrize("entry", ["issue", "cold", "shadow", "migration"])
+@pytest.mark.parametrize("subject", ["obligation:fictional-cache", "assumption:fictional-premise"])
+@pytest.mark.parametrize(("lineage", "full_claim", "supported"), [
+    ("same", False, True),
+    ("same-span", False, True),
+    ("inherited-span", False, True),
+    ("evidence-only", False, True),
+    ("other", True, False),
+    ("other-span", True, False),
+    ("parent-span", True, False),
+    ("both", False, False),
+    ("both", True, True),
+    ("mixed-lineage", False, False),
+    ("mixed-lineage", True, True),
+])
+def test_bound_proof_checks_selected_subject_provenance(
+    tmp_path, entry, subject, lineage, full_claim, supported,
+):
+    """Use genuine artifact IDs, including a transitive span and an unrelated premise."""
+    sample = _reviewed_fixture(sample_id="fictional-cache-provision", citation="FICTIONAL Test Act 1", section="1")
+    original = _legal_artifact(sample)
+    mapping = original.source_map
+    selected = mapping.sources[0]
+    other = replace(selected, ref_id="source:other", source_id="other", source_revision="other",
+                    source_uri="fictional:other", content_sha256="4" * 64)
+    span_source = selected if lineage in {"same-span", "inherited-span"} else other
+    span = SourceSpan("span:ground", span_source.ref_id, 0, 1)
+    unused = Assumption("assumption:unrelated", "A separate premise.", source_refs=(other.ref_id,))
+    separate = ProvenanceBinding("binding:unused", unused.assumption_id, source_ref_ids=(other.ref_id,))
+    origin = ProvenanceBinding("binding:origin", "node:origin", span_ids=(span.span_id,))
+    middle = ProvenanceBinding("binding:middle", "node:middle", derived=True,
+                               parent_subject_ids=(origin.subject_id,))
+    both = (selected.ref_id, other.ref_id)
+    targets = {
+        "same": dict(source_ref_ids=(selected.ref_id,)),
+        "same-span": dict(span_ids=(span.span_id,)),
+        "inherited-span": dict(parent_subject_ids=(middle.subject_id,), derived=True),
+        "evidence-only": dict(evidence_ref_ids=("evidence:derivation",), derived=True),
+        "other": dict(source_ref_ids=(other.ref_id,)),
+        "other-span": dict(span_ids=(span.span_id,)),
+        "parent-span": dict(parent_subject_ids=(middle.subject_id,), derived=True),
+        "both": dict(source_ref_ids=both),
+        "mixed-lineage": dict(source_ref_ids=(selected.ref_id,), parent_subject_ids=(middle.subject_id,)),
+    }
+    explicit = ProvenanceBinding("binding:selected", subject, **targets[lineage])
+    artifact = replace(original, source_map=replace(
+        mapping, sources=(*mapping.sources, other), spans=(*mapping.spans, span),
+        bindings=(*mapping.bindings, separate, origin, middle, explicit),
+    ))
+    artifact, receipt, binding, context = _bound_fixture(
+        sample=sample, artifact=artifact, claim_refs=both if full_claim else (selected.ref_id,),
+        unused_premises=(unused,), retained_wire=True,
+    )
+    claim = IRClaim.from_dict(binding["claim"])
+    obligation, = claim.obligations
+    assert subject in (obligation.obligation_id, *obligation.assumption_ids)
+    assert unused.assumption_id not in obligation.assumption_ids
+    assert claim.digest == receipt.claim_digest
+    assert claim.metadata["artifact_digest"] == artifact.digest
+    _assert_claim_source_coverage(tmp_path, entry, supported, artifact, receipt, binding, context)
+
+
+def _assert_claim_source_coverage(tmp_path, entry, supported, artifact, receipt, binding, context):
     if entry == "issue":
         kwargs = {key: binding[key] for key in ("claim", "request", "attempt", "result", "context")}
         if supported:
@@ -1685,6 +1755,7 @@ def test_artifact_coverage_requires_one_proof_context(variant, projection):
     ("bound-v2-coherent-coverage/v7", True),
     ("bound-v2-coherent-coverage/v8", True),
     ("bound-v2-coherent-coverage/v9", True),
+    ("bound-v2-coherent-coverage/v10", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
