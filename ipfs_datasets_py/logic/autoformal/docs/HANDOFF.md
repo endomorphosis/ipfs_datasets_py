@@ -12003,6 +12003,17 @@ in the signed fictional component remain distinct even though they share
 a corpus entry. The record keeps the checked hypotheses and pending
 proof and release decisions.
 
+V4 can reopen a retained checked-occurrence archive with the same physical request,
+the independently selected reviewed graph, and current source-bound review. Supply
+the typed archive through `--checked-occurrences-archive` and its SHA256 through
+`--checked-occurrences-archive-sha256`. Encode `occurrences_raw`,
+`expected_occurrences_sha256`, `review_raw`, `checked_project_raw`, and
+`packet_files` with `encode_parent_replay_value_v1`. Each packet entry is a
+two-element list containing its path and raw bytes. V4 checks the compiled inventory
+and reconstructs the declaration bindings from the executed inputs before joining
+them to the current verified corpus rows. The resulting observation keeps its
+conditional, historical scope. Proof authority and eligibility stay pending.
+
 The installed mixed-sort preservation test swaps two same-sort role labels
 in a separate Lean source witness. The original project closes five checks
 without axioms. Lean refuses the mutated witness at the typed-value equality.

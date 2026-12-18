@@ -6512,7 +6512,7 @@ def test_reviewed_physical_definition_realization_installed_native_uses_one_orig
 
 
 def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
-        bound_norm_installed_lake, source_bound_physical_native_case, tmp_path):
+        bound_norm_installed_lake, source_bound_physical_native_case, tmp_path, capsys):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
     from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 
@@ -6593,6 +6593,80 @@ def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
     assert len(declarations) == len(set(declarations)) == len(checked["obligations"])
     assert set(declarations) == {row["declaration"] for row in checked["obligations"]}
     (tmp_path / "checked-corpus-occurrences.json").write_bytes(canonical(corpus))
+    _check_retained_corpus_archive(result, packet, options, receipt_options["current_review"], graph, tmp_path, capsys)
+
+
+def _check_retained_corpus_archive(result, packet, options, selection, graph, tmp_path, capsys):
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    checked = result["checked_whole_project_observation"]
+    corpus = result["checked_corpus_occurrences"]
+    occurrence_raw = canonical(corpus)
+    archive = {
+        "occurrences_raw": occurrence_raw,
+        "expected_occurrences_sha256": sha(occurrence_raw),
+        "review_raw": canonical(result["current_review_observation"]),
+        "checked_project_raw": canonical(checked),
+        "packet_files": [list(pair) for pair in packet],
+    }
+    evidence_files = (
+        ("request", options["physical_request_raw"]),
+        ("current-review", canonical(selection)),
+        ("bound-component-inputs", wire.encode_parent_replay_value_v1(options["bound_component_inputs"])),
+        ("checked-occurrences-archive", wire.encode_parent_replay_value_v1(archive)),
+    )
+    args = ["validate-closure", "--profile", cli._WHOLE_NORM_V4_PROFILE,
+            "--reviewed-corpus-graph-sha256", options["expected_graph_sha256"],
+            "--reviewed-corpus-graph-cid", graph["record_cid"],
+            "--bound-component-inputs-commitment-sha256", options["expected_bound_component_inputs_sha256"]]
+    for label, body in evidence_files:
+        path = tmp_path / (label + ".data")
+        path.write_bytes(body)
+        args.extend(("--" + label, str(path), "--" + label + "-sha256", sha(body)))
+
+    compiled_path = next(name for name, _ in packet if name.startswith("compiled/"))
+    damaged = [(name, bytes([body[0] ^ 1]) + body[1:] if name == compiled_path else body)
+               for name, body in packet]
+    with pytest.raises(ValueError, match="retained checked corpus packet differs"):
+        release._read_retained_checked_corpus_occurrences({**archive, "packet_files": damaged})
+    for path, diagnostic in (
+        ("stdout.txt", "retained checked corpus raw compiler logs"),
+        ("executed-inputs/lakefile.toml", "retained checked corpus executed project bytes"),
+    ):
+        replaced = [(name, body + b"\n" if name == path else body) for name, body in packet]
+        forged_project = {key: value for key, value in checked.items() if key not in {"record_cid", "cid_scope"}}
+        forged_project["retained_packet_sha256"] = native.reviewed_physical_definition_realization_packet_sha256_v2(replaced)
+        forged_project = contracts.seal_record(forged_project)
+        forged_occurrences = {key: value for key, value in corpus.items() if key not in {"record_cid", "cid_scope"}}
+        forged_occurrences["checked_whole_project_observation_cid"] = forged_project["record_cid"]
+        forged_raw = canonical(contracts.seal_record(forged_occurrences))
+        with pytest.raises(ValueError, match=diagnostic):
+            release._read_retained_checked_corpus_occurrences({**archive,
+                "packet_files": replaced, "occurrences_raw": forged_raw,
+                "expected_occurrences_sha256": sha(forged_raw), "checked_project_raw": canonical(forged_project)})
+    moved = json.loads(occurrence_raw)
+    del moved["record_cid"], moved["cid_scope"]
+    left, right = (row["checked_declarations"] for row in moved["rows"][1:])
+    left[0], right[0] = right[0], left[0]
+    moved_raw = canonical(contracts.seal_record(moved))
+    with pytest.raises(ValueError, match="retained checked corpus declaration or unit binding differs"):
+        release._read_retained_checked_corpus_occurrences({
+            **archive, "occurrences_raw": moved_raw, "expected_occurrences_sha256": sha(moved_raw),
+        })
+
+    capsys.readouterr()
+    rc = cli.main(args)
+    replay = json.loads(capsys.readouterr().out)
+    assert rc == 0 and replay["status"] == "success", replay
+    archived = replay["closure"]["retained_checked_corpus_occurrences"]
+    assert archived["record"] == corpus
+    assert archived["retained_packet_sha256"] == checked["retained_packet_sha256"]
+    assert archived["native_execution_performed"] is archived["proof_authority"] is False
+    assert replay["admitted"] is replay["proof_verified"] is False
+    (tmp_path / "checked-corpus-archive-replay.json").write_bytes(canonical(replay))
 
 
 def test_physical_native_workspace_and_file_caps_keep_exact_declared_compiler_argv():
