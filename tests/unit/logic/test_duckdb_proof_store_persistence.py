@@ -744,3 +744,56 @@ def test_catalog_scan_withholds_legal_coverage_until_exact_replay(sql_store):
     miss, = execute_compiled(connection, missing)
     assert not miss["hit"] and not miss["usable"] and not miss["applicable"]
     assert miss["applicability_reason"] == "miss"
+
+
+@pytest.mark.parametrize("revoked_at", (101.0, 203.0))
+def test_exact_proof_reuse_honors_the_catalog_revocation(duckdb_module, tmp_path, revoked_at):
+    from ipfs_datasets_py.logic.common.duckdb_proof_queries import compile_query, execute_compiled
+    from ipfs_datasets_py.logic.common.duckdb_proof_store import DuckDBProofStoreAuthorityError
+
+    path = tmp_path / "revoked-coverage.duckdb"
+    current = _authored_legal_coverage_entry(LEGAL_FORMAL_COVERAGE_VERSION, context_complete=True)
+    now = 102.0
+    revocation = ("revocation:authored", current.entry_digest, "withdrawn", revoked_at, "fixture")
+    with _open_legal_coverage_fixture(duckdb_module, path) as connection:
+        store = DuckDBProofStore(connection=connection, max_entries=16)
+        assert store.put(current, now=100.0).usable
+        prior = _selected_legal_coverage_sql_rows(connection, current.key.digest)
+        connection.execute("INSERT INTO revocations VALUES (?, ?, ?, ?, ?)", revocation)
+
+    def unexpected_producer():
+        pytest.fail("an observed revoked entry must not be republished by cache retry")
+
+    with _open_legal_coverage_fixture(duckdb_module, path) as connection:
+        reopened = DuckDBProofStore(connection=connection, max_entries=16)
+        # The persisted record is an immediate veto. Its timestamp is descriptive,
+        # even if later than the caller's observation time.
+        row, = execute_compiled(
+            connection, compile_query("proof_hit_miss", key_digest=current.key.digest, now=now)
+        )
+        assert row["hit"] and row["is_revoked"] and not row["usable"]
+        assert not row["applicable"] and not row["promotable"]
+        assert row["applicability_reason"] == "revoked"
+        assert row["revoked_at"] == revoked_at
+        for key in (current.key, current.key.to_verification_cache_key()):
+            lookup = reopened.lookup(key, now=now, require_result_authority=ResultAuthority.THEOREM)
+            assert lookup.hit and not lookup.usable and lookup.entry is None
+            assert lookup.reason is CacheLookupReason.REJECTED
+            assert reopened.get(key, now=now, require_result_authority=ResultAuthority.THEOREM) is None
+            retry = reopened.get_or_compute(
+                key, unexpected_producer, now=now, require_result_authority=ResultAuthority.THEOREM,
+            )
+            assert retry.hit and not retry.usable and retry.entry is None
+            assert retry.reason is CacheLookupReason.REJECTED
+        assert _selected_legal_coverage_sql_rows(connection, current.key.digest) == prior
+
+        replacement = replace(current, result_id="aggregate:fictional:replacement", created_at=now, entry_digest="")
+        assert replacement.key == current.key and replacement.entry_digest != current.entry_digest
+        assert reopened.put(replacement, now=now).usable
+        assert reopened.get(current.key, now=now).to_dict() == replacement.to_dict()
+        replacement_rows = _selected_legal_coverage_sql_rows(connection, current.key.digest)
+        with pytest.raises(DuckDBProofStoreAuthorityError, match="revoked"):
+            reopened.put(current, now=now)
+        assert _selected_legal_coverage_sql_rows(connection, current.key.digest) == replacement_rows
+        assert reopened.get(current.key, now=now).to_dict() == replacement.to_dict()
+        assert connection.execute("SELECT * FROM revocations").fetchall() == [revocation]
