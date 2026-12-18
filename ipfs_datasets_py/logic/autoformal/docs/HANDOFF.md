@@ -10611,3 +10611,27 @@ Promotion checks the same coverage profile the semantic scorer emits.
 The current profile counts repeated unconditional obligations. Retain
 older reports with their original profile and replay them through the
 current scorer before using them for a new promotion decision.
+
+### Bind proof feedback to its source review scope
+
+Positive feedback for a human-reviewed source requires a native Lean
+observation on the exact selected proof receipt. A saved receipt marked
+as fictional stays available for fixture workflows. The feedback guard
+checks the receipt chosen by the current proof obligation before either
+trainer can select a positive example.
+
+### Preserve necessary-condition wording
+
+The controlled compiler reports an unsupported condition when a selected
+unquoted clause uses `only if` or a modal-adjacent `only` with an attached
+`if`. The flat condition field represents ordinary `if`. In explicit
+partial mode, independent supported rules remain available for review.
+
+### Sweep source intervals in grouped splits
+
+Grouping connects each overlapping excerpt to an earlier span that
+reaches it. The sweep uses iterative path compression to handle long
+chains of linked excerpts. Validation scans documents with a possible
+protected split crossing and reports the same half-open overlap pairs.
+The tracked 7,173-row corpus produced the same split manifest and guard
+report before and after the change.

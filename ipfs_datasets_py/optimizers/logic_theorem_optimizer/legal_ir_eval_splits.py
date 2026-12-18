@@ -823,11 +823,11 @@ class _UnionFind:
         self.parent = {value: value for value in values}
 
     def find(self, value: str) -> str:
-        parent = self.parent[value]
-        if parent != value:
-            parent = self.find(parent)
-            self.parent[value] = parent
-        return parent
+        parent = self.parent
+        while parent[value] != value:
+            parent[value] = parent[parent[value]]
+            value = parent[value]
+        return value
 
     def union(self, left: str, right: str) -> None:
         left_root = self.find(left)
@@ -1049,14 +1049,15 @@ def _union_overlapping_source_spans(
         if interval is not None and interval[2] > interval[1]:
             spans.append((*interval, item.sample_id))
     spans.sort()
-    for index, (left_source, left_start, left_end, left_id) in enumerate(spans):
-        for right_source, right_start, right_end, right_id in spans[index + 1 :]:
-            if right_source != left_source:
-                break
-            if right_start >= left_end:
-                break
-            if right_end > left_start:
-                uf.union(left_id, right_id)
+    source, furthest_end, witness = "", -1, ""
+    for next_source, start, end, sample_id in spans:
+        if next_source == source and start < furthest_end:
+            # The earlier span reaching furthest is an overlap witness for
+            # this whole connected component. One union connects the new row.
+            uf.union(witness, sample_id)
+            if end <= furthest_end:
+                continue
+        source, furthest_end, witness = next_source, end, sample_id
 
 
 def _group_split(
@@ -1252,27 +1253,31 @@ def _source_overlap_violations(
     assignments: Mapping[str, str],
     protected: frozenset[str],
 ) -> tuple[LegalIRLeakageViolation, ...]:
-    spans: list[tuple[str, int, int, LegalIRSplitExample]] = []
+    by_source: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
     for item in examples:
         interval = _source_interval(item.source_span_key)
         if interval is not None:
-            spans.append((*interval, item))
-    spans.sort(key=lambda value: (value[0], value[1], value[2], value[3].sample_id))
+            source, start, end = interval
+            by_source[source].append((start, end, item.sample_id))
     violations: list[LegalIRLeakageViolation] = []
-    for index, (left_source, left_start, left_end, left) in enumerate(spans):
-        for right_source, right_start, right_end, right in spans[index + 1 :]:
-            if right_source != left_source:
-                break
-            if right_start >= left_end:
-                break
-            if right_end <= left_start:
-                continue
-            by_split = {
-                assignments.get(left.sample_id, ""): (left.sample_id,),
-                assignments.get(right.sample_id, ""): (right.sample_id,),
-            }
-            if _crosses_protected_split(by_split, protected):
-                key = f"{left_source}:{max(left_start, right_start)}:{min(left_end, right_end)}"
+    for source, spans in sorted(by_source.items()):
+        partitions = {assignments.get(sample_id, "") for _, _, sample_id in spans}
+        if len(partitions) < 2 or not partitions & protected:
+            continue
+        spans.sort()
+        for index, (left_start, left_end, left_id) in enumerate(spans):
+            left_split = assignments.get(left_id, "")
+            for right_index in range(index + 1, len(spans)):
+                right_start, right_end, right_id = spans[right_index]
+                if right_start >= left_end:
+                    break
+                if right_end <= left_start:
+                    continue
+                right_split = assignments.get(right_id, "")
+                if left_split == right_split or (left_split not in protected and right_split not in protected):
+                    continue
+                by_split = {left_split: (left_id,), right_split: (right_id,)}
+                key = f"{source}:{max(left_start, right_start)}:{min(left_end, right_end)}"
                 violations.append(
                     LegalIRLeakageViolation(
                         kind="source_span",
