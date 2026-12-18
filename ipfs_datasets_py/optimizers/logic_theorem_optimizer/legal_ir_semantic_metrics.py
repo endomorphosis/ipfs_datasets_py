@@ -38,7 +38,7 @@ from .legal_ir_family_evaluator import (
 
 LEGAL_IR_SEMANTIC_METRICS_SCHEMA_VERSION: Final = "legal-ir-semantic-equivalence-metrics-v1"
 LEGAL_IR_LATENT_DIAGNOSTICS_SCHEMA_VERSION: Final = "legal-ir-latent-diagnostics-v1"
-LEGACY_REPORTED_SURFACE_PROFILE: Final = "legacy-reported-surfaces/v2"
+LEGACY_REPORTED_SURFACE_PROFILE: Final = "legacy-reported-surfaces/v3"
 DEFAULT_FALSE_NEIGHBORHOOD_K: Final = 3
 DEFAULT_ACTIVE_DIMENSION_EPSILON: Final = 1e-8
 DEFAULT_JACOBI_SWEEPS: Final = 64
@@ -984,7 +984,7 @@ def _legacy_raw_ir_unsupported_paths(value: Any) -> tuple[str, ...]:
         if context in {"text", "temporal_date", "temporal_duration"}:
             if type(item) is not str:
                 mark(path, "scalar_text_required")
-            elif context == "temporal_date" and not _date_like(item):
+            elif context == "temporal_date" and not _is_reported_temporal_date(item):
                 mark(path, "unmeasured_temporal_date")
             elif context == "temporal_duration" and not _duration_like(item):
                 mark(path, "unmeasured_temporal_duration")
@@ -1567,6 +1567,17 @@ def _proof_delta_score(left: frozenset[str], right: frozenset[str]) -> float:
     if not union:
         return 1.0
     return round(1.0 - (len(left ^ right) / len(union)), 12)
+
+
+def _is_reported_temporal_date(value: str) -> bool:
+    """Measure complete civil dates or the legacy year-only surface."""
+    text = value.strip()
+    if re.fullmatch(r"[0-9]{4}", text):
+        return text != "0000"
+    try:
+        return date.fromisoformat(text).isoformat() == text
+    except ValueError:
+        return False
 
 
 def _date_like(value: Any) -> str:

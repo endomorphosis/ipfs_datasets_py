@@ -442,7 +442,7 @@ def test_compiler_system_replays_real_external_benchmark_report(tmp_path, capsys
 
 @pytest.mark.parametrize("evaluation", [
     "plain", "observation-alias", "unmeasured-arguments", "absent-reference", "absent-measurement", "subset",
-    "family-alias-conflict",
+    "family-alias-conflict", "unmeasured-temporal-date", "historical-temporal-profile",
 ])
 def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
     from dataclasses import replace
@@ -458,6 +458,10 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
     if evaluation == "unmeasured-arguments":
         reference = first.to_dict()["reference_ir"]
         reference["rules"][0]["arguments"] = ["agency", "notice"]
+        first = replace(first, reference_ir=reference)
+    elif evaluation == "unmeasured-temporal-date":
+        reference = first.to_dict()["reference_ir"]
+        reference["rules"][0]["temporal_window"] = {"deadline": "2026-02-30"}
         first = replace(first, reference_ir=reference)
     elif evaluation == "absent-reference":
         first = replace(first, reference_ir={})
@@ -487,7 +491,7 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
     if evaluation == "family-alias-conflict":
         predictions[0]["ir_families"] = list(second.expected_ir_families)
     benchmark = evaluate_external_legal_expert_benchmark(executed, predictions).to_dict()
-    expect_complete = evaluation != "unmeasured-arguments"
+    expect_complete = evaluation not in {"unmeasured-arguments", "unmeasured-temporal-date"}
     first_row = benchmark["external_validity"]["packet_results"][0]
     if evaluation == "absent-reference":
         assert first_row["detail"]["semantic_equivalence"] == {
@@ -497,8 +501,15 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
         assert first_row["detail"]["semantic_equivalence"]["complete"] is expect_complete
     assert first_row["scores"]["semantic_equivalence"] == (1.0 if expect_complete else 0.0)
     assert benchmark["accepted"] is (expect_complete and evaluation != "family-alias-conflict")
-    if evaluation == "absent-measurement":
+    if evaluation == "unmeasured-temporal-date":
+        measurement = first_row["detail"]["semantic_equivalence"]
+        assert "temporal_window_agreement" in measurement["missing_metrics"]
+        assert "temporal_window_agreement" not in measurement["scores"]
+    elif evaluation == "absent-measurement":
         del first_row["detail"]["semantic_equivalence"]
+    elif evaluation == "historical-temporal-profile":
+        coverage = first_row["detail"]["semantic_equivalence"]["detail"]["raw_input_coverage"]
+        coverage["profile"] = "legacy-reported-surfaces/v2"
 
     raw = _make_external_subgate_input(current=True)
     raw["expected_external_benchmark"] = selected_population
@@ -512,7 +523,7 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
     assert result["selected_population_reconciled"] is (evaluation != "subset")
     assert result["packet_count"] == len(executed)
     assert gate.accepted is (evaluation in {"plain", "observation-alias"}), gate.to_dict()
-    if evaluation == "unmeasured-arguments":
+    if evaluation in {"unmeasured-arguments", "unmeasured-temporal-date"}:
         assert result["failed_packet_ids"] == [first.packet_id]
         assert result["external_validity_score"] == 0.5
     elif evaluation == "family-alias-conflict":
@@ -523,6 +534,9 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
         assert result["external_validity_score"] == 1.0
         assert result["accepted_without_measured_reference_ids"] == [first.packet_id]
         assert "external_validity:external_benchmark_scores:accepted_without_measured_reference" in gate.failures
+    elif evaluation == "historical-temporal-profile":
+        assert result["inconsistent_accepted_packet_ids"] == [first.packet_id]
+        assert "external_validity:external_benchmark_scores:inconsistent_accepted_packet" in gate.failures
     elif evaluation == "subset":
         assert "external_validity:external_benchmark_scores:selected_population_mismatch" in gate.failures
 
