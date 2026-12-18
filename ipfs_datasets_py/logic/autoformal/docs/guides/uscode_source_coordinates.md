@@ -134,6 +134,46 @@ name. This replay checks fixed Lean sources and folded book data. It does
 not rederive every formula with the current Python source, resolve open
 statutory meanings or authorize a model.
 
+#### Recovering a completed native build
+
+[The first native rebuild](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/6abfb8cc5990e77918c2021fb71cbdaf29d52faf/releases/20261218-uslm-119-102-rebuild-fddf7f12)
+used the source files at `fddf7f12c9fe61604cf34f6114367508e36b005b`.
+All 239 local objects matched the original byte digests. All 32 stages
+passed with 84,819 empty-axiom reports, 58 matching book views and
+2,020,623 matching rows across 24 readers. Treat this as a reproduction
+of the recovered proof cache. It measures neither unique statutes nor
+complete semantic translations. It required no independent reviewer.
+The native receipt digest was `402b3da0f96ba949086786fe95c0939a6ed9e65f62ba3bf162c5fadd6c689de4`.
+
+To inspect the recorded outcome, download that release directory at the
+linked commit into a fresh `$WORK/replay-release` and run
+
+```bash
+python -B scripts/ops/legal_ir/run_uscode_formal_logic.py release restore-snapshot \
+  --snapshot "$WORK/replay-release" \
+  --manifest-sha256 105df1cfdca9b87b2b7ba7245b8f651e1286d8842f3d60c7841242d386f9ea0c \
+  --out "$WORK/replay-evidence"
+```
+
+The restore checks the source index, exact jobs, theorem names,
+empty-axiom lines, object digests, view and table identities and totals.
+It omits executable objects and raw process logs. Restoring this observation
+does not invoke Lean. For new local work, rebuild first. Keep the receipt
+digest printed by that new execution. The packaging command below requires
+a completed local build with the same object digests as the original proof
+cache. Set `SOURCE` to the producing Git commit and choose a new `RELEASE`.
+
+```bash
+python -B scripts/ops/legal_ir/run_uscode_formal_logic.py release package-corpus-replay \
+  --proof "$WORK/proof" --proof-sha256 d1da75007fffeb028daa8832ff283d3f8922eb995de8504ff0b9d70f88cf6495 \
+  --rebuilt "$WORK/native-01" --rebuilt-sha256 "$RECEIPT" --lake "$LAKE" \
+  --source-milestone "$SOURCE" --release "$RELEASE" --out "$WORK/new-replay"
+```
+
+The packaging step rechecks local build and reader records, staged inputs
+and compiled objects. It performs a full round trip before staging the
+result for publication. Use `stage-snapshot` separately to enqueue it.
+
 ### Sharing work across agents
 
 [Stage each finished release](../OPERATIONS.md#stage-a-finished-us-code-release)

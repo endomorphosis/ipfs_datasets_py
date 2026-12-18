@@ -3071,6 +3071,8 @@ def predication(text,*,kind,flags,container,grouped):
 # Recovery is a transport check. The caller supplies an external manifest pin.
 # An original process or model path in a receipt is provenance, never an input here.
 _RECOVERY = {
+    "replay": ("Publicus/autoformalization-artifacts", "uslm-lean-source-replay/v1",
+               ("authority", "independent_review_required", "legal_gold", "meaning_selected", "proof_qualification")),
     "inputs": ("Publicus/autoformalization-artifacts", "uslm-projection-inputs/v1",
                ("authority", "independent_review_required", "legal_gold", "meaning_selected", "proof_qualification")),
     "proof": ("Publicus/autoformalization-artifacts", "uslm-lean-recovery/v1",
@@ -3377,6 +3379,9 @@ def restore_snapshot(directory, *, manifest_sha256, out):
             _unpack_snapshot_shard(_snapshot_read(base, shard, pins[shard]), entries, stage)
         if manifest["kind"] == "proof":
             checks = _audit_snapshot_builds(stage, index)
+        elif manifest["kind"] == "replay":
+            from . import uscode_definitions
+            checks = uscode_definitions._audit_rebuild_snapshot(stage, manifest, index)
         elif manifest["kind"] == "inputs":
             checks = _assemble_snapshot_inputs(stage, manifest, index)
         else:
@@ -3394,3 +3399,85 @@ def restore_snapshot(directory, *, manifest_sha256, out):
         custody._noreplace(stage, dest)
         custody._fsync_directory(parent)
     return receipt
+
+
+def _write_snapshot_release(out, *, kind, header, release, source_milestone, description, shards, **links):
+    """Write an explicitly selected set of portable members and install the manifest last.
+
+    The caller owns the member allowlist, payloads and disclosure checks.
+    A shard is an iterator of name, bytes, and any additional index fields.
+    Never use directory discovery, local file metadata or pickle here.
+    """
+    import gzip
+    import tarfile
+    from tempfile import TemporaryDirectory
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    from ..formalization.autoencoder import ir_model_hub_publish as hub
+
+    require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,110}",release)
+            and re.fullmatch("[0-9a-f]{40}",source_milestone) and description.strip(), "bad release identity")
+    dest = custody._canonical(out, existing=False)
+    parent = custody._canonical(dest.parent, directory=True)
+    require(not dest.exists(), "separate new snapshot required")
+    repo, schema, flags = _RECOVERY[kind]
+    catalog = "checkpoints" if kind == "model" else "files"
+    require(not ({"shards", catalog, "schema", *flags} & header.keys()), "reserved snapshot metadata")
+    members, files, names = {}, {}, set()
+    index = dict({k:False for k in flags}, schema=schema, shards=files, **{catalog:members}, **header)
+
+    def pin(data):
+        return dict(bytes=len(data), sha256=sha(data))
+
+    with TemporaryDirectory(prefix=".uslm-pack-", dir=parent) as tmp:
+        stage = Path(tmp)/"prepared"
+        stage.mkdir(mode=0o700)
+        for label, items in shards:
+            require(re.fullmatch("[a-zA-Z0-9_-]+",label), "unsafe shard label")
+            shard = ("checkpoints/" if kind == "model" else "cache/")+label+".tar.gz"
+            require(shard not in files and len(files) < hub.MAX_FILES - 3, "duplicate or excessive snapshot shards")
+            stream = io.BytesIO()
+            last, length = "", 0
+            with gzip.GzipFile(mode="wb",fileobj=stream,compresslevel=4,mtime=0) as gz, \
+                    tarfile.open(fileobj=gz,mode="w",format=tarfile.USTAR_FORMAT) as tar:
+                for name, raw, extra in items:
+                    require(last < _snapshot_name(name) and name not in names and name.split("/")[0] not in _METADATA
+                            and type(raw) is bytes and len(raw) <= 128 << 20 and len(members) < 8192
+                            and not ({"path","bytes","sha256","shard"} & extra.keys()), "invalid snapshot member")
+                    last = name
+                    names.add(name)
+                    length += len(raw)
+                    require(length <= 256 << 20, "split this snapshot shard")
+                    item = tarfile.TarInfo(name)
+                    item.size, item.mode = len(raw), 0o644
+                    tar.addfile(item, io.BytesIO(raw))
+                    row = dict(pin(raw), shard=shard, **extra)
+                    key = row["sha256"] if kind == "model" else name
+                    if kind == "model":
+                        row["path"] = name
+                    require(key not in members, "duplicate snapshot identity")
+                    members[key] = row
+            data = stream.getvalue()
+            require(last and len(data) <= 128 << 20, "empty or oversized snapshot shard")
+            _snapshot_write(stage/shard,data)
+            files[shard] = pin(data)
+        selected = files.copy()
+        for name, data in (("index.json",wire(index)), ("README.md",description.strip().encode()+b"\n")):
+            _snapshot_write(stage/name, data)
+            selected[name] = pin(data)
+        manifest = dict(schema="uslm-119-102-recovery-manifest/v1", kind=kind, files=selected,
+            release="releases/"+release, repository=repo, source_milestone=source_milestone,
+            archive_sha256=index["source_archive_sha256"], current_proof_authority=False,
+            edition_verified=False, full_semantics_verified=False, training_authority=False,
+            implementation="https://github.com/endomorphosis/ipfs_datasets_py",
+            inputs="https://uscode.house.gov/download/releasepoints/us/pl/119/102/xml_uscAll@119-102.zip",
+            **links)
+        raw = wire(manifest)
+        _snapshot_write(stage/"manifest.json",raw)
+        digest = sha(raw)
+        check = restore_snapshot(stage, manifest_sha256=digest, out=Path(tmp)/"checked")
+        for folder in sorted({p.parent for p in stage.rglob("*")}, reverse=True):
+            custody._fsync_directory(folder)
+        custody._noreplace(stage,dest)
+        custody._fsync_directory(parent)
+    return dict(manifest_sha256=digest, checks=check["checks"], files=len(selected)+1,
+                bytes=sum(x["bytes"] for x in selected.values())+len(raw), release=release)

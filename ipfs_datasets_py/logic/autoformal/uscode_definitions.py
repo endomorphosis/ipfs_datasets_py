@@ -12743,3 +12743,324 @@ def rebuild_snapshot_corpus(proof, *, manifest_sha256, lake_executable, out):
     receipt = dict(header, counts=dict(counts), results=results, passed=True)
     u._snapshot_write(out/"receipt.json", wire(receipt))
     return receipt
+
+
+def _rebuild_process(path, pin, command, *, reader=False):
+    """Recheck the local observation, including the native invocation and cleanup."""
+    obs = _pinned_json(path, pin)
+    require(obs["command"] == command and obs["runtime"] == "native" and type(obs["pid"]) is int and obs["pid"] > 0
+            and type(obs["returncode"]) is int and obs["returncode"] == 0 and obs["termination_reason"] == "completed"
+            and not obs["error"] and all(obs[k] is False for k in ("output_truncated", "cancelled", "resource_exhausted",
+                "unavailable", "timed_out", "workspace_limit_exceeded", "process_tree_terminated"))
+            and obs["workspace_cleaned"] is True and obs["native_lifecycle"]["cleanup_confirmed"] is True
+            and (not reader or (not obs["stderr"] and obs["stdout"] == "".join(m+"\n" for m in u.member_names()))),
+            "changed local native observation")
+    _replay_fields({"elapsed_seconds": obs["elapsed_seconds"]}, "elapsed_seconds")
+    return obs["elapsed_seconds"]
+
+
+def _rebuild_reader(work, result, batch, lean, *, books):
+    """Bind native readbacks to the archived scripts and expected tables."""
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    if books:
+        src, log = "Reconstruct.lean", "readback.json"
+        meta = _pinned_json(custody._canonical(work/"reconstruction.json"), result["reconstruction_sha256"])
+        expected = batch["parent"]["reconstruction"]
+        require(meta["passed"] is meta["clean"] is True and meta["views"] == expected["views"]
+                and meta["exact"] == result["books"] == expected["exact"]
+                and file_sha(custody._canonical(work/src)) == meta["script_sha256"] == expected["script_sha256"],
+                "changed source book reconstruction")
+        elapsed = meta["native_seconds"]
+    else:
+        src, log = "Replay.lean", "replay.json"
+        meta = _pinned_json(custody._canonical(work/"dispatch.json"), result["dispatch_sha256"])
+        require(meta["passed"] is meta["match"] is True and meta["rows"] == meta["expected"] == batch["readbacks"]
+                and file_sha(custody._canonical(work/src)) == meta["source_sha256"] == sha(batch["script"].encode())
+                and file_sha(custody._canonical(work/"observed.tsv")) == result["observed_sha256"]
+                == meta["observed_sha256"] == meta["expected_sha256"] == sha(batch["table"]),
+                "changed native table readback")
+        elapsed = meta["seconds"]
+    require(elapsed == _rebuild_process(custody._canonical(work/log), meta["process_sha256"],
+            [str(lean), "--run", src], reader=True), "changed readback clock")
+    return elapsed
+
+
+def _local_rebuild_stage(base, index, key, job, inputs, lake, binaries, out, result_pin):
+    """Only the new local run supplies import bytes. The old build fixes every expected digest."""
+    from . import legal_pilot_lake as pilot
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    work = custody._canonical(out / key.replace("/", "-"), directory=True)
+    result = _pinned_json(custody._canonical(work/"result.json"), result_pin)
+    built = _pinned_json(custody._canonical(work/"build.json"), result["build_sha256"])
+    batch = _snapshot_corpus_input(base, index, key, job, len(inputs))
+    folder, wanted = job
+    original = index["builds"][folder]
+    lean = lake.with_name("lean")
+    require(result["original_receipt_sha256"] == original["receipt_sha256"]
+            and result["downloaded_objects_loaded"] is False and result["rows"] == batch["readbacks"]
+            and file_sha(custody._canonical(work/"theorems.json")) == original["theorems_sha256"]
+            and built["expected"] == result["axiom_reports"] == batch["expected"]
+            and built["binaries"] == binaries and built["passed"] is True, "wrong local source build")
+    project = key in _REBUILD_LAKE
+    if project:
+        command = [str(lake), "build", "legal"]
+        version = pilot._TOOLCHAIN.fullmatch(index["toolchain"]).group(1)
+        for name in ("lake", "lean"):
+            probe = built["probes"][name]
+            require(probe["command"] == [str(lake.with_name(name)), "--version"] and probe["returncode"] == 0
+                    and pilot._installed_version_matches(probe["stdout"], probe["stderr"], version, tool=name),
+                    "different local compiler probe")
+        require(built["sources"] == {k:sha(v.encode()) for k,v in batch["project"].items()},
+                "different project source")
+    else:
+        name = batch["module"]
+        command = [str(lean), "./"+name+".lean", "-o", name+".olean"]
+        require(built["module"] == name and built["source_sha256"] == sha(batch["code"].encode())
+                and built["imported_objects"] == len(inputs) + len(batch["includes"]),
+                "different source module or import count")
+    seconds = _rebuild_process(custody._canonical(work/"process.json"), built["process_sha256"], command)
+    if not project:
+        require(seconds == built["native_seconds"], "changed build clock")
+    paths = (["project/"+k for k in batch["project"]] + list(wanted) if project
+             else [name+".lean", name+".olean"])
+    for path in paths:
+        custody._canonical(work / path)
+    objects = _checked_module(work, built, binaries, template=project)
+    require(not inputs.keys() & objects.keys() and result["objects"] == wanted ==
+            {k:sha(v) for k,v in objects.items()} and result["same_object_bytes"] == len(wanted),
+            "different recompiled objects")
+    reading = 0
+    if batch["readbacks"] or key == "bodies":
+        reading = _rebuild_reader(work, result, batch, lean, books=key == "bodies")
+    inputs.update(objects)
+    return result, seconds, reading
+
+
+def local_rebuilt_corpus(proof, *, manifest_sha256, rebuilt, rebuilt_sha256, lake_executable):
+    """Reopen a trusted, complete local replay with exact archived object identities.
+
+    Pass the independently retained digest of the new local receipt.
+    Rebuilds with different binary output are still evidence, but aren't
+    reused here. Never run an object from a download or a partial prefix.
+    This performs no tool execution or admission of source semantics.
+    """
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    out = custody._canonical(rebuilt, directory=True)
+    final = _pinned_json(custody._canonical(out/"receipt.json"), rebuilt_sha256)
+    require(final["passed"] is True and final["schema"] == _REBUILD_SCHEMA
+            and final["proof_sha256"] == manifest_sha256 == _USLM_PROOF_SOURCE
+            and final["index_sha256"] == _USLM_PROOF_INDEX and set(final["results"]) == set(_REBUILD_ORDER)
+            and all(final[k] is False for k in (*_LIMITS, "independent_review_required",
+                         "downloaded_objects_loaded", "python_projections_regenerated")), "incomplete local rebuild")
+    base, index, jobs, target = _snapshot_corpus_plan(proof, manifest_sha256)
+    lake = custody._canonical(lake_executable)
+    binaries = {str(lake.with_name(k)):v for k,v in index["binaries"].items()}
+    require(lake.name == "lake" and all(file_sha(custody._canonical(k)) == v for k,v in binaries.items())
+            and final["binaries"] == index["binaries"] and final["toolchain"] == index["toolchain"]
+            and final["archive_sha256"] == index["source_archive_sha256"]
+            and final["historical_target"] == target and base != out and base not in out.parents and out not in base.parents,
+            "wrong local compiler or inputs")
+    # Historical producer identities are part of the pinned plan. A newer
+    # checking module cannot stand in for the code that actually ran.
+    plan = {k:v for k,v in final.items() if k not in ("results", "passed", "counts")}
+    require(all(re.fullmatch("[0-9a-f]{64}", plan[k]) for k in ("producer_sha256", "uslm_sha256"))
+            and custody._canonical(out/"plan.json").read_bytes() == wire(dict(plan, order=list(jobs))),
+            "local rebuild plan mismatch")
+    inputs, counts, times = {}, Counter(), {}
+    for key, job in jobs.items():
+        result, run, read = _local_rebuild_stage(base, index, key, job, inputs, lake, binaries, out, final["results"][key])
+        counts.update(builds=1, modules=len(result["objects"]), axiom_reports=result["axiom_reports"],
+                      readers=int(bool(result["rows"])), rows=result["rows"],
+                      exact_books=result.get("books",0), same_object_bytes=result["same_object_bytes"])
+        times[key] = dict(build_seconds=run, read_seconds=read)
+    require(wire(dict(counts)) == wire(final["counts"]) == wire(dict(target, exact_books=len(u.member_names()), same_object_bytes=len(inputs)))
+            and inputs.keys() == index["closure"].keys() and file_sha(out/"receipt.json") == rebuilt_sha256
+            and all(file_sha(Path(k)) == v for k,v in binaries.items()), "wrong local closure")
+    return dict(receipt=final, inputs=inputs, times=times, binaries=binaries, executable=lake.with_name("lean"))
+
+
+
+_PORTABLE_AXIOM_LINE = re.compile(
+    r"(?:info: (?:\./)*[A-Za-z0-9_/]+\.lean:[0-9]{1,9}:[0-9]{1,9}: )?"
+    r"'[A-Za-z0-9_.]+' does not depend on any axioms")
+
+
+def _replay_fields(value, fields):
+    """No raw logs, extra data or local paths in a portable observation."""
+    import math
+
+    require(type(value) is dict and value.keys() == set(fields.split()), "unexpected replay fields")
+    for k,v in value.items():
+        if k.endswith("_sha256"):
+            require(isinstance(v,str) and re.fullmatch("[a-f0-9]{64}",v), "bad digest field")
+        if k.endswith("seconds"):
+            require(type(v) in (float,int) and math.isfinite(v) and 0 <= v <= 86400, "invalid clock")
+        if k in ("books","rows","axiom_reports","same_object_bytes","exact","expected"):
+            require(type(v) is int and v >= 0, "invalid counter")
+    return value
+
+
+def _audit_rebuild_snapshot(stage, manifest, index):
+    """Recount a portable local-build observation against the single archived source index."""
+    from . import legal_corpus_lake as corpus
+
+    files = index["files"]
+    used = set()
+
+    def read(name, pin=None):
+        meta = files[name]
+        require(name not in used and (pin is None or meta["sha256"] == pin), "wrong replay member")
+        used.add(name)
+        return u._snapshot_read(stage, name, meta)
+
+    parent = json.loads(read("source-index.json", _USLM_PROOF_INDEX))
+    plan = json.loads(read("plan.json", index["plan_sha256"]))
+    _replay_fields(plan, "schema proof_sha256 index_sha256 toolchain binaries historical_target archive_sha256 "
+                   "producer_sha256 uslm_sha256 downloaded_objects_loaded python_projections_regenerated "
+                   "independent_review_required order " + " ".join(_LIMITS))
+    require(plan["order"] == list(_REBUILD_ORDER) and plan["schema"] == _REBUILD_SCHEMA
+            and plan["proof_sha256"] == manifest["proof_manifest_sha256"] == _USLM_PROOF_SOURCE
+            and plan["archive_sha256"] == parent["source_archive_sha256"] == index["source_archive_sha256"]
+            and plan["index_sha256"] == _USLM_PROOF_INDEX and plan["binaries"] == parent["binaries"]
+            and plan["toolchain"] == parent["toolchain"]
+            and all(plan[k] is False for k in (*_LIMITS, "independent_review_required",
+                    "downloaded_objects_loaded", "python_projections_regenerated")), "unbound replay plan")
+    jobs = _snapshot_corpus_builds(parent)
+    done = index["completed"]
+    require(type(done) is int and done == len(jobs) and index["complete"] is True
+            and wire(plan["historical_target"]) == wire(dict(builds=len(jobs), modules=len(parent["closure"]),
+                readers=sum("readbacks" in parent["builds"][f] for f,_ in jobs.values()),
+                axiom_reports=sum(parent["builds"][f]["axiom_reports"] for f,_ in jobs.values()),
+                rows=sum(parent["builds"][f].get("readbacks",0) for f,_ in jobs.values()))),
+            "wrong replay denominator")
+    counts, results = Counter(), {}
+    for key in jobs:
+        name = key.replace("/", "-") + "/"
+        folder, pins = jobs[key]
+        expected = parent["builds"][folder]
+        data = read(name+"result.json")
+        results[key] = sha(data)
+        result = json.loads(data)
+        tail = (" books reconstruction_sha256" if key == "bodies" else
+                " dispatch_sha256 observed_sha256" if expected.get("readbacks") else "")
+        _replay_fields(result,"objects build_sha256 original_receipt_sha256 downloaded_objects_loaded rows "
+                              "axiom_reports same_object_bytes"+tail)
+        receipt = _replay_fields(json.loads(read(name+"observation.json")),
+                                 "process_sha256 result_sha256 answers_sha256 read_seconds build_seconds")
+        paths = json.loads(read(name+"theorems.json",expected["theorems_sha256"]))
+        answers = read(name+"axioms.txt", receipt["answers_sha256"]).decode()
+        reports, errors, clean = corpus._empty_axiom_observations(answers, "", list(paths), source_overrides=paths)
+        require(answers == "".join(x+"\n" for x in answers.split("\n") if re.fullmatch(_PORTABLE_AXIOM_LINE,x))
+                and clean and not errors and len(reports) == len(paths) == expected["axiom_reports"] == result["axiom_reports"]
+                and result["original_receipt_sha256"] == expected["receipt_sha256"]
+                and result["downloaded_objects_loaded"] is False and result["objects"] == pins
+                and result["same_object_bytes"] == len(pins)
+                and receipt["result_sha256"] == results[key] and result["rows"] == expected.get("readbacks",0)
+                and receipt["read_seconds"] >= 0 and receipt["build_seconds"] >= 0,
+                "replay observations do not match the original proof index")
+        if key == "bodies":
+            books = _replay_fields(json.loads(read(name+"reconstruction.json",result["reconstruction_sha256"])),
+                                  "clean exact native_seconds passed process_sha256 script_sha256 views")
+            require(books["passed"] is books["clean"] is True and books["native_seconds"] == receipt["read_seconds"]
+                    and books["exact"] == result["books"] == len(u.member_names())
+                    and books["script_sha256"] == parent["files"][folder+"/Reconstruct.lean"]["sha256"]
+                    and books["views"] == {r["member"]+".view":r["view_sha256"]
+                                             for r in json.loads(read("archived-bodies.json",
+                                                parent["files"][folder+"/receipt.json"]["sha256"]))["members"]},
+                    "different source book views")
+        if result["rows"]:
+            dispatch = _replay_fields(json.loads(read(name+"dispatch.json",result["dispatch_sha256"])),
+                    "expected expected_sha256 match observed_sha256 passed process_sha256 rows seconds source_sha256")
+            require(dispatch["passed"] is dispatch["match"] is True
+                    and dispatch["rows"] == dispatch["expected"] == result["rows"]
+                    and dispatch["seconds"] == receipt["read_seconds"]
+                    and dispatch["source_sha256"] == parent["files"][folder+"/Replay.lean"]["sha256"]
+                    and dispatch["observed_sha256"] == dispatch["expected_sha256"] == result["observed_sha256"]
+                    == parent["files"][folder+"/observed.tsv"]["sha256"], "different archived readback")
+        counts.update(builds=1, modules=len(pins), same_object_bytes=result["same_object_bytes"],
+                      axiom_reports=len(paths), rows=result["rows"], readers=int(bool(result["rows"])),
+                      exact_books=result.get("books",0))
+    final = json.loads(read("receipt.json",index["rebuilt_sha256"]))
+    require(wire(final) == wire({**{k:v for k,v in plan.items() if k != "order"},
+            "counts":dict(counts), "results":results, "passed":True})
+            and all(counts[k] == v for k,v in plan["historical_target"].items())
+            and counts["exact_books"] == len(u.member_names()), "changed final observation")
+    require(used == files.keys() and wire(index["counts"]) == wire(dict(counts)), "unbound observation or count")
+    return dict(**counts, complete=index["complete"], proof_manifest_sha256=_USLM_PROOF_SOURCE,
+                object_bytes_included=False, native_execution=False)
+
+
+def _replay_members(index, jobs, out, results, times):
+    """Limit public process material to matched axiom lines, identities and elapsed seconds."""
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    def selected(path, pin):
+        raw = custody._canonical(path).read_bytes()
+        require(sha(raw) == pin, "source changed while packaging")
+        return raw
+
+    for key in results:
+        work = out/key.replace("/", "-")
+        folder = jobs[key][0]
+        row = index["builds"][folder]
+        data = selected(work/"result.json",results[key])
+        result = json.loads(data)
+        build = json.loads(selected(work/"build.json",result["build_sha256"]))
+        process = json.loads(selected(work/"process.json",build["process_sha256"]))
+        # Only exact declaration names and module positions. Never put
+        # raw process metadata or unrelated log messages in a public bundle.
+        answers = "".join(x+"\n" for x in process["stdout"].split("\n") if _PORTABLE_AXIOM_LINE.fullmatch(x)).encode()
+        items = {"result.json":data, "axioms.txt":answers,
+                 "observation.json":wire(dict(result_sha256=results[key], answers_sha256=sha(answers),
+                                                process_sha256=build["process_sha256"], **times[key])),
+                 "theorems.json":selected(work/"theorems.json",row["theorems_sha256"])}
+        if result["rows"]:
+            items["dispatch.json"] = selected(work/"dispatch.json",result["dispatch_sha256"])
+        if key == "bodies":
+            items["reconstruction.json"] = selected(work/"reconstruction.json",result["reconstruction_sha256"])
+        for name in sorted(items):
+            yield work.name+"/"+name, items[name], {}
+
+
+def package_corpus_replay(proof, *, manifest_sha256, rebuilt, rebuilt_sha256, lake_executable,
+                          out, release, source_milestone):
+    """Publish nothing. Prepare and restore one complete replay summary under a fresh name."""
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    local = local_rebuilt_corpus(proof, manifest_sha256=manifest_sha256, rebuilt=rebuilt,
+                                 rebuilt_sha256=rebuilt_sha256, lake_executable=lake_executable)
+    final = local.pop("receipt")
+    del local["inputs"]
+    work = custody._canonical(rebuilt,directory=True)
+    base, _, index, files = u._snapshot_plan(proof, manifest_sha256)
+    jobs = _snapshot_corpus_builds(index)
+    folder = jobs["bodies"][0] + "/receipt.json"
+    plan = wire(dict({k:v for k,v in final.items() if k not in ("results","counts","passed")}, order=list(jobs)))
+    parts = [("archived-bodies.json",u._snapshot_read(base,folder,files[folder]),{}),
+             ("plan.json",plan,{}),("receipt.json",wire(final),{}),("source-index.json",wire(index),{})]
+    header = dict(plan_sha256=sha(plan), source_archive_sha256=index["source_archive_sha256"],
+                  counts=final["counts"], complete=True, completed=len(jobs), rebuilt_sha256=rebuilt_sha256)
+    reports = _replay_members(index, jobs, work, final["results"], local["times"])
+    # Results are named by stage. Keep the same order in the tar stream
+    # as the strict restore path, independent of the Lean import order.
+    records = sorted(reports)
+    require(all(not re.search(rb"/(?:tmp|home|var/tmp|dev/shm)/",data) for _,data,_ in parts+records),
+            "unexpected local path in replay")
+    return u._write_snapshot_release(out,kind="replay",header=header,release=release,
+        source_milestone=source_milestone, proof_manifest_sha256=manifest_sha256,
+        shards=[("source",parts),("audit",records)],description="""# USLM 119-102 local Lean 4 replay
+
+The original Office of the Law Revision Counsel source and the implementation
+are linked in manifest.json. Preserve applicable notices. This release records
+fresh native process commitments, theorem names, empty axiom observations,
+compiled book checks and table digests. It omits process paths and identifiers.
+The original proof index binds identical compiled objects and table bytes.
+Restore the proof snapshot identified in the manifest for the underlying inputs.
+
+These are development checks. Rows may describe the same passage in different
+projections. No statutory meaning, edition, model selection, permission to
+execute downloaded binaries or complete semantic coverage follows.
+""")

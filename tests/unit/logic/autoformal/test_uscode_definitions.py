@@ -1724,3 +1724,115 @@ def test_snapshot_corpus_rejects_unrelated_result_before_extending_imports(tmp_p
     with pytest.raises(ValueError, match="different native readback"):
         d._rebuild_one(tmp_path, index, "applications", job, inputs, tmp_path/"lake", {}, out)
     assert not inputs and calls == ["USCodeTest"] and not (out/"applications/result.json").exists()
+
+
+def _new_replay_process(command, *, reader=False):
+    return dict(pid=1, command=command, runtime="native", returncode=0, termination_reason="completed",
+        resource_exhausted=False, process_tree_terminated=False, output_truncated=False, timed_out=False,
+        unavailable=False, cancelled=False, workspace_limit_exceeded=False, error="", elapsed_seconds=1.2,
+        native_lifecycle={"cleanup_confirmed":True}, workspace_cleaned=True, stderr="",
+        stdout="".join(n+"\n" for n in u.member_names()) if reader else "'test' does not depend on any axioms\n")
+
+
+def _new_replay_stage(tmp_path, monkeypatch):
+    """Reopen a local stage, with no Lean process and no archived object bytes."""
+    index = _tiny_corpus_source(tmp_path,monkeypatch)
+    key, folder = "applications", "term-test"
+    target = tmp_path/"new"/key
+    target.mkdir(parents=True)
+    src = tmp_path/folder
+    for name in ("USCodeTest.lean","theorems.json","Replay.lean","observed.tsv"):
+        (target/name).write_bytes((src/name).read_bytes())
+
+    def save(name, data):
+        raw = d.wire(data)
+        (target/name).write_bytes(raw)
+        return d.sha(raw)
+
+    obj = b"freshly compiled"
+    (target/"USCodeTest.olean").write_bytes(obj)
+    obs = _new_replay_process(["/build/lean","./USCodeTest.lean","-o","USCodeTest.olean"])
+    observed = save("process.json",obs)
+    built = json.loads((src/"receipt.json").read_bytes())
+    check = built.pop("dispatch")
+    binaries = {"/build/lean":"c"*64,"/build/lake":"b"*64}
+    built.update(process_sha256=observed,native_seconds=1.2, binaries=binaries,compiled={"USCodeTest.olean":d.sha(obj)})
+    readback = _new_replay_process(["/build/lean","--run","Replay.lean"],reader=True)
+    check.update(seconds=1.2,process_sha256=save("replay.json",readback))
+    result = dict(build_sha256=save("build.json",built),original_receipt_sha256=d.file_sha(src/"receipt.json"),
+                  objects={"compiled/USCodeTest.olean":d.sha(obj)},axiom_reports=1,rows=1,
+                  downloaded_objects_loaded=False,same_object_bytes=1,
+                  dispatch_sha256=save("dispatch.json",check),observed_sha256=check["observed_sha256"])
+    original = json.loads((src/"receipt.json").read_bytes())
+    original["compiled"] = built["compiled"]
+    (src/"receipt.json").write_bytes(d.wire(original))
+    digest = result["original_receipt_sha256"] = d.file_sha(src/"receipt.json")
+    index["files"][folder+"/receipt.json"]["sha256"] = index["inputs"][key]["sha256"] = digest
+    index["builds"][folder]["receipt_sha256"] = digest
+    index["files"][folder+"/USCodeTest.olean"]["sha256"] = d.sha(obj)
+    index["builds"][folder]["objects"][folder+"/USCodeTest.olean"] = d.sha(obj)
+    job = d._snapshot_corpus_builds(index)[key]
+    pin = save("result.json",result)
+    inputs = {}
+
+    def reopen():
+        return d._local_rebuild_stage(tmp_path,index,key,job,inputs,Path("/build/lake"),binaries,target.parent,pin)
+
+    return reopen,target,inputs
+
+
+def test_local_rebuild_stage_reopens_only_new_objects(tmp_path,monkeypatch):
+    run,out,inputs = _new_replay_stage(tmp_path,monkeypatch)
+    result,build,read = run()
+    assert (build,read) == (1.2,1.2) and result["rows"] == result["same_object_bytes"] == 1
+    assert inputs == {"compiled/USCodeTest.olean":(out/"USCodeTest.olean").read_bytes()}
+
+
+@pytest.mark.parametrize("name",["build.json","process.json","theorems.json","result.json","USCodeTest.lean",
+                                "USCodeTest.olean","Replay.lean","dispatch.json","replay.json","observed.tsv"])
+def test_local_rebuild_stage_rechecks_files_before_reuse(tmp_path,monkeypatch,name):
+    run,out,inputs = _new_replay_stage(tmp_path,monkeypatch)
+    (out/name).write_bytes(b"unrelated")
+    with pytest.raises(ValueError):
+        run()
+    assert not inputs
+
+
+@pytest.mark.parametrize("mutation", [dict(command=["lean","--run","Other.lean"]),dict(runtime="docker"),
+   dict(termination_reason="killed"),dict(cancelled=True),dict(workspace_limit_exceeded=True),
+   dict(native_lifecycle={"cleanup_confirmed":False}),dict(stdout=""),dict(returncode=1),dict(stderr="warning")])
+def test_local_rebuild_rejects_resealed_process(tmp_path,mutation):
+    command = ["/build/lean","--run","Replay.lean"]
+    obs = _new_replay_process(command,reader=True)
+    obs.update(mutation)
+    fp = tmp_path/"log.json"
+    fp.write_bytes(d.wire(obs))
+    with pytest.raises(ValueError,match="native observation"):
+        d._rebuild_process(fp,d.file_sha(fp),command,reader=True)
+
+
+@pytest.mark.parametrize("seconds", [True, "1", -0.5, 86401])
+def test_local_rebuild_rejects_invalid_native_clock(tmp_path,seconds):
+    command = ["/build/lean","--run","Replay.lean"]
+    path = tmp_path/"log.json"
+    path.write_bytes(d.wire(dict(_new_replay_process(command,reader=True),elapsed_seconds=seconds)))
+    with pytest.raises(ValueError,match="invalid clock"):
+        d._rebuild_process(path,d.file_sha(path),command,reader=True)
+
+
+def test_local_rebuild_rejects_partial_before_consulting_a_toolchain(tmp_path):
+    fp = tmp_path/"receipt.json"
+    fp.write_bytes(d.wire(dict(passed=True,schema=d._REBUILD_SCHEMA,proof_sha256=d._USLM_PROOF_SOURCE,
+                                index_sha256=d._USLM_PROOF_INDEX,results={})))
+    with pytest.raises(ValueError,match="incomplete local rebuild"):
+        d.local_rebuilt_corpus(tmp_path,manifest_sha256=d._USLM_PROOF_SOURCE,rebuilt=tmp_path,
+                               rebuilt_sha256=d.file_sha(fp),lake_executable=tmp_path/"missing")
+
+
+@pytest.mark.parametrize("damage", [dict(rows=True), dict(rows=-1), dict(time_seconds=True),
+    dict(time_seconds=float("inf")),dict(trace="log"), dict(input_sha256="host/path")])
+def test_local_rebuild_portable_observations_are_closed(damage):
+    row = dict(rows=1, time_seconds=1.0, input_sha256="8"*64)
+    assert d._replay_fields(row, "rows input_sha256 time_seconds") == row
+    with pytest.raises(ValueError):
+        d._replay_fields(dict(row,**damage), "rows input_sha256 time_seconds")

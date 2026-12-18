@@ -977,3 +977,29 @@ def test_snapshot_handoff_out_of_space_leaves_no_request(tmp_path, monkeypatch):
         backup.stage_snapshot(base, **kw)
     assert not list((state/"ready").iterdir())
     assert not list(state.glob(".uslm-stage-*")) and not (state/"uslm-payloads").exists()
+
+
+def _pack_policy(out, *, extras=None):
+    raw = u.wire(dict(schema="policy", updates=3, evidence="d"*64, holdout_read=False,
+                      formalized=False, admitted=False))
+    fields = dict(kind="policy", family="ground", schema="policy", evidence_sha256="d"*64, updates=3)
+    return u._write_snapshot_release(out, kind="model", release="trial", source_milestone="b"*40,
+        header=dict(source_archive_sha256="e"*64,selection={}), description="Fixture only.",
+        shards=[("updates",[("train/policy.json",raw,dict(fields,**(extras or {})))])])
+
+
+def test_snapshot_pack_stable_and_restorable(tmp_path):
+    first = _pack_policy(tmp_path/"first")
+    assert first == _pack_policy(tmp_path/"second")
+    output = u.restore_snapshot(tmp_path/"first", manifest_sha256=first["manifest_sha256"], out=tmp_path/"test")
+    assert output["checks"] == first["checks"] and output["members"] == 1
+    assert first["files"] == 4 and output["kind"] == "model"
+    with pytest.raises(ValueError, match="separate new"):
+        _pack_policy(tmp_path/"first")
+
+
+@pytest.mark.parametrize("extra",[{"sha256":"b"*64},{"updates":4},{"path":"unrelated"}])
+def test_snapshot_pack_rolls_back_if_restore_or_selection_fails(tmp_path,extra):
+    with pytest.raises(ValueError):
+        _pack_policy(tmp_path/"failed",extras=extra)
+    assert not list(tmp_path.iterdir())

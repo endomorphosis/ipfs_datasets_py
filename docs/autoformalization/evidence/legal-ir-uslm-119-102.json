@@ -1,5 +1,47 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "source_rebuild_v1": {
+    "source_milestone": "fddf7f12c9fe61604cf34f6114367508e36b005b",
+    "proof_manifest_sha256": "d1da75007fffeb028daa8832ff283d3f8922eb995de8504ff0b9d70f88cf6495",
+    "receipt_sha256": "402b3da0f96ba949086786fe95c0939a6ed9e65f62ba3bf162c5fadd6c689de4",
+    "trained": false,
+    "independent_review_required": false,
+    "downloaded_objects_loaded": false,
+    "python_projections_regenerated": false,
+    "full_semantics_verified": false,
+    "recompiled": {
+      "passed": true,
+      "builds": 32,
+      "modules": 239,
+      "same_object_bytes": 239,
+      "axiom_reports": 84819,
+      "readers": 24,
+      "exact_books": 58,
+      "rows": 2020623
+    },
+    "note": "Rows can overlap across stages. The count includes source bookkeeping and different projections of the same provision.",
+    "portable_observation": {
+      "repository": "Publicus/autoformalization-artifacts",
+      "repository_type": "dataset",
+      "release": "releases/20261218-uslm-119-102-rebuild-fddf7f12",
+      "revision": "6abfb8cc5990e77918c2021fb71cbdaf29d52faf",
+      "manifest_sha256": "105df1cfdca9b87b2b7ba7245b8f651e1286d8842f3d60c7841242d386f9ea0c",
+      "files": 5,
+      "bytes": 3192528,
+      "downloaded_verified": 5,
+      "restored_members": 157,
+      "restored_bytes": 26626062,
+      "objects_included": false,
+      "native_execution_on_restore": false,
+      "negative_controls_rejected": [
+        "boolean encoded as integer",
+        "missing build",
+        "changed object count",
+        "unused file",
+        "wrong receipt digest"
+      ]
+    }
+  },
   "portable_feedback_replay": {
     "admitted": false,
     "checked_recipes": 152,

@@ -312,6 +312,15 @@ def release_main(argv: list[str]) -> int:
     rebuild.add_argument("--proof-sha256", required=True)
     rebuild.add_argument("--lake", type=Path, required=True)
     rebuild.add_argument("--out", type=Path, required=True)
+    package = commands.add_parser("package-corpus-replay", help="recheck and seal local Lean results offline")
+    package.add_argument("--proof", type=Path, required=True)
+    package.add_argument("--proof-sha256", required=True)
+    package.add_argument("--rebuilt", type=Path, required=True)
+    package.add_argument("--rebuilt-sha256", required=True)
+    package.add_argument("--lake", type=Path, required=True)
+    package.add_argument("--out", type=Path, required=True)
+    package.add_argument("--release", required=True)
+    package.add_argument("--source-milestone", required=True, help="commit of the recorded build producer")
     join = commands.add_parser("check-snapshot-inputs", help="check the three restored proof and graph sets")
     offline = commands.add_parser("check-snapshot-feedback", help="reconstruct archived train forecasts and rewards")
     for selector in (join, offline):
@@ -1090,6 +1099,15 @@ def release_main(argv: list[str]) -> int:
                             lake_executable=args.lake, out=args.out)
                 print(json.dumps({"passed": result["passed"], "counts": result["counts"],
                                   "sha256": uslm.file_sha(args.out/"receipt.json")}, sort_keys=True))
+                return 0
+        if args.command == "package-corpus-replay":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=3200,
+                                        child_process_slots=0, timeout=300):
+                result = uscode_definitions.package_corpus_replay(args.proof, manifest_sha256=args.proof_sha256,
+                    rebuilt=args.rebuilt, rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
+                    source_milestone=args.source_milestone, release=args.release, out=args.out)
+                print(json.dumps(result, sort_keys=True))
                 return 0
         if args.command == "check-snapshot-feedback":
             with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=3900,

@@ -67,6 +67,8 @@ The tested joins preserve unresolved semantics. Never replace a training
 candidate by an evaluation winner or load proof modules by directory search.
 [Rebuild the corpus in Lean](guides/uscode_source_coordinates.md#recompiling-the-recovered-corpus)
 to check the recorded theorem set and book views using new local objects.
+[Recover a completed rebuild](guides/uscode_source_coordinates.md#recovering-a-completed-native-build)
+to compare against the first matched 239-object run without executing Lean.
 Keep the source rebuild separate from rederiving projections in a newer checkout.
 
 [Submit a USLM recovery bundle](OPERATIONS.md#stage-a-finished-us-code-release)
