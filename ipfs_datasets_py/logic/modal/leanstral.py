@@ -1286,6 +1286,7 @@ def validate_ranked_leanstral_proposals(
     lean_kernel_bounds: ExecutionBounds,
     max_candidates: int,
     proof_policy: LeanstralProofPolicy | None = None,
+    prefer_shorter: bool = False,
 ) -> tuple[LeanstralProofValidation, ...]:
     """Check caller-ranked proof proposals under one Lean deadline and output allowance.
 
@@ -1296,12 +1297,20 @@ def validate_ranked_leanstral_proposals(
     With a trained policy, supply one proposal for each strategy ID. Logits
     order the attempts, with ties in policy roster order. The proof must still
     pass the current kernel, and the observed toolchain must match the policy.
+
+    With `prefer_shorter`, use the remaining budget only for candidates that
+    can improve on the total checked proof-body bytes. Outcomes stay in
+    execution order, and the last accepted outcome is the shortest checked
+    proof. Equal lengths keep the earlier acceptance. A changed input or
+    toolchain withholds acceptance for the entire search.
     """
     _validate_kernel_binding(lean_kernel_backend, lean_kernel_bounds)
     if lean_kernel_backend is None or lean_kernel_bounds is None:
         raise ValueError("ranked proof verification requires a bound Lean kernel")
     if type(max_candidates) is not int or not 1 <= max_candidates <= 8:
         raise ValueError("bounded ranked proof candidate limit required")
+    if type(prefer_shorter) is not bool:
+        raise ValueError("ranked proof length preference must be a Boolean")
     if proof_policy is None:
         if type(proposals) not in (list, tuple) or not 1 <= len(proposals) <= 8:
             raise ValueError("ranked proof verification requires an ordered sequence without a policy")
@@ -1342,11 +1351,19 @@ def validate_ranked_leanstral_proposals(
         run.toolchain_hash = proof_policy.toolchain_hash
     validations = []
     rejected_bodies: set[tuple[str, ...]] = set()
+    best_proof_bytes = None
     for proposal in candidates:
         bodies = (proposal.proof, *(proposal.theorem_proofs[key] for key in required_ids))
         identity = tuple(body.strip() for body in bodies) if all(type(body) is str for body in bodies) else None
         if identity in rejected_bodies and not _proposal_rejection_reasons(task, proposal):
             continue
+        if best_proof_bytes is not None and identity is not None:
+            try:
+                if sum(len(body.encode("utf-8")) for body in identity) >= best_proof_bytes:
+                    continue
+            except UnicodeEncodeError:
+                # Let the proposal validator report the malformed body.
+                pass
         run.last_candidate_rejected = False
         validation = _validate_leanstral_proposal(
             task, proposal, timeout_seconds=lean_kernel_bounds.timeout_ms / 1000,
@@ -1359,16 +1376,25 @@ def validate_ranked_leanstral_proposals(
                               and proof_feedback_sample_digest(proof_sample) == selected_sample)
         except (TypeError, ValueError):
             inputs_current = False
-        if not inputs_current:
-            validations.append(replace(
-                validation, accepted=False, proof_reward=None,
-                reasons=("lean_proposal_inputs_changed_during_checking",),
-            ))
+        if not inputs_current or (prefer_shorter and validation.reasons == ("lean_proposal_toolchain_changed",)):
+            reason = "lean_proposal_inputs_changed_during_checking" if not inputs_current else validation.reasons[0]
+            if prefer_shorter:
+                validations = [
+                    replace(item, accepted=False, proof_reward=None, reasons=(reason,)) if item.accepted else item
+                    for item in validations
+                ]
+            validations.append(replace(validation, accepted=False, proof_reward=None, reasons=(reason,)))
             break
         validations.append(validation)
-        if validation.accepted or not run.last_candidate_rejected or len(validations) == max_candidates:
+        if len(validations) == max_candidates:
             break
-        if identity is not None:
+        if validation.accepted:
+            if not prefer_shorter or validation.proof_reward is None:
+                break
+            best_proof_bytes = validation.proof_reward.proof_utf8_bytes
+        elif not run.last_candidate_rejected:
+            break
+        elif identity is not None:
             rejected_bodies.add(identity)
     return tuple(validations)
 

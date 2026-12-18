@@ -1,5 +1,37 @@
 # Current handoff
 
+## Continue ranked verification for a shorter proof
+
+The existing Leanstral ranked verifier now accepts `prefer_shorter=True`.
+It uses the same deadline, output allowance, and candidate budget,
+skipping bodies that cannot improve on the incumbent's proof-byte count.
+The last accepted outcome is the shortest verified in the run.
+Sample, task, or observed toolchain changes withhold prior rewards
+and keep the attempt trace.
+
+Installed Lean 4.34.1 verified the same fictional LegalIR obligation
+with a 67-byte proof in default mode and a 9-byte proof in the
+opt-in run. The third, longer candidate used no check. All 83 tests
+in the owning suite passed, including the six new cases.
+
+[Installed Lean and owning-suite qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/leanstral-shorter-verified-owner-753jgiMT/CLOSED-installed-Lean-shorter-verified-proof.json)
+
+## Recover an oversized section with whole-region bundles
+
+The strict source reader bound all 17 original selections for 29 U.S.C.
+§1085 in one pending review packet. Whole-region projection then
+materialized three paired bundles of 71, 128, and 10 clips. Independent
+readback verified the exact ordered union against all 209 original
+rows, including their span IDs, text, and character and UTF-8 coordinates.
+The first two-bundle estimate stopped before any paired output.
+
+Including this separately verified projection, the retained source
+total is 50,810 anchors and 458,996 clips, with 25 remaining capacity
+holds. The ordinary OLRC batch profile still applies its original
+caps. All 17 source review requests remain pending.
+
+[Exact whole-region readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-26-capacity-live-binding-v01-TIveOv3E/CLOSED-1085-three-whole-region-physical-projections.json)
+
 ## Recognize the compact nested repeal presentation
 
 The pinned Title 10 release uses another exact presentation pair

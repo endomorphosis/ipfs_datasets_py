@@ -126,6 +126,15 @@ stop the search. A repeated rejected body does not use another candidate
 slot. Any accepted alternative has fresh receipts for all required
 theorems. This path never updates the ranking policy.
 
+With `prefer_shorter=True`, the same ranked verifier can use the
+remaining shared budget after an acceptance. It skips candidates
+whose normalized main and supplemental proof bodies cannot improve on
+the incumbent's total UTF-8 bytes. The last accepted outcome in the
+chronological trace is the shortest proof verified in that run. Source
+or toolchain drift clears acceptance and length rewards from the trace
+while retaining the attempted receipts. The default returns after the
+first acceptance.
+
 ## Temporal qualifiers and proof readiness
 
 For LIR-07 and LIR-23, the [deontic parser](../../deontic/utils/deontic_parser.py)

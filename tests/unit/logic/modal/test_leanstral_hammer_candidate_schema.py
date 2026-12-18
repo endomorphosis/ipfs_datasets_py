@@ -755,6 +755,139 @@ def test_ranked_proposals_apply_policy_before_candidate_budget(logits, preferred
     assert policy.logits == logits and policy.source_sha256s == ("a" * 64,)
 
 
+def test_ranked_shorter_proposals_compare_all_normalized_proof_bodies():
+    task = _task()
+    theorem = task.theorem_registry["theorems"][0]
+    theorem_id = theorem["theorem_id"]
+    main = "by\n  decide"
+    padded = "by\n  -- 123456\n  decide"
+    incumbent = replace(_proposal(task, theorem_proofs={theorem_id: padded}), proof=main)
+    equal = replace(incumbent, proof=padded, theorem_proofs={theorem_id: main})
+    more_bytes = replace(
+        incumbent, proof="by decide",
+        theorem_proofs={theorem_id: "by\n  -- ééééé\n  decide"},
+    )
+    shorter = replace(incumbent, theorem_proofs={theorem_id: "  by decide \n"})
+    args = dict(
+        required_theorem_ids=(theorem_id,), proof_sample=_sample(),
+        lean_kernel_bounds=_BOUND_LIMITS, max_candidates=4,
+    )
+
+    baseline_backend, baseline_inputs, _ = _bound_registry_backend()
+    (baseline,) = owner.validate_ranked_leanstral_proposals(
+        task, (incumbent, equal, more_bytes, shorter), lean_kernel_backend=baseline_backend, **args,
+    )
+    assert baseline.accepted and len(baseline_inputs) == 2
+
+    backend, inputs, targets = _bound_registry_backend()
+    first, last = owner.validate_ranked_leanstral_proposals(
+        task, (incumbent, equal, more_bytes, shorter), lean_kernel_backend=backend,
+        prefer_shorter=True, **args,
+    )
+
+    assert first.accepted and last.accepted
+    assert first.proof_sha256 == baseline.proof_sha256
+    assert first.proof_reward == baseline.proof_reward
+    assert targets == [f"LegalIR.{task.theorem_name}", f"LegalIR.{theorem['theorem_name']}"] * 2
+    assert inputs[:2] == baseline_inputs
+    submitted = task.render_lean_source(shorter.proof, theorem_proofs=shorter.theorem_proofs)
+    assert all(compiled.startswith(submitted.rstrip() + "\n") for compiled in inputs[2:])
+    assert last.proof_reward.submitted_source_sha256 == sha256(submitted.encode("utf-8")).hexdigest()
+    assert first.proof_reward.comparison_sha256 == last.proof_reward.comparison_sha256
+    assert first.proof_reward.checked_proof_body_count == last.proof_reward.checked_proof_body_count == 2
+    assert first.proof_reward.proof_utf8_bytes == len(main.encode("utf-8")) + len(padded.encode("utf-8"))
+    assert last.proof_reward.proof_utf8_bytes == len(main.encode("utf-8")) + len(b"by decide")
+    assert first.proof_reward.score < last.proof_reward.score
+
+
+@pytest.mark.parametrize("changed_input", ["sample", "task"])
+def test_ranked_shorter_proposals_withhold_incumbent_when_later_input_changes(monkeypatch, changed_input):
+    task, sample = _task(), _sample()
+    shorter = _proposal(task)
+    incumbent = replace(shorter, proof="by\n  -- incumbent padding\n  decide")
+    backend, inputs, _ = _bound_registry_backend()
+    run = backend.run
+
+    def change_after_second_proof(request):
+        outcome = run(request)
+        if len(inputs) == 2:
+            if changed_input == "sample":
+                object.__setattr__(sample, "text", sample.text + " Changed during later proof.")
+            else:
+                task.modal_formula["formula_id"] = "changed-during-later-proof"
+        return outcome
+
+    monkeypatch.setattr(backend, "run", change_after_second_proof)
+    attempts = owner.validate_ranked_leanstral_proposals(
+        task, (incumbent, shorter), required_theorem_ids=(), proof_sample=sample,
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+        max_candidates=2, prefer_shorter=True,
+    )
+
+    assert len(inputs) == len(attempts) == 2
+    assert [result.proof_sha256 for result in attempts] == [
+        sha256(proposal.proof.encode("utf-8")).hexdigest() for proposal in (incumbent, shorter)
+    ]
+    assert all(len(result.kernel_receipts) == 1 for result in attempts)
+    assert all(not result.accepted and result.proof_reward is None for result in attempts)
+    assert attempts[-1].reasons == ("lean_proposal_inputs_changed_during_checking",)
+
+
+@pytest.mark.parametrize("max_candidates", [1, 2])
+def test_ranked_shorter_proposals_charge_only_attempts_to_candidate_budget(max_candidates):
+    task = _task()
+    shortest = _proposal(task)
+    shorter = replace(shortest, proof="by\n  decide")
+    incumbent = replace(shortest, proof="by\n  -- incumbent padding\n  decide")
+    equal = replace(incumbent, proof=incumbent.proof + " \n")
+    backend, inputs, _ = _bound_registry_backend()
+
+    attempts = owner.validate_ranked_leanstral_proposals(
+        task, (incumbent, equal, shorter, shortest), required_theorem_ids=(), proof_sample=_sample(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+        max_candidates=max_candidates, prefer_shorter=True,
+    )
+
+    assert len(inputs) == len(attempts) == max_candidates
+    assert all(result.accepted for result in attempts)
+    assert [result.proof_sha256 for result in attempts] == [
+        sha256(proposal.proof.encode("utf-8")).hexdigest()
+        for proposal in (incumbent, shorter)[:max_candidates]
+    ]
+
+
+def test_ranked_shorter_proposals_withhold_incumbent_after_toolchain_change(monkeypatch):
+    from tests.integration.logic.backends.test_kernel_backends import _fictional_native_identity
+
+    task = _task()
+    shorter = _proposal(task)
+    incumbent = replace(shorter, proof="by\n  -- incumbent padding\n  decide")
+    backend, inputs, _ = _bound_registry_backend()
+    run = backend.run
+
+    def check_with_changed_toolchain(request):
+        if inputs:
+            monkeypatch.setattr(
+                backend, "_native_identity_probe",
+                lambda: _fictional_native_identity(version="changed-fixture"),
+            )
+        result = run(request)
+        assert result.receipt.accepted
+        return result
+
+    monkeypatch.setattr(backend, "run", check_with_changed_toolchain)
+    first, last = owner.validate_ranked_leanstral_proposals(
+        task, (incumbent, shorter), required_theorem_ids=(), proof_sample=_sample(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+        max_candidates=2, prefer_shorter=True,
+    )
+
+    assert len(inputs) == 2 and len(first.kernel_receipts) == 1
+    assert not first.accepted and not last.accepted
+    assert first.proof_reward is None and last.proof_reward is None
+    assert last.reasons == ("lean_proposal_toolchain_changed",)
+
+
 def test_ranked_proposals_refuse_the_first_toolchain_mismatch_without_reward():
     task = _task()
     backend, inputs, _ = _bound_registry_backend()
