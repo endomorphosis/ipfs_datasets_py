@@ -1006,6 +1006,63 @@ def repin_official_inputs(arguments):
         expected_pending_interpretations_sha256=sha(canonical(arguments["pending_interpretations"])))
 
 
+@pytest.mark.parametrize(("alternate_provision", "alternate_edition", "second_start", "duplicate"), [
+    ("usc:us:99:10001(a)(1)", "authored", 0, True),
+    ("usc:us:99:10001(a);subsection=1", "authored", 0, True),
+    ("usc:us:99:10001(a);subsection=2", "authored", 0, False),
+    ("usc:us:99:10001(a);subsection=1", "second-authored-edition", 0, False),
+    ("usc:us:99:10001(a);subsection=1", "authored", 10, False),
+])
+def test_official_review_keeps_distinct_logical_occurrences_across_repackaging(
+        owner, alternate_provision, alternate_edition, second_start, duplicate):
+    from ipfs_datasets_py.logic.autoformal import corpus_source
+
+    arguments = official_occurrence_case()
+    documents = arguments["document_inputs"][:1]
+    occurrences = arguments["occurrence_inputs"][:2]
+    text = "Duty one. Duty two."
+    extracted_sha = sha(text.encode())
+    for index, (provision, edition, start) in enumerate((
+            ("usc:us:99:10001(a)(1)", "authored", 0),
+            (alternate_provision, alternate_edition, second_start))):
+        raw = f"<p>{text}</p>".encode() + b"\n" * index
+        raw_sha = sha(raw)
+        version = corpus_source.build_source_version(
+            source_id=f"fixture:review-transport:{index}", release_id="fixture:unselected-edition",
+            edition=edition, provision_id=provision, raw_bytes=raw, expected_raw_sha256=raw_sha,
+            extracted_text=text, expected_extracted_sha256=extracted_sha,
+            extraction_profile="authored-fixture-view/v1", normalization_profile="authored-fixture-UTF8/v1",
+            media_type="text/html")
+        occurrence = corpus_source.build_source_occurrence(
+            version, expected_raw_sha256=raw_sha, extracted_text=text,
+            expected_extracted_sha256=extracted_sha, start_char=start, end_char=start + 9,
+            start_utf8=start, end_utf8=start + 9)
+        context = corpus_source.build_context_declaration(
+            occurrence, expected_occurrence_cid=occurrence["record_cid"],
+            availability="required_unavailable", reason="Fictional pending source review.",
+            context_references=[], missing_requirements=["authority"])
+        documents.append(dict(source_version=version, raw_bytes=raw, extracted_text=text,
+            expected_raw_sha256=raw_sha, expected_extracted_sha256=extracted_sha))
+        occurrences.append(dict(source_occurrence=occurrence, context=context,
+            retained_unit_label=f"fixture:provided-review-use:{index}", unanswered_question_ids=["authority_edition"]))
+    assert documents[-2]["expected_raw_sha256"] != documents[-1]["expected_raw_sha256"]
+    assert occurrences[-2]["source_occurrence"]["record_cid"] != occurrences[-1]["source_occurrence"]["record_cid"]
+    arguments.update(document_inputs=documents, occurrence_inputs=occurrences)
+    repin_official_inputs(arguments)
+    if duplicate:
+        with pytest.raises(contracts.CorpusContractError, match="logical official occurrence"):
+            owner.prepare_official_source_review_requests_v2(**arguments)
+    else:
+        preparation = owner.prepare_official_source_review_requests_v2(**arguments)
+        assert preparation["manifest"]["counts"]["requests"] == 4
+        assert [row["source_occurrence"] for row in preparation["requests"][-2:]] == [
+            row["source_occurrence"] for row in occurrences[-2:]
+        ]
+        assert [row["source_version"] for row in preparation["requests"][-2:]] == [
+            row["source_version"] for row in documents[-2:]
+        ]
+
+
 def official_scoped_occurrence_case():
     arguments = official_occurrence_case()
     first, second = (item["source_occurrence"]["record_cid"] for item in arguments["occurrence_inputs"][2:])
