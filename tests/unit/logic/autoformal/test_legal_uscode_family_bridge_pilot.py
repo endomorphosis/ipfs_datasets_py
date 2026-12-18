@@ -2289,15 +2289,15 @@ def test_printed_day_action_never_claims_the_verb_is_linked(tmp_path, monkeypatc
     assert result["action_context"]["words_sha256"] == pilot._digest(["submit"])
 
 
-def _clock_prediction(word="Not", obj="records", literal="February 29, 2000"):
+def _clock_prediction(word="Not", obj="records", literal="February 29, 2000", *, actor="the Registrar"):
     timing = word + " later than 90 days after " + literal
     text = "(a) " + timing + " , the Registrar shall retain records."
     src, pred = example(text=text.replace("the Registrar", "The agency"))
-    text = text.removesuffix("records.") + obj + "."
+    text = text.removesuffix("records.").replace("the Registrar", actor) + obj + "."
     src["source_text"] = text
     src["source_sha256"] = pred["source_sha256"] = hashlib.sha256(text.encode()).hexdigest()
     rule = pred["canonical_ir"]["rules"][0]
-    rule.update(actor="the Registrar", temporal=[timing], object=obj)
+    rule.update(actor=actor, temporal=[timing], object=obj)
     facets = pred["span_diagnostics"]["facets"]
     for name in ("actor", "action", "object", "temporal"):
         literal = timing if name == "temporal" else rule[name]
@@ -2433,19 +2433,26 @@ def test_dated_action_inverse_counts_whole_phrases_and_wrong_section(tmp_path, m
     assert not answer["section_context"]["original_position_verified"]
 
 
-def _dated_screen_fixture(*, obj="records", literal="February 29, 2000"):
+def _dated_screen_fixture(*, obj="records", literal="February 29, 2000", actor="the Registrar"):
     from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
     from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as proposer
     from ipfs_datasets_py.logic.autoformal import legal_temporal_occurrence_provenance as occurrence
 
-    source, pred, _ = _clock_prediction(obj=obj, literal=literal)
+    source, pred, _ = _clock_prediction(obj=obj, literal=literal, actor=actor)
     text = source["source_text"]
     document = "📘\n" + text + "\nEnd."
     receipt = occurrence.build_occurrence_receipt(text, source_id=source["id"], document_id="fictional",
                                                   document_text=document, clause_start=2)
     day = dict(receipt=receipt, proposal_receipt=proposer.propose(text), source_text=text,
                document_text=document, rule_rows=[])
-    q, = deadline.build_deadline_requests(**day)["requests"]
+    requests = deadline.build_deadline_requests(**day)["requests"]
+    if actor == "the Registrar":
+        q, = requests
+    else:
+        # A rejected connector such as "after consultation" can also yield
+        # a temporal proposal. Only the original dated occurrence is tested.
+        start = text.index("Not later than ")
+        q, = [r for r in requests if r["temporal_source"]["source_span"]["char_start"] == start]
     day.update(request_id=q["request_id"], request_sha256=q["request_sha256"])
     pred.update(source_input_conditioned=True, teacher_forcing=False, target_access=False,
                 training_executed=False, sample_memory_used=False, latent_input_enabled=False, qualified=False,
@@ -2875,3 +2882,51 @@ def test_dated_may_rejects_noncanonical_day_inputs(change):
     with pytest.raises(ValueError):
         pilot.indexed_printed_day_request_for_prediction(
             source, pred, "b" * 64, day={**opts["day"], **change})
+
+
+@pytest.mark.parametrize("listed", [False, True])
+def test_intervening_role_screen_requires_complete_original_actor(listed):
+    actor = "the Registrar, in coordination with the Clerk,"
+    obj = "the reports—\n(A) one; or\n(B) two" if listed else "files"
+    src, pred, opts = _dated_screen_fixture(obj=obj, actor=actor)
+    changed = deepcopy(pred)
+    changed["canonical_ir"]["rules"][0]["actor"] = "the Registrar"
+    field = changed["span_diagnostics"]["facets"]["actor"]
+    field.update(char_end=field["char_start"] + len("the Registrar"), text="the Registrar")
+    rows = [("a"*64, changed), ("b"*64, pred)]
+    original = deepcopy((src, rows, opts))
+    baseline = pilot.select_indexed_printed_day_prediction(src, rows, listed_object=listed, **opts)
+    assert baseline["status"] == "no_supported_response"
+    result = pilot.select_indexed_printed_day_prediction(
+        src, rows, listed_object=listed, intervening_role=True, **opts)
+    assert (src, rows, opts) == original
+    mode = "list" if listed else "day"
+    assert result["schema"] == f"legal-uscode-dated-role-{mode}-prediction-screen/v1"
+    assert result["input_sha256"] != baseline["input_sha256"]
+    assert result["status"] == "one_supported_reading" and result["selected_index"] == 1
+    assert [entry["status"] for entry in result["slots"]] == ["refused", "supported"]
+    assert not any(result[k] for k in ("semantic_acceptance", "admitted", "formalized", "proof_authority",
+                                      "prediction_repaired", "target_access", "original_position_verified"))
+    assert result["request"] == pilot.indexed_printed_day_request_for_prediction(
+        src, pred, "b"*64, day=opts["day"])
+    assert result["request"]["candidate"]["canonical_ir"] == pred["canonical_ir"]
+    report = pilot.gate.prepare_ground_printed_day_comparison(
+        [result["request"]], convention=opts["convention"], toolchain=opts["toolchain"],
+        intervening_role=True, listed_object=listed)
+    assert report["comparisons"][0]["intervening_role"]["lead"]["interval"][0] == field["char_start"]
+
+
+def test_intervening_role_screen_retains_default_and_rejects_ambiguous_inputs():
+    src, pred, opts = _dated_screen_fixture()
+    args = src, [("a"*64, pred)]
+    old = pilot.select_indexed_printed_day_prediction(*args, **opts)
+    assert pilot.select_indexed_printed_day_prediction(*args, intervening_role=False, **opts) == old
+    assert pilot.select_indexed_printed_day_prediction(*args, intervening_role=True, **opts)["request"] is None
+    for flag in (None, 1, "yes", 0):
+        with pytest.raises(pilot.Refusal, match="intervening_role"):
+            pilot.select_indexed_printed_day_prediction(*args, intervening_role=flag, **opts)
+    for link in ("after consultation with", "without cooperation with", "subject to review by"):
+        src, pred, opts = _dated_screen_fixture(actor=f"the Registrar, {link} the Clerk,")
+        result = pilot.select_indexed_printed_day_prediction(
+            src, [("e"*64, pred)], intervening_role=True, **opts)
+        assert result["status"] == "no_supported_response" and result["slots"][0]["status"] == "refused"

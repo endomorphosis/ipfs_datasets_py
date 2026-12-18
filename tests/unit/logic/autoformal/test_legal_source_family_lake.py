@@ -2136,3 +2136,124 @@ def test_dated_may_rejects_changed_evidence_and_preserves_other_months():
     item["day"]["request_sha256"] = "0" * 64
     with pytest.raises(ValueError):
         _joint_days(item)
+
+
+_ROLE_ACTOR = "the Registrar, in consultation with the Director,"
+
+
+def _role_days(*items, **options):
+    return gate.prepare_ground_printed_day_comparison(
+        items, convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN, intervening_role=True, **options)
+
+
+@pytest.mark.parametrize("relation", [
+    "in consultation with", "in coordination with", "in cooperation with", "acting through",
+])
+@pytest.mark.parametrize("listed", [False, True])
+def test_intervening_role_keeps_the_whole_actor_and_two_distinct_positions(relation, listed):
+    lead, partner = "the Registrar", "the Director of Public Archives"
+    actor = f"{lead}, {relation} {partner},"
+    obj = ("the records—\n(A) copies; and\n(B) the Registrar" if listed else "the Registrar")
+    item = _dated_response_fixture(literal="May 31, 2024", actor=actor, obj=obj)
+    original = deepcopy(item)
+    with pytest.raises(ValueError):
+        (_listed_days if listed else _joint_days)(item)
+    report = _role_days(item, listed_object=listed)
+    assert item == original
+    kind = "list" if listed else "day"
+    assert report["schema"] == f"legal-source-ground-printed-role-{kind}-comparison/v1"
+    assert not any(report[k] for k in ("formalized", "admitted", "legal_authority", "backend_executed",
+                                      "cross_family_equivalence_verified", "source_semantics_verified"))
+    row, = report["comparisons"]
+    assert ("listed_object" in row) is listed
+    assert row["calendar"]["request_status"] == "excluded"
+    assert row["complete_ir_sha256"] == bridge.digest(original["candidate"]["canonical_ir"])
+    text = item["day"]["source_text"]
+    role = row["intervening_role"]
+    assert not role["meaning_verified"] and not role["actor_replaced"] and not role["relation_asserted"]
+    frame = row["response"]["frame"]
+    symbols = bridge._Symbols("deontic_fol")
+    assert frame["actor"] == role["actor_symbol"] == symbols.bind("constant", actor)
+    assert role["actor_sha256"] == hashlib.sha256(actor.encode()).hexdigest()
+    assert role["lead"]["symbol"] == symbols.bind("constant", lead) != frame["actor"]
+    assert role["partner"]["symbol"] == symbols.bind("constant", partner) != role["lead"]["symbol"]
+    for tag, value in (("lead", lead), ("relation", relation), ("partner", partner)):
+        part = role[tag]
+        a, b = part["interval"]
+        assert text[a:b] == value and text.encode()[slice(*part["utf8"])] == value.encode()
+        assert a < part["utf8"][0] and part["text_sha256"] == hashlib.sha256(value.encode()).hexdigest()
+        assert part["symbol"] in report["lean_source"]
+    assert role["lead"]["interval"][0] == row["response_interval"][0]
+    assert text[slice(*row["response_interval"])] == actor + " shall record " + obj + "."
+    assert role["goal"] in report["goals"] and row["goal"] in report["goals"]
+    assert "LegalSourceFamily.DatedAction.compareRoles" in report["goals"]
+    assert "def RoleProjection" in report["lean_source"] and actor not in report["lean_source"]
+    assert [s[14:] for s in report["lean_source"].splitlines() if s.startswith("#print axioms ")] == report["goals"]
+    assert gate.validate_ground_printed_day_comparison(
+        report, [item], convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN,
+        listed_object=listed, intervening_role=True)
+
+
+@pytest.mark.parametrize("actor", [
+    "the Registrar", "the Registrar, without consultation with the Director,",
+    "the Registrar, in consultation with the Director", "the Registrar, in consultation with the Registrar,",
+    "the Registrar, in consultation with the Director, acting through the Clerk,",
+    "the Registrar, in consultation with the director,", "the Registrar,  acting through the Director,",
+    "the Registrar, in coordination with a Director,", "the Registrar, after coordination with the Clerk,",
+])
+def test_intervening_role_refuses_unlicensed_or_incomplete_subjects(actor):
+    item = _dated_response_fixture(actor=actor)
+    with pytest.raises(ValueError):
+        _role_days(item)
+
+
+@pytest.mark.parametrize("change", ["position", "goal", "lead", "link", "swap", "authority", "source"])
+def test_intervening_role_regeneration_rejects_drift(change):
+    item = _dated_response_fixture(actor=_ROLE_ACTOR)
+    report = _role_days(item)
+    role = report["comparisons"][0]["intervening_role"]
+    if change == "position":
+        role["partner"]["utf8"][1] -= 1
+    elif change == "goal":
+        role["goal"] = report["comparisons"][0]["goal"]
+    elif change == "lead":
+        role["actor_symbol"] = role["lead"]["symbol"]
+    elif change == "link":
+        role["relation"]["symbol"] = "0" * 64
+    elif change == "swap":
+        role["lead"], role["partner"] = role["partner"], role["lead"]
+    elif change == "authority":
+        role["relation_asserted"] = True
+    else:
+        report["lean_source"] += "\n-- changed\n"
+        report["lean_sha256"] = hashlib.sha256(report["lean_source"].encode()).hexdigest()
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_printed_day_comparison(
+            report, [item], convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN, intervening_role=True)
+
+
+def test_intervening_role_original_guards_and_profiles():
+    ordinary = _dated_response_fixture()
+    options = dict(convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN)
+    assert gate.prepare_ground_printed_day_comparison(
+        [ordinary], intervening_role=False, **options) == _joint_days(ordinary)
+    for flag in (0, 1, "true", None):
+        with pytest.raises(ValueError, match="intervening_role"):
+            gate.prepare_ground_printed_day_comparison([ordinary], intervening_role=flag, **options)
+    actor = _ROLE_ACTOR
+    for kw in (dict(verb="never"), dict(obj="a report that may change"),
+               dict(cue="must"), dict(verb="be"), dict(lead="Opening words ")):
+        item = _dated_response_fixture(actor=actor, **kw)
+        with pytest.raises(ValueError):
+            _role_days(item)
+    with pytest.raises(ValueError, match="proof_style"):
+        _role_days(_dated_response_fixture(actor=actor, obj="reports—\n(A) a; and\n(B) b"),
+                   listed_object=True, proof_style="infer_args")
+    item = _dated_response_fixture(actor=actor, obj=actor)
+    actor_field = item["occurrence_bindings"][0]["facets"]["actor"]
+    item["candidate"]["canonical_ir"]["rules"][0]["actor"] = "the Registrar"
+    actor_field.update(source_text="the Registrar", canonical_value="the Registrar",
+                       end_char=actor_field["start_char"] + len("the Registrar"))
+    for flag in (True, False):
+        with pytest.raises(ValueError):
+            gate.prepare_ground_printed_day_comparison([item], intervening_role=flag, **options)
