@@ -473,6 +473,44 @@ def test_lean_worker_count_matches_actual_admission_profile(kind, workers):
         assert value.environment["LEAN_MAIN_USE_THREAD"] == "0"
 
 
+@pytest.mark.parametrize("change", [None, "cpu_slots", "child_process_slots"])
+def test_managed_lean_admits_the_original_slots_when_cancellation_observation_edits_runner(
+    owner, tmp_path, change,
+):
+    """Use a real isolated lease and a modeled two-thread Lean process."""
+    from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelBackend
+    from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+
+    scheduler, _, _ = owner
+    observed = []
+
+    def execute(invocation, signal):
+        state = scheduler.snapshot()
+        observed.append((
+            "-j2" in invocation.argv, state["allocated"]["cpu_slots"],
+            state["allocated_child_process_slots"],
+        ))
+        return lifecycle.RawProcessResult(returncode=0)
+
+    runner = make_runner(tmp_path, owner, Recorder(execute), cpu_slots=2, child_process_slots=2)
+    tool = LeanKernelBackend(runner=runner)._tool_request(
+        "theorem wanted : True := by trivial\n", ExecutionBounds(max_memory_bytes=128 * MIB),
+    )
+
+    class Signal:
+        def is_set(self):
+            if change:
+                setattr(runner, change, 1)
+            return False
+
+    result = runner.run(tool, cancellation=Signal())
+    assert_idle(scheduler)
+    assert result.ok
+    assert observed == [(True, 2, 2)]
+    if change:
+        assert getattr(runner, change) == 1  # The caller's next selection is independent.
+
+
 def test_managed_lean_native_request_reserves_requested_residency(owner):
     from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelBackend
     from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds

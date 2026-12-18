@@ -2030,12 +2030,13 @@ def test_ground_projection_never_admits_teacher_forcing_or_substitution():
             pr._projection_rows([source], [dict(current, encode={**current["encode"], **change})], 12)
 
 
-def test_refreshed_proofs_are_bound_to_the_original_arm_cohort_profile_and_policy():
+@pytest.mark.parametrize("verifier", ["v9", "v10"])
+def test_refreshed_proofs_are_bound_to_the_original_arm_cohort_profile_and_policy(verifier):
     original = dict(verifier="lean-kernel-verification/v8", evidence_sha256="1"*64,
                     proof_source_revision="a"*40, policy_sha256="2"*64,
                     cohort_sha256=pr.pairs._GROUND_COHORT, split="train", model="3"*64,
                     evaluation_used_for_training=False, policy_update_count=64)
-    new = dict(original, verifier="lean-kernel-verification/v9", evidence_sha256="4"*64,
+    new = dict(original, verifier=f"lean-kernel-verification/{verifier}", evidence_sha256="4"*64,
                proof_source_revision="b"*40, policy_sha256="5"*64)
     historical = dict(training=original, source_archive_sha256="f"*64,
                       binaries={"lean": "a"*64}, toolchain="leanprover/lean4:v4.34.1")
@@ -2051,7 +2052,7 @@ def test_refreshed_proofs_are_bound_to_the_original_arm_cohort_profile_and_polic
     refresh = "f"*64
     head = dict(fresh, feedback_manifest_sha256=refresh)
     meta = dict(**linkage, feedback_manifest_sha256=refresh, selection={}, profile=pr._GROUND_PROFILE)
-    path = "proof-policy-v9-01/policy.json"
+    path = f"proof-policy-{verifier}-01/policy.json"
     checkpoint = dict(sha256=new["policy_sha256"], kind="policy", family="ground",
                       evidence_sha256=new["evidence_sha256"])
 
@@ -2060,7 +2061,13 @@ def test_refreshed_proofs_are_bound_to_the_original_arm_cohort_profile_and_polic
                                archive=(None, fresh, data, None),
                                policy=(None, head, policy, {path: checkpoint} if rows is None else rows))
 
+    if verifier == "v9":
+        with pytest.raises(ValueError, match="different training or verifier binding"):
+            check()
+        return
     assert check() == (new, path)
+    with pytest.raises(ValueError, match="different ground policy"):
+        check(rows={"proof-policy-v9-01/policy.json": checkpoint})
     for k in (*pins, "refresh"):
         with pytest.raises(ValueError):
             check(**{k: "0"*64})
@@ -2085,7 +2092,7 @@ def test_ground_incomplete_refresh_or_missing_lake_argument_refuses_before_readi
 
 
 def test_ground_completed_roster_excludes_unlisted_proofs_and_bad_cache_index(tmp_path):
-    folder = tmp_path/"feedback-v9-train-02"
+    folder = tmp_path/"feedback-v10-train-01"
     cids = ["bafkrei" + c*52 for c in ("z", "a")]
     selected = {k: dict(selected=dict(cid=v)) for k, v in zip(pr.STRATEGIES, cids, strict=True)}
     profile = {pr.PROFILE: cids[1]}

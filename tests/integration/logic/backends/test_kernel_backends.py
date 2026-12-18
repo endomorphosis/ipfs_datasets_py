@@ -816,6 +816,32 @@ def test_lean_native_v2_expected_type_and_dependency_policy(tmp_path, monkeypatc
                 for message in diagnostics
             )
             rows[-1]["compiler_observation"] = observed.to_dict()
+    # Both bodies prove True. Only one of them was submitted for this receipt.
+    from dataclasses import replace
+
+    prepare = backend._tool_request
+    selected = "theorem wanted : True := by trivial\n"
+    compiled_before = len(compile_observations)
+
+    def substitute_body(*args, **kwargs):
+        job = prepare(*args, **kwargs)
+        module = job.input_files["Main.lean"]
+        assert module.startswith(selected)
+        changed = module.replace("by trivial", "by exact True.intro", 1)
+        return replace(job, input_files={"Main.lean": changed})
+
+    monkeypatch.setattr(backend, "_tool_request", substitute_body)
+    with pytest.raises(LeanKernelError, match="compiler request"):
+        changed = backend.run(_request(
+            family="lean4", encoding="lean4", source=selected,
+            expected_declaration="wanted", expected_proposition="True",
+            bounds=ExecutionBounds(timeout_ms=30000, max_steps=100, max_memory_bytes=512*1024**2,
+                                   max_output_bytes=65536),
+        ))
+        pytest.fail(f"substituted module produced {changed.result.status} "
+                    f"with accepted={changed.receipt.accepted} and {len(compile_observations) - compiled_before} launches")
+    assert len(compile_observations) == compiled_before
+
     report={"schema":"native-lean-v2-proof-binding-check/v1","native_Lean_executed":True,
         "toolchain_version":version,"version_probe":probe.to_dict(),"cases":rows,
         "statutory_or_source_semantic_admission":False}
@@ -1572,7 +1598,8 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the claim source controls: bbb8ec9b4e211b2e0e397f732ae36ef0e115ed4ea6470624bc4dbd9aa5ae3c86
 # Before the managed execution profile controls: 73448fd4cae69a109b1fb2f52be65a171d44db989b630228010d0667bd23b6ad
 # Before the closing reuse-context checks: 2d539650fd31cddfec43faea912fb19b34c9422f5c3ce23aa332c38acda16db0
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "7dfbe6b488399e99e74e7551ab1433aee37e6ae4226f0328e9b7adb409ea39d7"
+# Before the v9 archival and v12 coverage controls: 7dfbe6b488399e99e74e7551ab1433aee37e6ae4226f0328e9b7adb409ea39d7
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "dcec7a1226bf4956c013286218512c2c05379a4c68f62da832ce29feff786bf5"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -2189,17 +2216,19 @@ def test_lean_interpolation_policy_preserves_noninterpolating_token_contexts(pre
     assert scan_lean_incomplete_or_unsafe(prefix + "\ntheorem wanted : True := True.intro\n") == ()
 
 
-@pytest.mark.parametrize("archived", ["fixed", "other", "mutable"])
+@pytest.mark.parametrize("archived", ["fixed", "other", "mutable", "changed-at-close"])
 def test_checked_receipt_reuse_consumes_the_validated_dependency_snapshot(archived):
     """An edited context must not substitute a different proof after validation."""
     from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofIntegrityError, LegalProofRecord
 
     revisions = {"fixed": "c" * 64, "other": "d" * 64, "mutable": "current"}
+    stored = "fixed" if archived == "changed-at-close" else archived
+    replacement = "other" if archived == "changed-at-close" else archived
     # The pinned unit fixture constructs ordinary authored protocol evidence.
     # No backend is launched and no real proof authority is conferred.
     fixture = _load_native_proof_cache_fixture_owner()
     artifact, receipt, binding, context = fixture._bound_fixture(
-        reuse_context_overrides={"dependency_versions": {"definition": revisions[archived]}},
+        reuse_context_overrides={"dependency_versions": {"definition": revisions[stored]}},
         retained_wire=True,
     )
     record = LegalProofRecord.build(
@@ -2213,17 +2242,22 @@ def test_checked_receipt_reuse_consumes_the_validated_dependency_snapshot(archiv
         def items(self):
             self.reads += 1
             if self.reads > 1:
-                self["definition"] = revisions[archived]
+                self["definition"] = revisions[replacement]
             return super().items()
 
     selected = ChangingDependencies(definition=revisions["fixed"])
     expected = dict(context, dependency_versions=selected)
     if archived == "fixed":
         assert record.theorem_receipt_results(expected_context=expected) == (receipt,)
+    elif archived == "changed-at-close":
+        with pytest.raises(LegalProofIntegrityError, match="reuse context changed during proof replay"):
+            record.theorem_receipt_results(expected_context=expected)
     else:
         with pytest.raises(LegalProofIntegrityError, match="no proved obligation"):
             record.theorem_receipt_results(expected_context=expected)
-    assert selected.reads == 1
+    # One read selects the dependency. Only a match reaches the closing
+    # observation, which must agree with the selection before returning.
+    assert selected.reads == (2 if stored == "fixed" else 1)
 
 
 def test_native_cache_fixture_loader_uses_pinned_current_owner_without_invoking_helpers():
@@ -2435,7 +2469,8 @@ def test_lean_fresh_backend_receipt_explicitly_binds_current_verification_profil
                                     "lean-kernel-verification/v1", "lean-kernel-verification/v2",
                                     "lean-kernel-verification/v3", "lean-kernel-verification/v4",
                                     "lean-kernel-verification/v5", "lean-kernel-verification/v6",
-                                    "lean-kernel-verification/v7", "lean-kernel-verification/v8"])
+                                    "lean-kernel-verification/v7", "lean-kernel-verification/v8",
+                                    "lean-kernel-verification/v9"])
 def test_lean_old_or_wrong_verification_profile_cannot_be_reissued_as_current(profile):
     outcome, _, _ = _bound_lean_outcome()
     value = copy.deepcopy(outcome.receipt.to_dict())
@@ -4153,6 +4188,102 @@ def test_lean_capability_observation_cannot_reselect_proof_policy(change):
     with pytest.raises(LeanKernelError, match="policy"):
         backend.run(request)
     assert calls == []
+
+
+@pytest.mark.parametrize("field", ["unchanged", "command", "source", "extra-file", "memory", "threads"])
+def test_lean_dispatch_checks_the_prepared_request_against_the_selected_proof(field):
+    """Both the modeled compiler and the returned command follow the prepared request."""
+    from dataclasses import replace
+
+    runner, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+
+    class PreparedBackend(LeanKernelBackend):
+        def _tool_request(self, *args, **kwargs):
+            job = super()._tool_request(*args, **kwargs)
+            if field == "command":
+                return replace(job, argv=(job.argv[0], "-j2", *job.argv[1:]))
+            if field == "source":
+                source = job.input_files["Main.lean"].replace("by trivial", "by exact True.intro")
+                assert source != job.input_files["Main.lean"]
+                return replace(job, input_files={"Main.lean": source})
+            if field == "extra-file":
+                return replace(job, input_files={**job.input_files, "Other.lean": "import Init\n"})
+            if field == "memory":
+                return replace(job, limits=replace(job.limits, memory_bytes=2 * job.limits.memory_bytes))
+            if field == "threads":
+                return replace(job, environment={"LEAN_NUM_THREADS": "2"})
+            return job
+
+    backend = PreparedBackend(runner=runner, native_probe=lambda: _available_native("lean", "lean"),
+        native_identity_probe=_fictional_native_identity)
+    request = _request(family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True")
+    if field == "unchanged":
+        assert backend.run(request).receipt.accepted
+        assert len(calls) == 1
+    else:
+        with pytest.raises(LeanKernelError, match="compiler request"):
+            outcome = backend.run(request)
+            pytest.fail(f"prepared {field} produced {outcome.result.status}, accepted={outcome.receipt.accepted}")
+        assert not calls
+
+
+@pytest.mark.parametrize("slot", ["cpu_slots", "child_process_slots"])
+@pytest.mark.parametrize("phase", ["unchanged", "availability", "dispatch", "compiler", "closing"])
+def test_lean_managed_request_keeps_one_slot_selection(slot, phase):
+    """Model the compiler, including callbacks before and after its dispatch."""
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    modeled, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    state = {"prepared": False, "returned": False}
+
+    def change(when):
+        if phase == when:
+            setattr(runner, slot, 1)
+
+    class SelectedRunner(ResourceAdmittedToolRunner):
+        def run(self, request, **kwargs):
+            state["prepared"] = False
+            answer = modeled.run(request, **kwargs)
+            change("compiler")
+            state["returned"] = True
+            return answer
+
+    class Backend(LeanKernelBackend):
+        def _tool_request(self, *args, **kwargs):
+            selected = super()._tool_request(*args, **kwargs)
+            state["prepared"] = True
+            return selected
+
+    class Signal:
+        def is_set(self):
+            if state["prepared"]:
+                change("dispatch")
+            if state["returned"]:
+                change("closing")
+            return False
+
+    def probe():
+        change("availability")
+        return _available_native("lean", "lean")
+
+    # The modeled executor supplies no native process evidence.
+    runner = SelectedRunner(cpu_slots=2, child_process_slots=2, executor=lambda *_: pytest.fail("unexpected launch"))
+    backend = Backend(runner=runner, native_probe=probe, native_identity_probe=_fictional_native_identity)
+    request = _request(family="lean4", encoding="lean4",
+        source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True")
+    if phase == "unchanged":
+        outcome = backend.run(request, cancellation=Signal())
+        assert outcome.receipt.accepted and len(calls) == 1
+        assert outcome.receipt.toolchain.metadata["native_resource_profile"][slot] == 2
+        return
+
+    with pytest.raises(LeanKernelError, match="resource profile"):
+        outcome = backend.run(request, cancellation=Signal())
+        pytest.fail(f"{phase} produced {outcome.result.status} with {slot}={getattr(runner, slot)} "
+                    f"and receipt {outcome.receipt.toolchain.metadata['native_resource_profile'][slot]}")
+    assert len(calls) == int(phase in {"compiler", "closing"})
 
 
 @pytest.mark.parametrize("phase", ["identity", "compiler", "after-compile"])
