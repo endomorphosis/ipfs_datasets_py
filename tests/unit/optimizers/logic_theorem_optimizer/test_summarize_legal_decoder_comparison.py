@@ -7,7 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec, legal_hybrid_formula
+from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+    legal_formula_codec,
+    legal_hybrid_formula,
+    modal_latent_formula,
+)
 from scripts.ops.legal_ir import compare_legal_decoder_architectures as producer
 from scripts.ops.legal_ir import summarize_legal_decoder_comparison as comparison
 
@@ -124,7 +128,10 @@ def saved_comparison(tmp_path, request):
                     {"name": "existing_latent", "kind": "latent"}])
     def generation(rows, checkpoint_pin, control, *, arm=None, vectors=None):
         batch = {"checkpoint_sha256": checkpoint_pin, "teacher_forcing": False, "target_access": False}
-        checkpoint_codec = latent_codec if checkpoint_pin == model_pins["existing_latent"] else codec
+        latent_baseline = checkpoint_pin == model_pins["existing_latent"]
+        checkpoint_codec = latent_codec if latent_baseline else codec
+        if latent_baseline:
+            rows = [{**row, "projection_id": modal_latent_formula.PROJECTION_ID} for row in rows]
         rows = [{**row, "generated_token_ids": legal_formula_codec.encode_target(
             checkpoint_codec, row["canonical_ir"])} if row["status"] == "decoded" else row for row in rows]
         if arm is not None:
@@ -193,6 +200,9 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     assert report["prepared_fitting_inputs_verified"] is True
     assert report["prepared_evaluation_inputs_verified"] is True
     assert report["decoded_token_traces_required"] is True
+    assert report["latent_baseline_projection_id_required_and_verified"] is True
+    latent = report["models"]["existing_latent"]
+    assert (latent["count"], latent["decoded"], latent["abstained"]) == (2, 1, 1)
     assert report["models"]["source_ce-13"]["exact"] == 0
     assert report["models"]["source_facets-13"]["exact"] == 1
     assert report["paired_comparisons"]["loss_source"][0]["exact_gain"] == 1
@@ -243,6 +253,51 @@ def test_frozen_comparison_refuses_unreplayable_saved_tokens(
         comparison.summarize(saved_comparison)
 
 
+@pytest.mark.parametrize(("panel", "damage"), [
+    ("challenge", "wrong-projection"),
+    ("challenge-zero_latent", "wrong-projection"),
+    ("challenge-rotated_latent", "wrong-projection"),
+    ("heldout", "wrong-projection"),
+    ("dataset-transfer", "missing-projection"),
+])
+def test_comparison_requires_the_latent_baseline_projection(saved_comparison, panel, damage):
+    run = saved_comparison
+    path = run / "existing_latent" / (panel + ".json")
+    report = _read(path)
+    generation = report["generation"]
+    predictions = generation["rows"]
+    batch = generation["reports"][0]
+    if damage == "missing-projection":
+        del predictions[0]["projection_id"]
+    else:
+        row = predictions[0]
+        assert row["status"] == "decoded"
+        # The real latent decoder abstains before generating any tokens when
+        # called with a different projection. Preserve its input/weight pins.
+        row.update(projection_id="unsupported-formula-projection", status="abstained",
+                   reason="unsupported_formula_projection", canonical_ir=None)
+        del row["generated_token_ids"]
+        corpus = _read(run.parent / "prepared/corpus.json")["splits"]
+        if panel.startswith("challenge"):
+            inputs = corpus["challenge"]
+            refs = _read(run.parent / "prepared/sealed-evaluation-targets.json")["targets"]
+        else:
+            inputs = refs = corpus[panel]
+        metrics = producer.score(predictions, inputs, refs)
+        report["metrics"] = metrics
+        batch.update(decoded_count=metrics["decoded"], status="abstained")
+        if panel == "heldout":
+            summary_path = run / "summary.json"
+            summary = _read(summary_path)
+            baseline = next(entry for entry in summary["runs"] if entry["name"] == "existing_latent")
+            baseline["scores"][panel] = {key: value for key, value in metrics.items() if key != "rows"}
+            _write(summary_path, summary)
+    batch["rows"] = deepcopy(predictions)
+    _write(path, report)
+    with pytest.raises(ValueError, match="saved latent baseline projection"):
+        comparison.summarize(run)
+
+
 def test_comparison_rejects_reported_steps_that_disagree_with_saved_checkpoints(saved_comparison):
     run = saved_comparison
     plan_path = run / "plan.json"
@@ -285,6 +340,7 @@ def test_legacy_comparison_reports_verified_steps_below_requested_budget(saved_c
     assert report["prepared_fitting_inputs_verified"] is False
     assert report["prepared_evaluation_inputs_verified"] is False
     assert report["decoded_token_traces_required"] is False
+    assert report["latent_baseline_projection_id_required_and_verified"] is False
 
 
 @pytest.mark.parametrize(("saved_comparison", "message"), [
@@ -788,8 +844,18 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
         del rows[0]["generated_token_ids"]
     _write(path, legacy_challenge)
 
+    path = saved_comparison / "existing_latent/heldout.json"
+    legacy_heldout = _read(path)
+    generation = legacy_heldout["generation"]
+    for rows in (generation["rows"], generation["reports"][0]["rows"]):
+        del rows[0]["projection_id"]
+    _write(path, legacy_heldout)
+
     legacy = comparison.summarize(saved_comparison)
     assert legacy["decoded_token_traces_required"] is False
+    assert legacy["latent_baseline_projection_id_required_and_verified"] is False
+    heldout = legacy["other_panel_recorded_metrics"]["existing_latent"]["heldout"]
+    assert (heldout["count"], heldout["abstained"]) == (2, 1)
     assert legacy["models"]["source_facets-13"]["exact"] == 1
     assert legacy["declared_frozen_fit_commitments_matched"] is False
     assert legacy["prepared_fitting_inputs_verified"] is False

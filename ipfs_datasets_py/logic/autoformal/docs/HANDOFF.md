@@ -327,6 +327,28 @@ compete on checked length. Different readings need individual scope, overlap
 and counterexample records. Neither frequency nor proof length settles which
 reading governs a statute.
 
+## Replay learned rankings and check the decoder projection
+
+For LIR-20 and LIR-23, the [ranking comparison](ARCHITECTURE.md#compare-methods-on-the-same-evidence)
+can now restore a selected V4 checkpoint and verify the learned
+selection and exact weighted context. A signed fictional fixture used
+the same initial state for zero and three masked optimizer steps.
+Four of six TRAIN views remained eligible. The first result changed
+from three matching literal fields to eight, tying the raw baseline.
+One query and an authored diagnostic reference cannot establish a
+retrieval advantage.
+
+Previously both arms accepted each other's rows. Replaying both
+checkpoints rejected all 16 altered observations across the two arms
+and retained four genuine controls. The producer and its historical
+checkpoint format are unchanged.
+
+The [saved decoder comparison](ARCHITECTURE.md#check-the-evidence-behind-a-comparison)
+also requires the selected latent projection on every V2 baseline
+row. Five altered examples previously passed despite an absent or
+incorrect projection. The check leaves historical omissions visible
+and supplies no new decoder inference or legal qualification.
+
 ## Decode saved predictions before comparing decoder branches
 
 The [LIR-23 decoder comparison](ARCHITECTURE.md#check-the-evidence-behind-a-comparison)

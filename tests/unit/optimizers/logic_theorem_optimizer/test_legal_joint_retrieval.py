@@ -1353,8 +1353,8 @@ def test_reviewed_v4_tiny_joint_updates_restore_and_rank_current_index(steps, tm
 
 def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_out=None,
                                   split_metadata=None, exclude_artifact=False, retain_formal_lane=False, query=None,
-                                  random_checkpoint_out=None):
-    """Run the signed producer with fixed vectors and no learned-model execution."""
+                                  random_checkpoint_out=None, joint_checkpoint_out=None):
+    """Exercise signed admission on fixed vectors, optionally with a tiny joint fit."""
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
     case = owner.fixtures.reviewed_pair_fixture_v4()
@@ -1383,29 +1383,36 @@ def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_
     current_index_sha256 = retrieval.checkpoint_digest(current_index_handoff)
     assert current_index_sha256 != retrieval.checkpoint_digest(historical_handoff)
 
-    class UnusedProjection:
-        def state_dict(self):
-            return {}
+    if joint_checkpoint_out is not None:
+        args, options = owner.reviewed_mask_arguments_v2(case)
+        fit = retrieval.train_reviewed_retriever_v4(*args, **options, steps=3, seed=2718, joint_dimension=8)
+        joint_checkpoint_out.update(fit["checkpoint"])
+        producer = retrieval.ReviewedLegalJointRetriever(
+            joint_checkpoint_out, expected_checkpoint_sha256=retrieval.checkpoint_digest(joint_checkpoint_out))
+    else:
+        class UnusedProjection:
+            def state_dict(self):
+                return {}
 
-        def __call__(self, *args):
-            pytest.fail("fixed ranking fixture must not invoke a learned model")
+            def __call__(self, *args):
+                pytest.fail("fixed ranking fixture must not invoke a learned model")
 
-    # Exercise actual current admission, eligibility and ranking. Only the
-    # historical model restore is outside this fixed-vector test's scope.
-    producer = object.__new__(retrieval.ReviewedLegalJointRetriever)
-    producer._checkpoint = {
-        "schema": "legal-joint-retrieval-checkpoint/v4",
-        "training_handoff": historical_handoff,
-        "training_handoff_sha256": retrieval.checkpoint_digest(historical_handoff),
-        "implementation": retrieval._reviewed_implementation("v4"),
-        "config": {"temperature": 0.1},
-    }
-    if random_checkpoint_out is not None:
-        producer._checkpoint["config"]["seed"] = 2718
-        random_checkpoint_out.update(copy.deepcopy(producer._checkpoint))
-    producer._checkpoint_sha256 = retrieval.checkpoint_digest(producer._checkpoint)
-    producer._model, producer._torch = UnusedProjection(), torch
-    producer._state_sha256 = retrieval.checkpoint_digest({})
+        # Exercise actual current admission, eligibility and ranking. Only the
+        # historical model restore is outside this fixed-vector test's scope.
+        producer = object.__new__(retrieval.ReviewedLegalJointRetriever)
+        producer._checkpoint = {
+            "schema": "legal-joint-retrieval-checkpoint/v4",
+            "training_handoff": historical_handoff,
+            "training_handoff_sha256": retrieval.checkpoint_digest(historical_handoff),
+            "implementation": retrieval._reviewed_implementation("v4"),
+            "config": {"temperature": 0.1},
+        }
+        if random_checkpoint_out is not None:
+            producer._checkpoint["config"]["seed"] = 2718
+            random_checkpoint_out.update(copy.deepcopy(producer._checkpoint))
+        producer._checkpoint_sha256 = retrieval.checkpoint_digest(producer._checkpoint)
+        producer._model, producer._torch = UnusedProjection(), torch
+        producer._state_sha256 = retrieval.checkpoint_digest({})
     admissions = indexed["preparation_inputs"]["endpoint_admissions"]
     candidates = [{"id": row["id"], "canonical_ir": next(
         unit["canonical_ir"] for unit in admissions[row["admission_id"]]["report"]["units"]
@@ -1835,6 +1842,152 @@ def test_reviewed_v4_posthoc_lexical_budget_precedes_ranking(budget, monkeypatch
         rows["B"] = "a b c"
     with pytest.raises(ValueError, match="budget exceeded"):
         metrics._check_lexical_ranking(row, "pilot order", eligible, profile, rows)
+
+
+@pytest.fixture(scope="module")
+def reviewed_v4_joint_comparison():
+    """A tiny signed TRAIN fit and a source-only query with two excluded views."""
+    evidence, checkpoint = {}, {}
+    retrieve, refs, bank, index, _ = _reviewed_v4_fixed_comparison(
+        share_first_statute_family=True, evidence_out=evidence, joint_checkpoint_out=checkpoint)
+    return (refs, bank, index, evidence, checkpoint, retrieve(("joint", "random", "raw"), 2),
+            retrieve(("joint",), 4), retrieve(("joint",), 5))
+
+
+@pytest.mark.parametrize("change", [
+    "all", "depth-four", "abstained", "unselected", "missing-pin", "missing-content",
+    "missing-evidence", "no-joint", "foreign-checkpoint", "foreign-history", "false-change",
+    "foreign-projection", "altered-profile", "invalid-state", "lower-pair", "last-bit",
+    "uniform-mixture", "context-roundoff", "late-checkpoint", "late-state",
+])
+def test_reviewed_v4_posthoc_joint_projection(reviewed_v4_joint_comparison, change, monkeypatch):
+    import math
+
+    refs, bank, index, evidence, checkpoint, rankings, complete, denied = copy.deepcopy(
+        reviewed_v4_joint_comparison)
+    digest = retrieval.checkpoint_digest
+    if change in ("depth-four", "uniform-mixture"):
+        rankings = complete
+    if change == "abstained":
+        rankings = denied
+    joint = rankings["joint"]
+    row, = joint["rows"]
+    depth = 5 if change == "abstained" else len(row["retrieved_ids"])
+    assert row["eligible_rows"] == 4 and len(row["excluded_examples"]) == 2
+    vectors = {entry["id"]: v for entry, v in zip(index["formal_endpoints"], index["formal_vectors"], strict=True)}
+
+    def mixture(weights):
+        selected = torch.tensor([vectors[key] for key in row["retrieved_ids"]], dtype=torch.float32)
+        row["weights"] = weights
+        row["context"] = (selected * torch.tensor(weights, dtype=torch.float32)[:, None]).sum(0).tolist()
+        row["context_sha256"] = digest(row["context"])
+
+    if change == "lower-pair":
+        # Use the actual lower scores and links, preserving sorted order and
+        # true softmax weights for this tied pair. Only a full replay catches it.
+        for field in ("retrieved_ids", "retrieved_endpoint_refs", "scores"):
+            row[field] = complete["joint"]["rows"][0][field][2:]
+        assert row["scores"][0] == row["scores"][1]
+        mixture([0.5, 0.5])
+    elif change == "last-bit":
+        row["scores"][0] = math.nextafter(row["scores"][0], math.inf)
+    elif change == "uniform-mixture":
+        assert row["weights"][0] != row["weights"][-1]
+        mixture([0.25] * 4)
+    elif change == "context-roundoff":
+        row["context"][0] = math.nextafter(row["context"][0], math.inf)
+        row["context_sha256"] = digest(row["context"])
+    elif change == "foreign-history":
+        joint["historical_training_handoff_sha256"] = "a" * 64
+    elif change == "false-change":
+        assert joint["current_index_differs_from_training"]
+        joint["current_index_differs_from_training"] = False
+    elif change in ("foreign-projection", "invalid-state", "altered-profile"):
+        if change == "altered-profile":
+            history = checkpoint["training_handoff"]
+            history["source_profile_sha256"] = "a" * 64
+            from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+            history["content_sha256"] = admission.norm_content_adjudication_sha256(
+                {k: v for k, v in history.items() if k != "content_sha256"})
+            checkpoint["training_handoff_sha256"] = digest(history)
+        elif change == "foreign-projection":
+            checkpoint["model_state"]["formal.bias"] = [0.] * 8
+        else:
+            checkpoint["model_state"]["source.weight"].pop()
+        for producer in rankings.values():
+            producer["checkpoint_sha256"] = digest(checkpoint)
+            producer["historical_training_handoff_sha256"] = checkpoint["training_handoff_sha256"]
+    elif change == "foreign-checkpoint":
+        for producer in rankings.values():
+            producer["checkpoint_sha256"] = "b" * 64
+    elif change == "no-joint":
+        del rankings["joint"]
+
+    options = dict(joint_checkpoint=checkpoint, expected_joint_checkpoint_sha256=digest(checkpoint))
+    if change == "unselected":
+        options.clear()
+    elif change == "missing-pin":
+        del options["expected_joint_checkpoint_sha256"]
+    elif change == "missing-content":
+        del options["joint_checkpoint"]
+    if change != "missing-evidence":
+        options.update(eligibility_evidence=evidence, expected_eligibility_evidence_sha256=digest(evidence))
+    if change == "all":
+        options.update(random_order_checkpoint=checkpoint, expected_random_order_checkpoint_sha256=digest(checkpoint),
+                       replay_raw_cosine=True)
+
+    calls = []
+    restore = retrieval._restore_reviewed
+
+    def observed(*args, **kwargs):
+        runtime, model = restore(*args, **kwargs)
+        forward = model.forward
+
+        def project(source, formal):
+            assert not torch.is_grad_enabled()
+            assert source.shape == (1, 384) and formal.shape == (4, 384)
+            assert source.dtype == formal.dtype == torch.float32
+            assert source.device.type == formal.device.type == "cpu"
+            calls.append(len(formal))
+            result = forward(source, formal)
+            if change == "late-checkpoint":
+                checkpoint["progress"]["optimizer_steps"] += 1
+            if change == "late-state":
+                model.source.bias.zero_()
+            return result
+
+        monkeypatch.setattr(model, "forward", project)
+        return runtime, model
+
+    monkeypatch.setattr(retrieval, "_restore_reviewed", observed)
+
+    def score():
+        return _score_v4_fixed_comparison(rankings, refs, bank, ranking_depth=depth,
+            current_index_handoff=index, expected_current_index_handoff_sha256=digest(index), **options)
+
+    if change not in {"all", "depth-four", "abstained", "unselected"}:
+        with pytest.raises(ValueError):
+            score()
+        if change in {"lower-pair", "last-bit", "uniform-mixture", "context-roundoff",
+                      "late-checkpoint", "late-state", "foreign-projection"}:
+            assert calls == [4]
+        return
+    rng = torch.get_rng_state().clone()
+    report = score()
+    assert torch.equal(torch.get_rng_state(), rng)
+    assert not report["producer_authenticity_verified"] and not report["legal_admission_or_proof_authority"]
+    if change == "unselected":
+        assert calls == [] and "joint_projection_replay" not in report
+        return
+    assert report["input_commitments"]["joint_checkpoint"] == digest(checkpoint)
+    replay = report["joint_projection_replay"]
+    assert replay["optimizer_steps"] == 3
+    assert replay["queries_recomputed"] == len(calls)
+    assert replay["eligible_pairs_recomputed"] == sum(calls)
+    assert replay["history_requalified"] is False
+    assert calls == ([] if change == "abstained" else [4])
+    if change == "all":
+        assert report["raw_cosine_replay"]["queries_recomputed"] == 1 and report["random_order_replayed"]
 
 
 @pytest.fixture(scope="module")
