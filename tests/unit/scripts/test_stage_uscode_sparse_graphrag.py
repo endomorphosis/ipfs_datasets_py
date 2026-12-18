@@ -392,7 +392,8 @@ def test_wire_reissue_stage_plan_is_eight_pinned_controls_and_has_no_mutation(cl
     assert receipt["staged_diff_digest"] == plan["staged_diff_digest"]
     assert receipt["upload_file_count"] == 8
     assert receipt["admitted"] is False
-    assert receipt["plan"]["wire_reissue"] == plan["wire_reissue"]
+    assert receipt["plan"] == plan
+    cli.assert_safe_stage_plan(receipt["plan"])
     altered = {**plan, "wire_reissue": {**plan["wire_reissue"], "retained_descriptor_sha256": "0" * 64}}
     with pytest.raises(cli.StageSafetyError, match="plan commitment"):
         cli.build_dry_run_receipt(altered)

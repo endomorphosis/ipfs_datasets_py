@@ -781,8 +781,7 @@ def build_dry_run_receipt(plan: Mapping[str, Any]) -> dict[str, Any]:
     if "wire_reissue" in plan:
         receipt["admitted"] = False
         receipt["stage_profile"] = plan["stage_profile"]
-        for key in ("stage_profile", "wire_reissue"):
-            receipt["plan"][key] = plan[key]
+        receipt["plan"] = json.loads(canonical_json_bytes(plan))
         receipt["next_operator_actions"] = [
             "Review the eight-file plan and pinned parent revision",
             "Verify an immutable staged candidate through the remote viewer canary",
