@@ -202,6 +202,40 @@ def _initial_metrics(saved, parameters_sha, training_reports, heldout_reports):
         "effective_feature_panel": reference._feature_panel(values, mask)}
 
 
+def _heldout_group_coverage(inference, checkpoint, descriptor, domain, heldout, source_rows):
+    if inference.get("domain_id") != domain or inference.get("checkpoint_sha256") != descriptor["sha256"]:
+        raise ValueError("heldout inference differs from the frozen domain or checkpoint")
+    for field, width in (("latent", checkpoint["report"]["latent_width"]),
+                         ("reconstructed_features", len(checkpoint["space"]["columns"]))):
+        matrix = inference.get(field)
+        if (type(matrix) is not list or len(matrix) != len(heldout)
+                or any(type(row) is not list or len(row) != width for row in matrix)):
+            raise ValueError("heldout inference matrix differs from the complete source population or checkpoint width")
+
+    trained = checkpoint["space"]["projections"]
+    ready = {(index, target["projection_id"]) for index, report in enumerate(heldout)
+             for target in report["projections"] if target["ready_for_training"]}
+    expected = {key for key in ready if key[1] in trained}
+    observed, untrained, _ = coverage_audit._numeric_coverage(inference.get("coverage"), heldout)
+    if ({key for key, _, _ in observed} != expected
+            or set(untrained) != {name for _, name in ready - expected}):
+        raise ValueError("heldout projection coverage differs from the complete trained projection roster")
+    if {key[0] for key, row, _ in observed if row["has_coverage"]} != set(range(len(heldout))):
+        raise ValueError("heldout projection coverage requires a covered projection for every source")
+
+    groups = {}
+    for source in source_rows:
+        group = groups.setdefault(source["group_id"], {"source_count": 0, "covered_projection_count": 0,
+            "zero_known_projection_count": 0, "untrained_projection_count": 0})
+        group["source_count"] += 1
+    for (index, _), row, _ in observed:
+        field = "covered_projection_count" if row["has_coverage"] else "zero_known_projection_count"
+        groups[source_rows[index]["group_id"]][field] += 1
+    for index, _ in ready - expected:
+        groups[source_rows[index]["group_id"]]["untrained_projection_count"] += 1
+    return groups
+
+
 def evaluate(directory, expected_sha256):
     import torch
     torch.set_num_threads(1)
@@ -217,6 +251,15 @@ def evaluate(directory, expected_sha256):
         heldout = panel.prepare_partition(domain, "test")
         preparation_seconds = time.perf_counter() - started
         _write(directory / domain / "heldout-targets.json", heldout)
+        source_rows = panel.rows(domain, "test")
+        if (not source_rows or len(source_rows) != len(heldout)
+                or len({row["source_id"] for row in source_rows}) != len(source_rows)
+                or len({report["source_digest"] for report in heldout}) != len(heldout)):
+            raise ValueError("heldout target preparation differs from the complete source population")
+        heldout_groups = {}
+        for source, target in zip(source_rows, heldout, strict=True):
+            heldout_groups.setdefault(source["group_id"], []).append(
+                {"source_id": source["source_id"], "source_digest": target["source_digest"]})
         training = _read(directory / domain / "development.json")
         domain_fits = [row for row in fits if row["domain_id"] == domain]
         saved, _ = reference._read(next(row["descriptor"] for row in domain_fits if row["backend"] == "reference"))
@@ -226,14 +269,19 @@ def evaluate(directory, expected_sha256):
         audit_inference = audit_training = None
         for fit_row in domain_fits:
             _, _, infer = _backend(fit_row["backend"])
-            before = Path(fit_row["descriptor"]["path"]).read_bytes()
+            descriptor = fit_row["descriptor"]
+            checkpoint_path = Path(descriptor["path"])
+            before = checkpoint_path.read_bytes()
+            if _sha(before) != descriptor["sha256"]:
+                raise ValueError("frozen head changed before heldout inference")
             started = time.perf_counter()
-            inference = infer(fit_row["descriptor"], heldout)
+            inference = infer(descriptor, heldout)
             elapsed = time.perf_counter() - started
-            if before != Path(fit_row["descriptor"]["path"]).read_bytes():
+            if before != checkpoint_path.read_bytes():
                 raise ValueError("inference changed checkpoint")
             output_path = directory / domain / f"{fit_row['backend']}-{fit_row['seed']}-heldout.json"
             _write(output_path, inference)
+            group_coverage = _heldout_group_coverage(inference, json.loads(before), descriptor, domain, heldout, source_rows)
             # Retain exact comparisons of ordered outputs and coverage without
             # keeping every full inference result in memory for the later join.
             numerics_by_seed.setdefault(fit_row["seed"], {})[fit_row["backend"]] = {
@@ -244,6 +292,7 @@ def evaluate(directory, expected_sha256):
                 "objective": inference["objective"], "families": inference["families"],
                 "projections": inference["projections"], "inference_seconds": elapsed,
                 "inference_seconds_per_span": elapsed / len(heldout),
+                "heldout_group_coverage": group_coverage,
                 "regressed_families_against_initializer": sorted(f for f, loss in inference["families"].items()
                     if loss > initial["families"][f] + 1e-12),
                 "objective_improved_against_initializer": inference["objective"] < initial["objective"] - 1e-12})
@@ -266,7 +315,8 @@ def evaluate(directory, expected_sha256):
             required_profiles=[], numerical_training_report=audit_training, numerical_heldout_report=audit_inference)
         _write(directory / domain / "coverage.json", audit)
         results[domain] = {"training_samples": len(training["train"]), "tuning_samples": len(training["validation"]),
-            "heldout_samples": len(heldout), "heldout_independent_compositional_groups": 4,
+            "heldout_samples": len(heldout), "heldout_independent_compositional_groups": len(heldout_groups),
+            "heldout_groups": heldout_groups,
             "heldout_target_preparation_seconds": preparation_seconds, "initial": initial, "outcomes": outcomes,
             "training_wall_seconds": timings, "mean_training_rows_per_second": throughput,
             "wall_ratio_reference_over_prepared": statistics.mean(timings["reference"]) / statistics.mean(timings["prepared"]),

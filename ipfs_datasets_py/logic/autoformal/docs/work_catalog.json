@@ -11699,7 +11699,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-18T10:49:20+00:00",
+  "last_updated_at_utc": "2026-12-18T13:10:46+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41846,6 +41846,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Rechecked 2,792 global and section-specific location scores for 349 training observations. All six identical-word substitutions incurred the full location penalty. Verified 16 public cache files and offline replay. Remaining 928 questions unresolved. No independent legal acceptance or held-out result.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 722,
+      "id": "ipfs-uscode-proof-styles-20261218-v2",
+      "observed_bytes": 5804,
+      "observed_sha256": "6f9e399c248239ff2d01206936bcd6e23fbeec5d2b77a18b11af54650b81b409",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/proof-styles-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Rechecked 60 prior TRAIN passages with fresh temporal evidence. Six Lean builds and 762 empty axiom reports across 247 names. 4,792 distinct local test cases on the tested child. No added source coverage, semantic acceptance or model promotion.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

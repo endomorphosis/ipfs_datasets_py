@@ -1102,6 +1102,62 @@ def test_nondeadline_later_than_words_preserve_the_ordinary_surface():
     assert result.text == "Agency must archive the no later than 10 days guidance."
 
 
+@pytest.mark.parametrize("deadline", [
+    "no_later_than_the_deadline",
+    "not_later_than_approximately_10_days",
+    "no_later_than_2026-01-01",
+])
+def test_reparse_never_returns_the_unqualified_rule_after_cutting_an_unsupported_deadline(deadline):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "officer", "file", "report_" + deadline)
+    other = CanonicalRule("P", "clerk", "retain", "copy")
+    realizer = SourceWithheldCanonicalDecompiler()
+    compiler = TypedDeonticCanonicalCompiler()
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("officer", "clerk"), actions=("file", "retain"), objects=("report", rule.object, "copy"),
+    )
+    output = realizer.decompile(_request(rule))
+    assert output.status is OperationStatus.SUCCESS
+    assert output.text == "Officer must file report " + deadline.replace("_", " ") + "."
+    for allow_partial in (False, True):
+        replay = compiler.compile(CompilerRequest(
+            output.text, "clipped-deadline-roundtrip", vocabulary, allow_explicit_partial=allow_partial,
+        ))
+        assert replay.status is OperationStatus.ABSTAINED
+        assert replay.canonical_ir is None
+        assert [issue.code for issue in replay.unsupported_semantics] == [
+            "typed_deontic.unrepresented_action_upper_bound",
+        ]
+
+    combined = realizer.decompile(_request(rule, other))
+    assert combined.status is OperationStatus.SUCCESS
+    partial = compiler.compile(CompilerRequest(
+        combined.text, "clipped-deadline-independent-rule", vocabulary, allow_explicit_partial=True,
+    ))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir is not None and partial.canonical_ir.rules == (other,)
+    assert [issue.code for issue in partial.unsupported_semantics] == [
+        "typed_deontic.unrepresented_action_upper_bound",
+    ]
+
+
+def test_later_than_inside_a_quoted_opaque_object_roundtrips_as_the_object():
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "officer", "file", '"no_later_than_about_10_days"_guidance')
+    output = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert output.status is OperationStatus.SUCCESS
+    assert output.text == 'Officer must file "no later than about 10 days" guidance.'
+    vocabulary = CanonicalAtomVocabulary(actors=("officer",), actions=("file",), objects=(rule.object,))
+    replay = TypedDeonticCanonicalCompiler().compile(CompilerRequest(
+        output.text, "quoted-deadline-language", vocabulary,
+    ))
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir is not None and replay.canonical_ir.rules == (rule,)
+    assert replay.unsupported_semantics == ()
+
+
 @pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
 @pytest.mark.parametrize("comparator", ["no", "not"])
 @pytest.mark.parametrize("unit", ["business", "calendar"])
@@ -1565,3 +1621,20 @@ def test_flat_decompiler_refuses_unrepresented_operator(calendar_profile, rule, 
     assert result.error.details["delimiter"] == delimiter
     assert result.text is None and result.text_cid is None and receipt is None
     assert result.request_cid == request.request_cid
+
+
+@pytest.mark.parametrize("atom", [
+    "within_10_days_excluding_applications", "within_10_days_of_filing_or_receipt",
+])
+def test_deadline_attachment_cannot_hide_in_a_controlled_atom(atom):
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import ExplicitQualifierCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", "file", "notice", temporal=(atom,))
+    source = "Clerk must file notice " + atom.replace("_", " ") + "."
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("file",), objects=("notice",), qualifiers=(atom,),
+    )
+    observed = ExplicitQualifierCanonicalCompiler().compile(CompilerRequest(source, "attachment", vocabulary))
+    assert observed.status is OperationStatus.ABSTAINED and observed.canonical_ir is None
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.ABSTAINED and rendered.text is None

@@ -1,5 +1,9 @@
 # Legal autoformalization
 
+[Compare shorter proofs for dated lists](docs/guides/uscode_source_coordinates.md#measuring-proof-length-for-dated-lists)
+by changing only the proof terms. Reuse the saved proposals and
+regenerate the source evidence in each worker checkout.
+
 [Check whether a restored response came from the correct passage](docs/guides/uscode_source_coordinates.md#score-the-exact-position-of-a-dated-response)
 with the offline proof companion and identical-word controls.
 
@@ -276,7 +280,10 @@ evidence. A caller can retain a lower evidence ceiling.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v8` and a result authority configuration digest matching the exact proof context. See [current acceptance rules](docs/HANDOFF.md#one-lean-version-observation-per-proof) and [the earlier v3 qualification](docs/HANDOFF.md#evidence610--current-lean-verifier-profile).
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v9`.
+The claim must cover the selected obligation's sources within the artifact.
+The result authority configuration digest must match the exact proof context.
+See [claim source checks](docs/HANDOFF.md#check-the-sources-of-a-cached-legal-claim) and [the earlier v3 qualification](docs/HANDOFF.md#evidence610--current-lean-verifier-profile).
 
 ## Checked proof feedback
 

@@ -102,16 +102,16 @@ visible. An absent legacy parser match is never converted to a match.
         receipt, proposal_receipt, source_text=source_text,
         document_text=document_text, rule_rows=rule_rows)
     document_text = source_text if document_text is None else document_text
-    modified = {start for start, _ in source_guards.day_count_modifier_spans(source_text)}
+    modified = {start: reason for start, _, reason in source_guards.unresolved_duration_spans(source_text)}
     requests = []
     for source_request in original["requests"]:
         surface = _deadline_surface(source_request, receipt, source_text, document_text)
-        modified_count = source_request["temporal_source"]["source_span"]["char_start"] in modified
+        modifier = modified.get(source_request["temporal_source"]["source_span"]["char_start"])
         if source_request["status"] == "excluded":
             status = "excluded"
         elif source_request["proposal_family"] != "not_later_than_after":
             status = "unsupported_family"
-        elif modified_count or surface is None or surface["source_unit"] not in {"day", "hour"}:
+        elif modifier or surface is None or surface["source_unit"] not in {"day", "hour"}:
             status = "unsupported_surface"
         elif surface["quantity"] > MAX_DEADLINE_TICKS:
             status = "unsupported_budget"
@@ -122,8 +122,8 @@ visible. An absent legacy parser match is never converted to a match.
                                "status", "reason_codes", "producer_pins"}}
         reasons = [reason for reason in source_request["reason_codes"] if reason not in {
             "only_until_event_property_supported", "all_meaning_fields_require_caller_declaration"}]
-        if modified_count and status == "unsupported_surface":
-            reasons.append(source_guards.DAY_COUNT_MODIFIER_UNREPRESENTED)
+        if modifier and status == "unsupported_surface":
+            reasons.append(modifier)
         else:
             reasons.append({
                 "excluded": "excluded_surface_cannot_be_declared",

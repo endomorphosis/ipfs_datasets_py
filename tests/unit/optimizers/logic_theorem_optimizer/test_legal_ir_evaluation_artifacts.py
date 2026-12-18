@@ -951,6 +951,59 @@ def test_reviewed_producer_bridge_public_heldout_revocation_after_callback_rejec
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("renew_during_callback", [False, True], ids=["same-reviews", "renewed-reviews"])
+def test_reviewed_heldout_keeps_selected_signed_meaning_reviews_through_callback(renew_during_callback):
+    from datetime import datetime, timedelta
+
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as helpers
+
+    helper, admission, current, rows, consumer_options = helpers.reviewed_public_mixed_consumer_case(
+        operation="heldout_evaluation")
+    original = helper.cloned(current)
+    selected_time = consumer_options["admission_inputs"]["at_time_utc"]
+    next_time = (datetime.fromisoformat(selected_time) + timedelta(seconds=1)).isoformat(
+        timespec="seconds").replace("+00:00", "Z")
+    if renew_during_callback:
+        for claim in current["reviews"]:
+            claim["expires_at_utc"] = next_time
+        helper.fixture.reviewed_resign_v2(current)
+    selected = helpers.reviewed_public_admission_inputs(helper.fixture, admission, current)
+    consumer_options.update(admission_inputs=selected,
+        expected_admission_inputs_sha256=_producer_consumer.reviewed_admission_inputs_sha256(selected))
+    binding = _producer_consumer.prepare_reviewed_source_span_consumer_binding_v3(rows, **consumer_options)
+    assert binding.receipt()["status"] == "ready"
+    options = _producer_bridge_options((binding, rows, consumer_options, None))
+    options["allow_heldout_evaluation"] = True
+    expired_or_current = admission.assess_reviewed_norm_admission_v3(**{**selected, "at_time_utc": next_time})
+    assert expired_or_current["semantic_use_eligible"] is not renew_during_callback
+    if renew_during_callback:
+        for claim in original["reviews"]:
+            claim["review_id"] += "-renewed"
+            claim["issued_at_utc"] = next_time
+        helper.fixture.reviewed_resign_v2(original)
+    following = helpers.reviewed_public_admission_inputs(helper.fixture, admission, original)
+    following["at_time_utc"] = next_time
+    assert admission.assess_reviewed_norm_admission_v3(**following)["semantic_use_eligible"] is True
+    assert (selected["expected_reviews_sha256"] != following["expected_reviews_sha256"]) is renew_during_callback
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        selected.clear()
+        selected.update(following)
+        return _producer_exact_outputs(rows)
+
+    if renew_during_callback:
+        with pytest.raises(ValueError, match="signed heldout review set changed"):
+            _producer_evaluate(options, producer)
+    else:
+        payload = _producer_payload(_producer_evaluate(options, producer))
+        assert payload["configuration"]["operation"] == "heldout_evaluation"
+        assert payload["admission_before"]["evaluation_gold_mask"] == payload["admission_after"]["evaluation_gold_mask"] == 0
+        assert payload["admission_before"]["admission_inputs_sha256"] != payload["admission_after"]["admission_inputs_sha256"]
+    assert len(calls) == 1
+
+
 def test_reviewed_producer_bridge_public_heldout_frozen_split_change_after_callback_is_refused():
     _, _, _, _, rows, _, options = _producer_public_heldout_case()
     calls = []
@@ -6413,12 +6466,23 @@ def test_reviewed_source_only_retention_keeps_returned_all_error_outputs():
     assert report["after_outcome_counts"]["error"] == len(rows)
 
 
+def _reidentify_heldout_expression(payload):
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
+
+    alias = deepcopy(payload)
+    del alias["content_digest"]
+    alias["expression_id"] = "heldout:new-expression"
+    alias["root"]["node_id"] = "heldout:new-root"
+    alias["signature"]["signature_id"] = "heldout:new-signature"
+    return TypedExpression.from_dict(alias).to_dict()
+
+
 @pytest.mark.parametrize("encoding", [
     "typed-expression", "full-canonical-ir", "nested-expression", "annotated-expression",
     "digest-omitted-expression", "unrelated-digest-omitted-expression", "unrelated-json",
     "annotated-envelope", "annotated-root", "unrelated-annotated-envelope",
     "typed-content-digest", "embedded-digest", "wrong-digest", "unrelated-digest",
-    "shared-quote-annotated-expression", "shared-quote-unrelated-annotation",
+    "shared-quote-annotated-expression", "shared-quote-unrelated-annotation", "reidentified-expression",
 ])
 def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, encoding):
     import json
@@ -6426,7 +6490,10 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
 
     _, original, populations, _, _ = _rich_v3_heldout_case()
     reference = original["rows"][2]["canonical_ir"]
-    if encoding == "typed-content-digest":
+    if encoding == "reidentified-expression":
+        payload = _reidentify_heldout_expression(reference["typed_expression"])
+        assert payload["content_digest"] != reference["typed_expression"]["content_digest"]
+    elif encoding == "typed-content-digest":
         payload = reference["typed_expression"]["content_digest"]
     elif encoding in ("embedded-digest", "unrelated-digest"):
         source = (populations["train"][2]["canonical_ir"] if encoding == "unrelated-digest" else reference)
@@ -6564,7 +6631,7 @@ def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards(reviewed_rich_JSO
 
 
 @pytest.mark.parametrize("encoding", ["direct", "nested", "annotated", "digest-omitted-expression",
-                                      "wrong-digest", "embedded-digest", "unrelated"])
+                                      "wrong-digest", "embedded-digest", "unrelated", "reidentified-expression"])
 def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_scoring(
         reviewed_aggregate_rich_retention_artifacts, monkeypatch, encoding):
     import json
@@ -6572,7 +6639,9 @@ def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_sco
 
     fixture = reviewed_aggregate_rich_retention_artifacts
     target = deepcopy(fixture["rows"][2]["canonical_ir"]["typed_expression"])
-    if encoding == "digest-omitted-expression":
+    if encoding == "reidentified-expression":
+        target = _reidentify_heldout_expression(target)
+    elif encoding == "digest-omitted-expression":
         del target["content_digest"]
     elif encoding == "wrong-digest":
         target["content_digest"] = "f" * 64
@@ -6636,14 +6705,43 @@ def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards_for_scalar_ids(
     assert (TypedExpression.from_dict(payload).to_dict() == target) is (encoding != "different-id")
     context = {"note": json.dumps(payload) if encoding == "annotation" else payload}
     original = deepcopy(context)
-    if encoding == "different-id":
+    with pytest.raises(ValueError, match="query target subtree"):
         structured._screen_reviewed_heldout_context(context,
             heldout_evaluation=heldout, reference_rows=references)
-    else:
-        with pytest.raises(ValueError, match="query target subtree"):
-            structured._screen_reviewed_heldout_context(context,
-                heldout_evaluation=heldout, reference_rows=references)
     assert context == original
+
+
+@pytest.mark.parametrize("change", ["alpha-alias", "ordered-roles", "quantifier"])
+def test_reviewed_heldout_screen_matches_alpha_aliases_and_keeps_distinct_readings(
+        reviewed_rich_JSON_screen_inputs, change):
+    from ipfs_datasets_py.logic.syntax_core import ast
+    from ipfs_datasets_py.logic.syntax_core.signatures import INDIVIDUAL_SORT, many_sorted_fol_signature
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    heldout, reference_rows = reviewed_rich_JSON_screen_inputs
+    references = deepcopy(reference_rows)
+    sort = INDIVIDUAL_SORT
+    signature = many_sorted_fol_signature("test:send", sorts=(sort,), predicates=(("Assign", (sort, sort)),))
+
+    def expression(identity, names, *, swap=False, exists=False):
+        arguments = tuple(ast.mk_variable(f"{identity}:{name}", name, sort) for name in names)
+        atom = ast.mk_predicate(f"{identity}:assign", "Assign", arguments[::-1] if swap else arguments)
+        build = ast.mk_exists if exists else ast.mk_forall
+        root = build(f"{identity}:bind", [ast.Binder(name, sort) for name in names], atom)
+        return ast.TypedExpression(identity, root, signature).to_dict()
+
+    target = expression("test:target", ("actor", "recipient"))
+    references[-1]["canonical_ir"]["typed_expression"] = target
+    candidate = expression("test:example", ("sender", "receiver"),
+                           swap=change == "ordered-roles", exists=change == "quantifier")
+    assert candidate["content_digest"] != target["content_digest"]
+    if change == "alpha-alias":
+        with pytest.raises(ValueError, match="query target subtree"):
+            structured._screen_reviewed_heldout_context(candidate,
+                heldout_evaluation=heldout, reference_rows=references)
+    else:
+        structured._screen_reviewed_heldout_context(candidate,
+            heldout_evaluation=heldout, reference_rows=references)
 
 
 @pytest.mark.parametrize("wrapper, refused", [

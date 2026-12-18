@@ -85,7 +85,10 @@ def test_repeat_evaluation_cannot_overwrite_exposed_holdouts(tmp_path, monkeypat
         api.evaluate(tmp_path, "previous-freeze")
 
 
-@pytest.mark.parametrize("different_field", [None, "projections", "coverage", "latent", "reconstructed_features"])
+@pytest.mark.parametrize("different_field", [
+    None, "projections", "coverage", "latent", "reconstructed_features",
+    "both-short", "both-missing-projection", "both-uncovered", "wrong-checkpoint",
+])
 def test_heldout_backend_parity_checks_detail_beneath_equal_family_scores(
         tmp_path, monkeypatch, different_field):
     domain, seed = "legal_ir", 1729
@@ -95,18 +98,25 @@ def test_heldout_backend_parity_checks_detail_beneath_equal_family_scores(
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(set_num_threads=lambda _: None))
     monkeypatch.setattr(api, "_guard", lambda _: {})
 
-    heldout = [{"requested_families": [family]}, {"requested_families": [family]}]
+    source_rows = [{"source_id": "fixture:a", "group_id": "fixture:group-a"},
+                   {"source_id": "fixture:b", "group_id": "fixture:group-b"}]
+    heldout = [{"requested_families": [family], "source_digest": api.panel.digest(source["source_id"]),
+                "projections": [{"projection_id": name, "ready_for_training": True} for name in names]}
+               for source, names in zip(source_rows, ("ab", "abc"), strict=True)]
     monkeypatch.setattr(api.panel, "prepare_partition", lambda *_: heldout)
+    monkeypatch.setattr(api.panel, "rows", lambda *_: source_rows)
     api._write(tmp_path / domain / "development.json", {"train": [], "validation": []})
     template = {
         "domain_id": domain,
         "objective": 0.25,
         "families": {family: 0.25},
         "projections": {"a": {"mse": 0.125, "cosine_loss": 0.0, "rows": 2},
-                        "b": {"mse": 0.375, "cosine_loss": 0.0, "rows": 2}},
-        "coverage": {"projections": [{"row": 0, "projection_id": "a", "known_atoms": 1,
-                                     "unknown_atoms": 0, "has_coverage": True}],
-                     "untrained_projection_ids": []},
+                        "b": {"mse": 0.375, "cosine_loss": 0.0, "rows": 1}},
+        "coverage": {"projections": [
+            {"row": index, "projection_id": name, "known_atoms": int(covered),
+             "unknown_atoms": int(not covered), "has_coverage": covered}
+            for index, name, covered in ((0, "a", True), (0, "b", True), (1, "a", True), (1, "b", False))
+        ], "untrained_projection_ids": ["c"]},
         "latent": [[0.125], [0.375]],
         "reconstructed_features": [[0.25, 0.75], [0.75, 0.25]],
     }
@@ -115,9 +125,10 @@ def test_heldout_backend_parity_checks_detail_beneath_equal_family_scores(
     for backend in ("reference", "prepared"):
         path = tmp_path / f"{backend}-head.json"
         saved = {
-            "space": {"domain_id": domain}, "parameters": [],
+            "space": {"domain_id": domain, "projections": {"a": {}, "b": {}}, "columns": [["a", "x"], ["b", "y"]]},
+            "parameters": [],
             "report": {"settings": {"seed": seed}, "trained_logic_families": [family],
-                       "initial_parameters_sha256": "fixture"},
+                       "initial_parameters_sha256": "fixture", "latent_width": 1},
         }
         api._write(path, saved)
         descriptor = {"path": str(path), "sha256": api._sha(path.read_bytes())}
@@ -130,7 +141,8 @@ def test_heldout_backend_parity_checks_detail_beneath_equal_family_scores(
     def infer(backend, descriptor, reports_to_score):
         assert reports_to_score is heldout
         report = reports[backend]
-        assert report["checkpoint_sha256"] == descriptor["sha256"]
+        if different_field != "wrong-checkpoint":
+            assert report["checkpoint_sha256"] == descriptor["sha256"]
         return report
 
     prepared = reports["prepared"]
@@ -138,9 +150,21 @@ def test_heldout_backend_parity_checks_detail_beneath_equal_family_scores(
         a, b = prepared["projections"].values()
         a["mse"], b["mse"] = b["mse"], a["mse"]
     elif different_field == "coverage":
-        prepared["coverage"]["projections"][0]["row"] = 1
-    elif different_field is not None:
+        prepared["coverage"]["projections"][0]["unknown_atoms"] = 1
+    elif different_field in ("latent", "reconstructed_features"):
         prepared[different_field].reverse()
+    elif different_field == "both-short":
+        for report in reports.values():
+            report["latent"].pop()
+            report["reconstructed_features"].pop()
+    elif different_field == "both-missing-projection":
+        for report in reports.values():
+            report["coverage"]["projections"].pop()
+    elif different_field == "both-uncovered":
+        for report in reports.values():
+            report["coverage"]["projections"][2].update(known_atoms=0, unknown_atoms=1, has_coverage=False)
+    elif different_field == "wrong-checkpoint":
+        prepared["checkpoint_sha256"] = "0" * 64
 
     def load_head(descriptor):
         return api._read(Path(descriptor["path"])), []
@@ -160,9 +184,28 @@ def test_heldout_backend_parity_checks_detail_beneath_equal_family_scores(
     freeze = _freeze(tmp_path, fits)
 
     if different_field is None:
-        report = api.evaluate(tmp_path, freeze)
-        assert report["results"][domain]["heldout_samples"] == len(heldout)
+        report = api.evaluate(tmp_path, freeze)["results"][domain]
+        assert report["heldout_samples"] == len(heldout)
+        assert report["heldout_independent_compositional_groups"] == len(source_rows)
+        assert report["heldout_groups"] == {
+            source["group_id"]: [{"source_id": source["source_id"], "source_digest": target["source_digest"]}]
+            for source, target in zip(source_rows, heldout, strict=True)
+        }
+        for outcome in report["outcomes"]:
+            assert outcome["heldout_group_coverage"] == {
+                "fixture:group-a": {"source_count": 1, "covered_projection_count": 2,
+                                    "zero_known_projection_count": 0, "untrained_projection_count": 0},
+                "fixture:group-b": {"source_count": 1, "covered_projection_count": 1,
+                                    "zero_known_projection_count": 1, "untrained_projection_count": 1},
+            }
         assert (tmp_path / "report.json").is_file()
+    elif different_field in ("both-short", "both-missing-projection", "both-uncovered", "wrong-checkpoint"):
+        with pytest.raises(ValueError, match="heldout (inference|projection coverage)"):
+            api.evaluate(tmp_path, freeze)
+        assert not (tmp_path / "report.json").exists()
+        expected_retained = "prepared" if different_field == "wrong-checkpoint" else "reference"
+        assert api._read(tmp_path / domain / f"{expected_retained}-{seed}-heldout.json") == reports[expected_retained]
+        return
     else:
         with pytest.raises(ValueError, match=f"heldout numerical parity failed: {different_field}"):
             api.evaluate(tmp_path, freeze)

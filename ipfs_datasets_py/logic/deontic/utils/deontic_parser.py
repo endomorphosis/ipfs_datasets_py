@@ -20,10 +20,12 @@ from ipfs_datasets_py.logic.deontic.ir import (
     extract_purpose_adjunct_details,
     action_upper_bound_is_unrepresented,
     approval_requirement_span,
-    day_count_modifier_unresolved,
+    duration_blockers,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
-    DAY_COUNT_MODIFIER_UNREPRESENTED,
+    DURATION_UNIT as _DURATION_UNIT,
+    WITHIN_EVENT_PATTERN,
+    unresolved_duration_details,
     day_count_modifier_details,
     SPELLED_SMALL_NUMBER as _SPELLED_SMALL,
     SUBJECT_EXCEPTION_UNREPRESENTED,
@@ -155,7 +157,6 @@ _HIERARCHY_HEADER_RE = re.compile(
 _ENUM_LABEL_RE = re.compile(r"\(([A-Za-z0-9]+)\)")
 # Spelled durations are source text, not invented numerals. A digit duration
 # still has to be followed by its unit. Bare "within this Union" is not a duration.
-_DURATION_UNIT = r"(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?|hours?)"
 _SPELLED_DURATION = rf"(?:{_SPELLED_SMALL})\s+{_DURATION_UNIT}"
 _DIGIT_DURATION = rf"\d+\s+{_DURATION_UNIT}"
 _CALENDAR_MONTH = (
@@ -483,6 +484,7 @@ _CONSULTATION_TARGET_WORD = (
     r"[A-Za-z][A-Za-z0-9'’\-]*"
 )
 _TEMPORAL_PATTERNS = [
+    ("deadline", "within_duration", WITHIN_EVENT_PATTERN),
     (
         "deadline",
         "by_date",
@@ -6644,11 +6646,11 @@ def score_scaffold_quality(element: Dict[str, Any]) -> Dict[str, Any]:
         warnings.append(PURPOSE_ADJUNCT_UNREPRESENTED)
     if norm_type in {"obligation", "permission", "prohibition"} and subject_exception_spans(element.get("text")):
         warnings.append(SUBJECT_EXCEPTION_UNREPRESENTED)
-    if norm_type in {"obligation", "permission", "prohibition"} and day_count_modifier_unresolved(
-        element.get("text"), element.get("support_span"), element.get("field_spans"),
-        element.get("temporal_constraint_details"),
-    ):
-        warnings.append(DAY_COUNT_MODIFIER_UNREPRESENTED)
+    if norm_type in {"obligation", "permission", "prohibition"}:
+        warnings.extend(duration_blockers(
+            element.get("text"), element.get("support_span"), element.get("field_spans"),
+            element.get("temporal_constraint_details"),
+        ))
 
     if norm_type != "purpose" and len(re.findall(r"[A-Za-z][A-Za-z0-9'’\-]*", action_text)) > 18:
         warnings.append("overlong_action_span")
@@ -7047,7 +7049,11 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
             if temporal_kind in {"not_later_than", "no_later_than"}:
                 value = " ".join(value.split())
             anchor = ""
-            if " after " in value:
+            event = match.groupdict().get("within_event")
+            if event:
+                value = " ".join(value.split())
+                anchor = event.lower()
+            elif " after " in value:
                 value_part, anchor_part = value.split(" after ", 1)
                 anchor = anchor_part.strip()
                 value = f"{value_part.strip()} after {anchor}"
@@ -7071,14 +7077,14 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
                     "value": display,
                     "anchor": anchor,
                     **normalize_temporal_value(value),
+                    **({"anchor_event": anchor} if event else {}),
                     "raw_text": raw_text,
                     "normalized_text": display,
                     "span": [match.start(), match.end()],
                 }
             )
-    # A qualified day count must never also appear as an unqualified
-    # duration. Preserve the complete observation, including its literal cue.
-    modifiers = day_count_modifier_details(sentence)
+    # Do not expose a bare amount alongside an unresolved duration.
+    modifiers = unresolved_duration_details(sentence)
     if modifiers:
         # An "at least" submatch in "for at least" is also part of the
         # modified count. Keep independent date and anchor observations.
@@ -7092,15 +7098,15 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
         for item in modifiers:
             start, end = item["span"]
             raw = sentence[start:end]
-            anchor = sentence[slice(*item["anchor_span"])] if item["anchor_span"] else ""
+            anchor = sentence[slice(*item["anchor_span"])] if item.get("anchor_span") else ""
+            field = "exclusion" if "exclusion_span" in item else "attachment"
             details.append({
                 "type": "duration" if re.match(r"for\s", raw, re.IGNORECASE) else "deadline",
-                "temporal_kind": "unsupported_day_count_modifier",
                 "value": raw.lower(), "normalized_text": raw.lower(), "raw_text": raw,
                 "quantity": None, "unit": "", "calendar": "", "anchor": anchor,
                 "anchor_event": anchor, "direction": "",
                 "duration_raw_text": sentence[slice(*item["duration_span"])],
-                "exclusion_raw_text": sentence[slice(*item["exclusion_span"])],
+                f"{field}_raw_text": sentence[slice(*item[f"{field}_span"])],
                 **item,
             })
     containers: List[Dict[str, Any]] = []

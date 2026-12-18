@@ -444,6 +444,19 @@ def _binding_authority_matches_context(
     return binding["result"]["authority"].get("configuration_digest") == stable_digest(context)
 
 
+def _claim_covers_obligation_sources(
+    binding: Mapping[str, Any], artifact: FormalizationArtifact, obligation_id: str,
+) -> bool:
+    """A claim can name additional context, but only from this artifact."""
+    refs = set(binding["claim"].get("source_refs", ()))
+    if not refs or not refs.issubset(source.ref_id for source in artifact.source_map.sources):
+        return False
+    return any(
+        item.obligation_id == obligation_id and refs.issuperset(item.source_refs)
+        for item in artifact.proof_obligations
+    )
+
+
 def _validate_proof_binding(
     artifact: FormalizationArtifact,
     receipt: ProofReceipt,
@@ -489,6 +502,12 @@ def _validate_proof_binding(
     obligations = {item.obligation_id: item for item in artifact.proof_obligations}
     if receipt.obligation_id not in obligations:
         raise LegalProofIntegrityError("proved obligation is not declared by the artifact")
+    # Preserve historical chains for inspection. Current use checks the
+    # claim separately from the source refs on the individual obligations.
+    if not retain_archived_profile and not _claim_covers_obligation_sources(
+        binding, artifact, receipt.obligation_id,
+    ):
+        raise LegalProofIntegrityError("claim sources do not match the artifact and selected obligation")
     for item in claim.obligations:
         if (item.obligation_id not in obligations
                 or _canonical_bytes(item.to_dict()) != _canonical_bytes(obligations[item.obligation_id].to_dict())):
@@ -758,11 +777,13 @@ class LegalProofRecord:
         if expected_context is None:
             raise LegalProofCacheError("proof reuse requires an explicit expected_context")
         context = _proof_context(expected_context)
+        artifact = self.formalization_artifact()
         bindings = {item["receipt_digest"]: item for item in self.proof_bindings}
         matches = tuple(receipt for receipt in headers
                         if (obligation_id is None or receipt.obligation_id == obligation_id)
                         and _verification_profile(bindings[receipt.digest]["context"]) == _CURRENT_LEAN_VERIFICATION_PROFILE
                         and _binding_authority_matches_context(bindings[receipt.digest], context)
+                        and _claim_covers_obligation_sources(bindings[receipt.digest], artifact, receipt.obligation_id)
                         and _canonical_bytes(_json_ready(bindings[receipt.digest]["context"])) == _canonical_bytes(context))
         if not matches:
             raise LegalProofIntegrityError("no proved obligation matches the expected reuse context")
@@ -775,21 +796,22 @@ class LegalProofRecord:
         """Project complete contexts from an already verified bound record."""
         from ..common.duckdb_proof_store import LEGAL_FORMAL_OBLIGATION_COVERAGE
 
-        required = {obligation.obligation_id for obligation in self.formalization_artifact().proof_obligations}
+        artifact = self.formalization_artifact()
+        required = {obligation.obligation_id for obligation in artifact.proof_obligations}
         obligation_by_receipt = {receipt.digest: receipt.obligation_id for receipt in self._theorem_receipt_headers()}
         coverage: dict[bytes, set[str]] = {}
         for binding in self.proof_bindings:
             context = _json_ready(binding["context"])
-            if (_verification_profile(context) != _CURRENT_LEAN_VERIFICATION_PROFILE
+            obligation_id = obligation_by_receipt[binding["receipt_digest"]]
+            if (not _claim_covers_obligation_sources(binding, artifact, obligation_id)
+                    or _verification_profile(context) != _CURRENT_LEAN_VERIFICATION_PROFILE
                     or not _context_has_digest_pins(context)
                     or not _binding_authority_matches_context(binding, context)):
                 continue
             # The declaration and proposition are checked per receipt. All
             # other context identities must agree for their proofs to combine.
             del context["expected_declaration"], context["expected_proposition"]
-            coverage.setdefault(_canonical_bytes(context), set()).add(
-                obligation_by_receipt[binding["receipt_digest"]]
-            )
+            coverage.setdefault(_canonical_bytes(context), set()).add(obligation_id)
         complete_contexts = [
             json.loads(context) for context, covered in sorted(coverage.items())
             if required and required <= covered

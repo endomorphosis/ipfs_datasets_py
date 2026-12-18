@@ -1517,7 +1517,8 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
 
     Default hparam_selection never relabels heldout/training use. Explicit
     allow_heldout_evaluation requires the consumer's frozen complete-component
-    heldout receipt. The source-only purpose requires empty context. The rich
+    heldout receipt. Its selected signed review set must cover the callback at
+    both entry and exit. The source-only purpose requires empty context. The rich
     purpose requires complete, disjoint, revalidated TRAIN examples and an
     explicit live caller policy. Producer
     arguments contain detached id/source_text/context, never reviewed targets.
@@ -1556,7 +1557,7 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_consumer_binding import (
         REVIEWED_HELDOUT_CONTEXT_PURPOSE, REVIEWED_HELDOUT_PURPOSE, REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE,
-        _consume_reviewed_source_span_binding, _reviewed_binding_version,
+        _consume_reviewed_source_span_binding, _reviewed_binding_version, _reviewed_snapshot,
         _validate_reviewed_source_span_consumer_binding,
     )
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
@@ -1652,8 +1653,14 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     before, latest_assessed_at = _validate_reviewed_source_span_consumer_binding(binding, rows, **binding_inputs)
     require(before["operation"] == operation and before["status"] == "ready",
             "ready reviewed binding for the explicit operation required; no relabelling")
-    heldout = None
+    def replayed_review_set(receipt):
+        admitted, digest = _reviewed_snapshot(admission_inputs)
+        require(digest == receipt["admission_inputs_sha256"], "heldout review inputs changed after replay")
+        return admitted["expected_reviews_sha256"]
+
+    heldout = selected_review_set = None
     if allow_heldout_evaluation:
+        selected_review_set = replayed_review_set(before)
         heldout = snapshot(before.get("heldout_evaluation"))
         purpose = ((REVIEWED_HELDOUT_CONTEXT_PURPOSE if admission_version == "v2"
                     else REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE) if rich_heldout else REVIEWED_HELDOUT_PURPOSE)
@@ -1780,6 +1787,9 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     output_holder = {}
 
     def dispatch(consumed_rows):
+        if allow_heldout_evaluation:
+            require(admission_inputs.get("expected_reviews_sha256") == selected_review_set,
+                    "signed heldout review set changed before the callback")
         require(stable_digest(snapshot(consumed_rows)) == stable_digest(row_copy), "consumed reference population differs")
         offered = snapshot(arguments)
         started = time.monotonic()
@@ -1811,6 +1821,9 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         require(after["operation"] == operation and after["status"] == "ready",
                 "reviewed operation admission no longer ready after callback")
         if allow_heldout_evaluation:
+            if before["admission_inputs_sha256"] != after["admission_inputs_sha256"]:
+                require(replayed_review_set(after) == selected_review_set,
+                        "signed heldout review set changed during the callback")
             require(stable_digest(snapshot(after.get("heldout_evaluation"))) == stable_digest(heldout),
                     "frozen heldout purpose/split/dependency group changed during callback")
         if rich_heldout:

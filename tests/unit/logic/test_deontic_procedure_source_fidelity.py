@@ -373,3 +373,23 @@ def test_retained_source_unresolved_procedure_keeps_canonical_compiler_abstentio
         assert compiled["reason"] == "CanonicalErrorCode.UNSUPPORTED_SEMANTICS:procedure"
     assert not compiled.get("decompiled")
     assert compiled["admitted"] is False
+
+
+def test_deadline_attachment_blocks_export_and_survives_decoder_on_its_own_duty():
+    from ipfs_datasets_py.logic.deontic.decoder import decode_legal_norm_ir
+    from ipfs_datasets_py.logic.deontic.exports import build_document_export_tables_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+
+    phrase = "within 10 days (the Director excepted)"
+    source = "The Agency shall publish the report; the Clerk must file notice " + phrase + "."
+    left, right = map(LegalNormIR.from_parser_element, extract_normative_elements(source))
+    assert left.proof_ready and not right.proof_ready
+    assert phrase in decode_legal_norm_ir(right).text
+    stale = replace(right, temporal_constraints=[], quality=replace(
+        right.quality, parser_warnings=[], promotable_to_theorem=True,
+        export_readiness={"blockers": [], "formula_proof_ready": True},
+    ))
+    tables = build_document_export_tables_from_ir([stale])
+    assert "unrepresented_deadline_attachment" in tables["repair_queue"][0]["reasons"]
+    assert not tables["proof_obligations"][0]["proof_ready"]
+    assert tables["decoder_reconstructions"][0]["requires_validation"]

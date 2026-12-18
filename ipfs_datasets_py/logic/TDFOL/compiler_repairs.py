@@ -112,13 +112,30 @@ def render_temporal_deadline(deadline: TemporalDeadline) -> str:
 
 
 def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str, Any]:
-    """Generate historical candidates with unresolved day-count evidence."""
-    from ..legal_ir.canonical_source_guards import _quoted_mask, day_count_modifier_details
+    """Keep the historical event relations and record unresolved windows by position."""
+    from ..legal_ir.canonical_source_guards import (
+        _quoted_mask, has_attached_restriction, unresolved_duration_details, within_event_spans,
+    )
 
     source = str(text or "")
     provenance_ids = [str(provenance_id).strip()] if str(provenance_id).strip() else []
-    modifiers = day_count_modifier_details(source)
-    modified_spans = [item["span"] for item in modifiers]
+    unresolved = unresolved_duration_details(source)
+    modifiers = [item for item in unresolved if "exclusion_span" in item]
+    # The legacy relation set has no undirected "of". Never substitute
+    # governing_event for a source-named trigger.
+    attachments = set(within_event_spans(source))
+    for item in unresolved:
+        if "attachment_span" not in item:
+            continue
+        start, end = item["span"]
+        # The legacy grammar also retains explicit "from" and "before"
+        # anchors. Require full coverage and no attached restriction.
+        own = _WITHIN_RE.fullmatch(source, start, end)
+        if (own and own["relation"] and own["relation"].lower() in _RELATIVE_RELATIONS
+                and not has_attached_restriction(own["anchor"])):
+            continue
+        attachments.add((start, end))
+    modified_spans = [item["span"] for item in modifiers] + list(attachments)
     quoted = _quoted_mask(source)
 
     def unsupported_candidate(match: re.Match[str]) -> bool:
@@ -177,6 +194,10 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
         result["unresolved_day_count_modifiers"] = [
             {"span": item["span"], "exclusion_span": item["exclusion_span"]}
             for item in modifiers
+        ]
+    if attachments:
+        result["unresolved_deadline_attachments"] = [
+            {"span": list(span)} for span in sorted(attachments)
         ]
     return result
 

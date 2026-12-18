@@ -2892,6 +2892,7 @@ def test_reviewed_inference_Qwen2_context_transport_matches_explicit_budget(dama
 
 def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, complete=False, recipe_version=2):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluator
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_artifacts import (
         _reviewed_producer_measurement_scope,
@@ -2926,6 +2927,20 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
     arguments = [{"id": row["id"], "source_text": row["source_text"],
                   "context": {"permitted": [], "retrieved": [{"id": "fictional-train"}] if rich else []}}
                  for row in rows]
+    if not rich:
+        request["max_source_tokens"] = policy["max_source_tokens"] = 4096
+        contexts = {"profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE,
+            "selection_context": {"schema": "caller-known-interpretation-selection/v1",
+                                  "selection_mode": "identifier_only", "interpretation_id": "fixture:one"},
+            "rows": [{"id": row["id"], "unit_id": row["unit_id"],
+                "governing_context": {"jurisdiction": "fictional", "instrument_id": "act",
+                    "governing_edition": "v1", "legal_as_of_utc": "2026-01-01",
+                    "valid_from_utc": "2025-01-01", "valid_until_utc": "2027-01-01"},
+                "source_binding": {"source_version_cid": "source-one", "occurrence_cid": "span-one",
+                                   "document_revision": "v1"}} for row in rows]}
+        source_context_pin = save(tmp_path / "contexts.json", contexts)
+        request["source_contexts_artifact"] = source_context_pin
+        policy["source_contexts_sha256"] = source_context_pin["sha256"]
     commitment = {**policy, "source_sha256": request["source_sha256"], "exposure_sha256": "a" * 64,
                   "supplied_context_supported": ("complete_replayed_TRAIN_rich_examples" if rich
                                                   else "empty_permitted_and_retrieved_only")}
@@ -2944,12 +2959,19 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
         outputs[1]["outcome"] = "abstained"
         raw[1].update(outcome="abstained", generated_token_ids=[bos, eos], reason="empty_output")
     receipt = {"tokenizer_contract": {"schema": "reviewed-decoder-tokenizer-contract/v2", **special}}
+    if not rich and failure is None:
+        decoder = inference._reviewed_generation_tokenizer(request["assets"], special, scope="v9")
+        receipt = inputs.prepare_reviewed_decoder_generation_inputs(arguments, source_contexts=contexts,
+            expected_source_contexts_sha256=policy["source_contexts_sha256"], tokenizer=decoder,
+            max_source_tokens=request["max_source_tokens"])["receipt"]
     call = dict(completed=failure is None, entry_pair_match=failure != "setup", exit_pair_match=True,
         exception_type="ValueError" if failure else None, raw_generation_outputs=None if failure else raw,
         producer_outputs=None if failure else outputs, input_receipt=None if failure else receipt,
         source_arguments_sha256=worker._digest(worker._json_bytes(arguments)))
     if failure == "setup":
         call.pop("source_arguments_sha256")
+    if not rich and failure is None:
+        call["source_records_sha256"] = receipt["prepared_records_sha256"]
     generation = dict(schema="reviewed-decoder-source-producer-observation/v4", input_commitment=commitment,
         input_commitment_sha256=commitment_sha, input_profile_id="reviewed-decoder-qwen2-profiled-producer/v1:" + commitment_sha,
         calls=1, last_call=call)
@@ -2971,6 +2993,32 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
                     inference=dict(profile=request["schema"], **{name: ref["path"] for name, ref in descriptors.items()}))
 
     return worker, request, generation, evaluation, write
+
+
+@pytest.mark.parametrize("changed", [None, "record-digest", "row-tokens", "selection-digest", "target-access", "missing"])
+def test_reviewed_inference_Qwen2_source_only_replays_the_saved_input_receipt(tmp_path, changed):
+    _, request, generation, evaluation, write = _reviewed_Qwen2_saved_output_case(tmp_path, complete=True)
+    call = generation["last_call"]
+    receipt = call["input_receipt"]
+    if changed == "record-digest":
+        receipt["prepared_records_sha256"] = call["source_records_sha256"] = "0" * 64
+    elif changed == "row-tokens":
+        receipt["row_commitments"][0]["source_token_ids_sha256"] = "0" * 64
+    elif changed == "selection-digest":
+        receipt["selection_context_sha256"] = "0" * 64
+    elif changed == "target-access":
+        receipt["target_access_performed"] = True
+    elif changed == "missing":
+        call["input_receipt"] = {"tokenizer_contract": receipt["tokenizer_contract"]}
+    cycle = write()
+    if changed is None:
+        inference._check_reviewed_evaluation_outputs(cycle, request)
+        measurement = evaluation["metrics"]["complete_norm_payload"]
+        assert measurement["denominator"] == 3 and measurement["metric_numerators"]["full_nine_payload_exact"] == 1
+    else:
+        with pytest.raises(ValueError, match="v9 saved source input replay differs"):
+            inference._check_reviewed_evaluation_outputs(cycle, request)
+    assert all(_sha(Path(ref["path"])) == ref["sha256"] for ref in cycle["output_artifacts"].values())
 
 
 @pytest.mark.parametrize("damage", [None, "policy", "profile", "schema", "runtime"])

@@ -1,5 +1,88 @@
 # Current handoff
 
+## Bind held-out corpus rows and preservation-index replay
+
+Physical V4 now has a separate receipt for a complete held-out evaluation
+component. It joins verified Parquet row identities to the exact reviewed
+source and typed-target digests, frozen split, and dependency group.
+Training and evaluation bindings keep their own operation checks.
+The existing evaluator still owns inference context and scoring.
+The fixture verifies the software handoff and leaves Title 10 review pending.
+
+The V2 preservation index now reads its claims from the pinned observation
+and checks the returned receipt and file inventory against that observation
+before indexing. A changed build receipt, project manifest, or parsed
+toolchain cannot inherit a matching observation digest. This covers
+retained engineering observations in FOL and TDFOL.
+
+
+## Check the sources of a cached legal claim
+
+For LIR-14 and LIR-15, each new legal proof binding must name every
+source of its selected obligation in the claim. Extra context must come
+from the same artifact's source map. The same rule applies to exact
+receipt reuse, live coverage and migration. Retain the original record
+for inspection if its references are missing or inconsistent.
+
+A fictional obligation depended on two sources. A claim that named
+only one still earned proof credit after the entire chain was reissued.
+Another claim named a source outside the artifact. The selected baseline
+had 20 source failures and two checks for retiring the old aggregate.
+The new coverage version is `bound-v2-coherent-coverage/v9`. Regenerate
+coverage from the underlying record. Keep prior summaries under their
+original keys.
+
+The software selection passed 1,392 cases after restoring 11 tracked
+fixture files. An earlier run had 20 failures from the missing files
+and skipped nine native cases. It exercised one temporary DuckDB test
+under the software runner. The final selection excluded that case and
+the nine native cases. Managed SQL qualification and a new native proof
+remain open. No statutory decision follows from these checks.
+
+## Compare proof styles on fixed list statements
+
+The [dated list API](guides/uscode_source_coordinates.md#measuring-proof-length-for-dated-lists)
+keeps v1 by default. The three opt-in styles return v2 proof lengths,
+pair hashes and statement hashes. All six Lean builds on the tested
+checkout passed. Inferring available arguments reduced the two
+proof bodies by 42.6% and the full source by 8.2% for the 60 cases
+together. A fixed rule matched the trained selectors' greedy choices
+on 19 previously examined diagnostic passages.
+
+The two local test runs for 9efea1b9 covered 4,792 distinct cases,
+including 20 new regressions. The first external replay compared a
+compiler probe record with its display string. After fixing that
+check, the previous parser receipts correctly failed validation.
+Fresh receipts preserved the source spans and all 60 parser
+inventories. The six new builds used their own request identities.
+Use the published inputs for the next worker and check its generated
+files independently. All examples remain conditional TRAIN cases.
+No added legal coverage or held-out improvement is claimed.
+
+## Preserve the event in a deadline
+
+LIR-23 now keeps the full phrase “within 10 days of discovery” in
+the typed rule. It leaves the direction open. Dropping only the newly
+recovered time field from each corrected bank, employee and client rule
+reproduces all three historical pilot IDs. The original pilot bytes,
+vocabulary and selected-adapter evidence remain unchanged.
+
+Projection v33 and parser semantics v10 hold the affected duty when the
+scope of an attachment such as “the Director excepted” is unresolved.
+A separate duty with verified offsets can still pass in partial mode.
+The older temporal repair path has no undirected “of” relation. It
+preserves the location for review without creating a default trigger.
+
+On b28148e2 the initial focused run had 68 failures in 93 checks, including
+the version assertion. A wider run caught a false alarm on a guidance
+title, and additional controls caught two supported event directions.
+The reconciled selection passed 1,948 local software cases. No model,
+Lean or statutory review was involved in this change.
+
+Next test compound triggers such as “within 10 days of receipt of
+notice”. Keep the full attachment unresolved until its source boundaries,
+event and relationship to the duty can be verified.
+
 ## Require Lean to check the quoted expected goal
 
 The quoted-identifier CI case now compiles the same theorem against two
@@ -2097,8 +2180,10 @@ no new native qualification, managed SQL approval or statutory review.
 
 ## One Lean version observation per proof
 
-LIR-14 and LIR-15 use `lean-kernel-verification/v8` for new proofs and
-`bound-v2-coherent-coverage/v8` for current whole-artifact proof coverage.
+LIR-14 and LIR-15 introduced `lean-kernel-verification/v8` for new proofs
+and `bound-v2-coherent-coverage/v8` for whole-artifact proof coverage.
+[Claim source checks](#check-the-sources-of-a-cached-legal-claim) have
+since advanced the aggregate policy independently.
 The generic adapter requires one complete version banner before dispatch
 and checks the same observation when replaying an accepted receipt.
 Four software controls previously let conflicting or split observations
@@ -2660,6 +2745,25 @@ expression identity, preserving unrelated TRAIN examples. Source prose
 and existing checkpoint identities stay unchanged. This screen covers
 exact recoverable targets. It cannot establish independence from a
 paraphrase, undisclosed training data or external retrieval.
+
+The same screen compares complete typed structure under the same declared
+signature when an example changes expression, node, or signature IDs or
+uses different names for bound variables. A signed fictional TRAIN example
+with a new ID previously reached the producer, and a saved pair containing
+the same alias reached scoring. Both paths now refuse it. Different
+quantifiers and swapped argument roles remain distinct.
+
+Held-out evaluation also keeps the selected signed meaning review set
+through the producer call. The review clock may advance while that set
+remains eligible. A renewed set belongs to a fresh evaluation. The local
+fictional control expired the original set and supplied a valid renewal
+during the call.
+
+Completed source-only Qwen V9 results now reconstruct the pinned source
+arguments and tokenizer receipt before their outputs can receive evaluation
+credit. The local controls preserve the held-out denominator and refuse
+changed prepared-record or token digests, a changed selection digest,
+a target-access claim, and an incomplete input receipt.
 
 ## Verify held-out query fingerprints before reviewed ranking
 
@@ -11576,6 +11680,10 @@ component, and occurrence, then records the typed input and corpus row
 hashes. Existing split and exposure checks apply. The signed fictional test
 keeps its training mask at zero. V5 retains its own staging checks.
 
+The installed mixed-sort preservation test swaps two same-sort role labels
+in a separate Lean source witness. The original project closes five checks
+without axioms. Lean refuses the mutated witness at the typed-value equality.
+
 Proof-feedback V3 requires the candidate to preserve each parent success
 on the same validation case and protected metric before TRAIN exactness
 can influence selection. Archived V1 and V2 selections keep their
@@ -11588,6 +11696,10 @@ typed-expression and source-binding match against the frozen panel.
 The reconstruction benchmark checks projection metrics, coverage, and
 ordered outputs for each matched reference/prepared pair. It saves both
 outputs when they differ, including when their aggregate losses agree.
+Each backend must cover the frozen held-out population and checkpoint
+dimensions before parity is scored. Reported source-group counts now
+come from the enrolled panel, with separate covered, zero-known,
+and untrained projection counts.
 
 The source-conditioned pipeline still needs independent signed statutory
 review for the real Title 10 occurrences. The mathematical proof supplies
@@ -11607,3 +11719,13 @@ byte-accounting step fell from 0.558 to 0.439 seconds per 100 passes.
 The complete authored adapter build and readback measured 0.1334
 versus 0.1322 seconds per pair, with the same canonical bundles.
 The 98 owning tests passed. These measurements cover the adapter.
+
+### Refuse clipped deadline qualifiers on the reverse path
+
+The source-withheld round trip preserves quoted object text and typed
+durations. When parsing cuts an operative action at unquoted `no later
+than` or `not later than`, the existing source guard now requires the
+matching typed deadline. Unresolved and approximate tails refuse the
+clipped rule. Explicit partial mode can keep a neighboring independent
+rule and records the refusal. Three baseline cases lost the deadline;
+the qualified local branch passed 1,132 checks.
