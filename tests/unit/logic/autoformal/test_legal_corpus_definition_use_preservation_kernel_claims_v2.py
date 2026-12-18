@@ -922,7 +922,8 @@ def test_physical_fol_kernel_statement_rejects_wrong_whole_norm_conclusion(mutat
         owner._physical_fol_kernel_statement(capture, definition, norm, expanded)
 
 
-def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False, modal=False, damage_type=None):
+def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False, modal=False, damage_type=None,
+                                           upstream_provenance_kind=None):
     """Assemble fictional project/capture data for the real retained-reader path."""
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
 
@@ -986,6 +987,8 @@ def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False, modal=F
             "theorem_bindings": [{"theorem": theorem, "declaration": declaration, "binding": theorem_binding}],
             "definition_application_obligations": [theorem],
         }
+        if upstream_provenance_kind is not None:
+            bindings["upstream_manifest"]["provenance_kind"] = upstream_provenance_kind
         modules = [support_module, definition_module, norm_module, namespace]
         imports = {
             support_module: [], definition_module: [support_module], norm_module: [support_module],
@@ -1452,8 +1455,9 @@ def _authored_modal_congruence(outer, namespace, base, entity, agent):
            forall("u", nat, forall("equiv", pointwise, app(const("Iff"), denote("left"), denote("right")))))))
 
 
-def _modal_projection_input(*, mixed, source_mutation=None, damage_type=None):
-    case = _physical_fol_checked_release_fixture(source_mutation, mixed=mixed, modal=True, damage_type=damage_type)
+def _modal_projection_input(*, mixed, source_mutation=None, damage_type=None, upstream_provenance_kind=None):
+    case = _physical_fol_checked_release_fixture(source_mutation, mixed=mixed, modal=True,
+        damage_type=damage_type, upstream_provenance_kind=upstream_provenance_kind)
     raw = canonical(case["modal_report"])
     options = {key: value for key, value in case["options"].items()
                if key not in ("checked_release_report_raw", "expected_checked_release_report_sha256")}
@@ -1749,3 +1753,50 @@ def test_retained_modal_kernel_projection_rejects_resealed_project_joins(damage,
     _, args, options = _modal_projection_input(mixed=True, source_mutation=damage)
     with pytest.raises(ValueError, match=reason):
         owner.prepare_retained_source_bound_modal_kernel_claim_v2(*args, **options)
+
+
+@pytest.mark.parametrize(("pinned_kind", "offered_kind", "refused"), [
+    (None, "fictional_fixture", False), (None, "statutory", True),
+    ("fictional_fixture", "fictional_fixture", False), ("fictional_fixture", "statutory", True),
+    ("statutory", "statutory", False), ("statutory", "fictional_fixture", True),
+], ids=["legacy-fixture", "legacy-relabel", "pinned-fixture", "pinned-relabel",
+        "pinned-statutory", "pinned-reverse-relabel"])
+def test_retained_modal_handoff_binds_provenance_to_the_pinned_project(pinned_kind, offered_kind, refused):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, corpus_qualification as qualification,
+        legal_release_coordinator_v1 as release,
+    )
+
+    _, args, options = _modal_projection_input(mixed=True, upstream_provenance_kind=pinned_kind)
+    context = args[0].to_dict()["payload"]["context"]
+    report = json.loads(options.pop("observer_report_raw"))
+    scope = {key: report["declared_qualification"][key] for key in ("artifact_cid", "profile")}
+    fixture_only = offered_kind == "fictional_fixture"
+
+    def reseal(record, **changes):
+        body = {key: value for key, value in record.items() if key not in ("record_cid", "cid_scope")}
+        return contracts.seal_record({**body, **changes})
+
+    opening = reseal(report["native_opening"], provenance_kind=offered_kind)
+    original_compiled = report["checked_whole_project_observation"]
+    compiled = reseal(original_compiled, live_result_cid=opening["record_cid"])
+    modal = reseal(report["modal_whole_norm_request_observation"], fixture_only=fixture_only,
+                   checked_whole_project_cid=compiled["record_cid"])
+    dimensions = {key: {"status": entry["status"], "evidence_cids": [
+        compiled["record_cid"] if cid == original_compiled["record_cid"] else cid
+        for cid in entry["evidence_cids"]]}
+        for key, entry in report["declared_qualification"]["dimensions"].items()}
+    declared = qualification.prepare_qualification(**scope, theorem_requested=True, dimensions=dimensions)
+    raw = canonical({**report, "fixture_only": fixture_only, "native_opening": opening,
+        "checked_whole_project_observation": compiled, "modal_whole_norm_request_observation": modal,
+        "declared_qualification": declared, "declared_eligibility": qualification.derive_eligibility(declared, **scope)})
+    options.update(expected_observer_report_sha256=sha(raw), expected_graph_cid=scope["artifact_cid"],
+                   expected_graph_sha256=context["graph_sha256"], expected_unit_id=context["unit"]["unit_id"])
+    if refused:
+        with pytest.raises(ValueError, match="provenance differs from the pinned original project"):
+            release.prepare_retained_source_bound_modal_claim_handoff_v7(raw, *args, **options)
+    else:
+        handoff = release.prepare_retained_source_bound_modal_claim_handoff_v7(raw, *args, **options)
+        assert handoff["kernel_claim_projection"]["fixture_only"] is fixture_only
+        assert handoff["proof_usable"] is False
+        assert handoff["training_mask"] == handoff["evaluation_gold_mask"] == 0

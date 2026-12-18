@@ -1172,6 +1172,16 @@ def read_retained_source_bound_modal_type_capture_v2(
 
     prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
         BackendRequest.from_dict(request), original_files, expected_request_sha256=expected_request_sha256)
+    # The verified project contains the reviewed preservation manifest. A
+    # legacy project without that provenance can retain only fixture scope.
+    original_kind = "fictional_fixture"
+    bindings_source = dict(prepared.files).get("definition-realization-input-bindings.json")
+    if bindings_source is not None:
+        bindings = native._parse(bindings_source.encode("utf-8"), native.MAX_RECORD_BYTES)
+        upstream = bindings.get("upstream_manifest") if type(bindings) is dict else None
+        _need(type(upstream) is dict, "retained modal project requires an upstream preservation manifest")
+        original_kind = upstream.get("provenance_kind", original_kind)
+    _need(provenance_kind == original_kind, "retained modal provenance differs from the pinned original project")
     capture = read_planned_physical_whole_norm_type_capture_v2(prepared, stdout_raw, stderr_raw,
         expected_preparation_sha256=expected_preparation_sha256,
         expected_stdout_sha256=expected_stdout_sha256, expected_stderr_sha256=expected_stderr_sha256)

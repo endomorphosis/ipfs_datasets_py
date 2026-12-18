@@ -11261,3 +11261,35 @@ The stock Base32 fast path now checks the actual alphabet and its case
 behavior. A registered permutation uses the library's encoder and
 decoder. The registry test verifies the resulting CID against that
 encoder and confirms that a stock encoding is refused under the override.
+
+### Bind reviewed supervision to distinguishable inputs
+
+The existing reviewed retriever refuses a numerical fit when an
+authenticated positive and a permitted negative use the same pair
+of float32 vectors. The current source-only model cannot distinguish
+these inputs even when the reviews select different legal contexts.
+The signed relations remain available, and unknown and analogy rows
+stay masked. This check runs only before a fitting update.
+
+### Keep duration limits in typed temporal fields
+
+The source-withheld realizer refuses opaque predicates whose numeric
+upper-bound duration would recompile as an explicit temporal facet.
+Business and calendar days retain their distinct typed representations.
+Plain object counts and nonoperative labels retain their existing
+surface.
+
+### Bind retained modal provenance to the original project
+
+The retained V7 modal reader checks the reported provenance against
+the upstream preservation manifest in the request-pinned project.
+Historical projects without that field can carry fixture scope.
+Matching provenance supplies neither proof authority nor corpus
+eligibility.
+
+### Exercise the real warning in the existing local Lean policy test
+
+The existing native kernel policy selector now checks an actual
+unused-`axioms` diagnostic alongside a declaration-bound proof.
+It records the unchanged installed toolchain and the owned compiler
+observation.

@@ -762,8 +762,9 @@ def test_lean_request_payload_cannot_self_approve_a_dependency():
 
 
 @pytest.mark.skipif(os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",reason="explicit native Lean resource authorization required")
-def test_lean_native_v2_expected_type_and_dependency_policy(tmp_path):
+def test_lean_native_v2_expected_type_and_dependency_policy(tmp_path, monkeypatch):
     """Actual compiler checks; opt-in CI host only, never a mocked native claim."""
+    from ipfs_datasets_py.logic.backends.kernel.lean import parse_lean_json_messages
     from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
     executable=os.environ.get("IPFS_DATASETS_LEAN_EXECUTABLE","")
     version=os.environ.get("IPFS_DATASETS_LEAN_VERSION","4.34.1")
@@ -774,19 +775,47 @@ def test_lean_native_v2_expected_type_and_dependency_policy(tmp_path):
         max_output_bytes=65536,max_input_bytes=65536,max_workspace_bytes=65536)))
     assert probe.ok and probe.native_lifecycle is not None
     assert re.search(r"\bversion\s+"+re.escape(version)+r"\b",probe.stdout)
+
+    compile_observations = []
+    run_tool = runner.run
+
+    def observe_compilation(request, **kwargs):
+        observed = run_tool(request, **kwargs)
+        if request.argv[-1] == "Main.lean":
+            compile_observations.append(observed)
+        return observed
+
+    monkeypatch.setattr(runner, "run", observe_compilation)
     backend=LeanKernelBackend(executable=executable,backend_version=version,runner=runner)
     cases=[("positive","theorem wanted (p q : Prop) : p ∧ q → q ∧ p := by\n  intro h\n  exact And.intro h.right h.left\n","∀ (p q : Prop), p ∧ q → q ∧ p"),
         ("wrong_type","theorem wanted : True := by trivial\n","False"),
-        ("unapproved_dependency","import Init.Classical\ntheorem wanted (p : Prop) : p ∨ ¬ p := Classical.em p\n","∀ (p : Prop), p ∨ ¬ p")]
+        ("unapproved_dependency","import Init.Classical\ntheorem wanted (p : Prop) : p ∨ ¬ p := Classical.em p\n","∀ (p : Prop), p ∨ ¬ p"),
+        ("unused_axioms_warning", "theorem wanted (axioms : True) : True := by exact True.intro\n", "True → True")]
     rows=[]
     for name,source,proposition in cases:
+        observation_start = len(compile_observations)
         outcome=backend.run(_request(family="lean4",encoding="lean4",source=source,
             expected_declaration="wanted",expected_proposition=proposition,
             bounds=ExecutionBounds(timeout_ms=30000,max_steps=100,max_memory_bytes=512*1024**2,max_output_bytes=65536)))
         rows.append({"case":name,"outcome":outcome.to_dict()})
-        if name=="positive": assert outcome.result.status is ResultStatus.PROVED and outcome.receipt.accepted
-        else: assert outcome.result.status is not ResultStatus.PROVED and not outcome.receipt.accepted
-        if name=="unapproved_dependency": assert outcome.receipt.axiom_report is not None and outcome.receipt.axiom_report.axioms
+        if name in {"positive", "unused_axioms_warning"}:
+            assert outcome.result.status is ResultStatus.PROVED and outcome.receipt.accepted
+        else:
+            assert outcome.result.status is not ResultStatus.PROVED and not outcome.receipt.accepted
+        if name == "unapproved_dependency":
+            assert outcome.receipt.axiom_report is not None and outcome.receipt.axiom_report.axioms
+        if name == "unused_axioms_warning":
+            observed, = compile_observations[observation_start:]
+            assert observed.native_lifecycle is not None and observed.native_lifecycle.cleanup_confirmed
+            assert outcome.receipt.expected_proposition_checked
+            assert outcome.receipt.axiom_report is not None and outcome.receipt.axiom_report.axioms == ()
+            diagnostics = parse_lean_json_messages(observed.stdout) + parse_lean_json_messages(observed.stderr)
+            assert any(
+                message.get("severity") == "warning" and isinstance(message.get("data"), str)
+                and message["data"].startswith("Variable name `axioms` is not explicitly referenced.")
+                for message in diagnostics
+            )
+            rows[-1]["compiler_observation"] = observed.to_dict()
     report={"schema":"native-lean-v2-proof-binding-check/v1","native_Lean_executed":True,
         "toolchain_version":version,"version_probe":probe.to_dict(),"cases":rows,
         "statutory_or_source_semantic_admission":False}

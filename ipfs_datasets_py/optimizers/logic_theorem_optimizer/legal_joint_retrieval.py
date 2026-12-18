@@ -594,6 +594,25 @@ def _restore(checkpoint, *, source_profile=None):
     return _restore_legacy(checkpoint, source_profile=source_profile)
 
 
+def _require_distinguishable_reviewed_inputs(source, formal, positive, negative):
+    """Reject opposing supervision for the same inputs to both projections."""
+    input_groups = []
+    for vectors in (source, formal):
+        groups = {}
+        # Float32 lanes use the numeric vector. Signed zeros are indistinguishable.
+        input_groups.append([groups.setdefault(tuple(vector), index)
+                             for index, vector in enumerate(vectors)])
+    source_groups, formal_groups = input_groups
+    labels = {}
+    for source_group, positive_row, negative_row in zip(source_groups, positive, negative, strict=True):
+        for formal_group, is_positive, is_negative in zip(formal_groups, positive_row, negative_row, strict=True):
+            if not (is_positive or is_negative):
+                continue
+            identity = source_group, formal_group
+            _require(labels.setdefault(identity, is_positive) is is_positive,
+                     "opposite reviewed labels on identical objective inputs")
+
+
 def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
         expected_preparation_sha256, preparation_inputs, expected_registry_sha256,
         expected_policy_sha256, expected_reviews_sha256, at_time_utc,
@@ -621,6 +640,8 @@ def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
     # the canonical complete replay of endpoint and independent pair reviews.
     handoff = compile_masks(preparation, registry, policy, reviews, **replay)
     source_rows, formal_rows, positive_rows, negative_rows = _reviewed_arrays(handoff, _admission_version=_admission_version)
+    if steps:
+        _require_distinguishable_reviewed_inputs(source_rows, formal_rows, positive_rows, negative_rows)
     pins = _reviewed_implementation(_admission_version)
     import torch
     config = _reviewed_config(torch, _admission_version=_admission_version, seed=seed, joint_dimension=joint_dimension,

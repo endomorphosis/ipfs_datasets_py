@@ -315,15 +315,19 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
     )
     from .canonical_source_guards import _quoted_mask
 
-    if any(
-        kind in {"no_later_than", "not_later_than"}
-        and re.search(pattern, syntax, flags=re.IGNORECASE)
-        for _, kind, pattern in _TEMPORAL_PATTERNS
-    ):
-        raise _UnsupportedQualifierSurface(
-            "temporal", "opaque_later_than_deadline",
-            message="opaque comparative deadline requires a separate typed temporal facet",
-        )
+    comparative_deadlines = {
+        "no_later_than": "opaque_later_than_deadline",
+        "not_later_than": "opaque_later_than_deadline",
+        "no_more_than": "opaque_more_than_deadline",
+        "not_more_than": "opaque_more_than_deadline",
+    }
+    for _, kind, pattern in _TEMPORAL_PATTERNS:
+        delimiter = comparative_deadlines.get(kind)
+        if delimiter is not None and re.search(pattern, syntax, flags=re.IGNORECASE):
+            raise _UnsupportedQualifierSurface(
+                "temporal", delimiter,
+                message="opaque comparative deadline requires a separate typed temporal facet",
+            )
     # A recognized terminal timing phrase gives the same prose whether
     # embedded in a predicate or supplied as its separate temporal facet.
     object_start = len(rendered_prior) - len(rendered_object)

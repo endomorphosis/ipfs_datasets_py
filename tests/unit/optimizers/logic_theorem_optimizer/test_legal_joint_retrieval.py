@@ -1146,6 +1146,33 @@ def test_reviewed_v4_actual_fixture_masks_and_current_denial_precede_torch(monke
     assert entered == [True]
 
 
+
+def test_reviewed_fit_refuses_opposite_labels_on_identical_inputs_before_model(monkeypatch):
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_declarations as declarations
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
+
+    case = declarations.reviewed_pair_fixture_v4(cross_relation="incompatible")
+    args, inputs = owner.reviewed_mask_arguments_v2(case)
+    reviewed = owner.subject.compile_reviewed_train_relation_masks_v4(*args, **inputs)
+    assert reviewed["reviewed_pair_labels_authenticated"] is True
+    assert reviewed["reviewed_objective_mask_ready"] is True
+    cells = {(row["left_id"], row["right_id"]): row for row in reviewed["pair_rows"]}
+    first = cells["source:a:0", "formal:a:0"]
+    second = cells["source:a:0", "formal:b:0"]
+    assert first["objective_positive"] and second["objective_permitted_negative"]
+    positions = {row["id"]: i for i, row in enumerate(reviewed["formal_endpoints"])}
+    left, right = (positions[pair["right_id"]] for pair in (first, second))
+    assert reviewed["formal_vectors"][left] == reviewed["formal_vectors"][right]
+    assert reviewed["formal_endpoints"][left]["context_sha256"] != reviewed["formal_endpoints"][right]["context_sha256"]
+
+    def unexpected_model(*args, **kwargs):
+        pytest.fail("indistinguishable opposite labels reached model allocation")
+
+    monkeypatch.setattr(retrieval, "_model", unexpected_model)
+    with pytest.raises(ValueError, match="opposite reviewed labels on identical objective inputs"):
+        retrieval.train_reviewed_retriever_v4(*args, **inputs, steps=1, joint_dimension=8)
+
+
 def test_reviewed_v4_source_query_preparation_retains_authenticated_context_set():
     """A heldout source query must preserve the real fictional V4 pair domain."""
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner

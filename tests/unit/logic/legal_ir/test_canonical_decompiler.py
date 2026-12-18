@@ -1090,6 +1090,61 @@ def test_nondeadline_later_than_words_preserve_the_ordinary_surface():
     assert result.text == "Agency must archive the no later than 10 days guidance."
 
 
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("comparator", ["no", "not"])
+@pytest.mark.parametrize("unit", ["business", "calendar"])
+@pytest.mark.parametrize("location", ["action", "object", "action-object-boundary"])
+def test_opaque_more_than_duration_cannot_become_a_typed_temporal_facet(
+        calendar_profile, comparator, unit, location):
+    from ipfs_datasets_py.logic.bridge.decompiler import detect_surface_semantic_differences
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    qualifier = f"{comparator}_more_than_10_{unit}_days"
+    typed = CanonicalRule("O", "clerk", "retain", "files", temporal=(qualifier,))
+    action, object_atom = {
+        "action": ("retain_files_" + qualifier, ""),
+        "object": ("retain", "files_" + qualifier),
+        "action-object-boundary": (f"retain_files_{comparator}_more", f"than_10_{unit}_days"),
+    }[location]
+    opaque = CanonicalRule("O", "clerk", action, object_atom)
+    assert typed.rule_cid != opaque.rule_cid
+
+    def request(rule):
+        return _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+
+    owner = SourceWithheldCanonicalDecompiler(profile=request(typed).profile)
+    accepted = owner.decompile(request(typed))
+    text = f"Clerk must retain files {comparator} more than 10 {unit} days."
+    assert accepted.status is OperationStatus.SUCCESS and accepted.text == text
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("retain",), objects=("files",), qualifiers=(qualifier,),
+    )
+    replay = TypedDeonticCanonicalCompiler().compile(CompilerRequest(text, "typed-retention-cap", vocabulary))
+    assert replay.status is OperationStatus.SUCCESS and replay.canonical_ir.rules == (typed,)
+
+    opaque_request = request(opaque)
+    refused, receipt = owner.decompile_with_receipt(opaque_request)
+    if refused.status is OperationStatus.SUCCESS:
+        assert refused.text_cid == accepted.text_cid
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.request_cid == opaque_request.request_cid
+    assert refused.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert refused.error.details == {"facet": "temporal", "delimiter": "opaque_more_than_deadline"}
+    assert refused.text is None and refused.text_cid is None and refused.component_trace == () and receipt is None
+
+    mismatch, = detect_surface_semantic_differences(opaque_request.canonical_ir, text)
+    assert mismatch["kind"] == "unresolved_rule_association"
+    assert mismatch["facet"] == "temporal" and mismatch["delimiter"] == "opaque_more_than_deadline"
+
+
+@pytest.mark.parametrize("object_atom", ["no_more_than_10_files", "the_no_more_than_10_business_days_guidance"])
+def test_more_than_without_an_operative_duration_keeps_opaque_words(object_atom):
+    rule = CanonicalRule("O", "clerk", "retain", object_atom)
+    result = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == "Clerk must retain " + object_atom.replace("_", " ") + "."
+
+
 @pytest.mark.parametrize(
     ("facet", "atoms", "expected_text"),
     [
