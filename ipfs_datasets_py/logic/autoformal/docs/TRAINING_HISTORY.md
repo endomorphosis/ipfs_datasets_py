@@ -1,5 +1,37 @@
 # Training and experiment history
 
+## Test a capitalized action and object split on a fresh panel
+
+The source feature marks a candidate that splits adjacent capitalized
+words across its copied action and object spans. The existing checked
+TRAIN replay retained all 420 alternatives and their exact labels
+across 132 fictional sources. Four phrase-TRAIN alternatives fired
+the feature. Each was wrong and had an unmarked exact alternative
+for the same source. The feature contributes a score rather than
+a rule excluding the candidate.
+
+The existing optimizer ran 96 local Adam steps on each of the
+supervised and expected checked-reward objectives, with the parent
+28 weights frozen. The learned coefficients were -0.80455 and
+-0.65549. Mean exact probability on the 95 informative TRAIN
+rows rose from 0.89135 to 0.89617 and 0.89543 respectively. TRAIN
+top-1 stayed at 93 of 95.
+
+The fresh independent panel has six paired groups. Source-only
+inference used 24 forwards, with one selection per arm and source.
+After freezing those choices, Lean built and read back 13 distinct
+selected candidates across the arms. The parent and both fitted
+arms chose identically, each matching six of 12 authored rules.
+The first source-conditioned proposal matched two. Full-panel
+typed-gated source token loss was 0.53935 for the parent and both
+fits. The four source-grammar deferrals and two wrong role splits
+remain in the denominator. The experiment supplies no evidence of
+improved candidate selection from this coordinate.
+
+[Exact checked TRAIN replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/legal-capitalized-boundary-feature-M04ywKWv/CLOSED-existing-checked-train-attachment-replay.json)
+[Fitted weights and resource receipt](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/legal-capitalized-boundary-feature-M04ywKWv/fitted-before-test.json)
+[Frozen fresh panel and compiled results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/legal-capitalized-boundary-feature-M04ywKWv/CLOSED-fresh-capitalized-cut-fit-comparison.json)
+
 ## Fit checked boundary contrasts on the existing local router
 
 Select TRAIN rows that have both exact and inexact checked full-IR

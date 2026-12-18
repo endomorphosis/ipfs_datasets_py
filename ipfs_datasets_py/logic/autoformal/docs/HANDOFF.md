@@ -1,5 +1,45 @@
 # Current handoff
 
+## Recover source spans by splitting complete body groups
+
+The pinned OLRC 119-102 replay split 16 previously capacity-held
+sections at their original body-group boundaries. Across four
+phases, the saved readback confirmed all 33 batches, 38 shards,
+434 pending source requests, and 3,281 paired clips. The union
+of the shards matches every selected raw and UTF-8 source interval
+for those sections.
+
+The disjoint physical census now covers 50,758 main anchors and
+457,647 paired clips. Another 9,686 anchors remain physically
+unprepared. That count includes 9,660 structurally incomplete
+anchors and 26 beyond current artifact bounds. Four of the
+capacity holds have an original body group larger than the clip
+limit with numbering inside an exact original clip. Their source
+geometry remains in the record. The recovered sections remain
+pending source and meaning review.
+
+[Current distinct source census](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/legal-capitalized-boundary-feature-M04ywKWv/CLOSED-pinned-OLRC-source-50758-after-note-only-shards.json)
+[Independent ordered shard verification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-note-only-20-atomic-shards-3zlvwV1L/CLOSED-note-only-sharded33-independent-physical-readback.json)
+
+## Check a learned action and object boundary cue on fresh clauses
+
+A single learned weight tests splits between adjacent capitalized
+words. The matched fits leave all candidate alternatives available.
+The frozen parent and both fits selected the same candidates on
+the fresh 12-clause fictional panel. Each matched six authored rules
+and rebuilt eight selected rules through the compiled-only inverse.
+The first source-conditioned candidate matched two. See the
+[training history](TRAINING_HISTORY.md#test-a-capitalized-action-and-object-split-on-a-fresh-panel).
+
+The other four fresh clauses had no candidate because the finite
+local-atom grammar did not recognize the literals for intact, dry,
+and empty. Source-only replay bound the four conditions and waivers
+to their exact clause offsets and found no other deferral reason.
+The full score keeps all four deferrals in its denominator.
+
+[Fresh compiled comparison](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/legal-capitalized-boundary-feature-M04ywKWv/CLOSED-fresh-capitalized-cut-fit-comparison.json)
+[Exact source-grammar attribution](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/legal-capitalized-boundary-feature-M04ywKWv/ACTUAL-fresh-zero-proposal-gate-attribution.json)
+
 ## Prepare the expanded note-marker source cohort
 
 The pinned OLRC 119-102 survey rechecked 473 main-section anchors
