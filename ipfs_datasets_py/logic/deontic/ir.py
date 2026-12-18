@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
@@ -2369,6 +2369,8 @@ def _enumeration_index(value: Any) -> Optional[int]:
     return roman_values.get(text.lower())
 
 
+TYPED_MODALITY_UNRESOLVED = "typed_modality_unresolved"
+FLAT_DEONTIC_NORM_TYPES = frozenset({"", "obligation", "duty", "permission", "prohibition"})
 _CANONICAL_MODALITY_OPERATORS = {"O", "P", "F", "DEF", "APP", "EXEMPT", "LIFE", "PURP"}
 _MODALITY_NORM_TYPE_MAP = {
     "O": "obligation",
@@ -2455,14 +2457,17 @@ _PERMISSION_MODALITY_RE = re.compile(
 )
 
 
+def _modality_key(text: str) -> str:
+    return " ".join(text.lower().replace("_", " ").replace("-", " ").split())
+
+
 def _modality_from_textual_value(value: Any) -> str:
     """Return a canonical modality inferred from textual modal cues."""
 
     text = str(value or "").strip()
     if not text:
         return ""
-    normalized = re.sub(r"\s+", " ", text.lower().replace("_", " ").replace("-", " ")).strip()
-    mapped = _TEXTUAL_MODALITY_MAP.get(normalized)
+    mapped = _TEXTUAL_MODALITY_MAP.get(_modality_key(text))
     if mapped:
         return mapped
     if _PROHIBITION_MODALITY_RE.search(text):
@@ -2472,6 +2477,37 @@ def _modality_from_textual_value(value: Any) -> str:
     if _PERMISSION_MODALITY_RE.search(text):
         return "P"
     return ""
+
+
+def declared_modality_operator(
+    modality: object, norm_type: object, deontic_operator: object = None,
+) -> str:
+    """Resolve the flat typed fields only when every declaration agrees.
+
+    Match complete typed aliases. The free-text recognizer can find
+    multiple cues in a single phrase and cannot settle a conflict.
+    """
+    if norm_type is not None and not isinstance(norm_type, str):
+        return ""
+    kind = (norm_type or "").strip().lower()
+    if kind not in FLAT_DEONTIC_NORM_TYPES:
+        return ""
+    operator = _NORM_TYPE_MODALITY_MAP.get(kind, "")
+    for field_value in (modality, deontic_operator):
+        if field_value is None:
+            continue
+        if not isinstance(field_value, str):
+            return ""
+        value = field_value.strip()
+        if not value:
+            continue
+        candidate = value.upper()
+        if candidate not in {"O", "P", "F"}:
+            candidate = _TEXTUAL_MODALITY_MAP.get(_modality_key(value), "")
+        if candidate not in {"O", "P", "F"} or (operator and candidate != operator):
+            return ""
+        operator = candidate
+    return operator
 
 
 def canonical_modality_operator(modality: Any, norm_type: Any = "") -> str:
@@ -3453,6 +3489,19 @@ class LegalNormIR:
             cross_references=cross_references,
         )
 
+        # The stored norm has one modality slot. Preserve disagreement
+        # between explicit aliases before hydration reduces them to one.
+        norm_type = _norm_type_from_parser_element(element)
+        if norm_type.lower() in FLAT_DEONTIC_NORM_TYPES and (
+            element.get("modality") is not None or element.get("deontic_operator") is not None
+        ) and not declared_modality_operator(
+            element.get("modality"), norm_type, element.get("deontic_operator"),
+        ):
+            warnings = list(quality.parser_warnings)
+            if TYPED_MODALITY_UNRESOLVED not in warnings:
+                warnings.append(TYPED_MODALITY_UNRESOLVED)
+            quality = replace(quality, parser_warnings=warnings, promotable_to_theorem=False)
+
         return cls(
             schema_version=str(element.get("schema_version") or ""),
             source_id=str(element.get("source_id") or ""),
@@ -3468,7 +3517,7 @@ class LegalNormIR:
             source_span=SourceSpan.from_value(source_span_value),
             support_span=support_span,
             modality=_modality_from_parser_element(element),
-            norm_type=_norm_type_from_parser_element(element),
+            norm_type=norm_type,
             actor=(
                 _instrument_lifecycle_actor_text(element)
                 or _actor_text(element)
@@ -3561,6 +3610,20 @@ class LegalNormIR:
         return DAY_COUNT_MODIFIER_UNREPRESENTED in self.unresolved_duration_blockers
 
     @property
+    def has_unresolved_typed_modality(self) -> bool:
+        """Check current fields even when a saved promotion predates the guard."""
+        if TYPED_MODALITY_UNRESOLVED in self.quality.parser_warnings:
+            return True
+        if not isinstance(self.norm_type, str):
+            return True
+        kind = self.norm_type.strip().lower()
+        if kind not in FLAT_DEONTIC_NORM_TYPES:
+            return False
+        if not kind and self.canonical_modality in {"DEF", "APP", "EXEMPT", "LIFE", "PURP"}:
+            return False
+        return not declared_modality_operator(self.modality, kind)
+
+    @property
     def has_unresolved_inverted_modal(self) -> bool:
         return inverted_modal_unresolved(
             self.source_text, self.support_span.to_list(), self.field_spans, self.modality, self.norm_type,
@@ -3597,6 +3660,7 @@ class LegalNormIR:
             and not self.has_unrepresented_action_upper_bound
             and not self.has_unresolved_approval_necessity
             and not self.has_unresolved_purpose
+            and not self.has_unresolved_typed_modality
             and not self.has_unresolved_inverted_modal
             and not self.has_unresolved_subject_exception
             and not self.unresolved_duration_blockers
@@ -3611,6 +3675,8 @@ class LegalNormIR:
         result = _list_of_strings(blockers) if isinstance(blockers, list) else list(self.quality.parser_warnings)
         if self.has_unresolved_purpose and PURPOSE_ADJUNCT_UNREPRESENTED not in result:
             result.append(PURPOSE_ADJUNCT_UNREPRESENTED)
+        if self.has_unresolved_typed_modality and TYPED_MODALITY_UNRESOLVED not in result:
+            result.append(TYPED_MODALITY_UNRESOLVED)
         if self.has_unresolved_inverted_modal and INVERTED_MODAL_UNRESOLVED not in result:
             result.append(INVERTED_MODAL_UNRESOLVED)
         if self.has_unresolved_subject_exception and SUBJECT_EXCEPTION_UNREPRESENTED not in result:
@@ -3626,6 +3692,7 @@ class LegalNormIR:
             self.has_unrepresented_action_upper_bound
             or self.has_unresolved_approval_necessity
             or self.has_unresolved_purpose
+            or self.has_unresolved_typed_modality
             or self.has_unresolved_inverted_modal
             or self.has_unresolved_subject_exception
             or bool(self.unresolved_duration_blockers)

@@ -960,6 +960,23 @@ example, rendering a single condition atom as “if eligible except
 emergency” would add an exception that the rule never declared. Keep
 those clauses separate in the typed input and check their scope.
 
+## Typed operator agreement
+
+In the flat duty, permission and prohibition profile, the
+[typed IR](../../deontic/ir.py) resolves each supplied operator field
+independently. A single `modality` of `P` suffices for permission. A
+`norm_type` of `prohibition` on the same record is a conflict. The
+[compiler](../../legal_ir/canonical_compiler.py) checks exact operator
+names and supported aliases in `modality`, `deontic_operator` and
+`norm_type`. It also checks a conflict recorded before the two aliases
+were combined. Projection v35 declines the affected rule if the declared
+operator is missing, malformed or contradictory.
+
+`typed_modality_unresolved` keeps the record available for inspection
+and blocks formula promotion, including when a stored readiness flag
+was positive. A coherent operator still needs its own source support,
+qualifier checks and review. The frame profiles retain their own rules.
+
 ## Negative clauses with an inverted subject
 
 For LIR-07 and LIR-23, compare “the officer shall deny access” with

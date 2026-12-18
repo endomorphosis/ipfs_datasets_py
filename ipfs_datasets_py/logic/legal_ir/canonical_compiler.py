@@ -78,8 +78,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals/v34"
-"""Bind inverted modal polarity and post-modal actors to the source."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations/v35"
+"""Require a single declared operator for each projected rule."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -179,7 +179,6 @@ _DIRECT_COUNTED_OBJECT_RE: Final = re.compile(
     r"(?!(?:and|or|to|through|per|each)\b)(?P<entity>[^\W\d_].*)"
 )
 _ALLOWED_REQUEST_CONFIG: Final = frozenset({"document_type"})
-_SUPPORTED_NORM_TYPES: Final = frozenset({"", "obligation", "duty", "permission", "prohibition"})
 _UNREPRESENTED_SEMANTIC_FIELDS: Final = (
     "mental_state",
     "recipient",
@@ -574,20 +573,6 @@ def _check_explicit_qualifier_boundaries(
     return parsed
 
 
-def _modality_from_text(value: object) -> str:
-    text = _clean_text(value).lower()
-    if (
-        text in {"f", "prohibition", "forbidden"}
-        or "prohibit" in text
-        or "shall not" in text
-        or "must not" in text
-    ):
-        return "F"
-    if text in {"p", "permission", "permitted"} or "permission" in text:
-        return "P"
-    return "O"
-
-
 def _has_unrepresented_permission_complement(source: object, field_spans: object) -> bool:
     """Detect an unquoted 'without' phrase cut from the end of an action."""
     from .canonical_source_guards import _local_span, _quoted_mask
@@ -965,9 +950,12 @@ def _project_legal_norms(
     from ipfs_datasets_py.logic.deontic.ir import (
         ACTION_UPPER_BOUND_UNREPRESENTED,
         APPROVAL_NECESSITY_UNRESOLVED,
+        FLAT_DEONTIC_NORM_TYPES,
         INVERTED_MODAL_UNRESOLVED,
+        TYPED_MODALITY_UNRESOLVED,
         action_upper_bound_is_unrepresented,
         approval_requirement_span,
+        declared_modality_operator,
         duration_blockers,
         inverted_modal_unresolved,
         temporal_boundary_splits_action,
@@ -993,10 +981,20 @@ def _project_legal_norms(
         norm_type = _clean_text(data.get("norm_type")).lower()
         quality = data.get("quality")
         warnings = quality.get("parser_warnings") if isinstance(quality, Mapping) else None
-        if norm_type in _SUPPORTED_NORM_TYPES:
+        operator = declared_modality_operator(
+            data.get("modality"), data.get("norm_type"), data.get("deontic_operator"),
+        )
+        if norm_type in FLAT_DEONTIC_NORM_TYPES:
             source_text, field_spans = data.get("source_text"), data.get("field_spans")
             previous_issue_count = len(unsupported)
             retained = warnings if isinstance(warnings, (list, tuple)) else ()
+            if not operator or TYPED_MODALITY_UNRESOLVED in retained:
+                unsupported.append(_UnsupportedProjection(
+                    code=f"typed_deontic.{TYPED_MODALITY_UNRESOLVED}",
+                    message="A typed rule needs a recognized operator and consistent declarations.",
+                    norm=norm, norm_index=norm_index,
+                ))
+                continue
             if inverted_modal_unresolved(
                 source_text, data.get("support_span"), field_spans, data.get("modality"), norm_type,
             ):
@@ -1093,7 +1091,7 @@ def _project_legal_norms(
             if len(unsupported) != previous_issue_count:
                 continue
 
-        if norm_type not in _SUPPORTED_NORM_TYPES:
+        if norm_type not in FLAT_DEONTIC_NORM_TYPES:
             unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             unsupported.append(
                 _UnsupportedProjection(
@@ -1263,7 +1261,7 @@ def _project_legal_norms(
         if not minimum_atom:
             unmapped_temporal += len(minimum_durations)
         rule = CanonicalRule(
-            modality=_modality_from_text([data.get("modality"), data.get("norm_type")]),
+            modality=operator,
             actor=actor,
             action=action,
             object=object_atom,

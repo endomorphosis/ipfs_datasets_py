@@ -268,3 +268,52 @@ def test_structured_duration_bound_without_raw_text_retains_direction(kind, expe
     norm = replace(source_norm(), temporal_constraints=[item])
     formula = build_deontic_formula_from_ir(norm)
     assert f"Deadline{expected}5Days(x)" in formula
+
+
+@pytest.mark.parametrize("operator,modality,norm_type,expected", [
+    ("shall", "", "duty", "O"),
+    ("shall not", "F", "", "F"),
+    ("may", "permitted", "", "P"),
+    ("may", "", "permission", "P"),
+    ("shall not", "may not", "prohibition", "F"),
+])
+def test_consistent_modality_declarations_keep_formula_readiness(operator, modality, norm_type, expected):
+    norm = replace(source_norm(operator=operator), modality=modality, norm_type=norm_type)
+    formula = build_deontic_formula_record_from_ir(norm)
+    assert norm.proof_ready and formula["proof_ready"]
+    assert formula["formula"].startswith(expected + "(")
+
+
+@pytest.mark.parametrize("modality,norm_type", [
+    ("F", "permission"),
+    ("P", "prohibition"),
+    ("O", "permission"),
+    ("", ""),
+    ("unknown", "permission"),
+    ("shall or may", "obligation"),
+    ("DEF", "duty"),
+])
+def test_unresolved_modality_declarations_override_old_promotion(modality, norm_type):
+    original = source_norm(operator="may")
+    assert original.proof_ready
+    norm = replace(original, modality=modality, norm_type=norm_type)
+    before = deepcopy(norm)
+    formula = build_deontic_formula_record_from_ir(norm)
+    assert not norm.proof_ready and norm.decoder_requires_validation
+    assert not formula["proof_ready"] and not formula["deterministic_resolution"]
+    assert "typed_modality_unresolved" in norm.blockers
+    assert "typed_modality_unresolved" in formula["blockers"]
+    assert norm == before
+
+
+@pytest.mark.parametrize("value", ["F", "shall", "ambiguous", ["P"]])
+def test_modality_declarations_survive_alias_hydration_without_false_promotion(value):
+    row, = extract_normative_elements("The Director may issue a permit.")
+    assert row["deontic_operator"] == "P"
+    row["modality"] = value
+    before = deepcopy(row)
+    norm = LegalNormIR.from_parser_element(row)
+    assert not norm.proof_ready and norm.decoder_requires_validation
+    assert "typed_modality_unresolved" in norm.quality.parser_warnings
+    assert not build_deontic_formula_record_from_ir(norm)["proof_ready"]
+    assert row == before

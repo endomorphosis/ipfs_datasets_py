@@ -3015,3 +3015,60 @@ def test_inverted_modal_requires_its_own_actor_even_with_an_opaque_matching_atom
     assert result.status is OperationStatus.ABSTAINED
     assert result.canonical_ir is None
     assert any(d.code == "typed_deontic.inverted_modal_unresolved" for d in result.diagnostics)
+
+
+@pytest.mark.parametrize("fields, operator", [
+    ({"modality": "F"}, "F"),
+    ({"modality": "P"}, "P"),
+    ({"modality": "O"}, "O"),
+    ({"modality": "forbidden"}, "F"),
+    ({"modality": "may not"}, "F"),
+    ({"deontic_operator": "P"}, "P"),
+    ({"modality": " permitted ", "deontic_operator": "P"}, "P"),
+    ({"norm_type": "permission"}, "P"),
+    ({"norm_type": "duty", "modality": "required"}, "O"),
+    ({"norm_type": "prohibition", "modality": "not allowed"}, "F"),
+])
+def test_saved_modality_declarations_preserve_a_single_reading(fields, operator):
+    saved = _Norm({"actor": "the agency", "action": "withdraw", **fields})
+    rule, = project_legal_norms([saved], _vocabulary()).rules
+    assert (rule.modality, rule.actor, rule.action) == (operator, "agency", "withdraw")
+
+
+@pytest.mark.parametrize("fields", [
+    {},
+    {"modality": "unknown"},
+    {"modality": "may or must"},
+    {"modality": ["permission"]},
+    {"modality": {"operator": "shall"}},
+    {"modality": True},
+    {"modality": "P", "norm_type": "obligation"},
+    {"modality": "F", "norm_type": "permission"},
+    {"modality": "permission", "norm_type": "prohibition"},
+    {"modality": "may", "deontic_operator": "O"},
+    {"modality": "O", "deontic_operator": "F", "norm_type": "duty"},
+    {"modality": "P", "norm_type": "permission", "deontic_operator": "unknown"},
+    {"modality": "O", "norm_type": "duty", "quality": {"parser_warnings": ["typed_modality_unresolved"]}},
+])
+def test_saved_modality_declarations_never_guess_or_hide_conflicts(fields):
+    saved = _Norm({"actor": "the agency", "action": "withdraw", "proof_ready": True, **fields})
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms([saved], _vocabulary())
+
+
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_saved_modality_declarations_cannot_conflict_at_compiler_entry(monkeypatch, allow_partial):
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+
+    hydrate = LegalNormIR.from_parser_element
+
+    def conflicting(row):
+        assert row["deontic_operator"] == "O"
+        return hydrate({**row, "modality": "P"})
+
+    monkeypatch.setattr(LegalNormIR, "from_parser_element", staticmethod(conflicting))
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request("Company A shall submit backup report.", allow_explicit_partial=allow_partial)
+    )
+    assert result.canonical_ir is None
+    assert any(d.code == "typed_deontic.typed_modality_unresolved" for d in result.diagnostics)

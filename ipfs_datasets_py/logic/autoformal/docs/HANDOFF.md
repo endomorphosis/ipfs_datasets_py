@@ -1,5 +1,20 @@
 # Current handoff
 
+## Preserve the declared operator during replay
+
+For LIR-07 and LIR-23 the [typed operator checks](ARCHITECTURE.md#typed-operator-agreement)
+now carry a lone permission or prohibition through projection v35.
+The previous list-to-text conversion could default either one to an
+obligation. A contradictory record could also yield a permission in the
+formula and a prohibition in the compiler, both marked ready.
+
+On 8a5421f93, 35 of 47 local controls failed before the change.
+Check the saved operator, parser aliases, export tables and both
+compiler modes together. A refusal applies to the inconsistent rule.
+The diagnostic formula can still be inspected. Existing claims and
+checkpoints keep their original configuration identities. No new
+legal review, model or native proof result is implied.
+
 ## Keep “nor shall” negative
 
 LIR-07 and LIR-23 now preserve a [negative inverted clause](ARCHITECTURE.md#negative-clauses-with-an-inverted-subject)
