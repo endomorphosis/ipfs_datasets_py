@@ -55,9 +55,8 @@ def saved_comparison(tmp_path, request):
             rows.append({**source, "id": f"authored-{panel}-{index}", "source_text": wording,
                          "source_sha256": hashlib.sha256(wording.encode()).hexdigest(), "canonical_ir": target})
         panels[panel] = rows
-    corpus = _write(prepared / "corpus.json", {"splits": {
-        **panels, "development": [], "train": [training], "challenge": challenge, "oov": [oov],
-    }})
+    splits = {**panels, "development": [], "train": [training], "challenge": challenge, "oov": [oov]}
+    corpus = _write(prepared / "corpus.json", {"splits": splits})
     target_file = _write(prepared / "sealed-evaluation-targets.json", {"targets": references})
     source_checkpoint = {"schema": "authored-source-checkpoint", "codec": codec,
                          "config": {"hidden_size": 16}, "progress": {"optimizer_steps": 3}}
@@ -69,6 +68,15 @@ def saved_comparison(tmp_path, request):
     assert model_pins["existing_latent"] != latent_ref["sha256"]
 
     run = tmp_path / "run"
+    projected_fit = {split: [{**row, "latent": [0.125] * 384} for row in splits[split]]
+                     for split in ("train", "development", "tuning")}
+    fit_manifests = {
+        "training_manifest_sha256": legal_hybrid_formula.checkpoint_digest(
+            producer.training_rows(projected_fit["train"] + projected_fit["development"])),
+        "tuning_manifest_sha256": legal_hybrid_formula.checkpoint_digest(
+            producer.training_rows(projected_fit["tuning"])),
+    }
+    fit_inputs = _write(run / "prepared-inputs.json", projected_fit)
     options = {"learning_rate": 0.001, "batch_size": 12, "projection_width": 16}
     latent_contract = {"dimension": 384, "representation_id": "published_legal384_learned_projection/v1",
                        "encoder_sha256": latent_ref["sha256"]}
@@ -79,6 +87,7 @@ def saved_comparison(tmp_path, request):
         "source_checkpoint": source_ref, "latent_package": latent_ref,
         "source_parent_optimizer_steps": 3, "latent_contract": latent_contract, "options": options,
         "counts": {"train": 1, "development": 0, "tuning": len(panels["tuning"])},
+        "prepared_inputs": fit_inputs, "fit_manifests": fit_manifests,
     })
     heads, entries = [], []
     arm_steps = getattr(request, "param", {})
@@ -93,8 +102,7 @@ def saved_comparison(tmp_path, request):
             "progress": {"epochs_completed": steps, "row_cursor": 0, "optimizer_steps": steps},
             "source_parent_checkpoint_sha256": source_ref["sha256"], "source_parent_optimizer_steps": 3,
             "latent_contract": latent_contract, "latent_contract_sha256": comparison.digest(latent_contract),
-            "codec": codec, "training_manifest_sha256": comparison.digest([training]),
-            "tuning_manifest_sha256": comparison.digest(panels["tuning"]),
+            "codec": codec, **fit_manifests,
             "training_count": 1, "tuning_count": len(panels["tuning"]),
         }, canonical=True)
         model_pins[name] = pin["sha256"]
@@ -170,6 +178,7 @@ def saved_comparison(tmp_path, request):
 
 def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_comparison):
     report = comparison.summarize(saved_comparison)
+    assert report["prepared_fitting_inputs_verified"] is True
     assert report["models"]["source_ce-13"]["exact"] == 0
     assert report["models"]["source_facets-13"]["exact"] == 1
     assert report["paired_comparisons"]["loss_source"][0]["exact_gain"] == 1
@@ -200,13 +209,17 @@ def test_comparison_rejects_reported_steps_that_disagree_with_saved_checkpoints(
         comparison.summarize(run)
 
 
-def test_comparison_reports_verified_steps_below_requested_budget(saved_comparison):
+def test_legacy_comparison_reports_verified_steps_below_requested_budget(saved_comparison):
     run = saved_comparison
     plan_path = run / "plan.json"
     plan = _read(plan_path)
     plan["new_steps_per_arm"] = 5
+    plan["schema"] = producer.LEGACY_SCHEMA
+    del plan["prepared_inputs"], plan["fit_manifests"]
+    (run / "prepared-inputs.json").unlink()
     summary_path = run / "summary.json"
     summary = _read(summary_path)
+    summary["schema"] = producer.LEGACY_SCHEMA
     summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
     _write(summary_path, summary)
 
@@ -214,12 +227,15 @@ def test_comparison_reports_verified_steps_below_requested_budget(saved_comparis
     assert report["training_steps"] == {f"{arm}-13": 4 for arm in comparison.ARMS}
     assert report["requested_steps_per_branch"] == 5
     assert report["all_branches_completed_equal_requested_steps"] is False
+    assert report["declared_frozen_fit_commitments_matched"] is True
+    assert report["prepared_fitting_inputs_verified"] is False
 
 
 @pytest.mark.parametrize(("saved_comparison", "message"), [
     ({"source_ce": 3}, "equal observed optimizer counts"),
+    (dict.fromkeys(comparison.ARMS, 3), "did not complete the requested optimizer budget"),
     (dict.fromkeys(comparison.ARMS, 5), "exceeds requested optimizer budget"),
-], indirect=["saved_comparison"], ids=["one-short-arm", "all-over-budget"])
+], indirect=["saved_comparison"], ids=["one-short-arm", "all-short", "all-over-budget"])
 def test_comparison_refuses_noncomparable_budgets_before_reading_targets(saved_comparison, monkeypatch, message):
     saved_read = comparison._read_artifact
 
@@ -460,6 +476,8 @@ def test_frozen_comparison_replays_complete_visible_panels(saved_comparison, pan
 @pytest.mark.parametrize(("damage", "message"), [
     ("training_rows", "frozen branch fitting inputs differ"),
     ("tuning_rows", "frozen branch fitting inputs differ"),
+    ("training_rows_all", "frozen branch fitting inputs differ from the prepared population"),
+    ("tuning_rows_all", "frozen branch fitting inputs differ from the prepared population"),
     ("initial_state", "frozen branches differ in initial model commitments"),
     ("source_parent", "frozen branch parent source checkpoint differs"),
     ("learning_rate", "frozen branch options differ from the plan"),
@@ -471,32 +489,34 @@ def test_versioned_frozen_comparison_checks_fit_commitments_before_targets(
     saved_comparison, monkeypatch, damage, message,
 ):
     run = saved_comparison
-    name = "hybrid_facets-13"
     frozen = _read(run / "frozen-heads.json")
-    row = next(item for item in frozen if item["arm"] == "hybrid_facets")
-    checkpoint = run / name / "checkpoint.json"
-    body = _read(checkpoint)
-    if damage == "initial_state":
-        row["initial_model_sha256"] = comparison.digest({"different_initial_state": True})
-    elif damage in ("training_rows", "tuning_rows"):
-        kind = damage.split("_")[0]
-        body[kind + "_manifest_sha256"] = comparison.digest({"different_population": kind})
-    elif damage == "source_parent":
-        body["source_parent_checkpoint_sha256"] = "9" * 64
-    elif damage == "learning_rate":
-        body["config"]["learning_rate"] *= 2
-    elif damage == "latent_contract":
-        body["latent_contract"]["encoder_sha256"] = "a" * 64
-        body["latent_contract_sha256"] = comparison.digest(body["latent_contract"])
-    elif damage == "codec":
-        body["codec"]["target_vocabulary"].append("alternate vocabulary entry")
-    else:
-        body["training_count"] += 1
-    row["checkpoint"] = _write(checkpoint, body, canonical=True)
     summary = _read(run / "summary.json")
+    selected = frozen if damage.endswith("_all") else [next(
+        item for item in frozen if item["arm"] == "hybrid_facets")]
+    summary_runs = {entry["name"]: entry for entry in summary["runs"]}
+    for row in selected:
+        name = f"{row['arm']}-{row['seed']}"
+        checkpoint = run / name / "checkpoint.json"
+        body = _read(checkpoint)
+        if damage == "initial_state":
+            row["initial_model_sha256"] = comparison.digest({"different_initial_state": True})
+        elif damage.startswith(("training_rows", "tuning_rows")):
+            kind = damage.split("_")[0]
+            body[kind + "_manifest_sha256"] = comparison.digest({"different_population": kind})
+        elif damage == "source_parent":
+            body["source_parent_checkpoint_sha256"] = "9" * 64
+        elif damage == "learning_rate":
+            body["config"]["learning_rate"] *= 2
+        elif damage == "latent_contract":
+            body["latent_contract"]["encoder_sha256"] = "a" * 64
+            body["latent_contract_sha256"] = comparison.digest(body["latent_contract"])
+        elif damage == "codec":
+            body["codec"]["target_vocabulary"].append("alternate vocabulary entry")
+        else:
+            body["training_count"] += 1
+        row["checkpoint"] = _write(checkpoint, body, canonical=True)
+        summary_runs[name].update(row)
     summary["frozen_heads"] = _write(run / "frozen-heads.json", frozen)
-    entry = next(item for item in summary["runs"] if item["name"] == name)
-    entry.update(row)
     _write(run / "summary.json", summary)
     read = comparison._read_artifact
 
@@ -506,6 +526,57 @@ def test_versioned_frozen_comparison_checks_fit_commitments_before_targets(
 
     monkeypatch.setattr(comparison, "_read_artifact", read_without_opening_targets)
     with pytest.raises(ValueError, match=message):
+        comparison.summarize(run)
+
+
+@pytest.mark.parametrize(("damage", "anchored_error"), [
+    ("prepared-bytes", "artifact bytes differ"),
+    ("projected-vector", "prepared fitting inputs differ from the plan"),
+    ("source-view", "prepared fitting sources or targets differ from the pinned corpus"),
+    ("tuning-order", "prepared fitting sources or targets differ from the pinned corpus"),
+])
+def test_changed_preparation_refuses_before_opening_targets(saved_comparison, monkeypatch, damage, anchored_error):
+    run = saved_comparison
+    plan_path = run / "plan.json"
+    plan = _read(plan_path)
+    prepared_path = run / "prepared-inputs.json"
+    prepared = _read(prepared_path)
+    frozen = _read(run / "frozen-heads.json")
+    summary = _read(run / "summary.json")
+    if damage == "source-view":
+        prepared["train"][0]["source_text"] = "Another authored training source."
+    elif damage == "tuning-order":
+        prepared["tuning"].reverse()
+    else:
+        prepared["train"][0]["latent"][0] += 1
+    new_preparation = _write(prepared_path, prepared)
+    if damage != "prepared-bytes":
+        plan["prepared_inputs"] = new_preparation
+    if damage in ("source-view", "tuning-order"):
+        plan["fit_manifests"] = {
+            "training_manifest_sha256": comparison.digest(
+                producer.training_rows(prepared["train"] + prepared["development"])),
+            "tuning_manifest_sha256": comparison.digest(producer.training_rows(prepared["tuning"])),
+        }
+        summary_runs = {entry["name"]: entry for entry in summary["runs"]}
+        for row in frozen:
+            name = f"{row['arm']}-{row['seed']}"
+            checkpoint = run / name / "checkpoint.json"
+            body = _read(checkpoint)
+            body.update(plan["fit_manifests"])
+            row["checkpoint"] = _write(checkpoint, body, canonical=True)
+            summary_runs[name].update(row)
+        summary["frozen_heads"] = _write(run / "frozen-heads.json", frozen)
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    _write(run / "summary.json", summary)
+    saved_read = comparison._read_artifact
+
+    def guard_target_read(path, **kwargs):
+        assert path.name != "sealed-evaluation-targets.json"
+        return saved_read(path, **kwargs)
+
+    monkeypatch.setattr(comparison, "_read_artifact", guard_target_read)
+    with pytest.raises(ValueError, match=anchored_error):
         comparison.summarize(run)
 
 
@@ -520,5 +591,6 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
 
     legacy = comparison.summarize(saved_comparison)
     assert legacy["declared_frozen_fit_commitments_matched"] is False
+    assert legacy["prepared_fitting_inputs_verified"] is False
     assert legacy["challenge_count"] == 2
     assert legacy["frozen_checkpoints_verified_before_reference_access"] is True

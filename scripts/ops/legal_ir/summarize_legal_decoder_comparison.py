@@ -20,7 +20,10 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.ops.legal_ir.compare_legal_decoder_architectures import (
     ARMS as PRODUCER_ARMS,
+    LEGACY_SCHEMA as LEGACY_PRODUCER_SCHEMA,
     SCHEMA as PRODUCER_SCHEMA,
+    target_rows,
+    training_rows,
 )
 
 
@@ -112,6 +115,27 @@ def _frozen_fit_anchor(plan):
     }
 
 
+def _prepared_fitting_inputs(directory, plan):
+    """Replay the exact fitting view committed before the branches began."""
+    reference = plan.get("prepared_inputs")
+    require(type(reference) is dict, "frozen comparison requires pinned prepared inputs")
+    prepared, artifact = _read_artifact(directory / "prepared-inputs.json",
+                                        expected_sha256=reference.get("sha256"))
+    counts = plan["counts"]
+    fields = {"id", "source_text", "canonical_ir", "latent"}
+    require(type(prepared) is dict and all(type(prepared.get(split)) is list
+            and len(prepared[split]) == counts[split]
+            and all(type(row) is dict and fields <= row.keys() for row in prepared[split])
+            for split in ("train", "development", "tuning")), "prepared fitting population differs")
+    train = training_rows(prepared["train"] + prepared["development"])
+    tune = training_rows(prepared["tuning"])
+    manifests = {"training_manifest_sha256": digest(train), "tuning_manifest_sha256": digest(tune)}
+    require(manifests == plan.get("fit_manifests"), "prepared fitting inputs differ from the plan")
+    source_panels = {split: digest(target_rows(prepared[split]))
+                     for split in ("train", "development", "tuning")}
+    return manifests, {"artifact": artifact, "corpus_panels_sha256": source_panels}
+
+
 def _branch_fitting_commitment(checkpoint, config, anchor):
     require(checkpoint.get("source_parent_checkpoint_sha256") == anchor["source_sha256"]
             and type(checkpoint.get("source_parent_optimizer_steps")) is int
@@ -132,6 +156,8 @@ def _branch_fitting_commitment(checkpoint, config, anchor):
         pin = checkpoint.get(name)
         require(type(pin) is str and _SHA256.fullmatch(pin) is not None, "frozen branch needs fitting input digests")
         fit[name] = pin
+    if "manifests" in anchor:
+        require(fit == anchor["manifests"], "frozen branch fitting inputs differ from the prepared population")
     # Only the selected seed, architecture switch and loss may vary.
     fit["configuration"] = {key: value for key, value in config.items()
                             if key not in ("seed", "latent_enabled", "loss_mode")}
@@ -148,9 +174,14 @@ def frozen_run(directory):
     plan, plan_ref = _read_artifact(directory / "plan.json", expected_sha256=summary["plan_sha256"])
     require(summary["new_challenge_target_access_after_all_training"] is True, "completed freeze boundary missing")
     versioned = "schema" in plan or "schema" in summary
-    require(not versioned or plan.get("schema") == summary.get("schema") == PRODUCER_SCHEMA,
+    schema = plan.get("schema")
+    require(not versioned or (schema == summary.get("schema")
+            and schema in (LEGACY_PRODUCER_SCHEMA, PRODUCER_SCHEMA)),
             "saved comparison plan and summary schema differ")
     anchor = _frozen_fit_anchor(plan) if versioned else None
+    prepared_fit = None
+    if schema == PRODUCER_SCHEMA:
+        anchor["manifests"], prepared_fit = _prepared_fitting_inputs(directory, plan)
     requested_steps = plan.get("new_steps_per_arm")
     require(type(requested_steps) is int and requested_steps > 0, "positive requested step count required")
     frozen, frozen_ref = _read_artifact(frozen_path, expected_sha256=summary["frozen_heads"]["sha256"])
@@ -185,6 +216,8 @@ def frozen_run(directory):
                     "frozen branches differ in initial model commitments")
             observed_fit.add(_branch_fitting_commitment(checkpoint, config, anchor))
     require(len(observed_steps) == 1, "saved decoder comparison requires equal observed optimizer counts")
+    require(schema != PRODUCER_SCHEMA or observed_steps == {requested_steps},
+            "frozen branches did not complete the requested optimizer budget")
     require(anchor is None or len(observed_fit) == 1, "frozen branch fitting inputs differ")
     expected_kinds = {**dict.fromkeys(by_name, "hybrid"), **{name: kind for name, (kind, _) in BASELINES.items()}}
     require({row["name"]: row["kind"] for row in summary["runs"]} == expected_kinds
@@ -196,7 +229,10 @@ def frozen_run(directory):
             require(type(row.get("optimizer_steps")) is int and all(
                 row.get(field) == by_name[name][field] for field in ("arm", "seed", "checkpoint", "optimizer_steps")),
                     "completed evaluation entry differs from frozen checkpoint: " + name)
-    return summary, plan, frozen, {"summary": summary_ref, "plan": plan_ref, "frozen_heads": frozen_ref}
+    inputs = {"summary": summary_ref, "plan": plan_ref, "frozen_heads": frozen_ref}
+    if prepared_fit is not None:
+        inputs["prepared_fitting_inputs"] = prepared_fit
+    return summary, plan, frozen, inputs
 
 
 def validate_ir(value):
@@ -462,6 +498,12 @@ def summarize(directory, *, corpus_path=None, target_path=None):
     target_path = Path(target_path) if target_path else directory.parent / "prepared/sealed-evaluation-targets.json"
     corpus, corpus_ref = _read_artifact(corpus_path)
     require(corpus_ref["sha256"] == plan["corpus_sha256"], "source corpus digest differs")
+    prepared_fit = frozen_inputs.get("prepared_fitting_inputs")
+    if prepared_fit is not None:
+        expected_panels = {split: digest(target_rows(corpus["splits"][split]))
+                           for split in ("train", "development", "tuning")}
+        require(prepared_fit["corpus_panels_sha256"] == expected_panels,
+                "prepared fitting sources or targets differ from the pinned corpus")
     challenge = corpus["splits"]["challenge"]
     require(all("canonical_ir" not in row for row in challenge), "challenge references must remain separate")
     require(len(challenge) >= 2, "challenge rotation requires multiple inputs")
@@ -549,7 +591,8 @@ def summarize(directory, *, corpus_path=None, target_path=None):
     return {"schema": "legal-decoder-comparison-summary/v1", "inputs": {
             **frozen_inputs, "corpus": corpus_ref, "sealed_targets": target_ref},
         "frozen_checkpoints_verified_before_reference_access": True,
-        "declared_frozen_fit_commitments_matched": plan.get("schema") == PRODUCER_SCHEMA,
+        "declared_frozen_fit_commitments_matched": plan.get("schema") in (LEGACY_PRODUCER_SCHEMA, PRODUCER_SCHEMA),
+        "prepared_fitting_inputs_verified": prepared_fit is not None,
         "challenge_count": len(challenge), "family_group_count": len({r["family_group"] for r in challenge}),
         "actor_action_group_count": len({r["actor_action_group"] for r in challenge}),
         "training_steps": step_counts, "requested_steps_per_branch": plan["new_steps_per_arm"],

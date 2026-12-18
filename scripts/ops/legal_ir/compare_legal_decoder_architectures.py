@@ -16,7 +16,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
-SCHEMA = "legal-decoder-architecture-comparison/v1"
+LEGACY_SCHEMA = "legal-decoder-architecture-comparison/v1"
+SCHEMA = "legal-decoder-architecture-comparison/v2"
 FACETS = ("modality", "actor", "action", "object", "conditions", "exceptions", "temporal")
 ARMS = {"source_ce": (False, "token_ce"), "source_facets": (False, "facet_balanced"),
         "hybrid_ce": (True, "token_ce"), "hybrid_facets": (True, "facet_balanced")}
@@ -180,8 +181,8 @@ def preparation(args, output, source, package, joint, latent_module):
         for row in prepared[split]:
             legal_formula_codec.encode_source(source["codec"], row["source_text"])
             legal_formula_codec.encode_target(source["codec"], row["canonical_ir"])
-    write(output / "prepared-inputs.json", prepared)
-    return corpus, prepared, latent_decoder
+    prepared_ref = write(output / "prepared-inputs.json", prepared)
+    return prepared, prepared_ref, latent_decoder
 
 
 def run(args):
@@ -201,7 +202,11 @@ def run(args):
     source_decoder = source_module.LearnedLegalFormulaDecoder(source)
     output = Path(args.output).resolve()
     output.mkdir(parents=True, exist_ok=False)
-    corpus, prepared, latent_decoder = preparation(args, output, source, package, joint, latent_module)
+    prepared, prepared_ref, latent_decoder = preparation(args, output, source, package, joint, latent_module)
+    train = training_rows(prepared["train"] + prepared["development"])
+    tune = training_rows(prepared["tuning"])
+    fit_manifests = {"training_manifest_sha256": hybrid.checkpoint_digest(train),
+                     "tuning_manifest_sha256": hybrid.checkpoint_digest(tune)}
     contract = {"dimension": 384, "representation_id": "published_legal384_learned_projection/v1",
                 "encoder_sha256": args.latent_sha256}
     pins = {str(Path(m.__file__).resolve()): sha(m.__file__) for m in
@@ -214,6 +219,7 @@ def run(args):
             "latent_parent_optimizer_steps": package._payload["formula_checkpoint"]["progress"]["optimizer_steps"],
             "corpus_sha256": sha(args.corpus), "challenge_targets_sha256": sha(args.challenge_targets),
             "challenge_targets_read_for_fit": False, "latent_contract": contract,
+            "prepared_inputs": prepared_ref, "fit_manifests": fit_manifests,
             "counts": {key: len(rows) for key, rows in prepared.items()}, "arms": ARMS,
             "seeds": args.seeds, "new_steps_per_arm": args.steps, "options": options,
             "seconds_per_arm": args.seconds,
@@ -224,9 +230,7 @@ def run(args):
             "data_replay": "original train plus new development; original tuning for observations only",
             "selection": "none; all predeclared arms reported", "torch_version": str(torch.__version__),
             "producer_pins": pins, **FALSE}
-    write(output / "plan.json", plan)
-    train = training_rows(prepared["train"] + prepared["development"])
-    tune = training_rows(prepared["tuning"])
+    plan_ref = write(output / "plan.json", plan)
     frozen = []
     for seed in args.seeds:
         initial_source_sha = None
@@ -250,6 +254,8 @@ def run(args):
             print(json.dumps({"phase": "trained", "arm": arm, "seed": seed,
                               "steps": progress["optimizer_steps"]}), flush=True)
     frozen_ref = write(output / "frozen-heads.json", frozen)
+    require(sha(output / "plan.json") == plan_ref["sha256"], "fitting plan changed")
+    require(sha(output / "prepared-inputs.json") == prepared_ref["sha256"], "prepared fitting inputs changed")
     require(sha(args.challenge_targets) == plan["challenge_targets_sha256"], "sealed targets changed")
     targets = read(args.challenge_targets)["targets"]
     by_id = {row["id"]: row for row in targets}
@@ -305,7 +311,9 @@ def run(args):
     require(sha(args.corpus) == plan["corpus_sha256"], "corpus changed")
     require(source_module.checkpoint_digest(source_decoder.checkpoint) == args.source_sha256, "source baseline changed")
     require(joint._core_binding(package.model) == package._payload["core_binding"], "published core changed")
-    result = {"schema": SCHEMA, "plan_sha256": sha(output / "plan.json"), "frozen_heads": frozen_ref,
+    require(sha(output / "plan.json") == plan_ref["sha256"], "fitting plan changed")
+    require(sha(output / "prepared-inputs.json") == prepared_ref["sha256"], "prepared fitting inputs changed")
+    result = {"schema": SCHEMA, "plan_sha256": plan_ref["sha256"], "frozen_heads": frozen_ref,
               "runs": summaries, "existing_parent_checkpoints_preserved": True,
               "label_scope": "authored synthetic compositions, not statutory semantic qualification",
               "dimensions_executed": [384], "new_challenge_target_access_after_all_training": True, **FALSE}
