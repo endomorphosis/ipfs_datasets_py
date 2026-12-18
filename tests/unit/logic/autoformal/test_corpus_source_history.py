@@ -128,6 +128,15 @@ def fixture_data(tmp_path_factory):
     return data
 
 
+@pytest.fixture(scope="module")
+def official_fixture_data():
+    application_fixture = helper()
+    original = application_fixture.official_v2_adjudication_for_application.__wrapped__()
+    data = application_fixture.signed_case(genesis_owner, original)
+    data["genesis_report"] = application_fixture.assess(genesis_owner, data)
+    return data
+
+
 def genesis_inputs(data, **options):
     return {
         "adjudication_report": data["adjudication_report"],
@@ -648,6 +657,91 @@ def test_regenerated_genesis_alone_cannot_supply_fresh_current_revision_authorit
         for row in report["records"]
     )
     assert_narrow_history(owner, report)
+    assert owner.validate_source_history(
+        report=report,
+        genesis_report=fixture_data["genesis_report"],
+        genesis_inputs=genesis_inputs(fixture_data),
+        revision_steps=[],
+        **assessment_arguments(fixture_data, []),
+    ) == report
+
+
+def test_official_v2_genesis_remains_historical_candidate_evidence(owner, official_fixture_data):
+    data = official_fixture_data
+    report = assess(owner, data, [])
+    assert data["preparation"]["manifest"]["schema"] == source_owner.OFFICIAL_MANIFEST_SCHEMA
+    assert epoch_report(report, GENESIS_ID) == data["genesis_report"]
+    assert report["manifest"]["preparation_manifest_sha256"] == ref(data["preparation"]["manifest"])["sha256"]
+    assert report["manifest"]["counts"]["historical_activated_groups_at_selected_epoch_times"] == 1
+    assert report["manifest"]["counts"]["current_eligible_groups"] == 0
+    assert all(row["current_active_answer_variant_refs"] == [] for row in report["records"])
+    assert_narrow_history(owner, report)
+    assert validate(owner, report, data, []) == report
+
+
+def test_official_v2_signed_revision_replays_exact_population_and_predecessor(
+    owner, official_fixture_data
+):
+    data = official_fixture_data
+    step = revision_step(owner, data)
+    report = assess(owner, data, [step])
+    assert epoch_report(report, GENESIS_ID) == data["genesis_report"]
+    revised = epoch_report(report, REVISION_ID)
+    records = [row for row in report["records"] if row["epoch_id"] == REVISION_ID]
+    assert revised["manifest"]["snapshot_descriptor"] == step["descriptor"]
+    assert [row["request_cid"] for row in records] == [
+        row["record_cid"] for row in data["preparation"]["requests"]
+    ]
+    assert records[0]["snapshot_group_record"]["authority_assessment"]["authenticated_evidence_count"] == 2
+    assert records[0]["snapshot_group_record"]["previous_snapshot_group_ref"] == ref(data["genesis_report"]["records"][0])
+    assert records[0]["current_candidate_refs_eligible_under_selected_history_profile"] is True
+    assert records[0]["current_active_answer_variant_refs"] == (
+        data["genesis_report"]["records"][0]["activated_answer_variant_refs"]
+    )
+    assert all(row["current_active_answer_variant_refs"] == [] for row in records[1:])
+    assert [row["original_contexts_remain_required_unavailable"] for row in revised["records"]] == [
+        row["original_contexts_remain_required_unavailable"] for row in data["adjudication_report"]["records"]
+    ]
+    official_pins = genesis_owner._pins(official=True)
+    for manifest in (report["manifest"], revised["manifest"]):
+        assert all(manifest["producer_pins"][path] == digest for path, digest in official_pins.items())
+    assert_narrow_history(owner, report)
+    assert validate(owner, report, data, [step]) == report
+
+
+def test_official_v2_history_refuses_legacy_revision_inputs_before_replay(
+    owner, official_fixture_data, baseline_step, monkeypatch
+):
+    guard_indexed_body_hashes(monkeypatch, owner, genesis_inputs(official_fixture_data), [baseline_step])
+    monkeypatch.setattr(genesis_owner, "validate_source_applications", refuse_replay)
+    with pytest.raises(ValueError, match="source preparation profile migration"):
+        assess(owner, official_fixture_data, [baseline_step])
+
+
+def test_official_v2_history_refuses_stale_genesis_pin_before_replay(
+    owner, official_fixture_data, fixture_data, monkeypatch
+):
+    guard_indexed_body_hashes(monkeypatch, owner, genesis_inputs(official_fixture_data), [])
+    monkeypatch.setattr(genesis_owner, "validate_source_applications", refuse_replay)
+    with pytest.raises(ValueError, match="independent complete genesis snapshot root differs"):
+        assess(
+            owner, official_fixture_data, [],
+            expected_genesis_manifest_sha256=ref(fixture_data["genesis_report"]["manifest"])["sha256"],
+        )
+
+
+def test_official_v2_epoch_requires_explicit_history_profile_at_shared_preflight(
+    owner, official_fixture_data
+):
+    inputs = genesis_inputs(official_fixture_data)
+    # Physical binding still invokes the shared preflight in its paired-source profile.
+    with pytest.raises(ValueError, match="closed complete fixed upstream history replay inputs"):
+        owner._preflight_epoch(
+            inputs,
+            inputs["application_groups"],
+            inputs["expected_application_group_pins"],
+            genesis_owner._limits(None),
+        )
 
 
 def test_three_epoch_chain_preserves_exact_genesis_and_parent_roots_and_requires_fresh_all_nine(
@@ -1733,10 +1827,10 @@ def test_changed_history_producer_bytes_during_generation_refuse_a_complete_resu
     original = owner._pins
     count = 0
 
-    def changing_pins():
+    def changing_pins(*, official=False):
         nonlocal count
         count += 1
-        values = original()
+        values = original(official=official)
         if count > 1:
             values["fixture:changed-producer"] = "0" * 64
         return values

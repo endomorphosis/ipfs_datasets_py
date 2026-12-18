@@ -120,8 +120,18 @@ can activate a generation-one **candidate answer snapshot**. Activation copies
 all nine selected answer-variant references in order. It carries forward the
 original context availability and seven deferred questions. This operation
 leaves governing-source bindings, source decisions and reviewed legal meaning
-unselected. The history and physical-binding consumers still require legacy
-paired preparation with its alignment inputs.
+unselected. The history owner can replay the complete Official V2 candidate
+snapshot and compatible signed revisions against the same original request
+population. Each revision uses the original Official V2 subject and dependency
+checks and carries its request's original context availability. A history
+selects one preparation profile at genesis. Reports from an older producer
+generation retain their original producer pins.
+
+Physical binding in this older isolated worktree still uses its legacy
+paired preparation and alignment inputs. Published Datasets commit
+`03ac6b00` also supports direct Official V2 binding. That profile needs the
+exact original source version, occurrence and context, plus a separately
+authenticated declaration of how the source is to be used.
 
 Response bindings are a complete ordered list, one group per original request:
 `{request_cid, responses: [{review_id, artifact_id, raw_sha256}]}`. Entries match

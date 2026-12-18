@@ -93,8 +93,8 @@ def _seal(schema, **values):
     return contracts.seal_record(payload)
 
 
-def _pins():
-    result = application._pins()
+def _pins(*, official=False):
+    result = application._pins(official=True) if official else application._pins()
     result[str(Path(__file__).resolve())] = _sha(Path(__file__).read_bytes())
     return result
 
@@ -265,9 +265,17 @@ def _signed_charge(groups):
         sum(len(base._plain(row[key],8*1024**2)) for key in ('reviews','observed_artifact_sha256s','observed_pins')) for row in groups)
 
 
-def _preflight_epoch(inputs, groups, pins, own_bounds):
+def _is_official_replay(replay):
+    preparation = replay.get('preparation') if type(replay) is dict else None
+    manifest = preparation.get('manifest') if type(preparation) is dict else None
+    return type(manifest) is dict and manifest.get('schema') == source.OFFICIAL_MANIFEST_SCHEMA
+
+
+def _preflight_epoch(inputs, groups, pins, own_bounds, *, official=False):
     replay = inputs['adjudication_replay_inputs']
-    if type(replay) is not dict or not application.REPLAY_REQUIRED <= set(replay) or set(replay)-application.REPLAY_REQUIRED-application.REPLAY_OPTIONAL:
+    required = application._OFFICIAL_REPLAY_REQUIRED if official else application.REPLAY_REQUIRED
+    if (type(replay) is not dict or _is_official_replay(replay) != official
+            or not required <= set(replay) <= required | application.REPLAY_OPTIONAL):
         _fail('closed complete fixed upstream history replay inputs required')
     preparation = replay['preparation']
     contracts.require_keys(preparation, source.PREPARATION_KEYS, 'complete original preparation')
@@ -299,16 +307,19 @@ def _preflight_all(genesis_report, genesis_inputs, steps, pins, bounds):
         _fail('complete bounded topological revision population and pins required')
     detached, size = _clone({'genesis_report':genesis_report,'genesis_inputs':genesis_inputs,'steps':steps,'pins':pins},bounds)
     genesis_report,genesis_inputs,steps,pins = (detached[key] for key in ('genesis_report','genesis_inputs','steps','pins'))
+    official = _is_official_replay(genesis_inputs['adjudication_replay_inputs'])
     total = _preflight_epoch(genesis_inputs,genesis_inputs['application_groups'],genesis_inputs['expected_application_group_pins'],
-        application._limits(genesis_inputs.get('limits')))
+        application._limits(genesis_inputs.get('limits')), official=official)
     projected = []
     population = len(genesis_inputs['adjudication_replay_inputs']['preparation']['requests'])
     for step,pin in zip(steps,pins,strict=True):
         if type(step) is not dict or not STEP_REQUIRED <= set(step) or set(step)-STEP_REQUIRED-{'limits'}:
             _fail('closed complete revision epoch replay inputs required')
         contracts.require_keys(pin, STEP_PIN_FIELDS, 'independent complete revision epoch pins')
+        if _is_official_replay(step['adjudication_replay_inputs']) != official:
+            _fail('source preparation profile migration rejected before historical replay')
         groups,group_pins = _project(step['revision_groups'],step['expected_revision_group_pins'])
-        total += _preflight_epoch(step,groups,group_pins,application._limits(step.get('limits')))
+        total += _preflight_epoch(step,groups,group_pins,application._limits(step.get('limits')), official=official)
         population += len(step['adjudication_replay_inputs']['preparation']['requests'])
         projected.append((groups,group_pins))
         if total > bounds['max_all_signed_evidence_bytes']:
@@ -466,11 +477,15 @@ def _assess_revision(step, parent_report, projected, original_actors):
     if (replay['expected_preparation_manifest_sha256'] != parent['preparation_manifest_sha256']
             or [row['request_cid'] for row in parent_report['records']] != [row['record_cid'] for row in preparation['requests']]):
         _fail('source preparation/request population migration is unsupported')
+    official = _is_official_replay(replay)
+    producer_pins = _pins(official=official)
     checked = adjudication.validate_source_adjudications(offered,**replay)
-    producer_pins = _pins()
     principals,dids,public = original_actors
     keys = {row['key_id']:row for row in registry['keys']}
-    domain = auth._ReviewDomain(source.SUBJECT_SCHEMA,CLAIM_SCHEMA,ACTION,AUDIENCE,ASSESSMENT_SCHEMA,source._subject,source.ACTIVE_SLOT_COUNT)
+    subject_schema = source.OFFICIAL_SUBJECT_SCHEMA if official else source.SUBJECT_SCHEMA
+    verify_subject = source._official_subject if official else source._subject
+    domain = auth._ReviewDomain(subject_schema,CLAIM_SCHEMA,ACTION,AUDIENCE,
+        ASSESSMENT_SCHEMA,verify_subject,source.ACTIVE_SLOT_COUNT)
     records,entries,retained,active,bodies,authenticated = [],[],0,0,0,0
     for ordinal,(request,subject,dependency,upstream,adjudication_group,prior_group,group,pin) in enumerate(zip(
             preparation['requests'],preparation['subjects'],preparation['dependency_manifests'],checked['records'],
@@ -511,7 +526,8 @@ def _assess_revision(step, parent_report, projected, original_actors):
             content_blockers=content_blockers,authority_assessment=assessment,application_blockers=blockers,
             source_answer_snapshot_activated_under_selected_profile=eligible,
             activated_answer_variant_refs=record['selected_answer_variant_refs'] if eligible else [],
-            deferred_review_slot_ids=request['deferred_review_slot_ids'],original_contexts_remain_required_unavailable=True)
+            deferred_review_slot_ids=request['deferred_review_slot_ids'],
+            original_contexts_remain_required_unavailable=upstream['original_contexts_remain_required_unavailable'])
         retained += len(base._plain(result,min(contracts.MAX_RECORD_BYTES,bounds['max_collection_bytes']-retained)))+1
         records.append(result)
         entries.append({'ordinal':ordinal,'request_cid':request['record_cid'],'group_record_ref':_ref(result)})
@@ -528,7 +544,7 @@ def _assess_revision(step, parent_report, projected, original_actors):
             'activated_candidate_answer_snapshots':active,'activated_answer_slots':active*9,'blocked_groups':len(records)-active,
             'blocked_active_slots':(len(records)-active)*9,'deferred_questions':len(records)*7,'source_decisions_applied':0,'physical_governing_bindings_applied':0},population_complete=True)
     report = {'manifest':manifest,'pages':pages,'records':records}
-    if source._aggregate_size(report) > bounds['max_collection_bytes'] or _pins() != producer_pins:
+    if source._aggregate_size(report) > bounds['max_collection_bytes'] or _pins(official=official) != producer_pins:
         _fail('complete revision output bound exceeded or producer pins changed')
     return report
 
@@ -548,7 +564,8 @@ def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, gen
     if _digest(offered['manifest']) != expected_genesis_manifest_sha256:
         _fail('independent complete genesis snapshot root differs')
     all_actors = _original_actors([genesis_inputs,*steps])
-    producer_pins = _pins()
+    official = _is_official_replay(genesis_inputs['adjudication_replay_inputs'])
+    producer_pins = _pins(official=official)
     checked_genesis = application.validate_source_applications(offered,**genesis_inputs)
     epochs = [(genesis_epoch_id,'genesis',None,checked_genesis)]
     by_id = {genesis_epoch_id:checked_genesis}
@@ -652,7 +669,7 @@ def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, gen
             'deferred_questions_per_epoch':len(checked_genesis['records'])*7,'source_decisions_applied':0,'physical_governing_bindings_applied':0},
         population_complete_for_supplied_history=True)
     result = {'manifest':manifest,'pages':pages,'records':records,'epoch_manifests':epoch_records,'epoch_pages':epoch_pages}
-    if source._aggregate_size(result) > bounds['max_collection_bytes'] or _pins() != producer_pins:
+    if source._aggregate_size(result) > bounds['max_collection_bytes'] or _pins(official=official) != producer_pins:
         _fail('complete history output bound exceeded or producers changed')
     return result
 
@@ -678,11 +695,13 @@ def _detach(report, bounds):
     return result
 
 
-def validate_source_history(report, *args, **kwargs):
+def validate_source_history(report, genesis_report, genesis_inputs, *args, **kwargs):
     checked = _detach(report,_limits(kwargs.get('limits')))
-    expected = assess_source_history(*args,**kwargs)
+    replay = genesis_inputs.get('adjudication_replay_inputs') if type(genesis_inputs) is dict else None
+    official = _is_official_replay(replay)
+    expected = assess_source_history(genesis_report,genesis_inputs,*args,**kwargs)
     source._equal_components(checked,expected)
-    if _pins() != expected['manifest']['producer_pins']:
+    if _pins(official=official) != expected['manifest']['producer_pins']:
         _fail('history producers changed during final comparison')
     return checked
 

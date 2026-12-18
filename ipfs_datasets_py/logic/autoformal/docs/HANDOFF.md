@@ -1,5 +1,23 @@
 # Current handoff
 
+## Replay Official V2 candidate history in the isolated worktree
+
+The older isolated Datasets worktree can now replay an Official V2 genesis
+and a signed revision from the original documentary inputs. It uses the
+official subject validator, preserves the original context availability,
+and requires one preparation profile throughout the history. That
+worktree's shared physical-binding preflight retains its legacy default.
+
+The final isolated history suite passed 266 cases. Seven focused cases
+also passed, including the existing legacy physical replay. Published
+Datasets commit `03ac6b00` already has separate Official V2 history and
+direct physical-binding implementations. A direct patch application to
+that revision reports overlapping ownership changes. The isolated patch
+preserves this branch's work. Actual Title 10 source responses and
+declarations still await independent signatures and reviewed legal choices.
+
+[Official source-response guide](guides/corpus_source_review_responses.md#assess-the-complete-original-population) · [Isolated qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-v2-source-history-pilot-9WeoqPDi/CLOSED-official-v2-source-history-candidate-replay.json) · [Published implementation](https://github.com/endomorphosis/ipfs_datasets_py/tree/03ac6b00301666efa83f679c0e4178f14a764899/ipfs_datasets_py/logic/autoformal)
+
 ## Use the checked compiled formula as a conditional premise
 
 The opt-in premise planner replays the complete pinned String evaluation.
@@ -183,12 +201,13 @@ The existing fitted strategy order, held fixed, selected the
 shorter accepted conditional proof on all eight sources. Lean
 checked both valid alternatives and rejected each exchanged-role
 proof. The verified first choice averaged 131 proof bytes, versus
-314.375 for caller order. The fixed shortest-verified rule matched
-the learned first choice. The originals, conditional premises and
-native receipts remain separate from legal review and training
-authority.
+314.375 for caller order. In the retained one-attempt comparison,
+ordering all proposed recipes by byte length made the same eight
+choices as the fitted policy. The shortest-verified statistic uses
+outcomes from all checks. The originals, conditional premises and
+native receipts remain separate from legal review and training authority.
 
-[Compiled premise binding](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/CLOSED-compiled-premise-join.json) · [Retained successful builds with mismatched translations](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/CLOSED-compiled-mistranslation-controls.json) · [Fresh proof verification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/native-proof-transfer-v01/CLOSED-compiled-model-proof-transfer.json)
+[Compiled premise binding](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/CLOSED-compiled-premise-join.json) · [Retained successful builds with mismatched translations](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/CLOSED-compiled-mistranslation-controls.json) · [Proof verification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/native-proof-transfer-v01/CLOSED-compiled-model-proof-transfer.json) · [One-attempt comparison](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/same-budget-rank-evidence-v01/CLOSED-retained-same-budget-shortest-proposed.json)
 
 ## Observe the linked §6914a label without resolving its applicability
 
