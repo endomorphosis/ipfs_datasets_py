@@ -1,5 +1,30 @@
 # Training and experiment history
 
+## Compare frozen flat and factored GRUs on the same rules
+
+The original flat GRU weights were reopened without optimization.
+Their raw forecasts for the factored challenge froze before reading
+the independently determined target frames. The four full outputs
+were then scored by the compiled evaluator with the same eight source
+occurrences and reference requests.
+
+| Input to the decoder | TRAIN rules | Parameters | Supervised target tokens | Exact typed compiled matches |
+| --- | ---: | ---: | ---: | ---: |
+| Whole sentence | 8 | 8,295 | 21,120 | 0 / 8 |
+| Whole sentence | 48 | 8,295 | 21,120 | 0 / 8 |
+| Separate cue and clauses | 8 | 7,143 | 6,718 | 6 / 8 |
+| Separate cue and clauses | 48 | 7,143 | 6,762 | 8 / 8 |
+
+All eight flat outputs per arm reached EOS. The action validator
+refused their semantics before compilation. The factored matches
+reuse the eight distinct earlier Lean builds and their source-withheld
+readbacks. Parameter counts and supervised exposures differ between
+the architectures. This is a same-panel comparison on one fictional
+lexical grammar. Statutory coverage and proof-reward learning remain
+outside this experiment.
+
+[Frozen comparator](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/flat-same-factored-panel-readback-95NrEvV6/CLOSED-flat-same-factored-panel-comparator.json) · [Production compilation and exact target comparison](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/formula-training-manifest-k0qem1Va/compiled-source-token-after/CLOSED-canonical-decoder-evaluation.json)
+
 ## Learn quoted-rule actions one clause at a time
 
 The factored decoder uses the pinned source's written cue, three

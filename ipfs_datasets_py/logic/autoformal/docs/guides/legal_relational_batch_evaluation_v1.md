@@ -44,6 +44,15 @@ provides its occurrence `id`, the original `build_utf8` receipt and
 the original `readback_utf8` receipt. Place only completed native
 observations in this transport.
 
+A source-token decoder with no external embedding encoder uses
+`kind="source_token_decoder_declared"` in the compiled predictions
+envelope. Supply the exact checkpoint and settings SHA-256, the pinned
+population, and false teacher-forcing and target-access declarations.
+Leave both `latent_dimension` and `encoder_sha256` null. The checkpoint
+also binds any internal encoder weights. This declaration identifies
+the frozen producer inputs. Scoring does not independently authenticate
+numerical execution or grant corpus eligibility.
+
 The scorer regenerates the exact selected String request and joins the
 readback to the successful build and its four compiled artifacts.
 It then compares the recovered expression and argument roles with the

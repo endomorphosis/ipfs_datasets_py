@@ -23,7 +23,7 @@ def wire(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
 
-def evaluate(reference, prediction, *, compiled=None, mode=None):
+def evaluate(reference, prediction, *, compiled=None, mode=None, generation_changes=None):
     reference_raw = wire(reference)
     reference_report = prepare_mixed_string_literal_norm_v1(
         reference_raw, expected_request_sha256=sha(reference_raw))
@@ -46,7 +46,7 @@ def evaluate(reference, prediction, *, compiled=None, mode=None):
                    "generation": {"kind": "authored_control", "population_sha256": sha(population_raw),
                                   "settings_sha256": sha(b"authored settings"), "checkpoint_sha256": None,
                                   "encoder_sha256": None, "latent_dimension": None, "teacher_forcing": False,
-                                  "target_access": False}}
+                                  "target_access": False, **(generation_changes or {})}}
     predictions_raw = wire(predictions)
     compiled_rows = [] if compiled is None else [
         {"id": row["id"], "build_utf8": compiled[0].decode(), "readback_utf8": compiled[1].decode()}]
@@ -123,3 +123,68 @@ def test_installed_lean_compiled_source_fidelity_refuses_donor_swap(tmp_path):
         evaluate(target, target, compiled=wrong_receipts)
     with pytest.raises(RelationalBatchEvaluationError, match="different native build"):
         evaluate(target, target, compiled=(correct_receipts[0], wrong_receipts[1]))
+
+
+def test_source_token_generation_preserves_checkpoint_without_external_encoder():
+    request = _mixed_literal_label_request(two_labels=True)
+    checkpoint = sha(b"source-token decoder checkpoint")
+    legacy, _, _ = evaluate(request, request, generation_changes={
+        "kind": "decoder_declared", "checkpoint_sha256": checkpoint})
+    assert legacy["generation_issues"] == [
+        "generation_decoder_dimension_invalid", "generation_decoder_encoder_invalid"]
+    assert legacy["occurrences"][0]["status"] == "unverifiable_generation"
+
+    result, raw, pins = evaluate(request, request, generation_changes={
+        "kind": "source_token_decoder_declared", "checkpoint_sha256": checkpoint})
+    declaration = json.loads(raw[2])["generation"]
+    assert result["generation_issues"] == []
+    assert result["generation"] == {
+        "present": True, "declaration_sha256": sha(wire(declaration)),
+        "kind": "source_token_decoder_declared", "latent_dimension": None,
+        "checkpoint_sha256": checkpoint, "encoder_sha256": None,
+        "settings_sha256": declaration["settings_sha256"], "valid": True,
+    }
+    assert result["inputs"]["predictions_sha256"] == sha(raw[2])
+    assert result["occurrences"][0]["status"] == "compiled_evidence_missing"
+    assert result["full_population_denominator"] == 1
+    assert not any(result["authority"].values())
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+    assert result["proof_reward_assigned"] is False
+    assert owner.validate_compiled_string_evaluation_v1(
+        result, *raw, expected_evaluation_sha256=sha(wire(result)), **pins) == result
+
+
+@pytest.mark.parametrize(("changes", "issue"), [
+    ({"checkpoint_sha256": None}, "generation_decoder_checkpoint_invalid"),
+    ({"checkpoint_sha256": "z" * 64}, "generation_decoder_checkpoint_invalid"),
+    ({"latent_dimension": 384}, "generation_source_token_latent_dimension_nonnull"),
+    ({"latent_dimension": False}, "generation_source_token_latent_dimension_nonnull"),
+    ({"encoder_sha256": sha(b"encoder")}, "generation_source_token_encoder_nonnull"),
+    ({"encoder_sha256": ""}, "generation_source_token_encoder_nonnull"),
+    ({"teacher_forcing": True}, "generation_teacher_forcing_not_false"),
+    ({"target_access": True}, "generation_target_access_not_false"),
+    ({"population_sha256": sha(b"foreign population")}, "generation_population_mismatch"),
+    ({"settings_sha256": "malformed"}, "generation_settings_sha256_invalid"),
+    ({"reference_sha256": sha(b"target")}, "generation_fields_mismatch"),
+])
+def test_source_token_generation_rejects_invalid_declaration(changes, issue):
+    request = _mixed_literal_label_request(two_labels=True)
+    result, raw, _ = evaluate(request, request, generation_changes={
+        "kind": "source_token_decoder_declared", "checkpoint_sha256": sha(b"decoder"), **changes})
+    assert result["generation_issues"] == [issue]
+    assert result["generation"]["kind"] == "source_token_decoder_declared"
+    assert result["generation"]["valid"] is False
+    assert result["generation"]["declaration_sha256"] == sha(wire(json.loads(raw[2])["generation"]))
+    assert result["occurrences"][0]["status"] == "unverifiable_generation"
+    assert result["occurrences"][0]["reasons"] == ["generation_declaration_invalid"]
+
+
+def test_source_token_generation_keeps_row_target_access_refusal():
+    request = _mixed_literal_label_request(two_labels=True)
+    result, _, _ = evaluate(request, request, mode="reference_exposed", generation_changes={
+        "kind": "source_token_decoder_declared", "checkpoint_sha256": sha(b"decoder")})
+    assert result["generation"]["valid"] is True
+    assert result["generation_issues"] == []
+    assert result["occurrences"][0]["status"] == "unverifiable_generation"
+    assert result["occurrences"][0]["reasons"] == ["prediction_target_access_not_false"]
+    assert result["occurrences"][0]["request_sha256"] is None

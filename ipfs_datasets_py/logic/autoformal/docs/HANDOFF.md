@@ -1,5 +1,42 @@
 # Current handoff
 
+## Evaluate source-token models without an external encoder
+
+The compiled String scorer now accepts an independently pinned
+source-token decoder declaration with an exact checkpoint and settings
+digest. Its external encoder and latent dimension fields must be null.
+An unmodified shared evaluator still handles the original generation
+profiles. The compiled scorer retains the exact source/target/binary
+joins and all selected occurrences, including outputs refused before
+compilation.
+
+On the same eight fictional quoted combinations, the two earlier
+flat GRUs each match 0 of 8. The two factored GRUs match 6 of 8 and
+8 of 8. Each of the four production scoring reports regenerates from
+its exact inputs. The sixteen native jobs in the earlier factored
+experiment remain the basis for compiled matches. The new comparison
+reuses those exact receipts, including shared requests. A separate
+installed Lean donor-swap regression passed for this scorer.
+
+[Canonical reports for all four frozen arms](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/formula-training-manifest-k0qem1Va/compiled-source-token-after/CLOSED-canonical-decoder-evaluation.json) · [Same-panel flat predictions and custody](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/flat-same-factored-panel-readback-95NrEvV6/CLOSED-flat-same-factored-panel-comparator.json)
+
+## Replay all six pending 2024 Title 10 occurrences
+
+The prior physical bank still covers its original five documentary
+occurrences and refuses the sixth as uncached. The existing paired
+source owner now covers the exact §101(b)(3) span in a separate
+evidence bank. The combined unsigned V4 replay covers all six
+occurrences against five physical span indices with no uncovered gaps.
+The original bank and the singleton recovery remain unchanged.
+
+The two pinned review preparations still have zero authenticated
+responses. Independent response intake with reviewer and process
+evidence remains the next review gate. Governing edition,
+applicability, interpretation, training eligibility, and admission
+remain unresolved.
+
+[Combined physical replay and preserved prior refusal](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/title10-101b3-additive-documentary-pair-lmlo_p48/standalone-combined-six-crosswalk-comparison-v01/CLOSED-exact-six-unsigned-crosswalk-local-comparison.json)
+
 ## Bind local formula checkpoints to the fitted inputs
 
 The CPU learner now captures the training and tuning rows before

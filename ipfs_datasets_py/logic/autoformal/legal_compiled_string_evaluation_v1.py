@@ -8,7 +8,33 @@ from . import legal_relational_batch_evaluation_v1 as batch
 
 SCHEMA = "legal-compiled-string-batch-evaluation/v1"
 COMPILED_SCHEMA = "legal-compiled-string-batch-evidence/v1"
+SOURCE_TOKEN_DECODER_KIND = "source_token_decoder_declared"
 MAX_EVIDENCE_BYTES = batch.MAX_PREDICTIONS_BYTES
+
+
+def _source_token_generation(predictions, population, generation, issues, observations):
+    declaration = predictions.get("generation")
+    if type(declaration) is not dict or declaration.get("kind") != SOURCE_TOKEN_DECODER_KIND:
+        return generation, issues, observations
+
+    # Preflight validates the common declaration fields and hashes the original
+    # declaration. Only the kind and its checkpoint/encoder contract differ here.
+    issues = [issue for issue in issues if issue != "generation_kind_invalid"]
+    if generation["checkpoint_sha256"] is None:
+        issues.append("generation_decoder_checkpoint_invalid")
+    if declaration.get("latent_dimension") is not None:
+        issues.append("generation_source_token_latent_dimension_nonnull")
+    if declaration.get("encoder_sha256") is not None:
+        issues.append("generation_source_token_encoder_nonnull")
+    generation = {**generation, "kind": SOURCE_TOKEN_DECODER_KIND, "valid": not issues}
+
+    population_rows = population["rows"]
+    population_index = {row["id"]: index for index, row in enumerate(population_rows)}
+    observations = [
+        batch._observation(row, index, population_index, population_rows, issues)
+        for index, row in enumerate(predictions["rows"])
+    ]
+    return generation, issues, observations
 
 
 def _evidence(raw, expected, expected_predictions_sha256, selected_ids):
@@ -83,16 +109,20 @@ def prepare_compiled_string_evaluation_v1(
         expected_compiled_sha256):
     """Join frozen predictions to their compiled results and detached authored targets.
 
-    Reuse the relational population and generation contracts. The fourth
+    Reuse the relational population and generation contracts. The optional
+    source-token decoder declaration requires a checkpoint and null external
+    encoder and latent dimension. The fourth
     transport contains only the exact native-build and compiled-readback
     receipt bytes for the selected predictions. These are digest selections
     from the caller's independent preparation and execution custody. Every
     expected occurrence stays in the denominator. This comparison issues no
     kernel, legal, learning, or proof-reward authority.
     """
-    population, targets, _, generation, issues, observations = batch._preflight(
+    population, targets, predictions, generation, issues, observations = batch._preflight(
         population_raw, references_raw, predictions_raw, expected_population_sha256,
         expected_references_sha256, expected_predictions_sha256)
+    generation, issues, observations = _source_token_generation(
+        predictions, population, generation, issues, observations)
     ids = {row["id"] for row in population["rows"]}
     compiled = _evidence(compiled_raw, expected_compiled_sha256, expected_predictions_sha256, ids)
     by_id = {}
@@ -195,4 +225,8 @@ def validate_compiled_string_evaluation_v1(report, *args, expected_evaluation_sh
     return result
 
 
-__all__ = ["prepare_compiled_string_evaluation_v1", "validate_compiled_string_evaluation_v1"]
+__all__ = [
+    "SOURCE_TOKEN_DECODER_KIND",
+    "prepare_compiled_string_evaluation_v1",
+    "validate_compiled_string_evaluation_v1",
+]
