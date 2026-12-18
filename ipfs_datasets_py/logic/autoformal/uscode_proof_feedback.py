@@ -78,15 +78,10 @@ class GroundProblem:
 
 def problem(row, term, *, cohort_sha256):
     """Rebuild each obligation from the selected literal USLM occurrence."""
+    weak = pairs._check_pair_source(row)
     text = row["text"]
-    require(sha(text.encode()) == row["sha256"] and row["link"]["result"] == "unique_literal"
-            and row["block_sha256"] == row["link"]["sha256"]
-            and row["split"] == row["link"]["split"] and row["range"][1]-row["range"][0] == len(text),
-            "wrong occurrence or physical source binding")
     rule = pairs.parse_lean_term(term)
     goal = ground_goal(text, term)
-    weak, _ = pairs.weak_pair(text)
-    require(all(row[k] == v for k, v in weak.items()), "weak source evidence changed")
     rid = row["id"]
     qualified = "uslm:" + rid
     ref = pv.SourceRef("source:" + rid, "uslm://" + rid, rid, cohort_sha256, row["sha256"],
@@ -269,6 +264,26 @@ def reload_reward(probe, bootstrap, *, recipe, root, selected):
         proof_utf8_bytes=len(STRATEGIES[recipe].encode()))
 
 
+def _repeat_phrase(phrase, room):
+    """Vary multiplicity while keeping the contrast within the parser's limits."""
+    words = phrase.split()
+    last = words[-1]
+    if len(words) < 12 and len(last) + 1 <= room:
+        return phrase + " " + last
+    if len(words) == 1:
+        return None
+    # At either ceiling, trade a different word for another copy of the last.
+    different = [i for i, word in enumerate(words) if word != last]
+    if not different:
+        return " ".join(words[:-1])
+    for i in reversed(different):
+        if len(last) - len(words[i]) <= room:
+            words.pop(i)
+            return " ".join([*words, last])
+    # Only a shorter repeated word fits.
+    return " ".join([*words[:-1], words[different[-1]]])
+
+
 def _flip(term, kind):
     """Counterexamples test fidelity to a fixed reading, not rival legal meanings."""
     from dataclasses import replace
@@ -277,13 +292,15 @@ def _flip(term, kind):
     if kind == "modal":
         other = replace(rule, modality={"P": "F", "F": "O", "O": "P"}[rule.modality])
     elif kind == "duplicate":
-        words = rule.object.split()
-        # At the 12-token grammar ceiling replace one other word instead
-        # of creating an unparseable (and thus trivial) negative.
-        if len(words) == 12:
-            index = next(i for i in range(10, -1, -1) if words[i] != words[-1])
-            words.pop(index)
-        other = replace(rule, object=" ".join([*words, words[-1]]))
+        room = pairs._TERM_LIMIT - len(term)
+        obj = _repeat_phrase(rule.object, room)
+        if obj is not None:
+            other = replace(rule, object=obj)
+        else:
+            # A long one-word object can leave room only for an actor contrast.
+            actor = _repeat_phrase(rule.actor, room)
+            require(actor is not None, "no bounded repetition contrast")
+            other = replace(rule, actor=actor)
     else:
         raise ValueError("unknown contrast")
     return pairs.lean_term(other)

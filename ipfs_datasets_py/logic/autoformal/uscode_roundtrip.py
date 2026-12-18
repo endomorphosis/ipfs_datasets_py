@@ -39,6 +39,7 @@ _DEPENDENT = re.compile(
 _UNRESOLVED_HEAD = {"have", "make", "cause", "take", "remain", "be", "constitute", "include",
                     "consider", "mean", "consist", "apply", "require", "permit", "continue",
                     "authorize", "deem", "become", "direct", "use", "allow", "ensure", "contain"}
+_TERM_LIMIT = 256
 _PHRASE = re.compile(r"[A-Za-z]+(?: [A-Za-z]+){0,11}")
 _TERM = re.compile(r'([OPF]) "([A-Za-z ]+)" "([a-z]+)" "([A-Za-z ]+)"')
 _NEAR = 0.82
@@ -63,7 +64,7 @@ def lean_term(rule):
 
 def parse_lean_term(text):
     """Parse the emitted closed grammar. No user or predicted code is executed."""
-    require(type(text) is str and len(text) <= 256, "bounded ground term")
+    require(type(text) is str and len(text) <= _TERM_LIMIT, "bounded ground term")
     parsed = _TERM.fullmatch(text)
     require(parsed is not None, "unknown Lean ground term")
     rule = _controlled(CanonicalRule(*parsed.groups()))
@@ -125,6 +126,8 @@ def weak_pair(text):
         return None, status
     rule, spans, declared_sha = original
     term = lean_term(rule)
+    if len(term) > _TERM_LIMIT:
+        return None, "term_length"
     normalized = decompile_rule(parse_lean_term(term))
     reverse, reverse_status = _declared(normalized)
     if reverse is None or reverse[0] != rule:
@@ -289,6 +292,48 @@ def prepare_cohort(directory, crosswalk, routes, *, inventory_sha256, crosswalk_
     return result
 
 
+def _check_pair_source(row, *, crosswalk=False):
+    """Check the internal geometry of a weak pair. Physical replay still needs the source tables."""
+    def interval(name, span):
+        require(type(span) is list and len(span) == 2 and all(type(x) is int for x in span)
+                and 0 <= span[0] < span[1], f"invalid {name} interval")
+        return span
+
+    text, link, block = row["text"], row["link"], row["block"]
+    lo, hi = interval("sentence", row["range"])
+    require(type(block) is int and block >= 0 and hi - lo == len(text)
+            and row["id"] == f'{row["member"]}:{block}:{lo}'
+            and row["split"] == link["split"] and link["result"] == "unique_literal"
+            and link["sha256"] == row["block_sha256"] and sha(text.encode()) == row["sha256"],
+            "changed source binding")
+    # Earlier standalone examples carry only a parent, split and digest.
+    physical = crosswalk or "cluster" in row or bool({"block", "char_span", "utf8_span"} & link.keys())
+    neighbor = row.get("has_neighbor", False)
+    require(type(neighbor) is bool and (neighbor or lo == 0)
+            and neighbor == (row["sha256"] != row["block_sha256"]), "wrong block scope")
+    if physical:
+        require("has_neighbor" in row and type(link.get("block")) is int and block == link["block"],
+                "wrong crosswalk block")
+        left, right = interval("block character", link.get("char_span"))
+        start, end = interval("block byte", link.get("utf8_span"))
+        # Unknown neighboring text can contribute one to four UTF-8 bytes
+        # per character. A whole block has no unknown bytes.
+        remaining = right - left - len(text)
+        extra = end - start - len(text.encode())
+        require(hi <= right - left and neighbor == (remaining > 0)
+                and left <= start <= 4 * left and remaining <= extra <= 4 * remaining,
+                "inconsistent sentence and block coordinates")
+    if crosswalk or "fingerprint" in row:
+        from ...optimizers.logic_theorem_optimizer import legal_ir_eval_splits
+
+        require(row.get("fingerprint") == legal_ir_eval_splits.legal_ir_split_source_fingerprint(
+            text, metadata={})[0], "changed source fingerprint")
+    expected, status = weak_pair(text)
+    require(status == "complete" and wire({k: row[k] for k in expected}) == wire(expected),
+            "changed weak proposal or normalized reparse")
+    return expected
+
+
 def read_pairs(directory, *, manifest_sha256, partitions, split, operation):
     require(split in _OPERATIONS and operation == _OPERATIONS[split], "protected operation")
     meta = (directory/"manifest.json").read_bytes()
@@ -304,13 +349,8 @@ def read_pairs(directory, *, manifest_sha256, partitions, split, operation):
             "expected unique nonempty cohort")
     partitions.authorize(operation, sorted({r["link"]["parent"] for r in rows}))
     for row in rows:
-        require(row["split"] == row["link"]["split"] == split
-                and row["id"] == f'{row["member"]}:{row["block"]}:{row["range"][0]}'
-                and row["link"]["result"] == "unique_literal" and row["link"]["sha256"] == row["block_sha256"],
-                "changed source binding")
-        expected, status = weak_pair(row["text"])
-        require(status == "complete" and all(row[k] == val for k, val in expected.items()),
-                "changed weak proposal or normalized reparse")
+        require(row["split"] == split, "changed source partition")
+        _check_pair_source(row, crosswalk="crosswalk_sha256" in report)
     return rows
 
 

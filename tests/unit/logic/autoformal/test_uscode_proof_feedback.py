@@ -205,9 +205,10 @@ def test_training_replays_the_exact_lean_rejection(tmp_path, monkeypatch, change
     forecast = dict(checkpoint_weights_sha256="c"*64, rows=[prediction])
     if change in ("mixed-batch", "rejected-count", "rejected-summary", "swapped-rejection", "missing-rejection"):
         # An incorrect guess and an abstention must remain in the denominator.
-        records.extend([dict(record, id="incorrect"), dict(record, id="incomplete")])
-        forecast["rows"].extend([dict(prediction, id="incorrect", term=mutants[0].term, encode_exact=False),
-                                 dict(prediction, id="incomplete", term=None, encode_exact=False)])
+        for block, guessed in [(2, mutants[0].term), (3, None)]:
+            occurrence = f"{record['member']}:{block}:0"
+            records.append(dict(record, block=block, id=occurrence))
+            forecast["rows"].append(dict(prediction, id=occurrence, term=guessed, encode_exact=False))
     monkeypatch.setattr(pr, "_forecast", lambda *args: ({"weights": "c"*64}, records, forecast))
     monkeypatch.setattr(pr, "native_backend", lambda *args: backend)
     evidence = tmp_path / "feedback"
@@ -1820,3 +1821,114 @@ def test_nested_replay_recomputes_midpoint_and_keeps_both_donors():
         arms["half"]["model"].weight[0,0]=1.01
     with pytest.raises(ValueError):
         pr._check_tree_blend(arms,keys,"observed")
+
+
+def _ground_example(fragment=False):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    sample = row()
+    text = sample["text"]
+    start = 2 if fragment else 0
+    # The sentence can be inside a longer non-ASCII block.
+    block = "É " + text + "…" if fragment else text
+    digest = pr.sha(block.encode())
+    sample.update(block_sha256=digest, has_neighbor=fragment, id=f"usc01.xml:1:{start}",
+                  range=[start, start + len(text)],
+                  fingerprint=splits.legal_ir_split_source_fingerprint(text, metadata={})[0])
+    sample["link"].update(block=1, sha256=digest, char_span=[6, 6 + len(block)],
+                          utf8_span=[7, 7 + len(block.encode())])
+    return sample
+
+
+def _ground_consumer(directory, sample, route):
+    from types import SimpleNamespace
+
+    if route == "proof":
+        return pr.problem(sample, sample["term"], cohort_sha256="b" * 64).source_agrees
+    contents = pr.wire(sample)
+    (directory / "train.jsonl").write_bytes(contents)
+    train = {"operation": "training", "rows": 1, "sha256": pr.sha(contents)}
+    manifest = pr.wire(dict(pr.pairs._LIMITS, schema=pr.pairs.SCHEMA,
+                            partitions={"fictional": True}, files={"train": train}))
+    (directory / "manifest.json").write_bytes(manifest)
+
+    def authorize(op, parents):
+        assert op == "training" and parents == ["parent"]
+
+    partitions = SimpleNamespace(verification_summary=lambda: {"fictional": True}, authorize=authorize)
+    return pr.pairs.read_pairs(directory, manifest_sha256=pr.sha(manifest), partitions=partitions,
+                               split="train", operation="training") == [sample]
+
+
+@pytest.mark.parametrize("route", ["training", "proof"])
+@pytest.mark.parametrize("change", [
+    "whole", "fragment", "wrong-link", "wrong-id", "wrong-member", "boolean-block",
+    "shifted-whole", "negative-start", "too-long", "char-end", "byte-end", "missing-byte-span",
+    "bad-prefix", "bool-prefix", "truncated-fragment", "impossible-neighbor", "false-whole",
+    "wrong-whole-digest", "wrong-fingerprint", "actor-bool", "neighbor-integer",
+])
+def test_ground_source_join_before_training_or_proof(tmp_path, route, change):
+    sample = _ground_example(change in ("fragment", "truncated-fragment", "false-whole"))
+    link = sample["link"]
+    if change in ("whole", "fragment"):
+        assert _ground_consumer(tmp_path, sample, route)
+        return
+    if change == "wrong-link":
+        link["block"] += 1
+    elif change == "wrong-id":
+        sample["id"] = "usc01.xml:2:0"
+    elif change == "wrong-member":
+        sample["member"] = "usc42.xml"
+    elif change == "boolean-block":
+        link["block"] = True
+    elif change in ("shifted-whole", "negative-start"):
+        left = 1 if change == "shifted-whole" else -1
+        sample["range"] = [left, left + len(sample["text"])]
+        sample["id"] = f"usc01.xml:1:{left}"
+    elif change == "too-long":
+        sample["range"][1] += 1
+    elif change == "char-end":
+        link["char_span"][1] += 1
+    elif change == "byte-end":
+        link["utf8_span"][1] += 1
+    elif change == "missing-byte-span":
+        del link["utf8_span"]
+    elif change in ("bad-prefix", "bool-prefix"):
+        start = 5 if change == "bad-prefix" else True
+        link["utf8_span"] = [start, start + len(sample["text"])]
+    elif change == "truncated-fragment":
+        link["char_span"][1] -= 2
+    elif change in ("impossible-neighbor", "false-whole"):
+        sample["has_neighbor"] = not sample["has_neighbor"]
+    elif change == "wrong-whole-digest":
+        sample["block_sha256"] = link["sha256"] = "f" * 64
+    elif change == "wrong-fingerprint":
+        sample["fingerprint"] = "f" * 64
+    elif change == "actor-bool":
+        sample["slots"]["spans"]["actor"][0] = False
+    elif change == "neighbor-integer":
+        sample["has_neighbor"] = 0
+    else:
+        raise AssertionError(change)
+    with pytest.raises(ValueError):
+        _ground_consumer(tmp_path, sample, route)
+
+
+@pytest.mark.parametrize("actor,verb,obj", [
+    ("The Office", "file", "the report"),
+    ("The Office", "file", " ".join(["report"] * 12)),
+    ("The " + "x" * 105, "file", "a" * 111),
+    ("The " + "x" * 105, "r" * 26, "a" * 111),
+    ("The " + "x" * 105, "file", " ".join(["a"] * 11 + ["b" * 88])),
+])
+def test_repetition_control_is_always_a_distinct_bounded_problem(actor, verb, obj):
+    sample = row(f"{actor} must {verb} {obj}.")
+    positive = pr.problem(sample, sample["term"], cohort_sha256="a" * 64)
+    changed = pr._flip(sample["term"], "duplicate")
+    if actor == "The Office" and obj == "the report":
+        assert changed == 'O "The Office" "file" "the report report"'
+    assert pr.pairs.parse_lean_term(changed).modality == "O"
+    negative = pr.problem(sample, changed, cohort_sha256="a" * 64)
+    assert positive.source_agrees and not negative.source_agrees
+    assert negative.statement != positive.statement
+    assert negative.generate(pr.STRATEGIES["product"]) != positive.generate(pr.STRATEGIES["product"])
