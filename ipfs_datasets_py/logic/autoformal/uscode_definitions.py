@@ -13197,10 +13197,16 @@ def _nominal_binding(item,i,counts):
                origin=origin,reading="r"+"".join(views+readings),target="group"+str(i))
     require(tuple(attrs)==contrast._TERM_SLOTS, "unsupported nominal frame")
     frame,_=contrast._slot_frame("nominal"+str(i),attrs)
+    binary=tuple(views)==contrast._NOMINAL_LINKS
+    stem=item["id"]+"/"
+    matrix=stem+"head"
+    target=matrix if relation=="bare" else stem+"selected"
+    payload=stem+"complement" if cue else None
     item.update(index=i,views=views,frame=frame,slot_values=attrs,coreference_verified=False,
-                assignment=dict(Matrix=item["id"]+"/head",HeadMarker=item["id"]+"/open_property",
-                    GroupMarker=item["id"]+"/selected",Related=item["id"]+"/open_relation" if cue else None,
-                    complement=item["id"]+"/complement" if cue else None),
+                assignment=dict(Matrix=matrix,HeadMarker=stem+"open_property",GroupMarker=target,Result=target,
+                    Related=stem+"open_relation" if binary else None,
+                    Group=payload if relation in ("relative","excepted") else None,
+                    Item=payload if binary else None,complement=payload),
                 surrounding_predicate_supplied=False)
     counts["candidates"]+=1
     counts["view_choices"]+=len(views)
@@ -13220,7 +13226,67 @@ def _nominal_binding(item,i,counts):
              *fields,text[e:],det,cue,relation,",".join(views),",".join(readings),frame,text))
 
 
-_NOMINAL_SCHEMA="legal-uslm-nominal-restrictions/v1"
+_NOMINAL_SCHEMA="legal-uslm-nominal-restrictions/v2"
+
+
+def _nominal_portable(records):
+    """Preserve earlier portable projections. Check each newly invoked producer before rebasing its path."""
+    from . import legal_relational_contrast as contrast
+
+    root=Path(__file__).resolve().parents[3]
+    for name in contrast._NOMINAL_LINKS:
+        for family in ("fol","deontic_fol","tdfol"):
+            view=records[name][family]
+            pins=view["producer_pins"]
+            require(pins,"missing nominal producer")
+            portable={}
+            for path,digest in pins.items():
+                source=Path(path)
+                require(source.is_absolute() and source.resolve(strict=True)==source and
+                        source.is_relative_to(root/"ipfs_datasets_py") and file_sha(source)==digest,
+                        "unbound nominal producer")
+                key="@datasets@/"+source.relative_to(root).as_posix()
+                require(key not in portable,"duplicate nominal producer")
+                portable[key]=digest
+            view["producer_pins"]=portable
+    return records
+
+
+def _nominal_instances(program,names,records):
+    """Use stable names for fresh inline declarations only. Never rename an imported theorem.
+
+    A native report hash includes the absolute paths of the installed producers.
+    Keep those local commitments in the receipt. Bind the inline name to the
+    checked route contents and the literal proof body independent of checkout.
+    """
+    from . import legal_relational_contrast as contrast
+
+    origins={}
+    used={v["instance"] for v in records.values()}
+    require(len(used)==len(records),"aliased nominal instance")
+    for key in contrast._NOMINAL_LINKS:
+        row=records[key]
+        instance=row.pop("instance")
+        report=row.pop("report_sha256")
+        require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[a-f0-9]{64}",instance)
+                and re.fullmatch("[0-9a-f]{64}",report), "invalid local nominal identity")
+        start="namespace "+instance+"\n"
+        stop="\nend "+instance+"\n"
+        require(program.count(start)==program.count(stop)==1 and program.count(instance)==4
+                and program.count(instance+".typedNativeAst")==program.count(instance+".formula_0")==1
+                and sum(k.startswith(instance+".") for k in names)==5,"different inline declaration")
+        body,sep,_=program.partition(start)[2].partition(stop)
+        require(body and sep and instance not in body, "unclosed inline definition")
+        digest=sha(wire(dict(profile="nominal-instance/v1",projection=row,body=sha(body.encode()))))
+        stable="LegalRelationalAstPreservation.Nominal"+digest
+        require(stable not in used and stable not in program and not any(k.startswith(stable+".") for k in names),
+                "duplicate nominal namespace")
+        used.add(stable)
+        row["instance"]=stable
+        origins[key]=dict(instance=instance,report_sha256=report,inline=stable,request_sha256=row["request_sha256"])
+        program=program.replace(instance,stable)
+        names={k.replace(instance,stable,1) if k.startswith(instance+".") else k:v for k,v in names.items()}
+    return program,names,records,origins
 
 
 def _nominal_template(directory,path,meta,parent,original):
@@ -13271,7 +13337,7 @@ def _nominal_inputs(*,proof,proof_sha256,coordinates,coordinates_sha256,projecti
 
     program,names,records=contrast.nominal_proofs(toolchain=index["toolchain"],template_sources=templates,
             attachments=portable("list_relations","templates.json"),predications=portable("predications","formulas.json"))
-    return join,opt,source,program,names,records
+    return join,opt,source,*_nominal_instances(program,names,_nominal_portable(records))
 
 
 def _nominal_contexts(opt,source):
@@ -13451,7 +13517,7 @@ def build_nominals(*,rebuilt,rebuilt_sha256,lake_executable,out,**sources):
             (rebuilt,sources["proof"],sources["coordinates"],sources["projections"])), "separate output required")
     before=_nominal_producers()
     producer=file_sha(Path(__file__))
-    join,opt,inputs,program,paths,records=_nominal_inputs(**sources)
+    join,opt,inputs,program,paths,records,origins=_nominal_inputs(**sources)
     native=local_rebuilt_corpus(sources["proof"],manifest_sha256=sources["proof_sha256"],rebuilt=rebuilt,
                                 rebuilt_sha256=rebuilt_sha256,lake_executable=lake_executable)
     out.mkdir(parents=True,exist_ok=False)
@@ -13464,7 +13530,7 @@ def build_nominals(*,rebuilt,rebuilt_sha256,lake_executable,out,**sources):
     u._stage_checked_files(out,files,keep=False)
     require(_nominal_producers()==before and producer==file_sha(Path(__file__))
             and rebuilt_sha256==file_sha(rebuilt/"receipt.json"), "producer or parent changed")
-    result={**build,**_LIMITS,"schema":_NOMINAL_SCHEMA,"producers":before,"producer":producer,"join":join,
+    result={**build,**_LIMITS,"schema":_NOMINAL_SCHEMA,"local_instances":origins,"producers":before,"producer":producer,"join":join,
             "rebuilt_sha256":rebuilt_sha256,"source_archive_sha256":native["receipt"]["archive_sha256"],
             "toolchain":native["receipt"]["toolchain"],"counts":counts,"files":files,
             "objects":len(objects),"downloaded_objects_loaded":False,"independent_review_required":False,
@@ -13473,3 +13539,61 @@ def build_nominals(*,rebuilt,rebuilt_sha256,lake_executable,out,**sources):
             "dispatch":replay,"passed":build["passed"] and replay["passed"] and replay["rows"]==counts["rows"]}
     (out/"receipt.json").write_bytes(wire(result))
     return result
+
+_NOMINAL_FILES = frozenset(("formulas.json","models.json","summary.json","nominals.tsv",
+                            "parts.tsv.gz","sites.jsonl.gz","frames.flr.gz"))
+_NOMINAL_OPEN = ("downloaded_objects_loaded","independent_review_required","surrounding_predicate_supplied",
+                 "credited_as_complete_clause","source_conflict_asserted","whole_parse_verified")
+
+
+def _nominal_again(header, files, data, expected, counts, program, names):
+    """A regenerated use must keep every position, assignment and alternative, including unsupported cases."""
+    meta=header["dispatch"]
+    require(set(files)==_NOMINAL_FILES and files==header["files"] and sha(data)==files["nominals.tsv"]
+            and wire(counts)==wire(header["counts"]) and counts["rows"]==meta["rows"]==expected.count(b"\n")
+            and counts["candidates"]+counts["tests"]==counts["rows"] and counts["tests"]==1040
+            and sha(expected)==meta["expected_sha256"]==meta["observed_sha256"]
+            and sha(program.encode())==header["source_sha256"] and sha(wire(names))==header["theorems_sha256"]
+            and sha(_nominal_reader().encode())==meta["source_sha256"]
+            and all(header[k] is False for k in _NOMINAL_OPEN), "different nominal proof or occurrence")
+
+
+def local_nominals(*,nominals,nominals_sha256,rebuilt,rebuilt_sha256,lake_executable,**sources):
+    """Recheck a fixed, locally built capture without executing any supplied Lean or Python text."""
+    from tempfile import TemporaryDirectory
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    directory=custody._canonical(nominals,directory=True)
+    header=_pinned_json(custody._canonical(directory/"receipt.json"),nominals_sha256)
+    require(header["schema"]==_NOMINAL_SCHEMA and set(header["files"])==_NOMINAL_FILES and
+            header["module"]=="USCodeNominals" and header["producer"]==file_sha(Path(__file__))
+            and header["producers"]==_nominal_producers(),"unknown nominal producer")
+    join,opt,inputs,program,names,records,origins=_nominal_inputs(**sources)
+    # Local report hashes identify the original execution. The regenerated
+    # portable identities bind each name, target and body without substituting a local report.
+    linked=header["local_instances"]
+    require(set(linked)==set(origins) and all(set(v)==set(origins[k])
+            and re.fullmatch("[0-9a-f]{64}",v["report_sha256"])
+            and re.fullmatch(r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}",v["instance"])
+            and v["inline"]==origins[k]["inline"] and v["request_sha256"]==origins[k]["request_sha256"]
+            for k,v in linked.items()),"different nominal inline source")
+    native=local_rebuilt_corpus(sources["proof"],manifest_sha256=sources["proof_sha256"],rebuilt=rebuilt,
+                                rebuilt_sha256=rebuilt_sha256,lake_executable=lake_executable)
+    parent=dict(join=join,rebuilt_sha256=rebuilt_sha256,source_archive_sha256=native["receipt"]["archive_sha256"],
+                toolchain=native["receipt"]["toolchain"])
+    for name in (*_NOMINAL_FILES,"USCodeNominals.lean","USCodeNominals.olean","Replay.lean","theorems.json",
+                 "observed.tsv","replay.json","process.json"):
+        custody._canonical(directory/name)
+    receipt=_checked_capture(directory,nominals_sha256,parent=parent,schema=_NOMINAL_SCHEMA,
+           module="USCodeNominals",binaries=native["binaries"],inputs=native["inputs"])
+    exe=str(native["executable"])
+    del native
+    require(receipt==header and _rebuild_process(directory/"process.json",receipt["process_sha256"],
+        [exe,"./USCodeNominals.lean","-o","USCodeNominals.olean"])==receipt["native_seconds"]
+        and _rebuild_process(directory/"replay.json",receipt["dispatch"]["process_sha256"],
+        [exe,"--run","Replay.lean"],reader=True)==receipt["dispatch"]["seconds"],"changed nominal tool use")
+    with TemporaryDirectory(prefix="uslm-check-nouns-") as scratch:
+        _nominal_again(receipt,*_nominal_sweep(opt,inputs,records,Path(scratch)),program,names)
+    require(file_sha(directory/"receipt.json")==nominals_sha256 and receipt["producer"]==file_sha(Path(__file__))
+            and _nominal_producers()==receipt["producers"],"changed nominal sources")
+    return receipt,opt

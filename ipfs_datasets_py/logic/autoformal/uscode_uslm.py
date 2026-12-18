@@ -3513,12 +3513,90 @@ _NOMINAL_ACTION = re.compile(
     r"supports?|works?|writes?|reads?|visits?|chooses?|votes?|notifies|denies|submits?|initiates?|"
     r"operates?|exercises?|transfers?|enters?|approves?|furnishes?|supplies|sets?|uses?|designates?|"
     r"makes?|receives?|gives?|finds?|leaves?|suspends?|terminates?|continues?|"
-    r"waives?|takes?|orders?|approves?|disapproves?|occurs?|ceases?|enacts?|prefers?|pays?|"
-    r"raises?|lowers?|requires?|returns?|dies|passes|denies|retains?|rejects?|first|then)\b",
+    r"waives?|takes?|orders?|disapproves?|occurs?|ceases?|enacts?|prefers?|pays?|"
+    r"complies|compl(?:y|ied)|relates|disposes|resides|relies|involves|contains|holds|participates|"
+    r"intends|declares|believes|sells|withholds|depends|assists|offers|recommends|falls|resigns|"
+    r"withdraws|registers|elects|seeks|entitles|authorizes|remains|lives|"
+    r"raises?|lowers?|requires?|returns?|dies|passes|retains?|rejects?|first|then)\b",
     re.I)
 _NOMINAL_QUAL = re.compile(
     r"\b(?:whether|when|unless|wherever|if|whenever|as if|provided that|except|would|could|can|should|"
     r"will|in order to|but|and|or|does not include|means?)\b|[,:;!?—]", re.I)
+
+
+
+_NOMINAL_AUTHORITY = re.compile(
+    r"\b(?:entitled|authorized|permitted|required|obligated|directed|mandated|allowed|prohibited|"
+    r"applicable|eligible|liable|subject to|entitlement|duty|duties|responsibility|authority|power|"
+    r"right|privilege|discretion|under a duty|deemed|hereby|treated as|to be)\b", re.I)
+_NOMINAL_CLAUSE = re.compile(
+    r"\b(?:who|whose|which|whom|that|where|while|until|although|because|after|before|since|"
+    r"otherwise|except|instead|outside|other than|provided that|unless|without|thereupon)\b", re.I)
+
+
+def _nominal_relative(cue, active, payload):
+    """Accept one bounded relative predicate. Keep its polarity inside the literal span."""
+    from . import legal_temporal_event_proposer_v4 as event
+
+    if _NOMINAL_AUTHORITY.search(active) or _NOMINAL_CLAUSE.search(active):
+        return False
+    # One predicate anchored immediately after who/which/that. A preposed
+    # argument or a second subject can fold the main assertion into the restriction.
+    if cue not in ("who","which","that"):
+        return False
+    tokens = event._grammar_tokens(payload)
+    if len(tokens) < 2 or not re.search("[a-zA-Z]",active):
+        return False
+    def single_object(tail):
+        # Require one unknown head per preposition and recognize only
+        # closed-class modifiers. Never infer a verbal role from an -s ending.
+        if not event._np(tail):
+            return False
+        allowed = event.MODIFIERS | {"registered","licensed","covered","qualified",
+            "active","full-time","medical","financial","educational","federal","civil","state",
+            "public","small","business","individual","income","tax","insurance","military","local"}
+        need_head=True
+        for i,w in enumerate(tail):
+            if w in event.PREPOSITIONS:
+                if need_head:
+                    return False
+                need_head=True
+            elif w in event.DETERMINERS or (w in allowed and i+1<len(tail)
+                    and tail[i+1] not in event.PREPOSITIONS):
+                if not need_head:
+                    return False
+            elif not need_head or w in {"alone","only","also","@group"} or _NOMINAL_ACTION.fullmatch(w):
+                return False
+            else:
+                need_head=False
+        return not need_head
+
+    potential = [i for i,w in enumerate(tokens) if w in event.PREDICATE_WORDS
+                 or _SCOPE_FINITE.fullmatch(w) or _NOMINAL_ACTION.fullmatch(w)]
+    verb, tail = tokens[0], tokens[1:]
+    if event._predicate(tokens):
+        # A passive can contain both an auxiliary and a participle.
+        if verb in event.TRANSITIVE:
+            return not any(i > 0 for i in potential) and single_object(tail)
+        if verb in event.INTRANSITIVE:
+            return tail[0] in event.PREPOSITIONS and single_object(tail[1:])
+        body = tail[1:] if tail[0] == "not" else tail
+        if verb in ("has","had","have") and body[:1] != ["been"]:
+            return single_object(body[1:])
+        if body[:1] == ["been"]:
+            body = body[1:]
+        return len(body)==1 or (len(body)>2 and body[1] in event.PREPOSITIONS and single_object(body[2:]))
+    if any(i > 0 for i in potential):
+        return False
+    if verb in ("is","are","was","were"):
+        if tail[:1] == ["not"]:
+            tail = tail[1:]
+        return single_object(tail)
+    if verb in ("has","had","have","meets","represents","constitutes","bears","utilizes","uses"):
+        return single_object(tail)
+    if verb in ("served","serves","resides","resided","works","worked","lives","lived"):
+        return tail[0] in event.PREPOSITIONS and single_object(tail[1:])
+    return False
 
 
 def nominal_segment(text, *, kind, flags, container):
@@ -3599,6 +3677,8 @@ def nominal_segment(text, *, kind, flags, container):
                 or not active.strip() or re.search(r"\b(?:not|never|alone|are|is|does|did|do|has|had|have|was|were|be|been|being|can|would|shall|will|must|may|whom|whose|which|that)$",active.strip(),re.I)
                 or _PREDICATE_AUX.fullmatch(active.strip())):
             return gap("relative")
+        if category == "relative" and not _nominal_relative(cue,active,payload):
+            return gap("relative_scope")
         positions.update(connector=[a,b], complement=[b+1,hi])
         warnings.update(("open_relation","attachment"))
         if category == "relative":

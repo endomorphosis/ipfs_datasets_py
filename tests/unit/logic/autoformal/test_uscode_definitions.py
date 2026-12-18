@@ -1908,3 +1908,83 @@ def test_partial_nominal_anchor_cannot_inflate_direct_coverage():
     for key in ("direct_after","with_query","remaining_no_anchor","query_gaps","state:other_start","partial_union"):
         with pytest.raises(ValueError,match="population"):
             d._check_nominal_counts(Counter(dict(counts),**{key:counts[key]+1}),prior)
+
+@pytest.mark.parametrize("text,unary,binary", [
+    ("A worker;",False,False),("No worker who serves in the office;",True,False),
+    ("a person other than the tenant;",True,False),("the office of the board;",False,True),
+    ("an amount related to the loan;",False,True),
+])
+def test_nominal_selection_marks_the_right_arity(text,unary,binary):
+    row=_noun_example(text)
+    d._nominal_binding(row,0,Counter())
+    a=row["assignment"]
+    assert a["GroupMarker"]==a["Result"]
+    assert (a["Matrix"]==a["Result"]) is (not unary and not binary)
+    assert bool(a["Related"]) is binary and bool(a["Item"]) is binary
+    assert bool(a["Group"]) is unary and a["complement"]==(a["Group"] or a["Item"])
+    assert a["HeadMarker"]!=a["Matrix"] and not row["surrounding_predicate_supplied"]
+
+
+def test_nominal_projection_rebases_bound_producer_names_only(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+    source=Path(u.__file__).resolve()
+
+    def templates(path,pin):
+        return {k:{f:{"producer_pins":{str(path):pin}} for f in ("fol","tdfol","deontic_fol")}
+                for k in contrast._NOMINAL_LINKS}
+
+    pin=d.file_sha(source)
+    rows=templates(source,pin)
+    rows["restrict"]={"earlier":"@datasets@/ipfs_datasets_py/older.py"}
+    value=d._nominal_portable(rows)
+    assert value["restrict"]==rows["restrict"]
+    assert value["liveAll"]["tdfol"]["producer_pins"]=={
+        "@datasets@/ipfs_datasets_py/logic/autoformal/uscode_uslm.py":pin}
+    other=tmp_path/"unrelated.py"
+    other.write_bytes(b"")
+    for path,digest in ((source,"a"*64),(other,d.file_sha(other))):
+        with pytest.raises(ValueError,match="unbound nominal producer"):
+            d._nominal_portable(templates(path,digest))
+
+
+def test_nominal_readback_binds_every_alternative_and_keeps_no_authority():
+    raw=b"S\n"
+    expected=b"V\n"*1040+raw
+    counts={"rows":1041,"tests":1040,"candidates":1}
+    files={name:d.sha(raw) for name in d._NOMINAL_FILES}
+    header={"files":files,"counts":counts,"dispatch":{"rows":1041,"source_sha256":d.sha(d._nominal_reader().encode()),
+            "expected_sha256":d.sha(expected),"observed_sha256":d.sha(expected)},
+            "source_sha256":d.sha(b"module"),"theorems_sha256":d.sha(d.wire(["T"])),
+            **dict.fromkeys(d._NOMINAL_OPEN,False)}
+    args=(files,raw,expected,counts,"module",["T"])
+    d._nominal_again(header,*args)
+    for k in d._NOMINAL_OPEN:
+        with pytest.raises(ValueError,match="different nominal"):
+            d._nominal_again(dict(header,**{k:True}),*args)
+    for i,change in enumerate(({k:v for k,v in files.items() if k!="frames.flr.gz"},raw+b"x",expected[:-1],
+                               dict(counts,candidates=True),"changed",["Other"])):
+        with pytest.raises(ValueError,match="different nominal"):
+            d._nominal_again(header,*args[:i],change,*args[i+1:])
+
+def test_nominal_native_provenance_keeps_local_hashes_out_of_shared_names():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+
+    def synth(origin,body="def formula_0 := True",extra=""):
+        program,names,records="",{},{}
+        for k in contrast._NOMINAL_LINKS:
+            pin=d.sha((origin+k).encode())
+            name="LegalRelationalAstPreservation.Instance"+pin
+            program += (f"namespace {name}\n{body}\nend {name}\n"
+                        f"def a{k} := {name}.formula_0\ndef b{k} := {name}.typedNativeAst\n"+extra)
+            for i in range(5):
+                names[name+".checked"+str(i)]="USCodeNominals.lean"
+            records[k]=dict(instance=name,report_sha256=pin,request_sha256=d.sha(k.encode()))
+        return d._nominal_instances(program,names,records)
+
+    p,n,r,locations=synth("/machine1")
+    q,m,s,others=synth("/machine2")
+    assert (p,n,r)==(q,m,s) and locations!=others
+    assert all(a["inline"] in p and a["instance"] not in p for a in locations.values())
+    assert set(n).isdisjoint(synth("/machine1",body="def formula_0 := False")[1])
+    with pytest.raises(ValueError,match="unclosed inline definition"):
+        synth("/machine1",body="")

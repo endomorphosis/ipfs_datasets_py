@@ -412,7 +412,8 @@
         "rebuild_snapshot_corpus",
         "local_rebuilt_corpus",
         "package_corpus_replay",
-        "build_nominals"
+        "build_nominals",
+        "local_nominals"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"

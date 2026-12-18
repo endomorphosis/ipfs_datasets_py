@@ -1059,3 +1059,53 @@ def test_nominal_unknown_or_unsafe_input_has_no_fabricated_subject():
         u._quantifier_readings("no",True)
     with pytest.raises(ValueError):
         u._quantifier_readings("outside",False)
+
+@pytest.mark.parametrize("text",[
+    "The plan complies with the conditions.",
+    "The information relates to this chapter.",
+    "A person resides in the district.",
+    "An office of the board withdraws.",
+    "The board of employees acts under section 3.",
+    "Each employee to whom this subchapter applies is entitled to basic pay.",
+    "Every vendor that supplies gas pays a fee;",
+    "The buyer who serves in the office is responsible.",
+    "An officer who has been appointed may act.",
+    "A member whose license is valid receives a notice;",
+    "A claimant who is registered is entitled to file a claim.",
+    "A person who has authority to decide.",
+    "Any worker that is a member resigns.",
+    "The person who is not a member votes.",
+    "No employee who is a member when the petition is filed.",
+    "An employee who is subject to reporting duties.",
+    "An officer who is eligible to resign.",
+    "An office that is a board which appoints members.",
+    "An office which has a member who serves in the district.",
+    "The insurer who approves a request offers coverage.",
+    "The contractor who signs the award withdraws.",
+    "A member of a committee that appoints a chairman.",
+])
+def test_nominal_scope_defers_a_possible_second_predicate(text):
+    result=u.nominal_segment(text,kind="s",flags=0,container="content")
+    assert result["status"]=="open" and "readings" not in result
+
+
+@pytest.mark.parametrize("text",[
+    "A person who served in such positions;",
+    "Any notice that was issued;",
+    "No person who is a candidate;",
+    "Some persons who are not present;",
+    "A person who works at the office.",
+    "Each person who signed the agreement;",
+    "An officer who is not a member;",
+    "An employee who is a registered member of the union;",
+    "A person who has a license;",
+    "Each worker who is a member of the board;",
+])
+def test_nominal_relative_requires_one_local_predicate_and_keeps_negation(text):
+    result=u.nominal_segment(text,kind="f",flags=0,container="content")
+    assert result["status"]=="hypothesis" and result["relation"]=="relative"
+    assert "opaque_relative" in result["assumptions"]
+    assert ("embedded_negative" in result["assumptions"])==(" not " in text)
+    start,end=result["positions"]["complement"]
+    assert text[start:end] == text[:-1].split(result["cue"]+" ",1)[1]
+    assert not result["complete_clause"]

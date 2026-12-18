@@ -210,10 +210,24 @@ to check the recorded theorem set and book views using new local objects.
 to compare against the first matched 239-object run without executing Lean.
 Keep the source rebuild separate from rederiving projections in a newer checkout.
 
+[Recheck noun restrictions](guides/uscode_source_coordinates.md#rechecking-noun-attachments-before-training)
+before training a local model. The v2 source and Lean readers agreed
+on 15,537 occurrences and 1,040 controls. Scope checks deferred 1,414
+prior candidates, including 1,377 relative clauses. The new union
+is 455,773 partial anchors. Direct coverage stays at 352,937. A
+conditional conflict under one assignment does not determine truth.
+
 [The first noun pass](guides/uscode_source_coordinates.md#comparing-noun-restrictions-without-assuming-a-predicate)
 replayed 16,951 additional open restrictions and 1,040 controls. Keep the
 direct count unchanged. Relative clauses can contain further assertions.
-Check such cases before deriving training cohorts.
+Check such cases before deriving training cohorts. The
+[diagnostic archive](guides/uscode_source_coordinates.md#first-119-102-noun-pass)
+restored all 15 members after remote readback. To reproduce the separate
+cross-repository test for the physical release control, use an Accelerate
+checkout with the explicit control argument in the V3 fixture serializer.
+The run used `b3256cc0410f7a807e019d89e7fa939a2ba2e433`.
+An older fixture that generates a fresh component cannot establish the
+identity of the supplied component.
 
 [Submit a USLM recovery bundle](OPERATIONS.md#stage-a-finished-us-code-release)
 before leaving a temporary worker. The existing publisher only sees staged

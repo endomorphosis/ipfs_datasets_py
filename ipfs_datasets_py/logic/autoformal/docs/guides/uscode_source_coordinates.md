@@ -4682,6 +4682,58 @@ It can also miss a verbal use or read a prepositional attachment too broadly.
 The output is an alternative over an unresolved phrase. This first pass
 supplies a diagnostic, without approval for training or source admission.
 
+The [first diagnostic snapshot](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/d625828b8b74cfa1371bbfd8585815f1b6fec5c9/releases/20261218-uslm-119-102-nominals-556c1dda)
+is a delta on the three input archives. Its manifest SHA-256 is
+`0812957d64f360ae39e71945b9eb59717a62f97c20e8b89367f07d30fa177a39`.
+A fresh download verified all four files and restored 15 members, including
+four portable derivatives. Keep the original and portable hashes distinct.
+To reproduce this earlier diagnostic use Datasets commit
+`556c1dda06a68ade3dbcc7a1ff004ca6209866c5`.
+Load only locally rebuilt objects. Later grammar changes can alter the
+candidate set.
+
+### Rechecking noun attachments before training
+
+`nominals` now writes the v2 receipt. Keep the same command and use an
+empty output directory. A relative clause needs a single bounded predicate.
+For example, “a worker who is a member of the board” can retain the
+restriction. “A worker who is a member of the board resigns” goes to the
+open ledger. A qualifier, two unresolved verbs, a preposed relative
+argument or an entitlement can also prevent a local reading. The grammar
+can miss verbs and reject valid modifiers. It is a conservative source
+of self-supervision. A retained predicate can still be opaque.
+
+Each occurrence names its own Matrix. A bare Matrix is its own selection.
+The unary readings bind Group to a predicate on the same bearer. Only
+the binary readings introduce Item on a second argument and Related
+between the two. Result is the GroupMarker passed to the outer reading.
+HeadMarker always stays unassigned. A witness for one predicate and an
+exclusion under a different predicate can coexist.
+
+The current checkout affects native report IDs. The receipt retains
+those original IDs. Each newly inlined Lean namespace commits to the
+portable formula record and exact declaration body. The generator
+checks each new producer digest before rebasing the path. The names
+of previously compiled declarations do not change. A worker reopens a
+locally rebuilt receipt with `local_nominals`, checks the local process
+and axiom reports and regenerates the complete census, assignments,
+observations, formulas and sources. It does not load a downloaded binary.
+
+The stricter pass retained 15,537 of the original 16,951 candidates.
+1,377 relatives and 37 other phrases went back to the open ledger.
+Among retained candidates, 2,402 had a query and 13,135 gained an anchor.
+This gives 455,773 of 771,908 nonblank parts with some evidence and
+316,135 with none. Direct readings stayed at 352,937. Counting 72,805
+possible combinations as completed parts would overstate coverage.
+
+Of 866 exact head matches, 39 have multiple definition candidates.
+A conflict is possible in 37 cases with independent assignments, 34
+with shared endpoints and 33 with shared phrase values. All 866 have
+a compatible assignment under every mode. The choices are alternatives
+under explicit assumptions. A search for agreement does not choose which
+definition governs. The reader checked 15,537 occurrences and 1,040
+finite model assignments. All 36 Lean declarations had empty axiom reports.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction
