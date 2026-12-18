@@ -1195,6 +1195,16 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             del corpus_rows[0]["admission_status"]
         elif packaged_corpus_variant == "published-schema-missing-provenance":
             del corpus_rows[0]["source_checksum"]
+        elif packaged_corpus_variant == "published-schema-wrong-source-checksum":
+            wrong = material["units"][1]["source_version"]["raw_artifact"]["sha256"]
+            assert wrong != corpus_rows[0]["source_checksum"]
+            corpus_rows[0]["source_checksum"] = wrong
+        elif packaged_corpus_variant == "published-schema-view-checksum":
+            wrong = material["units"][0]["source_version"]["extracted_view"]["sha256"]
+            assert wrong != corpus_rows[0]["source_checksum"]
+            corpus_rows[0]["source_checksum"] = wrong
+        elif packaged_corpus_variant == "published-schema-prefixed-source-checksum":
+            corpus_rows[0]["source_checksum"] = "sha256:" + corpus_rows[0]["source_checksum"]
         elif packaged_corpus_variant == "published-schema-wrong-title":
             corpus_rows[0]["title"] = "998"
         elif packaged_corpus_variant == "published-schema-wrong-qualifier":
@@ -5685,6 +5695,9 @@ def test_physical_v4_requires_selected_viewer_release_point(physical_closure_mat
 
 @pytest.mark.parametrize("variant", [
     "published-schema-complete",
+    "published-schema-prefixed-source-checksum",
+    "published-schema-wrong-source-checksum",
+    "published-schema-view-checksum",
     "published-schema-foreign",
     "published-schema-missing-admission",
     "published-schema-missing-provenance",
@@ -5698,7 +5711,11 @@ def test_physical_v4_checks_the_declared_selected_viewer_schema(tmp_path, varian
     request = reviewed_physical_whole_norm_control_v2(
         material, packaged_corpus_variant=variant, derive_realization=False)
     raw, pin = request["physical_request_raw"], request["physical_request_sha256"]
-    if variant != "published-schema-complete":
+    if variant in ("published-schema-wrong-source-checksum", "published-schema-view-checksum"):
+        with pytest.raises(release.ReleaseCoordinatorError, match="published row source checksum differs"):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
+    if variant not in ("published-schema-complete", "published-schema-prefixed-source-checksum"):
         with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ.*published row"):
             release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
         return
