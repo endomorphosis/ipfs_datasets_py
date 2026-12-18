@@ -1,5 +1,37 @@
 # Current handoff
 
+## Check literal labels and necessary conditions in one typed rule
+
+The opt-in mixed String profile accepts a named, exact String literal
+as a predicate operand in an authored rule. This carries an applicability
+guard, the direction of an implication, and a quoted label together.
+The controlled prose shows the named literal with its exact escaped
+value and reconstructs the typed rule without the original source.
+
+In an independent fictional fixture, installed Lean 4.34.1 checked the
+emitted rule against a handwritten denotation. Three countermodels
+distinguished the converse, removal of the external scope, and a change
+to the literal. Five checked theorems had empty axiom reports. The
+round-trip scorer separately detected changes to Unicode code points
+and implication direction. All 1,048 selected regression cases passed,
+including the two installed-Lean cases. The original mixed compiler
+keeps its exact bytes and existing compact-producer commitments.
+
+The actual §6914a source pair still needs a reviewed binding for the
+external law and a selected interpretation. Generic preservation and
+corpus admission for the new authored String profile remain open.
+
+[Typed replay, regression and Lean results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/mixed-typed-string-literal-oXqerWDt/CLOSED-authored-mixed-string-literal-roundtrip-and-lean.json)
+[String profile inputs and controlled prose](guides/legal_relational_norm_v1.md#exact-string-operands-in-authored-mixed-rules)
+
+The documentary review reader also retained the actual model agreement
+under 25 U.S.C. §5329. The nested `/s1` identifier and a separate Title
+25 §1 refer to different original XML occurrences. Two pending requests
+bind §5329(c) and the adjoining agreement to the same §5329 source
+version. The physical source totals remain at their previous values.
+
+[Same-parent documentary readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-two-exact-59j1-5329-documentary-markup-v01-InC40f8K/CLOSED-independent-5329-same-parent-documentary-requests.json)
+
 ## Match the complete measured source roster to verified bundles
 
 The current OLRC 119-102 roster and the verified bundle readbacks agree

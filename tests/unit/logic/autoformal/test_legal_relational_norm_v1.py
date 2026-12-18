@@ -1575,3 +1575,287 @@ def test_candidate_inventory_retains_original_and_refuses_composite_native_famil
         assert row["payload_raw_utf8"] == candidate["payload_raw_utf8"]
         assert row["payload_sha256"] == candidate["payload_sha256"]
         assert row["replacement_ast"] is None
+
+
+def _mixed_literal_label_request(*, scope=True, reverse=False, two_labels=False,
+                                 label='“Café” — "AIR" \\ return', item="item", binder_id=None):
+    builder = Builder()
+    string = signatures.LogicSort("String")
+    predicates = [("Classified", (OBJECT,), ("item",)),
+                  ("BearsLabel", (OBJECT, string), ("item", "label"))]
+    antecedent = builder.atom("Classified", item)
+    if scope:
+        predicates.append(("InScope", (OBJECT,), ("item",)))
+        antecedent = builder.binary("and", builder.atom("InScope", item), antecedent)
+
+    def bears_label(symbol):
+        return ast.mk_predicate(builder.nid(), "BearsLabel", [
+            ast.mk_variable(builder.nid(), item, OBJECT),
+            ast.mk_constant(builder.nid(), symbol, string),
+        ])
+
+    consequent = bears_label("DeclaredLabel")
+    literal_names = ["DeclaredLabel"]
+    if two_labels:
+        literal_names.append("SecondDeclaredLabel")
+        consequent = builder.binary("and", consequent, bears_label("SecondDeclaredLabel"))
+    if reverse:
+        antecedent, consequent = consequent, antecedent
+    body = builder.binary("implies", antecedent, consequent)
+    formula = ast.mk_forall(binder_id or builder.nid(), [ast.Binder(item, OBJECT)], body)
+    signature = signatures.LogicSignature(
+        "fixture:literal-signature", family="tdfol", profile="tdfol_default",
+        sorts=(OBJECT, signatures.LogicSort("EventFrame"), signatures.LogicSort("TimeFrame"), string),
+        symbols=(
+            *(signatures.declare_predicate(name, domain) for name, domain, _ in predicates),
+            *(signatures.SymbolDeclaration(
+                name, signatures.SymbolKind.CONSTANT, range=string, metadata={"literal": label},
+            ) for name in literal_names),
+        ),
+    )
+    return {
+        "schema": bridge.MIXED_REQUEST_SCHEMA,
+        "profile": "authored-many-sorted-relational-deontic-string-literals/v1",
+        "interpretation_status": "authored_unreviewed_declaration",
+        "expression": ast.TypedExpression("fixture:literal-expression", formula, signature).to_dict(),
+        "argument_roles": [{"symbol": name, "roles": list(roles)} for name, _, roles in predicates],
+        "source_binding": None,
+    }
+
+
+def _mixed_literal_prepare(request):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_string_literals_v1 as literals
+
+    raw = wire(request)
+    return literals.prepare_mixed_string_literal_norm_v1(
+        raw, expected_request_sha256=hashlib.sha256(raw).hexdigest())
+
+
+def test_mixed_literal_label_replays_the_exact_typed_request_and_keeps_legacy_profile_strict():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_string_literals_v1 as literals
+
+    request = _mixed_literal_label_request()
+    report = _mixed_literal_prepare(request)
+    raw = wire(request)
+    assert report["profile"] == request["profile"] == literals.MIXED_STRING_LITERAL_PROFILE
+    assert literals.validate_mixed_string_literal_norm_v1(
+        report, raw, expected_request_sha256=hashlib.sha256(raw).hexdigest(),
+        expected_report_sha256=bridge.mixed_relational_norm_report_sha256(report),
+    ) == report
+
+    changed = _mixed_literal_label_request(label='“Cafe\u0301” — "AIR" \\ return')
+    assert changed["expression"]["root"] == request["expression"]["root"]
+    assert _mixed_literal_prepare(changed)["lean_body"] != report["lean_body"]
+
+    for offered in (request, dict(request, profile=bridge.MIXED_PROFILE)):
+        with pytest.raises(ValueError):
+            _mixed_prepare(offered)
+
+
+def test_mixed_literal_label_cannot_be_resealed_as_legacy_native_preservation():
+    from ipfs_datasets_py.logic.autoformal import legal_native_ast_preservation as preservation
+
+    request = _mixed_literal_label_request()
+    report = _mixed_literal_prepare(request)
+    for offered_report, offered_request, refusal in (
+        (report, request, "explicit original renderer-only mixed profile required"),
+        (dict(report, profile=bridge.MIXED_PROFILE), dict(request, profile=bridge.MIXED_PROFILE),
+         "complete original four-sort signature required"),
+    ):
+        raw = wire(offered_request)
+        with pytest.raises(ValueError, match=refusal):
+            preservation.prepare_mixed_relational_ast_preservation(
+                offered_report, raw, toolchain=NATIVE_TOOLCHAIN,
+                expected_report_sha256=bridge.mixed_relational_norm_report_sha256(offered_report),
+                expected_request_sha256=hashlib.sha256(raw).hexdigest(),
+            )
+
+
+def test_mixed_literal_label_keeps_two_equal_values_under_distinct_declared_uses():
+    request = _mixed_literal_label_request(two_labels=True, label="Same retained label")
+    report = _mixed_literal_prepare(request)
+    assert report["counts"]["string_literal_occurrences"] == 2
+    rows = [row for row in report["structural_mapping"] if row["kind"] == "constant"]
+    assert [row["literal_symbol"] for row in rows] == ["DeclaredLabel", "SecondDeclaredLabel"]
+    assert len({row["node_id"] for row in rows}) == 2
+    for row in rows:
+        typed = _mixed_at(request["expression"], row["typed_path"])
+        projected = _mixed_at(report["renderer_ast"], row["renderer_path"])
+        assert typed["node_id"] == row["node_id"] and typed["symbol"] == row["literal_symbol"]
+        assert projected == {"node_type": "StringLiteral", "name": row["literal_symbol"],
+                             "value": "Same retained label"}
+
+
+def test_mixed_literal_label_projection_keeps_existing_binder_and_transport_id():
+    name = "literalOperand0"
+    node_id = "literal:projection:0"
+    request = _mixed_literal_label_request(item=name, binder_id=node_id)
+    report = _mixed_literal_prepare(request)
+    assert report["typed_expression"] == request["expression"]
+    assert report["counts"]["quantifiers"] == 1
+    assert report["renderer_ast"]["root"]["variable"] == {
+        "node_type": "Variable", "name": name, "sort": "Object",
+    }
+    original_root = next(row for row in report["structural_mapping"] if row["typed_path"] == "/root")
+    assert original_root["node_id"] == node_id and original_root["renderer_path"] == "/root"
+    original_nodes = {node["node_id"] for _, node in _mixed_typed_nodes(request["expression"]["root"])}
+    mapped_nodes = {row["node_id"] for row in report["structural_mapping"] if "node_id" in row}
+    assert mapped_nodes == original_nodes
+
+
+@pytest.mark.parametrize("damage, refusal", [
+    ("equality", "mixed String profile supports literals only in predicate arguments"),
+    ("unused_declaration", "every declared String literal must be used"),
+])
+def test_mixed_literal_label_projection_refuses_unaccounted_for_literals(damage, refusal):
+    request = _mixed_literal_label_request()
+    string = signatures.LogicSort("String")
+    if damage == "equality":
+        typed_formula = request["expression"]["root"]
+        antecedent = typed_formula["arguments"][0]["arguments"][0]
+        equality = ast.mk_equality("fixture:equality",
+            ast.mk_constant("fixture:equality:left", "DeclaredLabel", string),
+            ast.mk_constant("fixture:equality:right", "DeclaredLabel", string))
+        antecedent["arguments"][1] = equality.to_dict()
+    else:
+        request["expression"]["signature"]["symbols"].append(signatures.SymbolDeclaration(
+            "UnusedLabel", signatures.SymbolKind.CONSTANT, range=string,
+            metadata={"literal": "not referenced"},
+        ).to_dict())
+    with pytest.raises(ValueError, match=refusal):
+        _mixed_literal_prepare(_mixed_reseal_expression(request))
+
+
+def test_mixed_installed_lean_checks_literal_label_necessary_direction_scope_and_value(
+        mixed_installed_lean, tmp_path):
+    from ipfs_datasets_py.logic.backends import process
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_family_lean_emitters as emit
+
+    variants = {
+        "Necessary": _mixed_literal_label_request(),
+        "Reversed": _mixed_literal_label_request(reverse=True),
+        "DroppedScope": _mixed_literal_label_request(scope=False),
+        "EscapedLabel": _mixed_literal_label_request(label="line\nline\rcarriage\ttab"),
+        "ChangedLabel": _mixed_literal_label_request(label='“Cafe\u0301” — "AIR" \\ return'),
+    }
+    bodies = []
+    for name, request in variants.items():
+        report = _mixed_literal_prepare(request)
+        (tmp_path / f"{name}-request.json").write_bytes(wire(request))
+        (tmp_path / f"{name}-report.json").write_bytes(wire(report))
+        bodies.append(f"namespace {name}\n{report['lean_body']}\nend {name}\n")
+
+    # Handwritten semantics use only the public interpretation structure. The
+    # tagged arguments and the quoted value are written independently of the
+    # renderer, and the three variants distinguish different preservation errors.
+    controls = r'''
+abbrev FixtureEntity (Object EventFrame TimeFrame : Type) :=
+  Sum String (Sum Object (Sum EventFrame TimeFrame))
+
+def expected {Object EventFrame TimeFrame : Type}
+    (i : Interpretation (FixtureEntity Object EventFrame TimeFrame) Unit)
+    (t : Nat) (label : String) : Prop :=
+  ∀ item : Object,
+    (i.atom "InScope" [Sum.inr (Sum.inl item)] t ∧
+      i.atom "Classified" [Sum.inr (Sum.inl item)] t) →
+        i.atom "BearsLabel" [Sum.inr (Sum.inl item), Sum.inl label] t
+
+theorem literal_label_exact {Object EventFrame TimeFrame : Type}
+    (i : Interpretation (FixtureEntity Object EventFrame TimeFrame) Unit) (t : Nat) :
+    Necessary.formula i t ↔ expected i t "“Café” — \"AIR\" \\ return" := Iff.rfl
+
+theorem literal_label_escaped_exact {Object EventFrame TimeFrame : Type}
+    (i : Interpretation (FixtureEntity Object EventFrame TimeFrame) Unit) (t : Nat) :
+    EscapedLabel.formula i t ↔ expected i t "line\nline\rcarriage\ttab" := Iff.rfl
+
+def fixture (scope classified available : Prop) :
+    Interpretation (FixtureEntity Unit Unit Unit) Unit where
+  agent := fun _ => ()
+  cognitive := fun _ _ p t => p t
+  constant := fun _ => Sum.inl ""
+  function := fun _ _ => Sum.inl ""
+  atom := fun name operands _ =>
+    let label := operands.getLast?.elim "" (Sum.elim id (fun _ => ""))
+    let bears := available ∧ (label == "“Café” — \"AIR\" \\ return") = true
+    let choose := fun (condition : Bool) (yes no : Prop) =>
+      Bool.rec (motive := fun _ => Prop) no yes condition
+    choose (name == "InScope") scope
+      (choose (name == "Classified") classified (choose (name == "BearsLabel") bears False))
+  modal := fun _ _ _ p t => p t
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => Sum.inl ""
+  member := fun _ _ => False
+  subclass := fun _ _ => False
+
+theorem literal_label_converse_fails :
+    Necessary.formula (fixture True False True) 0 ∧
+      ¬ Reversed.formula (fixture True False True) 0 := by
+  constructor
+  · intro _ h
+    exact False.elim h.2
+  · intro h
+    exact (h () ⟨True.intro, rfl⟩).2
+
+theorem literal_label_scope_matters :
+    Necessary.formula (fixture False True False) 0 ∧
+      ¬ DroppedScope.formula (fixture False True False) 0 := by
+  constructor
+  · intro _ h
+    exact False.elim h.1
+  · intro h
+    exact (h () True.intro).1
+
+theorem literal_label_bytes_matter :
+    Necessary.formula (fixture True True True) 0 ∧
+      ¬ ChangedLabel.formula (fixture True True True) 0 := by
+  constructor
+  · intro _ _
+    exact ⟨True.intro, rfl⟩
+  · intro h
+    have labelMatches := (h () ⟨True.intro, True.intro⟩).2
+    change false = true at labelMatches
+    cases labelMatches
+
+#print axioms literal_label_exact
+#print axioms literal_label_escaped_exact
+#print axioms literal_label_converse_fails
+#print axioms literal_label_scope_matters
+#print axioms literal_label_bytes_matter
+'''
+    text = "namespace MixedStringLiteralQualification\n" + emit.PRELUDE + "\n"
+    text += "".join(bodies) + controls + "\nend MixedStringLiteralQualification\n"
+    source_name, output_name = "LiteralLabel.lean", "LiteralLabel.olean"
+    (tmp_path / source_name).write_text(text, encoding="utf-8")
+    assert "sorry" not in text and "admit" not in text
+    version = process.BoundedToolRunner().run(process.ToolRunRequest(
+        argv=(str(mixed_installed_lean), "--version"), owned_process_observation=True,
+        environment={"LEAN_NUM_THREADS": "1"},
+        limits=process.ToolRunLimits(timeout_seconds=10, cpu_seconds=10,
+            resident_memory_bytes=512 * 1024**2, max_output_bytes=16384,
+            max_input_bytes=1024, max_workspace_bytes=1024**2, max_output_files=1)))
+    (tmp_path / "version-result.json").write_bytes(wire(version.to_dict()))
+    assert version.ok and "4.34.1" in version.stdout and version.native_lifecycle.cleanup_confirmed
+    run = process.BoundedToolRunner().run(process.ToolRunRequest(
+        argv=(str(mixed_installed_lean), "-o", output_name, source_name),
+        input_files={source_name: text}, output_paths=(source_name, output_name),
+        owned_process_observation=True, environment={"LEAN_NUM_THREADS": "1"},
+        limits=process.ToolRunLimits(timeout_seconds=60, cpu_seconds=60,
+            resident_memory_bytes=2 * 1024**3, max_output_bytes=2 * 1024**2,
+            max_input_bytes=8 * 1024**2, max_workspace_bytes=128 * 1024**2, max_output_files=2)))
+    observation = run.to_dict()
+    observation.pop("output_files")
+    observation["captured_output_bytes"] = {
+        name: {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+        for name, body in run.output_files.items()
+    }
+    (tmp_path / "native-result.json").write_bytes(wire(observation))
+    assert run.ok and run.returncode == 0, observation
+    assert run.runtime is process.ToolRuntime.NATIVE
+    assert run.workspace_cleaned and run.native_lifecycle.cleanup_confirmed
+    assert run.output_files[source_name] == text.encode("utf-8") and run.output_files[output_name]
+    for theorem in ("literal_label_exact", "literal_label_escaped_exact", "literal_label_converse_fails",
+                    "literal_label_scope_matters", "literal_label_bytes_matter"):
+        assert f"'MixedStringLiteralQualification.{theorem}' does not depend on any axioms" in run.stdout
+    assert hashlib.sha256(mixed_installed_lean.read_bytes()).hexdigest() == \
+        "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085"
+    (tmp_path / output_name).write_bytes(run.output_files[output_name])

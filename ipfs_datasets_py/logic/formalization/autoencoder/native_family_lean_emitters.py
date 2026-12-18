@@ -395,10 +395,23 @@ def emit_projection(row):
 # do not enter emit_projection or alter any existing native parser route.
 SORTED_RELATIONAL_AST_SCHEMA = 'sorted-relational-renderer-ast/v1'
 SORTED_RELATIONAL_PROFILE = 'three-sort-variables-deontic-equality/v1'
+SORTED_STRING_LITERAL_PROFILE = 'three-sort-variables-deontic-equality-string-literals/v1'
 SORTED_RELATIONAL_SORTS = ('Object', 'EventFrame', 'TimeFrame')
 SORTED_RELATIONAL_CARRIER = '''abbrev SortedRelationalEntity (Object EventFrame TimeFrame : Type) :=
   Sum Unit (Sum Object (Sum EventFrame TimeFrame))
 '''
+SORTED_STRING_LITERAL_CARRIER = '''abbrev SortedRelationalEntity (Object EventFrame TimeFrame : Type) :=
+  Sum String (Sum Object (Sum EventFrame TimeFrame))
+'''
+SORTED_STRING_LITERAL_MAX_BYTES = 512
+
+
+def sorted_string_literal(value):
+    """Encode an exact bounded String operand as a Lean literal."""
+    escaped = string(value)
+    require(0 < len(value.encode('utf-8')) <= SORTED_STRING_LITERAL_MAX_BYTES,
+            'bounded_nonempty_sorted_string_literal_required')
+    return escaped
 
 
 def _sorted_relational_wire(value):
@@ -434,12 +447,14 @@ def _sorted_relational_wire(value):
 class SortedFormulaRenderer(FormulaRenderer):
     """Reuse Boolean/modal rendering with raw sorted binders and equality.
 
-    Only atom arguments enter the disjoint tagged carrier. Source sorts may be
-    empty: the extra Unit tag realizes unused fields of the unchanged prelude.
+    Only atom arguments enter the disjoint tagged carrier. The first tag is
+    reserved for unused fields or exact String operands, depending on profile.
     """
 
-    def __init__(self, predicate_sorts):
+    def __init__(self, predicate_sorts, *, string_literals=False):
         super().__init__()
+        self.string_literals = string_literals
+        operand_sorts = (*SORTED_RELATIONAL_SORTS, 'String') if string_literals else SORTED_RELATIONAL_SORTS
         require(type(predicate_sorts) is dict and len(predicate_sorts) <= 64,
                 'bounded_sorted_predicate_signature_required')
         self.predicate_sorts = {}
@@ -448,7 +463,7 @@ class SortedFormulaRenderer(FormulaRenderer):
                     'bounded_sorted_predicate_name_required')
             string(name)
             require(type(domain) in (list, tuple) and 1 <= len(domain) <= 8
-                    and all(type(sort) is str and sort in SORTED_RELATIONAL_SORTS for sort in domain),
+                    and all(type(sort) is str and sort in operand_sorts for sort in domain),
                     'closed_sorted_predicate_domain_required')
             self.predicate_sorts[name] = tuple(domain)
         self.bound_names = set()
@@ -474,6 +489,12 @@ class SortedFormulaRenderer(FormulaRenderer):
         return binding[0], sort
 
     def term(self, node, environment, depth=0):
+        if self.string_literals and type(node) is dict and node.get('node_type') == 'StringLiteral':
+            self.step(depth)
+            require(set(node) == {'node_type', 'name', 'value'} and type(node['name']) is str
+                    and 0 < len(node['name']) <= 64, 'closed_sorted_string_literal_required')
+            string(node['name'])
+            return '(Sum.inl '+sorted_string_literal(node['value'])+')'
         name, sort = self._raw_variable(node, environment, depth)
         if sort == 'Object':
             return '(Sum.inr (Sum.inl '+name+'))'
@@ -521,7 +542,9 @@ class SortedFormulaRenderer(FormulaRenderer):
                     and type(node['name']) is str and node['name'] in self.predicate_sorts
                     and type(node['arguments']) is list,
                     'closed_declared_sorted_predicate_required')
-            sorts = tuple(self._variable(argument)[1] for argument in node['arguments'])
+            sorts = tuple('String' if self.string_literals and type(argument) is dict
+                          and argument.get('node_type') == 'StringLiteral' else self._variable(argument)[1]
+                          for argument in node['arguments'])
             require(sorts == self.predicate_sorts[node['name']],
                     'ordered_sorted_predicate_domain_differs')
             self.used_predicates.add(node['name'])
@@ -556,13 +579,18 @@ def sorted_relational_document(renderer_ast, *, predicate_sorts):
     payload = detached['renderer_ast']
     require(type(payload) is dict and set(payload) == {'schema', 'profile', 'root'}
             and payload['schema'] == SORTED_RELATIONAL_AST_SCHEMA
-            and payload['profile'] == SORTED_RELATIONAL_PROFILE,
+            and payload['profile'] in (SORTED_RELATIONAL_PROFILE, SORTED_STRING_LITERAL_PROFILE),
             'explicit_sorted_renderer_profile_required')
-    renderer = SortedFormulaRenderer(detached['predicate_sorts'])
+    string_literals = payload['profile'] == SORTED_STRING_LITERAL_PROFILE
+    renderer = SortedFormulaRenderer(detached['predicate_sorts'], string_literals=string_literals)
+    if string_literals:
+        require(any('String' in domain for domain in renderer.predicate_sorts.values()),
+                'sorted_string_literal_predicate_required')
     body = renderer.formula(payload['root'])
     require(renderer.used_predicates == set(renderer.predicate_sorts),
             'every_sorted_declared_predicate_must_be_used')
-    source = SORTED_RELATIONAL_CARRIER + (
+    carrier = SORTED_STRING_LITERAL_CARRIER if string_literals else SORTED_RELATIONAL_CARRIER
+    source = carrier + (
         'def formula {Object EventFrame TimeFrame : Type} '
         '(i : Interpretation (SortedRelationalEntity Object EventFrame TimeFrame) Unit) '
         ': Nat → Prop := '+body+'\n')
@@ -571,15 +599,18 @@ def sorted_relational_document(renderer_ast, *, predicate_sorts):
             'sorted_renderer_inputs_changed_during_lowering')
     return source, {
         'validator': 'explicit_sorted_renderer_record_and_declared_predicate_domains',
-        'profile': SORTED_RELATIONAL_PROFILE, 'operators': list(renderer.operators),
+        'profile': payload['profile'], 'operators': list(renderer.operators),
         'renderer_nodes': renderer.nodes,
-        'carrier_encoding': 'Sum Unit (Sum Object (Sum EventFrame TimeFrame))',
+        'carrier_encoding': ('Sum String (Sum Object (Sum EventFrame TimeFrame))' if string_literals
+                             else 'Sum Unit (Sum Object (Sum EventFrame TimeFrame))'),
         'ambient_time': 'Nat', 'authored_time_sort': 'TimeFrame',
         'native_ast': False, 'backend_executed': False,
         'assumptions': [
             'Object, EventFrame and TimeFrame are independent arbitrary carriers and may be empty.',
             'Only predicate arguments enter disjoint tagged carriers; quantifiers and equality retain their source sorts.',
-            'The Unit tag realizes unused constant/function fields without inhabiting a source sort; the unused agent carrier is Unit.',
+            ('The String tag embeds exact literal predicate operands; the unused agent carrier is Unit.'
+             if string_literals else
+             'The Unit tag realizes unused constant/function fields without inhabiting a source sort; the unused agent carrier is Unit.'),
             'Same-sort equality is Lean equality, not an interpreted predicate.',
             'O/P/F reuse distinct unconstrained interpretation parameters with their exact authored child placement.',
             'Ambient Nat trace time is independent of authored TimeFrame; no civil-time or modal axioms are supplied.',

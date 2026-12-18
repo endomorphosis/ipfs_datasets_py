@@ -91,6 +91,40 @@ prove general preservation or statutory truth. Parent source correspondence,
 conditional corpus integration and substantive review remain separate work.
 
 
+## Exact String operands in authored mixed rules
+
+Use `legal_relational_string_literals_v1.prepare_mixed_string_literal_norm_v1`
+with the mixed request schema and the explicit profile
+`authored-many-sorted-relational-deontic-string-literals/v1`. Add an atomic
+`String` sort and a nullary String declaration such as
+`RequiredLabel` with metadata `{"literal": "NORTH—OPEN"}`. A String
+position in a declared predicate can then refer to that constant. Every
+literal declaration must occur, and its value must contain between 1 and
+512 UTF-8 bytes. String quantification, equality and functions remain
+outside the profile.
+
+The profile uses the existing mixed lowerer with fresh temporary binders
+for the named literals. That projection must fit the existing bounds.
+Specialization removes the temporary binders and puts the exact String
+values in their declared predicate positions. The original typed
+expression, ordered roles and literal names retain their identities.
+Use `validate_mixed_string_literal_norm_v1` with independent request and
+report hashes to replay the result. Existing mixed and compact consumers
+retain their producer identities.
+
+For controlled prose and the existing round-trip scorer, select
+`source-withheld-typed-relational-legal-prose-string-literals/v1`.
+The text carries each literal in a named declaration with canonical JSON
+string escaping. Its occurrences use that same name in the predicate
+arguments. The inverse preserves String values and implication direction
+without access to the original source prose.
+
+An authored applicability predicate can guard a necessary condition
+such as `ExternalLawApplies(x) → (Classified(x) → BearsLabel(x, RequiredLabel))`.
+The applicability predicate still needs a reviewed statutory binding.
+Preparation supplies no statutory interpretation, training eligibility or
+native preservation admission.
+
 ## Bounded candidate interface census
 
 The existing owner also exposes `prepare_candidate_ir_interface_v1`,

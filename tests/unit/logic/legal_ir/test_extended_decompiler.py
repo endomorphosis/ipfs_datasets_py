@@ -272,7 +272,8 @@ def test_flat_quoted_prose_refuses_overflow_without_truncation():
 # These are fictional syntax fixtures; no statutory meaning review is implied.
 from ipfs_datasets_py.logic.syntax_core import ast as prose_ast, signatures as prose_signatures
 from ipfs_datasets_py.logic.legal_ir.extended_decompiler import (
-    COUNTED_PROSE_PROFILE, RELATIONAL_PROSE_PROFILE, decompile_relational,
+    COUNTED_PROSE_PROFILE, RELATIONAL_PROSE_PROFILE, RELATIONAL_STRING_LITERAL_PROSE_PROFILE,
+    decompile_relational,
 )
 from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_relational
 
@@ -1725,3 +1726,127 @@ def test_compact_positive_quantity_uses_only_its_explicit_profile():
     assert compile_relational(text, profile=RELATIONAL_PROSE_PROFILE) is None
     with pytest.raises(ValueError, match="explicit capacity requires"):
         compile_relational(text, profile=_POSITIVE_COUNTED_PROFILE, capacity_profile="unselected")
+
+
+_LABEL_VALUE = 'ÉCO—"only if"\tNORTH\nOPEN\rOK'
+_LABEL_QUOTED = r'"ÉCO—\"only if\"\tNORTH\nOPEN\rOK"'
+_EXTERNAL_LABEL_RULE = "(ExternalLabelingLaw holds for law: law of type Object)"
+_LAWFUL_LABEL = "(LawfullyLabeled holds for law: law of type Object; product: product of type Object)"
+_PROMINENT_LABEL = (
+    "(BearsProminentLabel holds for product: product of type Object; label: string literal northLabel)"
+)
+_LABEL_RULE_TEXT = (
+    "Typed legal rule: tdfol/tdfol_default.\n"
+    "Types: EventFrame, Object, String, TimeFrame.\n"
+    f"String literal northLabel: {_LABEL_QUOTED}.\n"
+    "Predicate BearsProminentLabel: product of type Object; label of type String.\n"
+    "Predicate ExternalLabelingLaw: law of type Object.\n"
+    "Predicate LawfullyLabeled: law of type Object; product of type Object.\n"
+    "Rule: (for every law of type Object, (for every product of type Object, "
+    f"(if {_EXTERNAL_LABEL_RULE} then (if {_LAWFUL_LABEL} then {_PROMINENT_LABEL}))))."
+)
+
+
+def _string_literal_prose_fixture():
+    tree = _ProseTree(mixed=True)
+    obj = tree.sorts["Object"]
+    string = prose_signatures.LogicSort("String")
+    literal = prose_signatures.SymbolDeclaration(
+        name="northLabel", kind=prose_signatures.SymbolKind.CONSTANT,
+        range=string, metadata={"literal": _LABEL_VALUE})
+    predicate = prose_signatures.declare_predicate
+    signature = prose_signatures.LogicSignature("independent:literal:signature",
+        family=tree.family, profile=tree.profile,
+        sorts=(tree.sorts["EventFrame"], obj, string, tree.sorts["TimeFrame"]),
+        symbols=(literal, predicate("BearsProminentLabel", (obj, string)),
+                 predicate("ExternalLabelingLaw", (obj,)), predicate("LawfullyLabeled", (obj, obj))))
+    applies = tree.atom("ExternalLabelingLaw", "law")
+    lawful = tree.atom("LawfullyLabeled", "law", "product")
+    bears = prose_ast.mk_predicate(tree.nid(), "BearsProminentLabel", (
+        tree.variable("product"), prose_ast.mk_constant(tree.nid(), literal.name, string)))
+    body = prose_ast.mk_implies(tree.nid(), applies, prose_ast.mk_implies(tree.nid(), lawful, bears))
+    root = tree.quantify(body, [("law", "forall", "Object"), ("product", "forall", "Object")])
+    return prose_ast.TypedExpression("independent:literal:expression", root, signature), [
+        {"symbol": "BearsProminentLabel", "roles": ["product", "label"]},
+        {"symbol": "ExternalLabelingLaw", "roles": ["law"]},
+        {"symbol": "LawfullyLabeled", "roles": ["law", "product"]},
+    ]
+
+
+def test_relational_string_literal_prose_replays_exact_value_and_scope():
+    profile = RELATIONAL_STRING_LITERAL_PROSE_PROFILE
+    expression, roles = _string_literal_prose_fixture()
+    text = decompile_relational(expression, argument_roles=roles, profile=profile)
+    assert text.encode("utf-8") == _LABEL_RULE_TEXT.encode("utf-8")
+    reconstructed, reconstructed_roles = compile_relational(_LABEL_RULE_TEXT, profile=profile)
+    assert _prose_transport_free(reconstructed.to_dict()) == _prose_transport_free(expression.to_dict())
+    assert reconstructed_roles == roles
+    constant = reconstructed.signature.require_symbol("northLabel", kind=prose_signatures.SymbolKind.CONSTANT)
+    assert constant.metadata["literal"].encode("utf-8") == _LABEL_VALUE.encode("utf-8")
+    assert decompile_relational(reconstructed, argument_roles=reconstructed_roles, profile=profile) == text
+    assert compile_relational(text, profile=RELATIONAL_PROSE_PROFILE) is None
+    assert compile_relational(text, profile=COUNTED_PROSE_PROFILE) is None
+    with pytest.raises(ValueError, match="exact Bool/Object/EventFrame/TimeFrame sorts"):
+        decompile_relational(expression, argument_roles=roles, profile=RELATIONAL_PROSE_PROFILE)
+
+
+def test_relational_string_literal_prose_retains_two_names_for_equal_values():
+    profile = RELATIONAL_STRING_LITERAL_PROSE_PROFILE
+    text = _LABEL_RULE_TEXT.replace("String literal northLabel:",
+        f"String literal backupLabel: {_LABEL_QUOTED}.\nString literal northLabel:")
+    text = text.replace(_PROMINENT_LABEL,
+        f"(both {_PROMINENT_LABEL} and {_PROMINENT_LABEL.replace('northLabel', 'backupLabel')})")
+    expression, roles = compile_relational(text, profile=profile)
+    literals = [symbol for symbol in expression.signature.symbols
+                if symbol.kind is prose_signatures.SymbolKind.CONSTANT]
+    assert [(symbol.name, symbol.metadata["literal"]) for symbol in literals] == [
+        ("backupLabel", _LABEL_VALUE), ("northLabel", _LABEL_VALUE),
+    ]
+    outer = expression.root.arguments[0].arguments[0]
+    requirements = outer.arguments[1].arguments[1]
+    assert [row.arguments[1].symbol for row in requirements.arguments] == ["northLabel", "backupLabel"]
+    assert decompile_relational(expression, argument_roles=roles, profile=profile) == text
+
+
+@pytest.mark.parametrize("old,new", [
+    (_LABEL_QUOTED, r'"\u0001"'),
+    (_LABEL_QUOTED, r'"\ud800"'),
+    (_LABEL_QUOTED, '""'),
+    (_LABEL_QUOTED, '"' + "é" * 257 + '"'),
+    (_LABEL_QUOTED, _LABEL_QUOTED.replace("É", r"\u00c9")),
+    ("string literal northLabel", "string literal missingLabel"),
+    ("string literal northLabel", "northLabel of type String"),
+    ("String literal northLabel", "String literal extraLabel: \"OTHER\".\nString literal northLabel"),
+    ("(for every product of type Object,", "(for every northLabel of type Object,"),
+])
+def test_relational_string_literal_prose_refuses_invalid_or_noncanonical_terms(old, new):
+    candidate = _LABEL_RULE_TEXT.replace(old, new)
+    if new == "(for every northLabel of type Object,":
+        candidate = candidate.replace("product: product of type Object", "product: northLabel of type Object")
+    assert candidate != _LABEL_RULE_TEXT
+    assert compile_relational(candidate, profile=RELATIONAL_STRING_LITERAL_PROSE_PROFILE) is None
+
+
+def test_relational_string_literal_score_detects_exact_text_and_only_if_changes():
+    from ipfs_datasets_py.logic.formalization.autoencoder.ir_legal_text_roundtrip import (
+        score_relational_legal_text_roundtrip,
+    )
+
+    expression, roles = _string_literal_prose_fixture()
+    profile = RELATIONAL_STRING_LITERAL_PROSE_PROFILE
+    exact = score_relational_legal_text_roundtrip(expression, _LABEL_RULE_TEXT, reference_argument_roles=roles,
+        profile=profile, original_text=_LABEL_RULE_TEXT)
+    assert exact["measurements"]["joint_typed_structure_original_utf8_exact"] is True
+    assert exact["reference_target_available_to_inverse"] is exact["original_source_available_to_inverse"] is False
+
+    distinct_text = _LABEL_RULE_TEXT.replace("ÉCO", "E\u0301CO")
+    reversed_only_if = _LABEL_RULE_TEXT.replace(f"(if {_LAWFUL_LABEL} then {_PROMINENT_LABEL})",
+                                              f"(if {_PROMINENT_LABEL} then {_LAWFUL_LABEL})")
+    for candidate in (distinct_text, reversed_only_if):
+        score = score_relational_legal_text_roundtrip(expression, candidate, reference_argument_roles=roles,
+            profile=profile, original_text=_LABEL_RULE_TEXT)
+        assert score["supported_count"] == 1
+        assert score["measurements"]["argument_roles_exact"] is True
+        assert score["measurements"]["complete_typed_structure_exact"] is False
+        assert score["measurements"]["original_utf8_exact"] is False
+        assert score["measurements"]["semantic_equivalence_verified"] is False
