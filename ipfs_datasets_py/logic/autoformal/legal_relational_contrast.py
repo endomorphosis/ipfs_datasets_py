@@ -6602,3 +6602,99 @@ def _gated_outcomes(family):
                 bool(no) == (view["counterexample"] is not None), "open-world witness mismatch")
         results.append(f"{yes},{no}")
     return results
+
+
+_SCOPE_FIELDS=("address","block","form","kind","member")
+
+
+def _scope_assignments(tables):
+    """Test joint and local activation on the previously checked definition tables."""
+    result={}
+    for name,table in tables.items():
+        left,right,link=name.split("/")
+        require(left in _CONTEXT_OPS and right in _CONTEXT_OPS and link in ("equal","free") and
+                table["equal_complement"]==(link=="equal"),"unknown definition comparison")
+        probes=[]
+        for row in table["cases"]:
+            x,y=row["values"]
+            require(bool(row["left"]) and bool(row["right"]) and
+                    set(row["shared"])==set(row["left"]) & set(row["right"]) and
+                    row["conditional_conflict"]==(not row["shared"]),"invalid definition comparison")
+            for first,second in ((False,False),(False,True),(True,False),(True,True)):
+                l=row["left"] if first else [False,True]
+                r=row["right"] if second else [False,True]
+                shared=[h for h in l if h in r]
+                require(shared or first and second and row["conditional_conflict"],"vacuous conflict")
+                probes.append(dict(first_active=first,second_active=second,first_body=x,second_body=y,
+                    first_support=l,second_support=r,separate_witness=[l[0],r[0]],shared=shared,
+                    support="conflict" if not shared else "open" if len(shared)==2 else
+                            "positive" if shared[0] else "negative",
+                    compatible_with_different_heads=True))
+        require(len(probes)==len({(r["first_active"],r["second_active"],r["first_body"],r["second_body"])
+                                  for r in probes})==(8 if link=="equal" else 16),"incomplete scope assignments")
+        result[name]=probes
+    require(len(result)==18,"missing active direction")
+    return result
+
+
+def _address_proofs():
+    """Two derivations for one local conflict and a countermodel without a shared head."""
+    import re
+
+    name="USCodeLocalScope"
+    code=r'''import USCode
+import USCodeClassContexts
+namespace USCodeLocalScope
+open LegalRelationalAstPreservation USCodeMeanings USCodeListScopes
+set_option autoImplicit false
+
+def data : String := include_str "addresses.tsv"
+'''+_frame_correspondence(_SCOPE_FIELDS)+r'''
+theorem addressSlots {E A : Type} (i : Interpretation E A) (o a b f k m : String) :
+    frameSlots i o a b f k m ↔
+    (i.frameScalar (i.constant o) "address" = i.constant a) ∧
+    (i.frameScalar (i.constant o) "block" = i.constant b) ∧
+    (i.frameScalar (i.constant o) "form" = i.constant f) ∧
+    (i.frameScalar (i.constant o) "kind" = i.constant k) ∧
+    (i.frameScalar (i.constant o) "member" = i.constant m) := Iff.rfl
+
+variable {G H B C X Y : Prop}
+
+def Under (anchor gate payload : Prop) : Prop := (anchor ∧ gate) → payload
+
+theorem narrowed (a g p : Prop) : Under a g p ↔ Gate .condition a (Gate .condition g p) :=
+  ⟨fun h x y => h ⟨x,y⟩,fun h xy => h xy.1 xy.2⟩
+
+theorem stillConditional (a g p : Prop) :
+    Under a g p ↔ Gate .condition g (Gate .condition a p) :=
+  ⟨fun h y x => h ⟨x,y⟩,fun h xy => h xy.2 xy.1⟩
+
+theorem separateConditions (x : G → B) (y : H → C) : G ∧ H → B ∧ C :=
+  fun k => ⟨x k.1,y k.2⟩
+
+theorem readingPreserved (d : Direction) :
+    Under G H (Means d X B) ↔ Conditional (G ∧ H) d X B := Iff.rfl
+
+theorem conflictByUse (left : Conditional G .inclusion X B)
+    (right : Conditional H .exclusion X C) (g : G) (h : H) (b : B) (c : C) : False :=
+  right h c (left g b)
+
+theorem conflictByIdentity (left : Conditional G .inclusion X B)
+    (right : Conditional H .exclusion X C) (g : G) (h : H) (b : B) (c : C) : False :=
+  identifyingConflict (l := .inclusion) (r := .exclusion) (a := B) (b := C)
+    g h (fun _ use => use b) (fun _ use => use c) ⟨X,left,right⟩
+
+theorem inconsistentOnlyUnderBridge (left : Conditional G .inclusion X B)
+    (right : Conditional H .exclusion Y C) (g : G) (h : H) (b : B) (c : C) : ¬ (X → Y) :=
+  fun bridge => right h c (bridge (left g b))
+
+theorem keepBoth :
+    ∃ x y : Prop, Conditional True .inclusion x True ∧ Conditional True .exclusion y True ∧
+                  x ∧ ¬ y := ⟨True,False,fun _ _ => trivial,fun _ _ h => h,trivial,fun h => h⟩
+
+theorem wordDoesNotActivate :
+    ∃ p : Prop, Under True False p ∧ ¬ p :=
+  ⟨False,fun a => a.2, fun p => p⟩
+'''
+    paths={name+"."+k:name+".lean" for k in re.findall(r"^theorem (\w+)",code,re.M)}
+    return code+"".join("#print axioms "+k+"\n" for k in paths)+"end "+name+"\n",paths

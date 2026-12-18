@@ -2353,6 +2353,50 @@ witness in each entry. The results measure differences between
 predictions and a lexical convention under stated assumptions.
 They are neither independent draws nor contradictions in the law.
 
+## Checking where a definition could apply
+
+Use the `contexts` array above after `class-contexts`. No decoder fit
+or independent review is a prerequisite.
+
+```bash
+"${usc[@]}" local-scopes "${contexts[@]}" --out "$OUT/local-scopes"
+```
+
+`sites.jsonl.gz` records every opening cue such as “In this section”.
+For a bare lead, follow the ancestor path to a descendant in the same
+source owner. For an inline cue, stay in that part. `links.jsonl.gz`
+retains every route and names the exact scoped clause when the location,
+direction and defining body were recoverable. `frames.flr` carries the
+local addresses and `parts.tsv.gz` tracks the old mask and new cue separately.
+The path and node types come from the XML extraction. Native Lean reads
+the source slices, path constraints, definition slots and activation probes.
+It does not prove a USLM parser or a legal choice of scope.
+
+In 119-102 there were 16,709 cues. 5,652 leads and 8,244 inline
+occurrences were addressable. Of 2,813 gaps, 1,837 were qualified,
+807 had other separators or wording, 70 lacked the named enclosing
+unit, 52 were detached or noninitial and 47 had uncertain boundaries.
+Only 9,567 parts were newly reached, taking direct partial readings to
+352,937/771,908, with 418,971 remaining. 552,988/692,662 blocks had
+some attachment. 138,802 nonempty blocks were untouched and 872 blank.
+An address leaves the payload open. No credit is given for 65,285
+inherited links. Of 28,942 definition links examined, 23,647 bound to
+23,617 distinct terms and 5,295 remained open. All 87,641 native rows
+matched. The 11 printed dependencies were empty.
+
+Read `pairs.jsonl` together with the 216 activation probes in
+`summary.json`. On 722 pairs of same-spelling definitions sharing
+a candidate address, 633 have some conflicting assignment when both
+apply to the same subject with independent bodies. This drops to
+629 when an identical terminal implies identical body truth and
+625 when identical phrases also share truth. All 722 have at least
+one compatible assignment even with both active. These are counts
+of pairs with witnesses, never probabilities, frequencies of legal
+contradictions or a tiebreaker. Multi-path joins count once per pair.
+See `conflictByUse` and `conflictByIdentity` for two proofs from
+the same premises and `keepBoth` for a countermodel without the
+shared head.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

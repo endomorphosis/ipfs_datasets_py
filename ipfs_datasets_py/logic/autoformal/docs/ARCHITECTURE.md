@@ -2,6 +2,14 @@
 
 ## Alternative readings and proofs without review
 
+The local scope pass replays the direct part ledger, binds explicit
+scope operators, then reuses the checked definition directions at
+that address. USLM provides ancestor types. The Lean reader checks
+positions and local joins. Inherited links receive zero direct
+coverage credit. Separate proof paths test identification of the
+two heads and simultaneous activation of the two definitions.
+Every comparison leaves scope choice and source meaning open.
+
 The class and modal prediction audits share the same frozen-record
 reader and the same parametric Lean check. The classification checker
 accepts only an unchanged wording, ordered fields and reading set

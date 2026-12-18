@@ -6,6 +6,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+Run [local scope checks](docs/guides/uscode_source_coordinates.md#checking-where-a-definition-could-apply)
+for two proofs of a conditional contradiction, a model with different
+heads and counts under alternative assumptions. This brings direct
+partial readings to 352,937/771,908 parts.
+
 Use [the classification audit](docs/guides/uscode_source_coordinates.md#checking-all-classification-attempts)
 to trace an error back to its wording, roles or quantifier set,
 including compatible alternatives under another subject count.
@@ -20,7 +25,7 @@ with `class-contexts`. This keeps competing proofs, nonvacuous models
 and conditional contradictions without requiring independent review.
 
 Use [the per-part census](docs/guides/uscode_source_coordinates.md#counting-direct-readings-inside-blocks)
-to distinguish source coverage from group membership. The release has
+to distinguish source coverage from group membership. Before the scope pass there were
 343,370 parts with a direct observation and 428,538 without one.
 
 Use [the prediction audit](docs/guides/uscode_source_coordinates.md#checking-unsuccessful-modal-predictions)

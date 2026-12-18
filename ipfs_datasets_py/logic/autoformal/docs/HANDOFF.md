@@ -2,6 +2,12 @@
 
 ## USLM 119-102
 
+Use [local scopes](guides/uscode_source_coordinates.md#checking-where-a-definition-could-apply)
+after `class-contexts`. It reached 9,567 additional parts directly.
+633 of 722 pairs had a conflicting assignment under shared activation
+and independent predicates. All 722 also allowed agreement. Preserve the
+unspecified gates. Later input validation also rejects an empty ancestor path.
+
 Run [the classification audit](guides/uscode_source_coordinates.md#checking-all-classification-attempts)
 after training. It caught the chosen decoder's article error and kept
 368 missing attempts. Among 176 unchanged-wording and unchanged-role

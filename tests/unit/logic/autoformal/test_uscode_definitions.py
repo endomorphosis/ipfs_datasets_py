@@ -1465,3 +1465,90 @@ def test_predication_replay_checks_both_producers_and_all_observations():
     receipt["producers"][c.__name__]="3"*64
     with pytest.raises(ValueError,match="model or producer"):
         d._check_predication_models(prior,live,receipt)
+
+
+def _scope_example(ctx, *, offset=0, flags=0, parts=1):
+    row=ctx.row
+    part=(row["block"],row["node"],row["owner"] or 0,
+          row["char"]+offset,row["utf8"]+len(row["text"][:offset].encode()),offset,flags,"f",row["text"][offset:])
+    site=d._local_scope_site(ctx,dict(block=row["block"],sha256=row["sha256"]),part,parts,"train")
+    return part,site
+
+
+def test_addressed_lead_needs_an_ancestor_and_the_same_observation(tmp_path):
+    child,meta,_=example(tmp_path)
+    lead=next(u.contexts(tmp_path,meta["members"][0]))
+    _,site=_scope_example(lead)
+    part,own=_scope_example(child)
+    assert site["status"]=="hypothesis" and site["form"]=="lead" and own is None
+    roots={site["node"]:[site]}
+    assert list(d._scope_targets(child,part,roots))==[site]
+    assert list(d._scope_targets(child,part,{child.row["node"]:[site]}))==[]
+    assert list(d._scope_targets(child,part,{site["node"]:[dict(site,owner=999999)]}))==[]
+    with pytest.raises(ValueError,match="foreign"):
+        list(d._scope_targets(child,part,{site["node"]:[dict(site,member="other.xml")]}))
+    with pytest.raises(ValueError,match="wrong scope target"):
+        list(d._scope_targets(child,(19,*part[1:]),roots))
+    row=child.row
+    arc=meta["archive_sha256"]
+    op="inclusion"
+    k=(child.member,row["block"],0)
+    t=dict(sequence=12,id="term",member=k[0],block=k[1],part=[0,len(part[-1])],head={"char_start":10},
+        block_sha256=row["sha256"],node=row["node"],owner=row["owner"],selector=op,
+        path=[v["node"] for v in child.path],scope=site["scope"],terminal="T",body_key=0,frame_fact="bound",
+        scope_key=0,label_key=0,interpretation=op,template_index=2,
+        frame=u.sha(u.wire(dict(member=k[0],address=site["scope"]["node"],archive=arc))))
+    def project(root=site,term=t,archive=arc):
+        return d._scope_target(child,part,root,0,{k:[term]},
+                               {op:dict(index=2,program=["definition",0,"collective",op,"",""])},archive)
+    edge,linked,request,answer=project()
+    assert edge["inherited"] and not edge["inherited_credit"] and not edge["applicability_verified"]
+    assert linked==[t] and request.endswith(b"\t12\n") and answer.endswith(b"\t12:0:inclusion\n")
+    assert project(term=dict(t,scope=dict(t["scope"],observations=[])))[1]==[]
+    for bad in (dict(site,path=[]),dict(site,source_sha256="4"*64),dict(site,kind_name="chapter"),
+                dict(site,scope=dict(site["scope"],node=row["node"]))):
+        with pytest.raises(ValueError):
+            project(bad)
+    with pytest.raises(ValueError,match="invalid scoped definition"):
+        project(archive="1"*64)
+
+
+@pytest.mark.parametrize("value,expected",[
+    ("As used in this division, a word appears.","missing_scope_referent"),
+    ("In this section and the preceding section, all terms.","additional_scope_or_separator"),
+    ("In this section—","noninitial_or_detached"),
+    ("When used in this paragraph, the word “fruit” occurs.",None),
+])
+def test_local_scope_never_invents_the_referent_or_an_implicit_gate(tmp_path,value,expected):
+    ctx,_,_=example(tmp_path,value,scope="",definition=False)
+    part,site=_scope_example(ctx)
+    if expected:
+        assert site["gap"]==expected and "frame_fact" not in site
+        return
+    assert site["status"]=="hypothesis" and site["scope_active"] is None
+    assert site["slots"]["content"]["text"]=="the word “fruit” occurs."
+    assert site["scope"]["node"]==ctx.row["node"]
+    edge,joined,_,_=d._scope_target(ctx,part,site,0,{},{},None)
+    assert not edge["inherited"] and not joined
+    assert _scope_example(ctx,flags=8)[1]["gap"]=="uncertain_boundary"
+    with pytest.raises(ValueError):
+        d._scope_target(ctx,part,dict(site,offset=3),0,{},{},None)
+
+
+def test_repeated_inline_gate_does_not_launder_block_level_grounding(tmp_path):
+    lead="In this section, A. "
+    ctx,meta,_=example(tmp_path,lead+"In this section, B.",scope="",definition=False)
+    part,site=_scope_example(ctx,offset=len(lead),parts=2)
+    row=ctx.row
+    key=(ctx.member,row["block"],len(lead))
+    op="exclusion"
+    arc=meta["archive_sha256"]
+    t=dict(sequence=1,id="B",member=key[0],block=key[1],part=[key[2],len(row["text"])],
+        head=dict(char_start=len(row["text"])-2),block_sha256=row["sha256"],node=row["node"],owner=row["owner"],
+        selector=op,path=site["path"],scope=d._scope(ctx,"In this section",{}),terminal="R",body_key=1,frame_fact="fact",
+        scope_key=0,label_key=0,interpretation=op,template_index=2,
+        frame=u.sha(u.wire(dict(member=key[0],address=site["scope"]["node"],archive=arc))))
+    edge,joined,_,_=d._scope_target(ctx,part,site,0,{key:[t]},
+                {op:dict(index=2,program=["definition",0,"collective",op,"",""])},arc)
+    assert not joined and edge["terms"][0]["gap"]=="other_location"
+    assert "lemma" not in edge["terms"][0]

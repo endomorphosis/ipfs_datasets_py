@@ -11425,3 +11425,549 @@ def local_class_contexts(*, class_contexts, class_contexts_sha256, **local):
                                              "coreference_verified","retractions_applied")),
             "different class activation receipt")
     return receipt, objects, exe
+
+
+_LOCAL_SCOPE_SCHEMA = "legal-uslm-local-scopes/v1"
+
+
+def _joined_part_records(local, source):
+    """Replay exact incoming part masks, including members that supplied no earlier direct reading."""
+    schema=source.json("part_census","counts.json")
+    require(schema["bits"]==list(_DIRECT_SOURCES) and
+            schema["counts"]==source.header("part_census")["counts"],"different direct part roles")
+    ledger=_part_compressed(local,source,"parts.tsv.gz")
+    for ctx,link,items,seen,tag in _source_blocks(local,source,after="predications"):
+        m,b=ctx.member,ctx.row["block"]
+        records=[]
+        before=None
+        for part in items:
+            if part[7] not in ("s","f"):
+                continue
+            text="".join(part[8:11])
+            raw=next(ledger,b"").decode().removesuffix("\n").split("\t")
+            require(len(raw)==10 and raw[:6]==[m,str(b),str(part[5]),part[7],str(len(text)),str(len(text.encode()))]
+                and (before is None or raw[6]==before),"shifted direct part ledger")
+            before=raw[6]
+            prior,added=map(int,raw[7:9])
+            require(0<=prior<1<<len(_DIRECT_SOURCES) and 0<=added<1<<len(_DIRECT_SOURCES)
+                and not (prior and added) and (not added or before in ("mixed","block_only")),
+                "invalid incoming coverage mask")
+            records.append((part,prior,added))
+        before=before or "blank"
+        status=_part_transition(before,sum(bool(a) for _,a,_ in records),sum(bool(v) for _,_,v in records),len(records))
+        require(seen==(status not in ("blank","untouched")),"different attachment baseline")
+        yield ctx,link,records,status,tag
+    require(next(ledger,None) is None,"extra incoming part")
+
+
+def _local_scope_site(ctx,link,part,rows,tag):
+    """Resolve an explicit local reference at its own location, never at a descendant."""
+    from . import legal_relational_contrast as contrast
+
+    text="".join(part[8:11])
+    match=_SCOPE.match(text)
+    if not match:
+        return None
+    row=ctx.row
+    end=match.end()
+    rest=text[end:]
+    form=("lead" if rest in ("—",":","-",",","") else
+          "inline" if rest.startswith(", ") and any(t.isalnum() for t in rest[2:]) else None)
+    scope=_scope(ctx,text[:end],{})
+    why=None
+    if form is None:
+        why="additional_scope_or_separator"
+    elif part[6] & (8|16|128|256):
+        why="uncertain_boundary"
+    elif form=="lead" and (rows!=1 or part[5] or "chapeau" not in (row["container"],row["part"])):
+        why="noninitial_or_detached"
+    elif scope["status"]!="literal_scope_hypothesis":
+        why=scope["status"]
+    if why:
+        status=dict(status="open",gap=why)
+    else:
+        fields={"cue":[0,end]}
+        if form=="inline":
+            fields["content"]=[end+2,len(text)]
+        status=dict(status="hypothesis",positions=fields)
+    item=_part_reading(ctx,link,part,tag,{**status,"scope":scope})
+    item.update(form=form,kind_name=match["kind"].lower(),scope=scope,
+                path_types=[v["type"] for v in ctx.path],link_count=len(row["links"]))
+    if item["status"]=="open":
+        return item
+    location=scope["node"]
+    require(location in item["path"] and item["path"][-1]==row["node"] and
+            item["path_types"][item["path"].index(location)]==item["kind_name"],
+            "unrelated scope address")
+    values=dict(address="n"+str(location),block="b"+str(item["block"]),form=form,
+                kind=item["kind_name"],member="m"+sha(ctx.member.encode()))
+    fact,_=contrast._slot_frame("scope"+sha(item["id"].encode()),values)
+    item.update(frame_fact=fact,symbols=values,scope_active=None,legal_conclusion_verified=False,
+                assumptions=["local_scope","scope_active","payload_interpretation",
+                    "inheritance" if form=="lead" else "inline_attachment"])
+    return item
+
+
+def _scope_targets(ctx,part,roots):
+    """One edge for every enclosing lead. A sibling, a tail on the same node or another owner is excluded."""
+    row=ctx.row
+    if not row["owner"] or row["status_in_path"]:
+        return
+    nodes=[v["node"] for v in ctx.path]
+    require(nodes[-1]==row["node"] and row["owner"] in nodes and
+            part[:3]==(row["block"],row["node"],row["owner"]),"wrong scope target")
+    for depth,node in enumerate(nodes[:-1],1):
+        for root in roots.get(node,()):
+            require(root["member"]==ctx.member and root["block"]<row["block"] and
+                root["path"]==nodes[:depth] and root["form"]=="lead" and root["status"]=="hypothesis",
+                "foreign inherited scope")
+            if root["owner"]==row["owner"]:
+                yield root
+
+
+def _scope_site_line(site):
+    start=site["offset"]
+    text=site["excerpt"]["text"]
+    cue=site["slots"]["cue"]
+    n=cue["char_end"]
+    path=",".join(str(i)+":"+kind for i,kind in zip(site["path"],site["path_types"],strict=True))
+    location=site["scope"]["node"]
+    row=_tsv("S",site["member"],site["block"],start,len(text),site["node"],site["owner"],site["form"],
+             n,location,path)
+    answer=_tsv("S",site["id"],site["form"],site["kind_name"],location,site["node"],site["owner"],
+                *site["position"],cue["utf8_end"],cue["text"],text[n:])
+    return row,answer
+
+
+def _scope_target(ctx,part,root,mask,terms,templates,archive):
+    """Reuse the indexed label, literal scope, original terminal and directed definition template."""
+    row=ctx.row
+    word="".join(part[8:11])
+    start=part[5]
+    key=ctx.key+":"+str(start)
+    local=root["form"]=="inline"
+    path=[n["node"] for n in ctx.path]
+    key_scope=root["scope"]
+    observations=key_scope["observations"]
+    address=key_scope["node"]
+    require(root["status"]=="hypothesis" and root["member"]==ctx.member and
+            root["owner"]==row["owner"] and row["owner"] in path and not row["status_in_path"] and
+            root["form"] in ("lead","inline") and root["path"] and root["path"][-1]==root["node"] and
+            root["path_types"]==[v["type"] for v in ctx.path[:len(root["path"])]] and
+            key_scope["status"]=="literal_scope_hypothesis" and address in root["path"] and
+            root["path_types"][root["path"].index(address)]==root["kind_name"] and
+            len(observations)==1 and observations[0]==dict(block=root["block"],block_sha256=root["source_sha256"],
+                kind=root["kind_name"],node=address,simple=True,cue=root["slots"]["cue"]) and
+            (not local or (root["source_sha256"]==row["sha256"] and root["offset"]==start and
+                root["excerpt"]==_span(row["text"],start,start+len(word)))) and
+            path[:len(root["path"])]==root["path"] and
+            ((local and root["id"]==key) or (not local and root["block"]<row["block"] and
+                                             len(path)>len(root["path"]))) and
+            part[:3]==(row["block"],path[-1],row["owner"]) and
+            row["text"][start:start+len(word)]==word, "unbound scope assignment")
+    incoming=terms.get((ctx.member,row["block"],start),())
+    for t in incoming:
+        require(t["path"]==path and t["part"]==[start,start+len(word)]
+                and t["head"]["char_start"]>=start and t["head"]["char_start"]<start+len(word),
+                "wrong scoped term position")
+    found=_scope_children(ctx,root["scope"],[row],{(ctx.member,row["block"]):incoming},templates,archive)
+    joined=[]
+    for t,r in zip(incoming,found,strict=True):
+        del r["position"]
+        # Earlier block-level observations have no offset. A later identical cue
+        # cannot be identified with the one at block start.
+        if local and start and r["bound"]:
+            basic={k:r[k] for k in ("sequence","id","term_sha256","status","interpretation")}
+            r.clear()
+            r.update(basic,bound=False,gap="other_location")
+        if r["bound"]:
+            joined.append(t)
+    edge=dict(source=root["id"],target=key,member=ctx.member,block=row["block"],offset=start,
+              target_sha256=row["sha256"],target_part_sha256=sha(word.encode()),
+              path=path,target_prior_direct_mask=mask,terms=found,inherited=not local,
+              applicability_verified=False,inherited_credit=False)
+    refs=",".join(str(t["sequence"]) for t in joined) or "-"
+    observed=",".join(f'{t["sequence"]}:{t["scope_key"]}:{t["interpretation"]}' for t in joined) or "-"
+    request=_tsv("T",ctx.member,root["id"],row["block"],start,len(word),",".join(map(str,path)),refs)
+    answer=_tsv("T",root["id"],key,row["node"],row["owner"],len(word.encode()),observed)
+    return edge,joined,request,answer
+
+
+def _address_controls(tables,ledger,output):
+    """Compare each activation schedule once. Reuse the exact compiled formulas of both sides."""
+    from . import legal_relational_contrast as contrast
+    controls=contrast._scope_assignments(tables)
+    for name,items in sorted(controls.items()):
+        for r in items:
+            assignment="".join(str(int(r[k])) for k in ("first_active","second_active","first_body","second_body"))
+            ledger.extend(_tsv("V",name,assignment))
+            masks=["".join(str(int(v in r[k])) for v in (False,True))
+                   for k in ("first_support","second_support","shared")]
+            output.extend(_tsv("V",name,assignment,*masks))
+    return controls
+
+
+def _address_pairs(bindings,controls,counts,out):
+    """Compare each actual scoped pair once, even for multiple paths to a definition."""
+    from itertools import combinations
+
+    grouped=defaultdict(list)
+    for seq,(term,roots) in sorted(bindings.items()):
+        grouped[term["member"],term["frame"],term["label_key"]].append((term,sorted(roots)))
+    with (out/"pairs.jsonl").open("xb") as f:
+        for group in grouped.values():
+            if len(group)<2:
+                continue
+            counts["repeated_labels_here"]+=1
+            for (a,ra),(b,rb) in combinations(group,2):
+                scope,body,x,y=_context_cell(a,b)
+                require(a["head"]["text"]==b["head"]["text"] and scope==0 and body and
+                        a["scope"]["node"]==b["scope"]["node"],"different local address")
+                modes={k:f"{x}/{y}/"+("equal" if equal else "free")
+                       for k,equal in (("independent",False),("terminal",body==1),("phrase",body<=2))}
+                stats={}
+                for label,name in modes.items():
+                    cases=controls[name]
+                    active=[r for r in cases if r["first_active"] and r["second_active"]]
+                    n=sum(r["support"]=="conflict" for r in active)
+                    stats[label]=dict(template=name,active=len(active),opposed=n,
+                                      compatible=len(active)-n,both_possible_apart=True)
+                    counts[label+":conditional_conflict"]+=bool(n)
+                    counts[label+":compatible"]+=n<len(active)
+                    counts[label+":always_conflicting"]+=n==len(active)
+                f.write(wire(dict(first=a["id"],second=b["id"],first_roots=ra,second_roots=rb,
+                    scope=a["frame"],directions=[x,y],same_endpoint=body==1,same_phrase=body<=2,
+                    comparison=stats,coactivation_verified=False,identity_verified=False,
+                    legal_conflict_asserted=False,meaning_selected=False)))
+                counts["pairs"]+=1
+                counts["shared_root"]+=bool(set(ra).intersection(rb))
+
+
+def _address_sweep(local,out):
+    """Extend direct coverage with the local operator only. Descendants receive no additional credit."""
+    source=_modal_sources(local)
+    archive=source.header("bodies")["archive_sha256"]
+    templates=source.json("meanings","formulas.json")
+    terms=defaultdict(list)
+    for item in _meaning_records(local["meanings"],local["meanings_sha256"],local=local):
+        terms[item["member"],item["block"],item["part"][0]].append(item)
+    ledger,output=bytearray(),bytearray()
+    controls=_address_controls(source.json("meanings","tables.json"),ledger,output)
+    counts=Counter(control_rows=output.count(b"\n"))
+    bindings,roots={},defaultdict(list)
+    scope_hits=Counter()
+    titles=defaultdict(Counter)
+    member=None
+    with (_gzip_output(out/"sites.jsonl.gz") as sites, _gzip_output(out/"links.jsonl.gz") as links,
+          _gzip_output(out/"parts.tsv.gz") as roster, (out/"frames.flr").open("xb") as facts):
+        for ctx,link,items,status,tag in _joined_part_records(local,source):
+            row,m=ctx.row,ctx.member
+            if member!=m:
+                roots.clear()
+                member=m
+            tally=titles[m]
+            tally["blocks"]+=1
+            tally["before:"+status]+=1
+            newly=0
+            old=0
+            for part,a,b in items:
+                mask=a|b
+                target_id=ctx.key+":"+str(part[5])
+                old+=bool(mask)
+                tally["parts"]+=1
+                tally["already_direct"]+=bool(mask)
+                new=False
+                root=_local_scope_site(ctx,link,part,len(items),tag)
+                targets=list(_scope_targets(ctx,part,roots))
+                if root is not None:
+                    tally["enrolled"]+=1
+                    tally[root["status"]]+=1
+                    root.update(previous_mask=mask,previous_status=status)
+                    if root["status"]=="open":
+                        tally["gap:"+root["gap"]]+=1
+                    else:
+                        tally["form:"+root["form"]]+=1
+                        tally["kind:"+root["kind_name"]]+=1
+                        new=not mask
+                        tally["new_parts"]+=new
+                        if new:
+                            tally["new:"+status]+=1
+                        newly+=new
+                        data,answer=_scope_site_line(root)
+                        ledger.extend(data)
+                        output.extend(answer)
+                        facts.write((root["frame_fact"]+"\n").encode())
+                        if root["form"]=="lead":
+                            roots[root["node"]].append(root)
+                            scope_hits[target_id]=0
+                        else:
+                            targets.append(root)
+                    sites.write(wire(root))
+                roster.write(_tsv(m,row["block"],part[5],mask,int(bool(root and root["status"]=="hypothesis")),
+                    len(targets),status))
+                tally["multi_scope_parts"]+=len(targets)>1
+                for head in targets:
+                    edge,joined,data,answer=_scope_target(ctx,part,head,mask,terms,templates,archive)
+                    ledger.extend(data)
+                    output.extend(answer)
+                    links.write(wire(edge))
+                    tally["edges"]+=1
+                    if edge["inherited"]:
+                        tally["inherited"]+=1
+                        scope_hits[head["id"]]+=1
+                        tally["inherited_already_direct"]+=bool(mask)
+                    for ref in edge["terms"]:
+                        tally["terms"]+=1
+                        if not ref["bound"]:
+                            tally["term_open"]+=1
+                            tally["term_gap:"+ref["gap"]]+=1
+                    for t in joined:
+                        prior,parents=bindings.setdefault(t["sequence"],(t,set()))
+                        require(prior is t and head["id"] not in parents,"repeated direction binding")
+                        parents.add(head["id"])
+                        tally["term_bound"]+=1
+                        tally["direction:"+t["interpretation"]]+=1
+            after=_part_transition(status,old,newly,len(items))
+            tally["after:"+after]+=1
+            tally["new_blocks"]+=status=="untouched" and bool(newly)
+    for title in titles.values():
+        counts.update(title)
+    counts["lead_without_target"]=sum(v==0 for v in scope_hits.values())
+    counts["distinct_bound_terms"]=len(bindings)
+    counts["repeat_links"]=counts["term_bound"]-len(bindings)
+    counts["direct_parts"]=counts["new_parts"]+counts["already_direct"]
+    counts["without_direct"]=counts["parts"]-counts["direct_parts"]
+    counts["attached_blocks"]=counts["blocks"]-counts["after:blank"]-counts["after:untouched"]
+    counts["observed_rows"]=output.count(b"\n")
+    _address_pairs(bindings,controls,counts,out)
+    _check_address_counts(counts,source.header("part_census")["counts"])
+    manifest=dict(counts=counts,members=titles,
+        columns=["member","block","offset","prior_mask","local_scope","scope_edges","before_status"],
+        mask_sources=list(_DIRECT_SOURCES),controls=controls,templates=templates,
+        coverage="A direct scope cue counts only for its own part. No descendant credit, "
+                 "governing selection or verification of the residual predicate.")
+    (out/"summary.json").write_bytes(wire(manifest))
+    (out/"addresses.tsv").write_bytes(ledger)
+    files={name:file_sha(out/name) for name in ("sites.jsonl.gz","links.jsonl.gz","parts.tsv.gz","frames.flr",
+                                               "pairs.jsonl","summary.json","addresses.tsv")}
+    return files,bytes(ledger),bytes(output),counts
+
+
+def _check_address_counts(counts,prior):
+    c=Counter(counts)
+    states=("untouched","direct","mixed","block_only","blank")
+    require(c["blocks"]==prior["blocks"]==sum(c["after:"+k] for k in states) and
+            all(c["before:"+k]==prior["after:"+k] for k in states) and c["after:blank"]==c["before:blank"]
+            and c["new_blocks"]+c["after:untouched"]==c["before:untouched"]
+            and c["attached_blocks"]+c["after:blank"]+c["after:untouched"]==c["blocks"]
+            and c["parts"]==prior["parts"]==c["direct_parts"]+c["without_direct"]
+            and c["direct_parts"]==c["new_parts"]+prior["direct_parts"]==c["new_parts"]+c["already_direct"]
+            and c["new_parts"]<=c["hypothesis"] and c["new_blocks"]<=c["new:untouched"]
+            and c["new_parts"]==c["new:untouched"]+c["new:mixed"]+c["new:block_only"]
+            and c["enrolled"]==c["open"]+c["hypothesis"]
+            and c["hypothesis"]==c["form:lead"]+c["form:inline"]
+            and c["edges"]==c["inherited"]+c["form:inline"]
+            and c["observed_rows"]==c["hypothesis"]+c["edges"]+c["control_rows"]
+            and c["terms"]==c["term_bound"]+c["term_open"]
+            and c["term_bound"]==c["distinct_bound_terms"]+c["repeat_links"]
+            and c["term_bound"]==c["direction:inclusion"]+c["direction:equivalence"]+c["direction:exclusion"]
+            and all(c["pairs"]==c[k+":compatible"]+c[k+":always_conflicting"]
+                    for k in ("independent","terminal","phrase")), "different scope accounting")
+
+
+def _address_reader():
+    """Replay addresses from supplied ancestor paths against normalized books and scoped term slots."""
+    scope=_scope_readback()
+    reader=scope[:scope.index("def gateOf")].replace("import USCodeListScopes","import USCodeLocalScope")
+    return reader+r'''
+structure Anchor where
+  name : String
+  owner : Nat
+  block : Nat
+  offset : Nat
+  nodes : List Nat
+  lead : Bool
+
+def scopePiece (s : String) : Option (Nat × String) := do
+  let [n,k] := s.splitOn ":" | none
+  return (← n.toNat?,k)
+
+def cueKind (s : String) : Option String := do
+  let [lead,k] := s.toLower.splitOn " this " | none
+  guard (["in","as used in","when used in","for purpose of","for purposes of",
+    "for the purposes of","for the purpose of"].contains lead)
+  guard (["title","subtitle","chapter","subchapter","part","subpart","section","subsection",
+          "paragraph","subparagraph","clause","subclause","division","article"].contains k)
+  return k
+
+def localSite (m : String) (parts : Std.HashMap (Nat × Nat) Part) (args : List String) :
+    Option (Anchor × String) := do
+  let [b,o,z,atNode,enclosing,form,n,ref,path] := args | none
+  let [bid,start,size,node,owner,cut,anchor] ← [b,o,z,atNode,enclosing,n,ref].mapM String.toNat? | none
+  let p ← parts[(bid,start)]?
+  let s := p.form.source
+  guard (size == s.length && cut > 0 && cut ≤ size && node == p.node && owner == p.owner && owner > 0)
+  let ancestors ← (path.splitOn ",").mapM scopePiece
+  let nodes := ancestors.map Prod.fst
+  let cue := (s.take cut).toString
+  let kind ← cueKind cue
+  guard (nodes.getLast? == some node && nodes.contains owner && nodes.eraseDups == nodes)
+  let nearest ← (ancestors.reverse.find? (fun a => a.2 == kind))
+  guard (nearest.1 == anchor)
+  let tail := (s.drop cut).toString
+  if form == "lead" then
+    guard (start == 0 && ["—",":","-",",",""].contains tail)
+  else
+    guard (form == "inline" && tail.startsWith ", " && tail.length > 2)
+  let key := m ++ ":" ++ b ++ ":" ++ o
+  let fields := ["S",key,form,kind,ref,atNode,enclosing,toString p.charPos,
+                 toString p.bytePos,toString cue.utf8ByteSize,cue,tail]
+  return (⟨key,owner,bid,start,nodes,form=="lead"⟩,String.intercalate "\t" fields)
+
+def scopeEdge (m : String) (parts : Std.HashMap (Nat × Nat) Part) (blocks : Array Segment)
+    (terms : Array (String × List String)) (roots : Std.HashMap String Anchor)
+    (args : List String) : Option String := do
+  let [sourceId,b,o,z,path,refs] := args | none
+  let [bid,start,size] ← [b,o,z].mapM String.toNat? | none
+  let p ← parts[(bid,start)]?
+  let r ← roots[sourceId]?
+  let nodes ← (path.splitOn ",").mapM String.toNat?
+  guard (size == p.form.source.length && r.owner == p.owner && r.name == sourceId &&
+         nodes.getLast? == some p.node && nodes.eraseDups == nodes &&
+         nodes.take r.nodes.length == r.nodes)
+  if r.lead then
+    guard (bid > r.block && nodes.length > r.nodes.length)
+  else
+    guard (bid == r.block && start == r.offset && nodes == r.nodes)
+  let mut attached := #[]
+  let mut prior := none
+  if refs != "-" then
+    for key in refs.splitOn "," do
+      let i ← key.toNat?
+      if let some j := prior then guard (j < i)
+      prior := some i
+      let (member,fields) ← terms[i]?
+      let loc :: hs :: _ := fields | none
+      let a ← hs.toNat?
+      guard (member == m && loc.toNat? == some bid && start ≤ a && a < start+size)
+      let (entry,_) ← inspectTerm blocks m i fields
+      let op := opName entry.direction
+      let _ ← validTemplate op entry.direction
+      guard entry.body.isSome
+      attached := attached.push (key ++ ":" ++ toString entry.scope ++ ":" ++ op)
+  let termsText := if attached.isEmpty then "-" else String.intercalate "," attached.toList
+  return String.intercalate "\t" ["T",r.name,m ++ ":" ++ b ++ ":" ++ o,toString p.node,
+            toString p.owner,toString p.form.source.utf8ByteSize,termsText]
+
+def addressValues (name bits : String) : Option String := do
+  let [l,r,policy] := name.splitOn "/" | none
+  let i ← opKey l
+  let j ← opKey r
+  let _ ← validTemplate l i
+  let _ ← validTemplate r j
+  let a ← formulas[i]?
+  let b ← formulas[j]?
+  let [onA,onB,x,y] ← bits.toList.mapM binary | none
+  guard (policy=="free" || (policy=="equal" && x==y))
+  let mut first := ""
+  let mut second := ""
+  let mut both := ""
+  for h in [false,true] do
+    let g := !onA || evaluate (Point x h) a 0
+    let k := !onB || evaluate (Point y h) b 0
+    first := first ++ encodeBit g
+    second := second ++ encodeBit k
+    both := both ++ encodeBit (g && k)
+  return String.intercalate "\t" ["V",name,bits,first,second,both]
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut terms := #[]
+    for row in USCodeMeanings.data.toSlice.split '\n' do
+      if let "T" :: j :: member :: fields := row.toString.splitOn "\t" then
+        unless j.toNat? == some terms.size do throw (IO.userError "term ordering")
+        terms := terms.push (member,fields)
+    let mut groups : Std.HashMap String (Array (List String)) := {}
+    for line in USCodeLocalScope.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      match line.toString.splitOn "\t" with
+      | ["V",name,vals] =>
+        let some answer := addressValues name vals | throw (IO.userError "bad scope model")
+        h.putStrLn answer
+      | tag :: member :: ss =>
+        groups := groups.alter member (fun v => some ((v.getD #[]).push (tag :: ss)))
+      | _ => throw (IO.userError "bad scope input")
+    for book in books do
+      let member := book.member
+      let rows := groups.getD member #[]
+      if !rows.isEmpty then
+        let init : Array Segment × Std.HashMap (Nat × Nat) Part := (#[],{})
+        let (blocks,parts) ← book.foldM init fun (bs,ps) p lf => do
+          let bs ← appendPart bs p lf
+          return (bs,ps.insert (p.block,p.offset) p)
+        let mut roots : Std.HashMap String Anchor := {}
+        for row in rows do
+          match row with
+          | "S" :: args =>
+            let some (r,view) := localSite member parts args |
+              throw (IO.userError ("bad site " ++ member ++ ":" ++ String.intercalate ":" (args.take 2)))
+            if roots.contains r.name then throw (IO.userError "duplicate scope")
+            roots := roots.insert r.name r
+            h.putStrLn view
+          | "T" :: args =>
+            let some answer := scopeEdge member parts blocks terms roots args |
+              throw (IO.userError ("unbound target " ++ String.intercalate ":" (args.take 3)))
+            h.putStrLn answer
+          | _ => throw (IO.userError "unknown scope record")
+      groups := groups.erase member
+      IO.println member
+    unless groups.isEmpty do throw (IO.userError "unknown scope member")
+'''
+
+
+def build_local_scopes(*,out,**local):
+    """Bind deictic references and all supported term directions. Do not promote inherited edges."""
+    from . import legal_relational_contrast as contrast
+    parent,objects,exe=local_class_contexts(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    files,data,expected,counts=_address_sweep(local,out)
+    code,paths=contrast._address_proofs()
+    build=_import_local({**objects,"addresses.tsv":data},code,paths,executable=exe,
+                         binaries=parent["binaries"],module="USCodeLocalScope",out=out)
+    replay=(_compiled_replay(objects,receipt=build,script_source=_address_reader(),expected=expected,
+                 out=out,executable=exe) if build["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={**build,**_tree_pins(local),**_LIMITS,"schema":_LOCAL_SCOPE_SCHEMA,
+        "counts":counts,"objects":len(objects),"files":files,"source_archive":parent["source_archive"],
+        "producer":file_sha(Path(__file__)),"producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast)},
+        "scope":"Local scope operator over an opaque payload. Hierarchy and path types supplied by USLM. "
+                "Inherited links stay conditional. Keep separate subject, shared endpoint and literal probes.",
+        "independent_review_required":False,"implicit_edges_counted":False,"source_conflict_asserted":False,
+        "whole_parse_verified":False,"import_passed":build["passed"],"dispatch":replay,
+        "passed":build["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_scope_bindings(*,local_scopes,local_scopes_sha256,**local):
+    """Check the inherited source forest, compiled templates and prior census before consumption."""
+    from . import legal_relational_contrast as contrast
+    parent,objects,exe=local_class_contexts(**local)
+    result=_checked_capture(local_scopes,local_scopes_sha256,parent={**_tree_pins(local),
+        "source_archive":parent["source_archive"]},schema=_LOCAL_SCOPE_SCHEMA,module="USCodeLocalScope",
+        binaries=parent["binaries"],inputs=objects)
+    src=_modal_sources(local)
+    summary=_pinned_json(local_scopes/"summary.json",result["files"]["summary.json"])
+    code,paths=contrast._address_proofs()
+    counts=result["counts"]
+    _check_address_counts(counts,src.header("part_census")["counts"])
+    require(result["source_sha256"]==sha(code.encode()) and result["theorems_sha256"]==sha(wire(paths))
+            and result["dispatch"]["source_sha256"]==sha(_address_reader().encode())
+            and result["dispatch"]["rows"]==counts["observed_rows"] and summary["counts"]==counts
+            and summary["controls"]==contrast._scope_assignments(src.json("meanings","tables.json"))
+            and summary["mask_sources"]==list(_DIRECT_SOURCES)
+            and summary["templates"]==src.json("meanings","formulas.json")
+            and not any(result[k] for k in ("independent_review_required","implicit_edges_counted",
+                                             "source_conflict_asserted","whole_parse_verified")),
+            "changed scope evidence")
+    return result,objects,exe

@@ -997,10 +997,13 @@ def release_main(argv: list[str]) -> int:
     def census_options():
         return dict(**predication_options(),part_census=args.part_census,part_census_sha256=args.part_census_sha256)
     census_inputs(commands.add_parser("class-contexts",help="test class pairs under competing activation assumptions"))
-    def class_inputs(cmd,*,prepare=False):
+    def context_inputs(cmd):
         census_inputs(cmd)
         cmd.add_argument("--class-contexts",type=Path,required=True)
         cmd.add_argument("--class-contexts-sha256",required=True)
+    context_inputs(commands.add_parser("local-scopes",help="bind deictic scopes and candidate definition directions"))
+    def class_inputs(cmd,*,prepare=False):
+        context_inputs(cmd)
         for key in ("corpus","source-census","partitions"):
             cmd.add_argument("--"+key,type=Path,required=True)
         for key in ("source","partitions"):
@@ -1905,6 +1908,14 @@ def release_main(argv: list[str]) -> int:
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
                                         child_process_slots=2,timeout=240):
                 result=defs.build_part_census(**predication_options(),out=args.out)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                    "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
+                return int(not result["passed"])
+        if args.command=="local-scopes":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=240):
+                result=defs.build_local_scopes(**class_options(),out=args.out)
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])

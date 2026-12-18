@@ -1123,3 +1123,24 @@ def test_class_context_cache_rejects_a_substitute_statement_or_unsafe_target():
     a["contexts"]["common11"]["joint_models"] += 1
     with pytest.raises(ValueError,match="changed classification probe"):
         c._gated_checks(cache)
+
+
+def test_activation_tests_conflict_versus_coexistence_and_retains_two_arguments():
+    _,_,records=_list_code([_list_example("definition",2,k) for k in c._CONTEXT_OPS])
+    tables=c.definition_contexts(records)
+    controls=c._scope_assignments(tables)
+    assert sum(map(len,controls.values()))==216
+    cases=controls["inclusion/exclusion/equal"]
+    positive=[r for r in cases if r["first_body"]]
+    assert {r["support"] for r in positive}=={"positive","negative","conflict","open"}
+    for r in positive:
+        assert (r["support"]=="conflict")==bool(r["first_active"] and r["second_active"])
+        if r["support"]=="conflict":
+            assert r["separate_witness"]==[True,False] and not r["shared"]
+    code,theorems=c._address_proofs()
+    assert set(("USCodeLocalScope.conflictByUse","USCodeLocalScope.conflictByIdentity",
+                "USCodeLocalScope.keepBoth","USCodeLocalScope.wordDoesNotActivate"))<=set(theorems)
+    assert code.count("#print axioms")==len(theorems)
+    tables["inclusion/exclusion/equal"]["cases"].pop()
+    with pytest.raises(ValueError,match="incomplete scope"):
+        c._scope_assignments(tables)
