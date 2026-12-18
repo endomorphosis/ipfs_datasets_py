@@ -9,7 +9,6 @@ from __future__ import annotations
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import json
-from math import copysign
 import multiprocessing
 from pathlib import Path
 
@@ -566,23 +565,9 @@ def _source_bound_evaluation_commitment(request, current=_NO_CURRENT_SOURCE_BOUN
 
 
 def _same_source_bound_role_value(current, retained):
-    kind = type(retained)
-    if type(current) is not kind:
-        return False
-    if kind is dict:
-        if len(current) != len(retained) or any(type(key) is not str for key in current):
-            return False
-        for key, value in retained.items():
-            if key not in current or not _same_source_bound_role_value(current[key], value):
-                return False
-        return len(current) == len(retained)
-    if kind is list:
-        return len(current) == len(retained) and all(
-            _same_source_bound_role_value(value, saved)
-            for value, saved in zip(current, retained, strict=True))
-    if kind is float:
-        return current == retained and (current != 0 or copysign(1, current) == copysign(1, retained))
-    return current == retained
+    from ...logic.autoformal.corpus_source_bindings import _same_bound_component_snapshot
+
+    return _same_bound_component_snapshot(current, retained)
 
 
 class _ReviewedReadOnlyArtifacts:
