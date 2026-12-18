@@ -116,6 +116,26 @@ with the generated formula under both ordinary and ordered-role
 interpretations. The five named declarations must each have an empty
 axiom report for the build to pass.
 
+#### Recover controlled prose from the checked modules
+
+`readback_compiled_string_literal_relational_ast_preservation` accepts
+the successful native build receipt bytes, their independently retained
+SHA-256, and the four `.olean` files keyed by the receipt's artifact
+names. Select the same installed Lake executable. The observed Lean and
+Lake hashes must match the build receipt. The optional `scheduler`
+argument selects an existing resource owner.
+
+The observer reads the independent `typedMixedSourceValue` from the
+compiled instance and checks the retained module chain and theorem
+axioms. The canonical typed record preserves original IDs and ordered
+roles. A fresh Lean check binds this exact recovered value back to that
+compiled definition. The controlled-prose driver consumes the recovered
+expression and roles. Its inverse receives only the emitted prose and
+compares typed structure separately from transport identities. The
+operation stages only the compiled artifacts and its generated checks.
+Original-source byte restoration and legal source correspondence
+remain separate measurements.
+
 ### Current bounded qualification
 
 One original-owned Python cohort passed all 423 cases across 105 functions: the whole Pure file (229 cases/54 functions)

@@ -13,12 +13,15 @@ owned validation resources.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
+import sys
+from time import monotonic
 
 BUILD_SCHEMA = "legal-native-ast-preservation-native-build/v1"
 PROFILE = "replayed-unary-definition-native-ast-concrete-preservation/v1"
@@ -1076,6 +1079,250 @@ def build_string_literal_relational_ast_preservation(preparation, report, reques
 
 __all__ += ["STRING_LITERAL_PROFILE", "validate_string_literal_relational_ast_preservation",
             "build_string_literal_relational_ast_preservation"]
+
+
+_STRING_READBACK_ROOT = "LegalMixedRelationalAstPreservation"
+_STRING_READBACK_INSTANCE = re.compile(re.escape(_STRING_READBACK_ROOT) + r"\.Instance[0-9a-f]{64}\Z")
+_STRING_READBACK_OBSERVATION = "observed-string-expression.json"
+_STRING_READBACK_THEOREM = "legalStringReadbackExact"
+_STRING_READBACK_OBSERVER = r'''
+set_option maxRecDepth 1024
+open Lean in
+private def legalStringReadbackList (value : Expr) (limit : Nat) :
+    MetaM (Array Expr) := do
+  let mut tail := value
+  let mut values := #[]
+  for _ in [:limit + 1] do
+    tail ← Meta.whnf tail
+    let ctor := tail.getAppFn
+    let args := tail.getAppArgs
+    if ctor.isConstOf ``List.nil && args.size == 1 then
+      return values
+    unless ctor.isConstOf ``List.cons && args.size == 3 && values.size < limit do
+      throwError "expected a bounded literal list in compiled LegalIR"
+    values := values.push args[1]!
+    tail := args[2]!
+  throwError "compiled LegalIR list exceeds its bound"
+
+open Lean in
+private def legalStringReadbackString (value : Expr) : MetaM String := do
+  let value ← Meta.zetaReduce value
+  let value ← if (Meta.getStringValue? value).isSome || value.getAppFn.isConstOf ``String.ofList then
+    pure value
+  else
+    Meta.whnf value
+  if let some text := Meta.getStringValue? value then
+    return text
+  let_expr String.ofList chars := value |
+    throwError "expected a literal compiled String, got {value.getAppFn}"
+  let chars ← legalStringReadbackList chars 4096
+  let chars ← chars.mapM fun item => do
+    let_expr Char.ofNat raw := item | throwError "expected a literal Unicode scalar"
+    let some code ← Meta.getNatValue? raw | throwError "expected a Unicode scalar value"
+    unless code <= 0x10ffff && (code < 0xd800 || 0xdfff < code) do
+      throwError "invalid Unicode scalar in compiled LegalIR"
+    return Char.ofNat code
+  return String.ofList chars.toList
+
+open Lean LegalMixedRelationalAstPreservation in
+private partial def legalStringReadbackJson (value : Expr) (fuel : Nat) : MetaM Json := do
+  if fuel == 0 then
+    throwError "compiled LegalIR exceeds the value depth bound"
+  let value ← Meta.whnf value
+  let ctor := value.getAppFn
+  let args := value.getAppArgs
+  if ctor.isConstOf ``NativeValue.null && args.isEmpty then
+    return Json.null
+  if ctor.isConstOf ``NativeValue.string && args.size == 1 then
+    return toJson (← legalStringReadbackString args[0]!)
+  if ctor.isConstOf ``NativeValue.array && args.size == 1 then
+    let values ← legalStringReadbackList args[0]! 1024
+    return Json.arr (← values.mapM fun item => legalStringReadbackJson item (fuel - 1))
+  if ctor.isConstOf ``NativeValue.object && args.size == 1 then
+    let pairs ← legalStringReadbackList args[0]! 64
+    let mut fields : List (String × Json) := []
+    for pair in pairs do
+      let_expr Prod.mk _ _ key field := (← Meta.whnf pair) |
+        throwError "expected a named compiled LegalIR field"
+      let key ← legalStringReadbackString key
+      if (fields.lookup key).isSome then
+        throwError "duplicate compiled LegalIR field"
+      fields := (key, ← legalStringReadbackJson field (fuel - 1)) :: fields
+    return Json.mkObj fields
+  throwError "unexpected compiled LegalIR value constructor"
+
+open Lean in
+private def observeLegalStringReadback (modules : List (Name × List Name))
+    (instanceModule : Name) (path : String) : Elab.Term.TermElabM Unit := do
+  let env ← getEnv
+  for (name, expected) in modules do
+    let some owner := env.getModuleIdx? name | throwError "missing compiled LegalIR module"
+    let imports := env.header.moduleData[owner.toNat]!.imports.toList.map (·.module)
+    unless imports.filter (· != `Init) == expected do
+      throwError "compiled LegalIR direct imports differ"
+  let name := Name.str instanceModule "typedMixedSourceValue"
+  let some owner := env.getModuleIdx? instanceModule | throwError "missing LegalIR instance"
+  unless env.getModuleIdxFor? name == some owner do
+    throwError "compiled LegalIR value is not owned by its instance"
+  let .defnInfo info ← getConstInfo name | throwError "expected a compiled LegalIR definition"
+  if info.value.hasLooseBVars || info.value.hasFVar || info.value.hasMVar then
+    throwError "compiled LegalIR value is not closed"
+  let value ← Meta.withTransparency .all <| legalStringReadbackJson info.value 65
+  IO.FS.writeFile path (value.compress ++ "\n")
+'''
+
+
+def _string_readback_inputs(compiled_modules, build_receipt_raw, expected_build_receipt_sha256):
+    _pin(expected_build_receipt_sha256, "complete String build receipt")
+    _need(type(build_receipt_raw) is bytes and 0 < len(build_receipt_raw) <= MAX_RECEIPT_BYTES
+          and _sha(build_receipt_raw) == expected_build_receipt_sha256,
+          "independent String build receipt pin differs")
+    receipt = _parse(build_receipt_raw, MAX_RECEIPT_BYTES)
+    _need(type(receipt) is dict and receipt.get("schema") == BUILD_SCHEMA
+          and receipt.get("profile") == STRING_LITERAL_PROFILE
+          and receipt.get("status") == "concrete_native_preservation_checks_passed"
+          and receipt.get("build_passed") is True and receipt.get("kernel_proofs_checked") is True,
+          "qualified String preservation build required")
+    observed = receipt.get("native_observations")
+    _need(type(observed) is dict and type(observed.get("returncode")) is int and observed["returncode"] == 0
+          and observed.get("output_truncated") is False and all(observed.get(field) is True for field in (
+              "cleanup_confirmed", "manifest_coverage_passed", "executed_project_readback_passed",
+              "axiom_observations_passed", "post_run_validation_passed")),
+          "complete String build observations required")
+    modules = observed.get("compiled_modules")
+    root = _STRING_READBACK_ROOT
+    _need(type(modules) is list and len(modules) == 4 and modules == observed.get("expected_modules")
+          and modules[:2] == [root + ".Prelude", root + ".Semantics"] and modules[3] == root
+          and type(modules[2]) is str and _STRING_READBACK_INSTANCE.fullmatch(modules[2]),
+          "exact compiled String module inventory required")
+    theorems = [modules[2] + "." + name for name in _MIXED_THEOREM_SUFFIXES]
+    _need(observed.get("theorem_axiom_dependencies") == dict.fromkeys(theorems, []),
+          "exact axiom-free String build evidence required")
+    expected = [name.replace(".", "/") + ".olean" for name in modules]
+    prefix = ".lake/build/lib/lean/"
+    pins = observed.get("artifact_sha256")
+    sizes = observed.get("artifact_bytes")
+    _need(isinstance(compiled_modules, Mapping) and len(compiled_modules) == len(expected)
+          and type(pins) is dict and type(sizes) is dict
+          and set(compiled_modules) == set(pins) == set(sizes) == {prefix + name for name in expected},
+          "exact compiled String artifact inventory required")
+    staged = {}
+    for name in expected:
+        key = prefix + name
+        raw = compiled_modules[key]
+        _need(type(raw) is bytes and 0 < len(raw) <= MAX_CAPTURE_BYTES
+              and len(raw) == sizes[key] and _sha(raw) == pins[key], "compiled String artifact identity differs")
+        staged[name] = raw
+    _need(sum(map(len, staged.values())) <= MAX_PROJECT_BYTES, "compiled String artifacts exceed the existing bound")
+    return receipt, modules, staged, theorems
+
+
+def _string_readback_producers(owners):
+    return {str(path): _sha(path.read_bytes())
+            for path in (Path(module.__file__).resolve() for module in owners)}
+
+
+def readback_compiled_string_literal_relational_ast_preservation(
+        compiled_modules, build_receipt_raw, *, expected_build_receipt_sha256, lake_executable,
+        timeout_seconds=60, scheduler=None):
+    """Reconstruct from the independently pinned native build and its four .olean files.
+
+    No original request, source prose, expected expression or prepared project is
+    accepted. The compiler recovers the independent witness and checks the exact
+    Python reification against that same compiled declaration.
+    """
+    _need(type(timeout_seconds) in (int, float) and 0 < timeout_seconds <= 60,
+          "timeout_seconds must be in (0, 60]")
+    deadline = monotonic() + timeout_seconds
+    receipt, modules, staged, theorem_names = _string_readback_inputs(
+        compiled_modules, build_receipt_raw, expected_build_receipt_sha256)
+    observed_build = receipt["native_observations"]
+    toolchain = receipt.get("toolchain")
+    _need(type(toolchain) is str and _TOOLCHAIN.fullmatch(toolchain), "exact installed String toolchain required")
+    lake = Path(lake_executable).expanduser()
+    lean = lake.with_name("lean")
+    binary_paths = (lake, lean)
+    binaries = observed_build.get("binary_sha256")
+    _need(lake.is_absolute() and type(binaries) is dict and set(binaries) == set(map(str, binary_paths))
+          and all(path.resolve(strict=True) == path and _sha(path.read_bytes()) == binaries[str(path)]
+                  for path in binary_paths),
+          "Lean and Lake differ from the independently pinned String build")
+
+    from . import _legal_calendar_readback as compiled
+    from . import legal_corpus_lake, legal_native_ast_preservation as preparer, legal_pilot_lake as pilot
+    from . import legal_relational_reconstruction_v1 as reconstruction
+    from ..backends import process, resource_admission
+    from ..legal_ir import extended_compiler, extended_decompiler
+    from ..syntax_core import ast
+
+    owners = (sys.modules[__name__], compiled, legal_corpus_lake, preparer, pilot, reconstruction,
+              process, resource_admission, extended_compiler, extended_decompiler, ast)
+    pins = _string_readback_producers(owners)
+    _need(pins[str(Path(__file__).resolve())] == _SELF_PIN, "String readback owner changed since import")
+    lake, observed_binaries, probes = pilot._installed_toolchain(str(lake), toolchain)
+    _need(observed_binaries == binaries, "observed String compiler identity changed")
+    runner = resource_admission.ResourceAdmittedToolRunner(
+        scheduler=scheduler, cpu_slots=1, child_process_slots=1)
+
+    prelude, semantics, instance, root = modules
+    chain = f"[(`{prelude}, []), (`{semantics}, [`{prelude}]), (`{instance}, [`{semantics}]), (`{root}, [`{instance}])]"
+    observer_name, checker_name = "ReadStringPreservation.lean", "CheckStringPreservation.lean"
+    observer = "\n".join(("import Lean", f"import {root}", _STRING_READBACK_OBSERVER,
+        f'run_elab observeLegalStringReadback {chain} `{instance} "{_STRING_READBACK_OBSERVATION}"',
+        *(f"#print axioms {name}" for name in theorem_names), ""))
+    observation = compiled._run(lake.with_name("lean"), observer_name, observer, staged,
+                                (_STRING_READBACK_OBSERVATION,), deadline, runner)
+    axioms, _, valid = legal_corpus_lake._empty_axiom_observations(
+        observation.stdout, observation.stderr, theorem_names,
+        source_overrides=dict.fromkeys(theorem_names, observer_name))
+    _need(valid and axioms == dict.fromkeys(theorem_names, []), "compiled String witness lacks its axiom-free evidence")
+    observed_raw = observation.output_files[_STRING_READBACK_OBSERVATION]
+    value = _parse(observed_raw, MAX_RELATIONAL_REQUEST_BYTES)
+    _need(type(value) is dict and set(value) == {"typed_expression", "argument_roles"}
+          and type(value["typed_expression"]) is dict and type(value["argument_roles"]) is list,
+          "complete compiled typed String expression and roles required")
+    expression = ast.TypedExpression.from_dict(value["typed_expression"])
+    expression_raw = _wire(value["typed_expression"], MAX_RELATIONAL_REQUEST_BYTES)
+    roles = value["argument_roles"]
+    _need(_wire(expression.to_dict(), MAX_RELATIONAL_REQUEST_BYTES) == expression_raw
+          and _sha(expression_raw) == receipt.get("typed_expression_sha256")
+          and expression.content_digest == receipt.get("typed_expression_content_digest")
+          and _sha(_wire(roles, MAX_RELATIONAL_REQUEST_BYTES)) == receipt.get("argument_roles_sha256"),
+          "compiled String expression or roles differ from the verified build")
+    prose = reconstruction.prepare_relational_prose_reconstruction_v1(expression, argument_roles=roles,
+        profile=extended_decompiler.RELATIONAL_STRING_LITERAL_PROSE_PROFILE)
+
+    checker = "\n".join((f"import {root}", "open LegalMixedRelationalAstPreservation",
+        f"theorem {_STRING_READBACK_THEOREM} : {instance}.typedMixedSourceValue =",
+        "  " + preparer._counted_json_value(value) + " := by rfl",
+        f"#print axioms {_STRING_READBACK_THEOREM}", ""))
+    checked = compiled._run(lake.with_name("lean"), checker_name, checker, staged, (), deadline, runner)
+    axioms, _, valid = legal_corpus_lake._empty_axiom_observations(
+        checked.stdout, checked.stderr, [_STRING_READBACK_THEOREM],
+        source_overrides={_STRING_READBACK_THEOREM: checker_name})
+    _need(valid and axioms == {_STRING_READBACK_THEOREM: []}, "String readback exact value lacks an axiom-free check")
+    _need(_string_readback_producers(owners) == pins
+          and all(_sha(path.read_bytes()) == binaries[str(path)] for path in binary_paths),
+          "String readback producers or binaries changed during execution")
+
+    return {"schema": "legal-compiled-relational-string-readback/v1", "status": "passed",
+        "toolchain": toolchain, "build_receipt_sha256": expected_build_receipt_sha256,
+        "artifact_sha256": observed_build["artifact_sha256"], "compiled_modules": modules,
+        "binary_sha256": binaries, "version_probes": probes, "producer_pins": pins,
+        "observed_typed_expression": value["typed_expression"], "observed_argument_roles": roles,
+        "prose_reconstruction": prose, "source_text_staged": False,
+        "execution": {
+            "observation": {"source_sha256": _sha(observer.encode("utf-8")), "output_sha256": _sha(observed_raw),
+                "axiom_free_theorems": theorem_names, "returncode": observation.returncode,
+                "lifecycle": observation.native_lifecycle.to_dict()},
+            "exact_value": {"source_sha256": _sha(checker.encode("utf-8")),
+                "axiom_free_theorems": [_STRING_READBACK_THEOREM], "returncode": checked.returncode,
+                "lifecycle": checked.native_lifecycle.to_dict()}},
+        "authority": dict(AUTHORITY), "training_mask": 0, "evaluation_gold_mask": 0,
+    }
+
+
+__all__ += ["readback_compiled_string_literal_relational_ast_preservation"]
 
 
 def build_counted_quantity_ast_preservation(preparation, report, request_raw, *,

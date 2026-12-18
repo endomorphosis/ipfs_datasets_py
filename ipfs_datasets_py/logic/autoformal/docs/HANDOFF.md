@@ -1,5 +1,27 @@
 # Current handoff
 
+## Reconstruct controlled String rules from compiled Lean
+
+The native String preservation adapter reopens the four pinned
+`.olean` files with their detached build receipt. Lean reads the
+independent typed witness and checks its exact recovered value, including
+the original typed IDs, Unicode literals, and ordered argument roles.
+The existing inverse renders and reparses controlled prose. Only the
+visible prose reaches the reparser. The selected owning suites passed
+615 tests.
+
+In a new fictional TRAIN panel, all eight authored variants passed
+native preservation and reconstructed their respective rules. Only two
+matched the independent authored source targets. The six mismatches
+include changed implication direction, exchanged operands, and changed
+literals. These cases give a concrete reason to require comparison
+against an independently authored target before rewarding a candidate.
+The held-out scenarios remained sealed. Checkpoints, model training and
+statutory admission were outside this qualification.
+
+[Native readback and candidate-level evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/compiled-string-reconstruction-Es0sJrcR/CLOSED-compiled-string-prose-readback.json)
+[Sealed fictional panel](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/authored-string-source-bound-diagnostic-panel-v01-jm5fls9b/CLOSED-private-authored-string-diagnostic-panel.DATA.json)
+
 ## Kernel-check exact String operands in authored relational rules
 
 The existing preservation verifier has an opt-in String profile. Its

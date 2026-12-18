@@ -2305,3 +2305,68 @@ def test_installed_lean_string_literal_relational_preservation(string_literal_na
         assert (output / "project" / name).read_bytes() == text.encode()
         assert (output / "executed-inputs" / name).read_bytes() == text.encode()
     assert json.loads((output / "build-receipt.json").read_bytes()) == receipt
+
+
+def test_installed_lean_string_literal_compiled_readback(string_literal_native_base, tmp_path):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler import (
+        GlobalResourceScheduler, ResourceSchedulerConfig,
+    )
+
+    executable, _ = _installed_lean_campaign_binaries()
+    captured, preparation = string_literal_native_base
+    output = tmp_path / "readback-build"
+    receipt = build_string_literal_native(captured, preparation, executable, output, timeout_seconds=30)
+    assert_string_literal_native_scope(receipt, passed=True)
+    observations = receipt["native_observations"]
+    raw_receipt = (output / "build-receipt.json").read_bytes()
+    artifacts = {name: (output / relative).read_bytes()
+                 for name, relative in observations["artifact_files"].items()}
+    readback = native.readback_compiled_string_literal_relational_ast_preservation
+    receipt_pin = sha(raw_receipt)
+
+    # The reverse entry accepts four artifacts and a detached receipt. A source
+    # file cannot substitute for an artifact, even when the other three match.
+    with pytest.raises(ValueError, match="receipt pin differs"):
+        readback(artifacts, raw_receipt + b" ", expected_build_receipt_sha256=receipt_pin, lake_executable=executable)
+    with pytest.raises(ValueError, match="artifact inventory"):
+        readback(artifacts | {"preservation-inputs.json": captured[1]}, raw_receipt,
+                 expected_build_receipt_sha256=receipt_pin, lake_executable=executable)
+    instance = next(name for name in artifacts if "/Instance" in name)
+    altered = bytes([artifacts[instance][0] ^ 1]) + artifacts[instance][1:]
+    with pytest.raises(ValueError, match="artifact identity"):
+        readback(artifacts | {instance: altered}, raw_receipt,
+                 expected_build_receipt_sha256=receipt_pin, lake_executable=executable)
+    with pytest.raises(ValueError, match="qualified String preservation"):
+        foreign = canonical(receipt | {"profile": native.MIXED_PROFILE})
+        readback(artifacts, foreign, expected_build_receipt_sha256=sha(foreign), lake_executable=executable)
+    truncated = canonical(receipt | {"native_observations": observations | {"output_truncated": True}})
+    with pytest.raises(ValueError, match="complete String build observations"):
+        readback(artifacts, truncated, expected_build_receipt_sha256=sha(truncated), lake_executable=executable)
+
+    scheduler = GlobalResourceScheduler(ResourceSchedulerConfig.for_proof_host(
+        state_path=tmp_path / "readback-resources.json", total_cpu_slots=1, total_memory_mb=2048,
+        total_child_process_slots=1, lane_reservations={}))
+    result = readback(artifacts, raw_receipt, expected_build_receipt_sha256=receipt_pin,
+                      lake_executable=executable, timeout_seconds=45, scheduler=scheduler)
+    assert result["status"] == "passed"
+    assert result["source_text_staged"] is False and result["build_receipt_sha256"] == receipt_pin
+    assert result["observed_typed_expression"] == captured[0]["typed_expression"]
+    assert result["observed_argument_roles"] == captured[0]["argument_roles"]
+    for key in ("observation", "exact_value"):
+        assert result["execution"][key]["returncode"] == 0
+        life = result["execution"][key]["lifecycle"]
+        assert life["leader_reaped"] and life["cleanup_confirmed"]
+        assert not (life["remaining_group_members"] or life["remaining_tracked_descendants"])
+    assert len(result["execution"]["observation"]["axiom_free_theorems"]) == 5
+    assert result["execution"]["exact_value"]["axiom_free_theorems"] == ["legalStringReadbackExact"]
+    prose = result["prose_reconstruction"]
+    assert prose["measurements"]["typed_structure_equal"]
+    assert prose["measurements"]["canonical_prose_fixed_point"]
+    assert prose["measurements"]["original_utf8_exact"] is None
+    assert prose["original_source_available_to_realizer"] is prose["serialized_ast_available_to_inverse"] is False
+    assert "Café" in prose["normalized_prose"]
+    assert not any(result["authority"].values())
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+    state = json.loads(scheduler.state_path.read_bytes())
+    assert not state["leases"] and not state["waiters"]
+    assert state["metrics"]["acquisitions_total"] == state["metrics"]["releases_total"] == 2
