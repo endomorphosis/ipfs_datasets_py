@@ -2679,6 +2679,25 @@ and existing checkpoint identities stay unchanged. This screen covers
 exact recoverable targets. It cannot establish independence from a
 paraphrase, undisclosed training data or external retrieval.
 
+The same screen compares complete typed structure under the same declared
+signature when an example changes expression, node, or signature IDs or
+uses different names for bound variables. A signed fictional TRAIN example
+with a new ID previously reached the producer, and a saved pair containing
+the same alias reached scoring. Both paths now refuse it. Different
+quantifiers and swapped argument roles remain distinct.
+
+Held-out evaluation also keeps the selected signed meaning review set
+through the producer call. The review clock may advance while that set
+remains eligible. A renewed set belongs to a fresh evaluation. The local
+fictional control expired the original set and supplied a valid renewal
+during the call.
+
+Completed source-only Qwen V9 results now reconstruct the pinned source
+arguments and tokenizer receipt before their outputs can receive evaluation
+credit. The local controls preserve the held-out denominator and refuse
+changed prepared-record or token digests, a changed selection digest,
+a target-access claim, and an incomplete input receipt.
+
 ## Verify held-out query fingerprints before reviewed ranking
 
 The [reviewed retriever](../../../optimizers/logic_theorem_optimizer/legal_joint_retrieval.py)

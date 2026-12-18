@@ -303,7 +303,14 @@ def _check_profiled_qwen_evaluation_outputs(cycle, request, evaluation, generati
                 or not (0 <= bos < vocab and 0 <= eos < vocab) or bos == eos):
             raise ValueError(f"{scope} saved tokenizer vocabulary and BOS/EOS differ")
         expected_tokens = {"vocab_size": vocab, "bos_token_id": bos, "eos_token_id": eos}
-        decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
+        if scope == "v9":
+            contexts = worker._parse_json(worker._reviewed_decoder_artifact(
+                worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
+            contexts_sha256 = worker._digest(inputs._reviewed_wire(contexts))
+            decoder = _replay_saved_source_inputs(
+                last, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope)
+        else:
+            decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
         for item in raw:
             _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
                 max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=True)
@@ -686,7 +693,9 @@ def _replay_saved_source_inputs(call, request, rows, contexts, contexts_sha256, 
     """Rebuild source-only inputs from the pinned request and return its tokenizer."""
     from ...logic.autoformal import training_cycle_inputs as inputs
 
-    receipt = call["input_receipt"]
+    receipt = call.get("input_receipt")
+    if type(receipt) is not dict or type(receipt.get("record_count")) is not int:
+        raise ValueError(f"{scope} saved source input replay differs from the original request")
     if (type(rows) is not list or len(rows) != receipt["record_count"]
             or any(type(row) is not dict or not {"id", "source_text"} <= row.keys() for row in rows)):
         raise ValueError(f"{scope} saved source input replay requires every original source")
