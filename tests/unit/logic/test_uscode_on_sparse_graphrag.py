@@ -5,6 +5,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 
 def _module():
     path = (
@@ -611,10 +613,9 @@ def test_cli_hits_packages_and_schedules_with_real_compiler(tmp_path: Path) -> N
                     "legal_id": "usc:us:5:552",
                     "title": "5",
                     "section": "552",
-                    "text": "Whoever knowingly and willfully falsifies a material fact shall be fined under this title.",
+                    "text": "The agency shall publish a report.",
                 },
-                # The first sentence now compiles and agrees. Keep it in the
-                # mixed batch with a genuine unsupported procedural constraint.
+                # Keep an agreed row alongside a real procedural gap.
                 {
                     "entry_cid": "bafkreidef",
                     "legal_id": "usc:us:5:553",
@@ -702,13 +703,86 @@ def test_cli_graphrag_query_packages_when_there_are_gaps(tmp_path: Path) -> None
         assert (tmp_path / "hf" / "todos.parquet").is_file()
 
 
+def test_discrepancy_schedules_its_package_when_a_peer_replaces_the_latest_pointer(tmp_path, monkeypatch):
+    module = _module()
+    pointer = tmp_path / "latest.json"
+    package = tmp_path / "release-a"
+    hits = tmp_path / "hits.json"
+    # The current compiler withholds the coordination and cross-reference reading.
+    hits.write_text(json.dumps([{
+        "entry_cid": "bafkreiabc", "legal_id": "usc:us:5:552", "title": "5", "section": "552",
+        "text": "Whoever knowingly and willfully falsifies a material fact shall be fined under this title.",
+    }]), encoding="utf-8")
+    run = module.run_uscode_autoformal
+    observed = {}
+    peer = {"release_id": "peer-b", "locator_path": str(tmp_path / "release-b" / "locator.json")}
+
+    def run_before_peer(**kwargs):
+        receipt = run(**kwargs)
+        assert receipt["agrees"] is False
+        assert receipt["summary"]["gap_count"] == receipt["task_count"] == 1
+        observed["ours"] = json.loads(pointer.read_bytes())
+        assert observed["ours"]["release_id"] == receipt["locator"]["release_id"]
+        pointer.write_text(json.dumps(peer), encoding="utf-8")
+        return receipt
+
+    def schedule(selected, **kwargs):
+        observed["selected"] = json.loads(selected.read_bytes())
+        assert kwargs["package_root"] == package
+        return {}
+
+    monkeypatch.setattr(module, "run_uscode_autoformal", run_before_peer)
+    monkeypatch.setattr(module, "schedule_packaged_todos", schedule)
+    assert module.main([
+        "--hits", str(hits), "--query", "agency records", "--release-id", "cli-e2e-v1",
+        "--board", str(tmp_path / "board.md"), "--huggingface-package", str(package),
+        "--pointer", str(pointer), "--schedule-queue", str(tmp_path / "queue.json"),
+    ]) == 0
+    assert observed["selected"] == observed["ours"]
+    assert json.loads(pointer.read_bytes()) == peer
+
+
+@pytest.mark.parametrize("change", ["missing", "pointer.json", "locator.json", "board.md", "todos.parquet"])
+def test_changed_package_cannot_fall_back_to_latest(tmp_path, monkeypatch, change):
+    module = _module()
+    pointer = tmp_path / "latest.json"
+    package = tmp_path / "release-a"
+    hits = tmp_path / "hits.json"
+    hits.write_text(json.dumps([{
+        "entry_cid": "bafkreiabc", "legal_id": "usc:us:5:552", "title": "5", "section": "552",
+        "text": "The officer shall act only after the Mayor gives written approval.",
+    }]), encoding="utf-8")
+    run = module.run_uscode_autoformal
+
+    def run_with_incomplete_package(**kwargs):
+        receipt = run(**kwargs)
+        assert pointer.is_file() and not receipt["agrees"]
+        if change == "missing":
+            (package / "pointer.json").unlink()
+        else:
+            (package / change).write_text('{"release_id":"peer-b"}', encoding="utf-8")
+        return receipt
+
+    monkeypatch.setattr(module, "run_uscode_autoformal", run_with_incomplete_package)
+    monkeypatch.setattr(module, "schedule_packaged_todos", lambda *a, **kw: pytest.fail("stale schedule"))
+    assert module.main([
+        "--hits", str(hits), "--query", "agency records", "--release-id", "cli-e2e-v1",
+        "--board", str(tmp_path / "board.md"), "--huggingface-package", str(package),
+        "--pointer", str(pointer), "--schedule-queue", str(tmp_path / "queue.json"),
+    ]) == 2
+    assert not (tmp_path / "queue.json").exists()
+
+
 def test_agreed_only_search_never_schedules_a_previous_pointer(tmp_path, monkeypatch):
     module = _module()
     hits = tmp_path / "hits.json"
     hits.write_text(json.dumps([{
         "entry_cid": "bafkreiabc", "legal_id": "usc:us:5:552", "title": "5", "section": "552",
-        "text": "Whoever knowingly and willfully falsifies a material fact shall be fined under this title.",
+        "text": "The agency shall publish a report.",
     }]), encoding="utf-8")
+    check = module.compile_uscode(json.loads(hits.read_bytes()), query="agency records", release_id="cli-e2e-v1")
+    agreement = module.agreement_from_ledger(check["ledger"])
+    assert agreement["agrees"] is True and agreement["agreed"] == agreement["operative"] == 1
     queued = []
     monkeypatch.setattr(module, "schedule_packaged_todos", lambda *a, **kw: queued.append(a))
     pointer = tmp_path / "pointer.json"

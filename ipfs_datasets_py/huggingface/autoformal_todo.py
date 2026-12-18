@@ -244,6 +244,41 @@ def write_autoformal_todo_pointer(
     return payload
 
 
+def verified_package_pointer(package: Mapping[str, Any], root: str | Path) -> Path:
+    """Check a newly built local package against its in-memory publication receipt.
+
+    The caller owns this per-run directory through scheduling. The optional
+    shared latest pointer can already refer to a different worker's run.
+    """
+    root = Path(root)
+    if root.is_symlink() or package.get("package_root") != str(root):
+        raise AutoformalTodoError("todo receipt belongs to a different package")
+    pointer = dict(package.get("pointer") or {})
+    pointer.pop("pointer_path", None)
+    manifest = package.get("manifest") or {}
+    locator = package.get("locator") or {}
+    if (pointer.get("package_root") != str(root)
+            or pointer.get("locator_path") != str(root / LOCATOR_NAME)
+            or not manifest.get("release_id")
+            or pointer.get("release_id") != manifest["release_id"]
+            or locator.get("release_id") != manifest["release_id"]):
+        raise AutoformalTodoError("todo release identity differs from the package")
+    for name, content in ((POINTER_NAME, pointer), (MANIFEST_NAME, manifest), (LOCATOR_NAME, locator)):
+        path = root / name
+        expected = _json(content)
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != len(expected) or path.read_bytes() != expected:
+            raise AutoformalTodoError(f"local todo metadata changed: {name}")
+    files = []
+    for name in (BOARD_NAME, LOCATOR_NAME, TODOS_NAME):
+        path = root / name
+        if path.is_symlink() or not path.is_file():
+            raise AutoformalTodoError(f"missing local todo artifact: {name}")
+        files.append(_descriptor(path, name))
+    if sorted(files, key=lambda item: item["relative_path"]) != manifest.get("files"):
+        raise AutoformalTodoError("local todo artifacts differ from the release manifest")
+    return root / POINTER_NAME
+
+
 def upload_autoformal_todos(
     tasks: Sequence[Mapping[str, Any]],
     destination: str | Path,

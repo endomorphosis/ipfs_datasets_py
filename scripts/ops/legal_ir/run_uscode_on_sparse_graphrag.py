@@ -700,12 +700,16 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     # Agreement creates no package. A pointer left by an older run cannot
     # authorize a queue submission for this search.
     if args.schedule_queue is not None and receipt.get("agrees") is not True:
-        pointer = Path(
-            ((receipt.get("huggingface") or {}).get("pointer") or {}).get("pointer_path")
-            or args.pointer
-        )
-        if args.skip_upload or not pointer.is_file():
+        if args.skip_upload or not receipt.get("huggingface"):
             print("schedule-queue requires a Hugging Face pointer; omit --skip-upload")
+            return 2
+        from ipfs_datasets_py.huggingface.autoformal_todo import AutoformalTodoError, verified_package_pointer
+
+        # A peer can update --pointer after this run finishes packaging.
+        try:
+            pointer = verified_package_pointer(receipt["huggingface"], args.huggingface_package)
+        except (AutoformalTodoError, OSError) as exc:
+            print(f"cannot schedule this todo release: {exc}")
             return 2
         receipt["scheduled"] = schedule_packaged_todos(
             pointer,

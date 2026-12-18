@@ -27,6 +27,13 @@ check the producer, model, request, source position and toolchain.
 Preserve all refusals and the original coverage denominator. Keep one
 directory per Lean batch to avoid mixing modules of the same name.
 
+For concurrent U.S. Code discrepancy runs, give each process a fresh
+`--huggingface-package` directory and separate board and queue outputs.
+The shared `--pointer` file can change as soon as a peer finishes a
+package. The CLI checks its own package against its in-memory receipt
+before scheduling from the package's `pointer.json`. Keep that directory
+unchanged through queue submission. An agreed run schedules nothing.
+
 For [dated responses](guides/uscode_source_coordinates.md#recover-a-dated-response),
 preserve the original request, proof file, checkpoint digest and both
 reverse scopes. Restore a heading only from the returned physical
