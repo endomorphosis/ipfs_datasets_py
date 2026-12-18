@@ -1694,12 +1694,13 @@ theorem compareRoles (r : Frame) (lead link partner : String)
         frameScalar := fun x _ => x
         member := fun _ _ => False
         subclass := fun _ _ => False }
-    have ha : j.constant r.actor = true := if_neg whole
-    have hl : j.constant lead = false := if_pos rfl
-    have hp : j.constant partner = true := if_neg different
+    have ha : j.constant r.actor = true := ite_eq_right whole
+    have hl : j.constant lead = false := ite_eq_left rfl
+    have hp : j.constant partner = true := ite_eq_right different
     refine ⟨j, fun _ x y => x || y, ?_, ?_, ?_⟩
     · change j.constant r.actor = (j.constant lead || j.constant partner)
       rw [ha, hl, hp]
+      rfl
     · change some (j.constant r.actor) = some true
       exact congrArg some ha
     · intro h
