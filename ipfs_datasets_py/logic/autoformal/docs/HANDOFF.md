@@ -1,5 +1,24 @@
 # Current handoff
 
+## Replay the bounded copular-state profile through Lean
+
+The checked composer can explicitly select the local copular-state profile
+for `intact`, `dry`, and `empty`. Exact source offsets and condition or
+waiver ownership follow the resulting rule into the Lean build. The profile
+still defers on unsupported attachment, including an unexplained comma tail.
+The prior grammar remains the default. The two owning suites passed 188
+tests, including a real Lake round trip and exact controlled-prose replay.
+
+All four previously deferred fictional clauses compiled and reconstructed in
+a targeted replay. The first source-conditioned choices matched one
+authored rule. The frozen trained ranker selected all four exact rules and
+all four extracted Lean equivalences were axiom-free. This replay used the
+existing model scores and weights. The original 12-case benchmark remains
+the fresh accuracy measurement.
+
+[Owning suites](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/copular-state-qualification-itcesxyr/final.xml)
+[Existing frozen ranker and compiled reconstruction](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/copular-state-qualification-itcesxyr/frozen-ranker/CLOSED-retained-copular-state-replay.json)
+
 ## Recover source spans by splitting complete body groups
 
 The pinned OLRC 119-102 replay split 16 previously capacity-held

@@ -1,5 +1,24 @@
 # Training and experiment history
 
+## Replay four previously deferred clauses with frozen weights
+
+The opt-in copular-state profile lets the existing bounded search produce
+candidates for the four known grammar deferrals. Source-only selection used
+the same retained model heads and the original 16-option limit. The first
+proposal matched one authored rule. The other three exact alternatives
+appeared at rank two. The frozen parent and both fitted policies agreed on
+the four selections. The parent selections were built in Lean and
+reconstructed from compiled modules. All four matched the authored rules.
+
+Typed-gated loss against the authored normalizations was 0.0 and against
+the original source was 0.11786. One reconstructed text was UTF-8 exact.
+This selected replay made no model updates or new proof-length measurements.
+The original benchmark score and its four deferrals stay in the record.
+
+[First-proposal replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/copular-state-qualification-itcesxyr/CLOSED-retained-copular-state-replay.json)
+[Exact alternatives in the frozen rosters](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/copular-state-qualification-itcesxyr/CLOSED-retained-roster-coverage.json)
+[Frozen-policy replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/copular-state-qualification-itcesxyr/frozen-ranker/CLOSED-retained-copular-state-replay.json)
+
 ## Test a capitalized action and object split on a fresh panel
 
 The source feature marks a candidate that splits adjacent capitalized

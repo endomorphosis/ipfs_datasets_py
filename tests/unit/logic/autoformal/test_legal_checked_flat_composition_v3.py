@@ -943,3 +943,69 @@ def test_source_conditioning_keeps_complete_object_with_meaningful_punctuation(l
     pointer, = present["attachments"]["object"]
     assert source["source_text"][pointer["char_start"]:pointer["char_end"]] == lexical_object
     assert scores == original
+
+def test_explicit_copular_states_survive_compiled_prose_replay(tmp_path):
+    import os
+
+    from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate
+    from ipfs_datasets_py.logic.autoformal import legal_canonical_calendar as calendar
+    from ipfs_datasets_py.logic.autoformal import legal_flat_scope_dependencies_v3 as dependencies
+
+    lake = os.environ.get('IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE')
+    if not lake:
+        pytest.skip('set explicit installed Lake executable')
+    toolchain = 'leanprover/lean4:v4.34.1'
+    source, plan, predictions = _flat_phrase_inputs([
+        ('Thread Warden shall hand over the spool if the seal is intact.',
+         {'modality': 'O', 'actor': 'Thread Warden', 'action': 'hand over', 'object': 'the spool',
+          'conditions': ['the seal is intact']}),
+        ('Reed Custodian shall not circulate the chart except where the ink is dry.',
+         {'modality': 'F', 'actor': 'Reed Custodian', 'action': 'circulate', 'object': 'the chart',
+          'exceptions': ['the ink is dry']}),
+    ])
+    assert _check_flat_phrases(source, plan, predictions)['status'] == 'deferred'
+    profile = dependencies.COPULAR_STATE_PROFILE
+    commitment = plan['plan_sha256']
+    report = checked.compose_checked_flat(source, plan, predictions, expected_plan_sha256=commitment,
+        profile=composition.FLAT_ACTION_PHRASE_PROFILE, dependency_profile=profile)
+    assert report['status'] == 'composed', report.get('reason')
+    assert checked.validate_checked_flat(report, source, plan, predictions, expected_plan_sha256=commitment,
+        profile=composition.FLAT_ACTION_PHRASE_PROFILE, dependency_profile=profile)
+    with pytest.raises(ValueError, match='authoritative regeneration'):
+        checked.validate_checked_flat(report, source, plan, predictions, expected_plan_sha256=commitment,
+            profile=composition.FLAT_ACTION_PHRASE_PROFILE)
+    candidate = composition.calendar_candidate(report['composition'], expected_plan_sha256=commitment)
+    interpretation = calendar.flat_action_interpretation_skeleton(
+        candidate, plan, predictions, expected_plan_sha256=commitment, dependency_profile=profile)
+    assert interpretation['checked_flat_source']['dependency_profile'] == profile
+    for formula in interpretation['formulas']:
+        action = formula.get('action')
+        if action and 'semantics' in action:
+            action['semantics'] = 'opaque_source_action_predicate'
+        formula.update(activation_scope='all_conditions_at_evaluation_origin',
+                       exception_scope='activation_time_waiver')
+        for binding in formula['conditions'] + formula['exceptions']:
+            binding['expression'] = {'op': 'atom', 'predicate': {
+                'name': 'declared_qualifier', 'arguments': [binding['source_text']]}}
+    tampered = deepcopy(interpretation)
+    del tampered['checked_flat_source']['dependency_profile']
+    with pytest.raises(ValueError, match='deferred'):
+        calendar.prepare_canonical_qualified(candidate, tampered)
+
+    build = tmp_path / 'build'
+    receipt = gate.build_qualified_legal([{'candidate': candidate, 'interpretation': interpretation}],
+        toolchain=toolchain, lake_executable=lake, output_directory=build, retain_compiled_modules=True).to_dict()
+    assert receipt['build_passed'] and receipt['manifest_coverage_passed'], receipt['candidates']
+    compiled = build / 'compiled'
+    artifacts = {path.relative_to(compiled).as_posix(): path.read_bytes() for path in compiled.rglob('*.olean')}
+    replay = gate.readback_compiled_calendar(
+        artifacts, expected_artifact_sha256=receipt['artifact_sha256'], lake_executable=lake,
+        toolchain=toolchain, profile='compiled-flat-deontic-prose-replay/v1')
+    assert replay['status'] == 'passed'
+    recovered, = replay['rows']
+    assert recovered['typed_ir'] == candidate['canonical_ir']
+    assert 'if the seal is intact' in recovered['normalized_prose']
+    assert 'unless the ink is dry' in recovered['normalized_prose']
+    assert replay['execution']['equivalence']['axiom_free_theorems'] == [
+        'calendarReadback0000_00', 'calendarReadback0000_01',
+    ]

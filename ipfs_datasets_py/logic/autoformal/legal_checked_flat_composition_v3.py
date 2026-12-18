@@ -94,7 +94,17 @@ def _predicted_facet_mismatches(evidence, value, source):
     return mismatches
 
 
-def compose_checked_flat(source, source_plan, clause_predictions, *, expected_plan_sha256, profile=None):
+def _checked_dependency_evidence(source, source_plan, expected_plan_sha256, dependency_profile):
+    options = {'expected_plan_sha256': expected_plan_sha256}
+    if dependency_profile != dependencies.PROFILE:
+        options['profile'] = dependency_profile
+    evidence = dependencies.prepare_flat_scope_dependencies(source, source_plan, **options)
+    dependencies.validate_flat_scope_dependencies(source, source_plan, evidence, **options)
+    return evidence
+
+
+def compose_checked_flat(source, source_plan, clause_predictions, *, expected_plan_sha256, profile=None,
+                         dependency_profile=dependencies.PROFILE):
     """Return the unchanged composition or an explicit structural deferral.
 
     The expected plan commitment must come from an authenticated upstream
@@ -109,10 +119,7 @@ def compose_checked_flat(source, source_plan, clause_predictions, *, expected_pl
     composition._require(type(clause_predictions) is list and len(clause_predictions) <= 8,
                          'bounded complete prediction list required')
     predictions_sha = composition.digest(clause_predictions)
-    evidence = dependencies.prepare_flat_scope_dependencies(
-        source, source_plan, expected_plan_sha256=expected_plan_sha256)
-    dependencies.validate_flat_scope_dependencies(
-        source, source_plan, evidence, expected_plan_sha256=expected_plan_sha256)
+    evidence = _checked_dependency_evidence(source, source_plan, expected_plan_sha256, dependency_profile)
     allowed = evidence['allows_flat_composition']
     composition._require(type(allowed) is bool, 'Boolean dependency decision required')
     value, mismatches = None, []
@@ -139,10 +146,11 @@ def compose_checked_flat(source, source_plan, clause_predictions, *, expected_pl
     return report
 
 
-def validate_checked_flat(report, source, source_plan, clause_predictions, *, expected_plan_sha256, profile=None):
+def validate_checked_flat(report, source, source_plan, clause_predictions, *, expected_plan_sha256, profile=None,
+                          dependency_profile=dependencies.PROFILE):
     """Recreate all source, dependency, rule, occurrence and authority fields."""
     expected = compose_checked_flat(source, source_plan, clause_predictions,
-        expected_plan_sha256=expected_plan_sha256, profile=profile)
+        expected_plan_sha256=expected_plan_sha256, profile=profile, dependency_profile=dependency_profile)
     composition._require(composition._wire(report) == composition._wire(expected),
                          'checked composition differs from authoritative regeneration')
     return True
@@ -253,7 +261,8 @@ def _attach_conditioned_option(option, roster, source, plan, clause, norm, evide
 
 def propose_source_conditioned_flat_candidates(source, source_plan, clause_scores, *, expected_plan_sha256,
                                                top_k=8, max_search_nodes=50000, candidate_limit=4,
-                                               object_presence_alternatives=False):
+                                               object_presence_alternatives=False,
+                                               dependency_profile=dependencies.PROFILE):
     """Search a bounded roster conditioned on source cues in the existing flat profile.
 
     Each score envelope must match the plan's ordered clause occurrence. The
@@ -270,10 +279,7 @@ def propose_source_conditioned_flat_candidates(source, source_plan, clause_score
                          'object presence alternatives flag must be Boolean')
     composition._require(type(clause_scores) is list and len(clause_scores) <= 8,
                          'bounded ordered list of clause scores required')
-    evidence = dependencies.prepare_flat_scope_dependencies(
-        source, source_plan, expected_plan_sha256=expected_plan_sha256)
-    dependencies.validate_flat_scope_dependencies(
-        source, source_plan, evidence, expected_plan_sha256=expected_plan_sha256)
+    evidence = _checked_dependency_evidence(source, source_plan, expected_plan_sha256, dependency_profile)
     clauses = source_plan['clauses']
     composition._require(len(clause_scores) == len(clauses), 'one score envelope per committed clause required')
     for clause, row in zip(clauses, clause_scores, strict=True):

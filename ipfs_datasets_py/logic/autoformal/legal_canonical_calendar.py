@@ -466,9 +466,10 @@ def interpretation_skeleton(candidate):
         raise ValueError("invalid canonical calendar candidate") from error
 
 
-def _flat_action_inputs(candidate, source_plan, clause_predictions, expected_plan_sha256):
+def _flat_action_inputs(candidate, source_plan, clause_predictions, expected_plan_sha256, dependency_profile):
     # The checked composer imports this bridge for producer pins.
     from . import legal_checked_flat_composition_v3 as checked
+    from . import legal_flat_scope_dependencies_v3 as dependencies
     from . import legal_rule_list_composition as composition
 
     if _has_effective_date(candidate) or _has_calendar(candidate):
@@ -476,8 +477,10 @@ def _flat_action_inputs(candidate, source_plan, clause_predictions, expected_pla
     candidate = _candidate(candidate, allow_action_phrases=True)
     source = {key: candidate[key] for key in ("candidate_id", "source_text", "source_sha256")}
     pins = checked.producer_pins()
+    selected_profile = dependencies.PROFILE if dependency_profile is None else dependency_profile
     report = checked.compose_checked_flat(source, source_plan, clause_predictions,
-        expected_plan_sha256=expected_plan_sha256, profile=composition.FLAT_ACTION_PHRASE_PROFILE)
+        expected_plan_sha256=expected_plan_sha256, profile=composition.FLAT_ACTION_PHRASE_PROFILE,
+        dependency_profile=selected_profile)
     value = report["composition"]
     if value is None:
         raise ValueError("checked flat action composition deferred: " + report["reason"])
@@ -488,6 +491,8 @@ def _flat_action_inputs(candidate, source_plan, clause_predictions, expected_pla
     skeleton.update(schema=FLAT_ACTION_INTERPRETATION_SCHEMA, checked_flat_source={
         "source_plan": value["source_plan"], "clause_predictions": value["clause_predictions"],
         "source_plan_sha256": expected_plan_sha256, "checked_report_sha256": report["report_sha256"]})
+    if selected_profile != dependencies.PROFILE:
+        skeleton["checked_flat_source"]["dependency_profile"] = selected_profile
     for declaration, rule, ordinal in zip(skeleton["formulas"], candidate["canonical_ir"]["rules"],
             value["canonical_to_source_ordinal"], strict=True):
         if base._is_action_phrase(rule["action"]):
@@ -499,7 +504,8 @@ def _flat_action_inputs(candidate, source_plan, clause_predictions, expected_pla
     return candidate, projection, mapping, source_ref, skeleton, pins
 
 
-def flat_action_interpretation_skeleton(candidate, source_plan, clause_predictions, *, expected_plan_sha256):
+def flat_action_interpretation_skeleton(candidate, source_plan, clause_predictions, *, expected_plan_sha256,
+                                        dependency_profile=None):
     """Bind exact action spans under the checked flat profile.
 
     The caller supplies the independently selected plan digest and must still
@@ -508,7 +514,7 @@ def flat_action_interpretation_skeleton(candidate, source_plan, clause_predictio
     """
     try:
         _, _, _, _, skeleton, _ = _flat_action_inputs(
-            candidate, source_plan, clause_predictions, expected_plan_sha256)
+            candidate, source_plan, clause_predictions, expected_plan_sha256, dependency_profile)
         return skeleton
     except (KeyError, IndexError, TypeError, UnicodeError, RecursionError) as error:
         raise ValueError("invalid flat action candidate or source attachment") from error
@@ -625,10 +631,13 @@ def prepare_canonical_qualified(candidate, interpretation):
     try:
         if flat:
             binding = interpretation["checked_flat_source"]
-            previous._closed(binding, {"source_plan", "clause_predictions", "source_plan_sha256",
-                                       "checked_report_sha256"}, "flat action source binding")
+            binding_fields = {"source_plan", "clause_predictions", "source_plan_sha256", "checked_report_sha256"}
+            if type(binding) is dict and "dependency_profile" in binding:
+                binding_fields.add("dependency_profile")
+            previous._closed(binding, binding_fields, "flat action source binding")
             candidate, projection, mapping, source_ref, skeleton, pins = _flat_action_inputs(
-                candidate, binding["source_plan"], binding["clause_predictions"], binding["source_plan_sha256"])
+                candidate, binding["source_plan"], binding["clause_predictions"], binding["source_plan_sha256"],
+                binding.get("dependency_profile"))
             typed_source = None
         else:
             pins = _effective_producer_pins() if effective else producer_pins()
