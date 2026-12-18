@@ -9225,6 +9225,34 @@ and swapped receipts, nonempty axiom reports and unsuccessful JUnit cases.
 These results cover the installed local toolchain and fictional fixtures.
 The real Title 10 component still awaits independent signed reviews.
 
+### Recheck live proof selection after waiting for an existing computation
+
+Both verification caches now resolve the current entry when a caller wakes
+from a completed shared computation. Invalidated and cleared entries
+return a miss. An eligible replacement supplies the current result under
+the waiting caller's own policy. Six controls reproduced stale results.
+The repaired overlay passed 666 ordinary checks with the selected
+published v8 proof support. Its qualification records other local support
+and the earlier fixture mismatches. This cohort used software fixtures.
+
+### Bind decoder fitting inputs and semantic promotion policy
+
+New decoder comparison plans commit the existing prepared input artifact and
+the ordered training and tuning rows before fitting. Each branch must report
+the expected row digests and complete the requested optimizer steps. Before
+opening sealed references, replay verifies the prepared source and IR rows
+against the pinned corpus. Historical V1 reports retain their cross-branch
+consistency scope. Ninety-two local software checks passed using prepared
+fixtures and the selected successor modules.
+
+The legacy semantic comparison now counts every reported obligation
+occurrence, including unconditional rules. It omits identifiers and
+nonsemantic metadata from obligation scores. The promotion decision ID binds
+the tolerance, completeness policy and resulting evidence. Four failing
+controls reproduced these gaps. The reconciled owning suite passed 376 tests
+with local support. These checks exercise evaluation and evidence custody.
+They confer no statutory interpretation or measured decoder quality.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
