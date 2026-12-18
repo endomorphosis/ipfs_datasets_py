@@ -1,5 +1,25 @@
 # Current handoff
 
+## Preserve a direct repeal marker outside the operative roster
+
+The XML inventory recognizes the bounded OLRC form of a direct
+subsection containing only a bracketed repeal citation. It retains
+the full text in the documentary view and selects the unmarked
+siblings. In the pinned §127a replay, the eight original sibling
+selectors kept their exact ranges and source hashes. The marker
+produced no selector, and every one of the 22 clip coordinates was
+outside the marker. These coordinates and eight pending reviews
+were evaluated in memory. The physical census is unchanged.
+
+The 106 owning tests passed. They retain deferral for nested and
+parent statuses, inconsistent citation markup, and status-marked
+material with substantive words. The old 52-section candidate group
+includes the verified §127a example. Its other cases require separate
+source measurement.
+
+[Exact §127a replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-direct-repeal-marker-v01-FIPp0aaI/CLOSED-real-127a-direct-repeal-marker-operative-reapply.json)
+[Remaining 180 source structures](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-remaining-180-structural-taxonomy-PoySBy6g/remaining-180-same-release-structural-taxonomy.json)
+
 ## Replay the bounded copular-state profile through Lean
 
 The checked composer can explicitly select the local copular-state profile

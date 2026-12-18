@@ -1008,6 +1008,95 @@ def _footnote_xml(marker="f1", note="f1", *, note_type="footnote"):
             f'<note type="{note_type}" id="{note}"><num>1</num>Annotation.</note>')
 
 
+def _direct_repeal_marker():
+    # Match the observed OLRC shape while keeping the surrounding provision fictional.
+    return (
+        f'<subsection style="-uslm-lc:I11" class="indent0" status="repealed" '
+        f'id="sample-repeal" identifier="{SECTION_ID}/d"><num value="d">[(d)</num>'
+        '<content> Repealed. <ref href="/us/pl/108/136/dA/tX/s1031/a/3">'
+        'Pub. L. 108–136, div. A, title X, §\u202f1031(a)(3)</ref>, '
+        '<date date="2003-11-24">Nov. 24, 2003</date>, '
+        '<ref href="/us/stat/117/1596">117 Stat. 1596</ref>.]</content>\n</subsection>\n'
+    )
+
+
+def test_direct_editorial_repeal_marker_is_documentary_in_complete_body(tmp_path):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    marker = _direct_repeal_marker()
+    before = f'<subsection identifier="{SECTION_ID}/c"><num>(c)</num><content>File the form.</content></subsection>'
+    after = f'<subsection identifier="{SECTION_ID}/e"><num>(e)</num><content>Publish the list.</content></subsection>'
+    body = f'<section identifier="{SECTION_ID}">{before}{marker}{after}</section>'
+    title = _document(body)
+    inputs = _write_inputs(tmp_path, [("usc01.xml", title)])
+    inventory = inventory_official_xml_archive(**inputs, include_physical_span_counts=True)
+    member, = inventory["member_inventory"]
+    row, = member["operative_sections"]
+    assert row["complete_body_selection"] is True
+    assert row["complete_body_selection_with_footnote_segments"] is True
+    assert row["physical_span_counts"]["clipped_spans"] == 2
+    assert [r["child_path"][0]["identifier"] for r in row["regions"]] == [f"{SECTION_ID}/c", f"{SECTION_ID}/e"]
+    selectors = [{"member":member["member"],"occurrence_id":row["occurrence_id"],"child_path":r["child_path"]}
+                 for r in row["regions"]]
+    args = {key:inputs[key] for key in ("release_point","xml_archive","expected_archive_sha256")}
+    result = materialize_official_xml_review_sources(**args,selectors=selectors,require_operative=True)
+    document, = result["documents"]
+    assert document["raw_bytes"] == body.encode()
+    assert sha256(document["text"].encode()).hexdigest() == row["view_sha256"]
+    assert "Repealed. Pub. L. 108–136" in document["text"]
+    assert [document["text"][r["start_char"]:r["end_char"]] for r in result["selections"]] == [
+        "(c)File the form.", "(e)Publish the list.",
+    ]
+    assert [title[r["xml_start_byte"]:r["xml_end_byte"]] for r in result["selections"]] == [
+        before.encode(), after.encode(),
+    ]
+    review_only = _review_selector(member,member["sections"][0],("subsection",f"{SECTION_ID}/d"))
+    documentary = materialize_official_xml_review_sources(**args,selectors=[review_only])
+    assert "Repealed." in documentary["documents"][0]["text"]
+    with pytest.raises(UscodeReleaseCatalogError,match="status-marked"):
+        materialize_official_xml_review_sources(**args,selectors=[review_only],require_operative=True)
+
+
+@pytest.mark.parametrize(("variant","reason"),[
+    ("operative_phrase","status_marked_body_region"),
+    ("status_transfer","status_marked_body_region"),
+    ("inconsistent_stat_citation","status_marked_body_region"),
+    ("material_within_marker","status_marked_body_region"),
+    ("nested","status_marked_descendant"),
+    ("section_status","status_marked_section"),
+    ("no_operative_siblings",None),
+])
+def test_direct_editorial_repeal_marker_controls_remain_unplannable(tmp_path,variant,reason):
+    marker = _direct_repeal_marker()
+    attrs = ""
+    tail = "<content>Publish the list.</content>"
+    if variant == "operative_phrase":
+        marker = marker.replace(".]</content>",".] Every officer shall file the return.</content>")
+    elif variant == "status_transfer":
+        marker = marker.replace('status="repealed"','status="transferred"')
+    elif variant == "inconsistent_stat_citation":
+        marker = marker.replace("/us/stat/117/1596","/us/stat/117/1597")
+    elif variant == "material_within_marker":
+        marker = marker.replace(" Repealed. "," Repealed. File the return before the hearing. ")
+    elif variant == "nested":
+        marker = f"<paragraph>{marker}File the form.</paragraph>"
+    elif variant == "section_status":
+        attrs = ' status="repealed"'
+    elif variant == "no_operative_siblings":
+        tail = ""
+    title = _document(f'<section identifier="{SECTION_ID}"{attrs}>{marker}{tail}</section>')
+    inputs = _write_inputs(tmp_path,[("usc01.xml",title)])
+    member, = inventory_official_xml_archive(**inputs,include_physical_span_counts=True)["member_inventory"]
+    row, = member["operative_sections"]
+    assert row["complete_body_selection_with_footnote_segments"] is False
+    assert row["physical_span_counts"] is None
+    reasons = set(row["blockers"]).union(*(r["blockers"] for r in row["regions"]))
+    if reason is not None:
+        assert reason in reasons
+
+
 def test_operative_footnote_segments_bind_original_geometry_and_complete_population(tmp_path):
     from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
         materialize_official_xml_review_sources,

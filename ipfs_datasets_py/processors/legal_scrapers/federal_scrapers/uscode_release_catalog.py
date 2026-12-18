@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from collections import Counter
 from contextlib import contextmanager
+from datetime import date
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -2463,6 +2464,78 @@ class _XmlOpenReviewPart:
 
 
 @dataclass
+class _XmlDirectRepealMarker:
+    """Recognize the bounded OLRC bracketed citation for an editorial repeal."""
+
+    depth: int
+    label: str
+    children: list = field(default_factory=list)
+    text: str = ""
+    valid: bool = True
+
+    _CHILDREN = ((1, "num"), (1, "content"), (2, "ref"), (2, "date"), (2, "ref"))
+    _LAW_LINK = re.compile(
+        r"/us/pl/([1-9][0-9]{0,2})/([1-9][0-9]{0,3})"
+        r"(?:/d([A-Z]))?(?:/t([IVXLCDM]{1,12}))?/s([1-9][0-9]{0,6})(/[A-Za-z0-9/]{1,36})?"
+    )
+    _STAT_LINK = re.compile(r"/us/stat/([1-9][0-9]{0,3})/([1-9][0-9]{0,5})")
+    _MONTHS = ("Jan.", "Feb.", "Mar.", "Apr.", "May", "June",
+               "July", "Aug.", "Sept.", "Oct.", "Nov.", "Dec.")
+
+    def open(self, depth, name, attrs):
+        if not self.valid:
+            return
+        index = len(self.children)
+        if index >= len(self._CHILDREN):
+            self.valid = False
+            return
+        depth_offset, tag = self._CHILDREN[index]
+        if depth - self.depth != depth_offset or name != _USLM + tag:
+            self.valid = False
+            return
+        self.children.append(attrs)
+
+    def data(self, text):
+        if self.valid:
+            if len(self.text) + len(text) > 512:
+                self.valid = False
+            else:
+                self.text += text
+
+    def matches(self):
+        if not self.valid or len(self.children) != len(self._CHILDREN):
+            return False
+        num, content, law, when, stat = self.children
+        if (num != {"value": self.label} or content or law.keys() != {"href"}
+                or when.keys() != {"date"} or stat.keys() != {"href"}):
+            return False
+        locator = self._LAW_LINK.fullmatch(law["href"])
+        reporter = self._STAT_LINK.fullmatch(stat["href"])
+        if locator is None or reporter is None:
+            return False
+        congress, number, division, title, section, subdivisions = locator.groups()
+        suffix = subdivisions[1:].split("/") if subdivisions else ()
+        if any(not re.fullmatch(r"[A-Za-z0-9]{1,4}", part) for part in suffix):
+            return False
+        try:
+            cited_date = date.fromisoformat(when["date"])
+        except ValueError:
+            return False
+        if cited_date.isoformat() != when["date"]:
+            return False
+        citation = f"Pub. L. {congress}–{number}"
+        if division:
+            citation += f", div. {division}"
+        if title:
+            citation += f", title {title}"
+        section += "".join(f"({part})" for part in suffix)
+        citation += f", §\u202f{section}"
+        volume, page = reporter.groups()
+        calendar = f"{self._MONTHS[cited_date.month - 1]} {cited_date.day}, {cited_date.year}"
+        return self.text.strip() == f"[({self.label}) Repealed. {citation}, {calendar}, {volume} Stat. {page}.]"
+
+
+@dataclass
 class _XmlBodyRegion:
     step: tuple
     span: _XmlReviewRange
@@ -2471,6 +2544,7 @@ class _XmlBodyRegion:
     substantive: bool = False
     has_footnote_reference: bool = False
     footnotes: _XmlFootnoteSegments | None = None
+    repeal_marker: _XmlDirectRepealMarker | None = None
 
     def row(self):
         if not self.substantive:
@@ -2535,6 +2609,8 @@ class _XmlOperativeRoster:
         for base, doc in self.active.items():
             part = doc.active_region
             if part is not None:
+                if part.repeal_marker is not None:
+                    part.repeal_marker.open(depth, name, attributes)
                 part.has_footnote_reference |= _is_footnote_reference(name, attributes)
                 if part.footnotes is not None:
                     part.footnotes.open(parser, depth, name, attributes, doc.chars, doc.utf8_bytes)
@@ -2557,6 +2633,15 @@ class _XmlOperativeRoster:
                     part.footnotes = _XmlFootnoteSegments((span.xml_start_byte, doc.chars, doc.utf8_bytes))
                 if status is not None:
                     part.blockers.add("status_marked_body_region")
+                if (not doc.blockers and status == "repealed" and name == _USLM + "subsection"
+                        and attributes.get("class") == "indent0" and attributes.get("style") == "-uslm-lc:I11"
+                        and attributes.keys() <= {"style", "class", "status", "id", "identifier"}
+                        and doc.provision["identifier"] is not None):
+                    prefix = doc.provision["identifier"] + "/"
+                    identifier = attributes.get("identifier", "")
+                    label = identifier.removeprefix(prefix)
+                    if identifier.startswith(prefix) and re.fullmatch(r"[a-z]{1,4}", label):
+                        part.repeal_marker = _XmlDirectRepealMarker(depth, label)
                 doc.active_region = part
             elif name not in _USLM_DOCUMENTARY_CHILDREN:
                 doc.blockers.add("unclassified_section_child")
@@ -2592,6 +2677,8 @@ class _XmlOperativeRoster:
                 region = doc.active_region
                 region.digest.update(raw)
                 region.substantive |= substantive
+                if region.repeal_marker is not None:
+                    region.repeal_marker.data(text)
                 if region.footnotes is not None:
                     region.footnotes.data(raw, substantive)
 
@@ -2631,11 +2718,13 @@ class _XmlOperativeRoster:
         if parent is not None and parent.active_region is not None:
             part = parent.active_region
             part.span.finish(parser, parent.chars, parent.utf8_bytes)
-            row = part.row()
-            self.remaining_footnote_segments -= len(row.get("footnote_segments", ()))
-            if self.remaining_footnote_segments < 0:
-                raise UscodeReleaseCatalogError("USLM footnote segment population exceeds the inventory bound")
-            parent.regions.append(row)
+            if (part.repeal_marker is None or part.blockers != {"status_marked_body_region"}
+                    or not part.repeal_marker.matches()):
+                row = part.row()
+                self.remaining_footnote_segments -= len(row.get("footnote_segments", ()))
+                if self.remaining_footnote_segments < 0:
+                    raise UscodeReleaseCatalogError("USLM footnote segment population exceeds the inventory bound")
+                parent.regions.append(row)
             parent.active_region = None
         self.statuses.pop()
 
