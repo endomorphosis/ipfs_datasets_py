@@ -572,6 +572,8 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-olrc-uslm-source-review-preparation/v1",
     "legal-olrc-uslm-source-review-packet-delivery/v1",
     "legal-olrc-uslm-source-review-packet-current-lineage/v1",
+    "legal-olrc-physical-source-inputs/v1",
+    "uscode-source-coordinates/v2",
     "legal-corpus-source-review-blank-response-guide/v1",
     "legal-source-sampling-review-blank-guide/v1",
     "legal-corpus-legacy-source-response-template/v1",

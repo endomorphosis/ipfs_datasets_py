@@ -1,6 +1,21 @@
 # Current handoff
 
+## Grouped decoder comparison
+
+Generate a fresh comparison plan for any new grouped fit. Version 2 commits
+to the ordered development and challenge memberships with both authored
+group labels. The comparison checks this commitment before preparing
+projections. Version 1 remains readable for historical inspection.
+
 ## USLM 119-102
+
+Use [original OLRC XML intake](guides/uscode_source_coordinates.md#prepare-source-reviews-from-original-olrc-xml)
+to start source review from the pinned release index and archive. The measured
+plan covers 50,690 of 60,444 main-section occurrences. It retains 9,597
+structural holds and 157 complete sections held by the paired-span bound.
+Two adjacent batches materialized original XML selections and source-only
+Parquet, and the second invocation reopened the first batch before continuing.
+The outputs leave governing edition, legal review, and statutory admission open.
 
 [Term applications](guides/uscode_source_coordinates.md#comparing-definitions-at-actual-uses)
 reopened 469,575 indexed mentions. 392,477 support conditional queries

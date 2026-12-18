@@ -499,6 +499,42 @@ Even the 43,877 splits without an open-dependency or profile flag may be
 definitional, referential, negated elsewhere, or otherwise ambiguous. No
 term, obligation or compliance conclusion follows from a split alone.
 
+## Prepare source reviews from original OLRC XML
+
+Pin the official release index and ZIP separately. The following commands
+use new inventory and plan directories and an output directory dedicated to
+one materialization run. Repeat the last invocation against the same run
+directory to verify completed batches and continue from the next batch.
+
+```bash
+python scripts/ops/legal_ir/census_uscode_sources.py official-xml \
+  --release-point "$RELEASE_POINT" --release-index "$INDEX" \
+  --expected-index-sha256 "$INDEX_SHA" --xml-archive "$ARCHIVE" \
+  --expected-archive-sha256 "$ARCHIVE_SHA" --include-physical-span-counts \
+  --output-directory "$INVENTORY"
+python scripts/ops/legal_ir/census_uscode_sources.py official-xml-review-plan \
+  --inventory-json "$INVENTORY/inventory.json" \
+  --expected-inventory-sha256 "$INVENTORY_SHA" --output-directory "$PLAN"
+python scripts/ops/legal_ir/census_uscode_sources.py official-xml-review \
+  --release-point "$RELEASE_POINT" --xml-archive "$ARCHIVE" \
+  --expected-archive-sha256 "$ARCHIVE_SHA" --prepare-physical-source \
+  --batch-plan-json "$PLAN/batch-plan.json" --expected-batch-plan-sha256 "$PLAN_SHA" \
+  --max-new-batches 1 --output-directory "$REVIEW"
+```
+
+Keep each SHA-256 commitment with the run that produced or selected its input.
+The plan holds an occurrence when its content or coordinates cannot be selected
+completely within the existing bounds. On release 119-102, its 5,776 batches
+covered 50,690 main-section occurrences and left 9,754 unplanned. Title 53
+was listed on the release page with no ZIP member, and the Title 50 appendix
+had a ZIP member with no individual landing-page link.
+
+Each completed batch contains exact XML selections, pending source review
+requests, and an optional source-only paired bundle with scoped byte and
+character coordinates. Editorial material stays out of operative selections.
+Independent meaning review is still required for any training, evaluation,
+or admission that relies on statutory interpretation.
+
 ## Whole U.S. Code release and self-supervised experiments
 
 The command below uses the same repository checkout, source lease, resource
