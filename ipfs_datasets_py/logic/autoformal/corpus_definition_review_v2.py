@@ -241,6 +241,7 @@ def _inputs(
     ):
         _fail("complete ordered V2 physical-occurrence context population required")
     population = contracts.clone_json(expected_context_population)
+    context_snapshot = []
     for inputs, pin in zip(context_inputs, population, strict=True):
         contracts.require_keys(inputs, CONTEXT_INPUT_FIELDS, "V2 context byte inputs")
         contracts.require_keys(
@@ -256,11 +257,14 @@ def _inputs(
         raw = inputs["packet_raw"]
         if type(raw) is not bytes or not 1 <= len(raw) <= contracts.MAX_RECORD_BYTES:
             _fail("bounded nonempty V2 context packet bytes required")
-        requests = contracts.clone_json(inputs["dependency_requests"])
-        total += len(raw) + len(canonical_dag_json_bytes(requests))
-    if total > MAX_INPUT_BYTES:
-        _fail("aggregate V2 original input byte bound exceeded; truncation refused")
-    return pins, population
+        request_wire = canonical_dag_json_bytes(
+            contracts.clone_json(inputs["dependency_requests"])
+        )
+        total += len(raw) + len(request_wire)
+        if total > MAX_INPUT_BYTES:
+            _fail("aggregate V2 original input byte bound exceeded; truncation refused")
+        context_snapshot.append((raw, request_wire))
+    return pins, population, tuple(context_snapshot)
 
 
 def _large_source_json(raw, expected_sha256):
@@ -370,7 +374,7 @@ def _preflight(
     context_inputs,
     expected_context_population,
 ):
-    pins, population = _inputs(
+    pins, population, context_snapshot = _inputs(
         candidate_inputs,
         expected_candidate_pin,
         context_inputs,
@@ -388,12 +392,12 @@ def _preflight(
             _fail(
                 "V2 original input differs from independently expected transport SHA256"
             )
-    for inputs, pin in zip(context_inputs, population, strict=True):
-        if _sha(inputs["packet_raw"]) != pin["packet_sha256"]:
+    for (raw, _), pin in zip(context_snapshot, population, strict=True):
+        if _sha(raw) != pin["packet_sha256"]:
             _fail("V2 context differs from independently expected transport SHA256")
     if _pure_pins() != _IMPORTED_PURE_PINS:
         _fail("V2 review pure owners changed since import")
-    return pins, population
+    return pins, population, context_snapshot
 
 
 def prepare_definition_review_evidence_v2(
@@ -404,12 +408,13 @@ def prepare_definition_review_evidence_v2(
     expected_context_population,
 ):
     """Replay the complete V2 candidate and each distinct physical context."""
-    pins, population = _preflight(
+    before = _preflight(
         candidate_inputs,
         expected_candidate_pin,
         context_inputs,
         expected_context_population,
     )
+    pins, population, context_snapshot = before
     candidate = contracts.load_record_bytes(
         candidate_inputs["candidate_raw"], expected_sha256=pins["candidate_sha256"]
     )
@@ -475,13 +480,13 @@ def prepare_definition_review_evidence_v2(
         "limits": view_limits,
     }
     contexts, slots = [], []
-    for occurrence, inputs, pin in zip(
-        occurrences, context_inputs, population, strict=True
+    for occurrence, (packet_raw, request_wire), pin in zip(
+        occurrences, context_snapshot, population, strict=True
     ):
         packet = contracts.load_record_bytes(
-            inputs["packet_raw"], expected_sha256=pin["packet_sha256"]
+            packet_raw, expected_sha256=pin["packet_sha256"]
         )
-        requests = contracts.clone_json(inputs["dependency_requests"])
+        requests = json.loads(request_wire)
         try:
             selection = context_owner.source_selector_v2(
                 view_report,
@@ -541,7 +546,7 @@ def prepare_definition_review_evidence_v2(
     )
     if _pins(owners) != producers:
         _fail("V2 review owners changed during preparation")
-    return contracts.seal_record(
+    result = contracts.seal_record(
         {
             "schema": PREPARATION_SCHEMA,
             "review_profile": PROFILE,
@@ -579,6 +584,11 @@ def prepare_definition_review_evidence_v2(
             **FALSE_FLAGS,
         }
     )
+    if _inputs(
+        candidate_inputs, expected_candidate_pin, context_inputs, expected_context_population
+    ) != before:
+        _fail("V2 context inputs changed during preparation")
+    return result
 
 
 def validate_definition_review_evidence_v2(
@@ -905,6 +915,15 @@ def _parent_pins(owners):
 
 def _parent_preflight(candidate_inputs, expected_candidate_pin, parent_inputs,
                       context_inputs, expected_context_population, parent_limits):
+    binding, _ = _parent_preflight_snapshot(
+        candidate_inputs, expected_candidate_pin, parent_inputs, context_inputs,
+        expected_context_population, parent_limits
+    )
+    return binding
+
+
+def _parent_preflight_snapshot(candidate_inputs, expected_candidate_pin, parent_inputs,
+                               context_inputs, expected_context_population, parent_limits):
     """Bound complete public inputs before any original physical-parent replay."""
     contracts.require_keys(candidate_inputs, PARENT_INPUT_FIELDS, "parent original bytes")
     contracts.require_keys(parent_inputs, PARENT_REPLAY_FIELDS, "parent replay inputs")
@@ -928,6 +947,7 @@ def _parent_preflight(candidate_inputs, expected_candidate_pin, parent_inputs,
             or len(context_inputs) != len(expected_context_population)):
         _fail("complete bounded ordered parent context population required")
     population = contracts.clone_json(expected_context_population)
+    context_snapshot = []
     for inputs, pin in zip(context_inputs, population, strict=True):
         contracts.require_keys(inputs, CONTEXT_INPUT_FIELDS, "parent context byte inputs")
         contracts.require_keys(pin, CONTEXT_POPULATION_FIELDS, "parent context pin")
@@ -940,10 +960,13 @@ def _parent_preflight(candidate_inputs, expected_candidate_pin, parent_inputs,
             _fail("bounded nonempty parent context packet bytes required")
         if _sha(raw) != pin["packet_sha256"]:
             _fail("parent context differs from independent packet SHA256")
-        requests = contracts.clone_json(inputs["dependency_requests"])
-        total += len(raw) + len(canonical_dag_json_bytes(requests))
+        request_wire = canonical_dag_json_bytes(
+            contracts.clone_json(inputs["dependency_requests"])
+        )
+        total += len(raw) + len(request_wire)
         if total > MAX_INPUT_BYTES:
             _fail("aggregate parent review byte bound exceeded; truncation refused")
+        context_snapshot.append((raw, request_wire))
     for field, pin in (("expected_manifest_cid", "parent_manifest_cid"),
                        ("source_occurrence_cid", "root_source_occurrence_cid"),
                        ("companion_record_cid", "companion_record_cid")):
@@ -1000,7 +1023,10 @@ def _parent_preflight(candidate_inputs, expected_candidate_pin, parent_inputs,
         "expected_report_pins_sha256": _sha(pins_raw),
         "parent_limits": bounds,
     }
-    return pins, population, contracts.clone_json(binding)
+    return (
+        (pins, population, contracts.clone_json(binding)),
+        tuple(context_snapshot),
+    )
 
 
 def _parent_artifact_inventory(candidate, pins, parent_inputs, transport,
@@ -1068,9 +1094,10 @@ def prepare_parent_definition_review_evidence_v1(
     Complete candidate population is not statutory contributor completeness.
     This preparation grants no human, semantic, training or Lean authority.
     """
-    pins, population, transport = _parent_preflight(candidate_inputs,
+    before = _parent_preflight_snapshot(candidate_inputs,
         expected_candidate_pin, parent_inputs, context_inputs,
         expected_context_population, parent_limits)
+    (pins, population, transport), context_snapshot = before
     candidate = contracts.load_record_bytes(candidate_inputs["candidate_raw"],
         expected_sha256=pins["candidate_sha256"])
     report = contracts.load_record_bytes(candidate_inputs["report_raw"],
@@ -1101,9 +1128,10 @@ def prepare_parent_definition_review_evidence_v1(
         _fail("parent context population must cover every unique source occurrence in order")
     dependencies, _, context_owner = owners
     contexts, slots = [], []
-    for occurrence, inputs, pin in zip(occurrences, context_inputs, population, strict=True):
-        packet = contracts.load_record_bytes(inputs["packet_raw"], expected_sha256=pin["packet_sha256"])
-        requests = contracts.clone_json(inputs["dependency_requests"])
+    for occurrence, (packet_raw, request_wire), pin in zip(
+            occurrences, context_snapshot, population, strict=True):
+        packet = contracts.load_record_bytes(packet_raw, expected_sha256=pin["packet_sha256"])
+        requests = json.loads(request_wire)
         try:
             context_owner.validate_parent_context_packet_v1(packet,
                 **parent_inputs, selected_occurrence=occurrence,
@@ -1127,11 +1155,9 @@ def prepare_parent_definition_review_evidence_v1(
         _fail("complete distinct parent context obligation population differs or exceeds profile")
     artifacts, edges, artifact_ids = _parent_artifact_inventory(candidate, pins,
         parent_inputs, transport, contexts, producers, report["producer_pins"], dependencies)
-    if (_parent_pins(owners) != producers or _parent_preflight(candidate_inputs,
-            expected_candidate_pin, parent_inputs, context_inputs,
-            expected_context_population, parent_limits) != (pins, population, transport)):
+    if _parent_pins(owners) != producers:
         _fail("parent review producers or original transport changed during preparation")
-    return contracts.seal_record({
+    result = contracts.seal_record({
         "schema": PARENT_PREPARATION_SCHEMA, "review_profile": PARENT_PROFILE,
         "profile": candidate["profile"], "family": candidate["family"],
         "candidate_pin": pins, "graph_id": pins["graph_cid"],
@@ -1156,6 +1182,11 @@ def prepare_parent_definition_review_evidence_v1(
         "source_geometry_replayed": True, "context_packet_population_complete": True,
         **PARENT_FALSE_FLAGS,
     })
+    if _parent_preflight_snapshot(candidate_inputs, expected_candidate_pin, parent_inputs,
+                                  context_inputs, expected_context_population,
+                                  parent_limits) != before:
+        _fail("parent context inputs changed or original transport changed during preparation")
+    return result
 
 
 def validate_parent_definition_review_evidence_v1(
@@ -1244,7 +1275,7 @@ def assess_parent_definition_reviews_v1(
     observed_artifact_sha256s, observed_pins, evidence_artifacts, parent_limits=None,
 ):
     """Replay original plaintext custody, then use the fixed existing verifier."""
-    before = _parent_preflight(candidate_inputs, expected_candidate_pin, parent_inputs,
+    before = _parent_preflight_snapshot(candidate_inputs, expected_candidate_pin, parent_inputs,
         context_inputs, expected_context_population, parent_limits)
     owners = _owners()
     producers = _parent_pins(owners)
@@ -1305,7 +1336,7 @@ def assess_parent_definition_reviews_v1(
         "cryptographic_distribution_authenticated": False, **PARENT_FALSE_FLAGS})
     report = {**body, "assessment_sha256": owner.digest(body)}
     owner.wire(report)
-    if (_parent_pins(owners) != producers or _parent_preflight(candidate_inputs,
+    if (_parent_pins(owners) != producers or _parent_preflight_snapshot(candidate_inputs,
             expected_candidate_pin, parent_inputs, context_inputs,
             expected_context_population, parent_limits) != before):
         _fail("parent review producers or original transport changed during authentication")

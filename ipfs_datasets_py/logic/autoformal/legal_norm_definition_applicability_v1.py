@@ -383,14 +383,10 @@ def _current_definitions(companion_inputs, observations, at_time_utc, fence):
     return results
 
 
-def _source_bodies(companion_inputs):
-    """Inventory known canonical structured bodies, never arbitrary source bytes.
-
-    Original response/review transports are not separately supplied here. These
-    hashes therefore identify only their existing canonical encodings, not every
-    possible raw serialization or the source/context attachments they reference.
-    """
-    identities, hashes = set(), set()
+def _source_body_digests(companion_inputs, current_definitions):
+    """Identify whole original and replayed source-review records."""
+    hashes = {norm_definition_applicability_sha256(row["current_assessment"])
+              for row in current_definitions if row["current_assessment"] is not None}
     for endpoint in companion_inputs["definitions"]:
         evidence = endpoint["review_evidence"]
         if evidence is not None:
@@ -399,10 +395,25 @@ def _source_bodies(companion_inputs):
                           for claim in evidence["assessment_inputs"]["reviews"])
         for response in endpoint["correspondence_inputs"]["contextual_replay_inputs"]["responses"]:
             hashes.add(norm_definition_applicability_sha256(response))
-    return identities, hashes
+    return hashes
 
 
-def _content(identity, raw_pin, canonical_pin, evidence, claims, companion, subject, companion_inputs):
+def _structured_support_digest(raw):
+    """Recognize whole JSON records without changing the pinned raw support bytes."""
+    transport = raw.removeprefix(b"\xef\xbb\xbf")
+    if not transport.lstrip(b" \t\r\n").startswith(b"{"):
+        return None
+    try:
+        # Use the same duplicate-key check as the declaration reader and the
+        # norm canonical wire bounds that apply to the source-review records.
+        value = json.loads(transport.decode("utf-8"), object_pairs_hook=reader._pairs)
+        return norm_definition_applicability_sha256(value)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _content(identity, raw_pin, canonical_pin, evidence, claims, companion, subject, companion_inputs,
+             current_definitions=()):
     if identity is None:
         return None, []
     try:
@@ -418,16 +429,20 @@ def _content(identity, raw_pin, canonical_pin, evidence, claims, companion, subj
         closure = _closure(subject, {"artifact_id": identity, "sha256": raw_pin})
         _need(all(norm._same(claim["context_closure"], closure) for claim in claims),
               "signed original norm open slots, order or exact whole common body reference differs")
-        forbidden_ids, forbidden_sha = _source_bodies(companion_inputs)
-        forbidden_ids.add(identity)
-        forbidden_sha.add(raw_pin)
-        forbidden_sha.add(norm_definition_applicability_sha256(companion))
+        forbidden = _source_body_digests(companion_inputs, current_definitions)
+        forbidden.update((canonical_pin, norm_definition_applicability_sha256(companion)))
+        checked_support = set()
         for choice in record["decisions"]:
             for ref in choice["evidence_refs"]:
                 support = evidence.get(ref["artifact_id"])
-                _need(ref["artifact_id"] not in forbidden_ids and ref["sha256"] not in forbidden_sha
-                      and type(support) is bytes and hashlib.sha256(support).hexdigest() == ref["sha256"],
+                support_sha = ref["sha256"]
+                _need(ref["artifact_id"] != identity and support_sha != raw_pin and support_sha not in forbidden
+                      and type(support) is bytes and hashlib.sha256(support).hexdigest() == support_sha,
                       "independent applicability support missing, changed or aliases source/common bytes")
+                if support_sha not in checked_support:
+                    _need(_structured_support_digest(support) not in forbidden,
+                          "independent applicability support aliases source/common bytes through a whole JSON record")
+                    checked_support.add(support_sha)
         return record, []
     except (ValueError, TypeError, KeyError, IndexError, RecursionError) as error:
         return None, [str(error) or "invalid common applicability declaration content"]
@@ -481,7 +496,8 @@ def _assess_prepared(companion, subject, manifest, companion_inputs, current_def
         expected_manifest_sha256=subject["dependency_manifest_sha256"], at_time_utc=at_time_utc,
         observed_artifact_sha256s=observed_artifact_sha256s, observed_pins=observed_pins, evidence_artifacts=evidence_artifacts)
     record, content_blockers = _content(declaration_artifact_id, expected_declaration_raw_sha256,
-        expected_declaration_sha256, evidence_artifacts, reviews, companion, subject, companion_inputs)
+        expected_declaration_sha256, evidence_artifacts, reviews, companion, subject, companion_inputs,
+        current_definitions)
     inventory = _source_exclusions(companion_inputs)
     keys = {row["key_id"]: row for row in registry["keys"]}
     blockers = []
@@ -547,7 +563,7 @@ def _assess_prepared(companion, subject, manifest, companion_inputs, current_def
             "authenticated_authority_claims": authority["authenticated_evidence_count"], "declared_selected_uses": selected,
             "decisions_applied": 0, "definition_applications": 0},
         evidence_scope="Independent raw bytes are hashed without truth, adequate support, nested attachment or typed-substitution verification.",
-        self_support_exclusion_scope="Exact common-body identity/raw-byte aliases and known canonical whole companion/response/review encodings; other original source/context attachments remain usable and alternate structured-body transports are not identified.")
+        self_support_exclusion_scope="Exact common-body identity/raw-byte aliases and whole bounded JSON values matching the companion, contextual responses or original/current definition reviews are excluded. Other original source/context attachments remain usable. Nested support is not interpreted.")
 
 
 def build_norm_definition_applicability_template_v1(companion, norm_subject, norm_manifest, *,
