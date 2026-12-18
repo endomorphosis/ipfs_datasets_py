@@ -1,5 +1,19 @@
 # Current handoff
 
+## Require Lean to check the quoted expected goal
+
+The quoted-identifier CI case now compiles the same theorem against two
+expected propositions. The left-hand name reduces to zero and must produce
+an axiom-free accepted receipt. The right-hand name reduces to one and must
+produce a native type mismatch. Both calls bind the request, instrumented
+source, generated obligation and checked compiler identity. The previous
+case passed on source-policy rejection before any compiler call.
+
+Local verification on the same test and kernel bodies passed all nine
+selected native CI cases on Lean 4.34.1 and 625 ordinary kernel contracts,
+with nine opt-in cases skipped in the ordinary run. The existing
+source-policy rejection case remains separate.
+
 ## Preserve the scope of unresolved day counts
 
 LIR-23 keeps the source positions of the counted duration, named day
