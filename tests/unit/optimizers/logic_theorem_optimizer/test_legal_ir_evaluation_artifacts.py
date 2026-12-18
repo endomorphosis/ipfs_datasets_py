@@ -1868,6 +1868,48 @@ def test_reviewed_retention_has_no_rate_when_baseline_has_no_exact_cases(reviewe
     }
 
 
+def test_reviewed_retention_joins_typed_expression_and_source_matches_on_each_frozen_case():
+    _, _, _, _, rows, _, options = _producer_public_heldout_case()
+    before_outputs = _producer_exact_outputs(rows)
+    after_outputs = _producer_exact_outputs(rows)
+    wrong_revision = "fixture:wrong-document-revision"
+    for outputs in (before_outputs, after_outputs):
+        left, right = (item["candidate"] for item in outputs[:2])
+        assert left["typed_expression"] != right["typed_expression"]
+        right["typed_expression"] = deepcopy(left["typed_expression"])
+        for candidate in (left, right):
+            candidate["interpretation_id"] += ":wrong-interpretation"
+    before_outputs[0]["candidate"]["source_binding"]["document_revision"] = wrong_revision
+    after_outputs[1]["candidate"]["source_binding"]["document_revision"] = wrong_revision
+    before_outputs[2].update(outcome="abstained", candidate=None)
+    after_outputs[2].update(outcome="error", candidate=None)
+    before = _producer_evaluate(options, lambda _: before_outputs)
+    after = _producer_evaluate(options, lambda _: after_outputs)
+
+    report = _compare_reviewed_retention(before, after)
+
+    assert report["baseline_exact"] == report["after_exact"] == 0
+    for side in ("before", "after"):
+        numerators = report[f"{side}_complete_norm_scores"]["metric_numerators"]
+        assert numerators["typed_expression_exact"] == numerators["source_binding_exact"] == 1
+    paired = report["paired_exactness_transitions"]
+    assert paired["denominator"] == 3
+    transitions = paired["metric_counts"]
+    assert transitions["typed_expression_exact"] == {
+        "matched_both": 1, "matched_before_only": 0, "matched_after_only": 0, "matched_neither": 2,
+    }
+    assert transitions["source_binding_exact"] == {
+        "matched_both": 0, "matched_before_only": 1, "matched_after_only": 1, "matched_neither": 1,
+    }
+    assert transitions["typed_expression_and_source_binding_exact"] == {
+        "matched_both": 0, "matched_before_only": 0, "matched_after_only": 1, "matched_neither": 2,
+    }
+    assert transitions["full_nine_payload_exact"]["matched_neither"] == 3
+    assert all(sum(counts.values()) == 3 for counts in transitions.values())
+    assert report["before_outcome_counts"]["abstained"] == report["after_outcome_counts"]["error"] == 1
+    assert report["proof_authority"] is False
+
+
 def test_reviewed_retention_separates_complete_payload_coverage_from_conditional_exactness():
     _, _, _, _, rows, _, options = _producer_public_heldout_case()
     exact = _producer_exact_outputs(rows)
