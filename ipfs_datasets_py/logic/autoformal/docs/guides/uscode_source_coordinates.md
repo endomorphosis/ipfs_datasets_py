@@ -1,5 +1,80 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Measuring proof length for dated lists
+
+Use the same source candidate and occurrence bindings for every style.
+An item reading is conditional on the supplied predicates. A printed
+date remains a hypothesis under a declared calendar convention. The
+comparison leaves legal force, exceptions and attachment open.
+
+```python
+from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as family
+
+options = dict(
+    convention=convention,
+    toolchain="leanprover/lean4:v4.34.1",
+    listed_object=True,
+    proof_style="infer_args",
+)
+report = family.prepare_ground_printed_day_comparison(batch, **options)
+family.validate_ground_printed_day_comparison(report, batch, **options)
+sizes = report["proof_metrics"]
+```
+
+Omitting `proof_style` keeps the v1 response format. For an explicit list,
+choose one of the following v2 styles. The totals are from two local
+modules covering the same 60 previously examined TRAIN passages.
+
+| Style | What Lean infers | Clock and list proof bytes | Full source bytes |
+| --- | --- | ---: | ---: |
+| `explicit` | No extra arguments | 47,033 | 243,915 |
+| `infer_items` | Item arguments | 36,112 | 232,994 |
+| `infer_args` | Item, frame and time arguments | 26,978 | 223,860 |
+
+Each ordered entry in `sizes["pairs"]` binds the original input, the
+two statements and the two bodies. `clock_bytes` and `list_bytes` count
+all UTF-8 bytes in their proof terms, including internal whitespace.
+`body_bytes` sums those pairs. `source_bytes` includes the entire
+generated module. Verify the statement and source first. Only score
+a proof after a separate check of every required theorem by Lean.
+Neither preparation nor its validation runs the proof assistant.
+
+The original [training experiment](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/43b769fe104b17c51380444d9161cded8f12f1d8/experiments/20261218-ipfs-uscode-proof-policy-v1)
+used 41 passages for fitting. For each of three seeds, the learned
+length policy and the supervised policy both made the same shortest
+choices as the fixed `infer_args` rule on the 19 previously seen
+Title 42 diagnostic passages. A larger selector has no demonstrated
+advantage here. The experiment did not teach the model to interpret
+these passages.
+
+### Replay the checked proof styles
+
+Obtain these three pinned directories. The first two hold evidence
+from the earlier source version. The third includes the outputs of the
+versioned comparison API and a reader that uses only the standard
+library for offline verification.
+
+- [conditional-lists](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/0d9340d3414fafbfde5df239e4a2b6ee1e78815b/experiments/20261218-ipfs-uscode-dated-lists-v1)
+- [proof-costs](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/741bf1d3f382d96511e7ea40445a9309476b434c/experiments/20261218-ipfs-uscode-proof-length-v1)
+- [proof-styles](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/2effee8a8f39325b2c254665c755d1413174a35e/experiments/20261218-ipfs-uscode-proof-styles-v2)
+
+```sh
+echo '03dccb33e088cc6f4779142b406c5a0828b244aae79fe46b7f32f8c512308bb6  proof-styles/verify.py.txt' | sha256sum -c -
+python3 -I -B -S proof-styles/verify.py.txt proof-styles \
+  392b368081cc8a36ee64f9123ea963208f30fac63292566f44e1cb682ae7a86b \
+  conditional-lists proof-costs
+```
+
+The six local builds yielded 762 empty axiom reports for 247 distinct
+theorem names. This counts repeated checks of the same cases. Use
+`prepare_current` from the verified reader to regenerate each group in
+a separate worker checkout as described in its USAGE file. Record
+the actual installed source and regenerate the provenance before
+using the new statements. Parser updates and checkout locations
+can change the request fingerprints and theorem names. A matching
+byte count alone cannot transfer proof credit. Keep the original
+records and qualify any new outputs separately.
+
 ## Restoring the U.S. Code proof and model snapshots
 
 The [release record](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
