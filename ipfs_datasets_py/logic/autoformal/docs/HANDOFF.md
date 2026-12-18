@@ -16,8 +16,15 @@ all four extracted Lean equivalences were axiom-free. This replay used the
 existing model scores and weights. The original 12-case benchmark remains
 the fresh accuracy measurement.
 
+Replaying all twelve retained sources preserved the eight original typed
+choices. All twelve compiled and reconstructed, and ten matched their
+authored rules. The two remaining errors split action from object at the
+wrong boundary. The replay reduced typed-gated original-source loss from
+0.53935 to 0.24530 on this fixed panel.
+
 [Owning suites](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/copular-state-qualification-itcesxyr/final.xml)
 [Existing frozen ranker and compiled reconstruction](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/copular-state-qualification-itcesxyr/frozen-ranker/CLOSED-retained-copular-state-replay.json)
+[Full fixed-panel replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/copular-state-qualification-itcesxyr/all-twelve/frozen-ranker/CLOSED-retained-copular-state-replay.json)
 
 ## Recover source spans by splitting complete body groups
 

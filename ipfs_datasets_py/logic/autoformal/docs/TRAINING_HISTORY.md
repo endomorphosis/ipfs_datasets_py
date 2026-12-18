@@ -15,9 +15,18 @@ the original source was 0.11786. One reconstructed text was UTF-8 exact.
 This selected replay made no model updates or new proof-length measurements.
 The original benchmark score and its four deferrals stay in the record.
 
+On a subsequent replay of all twelve retained sources, the three
+policies again agreed. The eight previously built typed choices were
+identical. The frozen parent's twelve selected rules compiled and
+reconstructed with twelve axiom-free equivalences. Ten matched the
+authored IR. Mean typed-gated original-source token loss fell from
+0.53935 to 0.24530. This fixed-panel replay measures the effect of
+enabling the selected grammar with the existing weights.
+
 [First-proposal replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/copular-state-qualification-itcesxyr/CLOSED-retained-copular-state-replay.json)
 [Exact alternatives in the frozen rosters](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/copular-state-qualification-itcesxyr/CLOSED-retained-roster-coverage.json)
 [Frozen-policy replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/copular-state-qualification-itcesxyr/frozen-ranker/CLOSED-retained-copular-state-replay.json)
+[All twelve compiled rules and scores](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/copular-state-qualification-itcesxyr/all-twelve/frozen-ranker/CLOSED-retained-copular-state-replay.json)
 
 ## Test a capitalized action and object split on a fresh panel
 
