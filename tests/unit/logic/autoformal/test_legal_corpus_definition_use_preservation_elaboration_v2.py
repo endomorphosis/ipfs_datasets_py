@@ -2319,6 +2319,46 @@ def test_retained_managed_modal_kernel_packet_replays_the_fresh_observation(phys
     assert not f.parent.released and len(f.scheduler.active_leases()) == 1
 
 
+def test_retained_managed_modal_kernel_packet_counts_both_sidecars_in_output_budget(
+        physical_modal_managed_fixture):
+    f = physical_modal_managed_fixture
+    args, options, baseline = _managed_modal_kernel_packet_inputs(f)
+    validate = elaboration_native.validate_retained_managed_modal_type_capture_v2
+    returned_bytes = validate(*args, **options)["returned_output_bytes"]
+    sidecar_bytes = sum((f.output / name).stat().st_size for name in (
+        "type-checks.json", "kernel-replay-observation.json",
+    ))
+    limit = baseline["resource_observation"]["admission"]["requested_limits"]["output_bytes"]
+    padding = limit - returned_bytes - sidecar_bytes
+    assert padding > 0 and sidecar_bytes > 1
+
+    f.calls["replay_output_padding"] = padding
+    packet = f.output.with_name("retained-budget-boundary")
+    receipt = f.build(
+        output_directory=packet, kernel_replay=options["kernel_replay"],
+        expected_preparation_sha256=options["expected_replay_preparation_sha256"],
+    )
+    assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is True
+    args = (packet, *args[1:])
+    receipt_path = packet / "build-receipt.json"
+    options["expected_managed_receipt_sha256"] = sha(receipt_path.read_bytes())
+    options["expected_probe_input_sha256"] = sha((packet / "probe-input.json").read_bytes())
+    replayed = validate(*args, **options)
+    assert replayed["returned_output_bytes"] + sidecar_bytes == limit
+
+    relative = "PhysicalWholeNormElaboration.olean"
+    artifact = packet / "compiled" / relative
+    enlarged = artifact.read_bytes() + b"x"
+    artifact.write_bytes(enlarged)
+    receipt["compiled_artifact_sha256"][".lake/build/lib/lean/" + relative] = sha(enlarged)
+    raw = canonical(seal(receipt))
+    receipt_path.write_bytes(raw)
+    options["expected_managed_receipt_sha256"] = sha(raw)
+    with pytest.raises(ValueError, match="historical managed Lake output envelope"):
+        validate(*args, **options)
+    assert f.calls["runner"] == 2
+
+
 @pytest.mark.parametrize(("change", "reason"), [
     ("replay-interval", "observation"),
     ("legacy-wall-limit", "resource limits"),

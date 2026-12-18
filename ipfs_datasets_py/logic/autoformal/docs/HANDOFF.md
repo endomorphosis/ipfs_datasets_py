@@ -9533,10 +9533,11 @@ receipt and packet digests. This applies to ordinary capture replay and
 body replay. The packet cannot substitute a different request or project
 by presenting a different set of internally consistent saved hashes.
 
-A fresh managed body check counts its exact retained type and replay
-observation bytes along with returned tool streams and files. The writer
-retains a refusal when these bytes cross the selected output ceiling.
-Existing packet schemas and historical observation scopes stay intact.
+Managed body checks count their exact retained type and replay observation
+bytes along with returned tool streams and files. The writer retains a
+refusal when the total crosses the selected output ceiling. Offline replay
+applies the same ceiling to the packet's verified bytes. Existing schemas,
+raw tool output counts and historical observation scopes stay intact.
 
 The generic result and receipt protocol reserves the existing prospective
 kernel wire identities. Changing or omitting the qualification flags

@@ -1799,8 +1799,12 @@ def validate_retained_managed_modal_type_capture_v2(
             "managed compiled artifact closure differs")
         returned_bytes = (sum(map(len, executed.values())) + sum(map(len, compiled.values()))
                           + len(evidence["stdout.txt"]) + len(evidence["stderr.txt"]))
+        retained_output_bytes = returned_bytes
+        if replay_args:
+            # The live body replay charges both generated sidecars.
+            retained_output_bytes += len(type_raw) + len(observation_raw)
         _check_managed_modal_resources(receipt["resource_observation"], bounds,
-                                       returned_bytes, len(executed) + len(compiled))
+                                       retained_output_bytes, len(executed) + len(compiled))
         _need(all(transport._file_group_stats_match(name, snapshot, parent_fd=dir_fd) for name, snapshot in (
             ("project", project_stats), ("executed-inputs", executed_stats), ("compiled", compiled_stats),
         )), "managed modal packet member changed during replay")
