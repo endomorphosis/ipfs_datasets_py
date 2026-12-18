@@ -1909,6 +1909,64 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
 __all__ += ["evaluate_reviewed_source_span_producer_artifact"]
 
 
+def _reviewed_retention_source_contexts(rows, expected_sha256, source_profile, *, scope):
+    interpretations = {row["canonical_ir"]["interpretation_id"] for row in rows}
+    if len(interpretations) != 1:
+        raise InvalidEvaluationArtifactError(scope + " requires one selected interpretation")
+    selection = {"schema": "caller-known-interpretation-selection/v1",
+                 "interpretation_id": next(iter(interpretations)), "selection_mode": "identifier_only"}
+    source_rows = [
+        {"id": row["id"], "unit_id": row["unit_id"], "governing_context": row["canonical_ir"]["governing_context"],
+         "source_binding": row["canonical_ir"]["source_binding"]} for row in rows
+    ]
+    if stable_digest({"profile": source_profile, "selection_context": selection,
+                      "rows": source_rows}) != expected_sha256:
+        raise InvalidEvaluationArtifactError(scope + " source context differs from reviewed rows")
+    return selection, source_rows
+
+
+def _check_observed_source_only_retention_receipt(receipt, rows):
+    """Check the saved source-only wire and recorded access evidence."""
+    # Match this versioned wire without importing the live input owner.
+    source_profile = "reviewed-source-selection-context/v2"
+    scope = "normal retention source-only"
+    fixed = {
+        "schema": "reviewed-decoder-generation-input-receipt/v1",
+        "profile": "source-only-reviewed-decoder-generation-inputs/v1",
+        "source_profile": source_profile,
+        "record_count": len(rows),
+        "supplied_examples": "empty_only",
+        **dict.fromkeys(("semantic_selection_supported", "source_facts_authenticated",
+            "current_admission_replayed", "backend_execution_authorized", "target_access_performed",
+            "training_stage_access_performed", "proof_authority", "corpus_admitted"), False),
+    }
+    extra = {"source_arguments_sha256", "source_contexts_sha256", "selection_context_sha256",
+             "prepared_records_sha256", "row_commitments", "tokenizer_contract", "max_source_tokens"}
+    if (set(receipt) != fixed.keys() | extra
+            or stable_digest(fixed) != stable_digest({key: receipt[key] for key in fixed})
+            or not 1 <= len(rows) <= 32
+            or type(receipt["max_source_tokens"]) is not int or not 2 <= receipt["max_source_tokens"] <= 65536
+            or type(receipt["prepared_records_sha256"]) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", receipt["prepared_records_sha256"]) is None):
+        raise InvalidEvaluationArtifactError(scope + " input receipt differs from the producer contract")
+
+    selection, source_rows = _reviewed_retention_source_contexts(
+        rows, receipt["source_contexts_sha256"], source_profile, scope=scope,
+    )
+    if receipt["selection_context_sha256"] != stable_digest(selection):
+        raise InvalidEvaluationArtifactError(scope + " interpretation selection differs from reviewed rows")
+
+    for item, row, source_row in zip(receipt["row_commitments"], rows, source_rows, strict=True):
+        source = {"profile": source_profile, "source_text": row["source_text"],
+                  "governing_context": source_row["governing_context"], "source_binding": source_row["source_binding"],
+                  "selection_context": selection}
+        if (set(item) != {"id", "unit_id", "source_text_sha256", "source_wire_sha256", "source_token_ids_sha256"}
+                or item["source_wire_sha256"] != stable_digest(source)
+                or type(item["source_token_ids_sha256"]) is not str
+                or re.fullmatch(r"[0-9a-f]{64}", item["source_token_ids_sha256"]) is None):
+            raise InvalidEvaluationArtifactError(scope + " source wire or token commitment differs")
+
+
 def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows, budget_profile):
     """Rebuild the committed rich source wires without loading a tokenizer."""
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
@@ -1946,18 +2004,10 @@ def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows,
             {key: receipt[key] for key in expected}):
         raise InvalidEvaluationArtifactError("normal retention rich input receipt transport or budget differs")
 
-    interpretations = {row["canonical_ir"]["interpretation_id"] for row in rows}
-    if len(interpretations) != 1:
-        raise InvalidEvaluationArtifactError("normal retention rich input requires one selected interpretation")
-    selection = {"schema": "caller-known-interpretation-selection/v1",
-                 "interpretation_id": next(iter(interpretations)), "selection_mode": "identifier_only"}
-    source_rows = [
-        {"id": row["id"], "unit_id": row["unit_id"], "governing_context": row["canonical_ir"]["governing_context"],
-         "source_binding": row["canonical_ir"]["source_binding"]} for row in rows
-    ]
-    if stable_digest({"profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE, "selection_context": selection,
-                      "rows": source_rows}) != commitment["source_contexts_sha256"]:
-        raise InvalidEvaluationArtifactError("normal retention rich source context differs from reviewed rows")
+    selection, source_rows = _reviewed_retention_source_contexts(
+        rows, commitment["source_contexts_sha256"], inputs.REVIEWED_DECODER_SOURCE_PROFILE,
+        scope="normal retention rich",
+    )
 
     for item, argument, source_row in zip(receipt["row_commitments"], arguments, source_rows, strict=True):
         context = (pack(argument["context"]) if pack else
@@ -1993,7 +2043,8 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     Completed full-wire observations must retain the candidate's exact
     canonical generated text. Digest-omitted observations replay strict
     saved-text assembly through the pure input owner. Both checks use the
-    stored artifacts and commitments.
+    stored artifacts and commitments. Source-only replay checks the recorded
+    access boundary and reconstructs the source context and wire digests.
     Rich TRAIN comparisons additionally freeze the complete saved examples and
     commitments to the original signed TRAIN inputs. Normal rich producers join
     those examples to their saved generation input receipts and rebuild the
@@ -2805,6 +2856,16 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     # validation of retained TRAIN references in a rich comparison.
     validate_panel(before, prior_payload, prior_config)
     validate_panel(after, next_payload, next_config)
+    if prior_generation is not None and not rich_retention:
+        for generation, payload in ((prior_generation, prior_payload), (next_generation, next_payload)):
+            receipt = generation["input_receipt"]
+            if receipt is not None:
+                try:
+                    _check_observed_source_only_retention_receipt(receipt, payload["reference_population"])
+                except InvalidEvaluationArtifactError:
+                    raise
+                except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
+                    raise InvalidEvaluationArtifactError("normal retention source-only wire could not be replayed") from error
     if llama_cache_profiles:
         cases, paired = _compare_reviewed_llama_token_traces(
             prior_payload["reference_population"],
