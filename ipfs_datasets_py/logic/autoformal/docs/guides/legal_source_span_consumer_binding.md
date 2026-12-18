@@ -163,6 +163,13 @@ digest must match. Decoder preparation checks both the saved stage's
 lineage and the fresh trust replay. A component without an archived trust
 package keeps its existing path.
 
+Saved source-only retention comparisons require the closed producer
+receipt for each completed preparation. They rebuild the declared
+interpretation context and each exact source wire from the saved
+reviewed rows. The comparison verifies recorded access flags and the
+shape of the stored token digests. It does not retokenize the inputs
+or repeat training or generation.
+
 ## Held-out evaluation with reviewed TRAIN examples
 
 The reviewed retrieval profiles have a separate contract from the

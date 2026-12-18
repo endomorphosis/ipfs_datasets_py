@@ -9150,6 +9150,29 @@ payloads through final readback. Twelve regression cases reproduced
 the prior failures, including equal-byte member replacements. The final
 local graph and CLI suite passed all 54 cases.
 
+### Retain the exact current Title 10 preparation and evaluation inputs
+
+The full official V2 preparation was regenerated from the six retained
+inputs. Its manifest SHA-256 is
+`1302e396c5b4513159f3553e10ed13db742a73cf27fd6222bd7ed684d3fb53ef`.
+All five ordered subject references match the current reviewer packet.
+The preparation retains 45 active answers and 35 deferred questions.
+There are zero recorded reviews. Genuine signed documentary decisions,
+governing applicability and reviewed meaning are still required.
+
+Contextual decoder inspection and scoring share one detached copy of
+the codec, predictions and references. Two tests reproduced a change
+in the reported population or codec during validation. The final
+output, fidelity and compatibility suites passed 198 cases.
+
+Saved source-only comparisons now reconstruct the reviewed source and
+interpretation wires before scoring and check the recorded data access
+fields. Eight tests reproduced acceptance of inconsistent input
+receipts. A focused 48-case run passed. The broader attempt retained
+eight pinned-tokenizer setup errors and one diagnostic mismatch.
+The replay checks stored token commitments without running a
+tokenizer or model.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
