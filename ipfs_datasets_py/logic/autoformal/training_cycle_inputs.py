@@ -556,6 +556,10 @@ def _reviewed_check_assessment_time(admitted, lower_bound, require, message):
         require(_time(admitted.get("at_time_utc")) >= lower_bound, message)
 
 
+def _reviewed_assessment_floor(times, predecessors, *, fallback=None):
+    return max((times[key] for key in predecessors if key in times), default=fallback)
+
+
 def _reviewed_archived_assessment_pins(stage, read_artifact, admission, require):
     """Read the saved assessment times and any explicit trust pins."""
     from .legal_graph_review import _time
@@ -642,7 +646,7 @@ def _reviewed_replacement_pairs(transition):
 
 
 def _reviewed_replacement_trust_predecessors(replacements, parent_memberships, memberships):
-    """Carry the trust floor through validated links even when a component ID changes."""
+    """Carry reviewed ancestry through validated links even when a component ID changes."""
     predecessors = {}
     for parent_id, successor_id in replacements:
         previous, current = parent_memberships[parent_id], memberships[successor_id]
@@ -1249,8 +1253,10 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
     def verify_binding(binding, selected, exposures, admitted, bound=None, *, component_id=None):
         _reviewed_check_assessment_time(admitted, withdrawn_at, _reviewed_need,
             "current admission assessment precedes the declared withdrawal")
-        _reviewed_check_assessment_time(admitted,
-            parent_assessment_times.get(component_id, oldest_parent_assessment), _reviewed_need,
+        predecessors = (component_id, *sorted(replacement_predecessors.get(component_id, ())))
+        assessment_floor = _reviewed_assessment_floor(
+            parent_assessment_times, predecessors, fallback=oldest_parent_assessment)
+        _reviewed_check_assessment_time(admitted, assessment_floor, _reviewed_need,
             "current admission assessment predates the archived reviewed stage")
         replay = {} if bound is None else {"bound_component_inputs": bound}
         receipt = admission_contract["validate"](binding, selected, split_manifest=split_manifest,
@@ -1261,7 +1267,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                        and receipt["admission_assessment_sha256"] == admission.norm_content_adjudication_sha256(assessment)
                        and assessment["semantic_use_eligible"] is True and not assessment["blockers"],
                        "fresh complete current reviewed admission required")
-        for predecessor in (component_id, *sorted(replacement_predecessors.get(component_id, ()))):
+        for predecessor in predecessors:
             _reviewed_check_trust_successor(parent_trust.get(predecessor), admitted.get("current_trust"), _reviewed_need)
             _reviewed_check_trust_successor(parent_source_trust.get(predecessor),
                 bound.get("current_source_binding_trust") if bound is not None else None, _reviewed_need)
@@ -2172,21 +2178,28 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
     staged_assessment_times, staged_trust_pins = _reviewed_archived_assessment_pins(
         stage, read_current_artifact, admission, _reviewed_decoder_need)
     if _admission_version == "v3" and trust_predecessor is not None:
-        _, previous_trust_pins = _reviewed_archived_assessment_pins(
+        previous_assessment_times, previous_trust_pins = _reviewed_archived_assessment_pins(
             trust_predecessor, read_current_artifact, admission, _reviewed_decoder_need)
         previous_trust = _reviewed_archived_current_trust(
             trust_predecessor, previous_trust_pins, read_current_artifact, admission, _reviewed_decoder_need)
-        if previous_trust or previous_source_trust:
-            selected_trust = _reviewed_archived_current_trust(
-                stage, staged_trust_pins, read_current_artifact, admission, _reviewed_decoder_need)
-            replacement_predecessors = _reviewed_replacement_trust_predecessors(
-                replacements, parent_memberships, memberships)
-            for component_id in dict.fromkeys(memberships.values()):
-                for predecessor in (component_id, *sorted(replacement_predecessors.get(component_id, ()))):
-                    _reviewed_check_trust_successor(previous_trust.get(predecessor),
-                                                    selected_trust.get(component_id), _reviewed_decoder_need)
-                    _reviewed_check_trust_successor(previous_source_trust.get(predecessor),
-                                                    staged_source_trust.get(component_id), _reviewed_decoder_need)
+        selected_trust = _reviewed_archived_current_trust(
+            stage, staged_trust_pins, read_current_artifact, admission, _reviewed_decoder_need
+        ) if previous_trust or previous_source_trust else {}
+        replacement_predecessors = _reviewed_replacement_trust_predecessors(
+            replacements, parent_memberships, memberships)
+        oldest_previous_assessment = min(previous_assessment_times.values())
+        for component_id, staged_at in staged_assessment_times.items():
+            predecessors = (component_id, *sorted(replacement_predecessors.get(component_id, ())))
+            if withdrawn_at is None:
+                assessment_floor = _reviewed_assessment_floor(
+                    previous_assessment_times, predecessors, fallback=oldest_previous_assessment)
+                _reviewed_decoder_need(staged_at >= assessment_floor,
+                                       "staged admission assessment predates the archived reviewed stage")
+            for predecessor in predecessors:
+                _reviewed_check_trust_successor(previous_trust.get(predecessor),
+                                                selected_trust.get(component_id), _reviewed_decoder_need)
+                _reviewed_check_trust_successor(previous_source_trust.get(predecessor),
+                                                staged_source_trust.get(component_id), _reviewed_decoder_need)
     oldest_staged_assessment = min(staged_assessment_times.values())
 
     def bind_training(selected, exposed, admitted, rows_sha, exposed_sha, admitted_sha, bound_kwargs, *, component_id=None):

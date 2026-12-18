@@ -9253,6 +9253,16 @@ controls reproduced these gaps. The reconciled owning suite passed 376 tests
 with local support. These checks exercise evaluation and evidence custody.
 They confer no statutory interpretation or measured decoder quality.
 
+### Keep assessment time across corrected training components
+
+A corrected component inherits the latest assessment time of its linked
+predecessors. Decoder preparation applies the same check to an archived
+stage before selecting training inputs. Both comparisons preserve the
+existing handling of unrelated components and explicit withdrawals.
+Seventy-one local cases passed, including four new clock controls across
+staging and decoder replay. The fixtures exercise reviewed software
+transitions. Actual statutory review and model training remain separate.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
