@@ -107,6 +107,14 @@ def _quoted_mask(text: str, *, include_unclosed: bool = True) -> bytearray:
     return mask
 
 
+def _opaque_quoted_view(source: str) -> str:
+    """Hide syntax inside complete quotes while preserving source offsets."""
+    if not any(delimiter in source for delimiter in ('"', "'", "“", "‘")):
+        return source
+    quoted = _quoted_mask(source, include_unclosed=False)
+    return "".join("\ufffc" if inside else char for char, inside in zip(source, quoted))
+
+
 def approval_requirement_markers(text: str) -> tuple[tuple[int, int], ...]:
     """Locate literal approval cues without assigning a condition direction."""
     # "Not only with ... but also ..." does not assert necessity.

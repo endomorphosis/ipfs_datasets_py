@@ -513,6 +513,27 @@ def test_attested_envelope_and_attestation_indexed_by_verified_cid() -> None:
     assert loaded["status"] == "pass"
 
 
+def test_attestation_put_is_idempotent_only_for_the_same_subject() -> None:
+    repo = build_proof_corpus_duckdb_repository()
+    first_subject = repo.put_envelope(_legal_envelope())
+    second_subject = repo.put_envelope(ArtifactEnvelope.from_legal_record(
+        _load_json(LEGAL_FIXTURES / "us_code_553_record.json")
+    ))
+    assert first_subject.content_cid != second_subject.content_cid
+
+    payload = {"kind": "legal-constraint", "status": "pass", "v": 1}
+    original = repo.put_attestation(payload, subject_cid=first_subject.content_cid)
+    original_bytes = repo.get_bytes(original.content_cid)
+    repeated = repo.put_attestation(payload, subject_cid=first_subject.content_cid)
+    assert repeated == original
+
+    with pytest.raises(ProofCorpusDuckDBRepositoryIntegrityError, match="different identity"):
+        repo.put_attestation(payload, subject_cid=second_subject.content_cid)
+
+    assert repo.get_index_record(original.content_cid) == original
+    assert repo.get_bytes(original.content_cid) == original_bytes
+
+
 # ---------------------------------------------------------------------------
 # Revoked or contradicted evidence excluded from authoritative hits
 # ---------------------------------------------------------------------------

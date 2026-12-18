@@ -21,6 +21,7 @@ from ipfs_datasets_py.logic.deontic.ir import (
     action_upper_bound_is_unrepresented,
     approval_requirement_span,
 )
+from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import _opaque_quoted_view
 
 
 PARSER_SCHEMA_VERSION = "deterministic_deontic_v12"
@@ -1531,7 +1532,7 @@ def _legal_sentence_spans(text: str) -> List[tuple[str, int, int]]:
     view, boundaries = _normalized_legal_source_view(text)
     sentences = []
     start = 0
-    stops = [(match.start(), match.end()) for match in _SENTENCE_SPLIT_RE.finditer(view)]
+    stops = [match.span() for match in _SENTENCE_SPLIT_RE.finditer(_opaque_quoted_view(view))]
     stops.append((len(view), len(view)))
     for end, next_start in stops:
         fragment = view[start:end]
@@ -4888,10 +4889,17 @@ def extract_procedure_details(text: str, action: str = "") -> Dict[str, Any]:
         return {}
     event_relations = extract_procedure_event_relations(source, action, events)
     unresolved_relations = _procedure_unresolved_event_relations(source, action, event_relations)
-    # One verb alone is the act. An unresolved ordering cue is still evidence
-    # that the procedure needs interpretation; it must not silently disappear.
-    if len(events) < 2 and not event_relations and not unresolved_relations:
-        return {}
+    # A lexical mention inside a title cannot create a process by itself.
+    # Keep exact mention and connector evidence when a relation is observed,
+    # including unresolved connectors inside quotations.
+    if not event_relations and not unresolved_relations:
+        syntax = _opaque_quoted_view(source)
+        operative_events = {
+            mention["event"] for mention in event_mentions
+            if syntax[mention["span"][0]] == source[mention["span"][0]]
+        }
+        if len(operative_events) < 2:
+            return {}
     return {
         "events": events,
         "event_chain": [
@@ -6896,15 +6904,19 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
 
     Retain extractor order and mark impossible dates as unsupported. Excluded
     details keep the same fields, together with every containing condition or
-    exception. Spans are offsets into the original, unmodified sentence.
+    exception. Syntax inside a quoted literal cannot introduce a temporal
+    observation. A genuine observation may still include a quoted anchor.
+    Spans and text are taken from the original, unmodified sentence.
     """
 
     details: List[Dict[str, Any]] = []
     seen: set[tuple[str, str, int, int]] = set()
+    syntax = _opaque_quoted_view(sentence)
     for constraint_type, temporal_kind, pattern in _TEMPORAL_PATTERNS:
-        for match in re.finditer(pattern, sentence, flags=re.IGNORECASE):
-            value = match.group(1).strip().lower()
-            raw_text = match.group(0).strip()
+        for match in re.finditer(pattern, syntax, flags=re.IGNORECASE):
+            value_start, value_end = match.span(1)
+            value = sentence[value_start:value_end].strip().lower()
+            raw_text = sentence[match.start():match.end()].strip()
             kind = temporal_kind
             if kind == "by_numeric_date" and (
                 match["numeric_year_tail"] or not _possible_numeric_date(value)
@@ -7053,8 +7065,9 @@ def _extract_clause_details(
     details: List[Dict[str, Any]] = []
     citations = _numeric_citation_lists(sentence)
     seen: set[tuple[str, str, int, int]] = set()
+    syntax = _opaque_quoted_view(sentence)
     for clause_type, pattern in patterns:
-        for match in re.finditer(pattern, sentence, flags=re.IGNORECASE):
+        for match in re.finditer(pattern, syntax, flags=re.IGNORECASE):
             end = match.end(1)
             start = match.start(1)
             end, clause_end = _citation_clause_end(sentence, start, end, match.end(), citations)

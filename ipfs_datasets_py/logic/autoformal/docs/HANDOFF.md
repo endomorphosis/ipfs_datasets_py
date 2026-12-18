@@ -1,5 +1,23 @@
 # Current handoff
 
+## Preserve quoted timing and bind proof attestations to their subject
+
+Keep complete quoted text in its original source span. Quoted words do not
+start a separate timing, condition, exception, or procedure event when
+they appear as part of a title. An adjacent genuine deadline keeps its own
+span, including a quoted anchor when present. The source-withheld renderer
+preserves the distinction between a quoted cue and an operative qualifier.
+Recorded unresolved procedure connectors remain visible.
+
+The proof corpus index accepts an idempotent attestation write for its
+original subject and rejects rebinding the same payload CID to another
+subject. Replay keeps the original attestation bytes and CID.
+
+The combined local software qualification passed 1,600 unique cases.
+Fourteen installed Lean cases were excluded. These results provide software
+evidence for authored fixtures. Independent statutory review and actual
+runtime/model qualification remain open.
+
 ## Retain purpose evidence through partial compilation
 
 The compiler now distinguishes a filing from applicability and a decision
