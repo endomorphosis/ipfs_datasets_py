@@ -3947,6 +3947,7 @@ def test_source_bound_physical_v4_cli_replays_modal_source_selection(
     closure = _assert_source_bound_physical_v4_cli_replay(
         source_bound_physical_modal_packet, tmp_path, capsys, "current", None)
     assert closure["definition_application_profile"] == "modal-whole-norm-definition-expansion/v1"
+    assert "verified_corpus_row_bindings" not in closure
 
 
 def test_source_bound_physical_v4_modal_attachment_requires_current_review(tmp_path, capsys):
@@ -4124,6 +4125,10 @@ def test_modal_closure_review_cannot_predate_retained_observation(seconds):
 @pytest.mark.parametrize("revoke", [None, "source", "meaning"])
 def test_source_bound_physical_closure_attaches_only_current_modal_component(
         source_bound_physical_modal_retained_handoff, tmp_path, capsys, revoke):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from ipfs_datasets_py.processors.legal_data import uscode_hf_release as hf
     from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
 
     selection = source_bound_physical_modal_retained_handoff
@@ -4160,6 +4165,36 @@ def test_source_bound_physical_closure_attaches_only_current_modal_component(
     assert selection["handoff"]["declared_qualification"]["dimensions"]["lean_compilation"]["status"] == "passed"
     assert selection["handoff"]["proof_usable"] is False
     assert hashlib.sha256(selection["saved_path"].read_bytes()).hexdigest() == selection["saved_sha256"]
+
+    request = selection["packet"]["request"]
+    package_row, = [row for row in request["artifacts"] if row["artifact_id"] == request["component"]["hf_package"]]
+    package = wire.decode_parent_replay_value_v1(
+        package_row["payload"], expected_payload_sha256=package_row["sha256"])
+    artifacts = {row["relative_path"]: row for row in package["artifacts"]}
+    manifest_raw = artifacts[hf.MANIFEST_FILENAME]["content"]
+    manifest = json.loads(manifest_raw)
+    path, = [path for path in manifest["wire_metadata"]["data_files"][0]["path"]
+             if artifacts[path]["family"] == "corpus"]
+    parquet = artifacts[path]["content"]
+    row, = pq.read_table(pa.BufferReader(parquet)).to_pylist()
+    body = json.loads(row["record_json"])
+    release_row = {
+        "entry_cid": row["entry_cid"], "record_sha256": hashlib.sha256(row["record_json"].encode()).hexdigest(),
+        "legal_id": body["legal_id"], "source_cid": body["source_cid"], "release_point": body["release_point"],
+        "manifest_sha256": hashlib.sha256(manifest_raw).hexdigest(),
+        "parquet_path": path, "parquet_sha256": hashlib.sha256(parquet).hexdigest(),
+        **{name: request["datasets"][0][name] for name in ("repository_id", "revision")},
+    }
+    units = selection["packet"]["control"]["kwargs"]["preparation_inputs"]["declaration"]["units"]
+    assert closure["verified_corpus_row_bindings"] == [{
+        **release_row, "unit_id": unit["unit_id"], "document_revision": unit["document_revision"],
+        "source_version_cid": unit["source_version"]["record_cid"],
+        "source_occurrence_cid": unit["occurrence"]["record_cid"],
+    } for unit in units]
+    use_ids = {use["use_unit_id"] for use in selection["packet"]["control"]["graph"]["definition_use_records"]}
+    uses = [binding for binding in closure["verified_corpus_row_bindings"] if binding["unit_id"] in use_ids]
+    assert len(uses) == len({binding["source_occurrence_cid"] for binding in uses}) == 2
+    assert len({(binding["entry_cid"], binding["record_sha256"]) for binding in uses}) == 1
 
 
 def test_source_bound_physical_closure_refuses_valid_foreign_modal_handoff(
@@ -5583,6 +5618,42 @@ def test_physical_v4_refuses_viewer_text_different_from_reviewed_law(physical_cl
     with pytest.raises(ReleaseCoordinatorError, match=message):
         reviewed_physical_whole_norm_control_v2(
             physical_closure_material_v3, packaged_corpus_variant=damage)
+
+
+@pytest.mark.parametrize("change", [None, "sibling-source", "text"])
+def test_verified_corpus_row_projection_uses_only_exact_selected_package_rows(change):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.processors.legal_data import uscode_hf_release as hf
+
+    families = hf.fixture_family_rows()
+    selected, sibling = families["corpus"]
+    key = (selected["legal_id"], selected["source_cid"])
+    captured = {key: selected["text"]}
+    if change == "sibling-source":
+        selected["source_cid"] = sibling["source_cid"]
+    elif change == "text":
+        selected["text"] = sibling["text"]
+    package = hf.build_uscode_hf_release(
+        families, legacy_files=hf.fixture_legacy_files(), dry_run=True,
+        source_revision="d" * 40, metadata_profile=hf.WIRE_METADATA_PROFILE)
+    payload = wire.encode_parent_replay_value_v1({
+        "artifacts": [{
+            "relative_path": artifact.relative_path, "content": artifact.content, "sha256": artifact.sha256,
+            "family": artifact.family, "row_count": artifact.row_count,
+        } for artifact in package.artifacts],
+    })
+    package_row = {"payload": payload, "sha256": hashlib.sha256(payload).hexdigest()}
+    if change is not None:
+        with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ from the reviewed source"):
+            release._require_hf_reviewed_corpus_v4(
+                package_row, captured, reviewed_version=4, provenance_kind="fictional_fixture")
+        return
+
+    rows = release._require_hf_reviewed_corpus_v4(
+        package_row, captured, reviewed_version=4, provenance_kind="fictional_fixture")
+    assert set(rows) == {key}
+    assert rows[key]["entry_cid"] == selected["entry_cid"]
 
 
 @pytest.mark.parametrize("variant", [

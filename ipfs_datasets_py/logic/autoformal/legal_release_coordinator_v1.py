@@ -437,7 +437,7 @@ def _require_published_hf_corpus_row(body, *, error):
 
 
 def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_version, provenance_kind):
-    """Match selected default-viewer rows to literal captured law text."""
+    """Return identities of the default-viewer rows matched to captured law text."""
     import pyarrow as pa
     import pyarrow.parquet as pq
     from . import corpus_contracts as contracts, legal_corpus_definition_use_lake_v2 as wire
@@ -452,11 +452,12 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
         expected_payload_sha256=package_row["sha256"], max_bytes=MAX_CLOSURE_REQUEST_BYTES)
     artifacts = {row["relative_path"]: row for row in package["artifacts"]}
     manifest_raw = artifacts[hf.MANIFEST_FILENAME]["content"]
-    manifest = contracts.load_json_bytes(manifest_raw, expected_sha256=hashlib.sha256(manifest_raw).hexdigest())
+    manifest_sha256 = hashlib.sha256(manifest_raw).hexdigest()
+    manifest = contracts.load_json_bytes(manifest_raw, expected_sha256=manifest_sha256)
     error = "HF corpus rows differ from the reviewed source"
     selected_ids = {legal_id for legal_id, _ in reviewed_sources}
     remaining = set(reviewed_sources)
-    selected_entry_cids = set()
+    selected_rows = {}
     entry_counts = Counter()
     for path in manifest["wire_metadata"]["data_files"][0]["path"]:
         artifact = artifacts[path]
@@ -509,10 +510,20 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
                     ):
                         _require_published_hf_corpus_row(body, error=error)
                     remaining.remove(key)
-                    selected_entry_cids.add(entry_cid)
+                    selected_rows[key] = {
+                        "entry_cid": entry_cid,
+                        "record_sha256": row["record_sha256"],
+                        "legal_id": key[0],
+                        "source_cid": key[1],
+                        "release_point": manifest["release_point"],
+                        "manifest_sha256": manifest_sha256,
+                        "parquet_path": path,
+                        "parquet_sha256": artifact["sha256"],
+                    }
     _need(not remaining, error)
-    _need(all(entry_counts[entry_cid] == 1 for entry_cid in selected_entry_cids),
+    _need(all(entry_counts[row["entry_cid"]] == 1 for row in selected_rows.values()),
           error + ": duplicate entry CID")
+    return selected_rows
 
 
 def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
@@ -1382,7 +1393,7 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
 def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_request_sha256: str,
         reviewed_version: int, _observe_checked_context=None, _native_transport="chunk-index/v1",
         original_parent_handle=None, replay_retained_artifacts=False, _retained_paired_cache_files=None,
-        _observe_law_viewer=None, _bound_source_options=None) -> dict:
+        _observe_law_viewer=None, _bound_source_options=None, _include_verified_corpus_row_bindings=False) -> dict:
     """Replay a reviewed, exact physical law/span/entity-to-IR component.
 
     Crosswalk bytes are versioned cross-reference dependencies of every reviewed
@@ -1906,6 +1917,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             unit_inputs = kwargs["preparation_inputs"]["source_inputs"]
             document_use = set()
             unit_lookup, unit_bindings = {}, []
+            unit_corpus_keys = []
             reviewed_corpus_sources = {}
             prepared_view, previous_row = [], None
             for unit, selected in zip(declaration["units"], unit_maps, strict=True):
@@ -1965,6 +1977,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 document_use.add(ordinal)
                 # Two distinct normative spans may select the same law row.
                 key = (document["legal_id"], version["raw_artifact"]["cid"])
+                unit_corpus_keys.append(key)
                 literal = document["text"]
                 _need(reviewed_corpus_sources.setdefault(key, literal) == literal,
                       "conflicting captured law text for one reviewed source")
@@ -1975,7 +1988,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             prepared_view.clear()
             _need(document_use == set(range(len(captured["documents"]))),
                   "selected physical law row omitted from complete reviewed unit population")
-            _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources,
+            corpus_rows = _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources,
                 reviewed_version=reviewed_version, provenance_kind=declaration["provenance_kind"])
             selected_spans, span_bindings = set(), []
             span_maps = crosswalk["span_rows"]
@@ -2186,6 +2199,15 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     "legacy_boolean_flags_used_as_admission": False,
                     "remote_revision_authenticated": False},
                 release_ready=False, closure_complete=False, admitted=False, formalized=False, proof_verified=False)
+            if _include_verified_corpus_row_bindings:
+                law_dataset = request["datasets"][0]
+                report["verified_corpus_row_bindings"] = [{
+                    **corpus_rows[key],
+                    "repository_id": law_dataset["repository_id"],
+                    "revision": law_dataset["revision"],
+                    **{field: unit[field] for field in (
+                        "unit_id", "source_version_cid", "source_occurrence_cid", "document_revision")},
+                } for unit, key in zip(unit_bindings, unit_corpus_keys, strict=True)]
             if dual_view and replay_retained_artifacts:
                 report.update(physical_input_replay="embedded-reviewed-artifacts",
                               original_physical_custody_reestablished=False)
@@ -3243,6 +3265,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
 
     A retained modal handoff can supply its selected graph SHA256 and record
     CID as a pair. Both must match the graph replayed under current review.
+    This selection also returns the verified default-viewer row for each
+    reviewed occurrence, in reviewed unit order.
 
     With current review, checked_native may supply an original V5 handle and
     its exact planned whole-norm request, realization, packet and independent
@@ -3352,6 +3376,7 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _native_transport="direct-packet/v1", _observe_checked_context=observer,
         replay_retained_artifacts=replay_retained_artifacts,
         _retained_paired_cache_files=retained_paired_cache_files, _observe_law_viewer=viewer_observer,
+        _include_verified_corpus_row_bindings=expected_retained_modal_graph is not None,
         **({"_bound_source_options": source_options} if source_options is not None else {}))
     whole_project = None
     if observer is not None:
