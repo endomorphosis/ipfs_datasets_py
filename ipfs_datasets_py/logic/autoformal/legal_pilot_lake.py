@@ -173,21 +173,25 @@ def validate_legal_pilot_preparation(preparation: LegalPilotPreparation) -> None
         raise ValueError("prepared files, canonical bindings or manifest coverage changed")
 
 
-def _installed_version_matches(stdout: str, stderr: str, expected: str) -> bool:
-    """Require one complete Lean or Lake banner for the selected Lean version."""
+def _installed_version_matches(stdout: str, stderr: str, expected: str, *, tool: str) -> bool:
+    """Require one complete banner for the invoked tool and selected Lean version."""
     if (type(stdout) is not str or type(stderr) is not str
             or _VERSION_BANNER_PREFIX.search(stderr) is not None):
         return False
     banner = stdout.strip()
-    lake = _LAKE_VERSION_BANNER.fullmatch(banner)
-    if lake is not None:
-        return lake.group(1) == expected
+    if tool == "lake":
+        lake = _LAKE_VERSION_BANNER.fullmatch(banner)
+        return lake is not None and lake.group(1) == expected
+    if tool != "lean":
+        return False
     lean = _LEAN_VERSION_BANNER.fullmatch(banner)
     return (lean is not None and lean.group(1) == expected
             and re.search(r"\bversion\s+[0-9]", lean.group(2) or "", re.IGNORECASE) is None)
 
 
-def _installed_toolchain(lake_executable: str, toolchain: str) -> tuple[Path, dict[str, str], dict[str, Any]]:
+def _installed_toolchain(lake_executable: str, toolchain: str, *,
+                         admitted_probe_memory_bytes: int | None = None,
+                         cancellation=None) -> tuple[Path, dict[str, str], dict[str, Any]]:
     executable = Path(lake_executable).expanduser().absolute()
     # Native binaries avoid elan downloading or replacing the pinned compiler.
     if not executable.is_file() or executable.is_symlink() or not executable.read_bytes()[:4] == b"\x7fELF":
@@ -200,10 +204,22 @@ def _installed_toolchain(lake_executable: str, toolchain: str) -> tuple[Path, di
     expected = _TOOLCHAIN.fullmatch(toolchain).group(1)
     probes = {}
     for name, path in (("lake", executable), ("lean", lean)):
-        version = runtime.run(process.ToolRunRequest(
+        owned = admitted_probe_memory_bytes is not None
+        request = process.ToolRunRequest(
             argv=(str(path), "--version"),
-            limits=process.ToolRunLimits(timeout_seconds=5, max_output_bytes=16_384)))
-        if not version.ok or version.output_truncated or not _installed_version_matches(version.stdout, version.stderr, expected):
+            owned_process_observation=owned,
+            limits=process.ToolRunLimits(timeout_seconds=5, max_output_bytes=16_384,
+                                         resident_memory_bytes=admitted_probe_memory_bytes))
+        if owned:
+            version = runtime.run(request, cancellation=cancellation)
+            lifecycle = version.native_lifecycle
+            if (type(lifecycle) is not process.NativeToolLifecycleObservation
+                    or lifecycle.leader.pid != version.pid or not lifecycle.cleanup_confirmed):
+                raise ValueError("admitted compiler version probe requires observed cleanup")
+        else:
+            version = runtime.run(request)
+        if not version.ok or version.output_truncated or not _installed_version_matches(
+                version.stdout, version.stderr, expected, tool=name):
             raise ValueError("installed " + name + " version does not match explicit toolchain")
         probes[name] = {"command": list(version.command), "stdout": version.stdout,
                         "stderr": version.stderr, "returncode": version.returncode}

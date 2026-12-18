@@ -116,8 +116,8 @@ def _limits(value):
 _JSON_ASCII_ESCAPE = re.compile(r'["\\\x00-\x1f]')
 
 
-def _plain(value, maximum):
-    """Separate report/collection bounds never enlarge common sealed records."""
+def _bounded_json_size(value, maximum):
+    """Check the canonical byte and structure limits before encoding."""
     remaining = MAX_JSON_NODES
     remaining_bytes = maximum
 
@@ -130,16 +130,18 @@ def _plain(value, maximum):
     def string(item, *, key=False):
         # Each code point requires at least one JSON byte. Refuse before making
         # a UTF8 or escaped-string copy, then account exactly without allocation.
-        if len(item) + 2 > remaining_bytes or key and len(item) > 4096:
+        length = len(item)
+        minimum = length + 2
+        if minimum > remaining_bytes or key and length > 4096:
             _fail("complete JSON string/key byte bound exceeded before encoding")
-        consume(2)  # quotation delimiters
         if item.isascii():
-            # Scan only the characters that expand on the wire. Leave the
-            # byte limit in force before allocating an encoded string.
-            consume(len(item))
-            for match in _JSON_ASCII_ESCAPE.finditer(item):
-                consume(1 if match.group() in '\"\\\b\f\n\r\t' else 5)
+            consume(minimum)
+            first_escape = _JSON_ASCII_ESCAPE.search(item)
+            if first_escape is not None:
+                for match in _JSON_ASCII_ESCAPE.finditer(item, first_escape.start()):
+                    consume(1 if match.group() in '\"\\\b\f\n\r\t' else 5)
             return
+        consume(2)  # quotation delimiters
         utf8_size = 0
         for char in item:
             code = ord(char)
@@ -162,20 +164,16 @@ def _plain(value, maximum):
         if depth > MAX_JSON_DEPTH or remaining < 0:
             _fail("complete JSON node/depth bound exceeded")
         if type(item) is dict:
-            consume(2)
-            for index, (key, child) in enumerate(item.items()):
+            fields = len(item)
+            consume(2 + fields + max(0, fields - 1))  # braces, colons, separators
+            for key, child in item.items():
                 if type(key) is not str:
                     _fail("ordinary bounded JSON keys required")
-                if index:
-                    consume(1)
                 string(key, key=True)
-                consume(1)
                 visit(child, depth + 1)
         elif type(item) is list:
-            consume(2)
-            for index, child in enumerate(item):
-                if index:
-                    consume(1)
+            consume(2 + max(0, len(item) - 1))  # brackets and separators
+            for child in item:
                 visit(child, depth + 1)
         elif type(item) is str:
             string(item)
@@ -191,11 +189,17 @@ def _plain(value, maximum):
             consume(4)
         elif type(item) is bool:
             consume(4 if item else 5)
-        elif item is not None and type(item) is not bool:
+        else:
             _fail("plain JSON required; custom readers and callbacks are refused")
 
+    visit(value, 0)
+    return maximum - remaining_bytes
+
+
+def _plain(value, maximum):
+    """Separate report/collection bounds never enlarge common sealed records."""
     try:
-        visit(value, 0)
+        size = _bounded_json_size(value, maximum)
         raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
                          allow_nan=False).encode("utf-8")
     except (TypeError, ValueError, UnicodeError, RecursionError, OverflowError) as error:
@@ -204,7 +208,7 @@ def _plain(value, maximum):
         raise contracts.CorpusContractError("bounded finite UTF8 JSON required") from error
     if len(raw) > maximum:
         _fail("complete JSON byte bound exceeded; no truncation")
-    if len(raw) != maximum - remaining_bytes:
+    if len(raw) != size:
         _fail("incremental JSON byte accounting differs from canonical encoding")
     return raw
 
@@ -223,7 +227,7 @@ def _load(raw, maximum):
 
     try:
         result = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
-        _plain(result, maximum)
+        _bounded_json_size(result, maximum)
     except (ValueError, UnicodeError, RecursionError) as error:
         if isinstance(error, contracts.CorpusContractError):
             raise
@@ -299,10 +303,7 @@ def _inputs(report_bytes, expected_report_pins, replay_inputs, bounds):
             _fail("original report differs from independently expected FULL canonical owner hash")
     contracts.require_sha256(replay["expected_lineage_report_sha256"], "expected lineage report SHA256")
     try:
-        views.validate_parent_text_views(reports["parent_text_views"],
-            reports["parent_text_views"]["selected_rows_report"],
-            expected_report_sha256=pins["parent_text_views"]["canonical_sha256"],
-            **replay["parent_text_views_inputs"])
+        # Each child owner replays the complete independently pinned text views.
         occurrences.validate_cache_parent_occurrences(reports["cache_parent_occurrences"],
             replay["provenance_reports"], replay["lineage_report"], reports["parent_text_views"],
             expected_report_sha256=pins["cache_parent_occurrences"]["canonical_sha256"],
@@ -357,16 +358,7 @@ def _identity(physical, descriptor):
     }
 
 
-def build_parent_occurrence_corpus(report_bytes, *, expected_report_pins, replay_inputs, limits=None):
-    """Replay complete parent/cache/sentence populations and project every role.
-
-    ``report_bytes`` and ``expected_report_pins`` have exactly ``REPORT_KEYS``;
-    each pin is ``{raw_sha256, canonical_sha256}``. Replay inputs have exactly
-    ``REPLAY_FIELDS`` and delegate to the existing fixed owners. Each record and
-    the root manifest retain common 1MiB limits. The detached collection has a
-    separate finite aggregate bound; its source originals remain external.
-    """
-    bounds = _limits(limits)
+def _build_parent_occurrence_bytes(report_bytes, *, expected_report_pins, replay_inputs, bounds):
     reports, replay, report_bindings, owners, producer_pins = _inputs(
         report_bytes, expected_report_pins, replay_inputs, bounds)
     records, refs, seen, count, retained = [], [], set(), Counter(), 0
@@ -573,7 +565,20 @@ def build_parent_occurrence_corpus(report_bytes, *, expected_report_pins, replay
     raw = _plain(bundle, bounds["max_collection_bytes"])
     if _pins(owners) != producer_pins:
         _fail("parent occurrence producers changed during complete projection")
-    return json.loads(raw)
+    return raw
+
+
+def build_parent_occurrence_corpus(report_bytes, *, expected_report_pins, replay_inputs, limits=None):
+    """Replay complete parent/cache/sentence populations and project every role.
+
+    ``report_bytes`` and ``expected_report_pins`` have exactly ``REPORT_KEYS``;
+    each pin is ``{raw_sha256, canonical_sha256}``. Replay inputs have exactly
+    ``REPLAY_FIELDS`` and delegate to the existing fixed owners. Each record and
+    the root manifest retain common 1MiB limits. The detached collection has a
+    separate finite aggregate bound; its source originals remain external.
+    """
+    return json.loads(_build_parent_occurrence_bytes(report_bytes, expected_report_pins=expected_report_pins,
+        replay_inputs=replay_inputs, bounds=_limits(limits)))
 
 
 def validate_parent_occurrence_corpus(bundle, *, report_bytes, expected_report_pins, replay_inputs, limits=None):
@@ -605,9 +610,9 @@ def validate_parent_occurrence_corpus(bundle, *, report_bytes, expected_report_p
         refs.append({"record_cid": cid, "sha256": _sha(canonical_dag_json_bytes(checked))})
     if manifest["record_refs"] != refs:
         _fail("root record population differs in membership, order, or complete record hashes")
-    expected = build_parent_occurrence_corpus(report_bytes, expected_report_pins=expected_report_pins,
-        replay_inputs=replay_inputs, limits=limits)
-    if raw != _plain(expected, bounds["max_collection_bytes"]):
+    expected = _build_parent_occurrence_bytes(report_bytes, expected_report_pins=expected_report_pins,
+        replay_inputs=replay_inputs, bounds=bounds)
+    if raw != expected:
         _fail("parent occurrence corpus differs from complete independent regeneration")
     return detached
 

@@ -1511,7 +1511,7 @@ def _reviewed_mixed_preservation_operation(graph, admission, args, kwargs, *, ex
     detached, commitment = admission_owner.norm._snapshot(original)
     offered_commitment = None
     if offered is not None:
-        _, offered_commitment = admission_owner.norm._snapshot(_reviewed_preservation_offered(offered))
+        offered_commitment = admission_owner.norm._parent_review_fingerprint(_reviewed_preservation_offered(offered))
     baseline_pins = _reviewed_preservation_pins(owners)
     signature = inspect.signature(admission_owner.assess_reviewed_norm_admission_v3)
     bound = signature.bind(*detached["args"], **detached["kwargs"])
@@ -1526,8 +1526,8 @@ def _reviewed_mixed_preservation_operation(graph, admission, args, kwargs, *, ex
     checked_graph = validate_graph(detached["graph"], detached["admission"], *detached["args"],
         expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
         **graph_options)
-    if (admission_owner.norm._snapshot(original)[1] != commitment
-            or admission_owner.norm._snapshot(detached)[1] != commitment):
+    if (admission_owner.norm._parent_review_fingerprint(original) != commitment
+            or admission_owner.norm._parent_review_fingerprint(detached) != commitment):
         _fail("mixed preservation inputs changed during complete reviewed graph replay")
     pins = baseline_pins
     project_options = {}
@@ -1544,13 +1544,13 @@ def _reviewed_mixed_preservation_operation(graph, admission, args, kwargs, *, ex
         owners, pins, commitment, expected_graph_sha256, expected_admission_sha256, toolchain, **project_options)
     if offered is not None and result != offered:
         _fail("mixed reviewed preservation differs from complete current regeneration")
-    if (admission_owner.norm._snapshot(original)[1] != commitment
-            or admission_owner.norm._snapshot(detached)[1] != commitment
+    if (admission_owner.norm._parent_review_fingerprint(original) != commitment
+            or admission_owner.norm._parent_review_fingerprint(detached) != commitment
             or _reviewed_preservation_pins(owners) != baseline_pins
             or (source_bound and (graph_owner.norm_definition_graph_sha256(checked_graph) != expected_graph_sha256
                 or _reviewed_bound_preservation_pins(baseline_pins, checked_graph) != pins))
-            or (offered is not None and admission_owner.norm._snapshot(
-                _reviewed_preservation_offered(offered))[1] != offered_commitment)):
+            or (offered is not None and admission_owner.norm._parent_review_fingerprint(
+                _reviewed_preservation_offered(offered)) != offered_commitment)):
         _fail("mixed preservation inputs, project or producer changed during operation")
     _reviewed_source_use_profile(instance_identity_profile, version=3)
     _reviewed_mixed_preservation_policy()
@@ -2234,7 +2234,8 @@ def _reviewed_definition_realization_callbacks(owners, *, definition_application
         _reviewed_mixed_preservation_project, _reviewed_preservation_units, _reviewed_preservation_pins,
         _reviewed_preservation_offered, reviewed_preservation_corpus_sha256, canonical_dag_json_bytes,
         _reviewed_mixed_preservation_owners, _sha, _fail, ReviewedPreservationCorpusPreparation,
-        owners[1].norm._snapshot, contracts.require_sha256, contracts.load_record_bytes,
+        owners[1].norm._snapshot, owners[1].norm._parent_review_fingerprint,
+        contracts.require_sha256, contracts.load_record_bytes,
         contracts.seal_record, native._relational_source_syntax, native._string, native._lean_list, native._need,
         owners[0].validate_reviewed_norm_graph_v3, owners[1].assess_reviewed_norm_admission_v3)
     if source_bound:
