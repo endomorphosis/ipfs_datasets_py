@@ -474,6 +474,59 @@ def _reviewed_config(torch, *, _admission_version="v2", **values):
     return result
 
 
+def _validate_reviewed_mask_grid(handoff, endpoints, positive, negative):
+    """Check saved objective cells against their ordered relation witnesses."""
+    for name, mask in (("objective_positive_mask", positive),
+                       ("objective_permitted_negative_mask", negative)):
+        _require(handoff.get(name + "_sha256") == checkpoint_digest(mask),
+                 "reviewed relation mask digest differs")
+
+    lane_ids = {}
+    for name, lane in endpoints.items():
+        _require(all(type(row) is dict and type(row.get("id")) is str and row["id"] for row in lane),
+                 "reviewed pair endpoints require declared IDs")
+        lane_ids[name] = [row["id"] for row in lane]
+        _require(len(set(lane_ids[name])) == len(lane), "duplicate reviewed mask endpoint ID")
+
+    relation_masks = {
+        "corresponding": (True, False),
+        "equivalent": (True, False),
+        "incompatible": (False, True),
+        "unknown": (False, False),
+        "analogy": (False, False),
+    }
+    pairs = handoff.get("pair_rows")
+    width = len(positive[0])
+    _require(type(pairs) is list and len(pairs) == len(positive) * width,
+             "complete reviewed pair rows required for the ordered mask grid")
+    relation_counts = dict.fromkeys(relation_masks, 0)
+    for index, pair in enumerate(pairs):
+        i, j = divmod(index, width)
+        _require(type(pair) is dict and pair.get("left_id") == lane_ids["source"][i]
+                 and pair.get("right_id") == lane_ids["formal"][j],
+                 "reviewed pair endpoints differ from the ordered mask grid")
+        relation = pair.get("relation")
+        _require(type(relation) is str and relation in relation_masks, "invalid saved reviewed pair label")
+        label = relation_masks[relation]
+        _require((positive[i][j], negative[i][j]) == label
+                 and pair.get("objective_positive") is label[0]
+                 and pair.get("objective_permitted_negative") is label[1],
+                 "mask cell differs from its reviewed pair label")
+        relation_counts[relation] += 1
+
+    counts = {
+        "pair_count": len(pairs),
+        "objective_positive_pair_count": relation_counts["corresponding"] + relation_counts["equivalent"],
+        "objective_permitted_negative_pair_count": relation_counts["incompatible"],
+        "unknown_pair_count": relation_counts["unknown"],
+        "analogy_retrieval_only_pair_count": relation_counts["analogy"],
+        "row_positive_counts": [sum(row) for row in positive],
+        "column_positive_counts": [sum(column) for column in zip(*positive, strict=True)],
+    }
+    _require(_raw({key: handoff.get(key) for key in counts}) == _raw(counts),
+             "saved reviewed relation counts differ from the ordered mask grid")
+
+
 def _reviewed_arrays(handoff, *, _admission_version="v2"):
     """Check a numerical asset's internal layout, without granting review authority."""
     _, owner, declarations, admission = _reviewed_owners(_admission_version)
@@ -513,13 +566,14 @@ def _reviewed_arrays(handoff, *, _admission_version="v2"):
     _require(all(any(row) for row in positive)
              and all(any(positive[i][j] for i in range(len(source))) for j in range(len(formal))),
              "reviewed rows and columns require positive coverage")
+    endpoints = {name: handoff.get(name + "_endpoints") for name in ("source", "formal")}
+    _require(all(type(endpoints[name]) is list and len(endpoints[name]) == len(values)
+                 for name, values in (("source", source), ("formal", formal))),
+             "complete reviewed mask endpoint populations required")
+    _validate_reviewed_mask_grid(handoff, endpoints, positive, negative)
     if _admission_version == "v4":
         _require(handoff.get("endpoint_admission_version") == "v3",
                  "reviewed V4 handoff endpoint admission domain differs")
-        endpoints = {name: handoff.get(name + "_endpoints") for name in ("source", "formal")}
-        _require(all(type(endpoints[name]) is list and len(endpoints[name]) == len(values)
-                     for name, values in (("source", source), ("formal", formal))),
-                 "complete reviewed V4 context endpoint populations required")
         context_validator = getattr(declarations, "_reviewed_context_set_sha256", None)
         _require(callable(context_validator), "canonical reviewed V4 context-set validator required")
         context_sha256 = context_validator(handoff.get("context_set"), endpoints)

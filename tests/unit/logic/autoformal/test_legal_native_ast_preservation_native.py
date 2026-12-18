@@ -1167,6 +1167,9 @@ def test_installed_lean_counted_preservation(counted_base, tmp_path):
     assert receipt["counted_boundary_counterexamples_checked"] is True
     assert receipt["native_ast_value_preservation_proved"] is False
     assert receipt["native_TDFOL_route_used"] is False
+    assert_installed_counted_collision_mutation_fails(
+        preparation, executable, binaries, tmp_path / "installed-counted-pair-negative",
+    )
 
 
 def test_installed_lean_legacy_unary_preservation(base, tmp_path):
@@ -1636,21 +1639,7 @@ def assert_installed_mixed_native(receipt, preparation, executable, binaries, ou
     assert json.loads((output / "build-receipt.json").read_bytes()) == receipt
 
 
-def assert_installed_mixed_role_order_mutation_fails(preparation, executable, binaries, evidence_path):
-    """Isolate the Lean witness check from the normal pre-execution replay guard."""
-    files = dict(preparation.files)
-    instance = meta(preparation)["expected_modules"][2].replace(".", "/") + ".lean"
-    original = files[instance]
-    original_roles = '⟨"Action", ["actor", "recipient", "event", "moment"]⟩'
-    swapped_roles = '⟨"Action", ["recipient", "actor", "event", "moment"]⟩'
-    ledger = next(line for line in original.splitlines()
-                  if line.startswith("noncomputable def mixedArgumentRoles :"))
-    assert ledger.count(original_roles) == 1
-    files[instance] = original.replace(ledger, ledger.replace(original_roles, swapped_roles), 1)
-    assert files[instance] != original
-    proof_line = next(index + 1 for index, line in enumerate(original.splitlines(), 1)
-                      if line.startswith("theorem mixed_typed_value_exact "))
-    assert original.splitlines()[proof_line - 1].strip() == "rfl"
+def _run_installed_preservation_mutation(files, instance, executable, binaries):
     command = (str(executable), "--offline", "--no-cache", "build", "legal")
     run = process.BoundedToolRunner().run(process.ToolRunRequest(
         argv=command, input_files=files, output_paths=(instance,),
@@ -1672,6 +1661,96 @@ def assert_installed_mixed_role_order_mutation_fails(preparation, executable, bi
     assert run.native_lifecycle.cleanup_confirmed
     assert native._binary_recheck(binaries)
     assert run.output_files == {instance: files[instance].encode("utf-8")}
+    return run, diagnostics
+
+
+def assert_installed_counted_collision_mutation_fails(preparation, executable, binaries, output):
+    """Keep the checked AST and remove one pair from the independent lowering."""
+    files = dict(preparation.files)
+    module = meta(preparation)["expected_modules"][2]
+    instance = module.replace(".", "/") + ".lean"
+    original = files[instance]
+    lowering, separator, remainder = original.partition("\n\ndef actualTypedValue")
+    assert separator and "def countedAtMostThree " in lowering
+    complete_pair = "x0 = x1 ∨ x0 = x2"
+    repeated_pair = "x0 = x2 ∨ x0 = x2"
+    assert lowering.count(complete_pair) == 1
+    mutated = lowering.replace(complete_pair, repeated_pair, 1) + separator + remainder
+
+    # The tuple (0, 0, 1, 2) collides only at the omitted (x0, x1) pair.
+    # The original AST holds for every four-object tuple over Fin 3.
+    countermodel = """theorem absent_pair_countermodel : ¬ countedAtMostThree threeObjectMembers := by
+  intro bound
+  let a : Fin 3 := ⟨0, Nat.le.step (Nat.le.step Nat.le.refl)⟩
+  let b : Fin 3 := ⟨1, Nat.le.step Nat.le.refl⟩
+  let c : Fin 3 := ⟨2, Nat.le.refl⟩
+  have bad := bound () () a a b c
+    ⟨⟨⟨True.intro, True.intro⟩, True.intro⟩, True.intro⟩
+  have neq01 (h : a = b) : False := Nat.noConfusion (congrArg Fin.val h)
+  have neq02 (h : a = c) : False := Nat.noConfusion (congrArg Fin.val h)
+  have neq12 (h : b = c) : False :=
+    Nat.noConfusion (Nat.succ.inj (congrArg Fin.val h))
+  exact Or.elim bad
+    (fun left5 => Or.elim left5
+      (fun left4 => Or.elim left4
+        (fun left3 => Or.elim left3 (fun left2 => Or.elim left2 neq01 neq01) neq02)
+        neq01)
+      neq02)
+    neq12
+#print axioms absent_pair_countermodel
+"""
+    end = f"end {module}\n"
+    assert mutated.endswith(end)
+    files[instance] = mutated.removesuffix(end) + countermodel + end
+    lines = original.splitlines()
+    proof_line = lines.index("  exact Iff.intro (fun h => h) (fun h => h)") + 1
+    corollary_line = next(index for index, line in enumerate(lines, 1)
+                          if line.startswith("  And.intro countedFourObjectsViolateCapThree "))
+    run, diagnostics = _run_installed_preservation_mutation(files, instance, executable, binaries)
+
+    output.mkdir()
+    (output / "mutated-input.lean").write_bytes(run.output_files[instance])
+    stdout = run.stdout.encode()
+    stderr = run.stderr.encode()
+    (output / "stdout.txt").write_bytes(stdout)
+    (output / "stderr.txt").write_bytes(stderr)
+    assert len(diagnostics) == 3
+    assert all(line.startswith(f"error: {instance}:{proof_line}:") and "Type mismatch" in line
+               for line in diagnostics[:2])
+    assert diagnostics[2].startswith(f"error: {instance}:{corollary_line}:")
+    assert "Application type mismatch" in diagnostics[2]
+    report = f"'{module}.absent_pair_countermodel' does not depend on any axioms"
+    report_line = files[instance].splitlines().index("#print axioms absent_pair_countermodel") + 1
+    reports = [line for line in run.stdout.splitlines() if "absent_pair_countermodel" in line]
+    assert len(reports) == 1 and reports[0].startswith(f"info: {instance}:{report_line}:")
+    assert reports[0].endswith(report)
+    (output / "observation.json").write_bytes(canonical({
+        "original_preparation_sha256": preparer.preparation_sha256(preparation),
+        "mutated_file": instance, "mutated_file_sha256": sha(run.output_files[instance]),
+        "theorem": "counted_denotation_matches_lowering", "diagnostics": diagnostics,
+        "countermodel_axiom_report": reports[0],
+        "stdout_sha256": sha(stdout), "stderr_sha256": sha(stderr),
+        "binary_sha256": binaries, "returncode": run.returncode,
+        "native_lifecycle": run.native_lifecycle.to_dict(),
+    }))
+
+
+def assert_installed_mixed_role_order_mutation_fails(preparation, executable, binaries, evidence_path):
+    """Isolate the Lean witness check from the normal pre-execution replay guard."""
+    files = dict(preparation.files)
+    instance = meta(preparation)["expected_modules"][2].replace(".", "/") + ".lean"
+    original = files[instance]
+    original_roles = '⟨"Action", ["actor", "recipient", "event", "moment"]⟩'
+    swapped_roles = '⟨"Action", ["recipient", "actor", "event", "moment"]⟩'
+    ledger = next(line for line in original.splitlines()
+                  if line.startswith("noncomputable def mixedArgumentRoles :"))
+    assert ledger.count(original_roles) == 1
+    files[instance] = original.replace(ledger, ledger.replace(original_roles, swapped_roles), 1)
+    assert files[instance] != original
+    proof_line = next(index + 1 for index, line in enumerate(original.splitlines(), 1)
+                      if line.startswith("theorem mixed_typed_value_exact "))
+    assert original.splitlines()[proof_line - 1].strip() == "rfl"
+    run, diagnostics = _run_installed_preservation_mutation(files, instance, executable, binaries)
     assert len(diagnostics) == 1 and diagnostics[0].startswith(f"error: {instance}:{proof_line}:")
     assert "rfl" in diagnostics[0]
     evidence_path.write_bytes(canonical({

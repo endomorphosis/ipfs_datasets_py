@@ -1458,6 +1458,27 @@ def test_saved_reviewed_training_recall_excludes_positive_only_anchors(reviewed_
     assert result["heldout_evaluation_performed"] is result["model_executed"] is False
 
 
+def test_saved_reviewed_training_recall_cannot_count_analogy_as_separation(reviewed_training_separation_inputs):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+
+    original_report, original_handoff, digest = reviewed_training_separation_inputs
+    report, handoff = deepcopy(original_report), deepcopy(original_handoff)
+    index, = [i for i, row in enumerate(handoff["pair_rows"]) if row["relation"] == "analogy"]
+    i, j = divmod(index, handoff["formal_row_count"])
+    negative = handoff["objective_permitted_negative_mask"]
+    negative[i][j] = handoff["pair_rows"][index]["objective_permitted_negative"] = True
+    handoff["objective_permitted_negative_pair_count"] += 1
+    handoff["objective_permitted_negative_mask_sha256"] = digest(negative)
+    handoff.pop("content_sha256")
+    handoff["content_sha256"] = admission.norm_content_adjudication_sha256(handoff)
+    report["handoff_content_sha256"] = handoff["content_sha256"]
+    report["training_handoff_sha256"] = digest(handoff)
+    with pytest.raises(ValueError, match="mask cell differs from its reviewed pair label"):
+        owner.evaluate_reviewed_training_separation(report, handoff,
+            expected_training_report_sha256=digest(report), expected_training_handoff_sha256=digest(handoff))
+
+
 @pytest.mark.parametrize("version", ("v3", "v4"))
 def test_reviewed_training_separation_replays_current_mask_domains(version):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner

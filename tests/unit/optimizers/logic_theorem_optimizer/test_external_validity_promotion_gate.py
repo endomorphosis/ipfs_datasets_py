@@ -788,6 +788,7 @@ def test_compiler_checks_extra_populations_against_the_replayed_report():
     ("detail.expected_ir_families.required", []),
     ("detail.expected_ir_families.missing_required", ["deontic"]),
     ("detail.expected_ir_families.acceptable_alternative_hits", {"deontic": "kg"}),
+    ("detail.prediction_disposition", {"status": "decoded", "outcome": "abstained"}),
     ("scores.proof_obligations", 0.5),
     ("scores.semantic_equivalence", 0.5),
     ("scores.citations", True),

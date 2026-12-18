@@ -1033,6 +1033,14 @@ still blocks promotion. A lower semantic score, missing proof label or
 conflicting citation anchor blocks even when the stated totals agree.
 The gate preserves the reported counts and lists the inconsistent IDs.
 
+When a prediction reports its generation disposition, external scoring
+requires a complete outcome and a complete or decoded status for the
+fields supplied. Abstentions, incomplete outputs and conflicting
+completion fields stay in the selected denominator with zero credit.
+The saved packet result carries those observations for the promotion
+gate to check. Legacy predictions without these fields retain their
+existing evidence requirements.
+
 For exact result replay, call `report.promotion_selection()` on the original
 trusted evaluation and keep its return value independently. Supply that
 value as `expected_external_benchmark` to the gate. Its optional

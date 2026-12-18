@@ -20,6 +20,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_bench
     LegalIRExternalBenchmarkError,
     LegalIRExternalBenchmarkPolicyError,
     evaluate_external_legal_expert_benchmark,
+    external_benchmark_acceptance_consistent,
     external_benchmark_split_manifest,
     load_external_expert_benchmark_packets,
     require_external_benchmark_evaluation_only,
@@ -66,6 +67,44 @@ def test_fixture_loads_versioned_external_expert_packets() -> None:
         packets[0].digest
         == ExternalLegalExpertBenchmarkPacket.from_mapping(packets[0].to_dict()).digest
     )
+
+
+@pytest.mark.parametrize(("disposition", "complete"), [
+    pytest.param({}, True, id="legacy-omission"),
+    pytest.param({"outcome": "complete", "status": "decoded"}, True, id="matched-completion"),
+    pytest.param({"status": "abstained"}, False, id="decoder-abstention"),
+    pytest.param({"outcome": "incomplete"}, False, id="incomplete"),
+    pytest.param({"outcome": "unsupported"}, False, id="unsupported"),
+    pytest.param({"outcome": "invalid"}, False, id="invalid"),
+    pytest.param({"outcome": "error"}, False, id="error"),
+    pytest.param({"outcome": "abstained", "status": "decoded"}, False, id="conflicting-aliases"),
+    pytest.param({"outcome": True}, False, id="nontext-outcome"),
+])
+def test_external_validity_preserves_the_reported_generation_disposition(disposition, complete):
+    selected, control = _packets()
+    prediction = {**_prediction(selected), **disposition}
+    report = evaluate_external_legal_expert_benchmark([selected, control], [prediction, _prediction(control)])
+    row, retained = report.packet_results
+
+    assert row.accepted is complete
+    assert retained.accepted
+    assert report.to_dict()["external_validity"]["packet_count"] == 2
+    assert report.external_validity_score == (1.0 if complete else 0.5)
+    if disposition:
+        assert row.detail["prediction_disposition"] == disposition
+    if not complete:
+        assert row.block_reasons == ("prediction_not_complete",)
+        assert all(value == 0.0 for value in row.scores.values())
+
+
+def test_external_acceptance_rejects_retained_noncomplete_generation_evidence():
+    packet = _packets()[0]
+    report = evaluate_external_legal_expert_benchmark([packet], [_prediction(packet)])
+    row = report.packet_results[0].to_dict()
+    assert external_benchmark_acceptance_consistent(row)
+
+    row["detail"]["prediction_disposition"] = {"outcome": "abstained"}
+    assert not external_benchmark_acceptance_consistent(row)
 
 
 @pytest.mark.parametrize("alias", ["ir_families", "families", "view_families", "expected_ir_families"])

@@ -51,6 +51,14 @@ _ADJUDICATION_STATUSES: Final = frozenset(
     {"accepted", "adjudicated", "expert_authored", "reviewed"}
 )
 _TRAINING_BLOCKED_OPERATIONS: Final = frozenset({TRAINING_OPERATION, HPARAM_SELECTION_OPERATION})
+_COMPLETED_PREDICTION_DISPOSITIONS: Final = {
+    "outcome": frozenset({"complete"}),
+    "status": frozenset({"complete", "decoded"}),
+}
+_EXTERNAL_SCORE_NAMES: Final = frozenset({
+    "citations", "decompiler_expectations", "expected_ir_families",
+    "proof_obligations", "semantic_equivalence",
+})
 _CITATION_PROVENANCE_FIELDS: Final = {
     "source_id": ("source_id", "source_document_id"),
     "jurisdiction": ("jurisdiction",),
@@ -814,6 +822,14 @@ def _prediction_mapping(
     return result
 
 
+def _prediction_completed(disposition: Any) -> bool:
+    return isinstance(disposition, Mapping) and bool(disposition) and all(
+        type(field) is str and field in _COMPLETED_PREDICTION_DISPOSITIONS
+        and type(value) is str and value in _COMPLETED_PREDICTION_DISPOSITIONS[field]
+        for field, value in disposition.items()
+    )
+
+
 def _evaluate_packet(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any],
@@ -823,6 +839,18 @@ def _evaluate_packet(
     ):
         raise LegalIRExternalBenchmarkError(
             "prediction packet digest does not match the selected benchmark packet"
+        )
+
+    disposition = {
+        field: prediction[field] for field in _COMPLETED_PREDICTION_DISPOSITIONS if field in prediction
+    }
+    if disposition and not _prediction_completed(disposition):
+        return ExternalBenchmarkPacketResult(
+            packet_id=packet.packet_id,
+            accepted=False,
+            scores=dict.fromkeys(_EXTERNAL_SCORE_NAMES, 0.0),
+            block_reasons=("prediction_not_complete",),
+            detail={"prediction_disposition": disposition},
         )
 
     primary_ir, alternate_ir = prediction.get("candidate_ir"), prediction.get("predicted_ir")
@@ -858,6 +886,7 @@ def _evaluate_packet(
         scores=scores,
         block_reasons=block_reasons,
         detail={
+            **({"prediction_disposition": disposition} if disposition else {}),
             "acceptable_ambiguity": packet.acceptable_ambiguity,
             "citations": citation_detail,
             "decompiler_expectations": decompiler_detail,
@@ -1325,12 +1354,13 @@ def external_benchmark_acceptance_consistent(row: Mapping[str, Any]) -> bool:
     report alone cannot authenticate an original prediction or check a proof.
     """
     scores = _mapping(row.get("scores"))
-    domains = {"citations", "decompiler_expectations", "expected_ir_families", "proof_obligations", "semantic_equivalence"}
     if (row.get("accepted") is not True or row.get("status") != "accepted"
-            or row.get("block_reasons") != [] or set(scores) != domains
+            or row.get("block_reasons") != [] or set(scores) != _EXTERNAL_SCORE_NAMES
             or not _full_score(row.get("minimum_score")) or not all(map(_full_score, scores.values()))):
         return False
     detail = _mapping(row.get("detail"))
+    if "prediction_disposition" in detail and not _prediction_completed(detail["prediction_disposition"]):
+        return False
     proof = _mapping(detail.get("proof_obligations"))
     reading = _mapping(detail.get("decompiler_expectations"))
     if (not _complete_matches(proof) or len(set(proof["required"])) != len(proof["required"])

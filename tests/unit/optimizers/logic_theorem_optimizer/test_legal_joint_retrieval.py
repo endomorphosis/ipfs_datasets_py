@@ -366,6 +366,38 @@ def test_reviewed_checkpoint_save_load_preserves_historical_asset_not_current_pe
         retrieval.LegalJointRetriever(rows(), checkpoint)
 
 
+@pytest.mark.parametrize(("damage", "message"), [
+    ("unknown-negative", "mask cell differs from its reviewed pair label"),
+    ("unmatched-mask-digest", "reviewed relation mask digest differs"),
+    ("swapped-pairs", "reviewed pair endpoints differ from the ordered mask grid"),
+])
+def test_resealed_reviewed_checkpoint_preserves_the_saved_pair_grid(reviewed_trained, tmp_path, damage, message):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
+
+    checkpoint = copy.deepcopy(reviewed_trained["checkpoint"])
+    handoff = checkpoint["training_handoff"]
+    if damage == "unknown-negative":
+        index, = [index for index, pair in enumerate(handoff["pair_rows"]) if pair["relation"] == "unknown"]
+        i, j = divmod(index, handoff["formal_row_count"])
+        negative = handoff["objective_permitted_negative_mask"]
+        negative[i][j] = handoff["pair_rows"][index]["objective_permitted_negative"] = True
+        handoff["objective_permitted_negative_pair_count"] += 1
+        handoff["objective_permitted_negative_mask_sha256"] = retrieval.checkpoint_digest(negative)
+    elif damage == "unmatched-mask-digest":
+        handoff["objective_permitted_negative_mask_sha256"] = "f" * 64
+    else:
+        pairs = handoff["pair_rows"]
+        pairs[0], pairs[1] = pairs[1], pairs[0]
+    handoff.pop("content_sha256")
+    handoff["content_sha256"] = admission.norm_content_adjudication_sha256(handoff)
+    checkpoint["training_handoff_sha256"] = retrieval.checkpoint_digest(handoff)
+    raw = retrieval._raw(checkpoint) + b"\n"
+    path = tmp_path / "resealed.json"
+    path.write_bytes(raw)
+    with pytest.raises(ValueError, match=message):
+        retrieval.load_checkpoint(path, expected_sha256=hashlib.sha256(raw).hexdigest())
+
+
 def test_reviewed_training_keeps_legacy_asset_isolated_without_claiming_retention(
         trained, reviewed_fixture_owner, reviewed_case):
     checkpoint = copy.deepcopy(trained["checkpoint"])
@@ -1047,7 +1079,14 @@ def test_reviewed_v4_array_layout_reuses_canonical_context_guard_without_authori
         objective_permitted_negative_mask=[[False]], context_set=context_set,
         context_set_sha256=retrieval.checkpoint_digest(context_set),
         legal_applicability_verified=False, controlling_authority=False,
-        source_endpoints=endpoints["source"], formal_endpoints=endpoints["formal"])
+        source_endpoints=endpoints["source"], formal_endpoints=endpoints["formal"],
+        objective_positive_mask_sha256=retrieval.checkpoint_digest([[True]]),
+        objective_permitted_negative_mask_sha256=retrieval.checkpoint_digest([[False]]),
+        pair_rows=[{"left_id": "fixture:source", "right_id": "fixture:formal", "relation": "corresponding",
+                    "objective_positive": True, "objective_permitted_negative": False}],
+        pair_count=1, objective_positive_pair_count=1, objective_permitted_negative_pair_count=0,
+        unknown_pair_count=0, analogy_retrieval_only_pair_count=0,
+        row_positive_counts=[1], column_positive_counts=[1])
 
     def seal(value):
         value["content_sha256"] = retrieval.checkpoint_digest({k: v for k, v in value.items() if k != "content_sha256"})

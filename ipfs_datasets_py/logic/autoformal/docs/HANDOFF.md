@@ -11896,6 +11896,8 @@ select the same typed corpus rows after the original Parquet files are
 removed. The evaluator replays the archive at both scoring boundaries.
 The archive selection stays outside the producer's arguments.
 
+Reviewed retrieval checkpoint loading and saved separating-anchor recall verify each objective cell against its ordered endpoint pair and recorded relationship. Unknown and analogy cells stay outside both masks. The loader also verifies the recorded mask digests and counts. Later eligibility requires fresh reviewed replay.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -11914,6 +11916,14 @@ proof and release decisions.
 The installed mixed-sort preservation test swaps two same-sort role labels
 in a separate Lean source witness. The original project closes five checks
 without axioms. Lean refuses the mutated witness at the typed-value equality.
+
+The installed cap-three preservation test checks the original typed AST
+and its finite boundary witnesses. It then replaces the first collision
+pair with a duplicate in an isolated copy of the Lean lowering.
+Lean rejects the resulting denotation equivalence and checks an axiom-free
+countermodel on the fictional tuple `(0, 0, 1, 2)` over `Fin 3`.
+The successful preservation receipt and the mutation diagnostics are
+retained separately.
 
 Proof-feedback V3 requires the candidate to preserve each parent success
 on the same validation case and protected metric before TRAIN exactness
