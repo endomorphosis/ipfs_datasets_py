@@ -9569,6 +9569,22 @@ and swapped receipts, nonempty axiom reports and unsuccessful JUnit cases.
 These results cover the installed local toolchain and fictional fixtures.
 The real Title 10 component still awaits independent signed reviews.
 
+### Score reviewed dependencies alongside controlled prose
+
+The relational text scorer now compares supplied interpretation identities and
+ordered versioned cross-references independently of prose, the typed tree and
+original UTF-8. A changed dependency revision, digest or order stays visible
+even when the reconstructed tree is identical. The renderer and inverse
+continue to receive only their existing typed or prose input. Optional
+dependency observations retain the distinction between omission and explicit
+null. The existing pinned governing-field comparator keeps its source
+identity and its original report shape.
+
+The scorer and relational reconstruction suites passed 399 local cases.
+Twelve new or extended controls failed before the change. The result records
+agreement of supplied observations and leaves statutory review, applicability
+and proof authority with their existing owners.
+
 ### Recheck live proof selection after waiting for an existing computation
 
 Both verification caches now resolve the current entry when a caller wakes

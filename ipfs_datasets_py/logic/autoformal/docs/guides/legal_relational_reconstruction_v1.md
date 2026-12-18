@@ -64,6 +64,14 @@ Use `compare_relational_governing_fields_v1` to compare independently supplied `
 
 A field omitted on both sides receives a null measurement. A field omitted on one side disagrees with an authored null, empty value, or complete value on the other. Complete field payloads, ordered definition-use rows and paths, and competing or unresolved declarations remain visible. An exact match records agreement of the supplied data and carries no applicability, governing-use, or source verification authority.
 
+The text scorer also accepts `interpretation_id` and ordered
+`cross_references` in those same projections. It reports separate exact
+measurements for fields supplied on either side. A changed dependency
+version, digest or order can therefore disagree even when the typed AST,
+prose and original UTF-8 all match. Missing, null and empty observations
+remain distinct. These optional observations stay outside the renderer and
+inverse. Existing context and definition-use reports keep their shape.
+
 ## Native qualification and retained declarations
 
 The final native qualification passed **187 unique cases** with no failures, errors or skips: 84 new reconstruction cases, all 70 relational cases and all 33 shared-algebra cases. Collection, successful calls and JUnit identities agree. The request froze 240 source pins; 89 product origins executed checked buffers. Its receipt records 4.84 seconds. The ten legacy preflight inputs/assertions are unchanged; explicit descriptive parameter IDs keep the oversized byte-bound input from producing a 524 KB JUnit name.
