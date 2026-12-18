@@ -14,7 +14,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +35,7 @@ from .legal_ir_eval_splits import (
 )
 from .legal_ir_family_evaluator import canonical_legal_ir_evaluation_family
 from .legal_ir_semantic_metrics import (
+    LEGACY_REPORTED_SURFACE_PROFILE,
     PROOF_OBLIGATION_DELTA,
     SEMANTIC_EQUIVALENCE_METRICS,
     evaluate_legal_ir_semantic_equivalence,
@@ -178,6 +179,16 @@ def _citation_identity(value: str) -> str:
 
 def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
+
+
+def _requirement_rows(packet: Mapping[str, Any], field: str) -> Iterator[Mapping[str, Any]]:
+    rows = packet.get(field, ())
+    if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes, bytearray)):
+        raise LegalIRExternalBenchmarkError(f"{field} must be a sequence of objects")
+    for index, row in enumerate(rows):
+        if not isinstance(row, Mapping):
+            raise LegalIRExternalBenchmarkError(f"{field}[{index}] must be an object")
+        yield row
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,13 +341,11 @@ class ExternalLegalExpertBenchmarkPacket:
     ) -> "ExternalLegalExpertBenchmarkPacket":
         citations = tuple(
             ExternalBenchmarkCitation.from_mapping(item)
-            for item in value.get("citations", ())
-            if isinstance(item, Mapping)
+            for item in _requirement_rows(value, "citations")
         )
         obligations = tuple(
             ProofObligationExpectation.from_mapping(item)
-            for item in value.get("proof_obligations", ())
-            if isinstance(item, Mapping)
+            for item in _requirement_rows(value, "proof_obligations")
         )
         packet = cls(
             packet_id=_string(value.get("packet_id") or value.get("id")),
@@ -1261,7 +1270,8 @@ def _accepted_semantics_match(semantic: Mapping[str, Any], family: str) -> bool:
     coverage = _mapping(observed.get("raw_input_coverage"))
     inverse = _mapping(observed.get("round_trip_evidence"))
     scenarios = _mapping(observed.get("counterexample_collections_reported"))
-    if (coverage.get("profile") != "legacy-reported-surfaces/v1"
+    # The earlier profile could collapse repeated unconditional obligations.
+    if (coverage.get("profile") != LEGACY_REPORTED_SURFACE_PROFILE
             or coverage.get("reference_unsupported_paths") != [] or coverage.get("candidate_unsupported_paths") != []
             or coverage.get("canonical_typed_ir_validated") is not False
             or coverage.get("legal_source_correspondence_verified") is not False

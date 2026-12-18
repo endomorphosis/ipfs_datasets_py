@@ -764,6 +764,8 @@ def test_compiler_checks_extra_populations_against_the_replayed_report():
     ("detail.semantic_equivalence.detail.proof_obligation_counts.candidate", 3),
     ("detail.semantic_equivalence.detail.temporal_window_signature_sizes.candidate", True),
     ("detail.semantic_equivalence.detail.raw_input_coverage.candidate_unsupported_paths", ["/rules/0"]),
+    ("detail.semantic_equivalence.detail.raw_input_coverage.profile", "legacy-reported-surfaces/v1"),
+    ("detail.semantic_equivalence.detail.raw_input_coverage.profile", "unrecognized-profile"),
     ("detail.semantic_equivalence.detail.raw_input_coverage.canonical_typed_ir_validated", True),
     ("detail.semantic_equivalence.detail.raw_input_coverage.legal_source_correspondence_verified", True),
     ("detail.semantic_equivalence.detail.round_trip_evidence.authority", "independent"),

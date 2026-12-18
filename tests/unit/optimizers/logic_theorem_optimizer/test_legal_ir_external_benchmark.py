@@ -606,6 +606,32 @@ def test_benchmark_packet_intake_refuses_inconsistent_declared_digest(mutation) 
         ExternalLegalExpertBenchmarkPacket.from_mapping(payload)
 
 
+@pytest.mark.parametrize("field", ["citations", "proof_obligations"])
+@pytest.mark.parametrize("pinned", [False, True], ids=["legacy", "pinned"])
+@pytest.mark.parametrize("invalid_row", [None, "unparsed requirement"], ids=["null", "text"])
+def test_benchmark_packet_intake_refuses_malformed_requirement_rows(field, pinned, invalid_row):
+    packet = _packets()[0]
+    payload = packet.to_dict(include_digest=pinned)
+    row_index = len(payload[field])
+    payload[field].append(invalid_row)
+
+    with pytest.raises(LegalIRExternalBenchmarkError, match=rf"{field}\[{row_index}\].*object"):
+        ExternalLegalExpertBenchmarkPacket.from_mapping(payload)
+
+
+@pytest.mark.parametrize("field", ["citations", "proof_obligations"])
+def test_benchmark_jsonl_loader_reports_malformed_requirement_collection(tmp_path, field):
+    import json
+
+    original = _packets()[0].to_dict()
+    invalid = {**original, field: None}
+    fixture = tmp_path / "benchmarks.jsonl"
+    fixture.write_text(json.dumps(original) + "\n" + json.dumps(invalid) + "\n", encoding="utf-8")
+
+    with pytest.raises(LegalIRExternalBenchmarkError, match=rf"benchmarks[.]jsonl:2: .*{field}.*sequence"):
+        load_external_expert_benchmark_packets(fixture)
+
+
 def test_benchmark_packet_digest_binds_canonical_loaded_revision(tmp_path) -> None:
     import json
     from dataclasses import replace

@@ -78,6 +78,7 @@ def test_structural_success_never_claims_review_truth_or_training_qualification(
     before = deepcopy(fixture)
     result = validate(fixture)
     assert result["status"] == "structurally_valid_pending_external_verification"
+    assert result["source_character_offsets_verified"] is True
     for key in ("reviewer_identity_verified", "reviewer_independence_verified", "review_receipt_authenticity_verified",
                 "semantic_correctness_verified", "family_compliance_verified", "lake_build_executed", "training_qualified", "admitted"):
         assert result[key] is False
@@ -168,6 +169,38 @@ def test_negative_and_pending_decisions_are_retained_without_context(fixture, de
     fixture[2]["adjudication"].update(decision=decision, eligible_use=use, accepted_interpretation_ids=[])
     result = admission.validate_submission(fixture[0], packet_receipt=fixture[1], submission=fixture[2])
     assert result["declared_adjudication"] == decision and result["training_qualified"] is False
+    assert result["source_character_offsets_verified"] is False
+
+
+@pytest.mark.parametrize("declares_context", [False, True])
+def test_pending_receipt_counts_only_declared_context_offsets(fixture, declares_context):
+    submission = fixture[2]
+    for review in submission["reviews"]:
+        review.update(decision="needs_context", proposed_interpretations=[])
+    if not declares_context:
+        submission["context_receipts"] = []
+    submission["adjudication"].update(
+        decision="needs_context", eligible_use="pending", accepted_interpretation_ids=[])
+
+    result = validate(fixture)
+    assert result["source_character_offsets_verified"] is declares_context
+    assert result["admitted"] is False and result["training_qualified"] is False
+
+
+def test_interpretation_offsets_verified_without_context(fixture):
+    packet, packet_receipt, submission, _ = fixture
+    submission["context_receipts"] = []
+    for review in submission["reviews"]:
+        rule = review["proposed_interpretations"][0]["rules"][0]
+        for grounded in [rule["actor"], rule["action"], rule["object"], *rule["conditions"]]:
+            for ref in grounded["source_refs"]:
+                ref["context_artifact_sha256"] = None
+    submission["adjudication"].update(
+        decision="needs_context", eligible_use="pending", accepted_interpretation_ids=[])
+
+    result = admission.validate_submission(packet, packet_receipt=packet_receipt, submission=submission)
+    assert result["source_character_offsets_verified"] is True
+    assert result["admitted"] is False and result["training_qualified"] is False
 
 
 def test_correction_requires_repair_candidate_use(fixture):

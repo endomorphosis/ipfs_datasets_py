@@ -10569,3 +10569,21 @@ provenance field. The first source-coordinate run lacked its sparse
 checkout's tracked processor fixtures. The rerun used those exact files.
 Independent statutory review and installed Lean proof qualification
 remain open.
+
+### Report source offset checks in review intake
+
+A review intake receipt marks character offsets verified after comparing
+an exact source slice for a submitted interpretation or declared context.
+Empty negative and pending submissions can still be retained with the
+verification flag false. Supplying an unused context leaves it false.
+
+### Keep benchmark requirements and replay profiles intact
+
+External benchmark intake rejects malformed citation and proof obligation
+rows with a field and row index. The JSONL reader also reports the input
+line. Valid packets keep their canonical digests.
+
+Promotion checks the same coverage profile the semantic scorer emits.
+The current profile counts repeated unconditional obligations. Retain
+older reports with their original profile and replay them through the
+current scorer before using them for a new promotion decision.
