@@ -1627,15 +1627,6 @@ def materialize_local_uscode_train_spans(
         selectors, partitions=partitions, release=release, resolver=local, output_directory=output_directory)
 
 
-from ipfs_datasets_py.logic.autoformal import corpus_contracts as _joined_owner_contracts_v1
-
-_JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_guard_v1(
-    globals(), value_names=('SCHEMA', 'RETRIEVAL_METHOD', 'SOURCE_COORDINATE_SCHEMA', 'SOURCE_COORDINATE_PROFILE', 'SOURCE_COORDINATE_LIMITS'),
-    class_names=('USCodeSourceCoordinatesError',),
-    imported_function_names=('_sentences',),
-    alias_names=('Any', 'Callable', 'Iterable', 'Mapping', 'Sequence', '__builtins__', '__loader__', '__spec__', '_joined_owner_contracts_v1', '_sentences', 'census_ledger', 'hashlib', 'json', 're', 'tag_facets'))
-
-
 # A separate, fixed comparison source. The House publication explicitly
 # excludes PL 119-101. Its label must never be inferred from the Hub label.
 _HOUSE_COMPARISON_ARCHIVE = (
@@ -2139,3 +2130,13 @@ def review_uscode_retrieval(
     if review_children:
         lookup["child_review_profile"] = "uscode-isolated-child-review/v1"
     return {"source_comparison": review, "uslm_target_lookup": lookup}
+
+
+# The release gate snapshots this module's full function roster.
+from ipfs_datasets_py.logic.autoformal import corpus_contracts as _joined_owner_contracts_v1
+
+_JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_guard_v1(
+    globals(), value_names=('SCHEMA', 'RETRIEVAL_METHOD', 'SOURCE_COORDINATE_SCHEMA', 'SOURCE_COORDINATE_PROFILE', 'SOURCE_COORDINATE_LIMITS'),
+    class_names=('USCodeSourceCoordinatesError',),
+    imported_function_names=('_sentences',),
+    alias_names=('Any', 'Callable', 'Iterable', 'Mapping', 'Sequence', '__builtins__', '__loader__', '__spec__', '_joined_owner_contracts_v1', '_sentences', 'census_ledger', 'hashlib', 'json', 're', 'tag_facets'))

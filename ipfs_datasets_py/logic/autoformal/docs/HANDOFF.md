@@ -10479,3 +10479,19 @@ Component identities in the manifest come from the checked graph. Changes
 to the caller's pin list after graph validation cannot alter them. Rebuild
 fresh review evidence with the current producer hashes. Existing reviewed
 records keep their original provenance and eligibility limits.
+
+
+### Register the complete U.S. Code ingestion owner
+
+The GraphRAG integration at `03ac6b00` added reference and passage-review
+functions after the ingestion owner had registered its implementation.
+A clean import then failed the release coordinator's existing integrity
+check. Registration now occurs after the full module initializes. The
+coordinator still rejects a replaced retrieval-review function.
+
+The ingestion and source-coordinate suites passed all 262 cases. Two
+fictional V4 checks also passed for a complete corpus view and a missing
+provenance field. The first source-coordinate run lacked its sparse
+checkout's tracked processor fixtures. The rerun used those exact files.
+Independent statutory review and installed Lean proof qualification
+remain open.
