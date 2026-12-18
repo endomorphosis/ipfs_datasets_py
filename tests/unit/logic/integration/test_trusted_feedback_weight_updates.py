@@ -1245,6 +1245,7 @@ def test_current_target_metadata_without_checked_receipt_never_reaches_update(sa
         ("changed_interpretation", "failed current receipt replay"),
         ("changed_dependency", "failed current receipt replay"),
         ("unreviewed_source", "requires a reviewed sample source"),
+        ("human_reviewed_fictional_proof", "human-reviewed source requires observed native Lean evidence"),
         ("missing_modal_binding", "does not bind the current modal interpretation"),
     ],
 )
@@ -1364,13 +1365,17 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
             expected_proof_context=dict(context, dependency_versions=dependencies),
         )
 
-    elif scenario in {"unreviewed_source", "missing_modal_binding", "missing_source_citation"}:
+    elif scenario in {
+        "unreviewed_source", "human_reviewed_fictional_proof", "missing_modal_binding", "missing_source_citation",
+    }:
         artifact = _legal_artifact(train)
-        if scenario == "unreviewed_source":
+        if scenario in {"unreviewed_source", "human_reviewed_fictional_proof"}:
+            review_status = (SourceReviewStatus.HUMAN_REVIEWED if scenario == "human_reviewed_fictional_proof"
+                             else SourceReviewStatus.UNREVIEWED)
             source_map = replace(
                 artifact.source_map,
                 sources=tuple(
-                    replace(ref, review_status=SourceReviewStatus.UNREVIEWED)
+                    replace(ref, review_status=review_status)
                     for ref in artifact.source_map.sources
                 ),
             )
@@ -1392,6 +1397,10 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
             train, obligation.obligation_id, artifact=artifact,
         )
         assert altered_obligation == obligation and altered_context == context
+        if scenario == "human_reviewed_fictional_proof":
+            binding, = altered_proof.proof_bindings
+            identity = binding["result"]["payload"]["kernel_receipt"]["native_identity"]
+            assert identity["observation_kind"] == "trusted_fictional_identity_fixture"
         checked_receipt, = altered_proof.theorem_receipt_results(
             expected_context=context, obligation_id=obligation.obligation_id,
         )

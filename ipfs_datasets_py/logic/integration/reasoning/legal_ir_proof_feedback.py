@@ -1232,6 +1232,17 @@ class ProofFeedbackTrainingTarget:
         if (legacy_identity != sample.modal_ir.canonical_hash()
                 or artifact.declaration_digest != f"sha256:{legacy_identity}"):
             raise ProofFeedbackTrustError("checked artifact does not bind the current modal interpretation")
+        if any(source.review_status is SourceReviewStatus.HUMAN_REVIEWED for source in selected_sources):
+            # Cache replay preserves fictional proofs for fixture consumers.
+            # Human-reviewed bytes require a real observation on the selected receipt.
+            binding = next(
+                (entry for entry in proof.proof_bindings if entry["receipt_digest"] == receipt.digest), None
+            )
+            if binding is None or (
+                binding["result"]["payload"]["kernel_receipt"]["native_identity"]["observation_kind"]
+                != "bounded_native_version_probe"
+            ):
+                raise ProofFeedbackTrustError("human-reviewed source requires observed native Lean evidence")
         return KernelReconstructionFeedback(
             status="proved",
             attempted=True,
