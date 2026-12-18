@@ -5069,6 +5069,16 @@ def test_physical_v4_binds_canonical_reviewed_provision_to_law_row(tmp_path, rev
         provision_ids=["usc:us:999:1", reviewed_id, "usc:us:999:3"])
     assert material["units"][1]["source_version"]["provision_id"] == reviewed_id
     assert material["capture"]["documents"][1]["legal_id"] == "usc:us:999:2"
+    if expected_error == "invalid U.S. Code provision":
+        # The occurrence registry now rejects malformed qualifiers while
+        # constructing a reviewed use, before the release crosswalk exists.
+        from ipfs_datasets_py.processors.legal_data.uscode_identity import IdentityParseError
+        with pytest.raises(ValueError, match=r"^invalid U\.S\. Code provision identity$") as exc:
+            reviewed_physical_whole_norm_control_v2(material)
+        assert type(exc.value) is ValueError
+        assert isinstance(exc.value.__cause__, IdentityParseError)
+        assert "invalid or duplicate legal_id qualifier" in str(exc.value.__cause__)
+        return
     if expected_error is not None:
         with pytest.raises(release.ReleaseCoordinatorError, match=expected_error):
             reviewed_physical_whole_norm_control_v2(material)
@@ -5457,8 +5467,19 @@ def test_prepare_original_parent_v3_same_physical_public_inputs(
     spec = importlib.util.spec_from_file_location("_reviewed_original_A_public_fixture_v3", unit_path)
     assert spec is not None and spec.origin == str(unit_path)
     unit = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(unit)
+    # Both checkouts own a scripts package. Bind the real Accelerate
+    # dependency just for the fixture import, regardless of sys.path order.
+    from scripts.ops import agent_supervisor as tools
+    installer_path = root / "scripts/ops/agent_supervisor/install_fleet_watchdog.py"
+    dependency = importlib.util.spec_from_file_location("_original_A_watchdog", installer_path)
+    assert dependency is not None and dependency.origin == str(installer_path)
+    installer = importlib.util.module_from_spec(dependency)
+    dependency.loader.exec_module(installer)
+    with monkeypatch.context() as imports:
+        imports.setattr(tools, "install_fleet_watchdog", installer, raising=False)
+        spec.loader.exec_module(unit)
     assert unit.__file__ == str(unit_path)
+    assert unit.installer is installer and Path(installer.__file__) == installer_path
     native_helper = unit.reviewed_parent_original_R_fixture_module_v1(ROOT)
     def forbidden(*args, **kwargs):
         pytest.fail("passive public fixture preparation tried to execute a native tool")
