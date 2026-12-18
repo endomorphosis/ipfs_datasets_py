@@ -1536,7 +1536,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the verifier-v7 archival fixture: 95b536a8f2b9c3768a030ca7661acd7228024b2ccdb1bf2233fc8527a031ef57
 # Before the v8 aggregate scope and concurrent candidate controls: 7782b857f0798b203f0231214292b73316d40b6c41b9ca1af62c003387b77fea
 # Before the live selector and historical readback controls: 32c08021f49cbbfdb05bc9cc3a67d9553c0d0cff0d95fa664210af49fbb43bb2
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "88367730369afbe6e81f2451be0b7e5ac372c1af5502ee849ac85bc1ce5614cf"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "bab1240d9968c40859d30f6e0a399dbf8909fc20620b4aba1f90a1ebe78cee06"
 
 
 def _load_native_proof_cache_fixture_owner():
