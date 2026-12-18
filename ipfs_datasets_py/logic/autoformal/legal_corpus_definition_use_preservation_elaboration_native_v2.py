@@ -1711,6 +1711,8 @@ def validate_retained_managed_modal_type_capture_v2(
             schema = receipt["schema"]
             fields = fields | {"runner_elapsed_seconds"}
         receipt = contracts.validate_record(receipt, schema=schema, fields=fields)
+        if schema == _MANAGED_MODAL_OUTPUT_BOUNDED_REPLAY_SCHEMA:
+            _need(receipt_raw == _wire(receipt), "canonical retained output-bounded replay receipt required")
         _need(receipt["capture_passed"] is True and type(receipt["returncode"]) is int
               and receipt["returncode"] == 0 and receipt["refusal"] is None and receipt["omitted_output_groups"] == {}
               and receipt["proof_receipt_issued"] is False and receipt["authority"] == AUTHORITY

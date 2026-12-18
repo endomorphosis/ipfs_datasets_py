@@ -9856,7 +9856,8 @@ original native pipe lengths are outside that measurement.
 
 New successful managed body checks use receipt v3. The writer measures the
 complete retained output before writing success, and the offline reader
-independently enforces the same ceiling. At one byte over, the writer
+requires the same canonical receipt encoding and enforces the same ceiling.
+At one byte over, the writer
 keeps the existing refusal packet with the diagnostics and bounded
 artifact groups. The type and replay sidecars are present only on success.
 
