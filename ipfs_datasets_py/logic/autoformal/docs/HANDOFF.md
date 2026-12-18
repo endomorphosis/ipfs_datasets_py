@@ -44,18 +44,32 @@ retained engineering observations in FOL and TDFOL.
 ## Check the sources of a cached legal claim
 
 For LIR-14 and LIR-15, each new legal proof binding must name every
-source of its selected obligation in the claim. Extra context must come
-from the same artifact's source map. The same rule applies to exact
+source of its selected obligation and every source of a premise the
+obligation cites. Extra context must come from the same artifact's
+source map. The same rule applies to exact
 receipt reuse, live coverage and migration. Retain the original record
 for inspection if its references are missing or inconsistent.
+
+A fictional claim omitted the second provision cited by a required
+premise. Even with the assumption itself intact, the incomplete claim
+previously earned credit when issued, reopened, projected into the
+proof store or migrated. The fix covers all four paths and leaves
+unrelated assumptions optional. Rebuild current coverage from the
+record under `bound-v2-coherent-coverage/v10`. Keep prior summaries
+under their original keys. The Lean verifier profile is unchanged.
+
+Eight incomplete claims and two version checks failed before this
+change. All 66 focused checks and all 1,414 cases in the broader
+software selection passed. The broader selection includes the focused
+checks and excludes nine installed Lean cases and one managed SQL case.
+The first fixture preflight stopped before testing. Restoring the 11
+tracked fixture files allowed the original failures to be measured.
 
 A fictional obligation depended on two sources. A claim that named
 only one still earned proof credit after the entire chain was reissued.
 Another claim named a source outside the artifact. The selected baseline
 had 20 source failures and two checks for retiring the old aggregate.
-The new coverage version is `bound-v2-coherent-coverage/v9`. Regenerate
-coverage from the underlying record. Keep prior summaries under their
-original keys.
+That earlier check introduced `bound-v2-coherent-coverage/v9`.
 
 The software selection passed 1,392 cases after restoring 11 tracked
 fixture files. An earlier run had 20 failures from the missing files

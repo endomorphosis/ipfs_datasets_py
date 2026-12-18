@@ -280,8 +280,9 @@ evidence. A caller can retain a lower evidence ceiling.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v9`.
-The claim must cover the selected obligation's sources within the artifact.
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v10`.
+The claim must cover the sources of the selected obligation and each
+premise it uses. All references must resolve in the same artifact.
 The result authority configuration digest must match the exact proof context.
 See [claim source checks](docs/HANDOFF.md#check-the-sources-of-a-cached-legal-claim) and [the earlier v3 qualification](docs/HANDOFF.md#evidence610--current-lean-verifier-profile).
 
