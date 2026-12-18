@@ -20,7 +20,15 @@ or the corresponding conditional contrapositive.
 | --- | ---: | ---: |
 | Caller order | 8 / 8 | 314.375 |
 | Frozen fitted policy | 8 / 8 | 131 |
-| Fixed shortest verified recipe | 8 / 8 | 131 |
+| Shortest proposed recipe by byte length | 8 / 8 | 131 |
+| Shortest verified recipe, with check outcomes available | 8 / 8 | 131 |
+
+The shortest-proposed baseline was added in a retrospective replay.
+It selected from all three proposed bodies, including the rejected
+recipe, and used one choice per task. Its decisions were saved before
+reopening the 24 pinned receipts. It chose the same recipe as the
+fitted policy on all eight tasks. This panel establishes no
+advantage over a byte-length ordering at the same attempt budget.
 
 The frozen policy's expected checked reward was 0.63934, compared
 with 0.55073 for uniformly sampling the same three recipes. The
@@ -29,7 +37,7 @@ All 24 fresh receipts were reopened. Neither the decoder nor the
 policy received an update. This experiment gives no statutory proof
 or source-review credit.
 
-[Exact model-to-proof replay and native receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/native-proof-transfer-v01/CLOSED-compiled-model-proof-transfer.json)
+[Exact model-to-proof replay and native receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/native-proof-transfer-v01/CLOSED-compiled-model-proof-transfer.json) · [One-attempt byte-length comparison](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-quoted-proof-transfer-ioVfA46T/same-budget-rank-evidence-v01/CLOSED-retained-same-budget-shortest-proposed.json)
 
 ## Compare frozen flat and factored GRUs on the same rules
 
