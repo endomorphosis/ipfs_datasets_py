@@ -228,7 +228,8 @@ def _choose_dated_response(slots):
     return "one_supported_reading", eligible[0]
 
 
-def select_indexed_printed_day_prediction(source, proposals, *, day, convention, toolchain, listed_object=False):
+def select_indexed_printed_day_prediction(source, proposals, *, day, convention, toolchain, listed_object=False,
+                                          intervening_role=False):
     """Screen frozen source-only predictions before the full comparison.
 
     Supply one to eight ordered pairs of checkpoint digest and unaltered
@@ -241,15 +242,20 @@ def select_indexed_printed_day_prediction(source, proposals, *, day, convention,
     choose between conflicting readings or treat missing time as implicit.
     The returned request still needs preparation and external proof checks.
     Opting into listed_object requires a complete, explicitly marked series.
-    Use the same option during preparation and validation.
+    Opting into intervening_role requires both titles and their exact
+    connector inside one predicted actor. No actor is shortened or rebuilt.
+    Use the same options during preparation and validation.
     """
     _require(type(listed_object) is bool, "explicit_listed_object_boolean_required")
+    _require(type(intervening_role) is bool, "explicit_intervening_role_boolean_required")
     _require(type(source) is dict and set(source) == {"id", "source_text", "source_sha256"}
              and all(type(v) is str and v.strip() for v in source.values()), "one_dated_source_required")
     _require(type(proposals) in (list, tuple) and 1 <= len(proposals) <= 8, "bounded_dated_predictions_required")
     inputs = [source, proposals, day, convention, toolchain]
     if listed_object:
         inputs.append("listed_object")
+    if intervening_role:
+        inputs.append("intervening_role")
     raw = bridge._wire(inputs, bound=bridge.MAX_REPORT_BYTES)
     result = gate.prepare_printed_day_comparison([day], convention=convention, toolchain=toolchain)
     clock, = result["comparisons"]
@@ -286,7 +292,7 @@ def select_indexed_printed_day_prediction(source, proposals, *, day, convention,
         try:
             item = indexed_printed_day_request_for_prediction(source, prediction, checkpoint, day=day)
             # Reuse the exact layout validation used when emitting the Lean comparison.
-            gate._dated_response(item, clock, listed_object=listed_object)
+            gate._dated_response(item, clock, listed_object=listed_object, intervening_role=intervening_role)
         except ValueError as error:
             slot.update(status="refused", reason=str(error))
             continue
@@ -297,6 +303,9 @@ def select_indexed_printed_day_prediction(source, proposals, *, day, convention,
     status, index = _choose_dated_response(slots)
     _require(raw == bridge._wire(inputs, bound=bridge.MAX_REPORT_BYTES), "dated_inputs_changed")
     schema = "legal-uscode-dated-list-prediction-screen/v1" if listed_object else "legal-uscode-dated-prediction-screen/v1"
+    if intervening_role:
+        kind = "list" if listed_object else "day"
+        schema = f"legal-uscode-dated-role-{kind}-prediction-screen/v1"
     return dict(schema=schema, input_sha256=hashlib.sha256(raw).hexdigest(),
                 source_id=source["id"], source_sha256=source["source_sha256"], request_id=day["request_id"],
                 date_evidence_sha256=clock["date_evidence_sha256"], calendar_input_sha256=result["input_sha256"],

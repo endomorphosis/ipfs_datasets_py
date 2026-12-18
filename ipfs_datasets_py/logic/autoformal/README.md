@@ -1,5 +1,9 @@
 # Legal autoformalization
 
+[Retain a second named role in dated responses](docs/guides/uscode_source_coordinates.md#keeping-both-named-roles)
+when a phrase such as “in consultation with” occurs inside the proposed
+actor. Check the complete actor before comparing projections in Lean.
+
 [Check May in a printed date](docs/guides/uscode_source_coordinates.md#checking-may-in-a-printed-date)
 when a proposed response also contains a modal verb. Preserve the original
 temporal exclusion and count every cue outside the checked month.

@@ -11714,7 +11714,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-18T15:24:11+00:00",
+  "last_updated_at_utc": "2026-12-18T16:24:43+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41883,6 +41883,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Matched 53,634 frozen proposals on 1,277 training questions. Retained 409 readings and added 16, with 63 empty Lean axiom reports across 58 names. Checked 18 public cache files, closed 4,371 local tests and retained the source exclusions. No held-out or legal acceptance claim.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 724,
+      "id": "ipfs-uscode-dated-roles-20261218-v1",
+      "observed_bytes": 12447,
+      "observed_sha256": "306d59ed0a19be22ba925695f3a636fd8d05fc15e2547ac9a0ae325c2de6acd2",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/dated-roles-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "On 1,277 exposed TRAIN questions with 53,634 frozen proposals, two profiles preserved 425 readings and added 28 across 25 groups. Local Lean returned 137 empty axiom reports across 125 names. Verified 24 public files and 4,399 local tests. Retained the temporal exclusions and the wrong-position control. No held-out or semantic acceptance claim.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

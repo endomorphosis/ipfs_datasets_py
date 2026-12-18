@@ -1,5 +1,60 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Keeping both named roles
+
+For an actor such as “the Registrar, in consultation with the Director,”
+keep the entire phrase, including both commas. The title before the
+first comma cannot stand in for that actor. Preserve the original
+occurrence and the proposal's checkpoint label.
+
+Pass `intervening_role=True` to
+`select_indexed_printed_day_prediction` in the U.S. Code bridge pilot.
+Use the same flag with `prepare_ground_printed_day_comparison` and
+`validate_ground_printed_day_comparison`. Keep the existing toolchain,
+calendar convention and `listed_object` setting. The default profile
+continues to check single titles. Run the two profiles separately on
+the same proposals and withhold competing readings. The role comparison
+uses the default proof terms and rejects a separate proof style.
+
+This check accepts two distinct titles separated by “in consultation
+with”, “in coordination with”, “in cooperation with” or “acting through”.
+The interval and UTF-8 coordinates in `intervening_role` refer to the
+original supplied text and exclude the endpoint. The actor symbol still
+represents the complete phrase. Under an explicit equation relating
+that symbol to a resolver on the two titles and connector, Lean checks
+the action content in FOL and temporal FOL and the corresponding modal
+expressions in deontic FOL, TDFOL and adapted DCEC. A Boolean example
+shows why dropping the partner can change the action. These checks
+leave the intended relation, duty holder and real deadline unresolved.
+
+### Replaying role and reconstruction checks
+
+The [fixed proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/6eb60d803a62c6dc86888fe7a48f32476b3a0f36/experiments/20261218-ipfs-uscode-dated-roles-v1)
+uses `justicedao/ipfs_uscode` at
+`91ca1838853ac82d7a12dd4ab47d9686f47667f9`. Verify `index.json` with
+SHA-256 `33be2eecb9d7f28189096f4138d96e659b13d40e2ba86f908c3840108e77a813`.
+The included reader checks the observations offline. Fresh compilation
+is a separate operation.
+
+The two profiles used the same 53,634 saved proposals for 1,277 dated
+TRAIN questions. The union added 28 to 425 previous readings. Of those
+28 additions, 23 had flat objects and five had lists. They span 25
+groups. All 28 retained the temporal exclusion `unsupported_event_shape`.
+Under the printed-day convention, three Lean 4.34.1 builds produced 137
+empty axiom reports for 125 distinct names, including 117 case-specific
+statements. The counts exclude fictional tests. This is an exposed
+training cohort with no held-out or legal acceptance claim.
+
+The inverse used Lean day statements, external symbol dictionaries and
+eight candidate phrasings. Always choosing the first wording changed
+“shall” to “must” and cost 140 edits. The second wording matched each
+body here. Searching 50,406 training spans located all 28 original
+bodies, covering 10,294 characters. The 1,464 heading characters lay
+outside the modeled bodies. Swapping the date, response or section
+yielded no correct scoped returns. In the global response swap, case
+888 returned the passage of case 265. Score that return as a wrong
+position even though the words occur in the corpus.
+
 ## Checking May in a printed date
 
 A parser that counts every instance of *may* as a modal can reject a
