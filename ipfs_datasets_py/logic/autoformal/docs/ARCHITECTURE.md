@@ -217,7 +217,18 @@ scores in ascending endpoint ID order. The random baseline instead has
 uniform weights. With retained formal vectors, check each context coordinate
 against the weighted TRAIN examples, allowing float32 rounding and
 cancellation. This checks what was recorded. It cannot establish which
-model produced the scores or whether all unselected rows ranked lower.
+model produced the scores.
+
+To check the lexical winners against unselected alternatives, include the
+reviewed `formal_lane` and `expected_formal_lane_bindings` together in the
+pinned eligibility evidence. Use the original TRAIN encoder texts. The
+scorer verifies the complete document order and BM25 profile, then runs
+the existing selector on the permitted documents for each scored query.
+The query uses only its source text. `lexical_ranking_replayed` is true
+only when the scorer re-ranked at least one query and matched every
+reported lexical winner and score. Abstentions stay in the denominator.
+Without those two inputs, lexical scores remain producer observations.
+Raw, learned and random rankings never inherit this lexical check.
 
 A canonical round trip can only complete L2 after successful L1 and T1
 results. Each failure must agree with the completed prefix and the first

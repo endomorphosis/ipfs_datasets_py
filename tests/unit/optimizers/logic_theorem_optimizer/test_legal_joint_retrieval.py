@@ -1352,7 +1352,7 @@ def test_reviewed_v4_tiny_joint_updates_restore_and_rank_current_index(steps, tm
 
 
 def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_out=None,
-                                  split_metadata=None, exclude_artifact=False):
+                                  split_metadata=None, exclude_artifact=False, retain_formal_lane=False, query=None):
     """Run the signed producer with fixed vectors and no learned-model execution."""
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
@@ -1360,7 +1360,7 @@ def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_
     historical_handoff = owner.reviewed_mask_compile_v4(case)
     assert historical_handoff["reviewed_objective_mask_ready"] is True
     indexed, query, lane, expected = _reviewed_structural_query_fixture(owner, case, admission_version="v4",
-        share_first_statute_family=share_first_statute_family, split_metadata=split_metadata)
+        share_first_statute_family=share_first_statute_family, split_metadata=split_metadata, query=query)
     forbidden = {query["id"]: []}
     if exclude_artifact:
         forbidden[query["id"]].append(indexed["preparation"]["formal_endpoints"][-1]["formal_view_sha256"])
@@ -1373,6 +1373,10 @@ def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_
             dependency_manifest=inputs["dependency_manifest"], expected_query_split=splits.HOLDOUT_SPLIT,
             query_payload=dict(query_rows=[query], query_source_lane=lane, expected_query_lane_bindings=expected,
                                forbidden_reference_formal_sha256s=forbidden))))
+        if retain_formal_lane:
+            evidence_out.update(copy.deepcopy({key: inputs[key] for key in (
+                "formal_lane", "expected_formal_lane_bindings")}))
+
     current_index_handoff = owner.reviewed_mask_compile_v4(indexed)
     assert current_index_handoff["reviewed_objective_mask_ready"] is True
     current_index_sha256 = retrieval.checkpoint_digest(current_index_handoff)
@@ -1807,6 +1811,153 @@ def test_reviewed_checkpoint_replays_governing_correction_outside_both_indexed_n
     assert not revised["decoder_context_admitted"] and not revised["legal_applicability_verified"]
     assert hashlib.sha256(path.read_bytes()).hexdigest() == file_pin
     assert revised["current_index_differs_from_training"] is True
+
+@pytest.mark.parametrize("budget", ["documents", "tokens"])
+def test_reviewed_v4_posthoc_lexical_budget_precedes_ranking(budget, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import frame_bm25_selector as lexical
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    rows = {"A": "archive", "B": "office duty", "C": "ignored"}
+    eligible = {"A", "B"}
+    profile = {"k1": 1.5, "b": 0.75, "max_document_bytes": len(b"archiveoffice duty"), "max_token_comparisons": 6}
+    row = {"retrieved_ids": ["A"], "scores": [0.0]}
+    # Two distinct query terms and three document terms fit both exact caps.
+    metrics._check_lexical_ranking(row, "pilot order", eligible, profile, rows)
+    monkeypatch.setattr(lexical.BM25FrameSelector, "rank",
+                        lambda *a, **kw: pytest.fail("rank called after exceeding the retained budget"))
+    if budget == "documents":
+        rows["B"] += " "
+    else:
+        rows["B"] = "a b c"
+    with pytest.raises(ValueError, match="budget exceeded"):
+        metrics._check_lexical_ranking(row, "pilot order", eligible, profile, rows)
+
+
+@pytest.fixture(scope="module")
+def reviewed_v4_lexical_comparison():
+    evidence = {}
+    retrieve, refs, bank, index, _ = _reviewed_v4_fixed_comparison(
+        share_first_statute_family=True, evidence_out=evidence, retain_formal_lane=True)
+    return refs, bank, index, evidence, retrieve(("raw", "lexical"), 2), retrieve(("lexical",), 5)
+
+
+@pytest.mark.parametrize("change", [
+    None, "reported", "abstained", "omit-winner", "changed-scores", "source-hash", "precision",
+    "truncation", "text", "foreign-producer", "wrong-order", "missing-bindings", "missing-lane",
+    "unused-lane", "different-profile", "different-preparation", "late-input", "ranker-changed",
+])
+def test_reviewed_v4_posthoc_lexical_replay(reviewed_v4_lexical_comparison, change, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import frame_bm25_selector as lexical
+
+    refs, bank, index, evidence, actual, blocked = copy.deepcopy(reviewed_v4_lexical_comparison)
+    rankings, depth = (blocked, 5) if change == "abstained" else (actual, 2)
+    arm = rankings["lexical"]
+    profile = arm["lexical_profile"]
+    lane = evidence["formal_lane"]
+    row, = arm["rows"]
+    if change == "reported":
+        del evidence["formal_lane"], evidence["expected_formal_lane_bindings"]
+    elif change == "omit-winner":
+        # Keep valid endpoint links, a real weighted context, the exact split
+        # and sorted tied scores. Only a replay of the full roster can tell.
+        other = rankings["raw"]["rows"][0]
+        assert row["scores"] == [0.0, 0.0] and row["weights"] == other["weights"]
+        assert row["retrieved_ids"] == ["formal:a:2", "formal:b:0"]
+        assert other["retrieved_ids"] == ["formal:b:0", "formal:b:1"]
+        for key in ("retrieved_ids", "retrieved_endpoint_refs", "context", "context_sha256"):
+            row[key] = other[key]
+    elif change == "changed-scores":
+        row["scores"] = [12.0, 12.0]
+    elif change == "source-hash":
+        profile["source_sha256"] = "a" * 64
+    elif change == "precision":
+        profile["score_decimal_places"] = 6.0
+    elif change == "truncation":
+        profile["truncation_permitted"] = True
+    elif change == "text":
+        lane["rows"][-1]["encoder_text"] += " archive"
+    elif change == "foreign-producer":
+        evidence["expected_formal_lane_bindings"]["producer_receipt_sha256"] = "e" * 64
+    elif change == "wrong-order":
+        lane["rows"].reverse()
+    elif change == "missing-bindings":
+        del evidence["expected_formal_lane_bindings"]
+    elif change == "missing-lane":
+        del evidence["formal_lane"]
+    elif change == "unused-lane":
+        del rankings["lexical"]
+    elif change == "different-profile":
+        index["formal_profile_sha256"] = "a" * 64
+        for producer in rankings.values():
+            producer["current_index_handoff_sha256"] = retrieval.checkpoint_digest(index)
+    elif change == "different-preparation":
+        from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import (
+            norm_content_adjudication_sha256 as digest,
+        )
+        evidence["preparation"]["formal_lane_validation"]["bundle_sha256"] = "d" * 64
+        index["preparation_sha256"] = digest(evidence["preparation"])
+        for producer in rankings.values():
+            producer["current_index_handoff_sha256"] = retrieval.checkpoint_digest(index)
+    elif change in ("late-input", "ranker-changed"):
+        rank = lexical.BM25FrameSelector.rank
+
+        def alter(self, *args, **kwargs):
+            result = rank(self, *args, **kwargs)
+            if change == "late-input":
+                lane["rows"][0]["encoder_text"] += " archive"
+            else:
+                monkeypatch.setattr(lexical, "__file__", __file__)
+            return result
+
+        monkeypatch.setattr(lexical.BM25FrameSelector, "rank", alter)
+
+    def compare():
+        return _score_v4_fixed_comparison(
+            rankings, refs, bank, ranking_depth=depth, current_index_handoff=index,
+            expected_current_index_handoff_sha256=retrieval.checkpoint_digest(index),
+            eligibility_evidence=evidence, expected_eligibility_evidence_sha256=retrieval.checkpoint_digest(evidence))
+
+    if change not in (None, "reported", "abstained"):
+        message = {
+            "omit-winner": "full eligible TRAIN replay",
+            "changed-scores": "full eligible TRAIN replay",
+            "late-input": "input changed",
+            "ranker-changed": "selector source",
+            "different-profile": "formal lane differs",
+            "different-preparation": "formal lane differs",
+        }.get(change)
+        with pytest.raises(ValueError, match=message):
+            compare()
+        return
+    report = compare()
+    assert report["lexical_ranking_replayed"] is (change is None)
+    assert report["eligibility_evidence_replayed"] is True
+    assert report["producer_authenticity_verified"] is False
+    assert report["methods"]["lexical"]["abstention_count"] == int(change == "abstained")
+    assert lane["rows"][0]["encoder_text"] not in json.dumps(report)
+
+
+@pytest.mark.parametrize("text, unscorable", [("A fictional officer files a report.", False), ("...", True)])
+def test_reviewed_v4_posthoc_lexical_replays_query_and_exclusions(text, unscorable):
+    evidence = {}
+    query = {"id": "query:heldout", "source_text": text, "split_sample_id": "sample:heldout-query"}
+    retrieve, refs, bank, index, _ = _reviewed_v4_fixed_comparison(
+        query=query, evidence_out=evidence, retain_formal_lane=True, exclude_artifact=True)
+    rankings = retrieve(("lexical",), 2)
+    row, = rankings["lexical"]["rows"]
+    assert {r["reason"] for r in row["excluded_examples"]} == {"forbidden_reference_artifact"}
+    if unscorable:
+        assert row["abstention_reasons"] == ["lexical_query_unscorable"]
+    else:
+        assert min(row["scores"]) > 0.0
+    result = _score_v4_fixed_comparison(
+        rankings, refs, bank, ranking_depth=2, current_index_handoff=index,
+        expected_current_index_handoff_sha256=retrieval.checkpoint_digest(index),
+        eligibility_evidence=evidence, expected_eligibility_evidence_sha256=retrieval.checkpoint_digest(evidence))
+    assert result["lexical_ranking_replayed"] is not unscorable
+    assert result["methods"]["lexical"]["cutoffs"]["1"]["denominator"] == 1
+    assert result["methods"]["lexical"]["abstention_count"] == int(unscorable)
+
 
 @pytest.fixture(scope="module")
 def reviewed_v4_eligibility_comparison():

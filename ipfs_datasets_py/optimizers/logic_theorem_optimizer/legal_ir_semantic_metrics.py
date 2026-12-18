@@ -2860,12 +2860,78 @@ def _retrieval_split_population(evidence, index):
     return population, examples
 
 
+def _lexical_selector_digest():
+    """Use only the installed sibling that implements the reviewed baseline."""
+    from pathlib import Path
+    from . import frame_bm25_selector as lexical
+
+    source = Path(__file__).with_name("frame_bm25_selector.py").resolve()
+    if Path(lexical.__file__).resolve() != source:
+        raise ValueError("lexical selector source differs")
+    return hashlib.sha256(source.read_bytes()).hexdigest()
+
+
+def _retained_lexical_documents(evidence, index, producer):
+    """Join the lexical profile and all TRAIN encoder texts to the reviewed preparation."""
+    from ...logic.formalization.autoencoder import alignment_lane_bundle as lanes
+
+    # Check the fixed V4 wire independently. Scoring itself belongs to the
+    # original selector. Neither a checkpoint restore nor query IR is needed.
+    profile = {
+        "schema": "reviewed-formal-lexical-baseline/v1", "owner": "frame_bm25_selector.BM25FrameSelector",
+        "source_sha256": _lexical_selector_digest(),
+        "candidate_view": "complete_TRAIN_formal_encoder_text", "query_view": "exact_source_text",
+        "fit_scope": "eligible_current_TRAIN_candidates_per_query", "k1": 1.5, "b": 0.75,
+        "matched_term_bonus": 0.05, "score_decimal_places": 6, "max_document_bytes": 2 * 1024 * 1024,
+        "max_token_comparisons": 4_000_000, "truncation_permitted": False, "legal_applicability_verified": False,
+    }
+    if (type(producer) is not dict
+            or _complete_norm_payload_wire(producer.get("lexical_profile")) != _complete_norm_payload_wire(profile)):
+        raise ValueError("retained formal documents require the exact lexical producer and profile")
+    lane, prep = evidence["formal_lane"], evidence["preparation"]
+    checked = lanes.validate_lane_bundle(lane, expected_bindings=evidence["expected_formal_lane_bindings"])
+    if (checked["bundle_sha256"] != prep["body"].get("formal_lane_sha256")
+            or _complete_norm_payload_wire(checked) != _complete_norm_payload_wire(prep.get("formal_lane_validation"))
+            or checked["profile_sha256"] != index.get("formal_profile_sha256")
+            or checked["producer_receipt_sha256"] != index.get("formal_producer_receipt_sha256")):
+        raise ValueError("formal lane differs from the reviewed preparation or index")
+    documents = {}
+    for row, endpoint in zip(lane["rows"], index["formal_endpoints"], strict=True):
+        if any(row[field] != endpoint.get(field) for field in (
+                "id", "input_sha256", "producer_row_sha256", "vector_sha256")):
+            raise ValueError("formal document differs from the ordered TRAIN endpoint")
+        documents[row["id"]] = row["encoder_text"]
+    return profile, documents
+
+
+def _check_lexical_ranking(row, text, eligible, profile, documents):
+    """Fit BM25 on every eligible TRAIN document, including the unselected alternatives."""
+    from .frame_bm25_selector import BM25FrameSelector, FrameCandidate
+
+    if sum(len(documents[key].encode("utf-8")) for key in eligible) > profile["max_document_bytes"]:
+        raise ValueError("lexical document byte budget exceeded")
+    selector = BM25FrameSelector(
+        (FrameCandidate(frame_id=key, label=value, domain="")
+         for key, value in documents.items() if key in eligible),
+        k1=profile["k1"], b=profile["b"],
+    )
+    terms = set(selector._tokenize(text))
+    if sum(map(len, selector._documents)) * len(terms) > profile["max_token_comparisons"]:
+        raise ValueError("lexical token comparison budget exceeded")
+    winners = selector.rank(text, top_k=len(row["retrieved_ids"]))
+    if ([entry.frame.frame_id for entry in winners] != row["retrieved_ids"]
+            or _complete_norm_payload_wire([entry.score for entry in winners]) != _complete_norm_payload_wire(row["scores"])):
+        raise ValueError("lexical ranking or scores differ from full eligible TRAIN replay")
+
+
 def _replay_retrieval_eligibility(evidence, index, query_ids, depth):
     """Recompute eligibility from detached source-only inputs before consulting reference scores."""
     from ...logic.formalization.autoencoder import alignment_lane_bundle as lanes
     from . import legal_ir_eval_splits as splits
 
     fields = {"preparation", "split_manifest", "dependency_manifest", "query_payload"}
+    if type(evidence) is dict and "formal_lane" in evidence:
+        fields.update(("formal_lane", "expected_formal_lane_bindings"))
     if (type(evidence) is not dict or set(evidence) != fields | {"expected_query_split"}
             or any(type(evidence[key]) is not dict for key in fields)
             or evidence["expected_query_split"] not in splits.PROTECTED_LEGAL_IR_SPLITS or depth > 16):
@@ -3067,7 +3133,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     checks consistency, without authenticating the original review or run.
     Recorded scores must agree with rank order and weights. With the
     retained formal vectors the selected context must match their weighted
-    mixture. The scorer runs neither a model nor a fresh ranking.
+    mixture. To reproduce lexical rankings, include both formal_lane and
+    expected_formal_lane_bindings in the pinned eligibility evidence.
+    Only this mode re-ranks the full eligible set. No model is executed.
     Recorded query identities must agree across methods. A source-only
     abstention needs no vector or split fields.
     Absent exact counterparts have no conditional-match denominator. Unknown
@@ -3171,10 +3239,13 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         need(context_pin == index['context_set_sha256'],
              'index context-set digest differs from complete endpoint scopes')
 
+    lexical_inputs = None
     if replay:
         need(sha(evidence) == expected_eligibility_evidence_sha256, 'independent eligibility evidence digest differs')
         try:
             query_pin, lane_pin, expected_rows = _replay_retrieval_eligibility(evidence, index, refs, ranking_depth)
+            if "formal_lane" in evidence:
+                lexical_inputs = _retained_lexical_documents(evidence, index, ranked.get("lexical"))
         except (KeyError, TypeError, IndexError, AttributeError) as exc:
             raise ValueError("malformed retained V4 retrieval evidence") from exc
 
@@ -3301,6 +3372,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             _check_retrieved_context(row, method, vectors, required=replay)
             abstentions+=int(status=='abstained')
             eligible=set(bank)-set(excluded_ids)
+            if lexical_inputs is not None and method == "lexical" and status == "retrieved":
+                _check_lexical_ranking(row, text, eligible, *lexical_inputs)
             need(eligible_by_query.setdefault(qid,eligible)==eligible,
                  'retrieval methods have different eligible candidate populations')
             for metric in metric_names:available[metric]+=int(any(grid[qid][key][metric] for key in eligible))
@@ -3325,6 +3398,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         _check_retrieval_observations(producer, len(refs) - abstentions, abstentions)
         methods[method] = dict(query_count=len(refs), retrieved_count=len(refs)-abstentions,
             abstention_count=abstentions, cutoffs=by_cutoff, cases=case_details)
+    if lexical_inputs is not None:
+        need(_lexical_selector_digest() == lexical_inputs[0]["source_sha256"],
+             "lexical selector source changed during replay")
     need(_complete_norm_payload_wire(_complete_norm_payload_copy(original))==_complete_norm_payload_wire(frozen),
          'retrieval comparison input changed during scoring')
     commitments = dict(rankings=expected_rankings_sha256, references=expected_reference_rows_sha256,
@@ -3335,6 +3411,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         commitments["eligibility_evidence"] = expected_eligibility_evidence_sha256
     return dict(schema='complete-norm-retrieved-example-payload-diagnostics/v1',
         candidate_bank_bound_to_producer_index=has_index, eligibility_evidence_replayed=replay,
+        lexical_ranking_replayed=lexical_inputs is not None and methods["lexical"]["retrieved_count"] > 0,
         exclusion_basis="retained_source_and_split_replay" if replay else "producer_reported",
         scope='posthoc_literal_structural_and_custody_payload_comparison_only',reference_count=len(refs),
         candidate_view_count=len(bank),unique_candidate_payload_count=len({sha(value) for value in bank.values()}),

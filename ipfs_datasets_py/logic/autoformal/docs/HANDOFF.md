@@ -1,5 +1,25 @@
 # Current handoff
 
+## Reproduce a lexical ranking from the full eligible population
+
+For LIR-20 and LIR-23, a saved fictional query exposed a second way to
+change the top result from three to eight matching literal fields. Drop
+the first tied document and substitute other eligible endpoints, with
+valid weights and a matching context. Checking only the returned rows
+could not find the omission.
+
+The [comparison](ARCHITECTURE.md#compare-methods-on-the-same-evidence)
+now accepts the complete formal lane and its independent bindings alongside
+the eligibility evidence. It reuses the original BM25 selector and verifies
+each scored query against the full permitted population. The saved result
+still scores three. The omitted winner, invented scores, altered precision
+and substituted selector digest all failed replay. Omitting the formal lane
+keeps the earlier reporting scope with `lexical_ranking_replayed` false.
+
+Local checks passed 497 cases including nonzero scores, abstentions and
+both budget boundaries. No learned model was called to replay the rankings.
+The other ranking modes still need their own independent evidence.
+
 ## Check the selected endpoints and their weighted context
 
 For LIR-20 and LIR-23, reversing a tied lexical ranking changed the first
