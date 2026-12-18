@@ -1,5 +1,28 @@
 # Current handoff
 
+## Retain operative text around nested repeal markers
+
+The existing source segmentation can now keep the numbered operative
+text on either side of an exact nested repeal citation. The original
+marker stays in the documentary view. The selected body still defers
+when substantive marked text, unsupported ancestry, or an additional
+status prevents a complete split. Both original Title 10 pilot
+occurrences in §101 retain their exact source text and identities.
+
+Independent readback verified five new complete Title 10 section
+anchors, 32 pending source requests and 190 paired clips in two
+batches. Three related sections remain held. The physical total is
+50,806 anchors and 458,710 paired clips. Another 9,638 anchors remain
+held by structural or capacity limits. This is source preparation
+with pending source and meaning review.
+
+All 113 XML owning cases passed. All 163 mixed reviewed-admission cases
+passed after the exact tracked pending §7214 fixture was materialized in
+the sparse checkout. The first attempt recorded 34 fixture-path failures.
+
+[Independent physical readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-nested-repeal-physical5-qualified-KbgkcV3i/CLOSED-nested-repeal-5-independent-physical-readback.json)
+[Reviewed-admission JUnit](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/matched-proof-width-eval-79of5YH6/reviewed-norm-v3-source-complete.xml)
+
 ## Measure one local proof-model width increase
 
 The 44,400-parameter checkpoint completed two proofs on TRAIN under the
@@ -10,6 +33,7 @@ eight goals. The two exact TRAIN rejections are retained for checked
 feedback. The width trial grants no corpus coverage or model promotion.
 
 [Matched experiment and actual Lean results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/matched-proof-width-eval-79of5YH6/CLOSED-matched-proof-width-with-guarded-Lean-results.json)
+[Matched continuation and fixed retention replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/proof-rejected-rollout-retention-eval-znYAE6Ar/CLOSED-checked-rejected-rollout-training-and-fixed-retention.json)
 
 ## Preserve a direct repeal marker outside the operative roster
 

@@ -2330,7 +2330,7 @@ def _is_footnote_reference(name, attributes):
 
 @dataclass
 class _XmlFootnoteSegments:
-    """Keep contiguous text around linked notes and exact repeat markers."""
+    """Keep contiguous text around linked notes and exact editorial repeal markers."""
 
     start: tuple
     segments: list = field(default_factory=list)
@@ -2348,6 +2348,20 @@ class _XmlFootnoteSegments:
     repeat_scope_clear: bool = True
     island: _XmlReviewRange | None = None
     island_depth: int = -1
+    editorial_parent: tuple[int, str] | None = None
+    editorial_marker: _XmlEditorialRepealMarker | None = None
+    editorial_markers_closed: int = 0
+
+    @classmethod
+    def for_body(cls, span, depth, path, section_identifier):
+        editorial_parent = None
+        if len(path) == 1 and section_identifier:
+            name, identifier, *_ = path[0]
+            if name == _USLM + "subsection" and identifier is not None:
+                prefix = section_identifier + "/"
+                if identifier.startswith(prefix) and re.fullmatch(r"[a-z]{1,4}", identifier[len(prefix):]):
+                    editorial_parent = (depth, identifier)
+        return cls((span.xml_start_byte, span.start_char, span.start_utf8), editorial_parent=editorial_parent)
 
     def _close_segment(self, end, chars, utf8_bytes):
         if self.substantive:
@@ -2362,6 +2376,9 @@ class _XmlFootnoteSegments:
 
     def open(self, parser, depth, name, attributes, chars, utf8_bytes):
         if not self.valid:
+            return
+        if self.editorial_marker is not None:
+            self.editorial_marker.open(depth, name, attributes)
             return
         if self.island is not None:
             # A reference marker is simple text. The body of its note may contain markup.
@@ -2398,6 +2415,15 @@ class _XmlFootnoteSegments:
                 # sibling has the same XML depth, tag and identifier.
                 if depth == previous_depth and self.last_close_at_depth.get(depth - 1, -1) < previous_end:
                     self.repeated_marker = marker
+        elif (self.editorial_parent is not None and depth == self.editorial_parent[0] + 1
+              and name == _USLM + "paragraph" and attributes.get("status") == "repealed"):
+            self.editorial_marker = _XmlEditorialRepealMarker.from_attributes(
+                depth, self.editorial_parent[1], attributes, paragraph=True,
+            )
+            if self.editorial_marker is None:
+                self.valid = False
+                return
+            self._close_segment(parser.CurrentByteIndex, chars, utf8_bytes)
         elif (name in _USLM_NONOPERATIVE or name == _USLM + "section"
               or attributes.get("status") is not None):
             self.valid = False
@@ -2409,6 +2435,9 @@ class _XmlFootnoteSegments:
 
     def data(self, raw, substantive):
         if not self.valid:
+            return
+        if self.editorial_marker is not None:
+            self.editorial_marker.data(raw.decode("utf-8"))
             return
         if self.island is not None:
             if self.reference_end is None and self.reference_marker is not None:
@@ -2430,6 +2459,14 @@ class _XmlFootnoteSegments:
         self.island.finish(parser, chars, utf8_bytes)
         end = self.island.xml_end_byte
         self.island = None
+        if self.editorial_marker is not None:
+            self.valid = self.editorial_marker.matches()
+            self.editorial_marker = None
+            if self.valid:
+                self.start = (end, chars, utf8_bytes)
+                self.count += 1
+                self.editorial_markers_closed += 1
+            return
         if self.reference_end is None:
             self.reference_end = end
             if self.repeated_marker is None:
@@ -2464,7 +2501,7 @@ class _XmlOpenReviewPart:
 
 
 @dataclass
-class _XmlDirectRepealMarker:
+class _XmlEditorialRepealMarker:
     """Recognize the bounded OLRC bracketed citation for an editorial repeal."""
 
     depth: int
@@ -2481,6 +2518,21 @@ class _XmlDirectRepealMarker:
     _STAT_LINK = re.compile(r"/us/stat/([1-9][0-9]{0,3})/([1-9][0-9]{0,5})")
     _MONTHS = ("Jan.", "Feb.", "Mar.", "Apr.", "May", "June",
                "July", "Aug.", "Sept.", "Oct.", "Nov.", "Dec.")
+
+    @classmethod
+    def from_attributes(cls, depth, parent_identifier, attrs, *, paragraph=False):
+        if (attrs.get("status") != "repealed" or attrs.get("class") != ("indent1" if paragraph else "indent0")
+                or attrs.get("style") != ("-uslm-lc:I12" if paragraph else "-uslm-lc:I11")
+                or not attrs.keys() <= {"style", "class", "status", "id", "identifier"}
+                or not parent_identifier):
+            return None
+        prefix = parent_identifier + "/"
+        identifier = attrs.get("identifier", "")
+        if identifier.startswith(prefix):
+            label = identifier[len(prefix):]
+            if re.fullmatch(r"[1-9][0-9]{0,3}" if paragraph else r"[a-z]{1,4}", label):
+                return cls(depth, label)
+        return None
 
     def open(self, depth, name, attrs):
         if not self.valid:
@@ -2544,21 +2596,35 @@ class _XmlBodyRegion:
     substantive: bool = False
     has_footnote_reference: bool = False
     footnotes: _XmlFootnoteSegments | None = None
-    repeal_marker: _XmlDirectRepealMarker | None = None
+    repeal_marker: _XmlEditorialRepealMarker | None = None
+    status_marked_descendants: int = 0
 
     def row(self):
         if not self.substantive:
             self.blockers.add("empty_body_region")
         if self.has_footnote_reference and "documentary_descendant" not in self.blockers:
             self.blockers.add("footnote_reference_without_note")
+        segments = None
+        blockers = self.blockers
+        if self.footnotes is not None:
+            # A status mark becomes documentary only when every such mark in
+            # this body closed as a proven editorial marker and the split is
+            # itself complete. Any other status preserves its original hold.
+            editorial = (self.status_marked_descendants > 0
+                         and self.status_marked_descendants == self.footnotes.editorial_markers_closed)
+            candidate = blockers
+            if editorial:
+                candidate = (blockers - {"status_marked_descendant"}) | {"documentary_descendant"}
+            if candidate == {"documentary_descendant"}:
+                segments = self.footnotes.finish(self.span)
+                if segments is not None:
+                    blockers = candidate
         row = {"child_path": [_xml_review_child_step(self.step)], **self.span.coordinates(),
-               "text_sha256": self.digest.hexdigest(), "blockers": sorted(self.blockers)}
-        if self.footnotes is not None and self.blockers == {"documentary_descendant"}:
-            segments = self.footnotes.finish(self.span)
-            if segments is not None:
-                row["footnote_segments"] = [
-                    {**segment, "footnote_segment": index} for index, segment in enumerate(segments)
-                ]
+               "text_sha256": self.digest.hexdigest(), "blockers": sorted(blockers)}
+        if segments is not None:
+            row["footnote_segments"] = [
+                {**segment, "footnote_segment": index} for index, segment in enumerate(segments)
+            ]
         return row
 
 
@@ -2616,6 +2682,7 @@ class _XmlOperativeRoster:
                     part.footnotes.open(parser, depth, name, attributes, doc.chars, doc.utf8_bytes)
                 if status is not None:
                     part.blockers.add("status_marked_descendant")
+                    part.status_marked_descendants += 1
                 if name in _USLM_NONOPERATIVE:
                     part.blockers.add("documentary_descendant")
                 if name == _USLM + "section":
@@ -2630,18 +2697,15 @@ class _XmlOperativeRoster:
                 step = (name, attributes.get("identifier"), span.xml_start_byte)
                 part = _XmlBodyRegion(step, span)
                 if self.include_footnote_segments:
-                    part.footnotes = _XmlFootnoteSegments((span.xml_start_byte, doc.chars, doc.utf8_bytes))
+                    part.footnotes = _XmlFootnoteSegments.for_body(
+                        span, depth, (step,), doc.provision["identifier"] if status is None and not doc.blockers else None,
+                    )
                 if status is not None:
                     part.blockers.add("status_marked_body_region")
-                if (not doc.blockers and status == "repealed" and name == _USLM + "subsection"
-                        and attributes.get("class") == "indent0" and attributes.get("style") == "-uslm-lc:I11"
-                        and attributes.keys() <= {"style", "class", "status", "id", "identifier"}
-                        and doc.provision["identifier"] is not None):
-                    prefix = doc.provision["identifier"] + "/"
-                    identifier = attributes.get("identifier", "")
-                    label = identifier.removeprefix(prefix)
-                    if identifier.startswith(prefix) and re.fullmatch(r"[a-z]{1,4}", label):
-                        part.repeal_marker = _XmlDirectRepealMarker(depth, label)
+                if not doc.blockers and status == "repealed" and name == _USLM + "subsection":
+                    part.repeal_marker = _XmlEditorialRepealMarker.from_attributes(
+                        depth, doc.provision["identifier"], attributes,
+                    )
                 doc.active_region = part
             elif name not in _USLM_DOCUMENTARY_CHILDREN:
                 doc.blockers.add("unclassified_section_child")
@@ -2790,8 +2854,10 @@ class _XmlReviewSelection:
                 if None in indices and len(indices) != 1:
                     raise UscodeReleaseCatalogError("XML review selectors address the same physical child")
                 span = _XmlReviewRange.start(parser, doc.chars, doc.utf8_bytes)
-                footnotes = (_XmlFootnoteSegments((span.xml_start_byte, doc.chars, doc.utf8_bytes))
-                             if None not in indices else None)
+                footnotes = None
+                if None not in indices:
+                    section_id = doc.provision["identifier"] if doc.provision["context"] == "main" else None
+                    footnotes = _XmlFootnoteSegments.for_body(span, depth, path, section_id)
                 doc.open_parts[depth] = _XmlOpenReviewPart(path, span, footnotes)
         if provision is not None and provision["occurrence_id"] in self.selectors:
             occurrence = provision["occurrence_id"]
@@ -2932,8 +2998,9 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
     A selector addresses a physical inventory occurrence and walks direct USLM
     children by exact name and identifier (None means the attribute is absent).
     A step can also bind the child's original opening byte to distinguish siblings.
-    An anchored path can select the complete population of footnote-separated
-    ranges by giving one selector per zero-based `footnote_segment`.
+    An anchored path can select the complete population of ranges separated by
+    linked footnotes or exact editorial repeal markers, using the existing
+    zero-based `footnote_segment` selector field.
     Raw offsets address the decompressed member. Text offsets address the
     concatenation of XML character data for that provision, including whitespace
     and any notes. Select a specific child to isolate a smaller text region.

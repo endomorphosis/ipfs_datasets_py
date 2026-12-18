@@ -1097,6 +1097,92 @@ def test_direct_editorial_repeal_marker_controls_remain_unplannable(tmp_path,var
         assert reason in reasons
 
 
+def _nested_repeal_marker():
+    return (
+        f'<paragraph style="-uslm-lc:I12" class="indent1" status="repealed" '
+        f'id="sample-nested-repeal" identifier="{SECTION_ID}/a/2"><num value="2">[(2)</num>'
+        '<content> Repealed. <ref href="/us/pl/109/163/dA/tX/s1057/a/1">'
+        'Pub. L. 109–163, div. A, title X, §\u202f1057(a)(1)</ref>, '
+        '<date date="2006-01-06">Jan. 6, 2006</date>, '
+        '<ref href="/us/stat/119/3440">119 Stat. 3440</ref>.]</content>\n</paragraph>'
+    )
+
+
+@pytest.mark.parametrize("footnote", ("", _footnote_xml()), ids=("editorial-only", "linked-footnote-too"))
+def test_nested_editorial_repeal_marker_keeps_live_parent_original_numbering(tmp_path, footnote):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    marker = _nested_repeal_marker()
+    before = (f'<subsection identifier="{SECTION_ID}/a"><num>(a)</num>'
+              '<paragraph><num>(1)</num><content>Régler &amp; vérifier.')
+    middle = '</content></paragraph>'
+    after = '\n<paragraph><num>(3)</num><content>Conserver.</content></paragraph></subsection>'
+    body = f'<section identifier="{SECTION_ID}">{before}{footnote}{middle}{marker}{after}</section>'
+    title = _document(body)
+    inputs = _write_inputs(tmp_path, [("usc01.xml", title)])
+    member, = inventory_official_xml_archive(**inputs, include_physical_span_counts=True)["member_inventory"]
+    row, = member["operative_sections"]
+    assert row["complete_body_selection"] is False
+    assert row["complete_body_selection_with_footnote_segments"] is True
+    assert row["physical_span_counts"]["clipped_spans"] == 2
+    parent, = row["regions"]
+    assert parent["child_path"][0]["identifier"] == f"{SECTION_ID}/a"
+    assert parent["blockers"] == ["documentary_descendant"]
+    source_fragments = (before, after) if footnote else (before + middle, after)
+    assert len(parent["footnote_segments"]) == len(source_fragments)
+    selector = {"member": member["member"], "occurrence_id": row["occurrence_id"], "child_path": parent["child_path"]}
+    selectors = [{**selector, "footnote_segment": n} for n in range(len(source_fragments))]
+    args = {key: inputs[key] for key in ("release_point","xml_archive","expected_archive_sha256")}
+    result = materialize_official_xml_review_sources(**args, selectors=selectors, require_operative=True)
+    document, = result["documents"]
+    assert document["raw_bytes"] == body.encode()
+    assert sha256(document["text"].encode()).hexdigest() == row["view_sha256"]
+    assert "[(2) Repealed. Pub. L. 109–163" in document["text"]
+    view = document["text"]
+    for segment, inventoried, fragment, expected in zip(
+        result["selections"], parent["footnote_segments"], source_fragments,
+        ("(a)(1)Régler & vérifier.", "\n(3)Conserver."), strict=True,
+    ):
+        assert all(segment[key] == value for key,value in inventoried.items() if key!="text_sha256")
+        assert title[segment["xml_start_byte"]:segment["xml_end_byte"]] == fragment.encode()
+        assert view[segment["start_char"]:segment["end_char"]] == expected
+        assert view.encode()[segment["start_utf8"]:segment["end_utf8"]] == expected.encode()
+    with pytest.raises(UscodeReleaseCatalogError, match="complete.*segments"):
+        materialize_official_xml_review_sources(**args, selectors=selectors[:1], require_operative=True)
+    blocked = _review_selector(member, member["sections"][0],
+        ("subsection", f"{SECTION_ID}/a"), ("paragraph", f"{SECTION_ID}/a/2"))
+    with pytest.raises(UscodeReleaseCatalogError, match="status-marked"):
+        materialize_official_xml_review_sources(**args, selectors=[blocked], require_operative=True)
+
+
+@pytest.mark.parametrize("variant", ("operative_text", "wrong_ancestry", "too_deep", "additional_status", "parent_status"))
+def test_nested_editorial_repeal_marker_uncertain_scope_stays_blocked(tmp_path, variant):
+    marker = _nested_repeal_marker()
+    parent_status = ""
+    if variant == "operative_text":
+        marker = marker.replace(".]</content>", ".] Submit the register every month.</content>")
+    elif variant == "wrong_ancestry":
+        marker = marker.replace(f"{SECTION_ID}/a/2", f"{SECTION_ID}/b/2")
+    elif variant == "too_deep":
+        marker = "<paragraph>" + marker + "</paragraph>"
+    elif variant == "additional_status":
+        marker += '<paragraph status="transferred"><content>Substantive material.</content></paragraph>'
+    elif variant == "parent_status":
+        parent_status = ' status="reserved"'
+    body = (f'<section identifier="{SECTION_ID}"><subsection identifier="{SECTION_ID}/a"{parent_status}>'
+            f'<num>(a)</num><content>Preserve the register.</content>{marker}'
+            '<paragraph><num>(3)</num><content>File the report.</content></paragraph></subsection></section>')
+    inputs = _write_inputs(tmp_path, [("usc01.xml", _document(body))])
+    member, = inventory_official_xml_archive(**inputs, include_physical_span_counts=True)["member_inventory"]
+    row, = member["operative_sections"]
+    region, = row["regions"]
+    assert row["complete_body_selection_with_footnote_segments"] is False
+    assert row["physical_span_counts"] is None
+    assert "status_marked_descendant" in region["blockers"] and "footnote_segments" not in region
+
+
 def test_operative_footnote_segments_bind_original_geometry_and_complete_population(tmp_path):
     from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
         materialize_official_xml_review_sources,

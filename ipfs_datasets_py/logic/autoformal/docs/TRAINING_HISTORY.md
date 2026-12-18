@@ -1,5 +1,29 @@
 # Training and experiment history
 
+## Continue training with two Lean-rejected model outputs
+
+Both width-16 arms restored the same model, optimizer, and RNG at
+step 160, then ran 32 updates. One arm added the two normalized
+model-generated TRAIN bodies that Lean had just rejected. Both kept
+the original checked bank, proof-length reward, and positive token
+loss. The new bodies carry zero reward for their exact submitted
+goals and proof text.
+
+On the shared augmented TRAIN roster, the added examples reduced
+the two rejection probabilities from 53.8% to 0.24% and from 28.4%
+to 0.09%. All ten original top-ranked accepted recipes and their
+lengths were preserved. Each arm completed one TRAIN generation. The
+treatment output exactly matched a previously checked proof.
+
+On the fixed eight-goal retention panel, both checkpoints kept the
+same accepted 12-byte recipe and produced zero accepted free proofs.
+The evaluator replayed 32 exact candidate receipts and eight checker
+receipts after rechecking each goal, submitted body, and Lean binary.
+One changed candidate needed a fresh Lean check. The retention result
+leaves new-goal generalization and checkpoint promotion open.
+
+[Matched continuation and exact proof retention](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/proof-rejected-rollout-retention-eval-znYAE6Ar/CLOSED-checked-rejected-rollout-training-and-fixed-retention.json)
+
 ## Compare hidden widths with the same checked proof feedback
 
 The GPT-2 proof-token fixture grew from hidden width 8 to 16 and
