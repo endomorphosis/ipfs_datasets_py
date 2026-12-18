@@ -1628,7 +1628,9 @@ def _lir02_repin(arguments):
     return arguments
 
 
-def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_lead=False):
+def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_lead=False,
+                         fixture_namespace="lir02-handoff", source_texts=None, section=1,
+                         predicate_prefix=None):
     from ipfs_datasets_py.logic.autoformal import corpus_source
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
     application_fixture = helper().helper()
@@ -1636,7 +1638,8 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
     typed_fixture = adjudication_fixture.helper()
     source_fixture = typed_fixture.helper()
     alignment_fixture = source_fixture.fixture_helper()
-    texts = [
+    instrument_id = "fixture:" + fixture_namespace
+    texts = list(source_texts) if source_texts is not None else [
         "For this fictional Act, a covered officer means an officer appointed by the Café Board.",
         "Every covered officer must file a report unless the Board expressly excuses that officer.",
         ("For every officer, supervisor, event, and time, if both people are covered officers, "
@@ -1653,31 +1656,33 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
             component["declaration"]["schema"] = mixed_admission.REVIEWED_DECLARATION_SCHEMA
             for unit in component["declaration"]["units"]:
                 unit["relational_profile"] = relational.PROFILE
-            mixed_fixture.set_mixed_ir(component)
+            mixed_fixture.set_mixed_ir(component, predicate_prefix=predicate_prefix or "")
 
     if nested:
         # Construct the four authored paragraphs before signing any document history.
         assert mixed
         texts[0] = texts[0].replace("Café Board", "Board")
         case = norm_fixture.reviewed_norm_fixture_v2(
-            admission, fixture_namespace="lir02-handoff", source_texts=texts)
+            admission, fixture_namespace=fixture_namespace, source_texts=texts,
+            predicate_prefix=predicate_prefix)
         mixed_targets(case)
         mixed_fixture._reviewed_two_definition_fixture(case, recursive=False)
         units = case["declaration"]["units"]
         texts = [unit["occurrence"]["span_text"] for unit in units]
         unit_ids = [unit["unit_id"] for unit in units]
     else:
-        unit_ids = ["fixture:lir02-handoff/unit-" + str(i + 1) for i in range(len(texts))]
-    document = alignment_fixture.redocument(alignment_fixture.document(1), (
+        unit_ids = [f"{instrument_id}/unit-{i + 1}" for i in range(len(texts))]
+    document = alignment_fixture.redocument(alignment_fixture.document(section), (
         '<html><head><meta charset="utf-8"><title>Fictional component</title></head><body>'
-        '<h3 class="section-head">§1. Fictional covered officers</h3><!-- field-start:statute -->'
+        f'<h3 class="section-head">§{section}. Fictional covered officers</h3><!-- field-start:statute -->'
         + ("<p>Except during an emergency, the following provisions apply.</p>" if unselected_lead else "")
         + "".join("<p>" + text + "</p>" for text in texts)
         + '<!-- field-end:statute --><h4 class="notes-head">Historical and Revision Notes</h4>'
         '<p>Authored engineering fixture only.</p></body></html>').encode("utf-8"))
     data = source_fixture.signed_case(
         source_owner, tmp_path, trust_mode="external_pinned_trust", sign_all=True,
-        parent_texts=texts, docs=[document, alignment_fixture.document(2, "Unrelated fixture provision.")])
+        parent_texts=texts, parent_section=section,
+        docs=[document, alignment_fixture.document(section + 1, "Unrelated fixture provision.")])
     typed = typed_fixture.signed_typed_case(response_owner, data, trust_mode="external_pinned_trust")
     typed_report = typed_fixture.assess(response_owner, typed)
     data = adjudication_fixture.signed_case(
@@ -1746,7 +1751,7 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
         assert len(current["current_active_answer_variant_refs"]) == 9
         selected = choice(data, ordinal, occurrence_cid=occurrence["record_cid"])
         selected["applicability"].update(jurisdiction_id="fictional-jurisdiction",
-                                        instrument_id="fixture:lir02-handoff",
+                                        instrument_id=instrument_id,
                                         legal_as_of_civil_date="2026-10-15")
         choices.append(selected)
         declaration = author(owner, data, history_report, ordinal, selected=selected)
@@ -1769,12 +1774,12 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
         mixed_fixture.bind_reviewed_occurrences(case, source_bindings)
     else:
         case = norm_fixture.reviewed_norm_fixture_v2(
-            admission, fixture_namespace="lir02-handoff", source_texts=texts,
-            source_bindings=source_bindings)
+            admission, fixture_namespace=fixture_namespace, source_texts=texts,
+            source_bindings=source_bindings, predicate_prefix=predicate_prefix)
     # This edition is copied explicitly from the preserved fixture source record.
     # Rebuild all existing preparation/dependency/review subjects after the edit.
     case["declaration"]["governing_context"]["governing_edition"] = (
-        source_bindings["fixture:lir02-handoff/unit-1"]["source_version"]["edition"])
+        source_bindings[unit_ids[0]]["source_version"]["edition"])
     if mixed:
         if not nested:
             mixed_targets(case)

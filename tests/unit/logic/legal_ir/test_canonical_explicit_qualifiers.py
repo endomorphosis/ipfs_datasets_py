@@ -52,6 +52,57 @@ def test_leading_condition_and_distinct_numeric_deadlines_preserve_all_constrain
     assert rule.exceptions == ("emergency", "legal_hold")
 
 
+@pytest.mark.parametrize(("temporal_surface", "expected"), [
+    ("within 48 hours\n and  before the review deadline", ("before_the_review_deadline", "within_48_hours")),
+    ("within 48 hours and within 10 days", ("within_10_days", "within_48_hours")),
+])
+def test_exact_temporal_conjunction_is_reversible_only_in_the_controlled_profile(
+        vocabulary, temporal_surface, expected):
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import unresolved_duration_spans
+
+    source = f"If public interest, the agency must file notice {temporal_surface}, unless emergency."
+    # The ordinary source scan lacks an independent temporal segmentation.
+    assert unresolved_duration_spans(source)[0][2] == "unrepresented_deadline_attachment"
+    result = compile_text(source, vocabulary)
+    assert result.status is OperationStatus.SUCCESS
+    rule, = result.canonical_ir.rules
+    assert rule.modality == "O" and rule.actor == "agency" and rule.object == "notice"
+    assert rule.action == "file"
+    assert rule.temporal == expected
+    assert rule.conditions == ("public_interest",) and rule.exceptions == ("emergency",)
+    render = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(result.canonical_ir, "coordinate-deadlines")
+    )
+    assert render.status is OperationStatus.SUCCESS
+    repeated = compile_text(render.text, vocabulary)
+    assert repeated.status is OperationStatus.SUCCESS
+    assert repeated.canonical_ir.ir_cid == result.canonical_ir.ir_cid
+
+
+@pytest.mark.parametrize("tail", [
+    "within 48 hours or within 10 days",
+    "within 48 hours and",
+    "within 48 hours and file notice before the review deadline",
+    "within 48 hours and before the review deadline excluding holidays",
+    "within 48 hours and before the day before the deadline",
+    "within 48 hours and before the where applicable deadline",
+    "within 48 hours and within 10 days (the Director excepted)",
+    "within 48 hours excluding holidays and within 10 days",
+])
+def test_deadline_conjunction_does_not_clear_unrepresented_scope(vocabulary, tail):
+    vocabulary = CanonicalAtomVocabulary(
+        actors=vocabulary.actors, actions=vocabulary.actions, objects=vocabulary.objects,
+        qualifiers=(*vocabulary.qualifiers, "before_the_review_deadline_excluding_holidays",
+                    "before_the_day_before_the_deadline", "before_the_where_applicable_deadline"),
+    )
+    result = compile_text(f"The agency must file notice {tail}.", vocabulary)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert result.unsupported_semantics[0].code in {
+        "unrepresented_deadline_attachment", "unrepresented_day_count_modifier",
+    }
+
+
 @pytest.mark.parametrize("source", [
     "The agency must file notice if public interest or public safety.",
     "The agency must file notice unless emergency and legal hold.",

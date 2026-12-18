@@ -516,7 +516,7 @@ def test_reviewed_supervisor_audit_reauth_after_last_caller_callback(tmp_path,re
     with pytest.raises(ValueError):dispatch._reauthenticate_reviewed_parent_audits(state,request,reference,runtime)
 
 
-def _simulated_reviewed_dispatch(tmp_path, seed, monkeypatch, *, typed=False, candidate=None):
+def _simulated_reviewed_dispatch(tmp_path, seed, monkeypatch, *, typed=False, candidate=None, physical=False):
     """Exercise adapter control flow using simulated receipts, never Native."""
     from copy import deepcopy
     import hashlib
@@ -526,6 +526,12 @@ def _simulated_reviewed_dispatch(tmp_path, seed, monkeypatch, *, typed=False, ca
     root=Path(dispatch.__file__).resolve().parents[3];cli=root/dispatch.REVIEWED_EVALUATION_ENTRYPOINT
     request.update(schema='reviewed-source-evaluation-request/v1',request_id='fixture:simulated-dispatch',operation='heldout_evaluation',
         attempt_directory=str(tmp_path),lifecycle_source_sha256={str(cli):hashlib.sha256(cli.read_bytes()).hexdigest()})
+    if physical:
+        from dataclasses import replace
+        request.update(schema=inf.REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
+                       physical_corpus_handoff_sha256='ab' * 32)
+        runtime = replace(runtime, current_physical_corpus_provider=lambda: {})
+        parent['schema'] = 'reviewed-source-evaluation-parent/v4'
     reference=worker.CheckpointArtifact.from_dict(save('request',request))
     false_claims=('training_executed','admitted','model_quality_qualified','legal_meaning_verified','proof_authority','convergence_proved','corpus_admitted')
     child.update(schema='reviewed-source-evaluation-cycle/v1',request_sha256=reference.sha256,completed=True,execution_path='inference',
@@ -537,6 +543,15 @@ def _simulated_reviewed_dispatch(tmp_path, seed, monkeypatch, *, typed=False, ca
         original_child_identity={'fixture':'not-a-real-child'},original_child_waited=True,parent_FINISH_acknowledged=True,
         parent_current_admission_rechecked_after_wait=True,parent_output_artifacts_rechecked_after_wait=True,
         resource_release_performed=False,original_owner_reservation_id=runtime.owner.reservation_id)
+    if physical:
+        parent['physical_corpus_evaluation'] = {
+            'schema': 'reviewed-source-physical-corpus-evaluation/v1',
+            'handoff': {'sha256': request['physical_corpus_handoff_sha256'], 'receipt': {}},
+            'request_sha256': reference.sha256,
+            'child_cycle_sha256': child_ref.sha256,
+            'evaluation_artifact': deepcopy(child['output_artifacts']['evaluation']),
+            'evaluation_key': {'fixture': 'recomputed-key'},
+        }
     if typed:
         parent['typed_structure_audit_artifact']=save('typed-structure-audit',inf._build_parent_typed_structure_audit(child,request,child_ref,reference.sha256,inf._parent_typed_structure_source_pins()))
     if candidate:
@@ -646,3 +661,110 @@ def test_reviewed_supervisor_audit_simulated_adapter_rechecks_fixed_cli_after_fi
     assert all(parent[field] is False for field in (
         'training_executed','admitted','model_quality_qualified','legal_meaning_verified',
         'proof_authority','convergence_proved','corpus_admitted'))
+
+
+@pytest.mark.parametrize('damage', [
+    None, 'large-parent', 'missing-provider', 'missing-pin', 'digest', 'cycle', 'request', 'descriptor',
+    'key', 'unknown-field', 'child-claim', 'parent-commitment', 'late-parent', 'late-request', 'legacy-injected',
+])
+def test_reviewed_supervisor_physical_evidence_requires_exact_parent_join(
+        tmp_path, reviewed_supervisor_audit_seed, monkeypatch, damage):
+    from copy import deepcopy
+    from dataclasses import replace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    physical = damage not in ('missing-pin', 'legacy-injected')
+    dispatch, task, runtime, parent, request = _simulated_reviewed_dispatch(
+        tmp_path, reviewed_supervisor_audit_seed, monkeypatch, physical=physical)
+    parent_path = tmp_path / 'parent-cycle.json'
+    child_path = tmp_path / 'cycle.json'
+    evidence = parent.get('physical_corpus_evaluation')
+    if damage == 'large-parent':
+        evidence['handoff']['receipt']['fixture'] = 'x' * (1024 * 1024)
+    original_handoff = deepcopy(evidence['handoff']) if physical else None
+    if damage == 'missing-provider':
+        runtime = replace(runtime, current_physical_corpus_provider=None)
+    elif damage == 'missing-pin':
+        runtime = replace(runtime, current_physical_corpus_provider=lambda: {})
+    elif damage == 'digest':
+        evidence['handoff']['sha256'] = 'de' * 32
+    elif damage == 'cycle':
+        evidence['child_cycle_sha256'] = 'de' * 32
+    elif damage == 'request':
+        evidence['request_sha256'] = 'de' * 32
+    elif damage == 'descriptor':
+        evidence['evaluation_artifact']['sha256'] = 'de' * 32
+    elif damage == 'key':
+        evidence['evaluation_key'] = {'fixture': 'substituted-key'}
+    elif damage == 'parent-commitment':
+        parent['current_admission_sha256'] = 'de' * 32
+    elif damage == 'unknown-field':
+        evidence['grants_task_completion'] = True
+    elif damage == 'child-claim':
+        import hashlib
+        child = json.loads(child_path.read_bytes())
+        child['physical_corpus_evaluation'] = deepcopy(evidence)
+        body = json.dumps(child).encode()
+        child_path.write_bytes(body)
+        digest = hashlib.sha256(body).hexdigest()
+        parent['child_cycle_artifact'].update(bytes=len(body), sha256=digest)
+        evidence['child_cycle_sha256'] = digest
+    elif damage == 'legacy-injected':
+        parent['physical_corpus_evaluation'] = {}
+    parent_path.write_text(json.dumps(parent))
+
+    if damage in ('late-parent', 'late-request'):
+        original_audits = dispatch._validate_reviewed_parent_audits
+        checked = []
+
+        def audit(*args):
+            result = original_audits(*args)
+            checked.append(True)
+            return result
+
+        def source_guard():
+            if not checked:
+                return
+            if damage == 'late-parent':
+                changed = deepcopy(parent)
+                changed['physical_corpus_evaluation']['evaluation_key'] = {}
+                parent_path.write_text(json.dumps(changed))
+                return
+            path = Path(task['reviewed_evaluation']['request_artifact']['path'])
+            raw = path.read_bytes()
+            digest = request['physical_corpus_handoff_sha256'].encode()
+            assert raw.count(digest) == 1
+            path.write_bytes(raw.replace(digest, b'cd' * 32))
+
+        monkeypatch.setattr(dispatch, '_validate_reviewed_parent_audits', audit)
+        runtime = replace(runtime, source_guard=source_guard)
+
+    verified = []
+    def check_outputs(value, selected_request, *, physical_corpus_handoff=None):
+        assert selected_request == request
+        if physical_corpus_handoff is None:
+            return
+        assert physical_corpus_handoff == original_handoff
+        verified.append(physical_corpus_handoff)
+        return {'fixture': 'recomputed-key'}
+
+    # The original evaluator supplies the independent key and physical replay.
+    # This test isolates their normal supervisor closeout and task custody.
+    monkeypatch.setattr(inference, '_check_reviewed_evaluation_outputs', check_outputs)
+    monkeypatch.setattr(inference, '_check_reviewed_evaluation_lifecycle', lambda _: None)
+    original_task = deepcopy(task)
+    if damage in (None, 'large-parent'):
+        result = dispatch.execute_reviewed_evaluation_task(task, reviewed_parent_runtime=runtime)
+        assert result['schema'] == 'supervisor-reviewed-source-evaluation-result/v3'
+        assert result['parent_schema'] == parent['schema']
+        assert result['physical_corpus_handoff_sha256'] == request['physical_corpus_handoff_sha256']
+        assert verified == [original_handoff]
+        assert all(result[key] is False for key in ('training_executed', 'task_status_changed',
+            'task_completion_authority', 'resource_release_performed', 'admitted'))
+    else:
+        with pytest.raises(ValueError, match='physical corpus|artifact.*identity|artifact.*changed'):
+            dispatch.execute_reviewed_evaluation_task(task, reviewed_parent_runtime=runtime)
+        if damage in ('late-parent', 'late-request'):
+            assert checked == [True]
+            assert verified == [original_handoff]
+    assert task == original_task

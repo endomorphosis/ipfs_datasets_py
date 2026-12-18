@@ -146,6 +146,7 @@ class ReviewedInferenceParentRuntime:
     context_policy_guard: object = None
     typed_structure_profile: object = None
     candidate_syntax_profile: object = None
+    current_physical_corpus_provider: object = None
 
     def __post_init__(self):
         import math
@@ -156,6 +157,8 @@ class ReviewedInferenceParentRuntime:
             raise ValueError("original admitted owner and explicit live reviewed parent callbacks required")
         _validate_parent_typed_structure_profile(self.typed_structure_profile)
         _validate_parent_candidate_syntax_profile(self.candidate_syntax_profile)
+        if self.current_physical_corpus_provider is not None and not callable(self.current_physical_corpus_provider):
+            raise ValueError("physical corpus selection requires a live original parent provider")
         context_callbacks = (self.current_training_admission_provider, self.context_policy_guard)
         if any(callback is not None for callback in context_callbacks) and not all(map(callable, context_callbacks)):
             raise ValueError("rich heldout context requires both live original parent callbacks")
@@ -440,7 +443,7 @@ def _build_parent_candidate_syntax_audit(cycle, request, cycle_reference, reques
         scope='complete_candidate_syntax_and_declared_source_context_selection_only',
         semantic_selection_supported=False, source_fidelity_proved=False)
 
-def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_bound=False):
+def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_bound=False, physical_corpus=False):
     """Fixed lifecycle source identity; no configurable importer/entry point."""
     root = Path(__file__).resolve().parents[3]
     relative = ("scripts/ops/legal_ir/run_incremental_autoencoders.py",
@@ -461,6 +464,12 @@ def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_b
     elif source_bound:
         optimizer = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/"
         relative += (optimizer + "legal_structured_retrieval.py",)
+    if physical_corpus:
+        relative += (
+            "ipfs_datasets_py/logic/autoformal/legal_release_coordinator_v1.py",
+            "ipfs_datasets_py/logic/autoformal/corpus_contracts.py",
+            "ipfs_datasets_py/processors/legal_data/uscode_release_schema.py",
+        )
     from .autoencoder_daemon_invocation_contracts import describe
     return {str(root / path): describe(root / path, 1024 * 1024)["sha256"] for path in relative}
 
@@ -468,7 +477,8 @@ def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_b
 def _check_reviewed_evaluation_lifecycle(request):
     if request["lifecycle_source_sha256"] != _reviewed_evaluation_lifecycle_source_sha256(
             rich_context="training_context" in request,
-            source_bound=request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA):
+            source_bound=request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
+            physical_corpus="physical_corpus_handoff_sha256" in request):
         raise ValueError("fixed reviewed evaluation lifecycle source changed")
 
 
@@ -814,7 +824,62 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
         _check_reviewed_full_generation_body(item, scope="v12")
 
 
-def _check_source_bound_evaluation_outputs(cycle, request, outputs):
+def _check_parent_physical_corpus_selection(request, physical_inputs):
+    from ...logic.autoformal import corpus_contracts as contracts, legal_release_coordinator_v1 as release
+    from .legal_span_consumer_binding import ReviewedSourceSpanConsumerBinding
+
+    fields = {"request_raw", "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph",
+              "evaluation_binding"}
+    if type(physical_inputs) is not dict or set(physical_inputs) != fields:
+        raise ValueError("closed current physical corpus replay inputs required")
+    binding = physical_inputs["evaluation_binding"]
+    if type(binding) is not ReviewedSourceSpanConsumerBinding:
+        raise ValueError("physical corpus selection requires the selected reviewed consumer binding")
+    prepared = binding.receipt()
+    if (prepared.get("status") != "ready" or prepared.get("operation") != request["operation"]
+            or prepared.get("fictional_fixture_allowed") != request["allow_fictional_fixture"]
+            or (prepared.get("heldout_evaluation") or {}).get("purpose") != request["heldout_evaluation_purpose"]):
+        raise ValueError("physical corpus consumer permissions differ from the original request")
+    body = physical_inputs["request_raw"]
+    if (type(body) is not bytes or not 0 < len(body) <= release.MAX_CLOSURE_REQUEST_BYTES_V3
+            or hashlib.sha256(body).hexdigest() != physical_inputs["expected_request_sha256"]):
+        raise ValueError("physical corpus request differs from the selected byte identity")
+    graph = physical_inputs["expected_reviewed_corpus_graph"]
+    if type(graph) is not tuple or len(graph) != 2 or type(physical_inputs["current_review"]) is not dict:
+        raise ValueError("physical corpus requires a current review and the independent graph selection")
+    contracts.require_sha256(graph[0], "reviewed corpus graph digest")
+    contracts.require_cid(graph[1], "reviewed corpus graph CID", codecs=("dag-json",))
+
+
+def _replay_parent_physical_corpus(request, physical_inputs, live_admission):
+    """Reopen the requested heldout population under the existing V4 owner."""
+    from ...logic.autoformal import legal_release_coordinator_v1 as release, training_cycle_inputs as inputs
+    from ...utils.cid_utils import canonical_dag_json_bytes
+    from . import autoencoder_training_worker as worker
+
+    _check_parent_physical_corpus_selection(request, physical_inputs)
+    expected = _source_bound_evaluation_commitment(request, live_admission)
+    admission = live_admission["query_admission"]
+    source = live_admission["query_bound_component_inputs"]
+
+    def read(name):
+        return worker._parse_json(worker._reviewed_decoder_artifact(
+            worker.CheckpointArtifact.from_dict(request[name]), limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES))
+
+    rows, manifest, exposure = map(read, ("rows_artifact", "split_manifest_artifact", "exposure_artifact"))
+    # The release owner replays the selected binding against these inputs.
+    receipt = release.prepare_reviewed_corpus_evaluation_handoff_v1(
+        **physical_inputs, bound_component_inputs=source,
+        expected_bound_component_inputs_sha256=expected["query_bound_component_inputs"],
+        evaluation_rows=rows, split_manifest=manifest,
+        admission_inputs=admission, exposure_records=exposure)
+    digest = worker._digest(canonical_dag_json_bytes(receipt))
+    if digest != request["physical_corpus_handoff_sha256"]:
+        raise ValueError("current physical corpus handoff differs from the original request digest")
+    return {"receipt": receipt, "sha256": digest}
+
+
+def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_corpus_handoff=None):
     from dataclasses import asdict
     import re
     from . import autoencoder_training_worker as worker
@@ -998,6 +1063,15 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs):
             or metadata.get("content_sha256") != stable_digest(payload)):
         raise ValueError("saved source-bound evaluation identity differs from the original request and observed output")
 
+    if physical_corpus_handoff is not None:
+        from .legal_ir_evaluation_artifacts import _check_saved_physical_corpus_handoff
+
+        if physical_corpus_handoff.get("sha256") != request.get("physical_corpus_handoff_sha256"):
+            raise ValueError("physical corpus handoff differs from the original evaluation request")
+        for receipt in (before, after):
+            _check_saved_physical_corpus_handoff(physical_corpus_handoff, receipt, rows)
+        return expected_key.to_dict()
+
 
 def _digest_omitted_generation_contract(schema):
     """Select the worker's exact producer policy and observation identity."""
@@ -1065,7 +1139,7 @@ def _check_reviewed_generation_policy(request, policy):
         raise ValueError("generation policy differs from the original request")
 
 
-def _check_reviewed_evaluation_outputs(cycle, request):
+def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handoff=None):
     """Check the closed output set against its original child byte descriptors.
 
     Call after caller-owned completion callbacks. This authenticates local
@@ -1096,7 +1170,8 @@ def _check_reviewed_evaluation_outputs(cycle, request):
         if source_bound:
             source_bound_outputs[name] = worker._parse_json(body)
     if source_bound:
-        _check_source_bound_evaluation_outputs(cycle, request, source_bound_outputs)
+        return _check_source_bound_evaluation_outputs(cycle, request, source_bound_outputs,
+            physical_corpus_handoff=physical_corpus_handoff)
     if "generation_policy" in request:
         generation = worker._parse_json(worker._reviewed_decoder_artifact(
             worker.CheckpointArtifact.from_dict(descriptors["generation"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))
@@ -1276,6 +1351,11 @@ def _read_reviewed_evaluation_request(request_artifact):
         fields.add("admission_profile")
     if source_bound:
         fields.add("source_bound_replay")
+        if "physical_corpus_handoff_sha256" in value:
+            fields.add("physical_corpus_handoff_sha256")
+            digest = value["physical_corpus_handoff_sha256"]
+            if type(digest) is not str or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+                raise ValueError("physical corpus handoff requires an independent SHA256 pin")
     if rich_context:
         fields.add("training_context")
     if (set(value) != fields
@@ -1786,7 +1866,8 @@ def _write_reviewed_inference_failure(attempt, owner, receipt, *, deadline_monot
 
 def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, asset_policy_guard,
         current_admission_provider, deadline_monotonic, current_training_admission_provider=None,
-        context_policy_guard=None, typed_structure_profile=None, candidate_syntax_profile=None):
+        context_policy_guard=None, typed_structure_profile=None, candidate_syntax_profile=None,
+        current_physical_corpus_provider=None):
     """One original-owner child, with live parent callbacks and no new grant."""
     import math
     import os
@@ -1816,6 +1897,10 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
     reference, raw, request = _read_reviewed_evaluation_request(config["reviewed_evaluation_request"])
     checked_asset_policy = asset_policy_guard
     source_bound = request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
+    physical_corpus = "physical_corpus_handoff_sha256" in request
+    if physical_corpus != (current_physical_corpus_provider is not None) or (
+            physical_corpus and not callable(current_physical_corpus_provider)):
+        raise ValueError("physical corpus requires both a pinned request and a live original parent provider")
     callback_admission_provider = current_admission_provider
     if source_bound:
         if any(value is not None for value in (current_training_admission_provider, context_policy_guard,
@@ -1888,6 +1973,16 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
     if Path(config["state_directory"]) != attempt or Path(request["output_directory"]).exists():
         raise ValueError("configured reviewed state must be the existing owned attempt with fresh outputs")
     owner.check_usage(attempt_directory=attempt)
+    if physical_corpus:
+        if owner.cancelled:
+            raise ValueError("original reviewed owner cancelled before physical corpus replay")
+        _check_parent_physical_corpus_selection(request, current_physical_corpus_provider())
+        source_guard()
+        owner.check_usage(attempt_directory=attempt)
+        if owner.cancelled:
+            raise ValueError("original reviewed owner cancelled during physical corpus selection")
+        if time.monotonic() >= deadline_monotonic:
+            raise TimeoutError("reviewed physical corpus selection exceeded the original parent deadline")
     original_parent = _process(os.getpid())
     if original_parent is None:
         raise ValueError("original reviewed parent process identity unavailable")
@@ -1993,6 +2088,7 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
             if (cycle.get("schema") != "reviewed-source-evaluation-cycle/v1" or cycle.get("request_sha256") != reference.sha256
                     or cycle.get("completed") is not True or cycle.get("execution_path") != "inference"
                     or cycle.get("training_executed") is not False or cycle.get("weight_publications") != []
+                    or "physical_corpus_evaluation" in cycle
                     or any(cycle.get(flag) is not False for flag in ("admitted", "model_quality_qualified",
                         "legal_meaning_verified", "proof_authority", "convergence_proved", "corpus_admitted"))):
                 raise ValueError("reviewed child cycle receipt differs from original request")
@@ -2034,10 +2130,16 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
             callbacks = server.observation()
             if callbacks.get("finished") is not True or callbacks.get("closed") is not True:
                 raise ValueError("original reviewed FINISH callback channel did not close normally")
-            # No caller-owned callback may run between the final byte checks
-            # and writing the parent receipt. Recheck the child receipt too:
-            # a final admission/source callback can otherwise replace it.
-            _check_reviewed_evaluation_outputs(cycle, request)
+            physical_handoff = None
+            if physical_corpus:
+                physical_handoff = _replay_parent_physical_corpus(
+                    request, current_physical_corpus_provider(), current_admission_provider())
+                server._guard_parent()
+                physical_usage = owner.check_usage(attempt_directory=attempt)
+                worker._reviewed_decoder_artifact(reference, limit=4 * 1024**2, load=False)
+            # Every caller callback is finished before checking the final child bytes.
+            evaluation_key = _check_reviewed_evaluation_outputs(cycle, request,
+                physical_corpus_handoff=physical_handoff)
             worker._reviewed_decoder_artifact(cycle_reference, limit=REVIEWED_EVALUATION_OUTPUT_LIMIT, load=False)
             audit_reference = candidate_audit_reference = None
             if audit_wire is not None or candidate_audit_wire is not None:
@@ -2066,6 +2168,15 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                 "parent_current_admission_rechecked_after_wait": True,
                 "parent_output_artifacts_rechecked_after_wait": True,
                 "elapsed_seconds": time.monotonic() - started, "resource_release_performed": False}
+            if physical_handoff is not None:
+                report.update(schema="reviewed-source-evaluation-parent/v4", physical_corpus_evaluation={
+                    "schema": "reviewed-source-physical-corpus-evaluation/v1",
+                    "handoff": physical_handoff,
+                    "request_sha256": reference.sha256,
+                    "child_cycle_sha256": cycle_reference.sha256,
+                    "evaluation_artifact": cycle["output_artifacts"]["evaluation"],
+                    "evaluation_key": evaluation_key,
+                })
             if audit_reference is not None:
                 report.update(schema="reviewed-source-evaluation-parent/v2",
                     typed_structure_profile=typed_structure_profile, typed_structure_audit_artifact=audit_reference,
@@ -2080,6 +2191,8 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                 report.update(parent_current_training_admission_rechecked_after_wait=True,
                               parent_context_policy_rechecked_after_wait=True)
             parent_wire = worker._json_bytes(report)
+            if physical_handoff is not None:
+                _check_parent_audit_storage(physical_usage, (parent_wire,))
             if time.monotonic() >= deadline_monotonic:
                 raise TimeoutError("reviewed evaluation exceeded its deadline before publishing the parent receipt")
             publishing_parent_receipt = True

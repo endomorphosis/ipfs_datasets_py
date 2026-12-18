@@ -254,6 +254,10 @@ _ATTACHED_RESTRICTION = re.compile(
     r"\((?!\d+\))|\b(?:excepted|excluded|excluding|exclusive\s+of|other\s+than)\b",
     re.IGNORECASE,
 )
+_BEFORE_NOMINAL_DEADLINE = re.compile(
+    r"before\s+the\s+(?:(?!(?:before|after|within|until|during)\b)[a-z]+\s+){0,3}deadline",
+    re.IGNORECASE,
+)
 
 
 def has_attached_restriction(phrase: str) -> bool:
@@ -268,12 +272,35 @@ def within_event_spans(source: object) -> tuple[tuple[int, int], ...]:
     return tuple(match.span() for match in _WITHIN_EVENT.finditer(_opaque_quoted_view(source)))
 
 
-def unresolved_duration_details(source: object) -> list[dict[str, object]]:
+def _typed_deadline_conjunction(syntax: str, temporal_text: str) -> tuple[set[int], int]:
+    """Locate bare duration conjuncts inside one exact typed temporal surface."""
+    parts = temporal_text.split(" and ")
+    if len(parts) < 2 or any(
+        not (_DEADLINE_QUANTITY.fullmatch(part) or _BEFORE_NOMINAL_DEADLINE.fullmatch(part))
+        for part in parts
+    ):
+        return set(), 0
+    groups = ["(" + r"\s+".join(re.escape(word) for word in part.split()) + ")" for part in parts]
+    pattern = r"(?<!\w)" + r"\s+and\s+".join(groups) + r"(?!\w)"
+    matches = re.finditer(pattern, syntax, re.IGNORECASE)
+    match = next(matches, None)
+    if match is None or next(matches, None) is not None:
+        return set(), 0
+    return (
+        {match.start(index) for index, part in enumerate(parts[:-1], 1) if _DEADLINE_QUANTITY.fullmatch(part)},
+        match.end(),
+    )
+
+
+def unresolved_duration_details(source: object, *, typed_temporal_text: str = "") -> list[dict[str, object]]:
     """Retain counts with an explicit convention or an unsupported attachment.
 
     Treating 'within ten days (the Director excepted)' as a plain deadline
     or as an unconditional duty loses information. Keep calendar exclusions
     distinct from other attachments and keep independent qualifiers separate.
+    The optional temporal text comes from an exact controlled parse or the
+    renderer's typed temporal field. It can establish a conjunction boundary
+    that a source-only scan would have to leave unresolved.
     """
     details = [dict(item, temporal_kind="unsupported_day_count_modifier")
                for item in day_count_modifier_details(source)]
@@ -281,6 +308,7 @@ def unresolved_duration_details(source: object) -> list[dict[str, object]]:
         return details
     counted = {item["span"][0] for item in details}
     syntax = _opaque_quoted_view(source)
+    typed_starts, typed_end = _typed_deadline_conjunction(syntax, typed_temporal_text)
     matches = list(_DEADLINE_QUANTITY.finditer(syntax))
     for i, cue in enumerate(matches):
         if cue.start() in counted:
@@ -294,6 +322,11 @@ def unresolved_duration_details(source: object) -> list[dict[str, object]]:
         # A comma can begin another clause. A numeric citation in an
         # ordinary 'after' anchor is not an exclusion.
         if not has_attached_restriction(tail):
+            if cue.start() in typed_starts and (
+                (end < typed_end and stop is None)
+                or (typed_end <= end and syntax[typed_end:end].strip() in {"", ","})
+            ):
+                continue
             # In "archive the no later than 10 days guidance" the duration
             # words modify the noun. No closed comparative deadline is present.
             if (cue.group().lower().startswith("no")
@@ -314,9 +347,9 @@ def unresolved_duration_details(source: object) -> list[dict[str, object]]:
     return sorted(details, key=lambda item: item["span"][0])
 
 
-def unresolved_duration_spans(source: object) -> tuple[tuple[int, int, str], ...]:
+def unresolved_duration_spans(source: object, *, typed_temporal_text: str = "") -> tuple[tuple[int, int, str], ...]:
     return tuple((*item["span"], DURATION_REASONS[item["temporal_kind"]])
-                 for item in unresolved_duration_details(source))
+                 for item in unresolved_duration_details(source, typed_temporal_text=typed_temporal_text))
 
 
 # A class excluded from a regulated actor is not itself that actor. The

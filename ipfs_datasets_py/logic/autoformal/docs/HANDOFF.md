@@ -1,5 +1,25 @@
 # Current handoff
 
+## Verify physical corpus provenance in normal V12 inference
+
+Source-bound heldout evaluation accepts an optional
+`physical_corpus_handoff_sha256` in the request. Select the digest of the
+canonical V4 evaluation handoff independently. The already admitted parent
+must also supply `current_physical_corpus_provider`. It returns the exact
+V4 request bytes and digest, the selected reviewed consumer binding, the
+current review observations, and the independent reviewed graph digest and CID.
+
+The parent checks the physical selection before dispatch. After collecting
+the child, it replays the physical rows against the selected heldout split,
+exposure, and reviewed source. Parent receipt v4 links that handoff to
+the verified child cycle, evaluation artifact, and evaluation cache key. The child retains its
+original cache identity and checkpoint source pins. The supervisor verifies
+the joined evidence before returning its receipt.
+
+Local tests cover physical replay and the supervisor closeout. The full
+offline decoder fixture reached its original deadline before emitting an
+evaluation. Independent legal review and model comparison remain pending.
+
 ## Compare typed proof feedback on cloned state
 
 The research runner compares an untouched clone, verified typed feedback,
@@ -1152,6 +1172,13 @@ override such as “notwithstanding” or “without regard to” requires
 typed scope evidence. The flat profiles abstain even when those words
 are split across atoms or embedded in a qualifier. Quoted titles keep
 their literal wording.
+
+The controlled compiler and source-withheld renderer preserve both
+deadlines in a conjunction when the whole phrase matches its separately
+typed temporal qualifiers. The source-only scan still withholds an
+unresolved attachment, including exclusions and unclear scope. The
+authored comparison keeps the two undeclared identity conditions
+withheld while accepting its completely matched deadline examples.
 
 The comparison reader checked the saved versioned experiment across
 12 branches, three initial states and 400 recorded optimizer steps per
@@ -11838,6 +11865,12 @@ Legal proof-cache replay checks the Lean compiler recipe shared with native
 dispatch. Current receipts and retained coverage summaries require a
 consistent command, source file, managed thread count and runtime module.
 The installed Lean fixture retained its exact disk-reuse path.
+
+Reviewed training and held-out evaluation can replay a V4 corpus from
+archived physical files. The independent request, graph and review pins
+select the same typed corpus rows after the original Parquet files are
+removed. The evaluator replays the archive at both scoring boundaries.
+The archive selection stays outside the producer's arguments.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

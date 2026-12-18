@@ -420,6 +420,7 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
         parts.append(("object", object_surface))
 
     temporal = _temporal_not_already_in_object(rule)
+    temporal_surface = ""
     if temporal:
         temporal_surface = _join_atoms(
             temporal, "and", facet="temporal", named_calendar_dates=named_calendar_dates,
@@ -438,7 +439,7 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
     sentence = " ".join(surface for _, surface in parts)
     if not sentence.strip():
         raise CanonicalContractError("rule cannot produce a nonblank sentence")
-    modifiers = unresolved_duration_spans(sentence)
+    modifiers = unresolved_duration_spans(sentence, typed_temporal_text=temporal_surface)
     if modifiers:
         reason = modifiers[0][2]
         message = ("An explicit day-count convention requires a separate calendar interpretation."

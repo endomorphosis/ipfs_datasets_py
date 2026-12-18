@@ -31,15 +31,17 @@ def descriptor(path, **extra):
         "local_path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "bytes": path.stat().st_size, **extra}
 
 
-def fixture(tmp_path, *, cache_change=None, source_text="aa", parent_texts=None, view_ordinals=None):
+def fixture(tmp_path, *, cache_change=None, source_text="aa", parent_texts=None, view_ordinals=None,
+            parent_section=1):
     parent_texts = parent_texts or ["Prelude aa aaaa. Historical and Revision Notes aa.", "Second aa body."]
-    raw_parents = [{"ipfs_cid": "cid:" + str(i), "title_number": "10", "section_number": "1", "text": text,
+    section = str(parent_section)
+    raw_parents = [{"ipfs_cid": "cid:" + str(i), "title_number": "10", "section_number": section, "text": text,
         "law_name": "body", "unknown_parent": [None, "雪"], "raw_json": '{"text":"WRONG producer segmentation"}',
         "subsections_json": '[{"text":"WRONG"}]'} for i, text in enumerate(parent_texts)]
     parent_path = tmp_path / "laws.parquet"
     pq.write_table(pa.Table.from_pylist(raw_parents), parent_path, compression="snappy", data_page_version="1.0")
     parent = descriptor(parent_path, row_count=len(raw_parents), profile=legacy.PARENT_PROFILE)
-    original_rows = [{"source_span_id": "span:" + str(i), "legal_id": "usc:us:10:1", "text": source_text,
+    original_rows = [{"source_span_id": "span:" + str(i), "legal_id": "usc:us:10:" + section, "text": source_text,
         "source_sha256": hashlib.sha256(source_text.encode()).hexdigest(), "entry_cid": "cid:" + str(i),
         "source_section_offset": i, "unknown": {"keep": [None, "雪"]}, "source_parent": {
             "repository_id": parent["repository"], "revision": parent["revision"], "path_in_repo": parent["path_in_repo"],

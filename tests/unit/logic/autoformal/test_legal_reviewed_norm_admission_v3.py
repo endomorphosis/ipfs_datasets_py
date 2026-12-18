@@ -82,8 +82,10 @@ def sibling(v2_saved):
     return legal_reviewed_norm_admission_v3
 
 
-def mixed_request(*, covered_sort='Object'):
+def mixed_request(*, covered_sort='Object', predicate_prefix=''):
     builder = relational_fixture.Builder()
+    covered_symbol = predicate_prefix + 'CoveredOfficer'
+    action_symbol = predicate_prefix + 'InspectsRegisterAt'
     obj, event, time = (signatures.LogicSort(name) for name in ('Object', 'EventFrame', 'TimeFrame'))
     sorts = {'Object': obj, 'EventFrame': event, 'TimeFrame': time}
     def atom(symbol, *args):
@@ -92,25 +94,25 @@ def mixed_request(*, covered_sort='Object'):
     category = sorts[covered_sort]
     first, second = (('officer', obj), ('supervisor', obj)) if covered_sort == 'Object' else (
         ('event', category), ('event', category))
-    covered = ast.mk_and(builder.nid(), atom('CoveredOfficer', first), atom('CoveredOfficer', second))
-    action = atom('InspectsRegisterAt', ('officer', obj), ('supervisor', obj), ('event', event), ('moment', time))
+    covered = ast.mk_and(builder.nid(), atom(covered_symbol, first), atom(covered_symbol, second))
+    action = atom(action_symbol, ('officer', obj), ('supervisor', obj), ('event', event), ('moment', time))
     root = ast.mk_implies(builder.nid(), covered, builder.modal('P', action))
     for name, sort in reversed((('officer', obj), ('supervisor', obj), ('event', event), ('moment', time))):
         root = ast.mk_forall(builder.nid(), [ast.Binder(name, sort)], root)
     signature = signatures.LogicSignature('fixture:complete-mixed-signature', family='tdfol', profile='tdfol_default',
-        sorts=(obj, event, time), symbols=(signatures.declare_predicate('CoveredOfficer', (category,)),
-            signatures.declare_predicate('InspectsRegisterAt', (obj, obj, event, time))))
+        sorts=(obj, event, time), symbols=(signatures.declare_predicate(covered_symbol, (category,)),
+            signatures.declare_predicate(action_symbol, (obj, obj, event, time))))
     expression = ast.TypedExpression('fixture:complete-mixed-expression', root, signature)
     return {'schema': relational.MIXED_REQUEST_SCHEMA, 'profile': relational.MIXED_PROFILE,
         'interpretation_status': 'authored_unreviewed_declaration', 'expression': expression.to_dict(),
-        'argument_roles': [{'symbol': 'CoveredOfficer', 'roles': ['officer']},
-            {'symbol': 'InspectsRegisterAt', 'roles': ['officer', 'supervisor', 'event', 'moment']}],
+        'argument_roles': [{'symbol': covered_symbol, 'roles': ['officer']},
+            {'symbol': action_symbol, 'roles': ['officer', 'supervisor', 'event', 'moment']}],
         'source_binding': None}
 
 
-def set_mixed_ir(case, *, covered_sort='Object'):
+def set_mixed_ir(case, *, covered_sort='Object', predicate_prefix=''):
     unit = case['declaration']['units'][2]
-    request = mixed_request(covered_sort=covered_sort)
+    request = mixed_request(covered_sort=covered_sort, predicate_prefix=predicate_prefix)
     raw = fixture.wire(request)
     pin = fixture.sha(raw)
     report = relational.prepare_mixed_relational_norm_v1(raw, expected_request_sha256=pin)
@@ -126,7 +128,8 @@ def set_mixed_ir(case, *, covered_sort='Object'):
         node = report['typed_expression']
         for token in row['typed_path'].split('/')[1:]:
             node = node[int(token)] if type(node) is list else node[token]
-        if type(node) is dict and node.get('kind') == 'predicate' and node.get('symbol') == 'CoveredOfficer':
+        if (type(node) is dict and node.get('kind') == 'predicate'
+                and node.get('symbol') == predicate_prefix + 'CoveredOfficer'):
             paths.append(row['typed_path'])
     case['declaration']['definition_uses'][1]['target_typed_paths'] = paths
     assert len(paths) == 2
