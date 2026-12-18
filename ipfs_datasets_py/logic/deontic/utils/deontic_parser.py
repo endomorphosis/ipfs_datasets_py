@@ -1815,15 +1815,8 @@ def _split_segment_fragments(line: str) -> List[tuple[int, int, str, List[str]]]
     return fragments
 
 
-def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
-    """Return unambiguous explicit-duty clauses separated by top-level semicolons.
-
-    Bare conjunctions, alternatives, implicit actors, unbalanced delimiters and
-    sentence-leading qualifications are deliberately outside this contract.
-    Returned offsets always select original source, excluding the separator and
-    an optional right-hand ``and`` connector.
-    """
-    separators: List[int] = []
+def _duty_top_level_offsets(sentence: str) -> set[int]:
+    """Find source coordinates outside quoted or bracketed material."""
     top_level: set[int] = set()
     brackets: List[str] = []
     closing_quote = ""
@@ -1849,16 +1842,81 @@ def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
             continue
         if char in ")]}":
             if not brackets or brackets.pop() != char:
-                return []
+                return set()
             continue
         if not brackets:
             top_level.add(index)
-            if char == ";":
-                separators.append(index)
-    if not separators or brackets or closing_quote:
-        return []
+    return set() if brackets or closing_quote else top_level
 
+
+_LEADING_MODAL_QUALIFIER_RE = re.compile(r"(?:if|unless|when|whenever)\s+", re.IGNORECASE)
+_FRONTED_SCOPE_CUE_RE = re.compile(
+    r"(?:^|;)\s*(?:and\s+)?(?P<qualifier>(?:if|unless|when|whenever))\s+", re.IGNORECASE,
+)
+
+
+def _leading_modal_qualifier_end(
+    sentence: str, start: int, end: int, top_level: set[int],
+) -> int | None:
+    cue = _LEADING_MODAL_QUALIFIER_RE.match(sentence, start, end)
+    if not cue or start not in top_level:
+        return None
+    clause = sentence[start:end]
+    details = extract_condition_details(clause) + extract_exception_details(clause)
+    boundaries = set()
+    for detail in details:
+        if detail["clause_span"][0] != 0:
+            continue
+        body_start, body_end = (start + offset for offset in detail["span"])
+        body_start = max(body_start, cue.end())
+        head = _EXPLICIT_MODAL_HEAD_RE.match(sentence, body_start, body_end)
+        if not head or head.start("modal") not in top_level or not sentence[head.end():body_end].strip():
+            continue
+        separator = re.match(r"\s*(,)\s*", sentence[body_end:end])
+        if separator and body_end + separator.start(1) in top_level:
+            boundaries.add(body_end + separator.end())
+    # The body, rather than clause_span, ends at the comma. Some of the
+    # condition patterns include the next operative modal in clause_span.
+    return boundaries.pop() if len(boundaries) == 1 else None
+
+
+def _single_fronted_duty_head(sentence: str, start: int, end: int, top_level: set[int]) -> bool:
+    head = _MODAL_RE.match(sentence, start, end)
+    if not head or re.match(r"(?:and|or|nor|but|if|unless|when|whenever)\b", head["subject"], re.I):
+        return False
+    return [match.start("modal") for match in _OPERATIVE_MODAL_RE.finditer(sentence, start, end)
+            if match.start("modal") in top_level] == [head.start("modal")]
+
+
+def _fronted_modal_duty(sentence: str) -> tuple[bool, int | None]:
+    """Return whether a leading modal qualifier is present and its resolved duty start."""
+    cues = list(_FRONTED_SCOPE_CUE_RE.finditer(sentence))
+    if not cues:
+        return False, None
+    top_level = _duty_top_level_offsets(sentence)
+    separators = [index for index, char in enumerate(sentence) if char == ";" and index in top_level]
+    for cue in cues:
+        if cue[0].startswith(";") and cue.start() not in top_level:
+            continue
+        start = cue.start("qualifier")
+        end = next((index for index in separators if index > start), len(sentence))
+        operative = _leading_modal_qualifier_end(sentence, start, end, top_level)
+        if operative is not None:
+            if not separators and _single_fronted_duty_head(sentence, operative, end, top_level):
+                return True, operative
+            return True, None
+    return False, None
+
+
+def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
+    """Return original ranges for unambiguous duties separated by semicolons."""
+    if ";" not in sentence:
+        return []
+    top_level = _duty_top_level_offsets(sentence)
+    separators = [index for index, char in enumerate(sentence) if char == ";" and index in top_level]
     ranges: List[tuple[int, int]] = []
+    if not separators:
+        return ranges
     boundaries = [-1, *separators, len(sentence)]
     for index, (previous, following) in enumerate(zip(boundaries, boundaries[1:])):
         start, end = previous + 1, following
@@ -1872,6 +1930,14 @@ def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
                 start += connector.end()
         if start >= end or re.match(r"(?:or|nor|but|and)\b", sentence[start:end], re.IGNORECASE):
             return []
+        operative = _leading_modal_qualifier_end(sentence, start, end, top_level)
+        if operative is not None:
+            # A fronted qualifier on the first duty can govern the whole
+            # coordination. After a semicolon it has an explicit local scope.
+            if not index or not _single_fronted_duty_head(sentence, operative, end, top_level):
+                return []
+            ranges.append((start, end))
+            continue
         heads = [match for match in _EXPLICIT_MODAL_HEAD_RE.finditer(sentence, start, end)
                  if match.start("modal") in top_level]
         if len(heads) > 1:
@@ -2127,10 +2193,14 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
             scoped_elements.append(_finalize_element(element))
         else:
             return scoped_elements
+    has_fronted_modal, operative = _fronted_modal_duty(sentence)
+    if has_fronted_modal and operative is None:
+        return []
+    head_start = operative or 0
     sentence_lower = sentence.lower()
     elements: List[Dict[str, Any]] = []
 
-    savings_match = _SAVINGS_PRESERVATION_RE.search(sentence)
+    savings_match = _SAVINGS_PRESERVATION_RE.search(sentence, head_start)
     if savings_match:
         return [
             _finalize_element(
@@ -2142,7 +2212,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
             )
         ]
 
-    critical_match = _CRITICAL_THAT_RE.search(sentence)
+    critical_match = _CRITICAL_THAT_RE.search(sentence, head_start)
     if critical_match:
         subject_text = _clean_phrase(critical_match.group("subject"))
         action_text = _clean_action(critical_match.group("action"))
@@ -2168,7 +2238,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
                 )
             ]
 
-    hereby_match = _HEREBY_AUTHORIZED_RE.search(sentence)
+    hereby_match = _HEREBY_AUTHORIZED_RE.search(sentence, head_start)
     if hereby_match:
         modal = re.sub(r"\s+", " ", hereby_match.group("modal").lower()).strip()
         subject_text = _clean_phrase(hereby_match.group("subject"))
@@ -2200,7 +2270,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
                 )
             ]
 
-    dash_modal_match = _DASH_MODAL_RE.search(sentence)
+    dash_modal_match = _DASH_MODAL_RE.search(sentence, head_start)
     if dash_modal_match:
         modal = re.sub(r"\s+", " ", dash_modal_match.group("modal").lower()).strip()
         norm_type, deontic_operator = classify_modal(modal)
@@ -2230,7 +2300,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
                 )
             ]
 
-    for proviso in _PROVIDED_THAT_NO_RE.finditer(sentence):
+    for proviso in _PROVIDED_THAT_NO_RE.finditer(sentence, head_start):
         proviso_subject = _clean_phrase(proviso.group("subject"))
         proviso_action = _clean_action(proviso.group("action"))
         if not proviso_subject or not proviso_action:
@@ -2289,7 +2359,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
     if effect_elements and not elements:
         return effect_elements
 
-    relative_head = _RELATIVE_HEAD_SHALL_RE.match(sentence)
+    relative_head = _RELATIVE_HEAD_SHALL_RE.match(sentence, head_start)
     if relative_head and not elements:
         subject_text = _clean_phrase(relative_head.group("subject"))
         action_text = _clean_action(relative_head.group("action"))
@@ -2336,7 +2406,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
             start = len(sentence[:cue].rstrip(" ,"))
             masked[start:operator] = " " * (operator - start)
         head_view = "".join(masked)
-    matches = list(_MODAL_RE.finditer(head_view))
+    matches = list(_MODAL_RE.finditer(head_view, head_start))
     for index, match in enumerate(matches):
         modal = re.sub(r"\s+", " ", match.group("modal").lower()).strip()
         norm_type, deontic_operator = classify_modal(modal)
@@ -2449,7 +2519,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
                 modal=modal,
                 subject_text=subject_text,
                 action_text=action_text,
-                support_span=support_span,
+                support_span=(0, len(sentence)) if has_fronted_modal else support_span,
                 field_spans={
                     "subject": list(match.span("subject")),
                     "modal": list(match.span("modal")),
@@ -2462,7 +2532,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
         _drop_grant_without_exceptions(element)
         elements.append(element)
 
-    for match in _INTERRUPTED_SHALL_RE.finditer(sentence):
+    for match in _INTERRUPTED_SHALL_RE.finditer(sentence, head_start):
         if _modal_already_covered(_occupied(elements), match.start("action")):
             continue
         raw_subject = match.group("subject")
@@ -2523,7 +2593,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
                 )
             )
 
-    for match in _COMMA_SUBJECT_MODAL_RE.finditer(sentence):
+    for match in _COMMA_SUBJECT_MODAL_RE.finditer(sentence, head_start):
         if _modal_already_covered(_occupied(elements), match.start("modal")):
             continue
         modal = re.sub(r"\s+", " ", match.group("modal").lower()).strip()
@@ -2690,7 +2760,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
     if elements:
         first_subject = (elements[0].get("subject") or [""])[0]
         occupied_spans = [tuple(item.get("support_span") or []) for item in elements]
-        for match in _IMPLICIT_MODAL_RE.finditer(sentence):
+        for match in _IMPLICIT_MODAL_RE.finditer(sentence, head_start):
             if any(
                 len(span) == 2 and match.start() >= span[0] and match.end() <= span[1]
                 for span in occupied_spans

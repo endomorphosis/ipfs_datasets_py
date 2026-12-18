@@ -95,6 +95,45 @@ def test_subordinate_modal_in_trailing_qualifier_belongs_to_its_semicolon_duty(c
         assert_local_records(row, [row["condition_details"], row["exception_details"]])
 
 
+@pytest.mark.parametrize("cue,slot", [
+    ("if", "condition_details"),
+    ("when", "condition_details"),
+    ("unless", "exception_details"),
+])
+@pytest.mark.parametrize("modal", ["must", "may", "shall"])
+@pytest.mark.parametrize("prefix", ["", "The Secretary shall publish notice; and "])
+def test_fronted_modal_qualifier_preserves_the_actual_duty(cue, slot, modal, prefix):
+    body = "the Director may grant a waiver"
+    clause = f"{cue} {body}, the Clerk {modal} retain records"
+    source = prefix + clause + "."
+    rows = extract_normative_elements(source)
+    assert [row["subject"] for row in rows] == ([["Secretary"], ["Clerk"]] if prefix else [["Clerk"]])
+    row = rows[-1]
+    assert row["modal"] == modal
+    assert row["action"] == ["retain records"]
+    assert row["text"][slice(*row["field_spans"]["modal"])] == modal
+    assert [item["raw_text"] for item in row[slot]] == [body]
+    assert_local_records(row, row[slot])
+    if prefix:
+        assert rows[0]["condition_details"] == rows[0]["exception_details"] == []
+        parsed_source = row["text"]
+        ranges = _explicit_duty_scope_ranges(parsed_source)
+        assert [parsed_source[start:end] for start, end in ranges] == [
+            "The Secretary shall publish notice", clause,
+        ]
+        assert row["support_span"] == list(ranges[1])
+
+
+@pytest.mark.parametrize("source", [
+    "If the Director may grant a waiver, the Clerk must retain records; the Secretary shall publish notice.",
+    "Unless the Director may grant a waiver, the Clerk must retain records or the Registrar may destroy copies.",
+    "The Secretary shall publish notice; if the Director may grant a waiver, or the Clerk must retain records.",
+])
+def test_fronted_modal_qualifier_with_ambiguous_duty_scope_is_withheld(source):
+    assert _explicit_duty_scope_ranges(source) == []
+    assert not extract_normative_elements(source)
+
+
 def test_repeated_operative_text_uses_each_dutys_actual_occurrence():
     rows = extract_normative_elements("The Secretary shall publish notice; the Clerk shall publish notice.")
     assert len(rows) == 2

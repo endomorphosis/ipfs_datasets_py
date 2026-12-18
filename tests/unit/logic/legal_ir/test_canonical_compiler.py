@@ -363,7 +363,7 @@ def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
         IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID
     )
     assert provenance["compiler_config_cid"] == (TYPED_DEONTIC_COMPILER_CONFIG_CID)
-    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_and_dotted_exclusions_v6"
+    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_and_fronted_modal_scope_v7"
     assert provenance["atom_projection_revision"] == ATOM_PROJECTION_REVISION
     assert provenance["selection_lineage_is_historical"] is True
     assert provenance["fallback_used"] is False
@@ -2256,6 +2256,53 @@ def test_modal_coverage_handles_ordinary_context_and_owned_condition(source, con
         CanonicalRule("O", "agency", "file", "notice", conditions=conditions),
     )
     assert not result.unsupported_semantics
+
+
+@pytest.mark.parametrize("cue,facet,diagnostic", [
+    ("if", "conditions", "typed_deontic.unmapped_condition"),
+    ("unless", "exceptions", "typed_deontic.unmapped_exception"),
+])
+@pytest.mark.parametrize("prefix", ["", "The agency shall submit report; "])
+def test_compiler_preserves_fronted_modal_as_qualifier_only(cue, facet, diagnostic, prefix):
+    qualifier = "the Director may close an office"
+    source = f"{prefix}{cue} {qualifier}, the Clerk must file notice."
+    options = dict(actors=("director", "clerk", "agency"), actions=("close", "file", "submit"),
+                   objects=("office", "notice", "report"))
+    compiler = TypedDeonticCanonicalCompiler()
+    result = compiler.compile(_request(source, vocabulary=_vocabulary(qualifiers=(qualifier,), **options)))
+    assert result.status is OperationStatus.SUCCESS
+    rules = (CanonicalRule("O", "clerk", "file", "notice", **{facet: (qualifier,)}),)
+    if prefix:
+        rules = (CanonicalRule("O", "agency", "submit", "report"), *rules)
+    assert result.canonical_ir.rules == rules
+    assert not result.unsupported_semantics
+
+    changed = compiler.compile(_request(
+        source, vocabulary=_vocabulary(qualifiers=("the Director must close an office",), **options),
+    ))
+    assert changed.status is OperationStatus.ABSTAINED
+    assert changed.canonical_ir is None
+    assert diagnostic in [item.code for item in changed.unsupported_semantics]
+
+
+def test_partial_compiler_withholds_ambiguous_fronted_modal_coordination():
+    qualifier = "the Director may close an office"
+    source = (
+        f"The agency shall submit report. If {qualifier}, "
+        "the Clerk must file notice; the Registrar shall retain records."
+    )
+    vocabulary = _vocabulary(
+        actors=("agency", "director", "clerk", "registrar"),
+        actions=("submit", "close", "file", "retain"),
+        objects=("report", "office", "notice", "records"),
+        qualifiers=(qualifier,),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "submit", "report"),)
+    assert {source[issue.start:issue.end] for issue in result.unsupported_semantics
+            if issue.code == "source.unrepresented_deontic_operator"} == {"must", "shall"}
 
 
 def test_uncovered_modal_keeps_explicit_partial_recompilation_out_of_admission():
