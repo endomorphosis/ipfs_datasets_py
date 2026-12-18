@@ -1,5 +1,23 @@
 # Current handoff
 
+## Revalidate final bound source custody with live checks
+
+Complete aligned V3 histories retain the full opening replay and the
+independent current-review decision. At final custody the owner performs
+fresh signature checks and reruns the pinned alignment and page-lineage
+readers for each distinct full request. It checks both CID providers and
+the original input commitments and producer identities. Other profiles
+and histories without a complete plan use full replay.
+
+All 28 scoped local software cases passed. On the same signed
+fictional V5 fixture, CPU time was 42.3 seconds for
+complete final replays and 27.1 seconds for live
+readback. Both preparations produced identical bytes.
+The original physical V12 fixture returned from checkpoint restore
+and reached its unchanged work deadline during the next admission check.
+The child and scheduler closed, and the failed attempt was retained.
+Complete physical V12 qualification remains open.
+
 ## Check both officials in a dated response
 
 The [role comparison](guides/uscode_source_coordinates.md#keeping-both-named-roles)
