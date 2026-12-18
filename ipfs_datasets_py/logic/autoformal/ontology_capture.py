@@ -212,7 +212,7 @@ def schema_placeholders(decompiled: str) -> list[str]:
 
 
 def missing_qualifier_surfaces(source: str, decompiled: str) -> list[str]:
-    """Condition, exception, and temporal text that the decompilation dropped.
+    """Condition, exception, purpose and temporal text that the decompilation dropped.
 
     A schema label is not a substitute for that text.
     """
@@ -220,11 +220,25 @@ def missing_qualifier_surfaces(source: str, decompiled: str) -> list[str]:
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
         extract_condition_details,
         extract_exception_details,
+        extract_purpose_adjunct_details,
         extract_temporal_constraint_details,
     )
 
     rendered = str(decompiled or "").casefold()
     missing: list[str] = []
+    # Word overlap cannot stand in for an omitted purpose or a second occurrence.
+    from collections import Counter
+
+    remaining = Counter(
+        item["normalized_text"].casefold()
+        for item in extract_purpose_adjunct_details(rendered)
+    )
+    for item in extract_purpose_adjunct_details(source):
+        key = item["normalized_text"].casefold()
+        if remaining[key]:
+            remaining[key] -= 1
+        else:
+            missing.append(item["normalized_text"])
     seen: set[str] = set()
     details = (
         list(extract_condition_details(source))

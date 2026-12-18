@@ -265,7 +265,7 @@ _RETAINED_HISTORICAL_NOTICE_COMMENT = (
 
 
 @pytest.mark.parametrize("source", [_RETAINED_WAIVER_PARAGRAPH, _RETAINED_WAIVER_DECOMPILE, _RETAINED_HISTORICAL_NOTICE_COMMENT])
-def test_retained_source_unresolved_procedure_keeps_canonical_compiler_abstention(source):
+def test_retained_source_unresolved_procedure_keeps_canonical_compiler_abstention(source, monkeypatch):
     # These retained 2024 source/decoder strings are regression evidence, not legal gold.
     from ipfs_datasets_py.logic import autoformal
 
@@ -277,7 +277,34 @@ def test_retained_source_unresolved_procedure_keeps_canonical_compiler_abstentio
         if element["procedure"]:
             _assert_source_spans(element["procedure"], element["text"])
             assert element["procedure"]["event_relations"] == []
+    # Inspect the diagnostics on the real invocation. The display summary only
+    # includes field codes, and a quoted modal has no operative procedure.
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    observed = []
+    compile_once = TypedDeonticCanonicalCompiler.compile
+
+    def observe(self, *args, **kwargs):
+        result = compile_once(self, *args, **kwargs)
+        observed.extend(d.code for d in result.diagnostics)
+        return result
+
+    monkeypatch.setattr(TypedDeonticCanonicalCompiler, "compile", observe)
     compiled = autoformal.compile_span(autoformal.AutoformalSession(), source, "retained-unresolved-procedure")
     assert compiled["compiler_status"] == "abstain"
-    assert compiled["reason"] == "CanonicalErrorCode.UNSUPPORTED_SEMANTICS:procedure"
+    if source == _RETAINED_HISTORICAL_NOTICE_COMMENT:
+        assert observed[-1] == "source.quoted_deontic_operator"
+        assert compiled["fields"] == []
+        assert compiled["reason"].startswith("CanonicalErrorCode.UNSUPPORTED_SEMANTICS ")
+    elif source == _RETAINED_WAIVER_PARAGRAPH:
+        assert observed == [
+            "typed_deontic.unrepresented_procedure",
+            "typed_deontic.unrepresented_predicate_surface",
+            "source.unrepresented_deontic_operator",
+        ]
+        assert compiled["reason"] == "CanonicalErrorCode.UNSUPPORTED_SEMANTICS:procedure,predicate_surface"
+    else:
+        assert observed == ["typed_deontic.unrepresented_procedure"]
+        assert compiled["reason"] == "CanonicalErrorCode.UNSUPPORTED_SEMANTICS:procedure"
+    assert not compiled.get("decompiled")
     assert compiled["admitted"] is False

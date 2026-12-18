@@ -1329,6 +1329,25 @@ preparation, root and scheduler policy checks, admission and cleanup.
 A saved selection conveys no lease, budget renewal or permission to
 run a model. See [worker setup](HANDOFF.md#reuse-an-approved-validation-binding-after-a-restart).
 
+## Separate a purpose clause from a decision event
+
+For LIR-07 and LIR-23 the [deontic parser](../../deontic/utils/deontic_parser.py)
+recognizes the words “in order to” as a purpose cue. It keeps their
+offsets and does not count that occurrence of “order” as a decision.
+“The court order applies” and “an emergency applies” describe applicability.
+Actual filing, hearing, appeal and order events elsewhere retain their
+own source offsets and ordering checks.
+
+[Canonical projection v26](../../legal_ir/canonical_compiler.py) can retain a
+purpose phrase inside the exact projected action. A separate purpose
+requires abstention in strict mode. Explicit partial output carries the
+missing field through the clause rows. [Capture](../ontology_capture.py)
+also checks the number of matching occurrences. A displayed action
+alone cannot establish the purpose relation, so the
+[typed norm](../../deontic/ir.py) and [formula](../../deontic/formula_builder.py)
+remain in review even when the literal wording survives. Historical
+checkpoint identities stay fixed.
+
 ## Check the section that a term renderer omits
 
 For LIR-13 and LIR-14, [section checks](../entity_cache.py) use the same

@@ -9,7 +9,37 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     APPROVAL_NECESSITY_UNRESOLVED,
     approval_requirement_markers,
+    _quoted_mask,
 )
+
+
+PURPOSE_ADJUNCT_UNREPRESENTED = "purpose_adjunct_unrepresented"
+_PURPOSE_MARKER = re.compile(r"\bin\s+order\s+to\b", re.IGNORECASE)
+_PURPOSE_STOP = re.compile(r"[,.;!?]|\b(?:unless|except|provided\s+that|if|when|where)\b", re.IGNORECASE)
+
+
+def extract_purpose_adjunct_details(sentence: str) -> List[Dict[str, Any]]:
+    """Keep literal, unquoted purpose clauses with their sentence-local offsets."""
+    source = str(sentence or "")
+    if not _PURPOSE_MARKER.search(source):
+        return []
+    quoted = _quoted_mask(source)
+    starts = [m for m in _PURPOSE_MARKER.finditer(source) if not quoted[m.start()]]
+    details = []
+    for i, match in enumerate(starts):
+        end = starts[i + 1].start() if i + 1 < len(starts) else len(source)
+        stop = _PURPOSE_STOP.search(source, match.end(), end)
+        if stop:
+            end = stop.start()
+        raw = source[match.start():end].rstrip()
+        details.append({
+            "type": "purpose_adjunct",
+            "clause_type": "in_order_to",
+            "raw_text": raw,
+            "normalized_text": " ".join(raw.split()),
+            "span": [match.start(), match.start() + len(raw)],
+        })
+    return details
 
 
 ACTION_UPPER_BOUND_UNREPRESENTED = "action_upper_bound_unrepresented"
@@ -340,6 +370,7 @@ def _hydrate_parser_element_from_nested_context(element: Mapping[str, Any]) -> D
             "sanction_details",
             "procedure",
             "procedure_details",
+            "purpose_adjuncts",
             "instrument_lifecycle_details",
             "lifecycle_details",
             "applicability_details",
@@ -3213,6 +3244,7 @@ class LegalNormIR:
     actor_entities: List[str] = field(default_factory=list)
     quality: LegalNormQuality = field(default_factory=LegalNormQuality)
     definition_scope: Dict[str, Any] = field(default_factory=dict)
+    purpose_adjuncts: List[Dict[str, Any]] = field(default_factory=list)
 
     @classmethod
     def from_parser_element(cls, element: Dict[str, Any]) -> "LegalNormIR":
@@ -3342,6 +3374,7 @@ class LegalNormIR:
             ],
             penalty=_with_penalty_value_alias(dict(element.get("penalty") or {})),
             procedure=_with_procedure_value_alias(dict(element.get("procedure") or {})),
+            purpose_adjuncts=_list_of_dicts(element.get("purpose_adjuncts")),
             ontology_terms=[
                 _with_value_alias(record)
                 for record in _list_of_dicts(element.get("ontology_terms"))
@@ -3382,6 +3415,18 @@ class LegalNormIR:
         )
 
     @property
+    def has_unresolved_purpose(self) -> bool:
+        """An opaque action atom cannot establish a separate purpose relation."""
+        return (
+            PURPOSE_ADJUNCT_UNREPRESENTED in self.quality.parser_warnings
+            or bool(self.purpose_adjuncts)
+            or (
+                self.canonical_modality in {"O", "P", "F"}
+                and bool(extract_purpose_adjunct_details(self.source_text))
+            )
+        )
+
+    @property
     def proof_ready(self) -> bool:
         """Return whether this norm can be theorem-promoted without repair."""
 
@@ -3389,6 +3434,7 @@ class LegalNormIR:
             bool(self.quality.promotable_to_theorem)
             and not self.has_unrepresented_action_upper_bound
             and not self.has_unresolved_approval_necessity
+            and not self.has_unresolved_purpose
         )
 
     @property
@@ -3397,9 +3443,10 @@ class LegalNormIR:
 
         readiness = self.quality.export_readiness or {}
         blockers = readiness.get("blockers")
-        if isinstance(blockers, list):
-            return _list_of_strings(blockers)
-        return list(self.quality.parser_warnings)
+        result = _list_of_strings(blockers) if isinstance(blockers, list) else list(self.quality.parser_warnings)
+        if self.has_unresolved_purpose and PURPOSE_ADJUNCT_UNREPRESENTED not in result:
+            result.append(PURPOSE_ADJUNCT_UNREPRESENTED)
+        return result
 
     @property
     def decoder_requires_validation(self) -> bool:
@@ -3408,6 +3455,7 @@ class LegalNormIR:
         return (
             self.has_unrepresented_action_upper_bound
             or self.has_unresolved_approval_necessity
+            or self.has_unresolved_purpose
             or parser_warnings_require_decoder_validation(self.quality.parser_warnings)
         )
 
@@ -3488,6 +3536,8 @@ class LegalNormIR:
         """Return a stable JSON-friendly dictionary."""
 
         data = asdict(self)
+        if not self.purpose_adjuncts:
+            data.pop("purpose_adjuncts")
         data["source_span"] = self.source_span.to_list()
         data["support_span"] = self.support_span.to_list()
         data["proof_ready"] = self.proof_ready
