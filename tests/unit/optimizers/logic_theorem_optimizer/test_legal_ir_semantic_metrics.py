@@ -307,6 +307,56 @@ def test_raw_family_payload_can_drive_hard_promotion_gate() -> None:
     assert "deontic:semantic_equivalence_regressed" in gate["block_reasons"]
 
 
+@pytest.mark.parametrize("change_multiplicity", [False, True], ids=["reordered", "changed-counts"])
+def test_unconditional_rule_comparison_preserves_each_reported_occurrence(change_multiplicity):
+    notice = {"modality": "obligation", "subject": "Agency", "action": "provide notice"}
+    report = {"modality": "obligation", "subject": "Agency", "action": "file report"}
+    reference, candidate = _reference_ir(), _reference_ir()
+    reference["rules"] = [{**rule, "id": f"before-{index}"}
+                          for index, rule in enumerate((notice, report, report))]
+    order = (report, notice, notice) if change_multiplicity else (report, notice, report)
+    candidate["rules"] = [{**rule, "id": f"after-{index}"} for index, rule in enumerate(order)]
+
+    def payload(body):
+        return {"view_family_metrics": {"deontic": {"reference_ir": reference, "candidate_ir": body}}}
+
+    gate = compare_legal_ir_semantic_equivalence(payload(reference), payload(candidate), families=("deontic",))
+    result = gate.family_results["deontic"].after
+    assert result.complete
+    assert (result.scores[OBLIGATION_EQUIVALENCE] == 1.0) is not change_multiplicity
+    assert gate.accepted is not change_multiplicity
+
+
+def test_legacy_obligation_score_ignores_identifiers_and_nonsemantic_metadata():
+    reference, candidate = _reference_ir(), _reference_ir()
+    candidate["rules"][0]["id"] = "candidate-replay"
+    candidate["metadata"] = {"reporter_note": "The formatter must preserve indents."}
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+
+    assert result.complete
+    assert result.scores[OBLIGATION_EQUIVALENCE] == 1.0
+
+
+@pytest.mark.parametrize("policy_difference", ["tolerance", "completeness"])
+def test_semantic_gate_id_binds_policy_even_when_scores_match(policy_difference):
+    before_scores, after_scores = _all_semantic_scores(), _all_semantic_scores()
+    if policy_difference == "tolerance":
+        after_scores[OBLIGATION_EQUIVALENCE] = 0.95
+        permissive = SemanticEquivalenceConfig(families=("deontic",), regression_tolerance=0.1)
+    else:
+        after_scores.pop(COUNTEREXAMPLE_EQUIVALENCE)
+        permissive = SemanticEquivalenceConfig(families=("deontic",), require_complete_metrics=False)
+    baseline = {"view_family_metrics": {"deontic": before_scores}}
+    candidate = {"view_family_metrics": {"deontic": after_scores}}
+    strict = compare_legal_ir_semantic_equivalence(baseline, candidate, families=("deontic",))
+    optional = compare_legal_ir_semantic_equivalence(baseline, candidate, config=permissive)
+    repeat = compare_legal_ir_semantic_equivalence(baseline, candidate, config=permissive)
+    assert strict.family_results["deontic"].after.scores == optional.family_results["deontic"].after.scores
+    assert strict.accepted is False and optional.accepted is True
+    assert strict.gate_id != optional.gate_id == repeat.gate_id
+
+
 # Additive exact-payload diagnostics; no model, prover or runtime is invoked.
 from copy import deepcopy
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
