@@ -12,11 +12,12 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .lake_probe import MAX_SOURCE, pattern_from_rule, render_norm
+from .lake_probe import MAX_SOURCE, pattern_from_rule, render_norm, source_refusal
 from .lean_units import KIND_CODE, statute_fingerprint, term_fingerprint
 from .meta_ontology import contains_lookup_phrase, normalize_lookup
 
@@ -1446,69 +1447,121 @@ def _installed_lake() -> str:
     return ""
 
 
-def _law_modules(out_dir: Path) -> list[str]:
-    law = out_dir / "Law"
-    if not law.is_dir():
-        return []
-    modules = []
-    for path in sorted(law.rglob("*.lean")):
-        if path.is_file() and not path.is_symlink():
-            modules.append(".".join(path.relative_to(out_dir).with_suffix("").parts))
-    return modules
+def _law_body(source: str) -> str:
+    """Remove only checked package edges and generated string literals from the probe."""
+    body = []
+    for line in source.split("\n"):
+        # The Law import graph is checked separately by _reject_generated.
+        if re.fullmatch(r"import Law(?:\.[A-Za-z_][A-Za-z_0-9]*)+", line):
+            continue
+        # A quoted span may describe an import or an open office. Require
+        # the whole line to round-trip through the actual string generator.
+        if line.startswith("def ") and " : String := " in line:
+            name, _, literal = line[4:].partition(" : String := ")
+            if _MODULE_ATOM.fullmatch(name) and literal.startswith('"'):
+                try:
+                    text = json.loads(literal, strict=False)
+                except ValueError:
+                    pass
+                else:
+                    if _string_def(name, text) == [line]:
+                        line = f'def {name} : String := ""'
+        body.append(line)
+    return "\n".join(body)
+
+
+def _law_build_inputs(out: Path) -> dict[str, str]:
+    """Check the on-disk package, including edges between the selected modules."""
+    law = out / "Law"
+    if out.is_symlink() or law.is_symlink() or not law.is_dir():
+        raise LawPackageError("law_directory")
+    # Path.rglob can omit an unreadable subtree. A partial inventory
+    # cannot establish which modules Lake was asked to build.
+    paths = []
+    pending = [law]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                mode = entry.stat(follow_symlinks=False).st_mode
+                if stat.S_ISLNK(mode):
+                    raise LawPackageError("law_symlink")
+                if stat.S_ISDIR(mode):
+                    pending.append(Path(entry.path))
+                elif entry.name.endswith(".lean"):
+                    if not stat.S_ISREG(mode):
+                        raise LawPackageError("source_unreadable")
+                    paths.append(Path(entry.path))
+                    if len(paths) > MAX_LAKE_MODULES:
+                        raise LawPackageError("lake_module_cap")
+    if not paths:
+        raise LawPackageError("empty_package")
+
+    sources = {}
+    for path in sorted(paths):
+        relative = path.relative_to(out)
+        if not all(_MODULE_ATOM.fullmatch(part) for part in relative.with_suffix("").parts):
+            raise LawPackageError("module_path")
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_SOURCE + 1)
+        if len(raw) > MAX_SOURCE:
+            raise LawPackageError("source_too_large")
+        text = raw.decode("utf-8")
+        refused = source_refusal(_law_body(text))
+        if refused:
+            raise LawPackageError(refused)
+        sources[relative.as_posix()] = text
+    _reject_generated(sources)
+    if (out / "lakefile.toml").exists():
+        raise LawPackageError("unexpected_lake_config")
+    for name, expected in (("lakefile.lean", _lakefile()), ("lean-toolchain", TOOLCHAIN)):
+        path = out / name
+        if path.is_symlink() or not path.is_file():
+            raise LawPackageError("missing_project_input")
+        with path.open("rb") as stream:
+            if stream.read(len(expected.encode()) + 1) != expected.encode():
+                raise LawPackageError("changed_project_input")
+    return sources
 
 
 def lake_build_law(out_dir: str | Path) -> dict[str, Any]:
-    """Build at most 64 modules with an already installed Lean 4.26.0. Not an admit."""
+    """Build the connected law package. A compile result carries no admission."""
+    def failed(reason: str, **detail: str) -> dict[str, Any]:
+        return {"admitted": False, "built": [], "formalized": False,
+                "lake_error": reason, "lake_ok": False, **detail}
 
     out = Path(out_dir)
-    modules = _law_modules(out)
-    if len(modules) > MAX_LAKE_MODULES:
-        return {
-            "admitted": False,
-            "built": [],
-            "formalized": False,
-            "lake_error": "lake_module_cap",
-            "lake_ok": False,
-        }
-    binary = _installed_lake()
-    if not binary:
-        return {
-            "admitted": False,
-            "built": [],
-            "formalized": False,
-            "lake_error": "toolchain_unavailable",
-            "lake_ok": False,
-        }
-    env = os.environ.copy()
-    bindir = str(Path(binary).parent)
-    env["PATH"] = bindir + os.pathsep + env.get("PATH", "")
     try:
-        proc = subprocess.run(
-            [binary, "build"],
-            cwd=str(out),
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=180,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {
-            "admitted": False,
-            "built": [],
-            "formalized": False,
-            "lake_error": "lake_failed",
-            "lake_ok": False,
-            "detail": str(exc),
-        }
-    text = (proc.stdout or "") + (proc.stderr or "")
-    ok = proc.returncode == 0 and "error:" not in text
+        sources = _law_build_inputs(out)
+        binary = _installed_lake()
+        if not binary:
+            return failed("toolchain_unavailable")
+        if sources != _law_build_inputs(out):
+            return failed("source_changed")
+        env = os.environ.copy()
+        env["PATH"] = str(Path(binary).parent) + os.pathsep + env.get("PATH", "")
+        try:
+            proc = subprocess.run(
+                [binary, "build"], cwd=str(out), env=env, capture_output=True,
+                text=True, timeout=180, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return failed("lake_failed", detail=str(exc))
+        log = (proc.stdout or "") + "\n" + (proc.stderr or "")
+        if proc.returncode != 0 or "error:" in log or "declaration uses 'sorry'" in log:
+            return failed("lake_failed")
+        if sources != _law_build_inputs(out):
+            return failed("source_changed")
+    except LawPackageError as exc:
+        return failed(str(exc))
+    except (OSError, UnicodeError):
+        return failed("source_unreadable")
+
     return {
         "admitted": False,
-        "built": modules if ok else [],
+        "built": [_module_of(path) for path in sources],
         "formalized": False,
-        "lake_error": "" if ok else "lake_failed",
-        "lake_ok": ok,
+        "lake_error": "",
+        "lake_ok": True,
     }
 
 
