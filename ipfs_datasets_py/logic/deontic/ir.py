@@ -176,6 +176,45 @@ def temporal_boundary_splits_action(field_spans: object, item: object) -> bool:
     return 0 <= action[0] < temporal[0] < temporal[1] < action[1]
 
 
+def verified_day_count_duty_scope(
+    source: str, support_span: object, field_spans: object,
+) -> tuple[int, int] | None:
+    """Recognize disjoint duty ownership only from exact supported source offsets."""
+    if ";" not in source or not isinstance(field_spans, Mapping):
+        return None
+    modal = field_spans.get("modal")
+    if any(not isinstance(span, (list, tuple)) or len(span) != 2
+           or any(type(value) is not int for value in span) for span in (support_span, modal)):
+        return None
+    start, end = support_span
+    if not start <= modal[0] < modal[1] <= end:
+        return None
+    from .utils.deontic_parser import _explicit_duty_scope_ranges, _OPERATIVE_MODAL_RE
+
+    head = _OPERATIVE_MODAL_RE.match(source, modal[0])
+    if head is None or head.end("modal") != modal[1]:
+        return None
+    return (start, end) if (start, end) in _explicit_duty_scope_ranges(source) else None
+
+
+def day_count_modifier_unresolved(
+    source: object, support_span: object, field_spans: object, temporal: object,
+) -> bool:
+    """Keep unsupported calendar conventions blocked even in older saved IR."""
+    if isinstance(temporal, (list, tuple)) and any(
+        isinstance(item, Mapping) and item.get("temporal_kind") == "unsupported_day_count_modifier"
+        for item in temporal
+    ):
+        return True
+    if not isinstance(source, str):
+        return False
+    modifiers = day_count_modifier_spans(source)
+    if not modifiers:
+        return False
+    scope = verified_day_count_duty_scope(source, support_span, field_spans)
+    return scope is None or any(start < scope[1] and scope[0] < end for start, end in modifiers)
+
+
 def _coerce_text_value(value: Any) -> str:
     """Return a stable text projection for mixed legacy/parser slot values."""
 
@@ -3440,7 +3479,10 @@ class LegalNormIR:
             DAY_COUNT_MODIFIER_UNREPRESENTED in self.quality.parser_warnings
             or (
                 self.canonical_modality in {"O", "P", "F"}
-                and bool(day_count_modifier_spans(self.source_text))
+                and day_count_modifier_unresolved(
+                    self.source_text, self.support_span.to_list(), self.field_spans,
+                    self.temporal_constraints,
+                )
             )
         )
 

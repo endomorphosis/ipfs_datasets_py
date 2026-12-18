@@ -1108,6 +1108,49 @@ def test_existing_tdfol_business_day_candidate_retains_legacy_constraint_identit
     }]
 
 
+@pytest.mark.parametrize(("deadline", "exclusion"), [
+    ("within 10 days (Sundays excepted) after receipt", "Sundays excepted"),
+    ("not later than 10 days after receipt, excluding Sundays and public holidays",
+     "excluding Sundays and public holidays"),
+])
+def test_legacy_tdfol_withholds_unresolved_day_count_deadline(deadline, exclusion):
+    source = f"File the notice {deadline}."
+    result = compile_temporal_deadline(source, provenance_id="original-source")
+
+    assert result["constraints"] == []
+    assert result["provenance_ids"] == ["original-source"]
+    assert result["schema_version"] == "legal-ir-tdfol-compiler-repair-v1"
+    [observation] = result["unresolved_day_count_modifiers"]
+    assert set(observation) == {"span", "exclusion_span"}
+    assert source[slice(*observation["span"])] == deadline
+    assert source[slice(*observation["exclusion_span"])] == exclusion
+
+
+def test_legacy_tdfol_keeps_independent_deadlines_around_a_day_count_exclusion():
+    before = "Archive within 3 business days after receipt of notice"
+    affected = "File within 10 days (Sundays excepted) after receipt"
+    after = "Send a copy before the hearing"
+    source = f"{before}; {affected}; {after}."
+
+    result = compile_temporal_deadline(source, provenance_id="original-source")
+    ordinary = compile_temporal_deadline(f"{before}; {after}.", provenance_id="original-source")
+
+    assert result["constraints"] == ordinary["constraints"]
+    assert len(result["constraints"]) == 2
+    [observation] = result["unresolved_day_count_modifiers"]
+    assert source[slice(*observation["span"])] == affected.removeprefix("File ")
+
+
+def test_legacy_tdfol_does_not_treat_a_quoted_day_count_as_an_observed_exclusion():
+    ordinary = "File within 3 business days after receipt of notice"
+    source = f'{ordinary}; display the label "within 10 days (Sundays excepted) after receipt".'
+
+    result = compile_temporal_deadline(source)
+
+    assert result["constraints"] == compile_temporal_deadline(ordinary)["constraints"]
+    assert "unresolved_day_count_modifiers" not in result
+
+
 import unittest as _parametric_unittest
 
 

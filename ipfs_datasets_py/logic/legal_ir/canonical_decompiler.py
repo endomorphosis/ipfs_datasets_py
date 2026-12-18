@@ -48,7 +48,11 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     contains_named_calendar_date,
     has_named_calendar_date_prefix,
 )
-from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import _opaque_quoted_view
+from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+    DAY_COUNT_MODIFIER_UNREPRESENTED,
+    _opaque_quoted_view,
+    day_count_modifier_spans,
+)
 from ipfs_datasets_py.utils.cid_utils import cid_for_bytes, cid_for_dag_json
 
 
@@ -420,6 +424,11 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
     sentence = " ".join(surface for _, surface in parts)
     if not sentence.strip():
         raise CanonicalContractError("rule cannot produce a nonblank sentence")
+    if day_count_modifier_spans(sentence):
+        raise _UnsupportedQualifierSurface(
+            "temporal", DAY_COUNT_MODIFIER_UNREPRESENTED,
+            message="An explicit day-count convention requires a separate calendar interpretation.",
+        )
     initial = sentence[0]
     uppercase_initial = initial.upper()
     # Non-reversible casing can turn an opaque actor into another one.
