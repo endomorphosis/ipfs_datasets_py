@@ -1630,7 +1630,7 @@ def _lir02_repin(arguments):
 
 def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_lead=False,
                          fixture_namespace="lir02-handoff", source_texts=None, section=1,
-                         predicate_prefix=None):
+                         predicate_prefix=None, editorial_last=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
     application_fixture = helper().helper()
@@ -1676,8 +1676,11 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
         '<html><head><meta charset="utf-8"><title>Fictional component</title></head><body>'
         f'<h3 class="section-head">§{section}. Fictional covered officers</h3><!-- field-start:statute -->'
         + ("<p>Except during an emergency, the following provisions apply.</p>" if unselected_lead else "")
-        + "".join("<p>" + text + "</p>" for text in texts)
-        + '<!-- field-end:statute --><h4 class="notes-head">Historical and Revision Notes</h4>'
+        + "".join("<p>" + text + "</p>" for text in (texts[:-1] if editorial_last else texts))
+        + '<!-- field-end:statute -->'
+        + ('<!-- field-start:notes --><h4 class="note-head">Editorial Notes</h4><p>'
+           + texts[-1] + '</p><!-- field-end:notes -->' if editorial_last else "")
+        + '<h4 class="notes-head">Historical and Revision Notes</h4>'
         '<p>Authored engineering fixture only.</p></body></html>').encode("utf-8"))
     data = source_fixture.signed_case(
         source_owner, tmp_path, trust_mode="external_pinned_trust", sign_all=True,
@@ -2958,3 +2961,51 @@ def test_bound_mixed_norm_graph_requires_process_evidence_separate_from_preparat
         ]
         with pytest.raises(ValueError, match="currently eligible"):
             graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **graph_options)
+
+
+@pytest.mark.parametrize("editorial", [False, True], ids=["statute-field", "editorial-note"])
+def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path, editorial):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_alignment_adapter as alignment
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed_fixture
+
+    case = _lir02_complete_case(tmp_path, owner, mixed=True, editorial_last=editorial)
+    chosen = case["choices"][-1]
+    assert chosen["declared_region_role"] == "operative_body"
+    occurrence_cid = chosen["source_occurrence_ref"]["record_cid"]
+    document_cid = chosen["document_observation_ref"]["record_cid"]
+    (observation,) = [
+        row for row in catalog(case["binding_data"]).values()
+        if row["schema"] == alignment.OBSERVATION_SCHEMA and row["kind"] == "block"
+        and row["source_occurrence_cid"] == occurrence_cid
+        and row["related_records"]["document_record_cid"] == document_cid
+    ]
+    assert observation["observations"]["region_kind"] == ("editorial_notes" if editorial else "statute")
+    arguments = _lir02_arguments(case)
+    reviewed_case = case["case"]
+    mixed_fixture.assert_signatures_valid(reviewed_case)
+    args, options = mixed_fixture.fixture.reviewed_assessment_arguments_v2(admission, reviewed_case)
+    reviewed = admission.assess_reviewed_norm_admission_v3(*args, **options)
+    assert reviewed["fixture_only"] is reviewed["semantic_use_eligible"] is True
+    assert reviewed["review_authority"]["authenticated_evidence_count"] == 2
+
+    def build():
+        report = _lir02_prepare_mixed(owner, arguments)
+        bound = {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+                 "preparation_inputs": arguments}
+        return graphs.build_reviewed_source_bound_norm_graph_v4(
+            reviewed, *args, expected_admission_sha256=admission.norm_content_adjudication_sha256(reviewed),
+            bound_component_inputs=bound, expected_bound_component_inputs_sha256=_lir02_commit(bound), **options,
+        )
+
+    if editorial:
+        with pytest.raises(ValueError, match="operative source role conflicts with replayed block region"):
+            build()
+    else:
+        graph = build()
+        assert graph["admission_record"]["upstream_semantic_use_eligible"] is True
+        assert graph["source_occurrences"][-1]["record_cid"] == occurrence_cid
+        assert graph["semantic_use_eligible"] is False
+        assert graph["training_mask"] == graph["evaluation_gold_mask"] == 0
