@@ -13,12 +13,22 @@ were evaluated in memory. The physical census is unchanged.
 
 The 106 owning tests passed. They retain deferral for nested and
 parent statuses, inconsistent citation markup, and status-marked
-material with substantive words. The old 52-section candidate group
-includes the verified §127a example. Its other cases require separate
-source measurement.
+material with substantive words. A bounded read of all 52 source
+candidates found 43 eligible and nine still held. The existing
+physical writer and an independent readback verified all eight new
+batches, 269 pending source and context review requests, and 873
+paired clips. The whole documentary views retain 45 markers and
+none overlaps a selected operative clip.
+
+The disjoint physical census now contains 50,801 distinct section
+anchors and 458,520 paired clips. The 9,643 remaining anchors include
+9,617 structurally incomplete and 26 held by capacity bounds.
+Source and meaning review remain pending for the new rows.
 
 [Exact §127a replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-direct-repeal-marker-v01-FIPp0aaI/CLOSED-real-127a-direct-repeal-marker-operative-reapply.json)
 [Remaining 180 source structures](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-remaining-180-structural-taxonomy-PoySBy6g/remaining-180-same-release-structural-taxonomy.json)
+[Measured 52-section cohort](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-direct-repeal-52-bounded-survey-NaipzVjW/CLOSED-52-direct-repeal-marker-scoped-survey.json)
+[Independent physical readback of the 43 additions](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-direct-repeal-physical43-qualified-Hkvz5Ric/CLOSED-direct-repeal-43-independent-physical-readback.json)
 
 ## Replay the bounded copular-state profile through Lean
 
