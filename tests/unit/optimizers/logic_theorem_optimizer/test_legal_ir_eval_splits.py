@@ -337,6 +337,80 @@ def test_manifest_validation_detects_source_span_and_amendment_leakage() -> None
     }
 
 
+def _whole_source_samples():
+    common = "fictional:edition:harbor"
+    whole = _sample(
+        "harbor-document",
+        citation="",
+        text="Part I covers licensing and harbour office hours. Logs must be retained.",
+        source_document_id=common,
+    )
+    del whole["span_start"], whole["span_end"]
+    excerpt = _sample(
+        "harbor-logs",
+        citation="",
+        text="Logs must be retained.",
+        source_document_id=common,
+        source="external",
+        start=51,
+        end=73,
+    )
+    adjacent = _sample(
+        "harbor-other",
+        citation="",
+        text="Vessels display their registration number.",
+        source_document_id="fictional:edition:harbor-supplement",
+        start=51,
+        end=73,
+    )
+    return [
+        {**record, "lineage_group_id": "lineage-" + record["sample_id"]}
+        for record in (whole, excerpt, adjacent)
+    ]
+
+
+@pytest.mark.parametrize("campaign", [False, True], ids=["content", "lineage"])
+def test_split_builders_keep_source_document_with_heldout_excerpt(campaign):
+    build = build_ir_campaign_splits if campaign else build_legal_ir_eval_splits
+    config = LegalIREvalSplitConfig(
+        train_ratio=1.0, validation_ratio=0.0, canary_ratio=0.0, holdout_ratio=0.0,
+        statute_family_ratio=0.0, jurisdiction_ratio=0.0, temporal_ratio=0.0,
+    )
+    manifest = build(_whole_source_samples(), config)
+    assert manifest.assignments == {
+        "harbor-document": EXTERNAL_TEST_SPLIT,
+        "harbor-logs": EXTERNAL_TEST_SPLIT,
+        "harbor-other": TRAIN_SPLIT,
+    }
+    assert manifest.guard_result().passed
+
+
+@pytest.mark.parametrize("holdout_document", [False, True], ids=["excerpt-heldout", "whole-heldout"])
+def test_saved_split_guard_detects_document_excerpt_leakage(holdout_document):
+    whole, excerpt, other = [
+        LegalIRSplitExample.from_sample(sample) for sample in _whole_source_samples()
+    ]
+    holdout, training = (whole, excerpt) if holdout_document else (excerpt, whole)
+    manifest = LegalIRSplitManifest(
+        examples=(whole, excerpt, other),
+        assignments={
+            training.sample_id: TRAIN_SPLIT,
+            holdout.sample_id: HOLDOUT_SPLIT,
+            other.sample_id: TRAIN_SPLIT,
+        },
+        config_digest="unit",
+    )
+    result = validate_legal_ir_eval_splits(manifest.to_dict())
+    assert not result.passed
+    assert HELDOUT_EVALUATION_OPERATION in result.blocked_operations
+    violation, = result.violations
+    assert violation.kind == "source_span"
+    assert violation.key == whole.source_span_key
+    assert violation.sample_ids_by_split == {
+        TRAIN_SPLIT: (training.sample_id,), HOLDOUT_SPLIT: (holdout.sample_id,),
+    }
+
+
 def test_operation_authorizers_reject_protected_examples_for_wrong_use() -> None:
     manifest = LegalIRSplitManifest(
         examples=tuple(LegalIRSplitExample.from_sample(item) for item in _corpus()[:3]),

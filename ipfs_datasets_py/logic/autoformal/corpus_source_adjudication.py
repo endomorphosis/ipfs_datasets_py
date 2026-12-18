@@ -435,6 +435,8 @@ def assess_source_adjudications(preparation, source_registry, source_policy, sou
         source_assessment = typed_group['raw_source_assessment_record']['assessment']
         if source_assessment['trust_mode'] != 'external_pinned_trust':
             extra.append('original_source_review_production_trust_unavailable')
+        if 'required_dependency_closure_not_current' in source_assessment['blockers']:
+            extra.append('original_source_review_dependency_closure_not_current')
         typed_results = [responses_by_cid[ref['record_cid']] for ref in typed_group['response_result_refs']]
         source_rows = [row for row in typed_results if row['authenticated_typed_content'] is True]
         if not any(a['role'] == 'legal_review' and b['role'] == 'formal_review' and a['principal_id'] != b['principal_id']

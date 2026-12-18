@@ -1,5 +1,30 @@
 # Current handoff
 
+## Replay the full review and training record
+
+The source candidate must retain the original order of deferred questions.
+A separately signed adjudication still reports a missing or stale dependency
+from the original review. In a fictional signed case, one definition and
+two separate uses reached graph and preservation preparation. The real
+Title 10 packet still has no independent review or governing selection.
+
+The feedback loop now checks one compiler row per verified TRAIN record in
+order, including the source span. The split guard keeps a whole document
+with its recorded excerpts. Masked contrastive loss preserves the gradient
+from small permitted negative contributions, excludes unknown pairs and
+gives zero loss to an anchor without an eligible negative. The round-trip
+benchmark checks the exact normalized single-rule IR before assigning
+canonical and facet credit, including qualifier order and multiplicity.
+
+The managed Linux Lean runner now requires completed process cleanup for
+both its version probe and compiler result. Local checks passed in eight
+disjoint groups (1,970 cases). The same 38 regression cases included 29
+failures before integration. The numerical fixture used three optimizer
+steps. Nine installed-runtime cases were excluded here. Two separate
+Lean 4.34.1 controls passed on the earlier source revision. These checks
+establish software behavior only. No statutory use or model promotion
+follows from them.
+
 ## Checked nested definitions on a fictional source component
 
 LIR-09, LIR-14 and LIR-21. The existing source-bound V2 realization

@@ -456,6 +456,10 @@ def _recompile_selected_prose(rendering, predicted_ir, reference_ir, recompiler)
         _require(output["reason"] is None and _rule_ir(output["candidate_ir"]),
             "complete single-rule canonical IR required; unsupported fields cannot be discarded")
         candidate = output["candidate_ir"]
+        from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRoundTripIR
+
+        canonical = CanonicalRoundTripIR.from_dict(candidate)
+        _require(canonical.to_dict() == candidate, "canonical IR payload required")
         result.update(status="recompiled", reason=None, output_ir=candidate,
             output_ir_sha256=_digest(candidate),
             exact_predicted_ir=_raw(candidate) == _raw(predicted_ir),

@@ -78,6 +78,15 @@ def cycle_result(receipt: Path, expected_cycle: str, expected_code: str, expecte
     rows = [row for batch in report["agreement"] for row in batch["rows"]]
     if not rows:
         raise ValueError("empty compiler replay cannot qualify a training cycle")
+    verification = report.get("source_input_verification")
+    train_ids = verification.get("training_record_ids") if isinstance(verification, dict) else None
+    if (not isinstance(train_ids, list) or not train_ids
+            or any(not isinstance(record_id, str) or not record_id for record_id in train_ids)
+            or len(set(train_ids)) != len(train_ids)):
+        raise ValueError("cycle receipt has no unique verified training roster")
+    if ([row.get("id") for row in rows] != train_ids
+            or any(row.get("source_span_id", row["id"]) != row["id"] for row in rows)):
+        raise ValueError("compiler replay rows differ from the verified training roster")
     return {"receipt_path": str(receipt), "receipt_sha256": hashlib.sha256(raw).hexdigest(),
             "candidate_version_id": report["candidate_version_id"], "model_identity": report["model_identity"],
             "job_template_sha256": expected_job_template_sha256,

@@ -975,6 +975,49 @@ def test_malformed_or_out_of_profile_recompiler_outputs_receive_no_credit(bundle
 
 
 
+@pytest.mark.parametrize("conditions,recompiled", [
+    pytest.param(["filed", "signed"], True, id="canonical"),
+    pytest.param(["filed", "filed", "signed"], False, id="duplicate"),
+    pytest.param(["signed", "filed"], False, id="out-of-order"),
+])
+def test_prose_cycle_requires_canonical_qualifiers(bundle, conditions, recompiled):
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRoundTripIR
+
+    candidate = rule()
+    candidate["rules"][0]["conditions"] = conditions
+    assert (CanonicalRoundTripIR.from_dict(candidate).to_dict() == candidate) is recompiled
+    assert scorer._rule_ir(candidate)
+
+    prose = "The registrar must approve the notice if it is filed and signed."
+    for index, row in enumerate(bundle["corpus"]["rows"]):
+        source_text = prose if index == 0 else "If filed and signed, the registrar must approve the notice."
+        row.update(target=clone(candidate), source_text=source_text,
+            source_sha256=hashlib.sha256(source_text.encode()).hexdigest())
+    bundle["repin"]()
+
+    result = score(bundle, render_canonical=True,
+        renderer=lambda _ir, _request: {"status": "rendered", "text": prose, "reason": None},
+        recompile_rendered=True, recompiler=lambda _text, _request: _recompiled(candidate))
+    metric = result["prose_recompilation"]
+    assert result["valid_evaluation"]
+    assert result["counts"]["exact_ir"] == 2
+    assert result["counts"]["exact_original_utf8"] == 1
+    assert metric["attempted_rows"] == metric["callback_calls"] == 2
+    assert metric["counts"]["recompiled"] == (2 if recompiled else 0)
+    assert metric["counts"]["invalid"] == (0 if recompiled else 2)
+    assert metric["counts"]["exact_predicted_ir"] == metric["counts"]["exact_reference_ir"] == (
+        2 if recompiled else 0)
+    assert result["operational_complete"] is recompiled
+    assert metric["semantic_equivalence"] is None
+    assert metric["proof_validity"] is None
+    if not recompiled:
+        for row in result["rows"]:
+            assert row["recompilation"]["output_ir"] is None
+            assert not any(row["recompilation"]["facets_predicted"].values())
+            assert not any(row["recompilation"]["facets_reference"].values())
+
+
+
 def test_recompiled_output_is_detached_from_callback_reuse(bundle):
     shared = rule()
     calls = []

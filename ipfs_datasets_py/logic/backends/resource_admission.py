@@ -111,6 +111,11 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
             "native_prover_admission_signal", default=None,
         )
 
+    @property
+    def observes_owned_native_processes(self) -> bool:
+        """Whether successful native calls use the owned process observer."""
+        return self._default_executor and process.sys.platform.startswith("linux")
+
     def _failure(self, request: ToolRunRequest, started: float, message: str, *,
                  timed_out: bool = False, cancelled: bool = False) -> ToolRunResult:
         secrets = self._secret_values(request)
@@ -209,8 +214,7 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
         deadline = started + request.limits.timeout_seconds
         if operation is not None:
             deadline = min(deadline, operation.deadline)
-        owned_native = (self._default_executor and request.runtime is ToolRuntime.NATIVE
-                        and process.sys.platform.startswith("linux"))
+        owned_native = self.observes_owned_native_processes and request.runtime is ToolRuntime.NATIVE
         if owned_native:
             signal.deadline = deadline
 

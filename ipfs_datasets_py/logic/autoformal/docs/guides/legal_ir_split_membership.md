@@ -57,6 +57,17 @@ records the focused qualification. Its authored manifests exercise missing
 membership, valid fallbacks and composites, protected members and preserved
 manifest-only validation. No training labels or statutory decisions are created.
 
+## Whole documents and excerpts
+
+A document key such as `section-A` and a recorded nonempty half-open
+range such as `section-A:40:95` belong to the same group. The split
+builder keeps them together, even when another excerpt of that document
+has no overlap with the first one. A saved manifest that places the
+document and a range in different protected splits fails validation
+with a source-span leak. Keep the original source ID when exporting a
+range. The check relies on the recorded identity and offsets. It cannot
+discover an undocumented alias for a different source ID.
+
 ## Direct and nested manifest evidence
 
 A manifest can express membership as `assignments` or `samples_by_split`. If it provides both, they must assign exactly the same samples to the same partitions. Omitted, extra, or contradictory memberships block the operation. A worker changing assignments should serialize both views from the same manifest.

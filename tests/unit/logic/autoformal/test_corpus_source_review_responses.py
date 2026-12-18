@@ -335,6 +335,40 @@ def test_author_records_exact_nine_answers_and_seven_deferred_slots_without_auth
     )
 
 
+@pytest.mark.parametrize("damage", ["omitted", "reordered", "replaced"])
+def test_author_refuses_changed_deferred_roster_in_exactly_joined_legacy_records(
+    owner, baseline_data, damage
+):
+    preparation = baseline_data["preparation"]
+    original_request = preparation["requests"][0]
+    original_subject = preparation["subjects"][0]
+    assert original_request["schema"] == source_owner.REQUEST_SCHEMA
+    deferred = original_request["deferred_review_slot_ids"][:]
+    if damage == "omitted":
+        deferred.pop()
+    elif damage == "reordered":
+        deferred.reverse()
+    else:
+        deferred[0] = "fixture:unrelated-deferred-question"
+    request = reseal({**original_request, "deferred_review_slot_ids": deferred})
+    subject = reseal({
+        **original_subject,
+        "review_request_cid": request["record_cid"],
+        "graph_id": request["record_cid"],
+        "graph_sha256": ref(request)["sha256"],
+        "deferred_review_slot_ids": deferred,
+    })
+    pins = {
+        **author_pins(baseline_data),
+        "expected_request_sha256": ref(request)["sha256"],
+        "expected_subject_sha256": ref(subject)["sha256"],
+    }
+    with pytest.raises(ValueError, match="exact original seven deferred questions required"):
+        owner.record_source_review_response(
+            request, subject, baseline_data["response_inputs"][0][0], **pins
+        )
+
+
 def test_complete_groups_retain_original_authentication_and_equal_typed_answers_without_clearing_raw_disagreement(
     owner, baseline_data, baseline_report
 ):
