@@ -147,8 +147,10 @@ def _model(torch, codec, config):
 def _examples(examples, *, allow_empty=False):
     _require(type(examples) in (list, tuple) and (0 if allow_empty else 1) <= len(examples) <= MAX_EXAMPLES,
              "bounded list of formula examples required")
+    # Validation, tokenization and provenance must use the same detached rows.
+    rows = copy.deepcopy(list(examples))
     ids, sources = set(), set()
-    for row in examples:
+    for row in rows:
         _require(type(row) is dict and set(row) == {"id", "source_text", "canonical_ir"},
                  "closed formula example schema required")
         _require(type(row["id"]) is str and 0 < len(row["id"]) <= 512 and row["id"] not in ids,
@@ -158,7 +160,7 @@ def _examples(examples, *, allow_empty=False):
         _require(row["source_text"] not in sources, "duplicate source text in examples")
         ids.add(row["id"])
         sources.add(row["source_text"])
-    return list(examples)
+    return rows
 
 
 def _tensor(torch, value, shape, label, *, nonnegative=False):
@@ -295,7 +297,8 @@ def train_decoder(training_examples, tuning_examples, *, epochs=20, max_seconds=
                   embedding_dim=32, checkpoint=None):
     """Fit additional completed epochs; resume uses the same manifests/settings.
 
-    Source and ID splits are disjoint. Targets may overlap; token CE is not a
+    Checkpoints bind an input snapshot captured before fitting. Source and
+    ID splits are disjoint. Targets may overlap; token CE is not a
     semantic generalization claim. A deadline commits only completed batches;
     an individual in-flight batch is not interrupted or partially published.
     """
@@ -308,6 +311,8 @@ def train_decoder(training_examples, tuning_examples, *, epochs=20, max_seconds=
              and 0 <= max_seconds <= 3600, "bounded nonnegative max_seconds required")
     deadline = started + max_seconds
     train, tuning = _examples(training_examples), _examples(tuning_examples, allow_empty=True)
+    train_digest, tuning_digest = _digest(train), _digest(tuning)
+    checkpoint = copy.deepcopy(checkpoint)
     _require(not {row["id"] for row in train} & {row["id"] for row in tuning}, "training/tuning IDs overlap")
     _require(not {row["source_text"] for row in train} & {row["source_text"] for row in tuning},
              "training/tuning sources overlap")
@@ -343,8 +348,8 @@ def train_decoder(training_examples, tuning_examples, *, epochs=20, max_seconds=
         _, model, optimizer = _restore(checkpoint)
         _require(checkpoint["config"] == config and checkpoint["codec"] == codec,
                  "resume configuration or codec differs")
-        _require(checkpoint["training_manifest_sha256"] == _digest(train)
-                 and checkpoint["tuning_manifest_sha256"] == _digest(tuning), "resume manifests differ")
+        _require(checkpoint["training_manifest_sha256"] == train_digest
+                 and checkpoint["tuning_manifest_sha256"] == tuning_digest, "resume manifests differ")
         progress = dict(checkpoint["progress"])
     initial_weights, _ = _pack(model, optimizer)
     initial_head = _digest({key: value for key, value in initial_weights.items() if key.startswith("output.")})
@@ -396,8 +401,8 @@ def train_decoder(training_examples, tuning_examples, *, epochs=20, max_seconds=
                           "targets_required_disjoint": False, "used_for_fit_or_selection": False})
     weights, optim = _pack(model, optimizer)
     result = {"schema": SCHEMA, "lineage_id": LINEAGE_ID, "config": config, "codec": codec,
-              "implementation": provenance, "training_manifest_sha256": _digest(train),
-              "tuning_manifest_sha256": _digest(tuning), "training_pair_count": len(train),
+              "implementation": provenance, "training_manifest_sha256": train_digest,
+              "tuning_manifest_sha256": tuning_digest, "training_pair_count": len(train),
               "tuning_pair_count": len(tuning), "model_state": weights, "optimizer_state": optim,
               "progress": progress, "parent_checkpoint_sha256": parent, **FALSE}
     _require(_implementation() == provenance, "formula source changed during training")
@@ -431,9 +436,9 @@ def _display(canonical_ir):
 class LearnedLegalFormulaDecoder:
     """Cached worker-private inference; no targets, source parser or training API."""
     def __init__(self, checkpoint):
-        self.torch, self.model, _ = _restore(checkpoint)
         self.checkpoint = copy.deepcopy(checkpoint)
-        self.checkpoint_sha256 = checkpoint_digest(checkpoint)
+        self.torch, self.model, _ = _restore(self.checkpoint)
+        self.checkpoint_sha256 = checkpoint_digest(self.checkpoint)
         self.codec = self.checkpoint["codec"]
 
     def _decode(self, text):
@@ -512,6 +517,7 @@ def decode_formula(checkpoint, text):
 
 def save_checkpoint(checkpoint, path):
     """Write a new bounded JSON file exclusively; never overwrite a checkpoint."""
+    checkpoint = copy.deepcopy(checkpoint)
     validate_checkpoint(checkpoint)
     raw = _raw(checkpoint)
     path = Path(path).absolute()
