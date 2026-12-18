@@ -20,6 +20,7 @@ BUILD_SCHEMA = "legal-corpus-v2-preservation-elaboration-native-build/v1"
 _MANAGED_MODAL_CAPTURE_SCHEMA = "legal-corpus-source-bound-physical-modal-native-type-capture/v1"
 _MANAGED_MODAL_KERNEL_REPLAY_SCHEMA = "legal-corpus-source-bound-physical-modal-native-kernel-replay/v1"
 _MANAGED_MODAL_TIMED_REPLAY_SCHEMA = "legal-corpus-source-bound-physical-modal-native-kernel-replay/v2"
+_MANAGED_MODAL_OUTPUT_BOUNDED_REPLAY_SCHEMA = "legal-corpus-source-bound-physical-modal-native-kernel-replay/v3"
 _MANAGED_MODAL_CAPTURE_FIELDS = frozenset((
     "planned_request_sha256", "probe_preparation_sha256", "observer_report_sha256",
     "original_receipt_sha256", "original_packet_sha256", "declaration", "alias", "command", "binary_sha256",
@@ -1449,7 +1450,7 @@ def build_source_bound_physical_modal_type_capture_native_v2(
             schema = _MANAGED_MODAL_KERNEL_REPLAY_SCHEMA
             replay_receipt = _managed_modal_replay_receipt_fields(state, replay_inputs, replay_observation_raw)
             if replay_observation_raw is not None:
-                schema = _MANAGED_MODAL_TIMED_REPLAY_SCHEMA
+                schema = _MANAGED_MODAL_OUTPUT_BOUNDED_REPLAY_SCHEMA
                 logs["kernel-replay-observation.json"] = replay_observation_raw
                 replay_receipt["runner_elapsed_seconds"] = run.elapsed_seconds
         artifacts, executed, omitted = {}, {}, {}
@@ -1466,7 +1467,7 @@ def build_source_bound_physical_modal_type_capture_native_v2(
                     contents.clear()
         lifecycle = run.native_lifecycle if run is not None else None
         resources = run.resource_observation if run is not None else None
-        receipt = contracts.seal_record({
+        receipt_fields = {
             "schema": schema,
             **replay_receipt,
             "planned_request_sha256": expected_modal_request_sha256,
@@ -1488,7 +1489,22 @@ def build_source_bound_physical_modal_type_capture_native_v2(
             "capture_passed": capture is not None, "refusal": refusal, "fixture_only": report["fixture_only"],
             "proof_receipt_issued": False, "authority": dict(AUTHORITY),
             "training_mask": 0, "evaluation_gold_mask": 0,
-        })
+        }
+        receipt = contracts.seal_record(receipt_fields)
+        if replay_observation_raw is not None:
+            retained_bytes = (len(logs["stdout.txt"]) + len(logs["stderr.txt"]) + sum(map(len, artifacts.values()))
+                              + sum(map(len, executed.values())) + len(capture) + len(replay_observation_raw))
+            if retained_bytes + len(_wire(receipt)) > invocation.limits.max_output_bytes:
+                del logs["kernel-replay-observation.json"]
+                del receipt_fields["runner_elapsed_seconds"]
+                receipt_fields.update(
+                    _managed_modal_replay_receipt_fields(state, replay_inputs, None),
+                    schema=_MANAGED_MODAL_KERNEL_REPLAY_SCHEMA, evidence_files=file_pins(logs),
+                    type_capture_sha256=None, capture_passed=False,
+                    refusal="managed modal kernel replay exceeds its complete retained output byte ceiling",
+                )
+                receipt = contracts.seal_record(receipt_fields)
+                capture = None
         _persist_build(prepared, output, owners, artifacts, executed, logs, receipt, type_capture_raw=capture,
                        maximum_modules=len(compiled_paths), maximum_files=len(files))
         return receipt
@@ -1690,8 +1706,9 @@ def validate_retained_managed_modal_type_capture_v2(
         inventory = _managed_modal_packet_inventory(dir_fd, groups, expected_names, transport)
         receipt_raw = _read_managed_modal_member(dir_fd, "build-receipt.json", MAX_RECORD_BYTES, transport)
         receipt = contracts.load_record_bytes(receipt_raw, expected_sha256=expected_managed_receipt_sha256)
-        if replay_args and receipt.get("schema") == _MANAGED_MODAL_TIMED_REPLAY_SCHEMA:
-            schema = _MANAGED_MODAL_TIMED_REPLAY_SCHEMA
+        timed_schemas = (_MANAGED_MODAL_TIMED_REPLAY_SCHEMA, _MANAGED_MODAL_OUTPUT_BOUNDED_REPLAY_SCHEMA)
+        if replay_args and receipt.get("schema") in timed_schemas:
+            schema = receipt["schema"]
             fields = fields | {"runner_elapsed_seconds"}
         receipt = contracts.validate_record(receipt, schema=schema, fields=fields)
         _need(receipt["capture_passed"] is True and type(receipt["returncode"]) is int
@@ -1810,7 +1827,7 @@ def validate_retained_managed_modal_type_capture_v2(
             retained_output_bytes += len(type_raw) + len(observation_raw)
         resources = receipt["resource_observation"]
         _check_managed_modal_resources(resources, bounds, retained_output_bytes, len(executed) + len(compiled))
-        if schema == _MANAGED_MODAL_TIMED_REPLAY_SCHEMA:
+        if schema in timed_schemas:
             elapsed = receipt["runner_elapsed_seconds"]
             # The runner includes admission and cleanup. The effective process
             # wall limit can be shorter because admission has already begun.
@@ -1818,6 +1835,9 @@ def validate_retained_managed_modal_type_capture_v2(
             replay_result["runner_elapsed_seconds"] = elapsed
             output_limit = min(MAX_PROJECT_BYTES, bounds.max_output_bytes)
             total_bytes = retained_output_bytes + len(receipt_raw)
+            within_output_limit = total_bytes <= output_limit
+            _need(schema != _MANAGED_MODAL_OUTPUT_BOUNDED_REPLAY_SCHEMA or within_output_limit,
+                  "retained managed modal replay exceeds its complete retained output byte ceiling")
             replay_result["retained_output_accounting"] = {
                 "returned_evidence_bytes": returned_bytes,
                 "type_capture_bytes": len(type_raw),
@@ -1825,7 +1845,7 @@ def validate_retained_managed_modal_type_capture_v2(
                 "terminal_receipt_bytes": len(receipt_raw),
                 "total_bytes": total_bytes,
                 "selected_output_limit_bytes": output_limit,
-                "within_selected_output_limit": total_bytes <= output_limit,
+                "within_selected_output_limit": within_output_limit,
             }
         _need(all(transport._file_group_stats_match(name, snapshot, parent_fd=dir_fd) for name, snapshot in (
             ("project", project_stats), ("executed-inputs", executed_stats), ("compiled", compiled_stats),

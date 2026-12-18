@@ -9730,8 +9730,8 @@ Existing entry-only revocation rows still apply only to their selected digest.
 
 The managed V7 capture checks the admitted runner's elapsed time through
 cleanup against the request's wall-clock limit. A nonfinite, negative or
-over-limit duration produces the existing refusal. A successful body
-replay now seals the exact duration in its v2 receipt. Offline replay
+over-limit duration produces the existing refusal. Successful timed body
+replay has sealed the exact duration since receipt v2. Offline replay
 checks that recorded duration against the requested wall limit, which
 covers admission and cleanup. The tighter process limit covers execution
 after admission. Version 1 receipts keep their original replay shape and
@@ -9800,7 +9800,7 @@ refusal when the total crosses the selected output ceiling. Offline replay
 applies the same ceiling to the packet's verified bytes. Existing schemas,
 raw tool output counts and historical observation scopes stay intact.
 
-For timed v2 replay, `retained_output_accounting` also reports the exact
+For timed replay, `retained_output_accounting` also reports the exact
 sealed terminal receipt size and the complete retained output total. The
 budget comparison uses that total against the selected output limit. It
 can report an overage for a packet that fit the historical writer's
@@ -9808,6 +9808,12 @@ ceiling, which counted the returned evidence and both generated sidecars.
 The total counts retained UTF-8 streams and the `executed-inputs/` readbacks.
 The regenerated `project/` copy, retained probe and observer inputs, and
 original native pipe lengths are outside that measurement.
+
+New successful managed body checks use receipt v3. The writer measures the
+complete retained output before writing success, and the offline reader
+independently enforces the same ceiling. At one byte over, the writer
+keeps the existing refusal packet with the diagnostics and bounded
+artifact groups. The type and replay sidecars are present only on success.
 
 The release CLI checks the selected graph CID when preparing the handoff
 and when attaching it to the replayed graph. It passes the exact capture

@@ -1910,7 +1910,7 @@ def test_managed_physical_modal_kernel_replay_retains_exact_fresh_observation(ph
     replay = f.select_kernel_replay()
     preparation_pin = owner.preparation_sha256(replay.preparation)
     receipt = f.build(kernel_replay=replay.selection, expected_preparation_sha256=preparation_pin)
-    assert receipt["schema"] == "legal-corpus-source-bound-physical-modal-native-kernel-replay/v2"
+    assert receipt["schema"] == "legal-corpus-source-bound-physical-modal-native-kernel-replay/v3"
     assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is True, receipt["refusal"]
     assert receipt["kernel_request_sha256"] == replay.request.digest
     assert receipt["probe_preparation_sha256"] == preparation_pin
@@ -1946,7 +1946,20 @@ def test_managed_physical_modal_kernel_replay_retains_exact_fresh_observation(ph
 
 @pytest.mark.parametrize("over_limit", [0, 1], ids=["exact-limit", "one-byte-over"])
 def test_managed_modal_kernel_replay_counts_fresh_sidecars_in_output_budget(
-        physical_modal_managed_fixture, over_limit):
+        physical_modal_managed_fixture, monkeypatch, over_limit):
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    run = ResourceAdmittedToolRunner.run
+
+    def run_with_fixed_receipt_measurements(*args, **kwargs):
+        result = run(*args, **kwargs)
+        resources = result.resource_observation
+        limits = dict(resources.effective_limits)
+        limits["wall_seconds"] = dict(resources.admission_requested_limits)["wall_seconds"] / 2
+        observation = replace(resources, effective_limits=tuple(limits.items()), admission_deadline_monotonic=10.5)
+        return replace(result, elapsed_seconds=0.125, resource_observation=observation)
+
+    monkeypatch.setattr(ResourceAdmittedToolRunner, "run", run_with_fixed_receipt_measurements)
     f = physical_modal_managed_fixture
     replay = f.select_kernel_replay()
     selection = dict(kernel_replay=replay.selection,
@@ -1963,24 +1976,33 @@ def test_managed_modal_kernel_replay_counts_fresh_sidecars_in_output_budget(
         )
 
     sidecar_bytes = sum((f.output / name).stat().st_size for name in sidecars)
-    assert sidecar_bytes > over_limit
-    padding = limit - returned_bytes(f.output) - sidecar_bytes + over_limit
+    receipt_bytes = (f.output / "build-receipt.json").stat().st_size
+    assert receipt_bytes > over_limit
+    padding = limit - returned_bytes(f.output) - sidecar_bytes - receipt_bytes + over_limit
     assert padding > 0
     f.calls["replay_output_padding"] = padding
     destination = f.output.with_name("budget-boundary")
     receipt = f.build(output_directory=destination, **selection)
-    assert returned_bytes(destination) + sidecar_bytes == limit + over_limit
+    assert returned_bytes(destination) + sidecar_bytes + receipt_bytes == limit + over_limit
     assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is (over_limit == 0)
     assert not receipt["proof_receipt_issued"] and not any(receipt["authority"].values())
     assert receipt["native_lifecycle"]["cleanup_confirmed"] is True
     assert not f.parent.released and len(f.scheduler.active_leases()) == 1
     if over_limit:
-        assert "retained output byte ceiling" in receipt["refusal"]
-        assert receipt["kernel_replay_observation_sha256"] is None
+        assert "complete retained output byte ceiling" in receipt["refusal"]
+        assert receipt["kernel_replay_observation_sha256"] is receipt["type_capture_sha256"] is None
         assert all(not (destination / name).exists() for name in sidecars)
     else:
+        assert (destination / "build-receipt.json").stat().st_size == receipt_bytes
         assert all((destination / name).read_bytes() == (f.output / name).read_bytes()
                    for name in sidecars)
+        verified = elaboration_native.validate_retained_managed_modal_type_capture_v2(
+            destination, f.case["request"], f.case["files"],
+            expected_managed_receipt_sha256=sha((destination / "build-receipt.json").read_bytes()),
+            expected_probe_input_sha256=sha((destination / "probe-input.json").read_bytes()),
+            kernel_replay=replay.selection, expected_replay_preparation_sha256=selection["expected_preparation_sha256"],
+        )
+        assert verified["retained_output_accounting"]["total_bytes"] == limit
 
 
 @pytest.mark.parametrize("damage", [
@@ -2414,27 +2436,31 @@ def test_retained_managed_modal_kernel_packet_replays_the_fresh_observation(phys
 def test_retained_managed_modal_kernel_packet_counts_both_sidecars_in_output_budget(
         physical_modal_managed_fixture):
     f = physical_modal_managed_fixture
-    args, options, baseline = _managed_modal_kernel_packet_inputs(f)
+    args, options, receipt = _managed_modal_kernel_packet_inputs(f)
+    packet = args[0]
     validate = elaboration_native.validate_retained_managed_modal_type_capture_v2
     returned_bytes = validate(*args, **options)["returned_output_bytes"]
-    sidecar_bytes = sum((f.output / name).stat().st_size for name in (
+    sidecar_bytes = sum((packet / name).stat().st_size for name in (
         "type-checks.json", "kernel-replay-observation.json",
     ))
-    limit = baseline["resource_observation"]["admission"]["requested_limits"]["output_bytes"]
+    limit = receipt["resource_observation"]["admission"]["requested_limits"]["output_bytes"]
     padding = limit - returned_bytes - sidecar_bytes
     assert padding > 0 and sidecar_bytes > 1
 
-    f.calls["replay_output_padding"] = padding
-    packet = f.output.with_name("retained-budget-boundary")
-    receipt = f.build(
-        output_directory=packet, kernel_replay=options["kernel_replay"],
-        expected_preparation_sha256=options["expected_replay_preparation_sha256"],
-    )
-    assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is True
-    args = (packet, *args[1:])
+    relative = "PhysicalWholeNormElaboration.olean"
+    artifact = packet / "compiled" / relative
+    filled = artifact.read_bytes() + b"x" * padding
+    artifact.write_bytes(filled)
+    receipt["compiled_artifact_sha256"][".lake/build/lib/lean/" + relative] = sha(filled)
     receipt_path = packet / "build-receipt.json"
-    options["expected_managed_receipt_sha256"] = sha(receipt_path.read_bytes())
-    options["expected_probe_input_sha256"] = sha((packet / "probe-input.json").read_bytes())
+
+    def install_receipt(version):
+        receipt["schema"] = f"legal-corpus-source-bound-physical-modal-native-kernel-replay/v{version}"
+        raw = canonical(seal(receipt))
+        receipt_path.write_bytes(raw)
+        options["expected_managed_receipt_sha256"] = sha(raw)
+
+    install_receipt(2)
     replayed = validate(*args, **options)
     assert replayed["returned_output_bytes"] + sidecar_bytes == limit
     complete = replayed["retained_output_accounting"]
@@ -2443,17 +2469,17 @@ def test_retained_managed_modal_kernel_packet_counts_both_sidecars_in_output_bud
     assert complete["selected_output_limit_bytes"] == limit
     assert complete["within_selected_output_limit"] is False
 
-    relative = "PhysicalWholeNormElaboration.olean"
-    artifact = packet / "compiled" / relative
-    enlarged = artifact.read_bytes() + b"x"
+    install_receipt(3)
+    with pytest.raises(ValueError, match="complete retained output byte ceiling"):
+        validate(*args, **options)
+
+    enlarged = filled + b"x"
     artifact.write_bytes(enlarged)
     receipt["compiled_artifact_sha256"][".lake/build/lib/lean/" + relative] = sha(enlarged)
-    raw = canonical(seal(receipt))
-    receipt_path.write_bytes(raw)
-    options["expected_managed_receipt_sha256"] = sha(raw)
+    install_receipt(2)
     with pytest.raises(ValueError, match="historical managed Lake output envelope"):
         validate(*args, **options)
-    assert f.calls["runner"] == 2
+    assert f.calls["runner"] == 1
 
 
 @pytest.mark.parametrize(("change", "reason"), [
