@@ -637,6 +637,17 @@ covered 50,690 main-section occurrences and left 9,754 unplanned. Title 53
 was listed on the release page with no ZIP member, and the Title 50 appendix
 had a ZIP member with no individual landing-page link.
 
+Add `--partition-source-coordinates` to `official-xml-review-plan` to append
+complete oversized occurrences to the normal batch sequence. On 119-102,
+the resulting version 2 plan has 5,933 batches and covers 50,847 occurrences.
+Use the new plan pin and a fresh output directory. The 157 additional batches
+each keep a single original occurrence and write ordered source-only bundles
+of up to 64 rows. Every bundle references the same full coordinate report for
+that occurrence. The completion check requires every span once, in report
+order, and the original XML review requests remain whole. A source part
+can be examined on its own. Release across parts still needs an independently
+reviewed scope and a release consumer that checks the complete union.
+
 Each completed batch contains exact XML selections, pending source review
 requests, and an optional source-only paired bundle with scoped byte and
 character coordinates. Editorial material stays out of operative selections.

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from ipfs_datasets_py.logic.autoformal.span_cache import (
-    SpanCache, SpanCacheError, SpanCacheTextLimits,
+    MAX_BATCH, SpanCache, SpanCacheError, SpanCacheTextLimits, prepare_source_coordinate_rows,
     validate_source_coordinate_rows, write_fresh_source_coordinate_cache,
 )
 from ipfs_datasets_py.logic.autoformal.uscode_ingest import (
@@ -174,3 +174,44 @@ def test_metadata_failure_rolls_back_selected_rows_and_report(owner, monkeypatch
     with pytest.raises(RuntimeError, match="injected metadata failure"):
         enqueue(owner, data, [data[3][1]["source_span_id"]])
     assert snapshot(owner) == before
+
+
+def test_pure_coordinate_subset_uses_full_report_ordinals_and_existing_paired_transport():
+    from ipfs_datasets_py.logic.autoformal import paired_span_census
+
+    _, report, pin, spans = prepared(" ".join(f"The agency shall file item {index}." for index in range(MAX_BATCH + 5)))
+    with pytest.raises(SpanCacheError, match="bounded nonempty source-only span population"):
+        prepare_source_coordinate_rows(report, expected_report_sha256=pin)
+
+    indices = [1, MAX_BATCH, MAX_BATCH + 4]
+    selected = tuple(spans[index]["source_span_id"] for index in reversed(indices))
+    rows = prepare_source_coordinate_rows(report, expected_report_sha256=pin, selected_span_ids=selected)
+    assert [row["source_span_id"] for row in rows] == [spans[index]["source_span_id"] for index in indices]
+    assert validate_source_coordinate_rows(report, rows, expected_report_sha256=pin) == indices
+    assert all(json.loads(row["source_provenance_json"])["report_sha256"] == pin for row in rows)
+    assert uscode_source_coordinates_sha256(report) == pin
+
+    bundle = paired_span_census.build_paired_census(
+        rows, release_id=report["release_id"], source_only=True, source_coordinate_report=report,
+        expected_source_coordinate_report_sha256=pin,
+    )
+    reopened = paired_span_census.validate_paired_source_coordinates(bundle, expected_report_sha256=pin)
+    assert reopened == {"report": report, "report_sha256": pin, "rows": rows}
+    assert bundle["goals"] == []
+
+
+def test_pure_coordinate_subset_preserves_default_wire_and_refuses_invalid_selections():
+    _, report, pin, spans = prepared()
+    ids = [span["source_span_id"] for span in spans]
+    default = prepare_source_coordinate_rows(report, expected_report_sha256=pin)
+    assert prepare_source_coordinate_rows(report, expected_report_sha256=pin, selected_span_ids=ids[::-1]) == default
+
+    for invalid in ([], ids[0], [True], [ids[0], ids[0]], [f"span-{index}" for index in range(MAX_BATCH + 1)]):
+        with pytest.raises(SpanCacheError, match="explicit unique bounded source span selection"):
+            prepare_source_coordinate_rows(report, expected_report_sha256=pin, selected_span_ids=invalid)
+    with pytest.raises(SpanCacheError, match="selected source span is absent"):
+        prepare_source_coordinate_rows(report, expected_report_sha256=pin, selected_span_ids=[ids[0], "missing-span"])
+
+    _, _, stale_pin, _ = prepared("The vendor must pay.")
+    with pytest.raises(SpanCacheError, match="persisted source-coordinate report replay differs"):
+        prepare_source_coordinate_rows(report, expected_report_sha256=stale_pin, selected_span_ids=[ids[0]])
