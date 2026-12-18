@@ -785,6 +785,178 @@ def validate_shared_ground_comparison(report, requests, *, toolchain):
 
 
 
+# A conditional pair shares a single interpretation of all three addresses.
+# Both original forces remain outside their own action predicates.
+_PAIRED_GROUND = """namespace LegalSourceFamily.Indexed.Paired
+set_option autoImplicit false
+
+def lookup (l r : Frame) (k : String) : Option String :=
+  if k = l.fnActor then some l.actor
+  else if k = l.fnObj then some l.obj
+  else if k = r.fnObj then some r.obj
+  else none
+
+abbrev Coherent (l r : Frame) : Prop :=
+  l.fnActor = r.fnActor ∧ l.actorName = r.actorName ∧
+  lookup l r l.fnActor = some l.actor ∧ lookup l r l.fnObj = some l.obj ∧
+  lookup l r r.fnActor = some r.actor ∧ lookup l r r.fnObj = some r.obj
+
+def share {E A : Type} (l r : Frame) (i : Interpretation E A) : Interpretation E A :=
+  { i with function := fun k args => match args with
+    | [] => ((lookup l r k).map i.constant).getD (i.function k [])
+    | _ :: _ => i.function k args }
+
+theorem value {E A : Type} {l r : Frame} (i : Interpretation E A) {k v : String}
+    (h : lookup l r k = some v) : (share l r i).function k [] = i.constant v :=
+  congrArg (fun n : Option String => (n.map i.constant).getD (i.function k [])) h
+
+theorem underOne {E A : Type} {l r : Frame} (x : Frame) (i : Interpretation E A)
+    (ha : lookup l r x.fnActor = some x.actor) (hb : lookup l r x.fnObj = some x.obj) :
+    deontic x i = dcec x (share l r i) :=
+  let body := fun (a b : E) => i.modal x.force [] none (fun t => i.atom x.pred [a, b] t)
+  let f := (share l r i).function
+  Eq.trans (congrArg (fun a => body a (i.constant x.obj)) (value i ha).symm)
+           (congrArg (fun b => body (f x.fnActor []) b) (value i hb).symm)
+
+def both (p q : Nat → Prop) : Nat → Prop := fun t => p t ∧ q t
+
+def Joint (l r : Frame) : Prop :=
+  Coherent l r ∧ Preserves l ∧ Preserves r ∧
+  ∀ {E A : Type} (i : Interpretation E A),
+    both (fol l i) (fol r i) = both (temporal l i) (temporal r i) ∧
+    both (deontic l i) (deontic r i) = both (temporalNorm l i) (temporalNorm r i) ∧
+    both (deontic l i) (deontic r i) =
+      both (dcec l (share l r i)) (dcec r (share l r i))
+
+theorem combine {l r : Frame} (h : Coherent l r) (a : Preserves l) (b : Preserves r) :
+    Joint l r :=
+  ⟨h, a, b, fun {_ _} i =>
+    let hl := underOne l i h.2.2.1 h.2.2.2.1
+    let hr := underOne r i h.2.2.2.2.1 h.2.2.2.2.2
+    ⟨rfl, rfl, Eq.trans (congrArg (fun p => both p (deontic r i)) hl)
+      (congrArg (both (dcec l (share l r i))) hr)⟩⟩
+
+def Erasable (l r : Frame) : Prop :=
+  ∀ {E A : Type} (i : Interpretation E A), deontic r i = i.modal l.force [] none (fol r i)
+
+def Witness (l r : Frame) : Prop :=
+  ∃ i : Interpretation Unit Unit, deontic r i 0 ∧ ¬ i.modal l.force [] none (fol r i) 0
+
+def Choice (l r : Frame) : Prop := Erasable l r ∨ Witness l r
+
+theorem reuse {l r : Frame} (h : l.force = r.force) : Choice l r :=
+  Or.inl (fun {_ _} i => congrArg (fun k => i.modal k [] none (fol r i)) h.symm)
+
+def pick (r : Frame) : Interpretation Unit Unit where
+  agent := fun _ => ()
+  cognitive := fun _ _ _ _ => False
+  constant := fun _ => ()
+  function := fun _ _ => ()
+  atom := fun _ _ _ => True
+  modal := fun k _ _ _ _ => k = r.force
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => ()
+  member := fun _ _ => False
+  subclass := fun _ _ => False
+
+theorem separate {l r : Frame} (h : l.force ≠ r.force) : Choice l r :=
+  Or.inr ⟨pick r, rfl, h⟩
+
+theorem exclusive {l r : Frame} (h : Erasable l r) (w : Witness l r) : False :=
+  let ⟨i, yes, no⟩ := w
+  no ((congrArg (fun p => p 0) (h i)).mp yes)
+
+theorem decideChoice (l r : Frame) : Choice l r :=
+  if h : l.force = r.force then reuse h else separate h
+
+theorem distributionCanFail :
+    ∃ (i : Interpretation Unit Unit) (p q : Nat → Prop),
+      i.modal "deontic:O" [] none (both p q) 0 ∧
+      ¬ both (i.modal "deontic:O" [] none p) (i.modal "deontic:O" [] none q) 0 :=
+  ⟨{ agent := fun _ => (), cognitive := fun _ _ _ _ => False,
+     constant := fun _ => (), function := fun _ _ => (), atom := fun _ _ _ => True,
+     modal := fun _ _ _ p t => ¬ p t, frame := fun _ _ _ => False, frameScalar := fun _ _ => (),
+     member := fun _ _ => False, subclass := fun _ _ => False },
+   fun _ => True, fun _ => False, fun h => h.2, fun h => h.1 True.intro⟩
+"""
+_PAIRED_NAMESPACE = "LegalSourceFamily.Indexed.Paired."
+
+
+def _paired_inverse(frame, request):
+    rule, = request["candidate"]["canonical_ir"]["rules"]
+    symbols = bridge._Symbols("deontic_fol")
+    symbols.predicate(rule["action"], [rule["actor"], rule["object"]])
+    view = {"symbols": {k: v for k, v in frame["frame"].items() if k not in ("request", "source")},
+            "symbol_table": [symbols.rows[k] for k in sorted(symbols.rows)]}
+    terms = recover_shared_ground_terms(**view)
+    for term, entry in zip(terms, frame["families"], strict=True):
+        if term["family"] != entry["family"] or _sha(term["lean_body"]) != entry["body_sha256"]:
+            raise ValueError("paired ground inverse changed its native formula")
+    return view
+
+
+def prepare_paired_ground_comparison(requests, *, toolchain):
+    """Check two ordered ground triples under a declared common actor.
+
+    Each six entries describe two separate statements. Joint preservation
+    uses one interpretation for both DCEC views. It also checks whether
+    reusing the first force on the second action is always sound or has
+    a counterexample. No modal distribution law, original co-occurrence
+    or legal attachment follows. Check these declarations with Lean before
+    reusing a result. The caller separately validates the source views.
+    """
+    requests = _inputs(requests)
+    if len(requests) % 6:
+        raise ValueError("expected pairs of complete ground triples")
+    shared_report = prepare_shared_ground_comparison(requests, toolchain=toolchain)
+    rows = shared_report["comparisons"]
+    goals = [r["goal"] for r in rows]
+    extra = [_PAIRED_NAMESPACE + name for name in
+             ("value", "underOne", "combine", "reuse", "separate", "exclusive", "decideChoice", "distributionCanFail")]
+    parts = [shared_report["lean_source"].rstrip(), _PAIRED_GROUND.rstrip()]
+    pairs = []
+    for index in range(0, len(rows), 2):
+        first, second = rows[index:index+2]
+        a, b = first["frame"], second["frame"]
+        if a["actor"] != b["actor"] or a["fnActor"] != b["fnActor"]:
+            raise ValueError("paired ground frames require a common actor")
+        left, right = a["request"], b["request"]
+        key = _sha(_json([left, right]))
+        name, choice = "join_" + key, "force_" + key
+        same = a["force"] == b["force"]
+        proof = "reuse rfl" if same else "decideChoice _ _"
+        parts.append(f"theorem {name} : Joint row_{left} row_{right} :=\n"
+                     f"  combine (by decide) (preserved_{left}) (preserved_{right})")
+        parts.append(f"theorem {choice} : Choice row_{left} row_{right} :=\n  {proof}")
+        extra.extend((_PAIRED_NAMESPACE + name, _PAIRED_NAMESPACE + choice))
+        pairs.append({"keys": [left, right], "joint_goal": extra[-2], "force_goal": extra[-1],
+                      "same_force": same, "force_proof": proof, "force_bytes": len(proof.encode()),
+                      "inverse": [_paired_inverse(rows[i], requests[3*i]) for i in (index, index+1)]})
+    parts.append("end LegalSourceFamily.Indexed.Paired")
+    parts.extend("#print axioms " + name for name in extra)
+    goals.extend(extra)
+    code = "\n\n".join(parts) + "\n"
+    if (len(code.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(code)
+            or len(goals) != len(set(goals)) or len(goals) != 8 + 4*len(pairs)
+            or [s[14:] for s in code.splitlines() if s.startswith("#print axioms ")] != goals
+            or _pins() != _IMPORTED_PINS):
+        raise ValueError("inconsistent paired ground comparison")
+    return {**shared_report, "schema": "legal-source-paired-ground-comparison/v1",
+            "shared_lean_sha256": shared_report["lean_sha256"], "lean_source": code, "lean_sha256": _sha(code),
+            "pairs": pairs, "goals": goals, "operator_distribution_assumed": False,
+            "actor_attachment_verified": False, "legal_authority": False,
+            "scope": ("Two separate ground modalities under one declared actor and one DCEC interpretation. "
+                      "FOL and temporal FOL represent only content. No statutory attachment or norm truth.")}
+
+
+def validate_paired_ground_comparison(report, requests, *, toolchain):
+    """Rebuild all five views per branch and the ordered joint declarations."""
+    expected = prepare_paired_ground_comparison(requests, toolchain=toolchain)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("paired comparison differs from authoritative regeneration")
+    return True
+
+
 # The five declared formulas below are produced by the ordinary compact,
 # relational, native-parser and Lean emitters. These proofs compare their
 # meanings as functions, without assuming any law of modal duality.

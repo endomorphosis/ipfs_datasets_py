@@ -2257,3 +2257,115 @@ def test_intervening_role_original_guards_and_profiles():
     for flag in (True, False):
         with pytest.raises(ValueError):
             gate.prepare_ground_printed_day_comparison([item], intervening_role=flag, **options)
+
+
+def _paired_modal_inputs(left="O", right="P", **fields):
+    first = _ground_requests(modality=left, actor="The agency", obj="records")
+    second = _ground_requests(modality=right, **dict({"actor": "The agency", "action": "send",
+                                                      "obj": "copies"}, **fields))
+    for side in second:
+        side["candidate"]["candidate_id"] = "rival"
+        side["interpretation"]["candidate_sha256"] = bridge.digest(side["candidate"])
+        side["occurrence_bindings"][0]["occurrence_id"] = "rival-0"
+    return first + second
+
+
+@pytest.mark.parametrize("left", ["P", "O", "F"])
+@pytest.mark.parametrize("right", ["P", "O", "F"])
+def test_paired_modal_joint_preservation_and_force_choice(left, right):
+    requests = _paired_modal_inputs(left, right)
+    old = deepcopy(requests)
+    report = gate.prepare_paired_ground_comparison(requests, toolchain=TOOLCHAIN)
+    assert requests == old and gate.validate_paired_ground_comparison(report, requests, toolchain=TOOLCHAIN)
+    assert report["schema"] == "legal-source-paired-ground-comparison/v1"
+    assert report["shared_lean_sha256"] == gate.prepare_shared_ground_comparison(
+        requests, toolchain=TOOLCHAIN)["lean_sha256"]
+    pair, = report["pairs"]
+    assert pair["same_force"] is (left == right)
+    assert pair["keys"] == [r["frame"]["request"] for r in report["comparisons"]]
+    assert pair["force_proof"] == ("reuse rfl" if left == right else "decideChoice _ _")
+    assert pair["force_bytes"] == len(pair["force_proof"].encode())
+    assert not any(report[k] for k in ("admitted", "formalized", "source_semantics_verified", "backend_executed",
+        "proof_authority", "legal_authority", "operator_distribution_assumed", "actor_attachment_verified"))
+    assert [x["modality"] for x in report["comparisons"]] == [left, right]
+    code = report["lean_source"]
+    assert "dcec l (share l r i)" in code and "dcec r (share l r i)" in code
+    assert "Erasable l r ∨ Witness l r" in code and "theorem distributionCanFail" in code
+    assert gate._sha(code) == report["lean_sha256"] and "copies" not in code and "The agency" not in code
+    assert report["goals"] == [s[14:] for s in code.splitlines() if s.startswith("#print axioms ")]
+    assert len(report["goals"]) == len(set(report["goals"])) == 12
+    assert report["goals"][-2:] == [pair["joint_goal"], pair["force_goal"]]
+    for symbols, row in zip(pair["inverse"], report["comparisons"], strict=True):
+        assert set(symbols) == {"symbols", "symbol_table"}
+        assert "request" not in symbols["symbols"] and "source" not in symbols["symbols"]
+        recovered = gate.recover_shared_ground_terms(**symbols)
+        assert [x["family"] for x in recovered] == ["deontic_fol", "tdfol", "dcec"]
+        assert [gate._sha(x["lean_body"]) for x in recovered] == [x["body_sha256"] for x in row["families"]]
+
+
+@pytest.mark.parametrize("obj", ["The agency", "records", "#eval", "répétition"])
+def test_paired_modal_dictionary_aliases_and_opaque_literals(obj):
+    requests = _paired_modal_inputs(obj=obj)
+    report = gate.prepare_paired_ground_comparison(requests, toolchain=TOOLCHAIN)
+    second = report["pairs"][0]["inverse"][1]
+    terms = gate.recover_shared_ground_terms(**second)
+    assert all(bridge.read_ground_lean_rule(**row).to_dict()["rules"][0]["object"] == obj for row in terms)
+    if obj == "#eval":
+        assert obj not in report["lean_source"]
+
+
+@pytest.mark.parametrize("fault", ["single", "incomplete", "identity", "changed_actor", "empty", "one_family",
+                                   "first_occurrence", "wrong_order"])
+def test_paired_modal_lake_needs_two_unchanged_triples(fault):
+    batch = _paired_modal_inputs()
+    if fault == "single":
+        batch = batch[:3]
+    if fault == "incomplete":
+        batch.pop()
+    if fault == "identity":
+        batch = batch[:3]*2
+    if fault == "changed_actor":
+        batch = _paired_modal_inputs(actor="That agency")
+    if fault == "empty":
+        batch = _paired_modal_inputs(obj="")
+    if fault == "one_family":
+        batch[-1]["candidate"]["canonical_ir"]["rules"][0]["modality"] = "F"
+    if fault == "first_occurrence":
+        batch[0]["occurrence_bindings"][0]["facets"]["object"]["start_char"] += 1
+    if fault == "wrong_order":
+        batch.reverse()
+    with pytest.raises(ValueError):
+        gate.prepare_paired_ground_comparison(batch, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("corrupt", ["profile", "second_proof", "dictionary", "join", "extra", "flag", "force",
+                                     "instruction", "request_order", "proof_size", "duplicate_goal"])
+def test_paired_modal_validation_rejects_resigned_changes(corrupt):
+    batch = _paired_modal_inputs()
+    report = gate.prepare_paired_ground_comparison(batch, toolchain=TOOLCHAIN)
+    pair = report["pairs"][0]
+    if corrupt == "profile":
+        report["schema"] = "legal-source-shared-ground-comparison/v1"
+    if corrupt == "second_proof":
+        report["lean_source"] = report["lean_source"].replace("decideChoice _ _", "reuse rfl")
+    if corrupt == "dictionary":
+        pair["inverse"][0]["symbol_table"].pop()
+    if corrupt == "join":
+        report["lean_source"] = report["lean_source"].replace("dcec r (share l r i)", "dcec l (share l r i)")
+    if corrupt == "extra":
+        report["lean_source"] += "\nexample : True := trivial\n"
+    if corrupt == "flag":
+        report["actor_attachment_verified"] = True
+    if corrupt == "force":
+        pair["same_force"] = 0
+    if corrupt == "instruction":
+        pair["keys"].reverse()
+    if corrupt == "request_order":
+        batch = batch[3:] + batch[:3]
+    if corrupt == "proof_size":
+        pair["force_bytes"] = 0
+    if corrupt == "duplicate_goal":
+        report["goals"].append(pair["joint_goal"])
+    report["lean_sha256"] = gate._sha(report["lean_source"])
+    with pytest.raises(ValueError):
+        gate.validate_paired_ground_comparison(report, batch, toolchain=TOOLCHAIN)

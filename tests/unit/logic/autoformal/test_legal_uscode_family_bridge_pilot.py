@@ -2601,17 +2601,13 @@ def test_dated_screen_never_promotes_fragment_origin_to_whole_occurrence(kind):
             terms=[], original_selectors=[], release_id="other", partitions=object())
 
 
-def _dated_origins(tmp_path, monkeypatch, *, whole=False):
-    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
-
-    args = _wording_graph(tmp_path, monkeypatch, scenario="dated_action_one" if whole else "dated_action")
+def _read_fragment_hosts(args, ingest, legal_ids, line):
     parts = args["partitions"]
     # Read the original passages separately. No query or answer provides the targets.
     page = ingest.retrieve_uscode_sections(
-        ["usc:us:5:552", "usc:us:5:553"], repo_id="justicedao/ipfs_uscode",
+        legal_ids, repo_id="justicedao/ipfs_uscode",
         train_partitions=parts, with_graph=True, revision=args["revision"], release_root=args["release_root"])
     hosts, targets, parents = {}, {}, {}
-    line = "No later than 90 days after February 29, 2000 , the Registrar shall retain records."
     for hit in page["results"]:
         text = hit["text"]
         if not text.endswith(line):
@@ -2632,6 +2628,16 @@ def _dated_origins(tmp_path, monkeypatch, *, whole=False):
         targets[node] = dict(selector=selector, section_node_cid=node,
                              char_start=len(text)-len(line), char_end=len(text))
     parts.binding_for = parents.__getitem__
+    return dict(hosts=hosts, release=page["release_id"]), targets
+
+
+def _dated_origins(tmp_path, monkeypatch, *, whole=False):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    args = _wording_graph(tmp_path, monkeypatch, scenario="dated_action_one" if whole else "dated_action")
+    parts = args["partitions"]
+    line = "No later than 90 days after February 29, 2000 , the Registrar shall retain records."
+    manifest, targets = _read_fragment_hosts(args, ingest, ["usc:us:5:552", "usc:us:5:553"], line)
     first, second, absent = [f"sha256:{i:064x}" for i in (4, 5, 77)]
     original = targets[second]
     view = _response_view()
@@ -2640,8 +2646,8 @@ def _dated_origins(tmp_path, monkeypatch, *, whole=False):
     nodes = [second, first, absent, second, second, second]
     expected = [original, original, original, targets.get(first, original), original, dict(original, char_start=1)]
     answer = pilot.recover_indexed_dated_action_wording(terms, section_node_cids=nodes, **args)
-    return answer, dict(terms=terms, originals=expected, hosts=hosts,
-                        release_id=page["release_id"], partitions=parts)
+    return answer, dict(terms=terms, originals=expected, hosts=manifest["hosts"],
+                        release_id=manifest["release"], partitions=parts)
 
 
 def test_dated_origin_scores_one_exact_interval_after_retrieval(tmp_path, monkeypatch):
@@ -3137,3 +3143,235 @@ def test_ordered_wording_comparison_rejects_malformed_answer(tmp_path, monkeypat
         pilot.compare_ordered_wording_origins(
             answer, answer_sha256=pilot._digest(answer), terms=[view], original_selectors=[original],
             release_id=answer["release_id"], partitions=options["partitions"])
+
+
+def _paired_modal_case():
+    t = "(c) Café 𝄞\n(i) The agency shall retain records, but may send records."
+    left = example()[1]
+    right = example(text="The agency may send records.", cue="may", modality="P", action="send")[1]
+    return dict(id="two", source_text=t, source_sha256=hashlib.sha256(t.encode()).hexdigest()), [left, right]
+
+
+@pytest.mark.parametrize("join", [" and ", ", and ", "; and ", " but ", ", but ", "; but "])
+def test_paired_modal_reassembly_preserves_each_unicode_piece(join):
+    t = "(c) Café 𝄞\n(i) The agency must not retain 𝄞" + join + "may send a résumé."
+    m = pilot.paired_modal_positions(t)
+    assert m["tier"] == "simple" and m["scope"] == "shared_actor_hypothesis"
+    assert t[slice(*m["prefix"])] == "(c) Café 𝄞\n(i) "
+    assert t[slice(*m["actor"])] == "The agency"
+    assert t[slice(*m["connector"])] == join
+    assert [t[slice(*v)] for v in m["modals"]] == ["must not", "may"]
+    assert not any(m[k] for k in ("formalized", "admitted", "source_semantics_verified"))
+    for view, expected in zip(m["views"], ("The agency must not retain 𝄞.", "The agency may send a résumé."), strict=True):
+        assert view["source_text"] == expected and view["source_sha256"] == hashlib.sha256(expected.encode()).hexdigest()
+        x = y = 0
+        for loc in view["pieces"]:
+            a, b, first, last = loc["source"]
+            i, j, start, stop = loc["projection"]
+            assert x == i and y == start
+            assert t[a:b] == expected[i:j] and t.encode()[first:last] == expected.encode()[start:stop]
+            assert len(t[:a].encode()) == first and len(expected[:i].encode()) == start
+            x, y = j, stop
+        assert (x, y) == (len(expected), len(expected.encode()))
+    with pytest.raises(pilot.Refusal, match="ambiguous"):
+        pilot._validate_literal_cue(t, *m["modals"][0], "F")
+
+
+@pytest.mark.parametrize("text", [
+    "", "The agency may act.", "The agency MAY send copies and shall retain records.",
+    "The agency may send copies or shall retain records.",
+    "The agency may send copies and the Board shall retain records.",
+    "The Panel may appoint an officer and others it may find necessary.",
+    "The agency may act and shall retain records.",
+    "The agency may send copies and shall act.",
+    "The agency may send copies if available and shall retain records.",
+    "The agency may send copies and shall not retain records unless asked.",
+    "The agency may send copies and shall retain records and may sign papers.",
+    "The agency may send copies, but\nshall retain records.", "The agency shall take action and may never do this.",
+    "The agency may send copies and shall retain records", "Neither clerk may write reports and may file briefs.",
+    "The agency shall retain records and may  send copies.", "The agency may send copies and shall retain “records”.",
+    "The agency may send copies and shall keep records." + "z"*1200 + ".",
+])
+def test_paired_modal_refuses_unrecognized_attachment(text):
+    with pytest.raises(pilot.Refusal):
+        pilot.paired_modal_positions(text)
+
+
+def test_paired_modal_does_not_flatten_nested_objects():
+    t = "The agency shall retain notes and reports and may publish records."
+    m = pilot.paired_modal_positions(t)
+    assert m["tier"] == "nested"
+    assert m["views"][0]["source_text"] == "The agency shall retain notes and reports."
+
+
+def test_paired_modal_requests_bind_both_unchanged_predictions():
+    s, predictions = _paired_modal_case()
+    original = deepcopy([s, predictions])
+    result = pilot.paired_modal_requests_for_predictions(s, predictions, "a"*64)
+    assert result["layout"] == pilot.paired_modal_positions(s["source_text"])
+    assert result["source_id"] == "two" and result["checkpoint_sha256"] == "a"*64
+    assert [s, predictions] == original and result["source_binding_verified"] is False
+    qs = result["requests"]
+    assert [q["family"] for q in qs] == list(pilot.FAMILIES)*2
+    assert len({q["candidate"]["candidate_id"] for q in qs}) == 2
+    for i, q in enumerate(qs):
+        assert q["candidate"]["canonical_ir"] == predictions[i//3]["canonical_ir"]
+        assert q["candidate"]["source_sha256"] == predictions[i//3]["source_sha256"]
+    report = pilot.gate.prepare_paired_ground_comparison(qs, toolchain="leanprover/lean4:v4.34.1")
+    terms = [pilot.gate.recover_shared_ground_terms(**v) for v in report["pairs"][0]["inverse"]]
+    assert s["source_text"][s["source_text"].index("The agency"):] in pilot.paired_modal_wording_options(terms)
+    qs[0]["candidate"]["canonical_ir"]["rules"][0]["actor"] = "mutant"
+    assert qs[1]["candidate"]["canonical_ir"] == predictions[0]["canonical_ir"]
+
+
+@pytest.mark.parametrize("fault", ["changed_source", "missing", "extra", "swapped", "disabled", "status",
+                                   "trigger", "object", "qualifier", "state", "broken", "bad_type"])
+def test_paired_modal_rejects_edited_or_partial_response(fault):
+    s, ps = _paired_modal_case()
+    digest = "b"*64
+    if fault == "changed_source":
+        s["source_text"] = s["source_text"].replace(", but ", " and ")
+    if fault == "missing":
+        ps.pop()
+    if fault == "extra":
+        ps.append(ps[0])
+    if fault == "swapped":
+        ps.reverse()
+    if fault == "disabled":
+        ps[0]["grounding_diagnostics"]["trigger_residual_enabled"] = False
+    if fault == "status":
+        ps[1]["status"] = "abstained"
+    if fault == "trigger":
+        ps[1]["grounding_diagnostics"]["trigger_span"][0] += 1
+    if fault == "object":
+        ps[1]["span_diagnostics"]["facets"]["object"]["char_start"] -= 1
+    if fault == "qualifier":
+        ps[1]["canonical_ir"]["rules"][0]["conditions"] = ["automatic"]
+    if fault == "state":
+        digest = "old"
+    if fault == "broken":
+        ps[0]["span_diagnostics"] = None
+    if fault == "bad_type":
+        ps[1] = None
+    with pytest.raises(pilot.Refusal):
+        pilot.paired_modal_requests_for_predictions(s, ps, digest)
+
+
+def test_paired_modal_inverse_uses_two_complete_triples_only():
+    lhs = _ground_terms("may not")
+    rhs = _ground_terms("shall", "send", suffix="copies")
+    pair = [lhs, rhs]
+    answers = pilot.paired_modal_wording_options(pair)
+    assert set(answers) == {
+        "The agency " + x + " retain records" + join + y + " send copies."
+        for x in ("must not", "shall not", "may not") for y in ("must", "shall")
+        for join in (" and ", ", and ", "; and ", " but ", ", but ", "; but ")}
+    assert len(answers) == 36
+    assert all("The agency" in line and line.count("The agency") == 1 for line in answers)
+    for invalid in ([lhs], [lhs, rhs[:2]], [rhs, rhs, rhs], [lhs, list(reversed(rhs))],
+                    [lhs, _ground_terms(suffix="files unless authorized")]):
+        with pytest.raises(ValueError):
+            pilot.paired_modal_wording_options(invalid)
+    rhs[1]["source_hint"] = "may"
+    with pytest.raises(pilot.Refusal):
+        pilot.paired_modal_wording_options(pair)
+
+
+def test_paired_modal_lookup_withholds_ambiguous_global_and_scores_scoped_origin(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    args = _wording_graph(tmp_path, monkeypatch, scenario="paired_modals")
+    parts = args["partitions"]
+    first, second, other = [f"sha256:{k:064x}" for k in (4, 5, 77)]
+    reading = [_ground_terms(), _ground_terms("may", "send", suffix="copies")]
+    views = [reading]*3
+    answer = pilot.recover_paired_indexed_wording(views, section_node_cids=[first, second, other], **args)
+    assert answer["schema"] == "legal-uscode-indexed-paired-wording/v1"
+    assert answer["unique_queries"] == 12 and "order_rows" not in answer
+    assert all(q["status"] == "multiple_alignments" and q["containment"] is None for q in answer["rows"])
+    a, b, c = answer["section_rows"]
+    assert [a["status"], b["status"], c["status"]] == ["unique_span", "unique_fragment", "no_match"]
+    assert a["text"] == b["text"] == "The agency shall retain records, but may send copies."
+    assert b["selector"] is None and b["containment"]["relative"]["byte_start"] == len("(a) Café 𝄞\n".encode())
+    assert not any(answer[k] for k in ("semantic_acceptance", "proof_authority", "legal_authority", "lean_checked"))
+    manifest, targets = _read_fragment_hosts(
+        args, ingest, ["usc:us:5:552", "usc:us:5:553"], "The agency shall retain records, but may send copies.")
+    checks = dict(terms=views, originals=[targets[second]]*3, hosts=manifest["hosts"], release_id=manifest["release"],
+                  partitions=parts)
+    pin = pilot._digest(answer)
+    score = pilot.compare_paired_wording_origins(answer, answer_sha256=pin, **checks)
+    assert [r["status"] for r in score["section_rows"]] == ["different_occurrence", "same_occurrence", "withheld"]
+    assert [r["position_loss"] for r in score["section_rows"]] == [len(b["text"]), 0, len(b["text"])]
+    assert score["section_rows"][0]["text_exact"] and score["answer_sha256"] == pin
+    assert score["schema"] == "legal-uscode-paired-wording-origin-comparison/v1"
+    assert not score["admitted"] and not score["formalized"] and not score["source_semantics_verified"]
+    for k, value in (("relative", "byte_start"), ("document", "char_end")):
+        damaged = deepcopy(answer)
+        damaged["section_rows"][1]["containment"][k][value] += 1
+        for expected in (pin, pilot._digest(damaged)):
+            with pytest.raises(pilot.Refusal):
+                pilot.compare_paired_wording_origins(damaged, answer_sha256=expected, **checks)
+    bad = deepcopy(checks)
+    bad["originals"][0]["char_start"] += 1
+    with pytest.raises(pilot.Refusal):
+        pilot.compare_paired_wording_origins(answer, answer_sha256=pin, **bad)
+
+
+def test_paired_modal_lookup_bounds_before_io(tmp_path):
+    with pytest.raises(pilot.Refusal):
+        pilot.recover_paired_indexed_wording([None]*76, section_node_cids=None, release_root=tmp_path,
+                                            revision="c"*40, partitions=object())
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("bad", ["wording_status", "global", "force", "claim", "position_claim",
+                                  "section_scope", "section_only", "query_set", "trigger_type"])
+def test_paired_modal_cannot_credit_changed_evidence(tmp_path, monkeypatch, bad):
+    if bad == "trigger_type":
+        s, ps = _paired_modal_case()
+        trigger = ps[1]["grounding_diagnostics"]["trigger_span"]
+        trigger[0] = float(trigger[0])
+        with pytest.raises(pilot.Refusal):
+            pilot.paired_modal_requests_for_predictions(s, ps, "b"*64)
+        return
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    args = _wording_graph(tmp_path, monkeypatch, scenario="paired_modals")
+    second = f"sha256:{5:064x}"
+    views = [[_ground_terms(), _ground_terms("may", "send", suffix="copies")]]
+    answer = pilot.recover_paired_indexed_wording(views, section_node_cids=[second], **args)
+    manifest, targets = _read_fragment_hosts(
+        args, ingest, ["usc:us:5:552", "usc:us:5:553"], "The agency shall retain records, but may send copies.")
+    if bad == "wording_status":
+        answer["section_rows"][0]["status"] = "unique_span"
+    if bad == "global":
+        answer["rows"][0]["alignments"] = 1
+    if bad == "force":
+        views[0][0] = _ground_terms("may")
+    if bad == "claim":
+        answer["admitted"] = True
+    if bad == "position_claim":
+        answer["section_context"]["original_position_verified"] = True
+    if bad == "section_scope":
+        answer["traces"][0]["fetch"]["verification_state"] = "unchecked"
+    if bad == "section_only":
+        answer.pop("rows")
+    if bad == "query_set":
+        answer["traces"][0]["queries"] = 1
+    with pytest.raises(pilot.Refusal):
+        pilot.compare_paired_wording_origins(
+            answer, answer_sha256=pilot._digest(answer), terms=views, originals=[targets[second]],
+            hosts=manifest["hosts"], release_id=manifest["release"], partitions=args["partitions"])
+
+
+def test_paired_modal_inverse_refuses_two_readable_but_different_actors():
+    from tests.unit.logic.autoformal.test_legal_source_family_lake import _ground_requests
+
+    r = _ground_requests(actor="Another agency", action="send", obj="copies", modality="P")
+    terms = []
+    for request in r:
+        report = pilot.bridge.prepare_source_family(**request)
+        terms.append({k: report[k] for k in ("family", "lean_body", "symbol_table")})
+    assert pilot.ground_wording_options(terms) == ["Another agency may send copies."]
+    with pytest.raises(pilot.Refusal, match="paired_actor_disagreement"):
+        pilot.paired_modal_wording_options([_ground_terms(), terms])
