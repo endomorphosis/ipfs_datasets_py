@@ -1013,16 +1013,15 @@ class LegalProofCache:
             return True
 
     def _disk_selectors_are_stale(self, legacy_index: bool | None = None) -> bool:
-        if self._disk_selectors_need_reload:
-            return True
         if self.root is None:
             return False
         if legacy_index is None:
             legacy_index = self._legacy_index_allowed()
-        # Without a committed generation, another writer may have added a
-        # competing payload since the last recovery. Recheck under the lock.
+        # Only legacy mode uses the disk index to refresh live selectors.
+        # With no committed generation, legacy recovery may find competing payloads.
         return legacy_index and (
-            self._disk_index_stamp is None
+            self._disk_selectors_need_reload
+            or self._disk_index_stamp is None
             or self._disk_index_stamp != self._current_disk_index_stamp()
         )
 
@@ -1222,7 +1221,10 @@ class LegalProofCache:
 
         source_digest = _require_digest(source_digest, "source_digest")
         with self._lock:
-            if self._disk_selectors_are_stale() or not self._source_index.get(source_digest):
+            legacy_lookup = self.root is None or self._legacy_index_allowed()
+            if legacy_lookup and (
+                self._disk_selectors_are_stale(legacy_lookup) or not self._source_index.get(source_digest)
+            ):
                 self.reload()
             by_profile = self._source_index.get(source_digest)
             if not by_profile:
