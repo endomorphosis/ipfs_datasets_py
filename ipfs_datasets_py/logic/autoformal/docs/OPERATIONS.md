@@ -48,6 +48,43 @@ Keep pending legal judgments and private inputs out of public releases.
 Confirm the published bytes at the recorded revision before retiring
 local copies. Archival does not grant approval for training or legal use.
 
+### Stage a finished U.S. Code release
+
+Use the [release tool](../../../../scripts/ops/legal_ir/run_uscode_formal_logic.py)
+for a complete versioned USLM recovery bundle. The directory must contain
+the pinned manifest, index, README and all compressed shards. Pick the
+release and manifest from the worker's retained record. Use a distinct
+release for a changed payload. Check the contents for disclosure before
+staging. The next run of the configured publisher can upload the files.
+
+```bash
+python -B scripts/ops/legal_ir/run_uscode_formal_logic.py release stage-snapshot \
+  --snapshot "$BUNDLE" --manifest-sha256 "$PIN" \
+  --release "$RELEASE" --outbox "$BACKUP_STATE"
+```
+
+Supply the release name without `releases/`. Use the same existing outbox
+as the host service. Keep it on durable storage outside the source bundle.
+Use `TMPDIR` on a volume with room for an unpacked restore. The worker
+copies the exact allowlist, verifies it by restoring the staged copy and
+submits the ready file under the publication lock. Only the selected model
+or dataset repository is eligible. This command works offline.
+
+* `staged` means the worker can exit. The payload and request are durable.
+  `pending` means an equivalent request already owns the release. Keep
+  the file paths recorded by that request available until verification.
+* `recorded` means the exact request already has a verified local receipt.
+  Use `published/<request_sha256>.json` and verify the remote commit and
+  payload bytes before retiring local files. The staging command never
+  claims a current network check.
+* An interrupted submission can be retried with the same inputs. A changed
+  payload at the same release name, a missing earlier payload or a damaged
+  receipt requires reconciliation. Keep the original evidence intact.
+
+Workers keep separate temporary checkouts. They can share the outbox.
+The publisher does not crawl training directories, merge uncommitted
+edits or select a checkpoint on behalf of another worker.
+
 ## Reuse ipfs_uscode offline
 
 Follow the [published index guide](guides/uscode_source_coordinates.md#query-the-published-index).

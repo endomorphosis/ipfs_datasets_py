@@ -862,3 +862,118 @@ def test_policy_restores_as_data_without_model_authority(tmp_path):
     assert receipt["checks"] == dict(kinds={"policy": 1}, historical_selections=0, tensors_loaded=False)
     with pytest.raises(ValueError):
         pairs.load_snapshot_checkpoint(out, manifest_sha256=pin, checkpoint_sha256=u.sha(data))
+
+
+def _handoff_test(tmp_path, *, kind="proof"):
+    from scripts.ops.legal_ir import backup_autoformalization_progress as backup
+
+    base, state = tmp_path/"source", tmp_path/"queue"
+    (state/"ready").mkdir(parents=True)
+    (state/"published").mkdir()
+    (state/"publication.lock").touch()
+    extra = {"release": "releases/fixture-7"}
+    if kind == "proof":
+        pin = _one_build(base, manifest_extra=extra)
+    else:
+        raw = u.wire(dict(schema="policy", updates=1, evidence="b"*64, holdout_read=False,
+                          formalized=False, admitted=False))
+        pin = _recovery_bundle(base, kind="model", items={"fit/policy.json":raw}, manifest_extra=extra,
+            index=dict(selection={}, metadata={"fit/policy.json":dict(kind="policy", family="ground",
+                schema="policy", evidence_sha256="b"*64, updates=1)}))
+    return backup, base, state, dict(manifest_sha256=pin, release="fixture-7", state=state)
+
+
+@pytest.mark.parametrize("kind", ["model","proof"])
+def test_snapshot_handoff_survives_worker_exit(tmp_path, kind):
+    import json
+    import shutil
+    from pathlib import Path
+
+    backup, base, state, kwargs = _handoff_test(tmp_path, kind=kind)
+    (base/"scratch.log").write_text("omit")
+    first = backup.stage_snapshot(base, **kwargs)
+    assert first["status"] == "staged" and first["remote_checked"] is False
+    path = state/"ready"/first["request"]
+    data = path.read_bytes()
+    assert first["request_sha256"] == u.sha(data)
+    job = json.loads(data)
+    assert job["repo_type"] == ("model" if kind == "model" else "dataset")
+    assert job["plan"]["repository_id"] == u._RECOVERY[kind][0]
+    assert len(job["plan"]["operations"]) == first["files"] == 4
+    assert backup.stage_snapshot(base, **kwargs) == dict(first, status="pending")
+    assert [path] == list((state/"ready").iterdir())
+    shutil.rmtree(base)
+    payloads = backup.load_hub_publisher()._freeze_files(job["plan"])
+    assert all(n.startswith("releases/fixture-7/") and not n.endswith("scratch.log") for n in payloads)
+    assert all(Path(x["file_pin"]["path"]).is_relative_to(state) for x in job["plan"]["operations"])
+
+
+def test_snapshot_handoff_recovers_a_crash_between_payload_and_request(tmp_path, monkeypatch):
+    backup, base, state, kwargs = _handoff_test(tmp_path)
+    with monkeypatch.context() as m:
+        def interrupt(*args):
+            raise InterruptedError
+        m.setattr(backup.os, "link", interrupt)
+        with pytest.raises(InterruptedError):
+            backup.stage_snapshot(base, **kwargs)
+    assert not list((state/"ready").iterdir())
+    keeper = state/"uslm-payloads"/"dataset"/"fixture-7"/"index.json"
+    inode = keeper.stat().st_ino
+    assert backup.stage_snapshot(base, **kwargs)["status"] == "staged"
+    assert keeper.stat().st_ino == inode and keeper.read_bytes() == (base/"index.json").read_bytes()
+
+
+def test_snapshot_handoff_agrees_across_agents(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from shutil import copytree
+
+    backup, base, state, kwargs = _handoff_test(tmp_path)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a,b = pool.map(lambda w: backup.stage_snapshot(w, **kwargs),
+                       (base, copytree(base, tmp_path/"second-worker")))
+    assert {a["status"],b["status"]} == {"staged","pending"}
+    assert a["request_sha256"] == b["request_sha256"] and len(list((state/"ready").iterdir())) == 1
+
+
+@pytest.mark.parametrize("change", ["release", "receipt", "duplicate", "competing", "corrupt", "alias", "invalid"])
+def test_snapshot_handoff_preserves_earlier_work_and_rejects_damaged_inputs(tmp_path, change):
+    import json
+
+    backup, base, state, kw = _handoff_test(tmp_path)
+    ready = state/"ready"
+    path = ready/"fixture-7-proof.json"
+    if change in ("receipt", "competing", "duplicate"):
+        first = backup.stage_snapshot(base, **kw)
+        if change == "receipt":
+            (state/"published"/(first["request_sha256"]+".json")).write_bytes(b"{}")
+        elif change == "duplicate":
+            (ready/"alternate.json").write_bytes(path.read_bytes())
+        else:
+            info = json.loads((base/"manifest.json").read_bytes())
+            info["source_milestone"] = "e"*40
+            raw = u.wire(info)
+            (base/"manifest.json").write_bytes(raw)
+            kw["manifest_sha256"] = u.sha(raw)
+    elif change == "release":
+        kw["release"] = "renamed"
+    elif change == "invalid":
+        path.write_bytes(b"")
+    elif change == "alias":
+        (state/"uslm-payloads").symlink_to(tmp_path)
+    else:
+        (base/"README.md").write_bytes(b"poison")
+    before = {f.name:f.read_bytes() for f in ready.iterdir()}
+    with pytest.raises((ValueError,KeyError)):
+        backup.stage_snapshot(base, **kw)
+    assert {f.name:f.read_bytes() for f in ready.iterdir()} == before and not (tmp_path/"dataset").exists()
+
+
+def test_snapshot_handoff_out_of_space_leaves_no_request(tmp_path, monkeypatch):
+    import shutil
+
+    backup, base, state, kw = _handoff_test(tmp_path)
+    monkeypatch.setattr(shutil, "disk_usage", lambda root: SimpleNamespace(free=10))
+    with pytest.raises(backup.Deferred, match="space"):
+        backup.stage_snapshot(base, **kw)
+    assert not list((state/"ready").iterdir())
+    assert not list(state.glob(".uslm-stage-*")) and not (state/"uslm-payloads").exists()

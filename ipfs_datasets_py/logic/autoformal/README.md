@@ -10,6 +10,8 @@ retains multiple matches and does not use old flags as labels.
 from the four verified releases. Start each worker with a separate output directory.
 [Rebuild from Lean sources](docs/guides/uscode_source_coordinates.md#recompiling-the-recovered-corpus)
 to compare the compiled data without importing a downloaded object.
+[Stage a completed release](docs/OPERATIONS.md#stage-a-finished-us-code-release)
+so the host publisher can resume from a durable copy after the worker exits.
 
 [Check an indexed use](docs/guides/uscode_source_coordinates.md#comparing-definitions-at-actual-uses)
 to see which definitions agree, which facts make them conflict and

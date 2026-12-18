@@ -136,7 +136,8 @@ statutory meanings or authorize a model.
 
 ### Sharing work across agents
 
-Use the existing staged publication path. A worker seals one finished set
+[Stage each finished release](../OPERATIONS.md#stage-a-finished-us-code-release)
+with `release stage-snapshot`. A worker seals one finished set
 under a new release name with its manifest, source and split identities,
 all attempts and explicit qualification limits. A waiting job needs durable
 input files until verification. The host publisher retries staged items

@@ -302,6 +302,11 @@ def release_main(argv: list[str]) -> int:
     restore.add_argument("--snapshot", type=Path, required=True)
     restore.add_argument("--manifest-sha256", required=True)
     restore.add_argument("--out", type=Path, required=True)
+    handoff = commands.add_parser("stage-snapshot", help="stage an immutable USLM release for the configured Hub outbox")
+    handoff.add_argument("--snapshot", type=Path, required=True)
+    handoff.add_argument("--manifest-sha256", required=True)
+    handoff.add_argument("--release", required=True, help="exact release name without releases/")
+    handoff.add_argument("--outbox", type=Path, required=True)
     rebuild = commands.add_parser("rebuild-snapshot-corpus", help="compile the fixed USLM sources in native Lean")
     rebuild.add_argument("--proof", type=Path, required=True)
     rebuild.add_argument("--proof-sha256", required=True)
@@ -1069,6 +1074,14 @@ def release_main(argv: list[str]) -> int:
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
 
+        if args.command == "stage-snapshot":
+            from scripts.ops.legal_ir.backup_autoformalization_progress import stage_snapshot
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=3900,
+                                        child_process_slots=0, timeout=300):
+                result = stage_snapshot(args.snapshot, manifest_sha256=args.manifest_sha256,
+                                        release=args.release, state=args.outbox)
+                print(json.dumps(result, sort_keys=True))
+                return 0
         if args.command == "rebuild-snapshot-corpus":
             from ipfs_datasets_py.logic.autoformal import uscode_definitions
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=12700,

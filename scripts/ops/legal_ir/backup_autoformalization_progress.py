@@ -311,6 +311,132 @@ def save_receipt(path, data):
         os.close(fd)
 
 
+def stage_snapshot(directory, *, manifest_sha256, release, state):
+    """Submit an explicitly selected, restorable development release to the existing outbox.
+
+    Copy on the destination filesystem and validate outside the publisher
+    lock. A crash can leave a complete payload without a request. An identical
+    retry can finish that handoff. The ready file is always installed last.
+    No network, tensor loading, git update or service management here.
+    """
+    import shutil
+    from ipfs_datasets_py.logic.autoformal import uscode_uslm as source
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    state = custody._canonical(state, directory=True)
+    ready = custody._canonical(state / "ready", directory=True)
+    published = custody._canonical(state / "published", directory=True)
+    lock = custody._canonical(state / "publication.lock")
+    base, manifest, _, members = source._snapshot_plan(directory, manifest_sha256)
+    repo_type = "model" if manifest["kind"] == "model" else "dataset"
+    root = "releases/" + release
+    if (not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,110}", release) or manifest.get("release") != root
+            or not COMMIT.fullmatch(manifest.get("source_milestone", ""))
+            or manifest["repository"] != HUB_REPOS[repo_type]
+            or state == base or state in base.parents or base in state.parents):
+        raise ValueError("expected the selected release, source commit and a separate outbox")
+    name = release + ("-model.json" if repo_type == "model" else "-proof.json")
+    pins = {**manifest["files"], "manifest.json": dict(bytes=len(source.wire(manifest)), sha256=manifest_sha256)}
+    target = state / "uslm-payloads" / repo_type / release
+    job = dict(kind="huggingface", repo_type=repo_type, release=release)
+    owner = load_hub_publisher()
+    operations = [dict(path_in_repo=root + "/" + path,
+                       file_pin=dict(meta, path=str(target / path))) for path, meta in sorted(pins.items())]
+    job["plan"] = owner._capture_plan(dict(schema=owner.PLAN_SCHEMA, repository_id=manifest["repository"],
+        private_new=True, operations=operations, manifest_pin=dict(pins["manifest.json"],
+                                                                  path=str(target / "manifest.json"))))
+    _hub_plan(job)
+    raw = source.wire(job)
+    if len(raw) > MAX_REQUEST_BYTES:
+        raise ValueError("release request exceeds the outbox limit")
+
+    def verify(directory):
+        for path, pin in pins.items():
+            source._snapshot_read(directory, path, pin)
+
+    needed = sum(x["bytes"] for x in pins.values())
+    unpacked = sum(x["bytes"] for x in members.values())
+    # The disposable inspection can run on a worker-local scratch volume.
+    # Include the largest split piece until it has been copied and unlinked.
+    with TemporaryDirectory(prefix=".uslm-stage-", dir=state) as tmpdir, \
+            TemporaryDirectory(prefix=".uslm-check-") as scratch:
+        scratch = Path(scratch).resolve()
+        extra = min(unpacked, 128 << 20) if manifest["kind"] == "inputs" else 0
+        if scratch.stat().st_dev == state.stat().st_dev:
+            needed += unpacked + extra
+        elif shutil.disk_usage(scratch).free < unpacked + extra:
+            raise Deferred("insufficient scratch space for the release check")
+        if shutil.disk_usage(state).free < needed:
+            raise Deferred("insufficient space for the pinned release")
+        work = Path(tmpdir)
+        payload = work / "payload"
+        for path, pin in pins.items():
+            source._snapshot_write(payload / path, source._snapshot_read(base, path, pin))
+        for folder in sorted({p.parent for p in payload.rglob("*")}, reverse=True):
+            custody._fsync_directory(folder)
+        checked = source.restore_snapshot(payload, manifest_sha256=manifest_sha256, out=scratch / "restored")
+        source._snapshot_write(work / "job", raw)
+        with os.fdopen(os.open(lock, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            if not os.path.samestat(os.fstat(stream.fileno()), lock.lstat()):
+                raise Deferred("outbox lock changed")
+            # Include requests with older, independent naming conventions.
+            # Preserve the first request and its receipt even if local paths differ.
+            pending = []
+            for entry in sorted(ready.glob("*.json")):
+                try:
+                    old = read_request(entry)
+                    saved = json.loads(old, object_pairs_hook=_unique_object)
+                except (OSError, ValueError, RecursionError):
+                    if entry.name == name:
+                        raise Deferred("occupied request name")
+                    continue
+                if (isinstance(saved, dict) and saved.get("kind") == "huggingface"
+                        and saved.get("release") == release and saved.get("repo_type") == repo_type):
+                    _, _, plan = _hub_plan(saved)
+                    captured = owner._capture_plan(plan)
+                    if _release_identity(captured) != _release_identity(job["plan"]):
+                        raise Deferred("conflicting staged release")
+                    pending.append((entry, old, saved))
+                elif entry.name == name:
+                    raise Deferred("occupied request name")
+            if len(pending) > 1:
+                raise Deferred("multiple requests already own this release")
+            status = "staged"
+            if pending:
+                entry, raw, job = pending[0]
+                name = entry.name
+                receipt = published / (digest(raw) + ".json")
+                if receipt.exists() or receipt.is_symlink():
+                    _check_receipt(receipt, digest(raw), job, {})
+                    status = "recorded"
+                else:
+                    owner._freeze_files(job["plan"])
+                    status = "pending"
+            else:
+                for folder in (target.parent.parent, target.parent):
+                    folder.mkdir(mode=0o700, exist_ok=True)
+                    custody._canonical(folder, directory=True)
+                    custody._fsync_directory(folder.parent)
+                if target.exists() or target.is_symlink():
+                    verify(custody._canonical(target, directory=True))
+                else:
+                    custody._noreplace(payload, target)
+                    custody._fsync_directory(target.parent)
+                os.link(work / "job", ready / name)
+                custody._fsync_directory(ready)
+    return dict(status=status, request=name, request_sha256=digest(raw), files=len(pins),
+                repository=manifest["repository"], release=release, manifest_sha256=manifest_sha256,
+                checks=checked["checks"], remote_checked=False)
+
+
+def _release_identity(plan):
+    """Compare the intended repository bytes, excluding machine-local paths."""
+    return (plan["repository_id"], plan["private_new"], plan["manifest_pin"]["sha256"],
+            sorted((v["path_in_repo"], v["file_pin"]["bytes"], v["file_pin"]["sha256"])
+                   for v in plan["operations"]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path)

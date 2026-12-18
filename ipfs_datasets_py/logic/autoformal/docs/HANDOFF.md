@@ -55,6 +55,10 @@ candidate by an evaluation winner or load proof modules by directory search.
 to check the recorded theorem set and book views using new local objects.
 Keep the source rebuild separate from rederiving projections in a newer checkout.
 
+[Submit a USLM recovery bundle](OPERATIONS.md#stage-a-finished-us-code-release)
+before leaving a temporary worker. The existing publisher only sees staged
+requests. Check the saved receipt and the remote revision separately.
+
 Use [original OLRC XML intake](guides/uscode_source_coordinates.md#prepare-source-reviews-from-original-olrc-xml)
 to start source review from the pinned release index and archive. The
 partitioned plan covers all 50,847 structurally complete main-section
