@@ -202,3 +202,27 @@ def test_multiple_exact_conditions_keep_caller_order_without_source_mutation():
         "funding is available", "approval"
     ]
     assert row == before
+
+@pytest.mark.parametrize("opening,closing", [('"', '"'), ("“", "”")])
+@pytest.mark.parametrize("inside", [False, True])
+def test_ordinary_scope_checks_condition_connector_and_keeps_quoted_value(opening, closing, inside):
+    value = "approval" if inside else opening + "approval" + closing
+    text = "Subject to " + value
+    prefix = opening + text + closing if inside else text
+    support = "the Director may issue a variance"
+    source = prefix + ", " + support
+    start = source.index(value)
+    row = {
+        "text": source, "source_span": [0, len(source)],
+        "support_text": support, "support_span": [source.index(support), len(source)],
+        "subject": ["Director"], "action": ["issue a variance"],
+        "norm_type": "permission", "deontic_operator": "P",
+        "condition_details": [{
+            "type": "condition", "clause_type": "subject_to",
+            "raw_text": value, "normalized_text": value,
+            "span": [start, start + len(value)],
+            "clause_span": [source.index("Subject"), start + len(value)],
+        }],
+    }
+    norm = LegalNormIR.from_parser_element(row)
+    assert [c["raw_text"] for c in norm.conditions] == ([] if inside else [value])

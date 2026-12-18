@@ -21,7 +21,11 @@ from ipfs_datasets_py.logic.deontic.ir import (
     action_upper_bound_is_unrepresented,
     approval_requirement_span,
 )
-from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import _opaque_quoted_view
+from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+    SUBJECT_EXCEPTION_UNREPRESENTED,
+    _opaque_quoted_view,
+    subject_exception_spans,
+)
 
 
 PARSER_SCHEMA_VERSION = "deterministic_deontic_v12"
@@ -268,6 +272,10 @@ _MODAL_ACTION_RE = re.compile(
 )
 _EXPLICIT_MODAL_HEAD_RE = re.compile(
     _MODAL_RE.pattern[:_MODAL_RE.pattern.index("(?P<action>")], _MODAL_RE.flags,
+)
+_OPERATIVE_MODAL_RE = re.compile(
+    r"\b" + _EXPLICIT_MODAL_HEAD_RE.pattern[_EXPLICIT_MODAL_HEAD_RE.pattern.index("(?P<modal>"):],
+    _EXPLICIT_MODAL_HEAD_RE.flags,
 )
 _HEREBY_PROHIBITED_RE = re.compile(
     r"(?P<subject>.+?)\s+is\s+hereby\s+prohibited\b",
@@ -1938,8 +1946,7 @@ def _unresolved_duty_disjunction_groups(sentence: str) -> List[Dict[str, Any]]:
         return []
     visible = "".join(masked)
     modal_pattern = _EXPLICIT_MODAL_HEAD_RE.pattern
-    modal_re = re.compile(r"\b" + modal_pattern[modal_pattern.index("(?P<modal>"):],
-                          _EXPLICIT_MODAL_HEAD_RE.flags)
+    modal_re = _OPERATIVE_MODAL_RE
     explicit_head_re = re.compile(modal_pattern.replace("{0,10}", "{0,10}?"),
                                   _EXPLICIT_MODAL_HEAD_RE.flags)
     subordinate_re = re.compile(
@@ -2301,6 +2308,9 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
             return [element]
 
     pending_after = ""
+    class_cues = {
+        modal: cue for cue, (_, _, modal) in subject_exception_spans(sentence).items()
+    }
     matches = list(_MODAL_RE.finditer(sentence))
     for index, match in enumerate(matches):
         modal = re.sub(r"\s+", " ", match.group("modal").lower()).strip()
@@ -2312,6 +2322,11 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
         if (modal == "may" and match.group("action")[0].isdigit()
                 and re.search(r"\b(?:before|after|on|by)\s*$", raw_subject, re.I)):
             continue
+        cue = class_cues.get(match.start("modal"))
+        if cue is not None and match.start("subject") < cue < match.end("subject"):
+            # Remove the class before catchline cleanup can select its
+            # capitalized name as the regulated actor.
+            raw_subject = sentence[match.start("subject"):cue].rstrip(" ,")
         coordinated = _coordinated_no_head(sentence, match)
         if coordinated:
             raw_subject = f"{coordinated} {raw_subject}"
@@ -6201,7 +6216,10 @@ def _expand_infinitive_subject(sentence: str, subject: str, match: re.Match[str]
 def _attach_leading_case(element: dict, sentence: str, match: re.Match[str]) -> None:
     """``In all Cases affecting Ambassadors`` governs the later shall. It is not dropped."""
 
-    prefix = " ".join(sentence[: match.start("subject")].strip(" ,;").split())
+    leading = sentence[:match.start("subject")].rstrip(" ,;")
+    surface = leading.lstrip(" ,;")
+    start, end = len(leading) - len(surface), len(leading)
+    prefix = " ".join(surface.split())
     if not prefix or not _LEADING_CASE_RE.match(prefix):
         return
     blob = " ".join(str(part) for part in element.get("action") or []).casefold()
@@ -6210,11 +6228,11 @@ def _attach_leading_case(element: dict, sentence: str, match: re.Match[str]) -> 
     detail = {
         "type": "condition",
         "clause_type": "when",
-        "raw_text": prefix,
+        "raw_text": surface,
         "normalized_text": prefix.lower(),
         "value": prefix.lower(),
-        "span": [0, match.start("subject")],
-        "clause_span": [0, match.start("subject")],
+        "span": [start, end],
+        "clause_span": [start, end],
     }
     element["condition_details"] = list(element.get("condition_details") or []) + [detail]
     element["conditions"] = list(element.get("conditions") or []) + [prefix.lower()]
@@ -6543,6 +6561,8 @@ def score_scaffold_quality(element: Dict[str, Any]) -> Dict[str, Any]:
         warnings.append(APPROVAL_NECESSITY_UNRESOLVED)
     if element.get("purpose_adjuncts"):
         warnings.append(PURPOSE_ADJUNCT_UNREPRESENTED)
+    if norm_type in {"obligation", "permission", "prohibition"} and subject_exception_spans(element.get("text")):
+        warnings.append(SUBJECT_EXCEPTION_UNREPRESENTED)
 
     if norm_type != "purpose" and len(re.findall(r"[A-Za-z][A-Za-z0-9'’\-]*", action_text)) > 18:
         warnings.append("overlong_action_span")
@@ -7066,11 +7086,15 @@ def _extract_clause_details(
     citations = _numeric_citation_lists(sentence)
     seen: set[tuple[str, str, int, int]] = set()
     syntax = _opaque_quoted_view(sentence)
+    class_spans = subject_exception_spans(sentence) if slot_type == "exception" else {}
     for clause_type, pattern in patterns:
         for match in re.finditer(pattern, syntax, flags=re.IGNORECASE):
             end = match.end(1)
             start = match.start(1)
             end, clause_end = _citation_clause_end(sentence, start, end, match.end(), citations)
+            if match.start() in class_spans:
+                start, end, _ = class_spans[match.start()]
+                clause_end = end
             while start < end and sentence[start].isspace():
                 start += 1
             while end > start and sentence[end - 1].isspace():

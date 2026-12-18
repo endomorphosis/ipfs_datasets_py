@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     APPROVAL_NECESSITY_UNRESOLVED,
+    SUBJECT_EXCEPTION_UNREPRESENTED,
+    subject_exception_spans,
     _opaque_quoted_view,
     approval_requirement_markers,
     _quoted_mask,
@@ -2724,6 +2726,19 @@ def _citation_scoped_condition_records(
     quoted or semicolon-separated clauses cannot use this additional path.
     """
 
+    # Hiding punctuation in a quotation can widen the ordinary sentence
+    # window. A connector inside that quotation cannot govern the duty.
+    # A quoted value following an unquoted connector is still a condition.
+    source = str(element.get("text") or element.get("source_text") or "")
+    if records and any(mark in source for mark in ('"', "'", "“", "‘")):
+        quoted = _quoted_mask(source, include_unclosed=False)
+        records = [
+            row for row in records
+            if not (
+                (clause := _heading_recovery_span(row.get("clause_span")))
+                and clause[0] < len(quoted) and quoted[clause[0]]
+            )
+        ]
     ordinary = _support_scoped_slot_records(records, ordinary_scope)
     if len(ordinary) == len(records):
         return ordinary
@@ -3418,6 +3433,16 @@ class LegalNormIR:
         )
 
     @property
+    def has_unresolved_subject_exception(self) -> bool:
+        return (
+            SUBJECT_EXCEPTION_UNREPRESENTED in self.quality.parser_warnings
+            or (
+                self.canonical_modality in {"O", "P", "F"}
+                and bool(subject_exception_spans(self.source_text))
+            )
+        )
+
+    @property
     def has_unresolved_purpose(self) -> bool:
         """An opaque action atom cannot establish a separate purpose relation."""
         return (
@@ -3438,6 +3463,7 @@ class LegalNormIR:
             and not self.has_unrepresented_action_upper_bound
             and not self.has_unresolved_approval_necessity
             and not self.has_unresolved_purpose
+            and not self.has_unresolved_subject_exception
         )
 
     @property
@@ -3449,6 +3475,8 @@ class LegalNormIR:
         result = _list_of_strings(blockers) if isinstance(blockers, list) else list(self.quality.parser_warnings)
         if self.has_unresolved_purpose and PURPOSE_ADJUNCT_UNREPRESENTED not in result:
             result.append(PURPOSE_ADJUNCT_UNREPRESENTED)
+        if self.has_unresolved_subject_exception and SUBJECT_EXCEPTION_UNREPRESENTED not in result:
+            result.append(SUBJECT_EXCEPTION_UNREPRESENTED)
         return result
 
     @property
@@ -3459,6 +3487,7 @@ class LegalNormIR:
             self.has_unrepresented_action_upper_bound
             or self.has_unresolved_approval_necessity
             or self.has_unresolved_purpose
+            or self.has_unresolved_subject_exception
             or parser_warnings_require_decoder_validation(self.quality.parser_warnings)
         )
 

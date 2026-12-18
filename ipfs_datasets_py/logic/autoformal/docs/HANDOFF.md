@@ -1,5 +1,23 @@
 # Current handoff
 
+## Preserve excluded actors and distinguish quoted conditions
+
+Projection v29 retains the v28 coordination guard. The parser uses its
+operative modal vocabulary to bound a pre-modal exclusion. Keep the
+covered actor, class wording and any later exception distinct. The
+formula and flat projection stay blocked pending representation of the
+class restriction. Leading condition offsets stop before the separator.
+A quoted condition connector cannot qualify the rule through a broadened
+sentence window.
+
+The local compiler, parser, rendering and capture selection passed 1,254
+cases. It includes the 45 failures reproduced on f4b4822f and both
+inherited quoted-condition failures. The first sparse checkout lacked
+two benchmark imports. The final check used the tracked support files.
+This is software evidence only. Test abbreviations inside an exclusion
+next. Splitting a title at a period can still detach the qualifying text.
+Statutory decisions, model fidelity and native checking remain separate.
+
 ## Reconcile review evidence and typed proof-cache identities
 
 Reviewed V2 and V3 admission compares supplied dependency bytes against

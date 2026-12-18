@@ -363,7 +363,7 @@ def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
         IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID
     )
     assert provenance["compiler_config_cid"] == (TYPED_DEONTIC_COMPILER_CONFIG_CID)
-    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_modal_forms_purpose_and_quoted_cues_v4"
+    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_and_subject_exclusions_v5"
     assert provenance["atom_projection_revision"] == ATOM_PROJECTION_REVISION
     assert provenance["selection_lineage_is_historical"] is True
     assert provenance["fallback_used"] is False
@@ -2436,3 +2436,58 @@ def test_quoted_clause_cues_survive_both_compilation_directions(title):
     assert wire["source_withheld"] and wire["model_call_count"] == 0
     assert result.l2_result is not None and result.l2_result.canonical_ir is not None
     assert result.l2_result.canonical_ir.rules == expected
+
+
+@pytest.mark.parametrize("cue", ["except", "other than", "excluding", "with the exception of"])
+@pytest.mark.parametrize("partial", [False, True])
+def test_actor_exclusion_cannot_become_a_rule_against_the_excluded_party(cue, partial):
+    source = f"No officer {cue} the Director shall authenticate orders."
+    vocabulary = _vocabulary(
+        actors=("officer", "director"),
+        actions=("authenticate",),
+        objects=("orders",),
+        qualifiers=("the_director", "the_director_shall_authenticate_orders"),
+    )
+    result = CanonicalCompiler().compile(_request(
+        source, vocabulary=vocabulary, allow_explicit_partial=partial,
+    ))
+    assert result.canonical_ir is None
+    assert "typed_deontic.unrepresented_subject_exception" in [d.code for d in result.diagnostics]
+
+
+def test_independent_rule_keeps_its_own_actor_when_an_exception_is_unresolved():
+    source = "No officer other than the Director shall authenticate orders. The agency must file notice."
+    vocabulary = _vocabulary(
+        actors=("officer", "director", "agency"), actions=("authenticate", "file"),
+        objects=("orders", "notice"), qualifiers=("the_director", "the_director_shall_authenticate_orders"),
+    )
+    compiler = CanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    rule, = partial.canonical_ir.rules
+    assert (rule.actor, rule.action, rule.object) == ("agency", "file", "notice")
+    assert "typed_deontic.unrepresented_subject_exception" in [d.code for d in partial.diagnostics]
+
+
+def test_plain_actor_without_an_exclusion_keeps_the_prohibition():
+    vocabulary = _vocabulary(actors=("officer",), actions=("authenticate",), objects=("orders",))
+    result = CanonicalCompiler().compile(_request("No officer shall authenticate orders.", vocabulary=vocabulary))
+    rule, = result.canonical_ir.rules
+    assert rule.actor == "officer"
+    assert rule.action == "authenticate"
+    assert rule.object == "orders"
+
+@pytest.mark.parametrize("source", [
+    "If the applicant may appeal, no officer other than the Director shall sign orders.",
+    "No officer other than the Director is authorized to sign orders.",
+    "No officer other than the Director is forbidden to sign orders.",
+    "No officer other than the Director has a duty to sign orders.",
+])
+def test_actor_exclusion_is_retained_through_partial_session_compilation(source):
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+
+    result = compile_span(AutoformalSession(), source, "class-exclusion", allow_partial=True)
+    assert result["compiler_status"] == "abstain"
+    assert not result.get("rules")
+    assert "subject_exception" in result["fields"]

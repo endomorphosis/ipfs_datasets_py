@@ -115,6 +115,65 @@ def _opaque_quoted_view(source: str) -> str:
     return "".join("\ufffc" if inside else char for char, inside in zip(source, quoted))
 
 
+# A class excluded from a regulated actor is not itself that actor. The
+# flat rule vocabulary cannot express the class difference.
+SUBJECT_EXCEPTION_UNREPRESENTED = "unrepresented_subject_exception"
+_CLASS_EXCLUSION = re.compile(
+    r"\b(?:other\s+than|excluding|with\s+the\s+exception\s+of|except(?:\s+for)?)\s+",
+    re.IGNORECASE,
+)
+
+
+def subject_exception_spans(source: object) -> dict[int, tuple[int, int, int]]:
+    """Map a pre-modal exclusion cue to its body span and following modal.
+
+    The flat compiler must abstain on an excluded class. Preserve the surface
+    for review and ignore quoted labels and post-modal object restrictions.
+    """
+    if not isinstance(source, str) or not _CLASS_EXCLUSION.search(source):
+        return {}
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _OPERATIVE_MODAL_RE
+
+    syntax = _opaque_quoted_view(source)
+    spans = {}
+    for clause in re.finditer(r"[^.;:!?]+", syntax):
+        cue = _CLASS_EXCLUSION.search(syntax, *clause.span())
+        if not cue:
+            continue
+        prefix = syntax[clause.start():cue.start()].rstrip()
+        if not prefix.strip(" \n\r\t,"):
+            continue
+        # A preceding condition can itself include an operator. Inspect the
+        # current subject, leaving an earlier independent predicate alone.
+        head = prefix.rstrip(",").rsplit(",", 1)[-1]
+        if _OPERATIVE_MODAL_RE.search(head + " "):
+            continue
+        if _OPERATIVE_MODAL_RE.search(prefix + " ") and re.match(
+            r"\s*(?:with|to|for|from|on|by|of|as|during|under|at|in)\b", head, re.I,
+        ):
+            continue
+        operators = _OPERATIVE_MODAL_RE.finditer(syntax, cue.end(), clause.end())
+        modal = next(operators, None)
+        if not modal:
+            continue
+        # Relative operators can qualify the excluded class itself.
+        left = cue.end()
+        while re.search(r"\b(?:who|which|that)\s*$", syntax[left:modal.start()], re.I):
+            following = next(operators, None)
+            if following is None:
+                break
+            left, modal = modal.end("modal"), following
+        text = syntax[cue.end():modal.start()].rstrip()
+        # "On Monday, except in an emergency, the clerk shall ..." has a
+        # fronted circumstance followed by a separate subject.
+        if prefix.endswith(",") and "," in text and not text.endswith(","):
+            continue
+        body = text.rstrip(" \n\r\t,")
+        if body:
+            spans[cue.start()] = (cue.end(), cue.end() + len(body), modal.start())
+    return spans
+
+
 def approval_requirement_markers(text: str) -> tuple[tuple[int, int], ...]:
     """Locate literal approval cues without assigning a condition direction."""
     # "Not only with ... but also ..." does not assert necessity.

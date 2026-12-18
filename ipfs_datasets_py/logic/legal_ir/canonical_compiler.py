@@ -78,8 +78,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-and-purpose/v28"
-"""Preserve quoted cues and refuse terminal coordinated predicates."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-and-purpose/v29"
+"""Preserve quoted cues and refuse unrepresented actor exclusions and coordinated predicates."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -954,9 +954,11 @@ def _project_legal_norms(
         temporal_boundary_splits_action,
     )
     from .canonical_source_guards import (
+        SUBJECT_EXCEPTION_UNREPRESENTED,
         drops_alternative_clause,
         has_deemed_predicate,
         has_unrepresented_condition_direction,
+        subject_exception_spans,
     )
 
     if not isinstance(vocabulary, CanonicalAtomVocabulary):
@@ -991,6 +993,13 @@ def _project_legal_norms(
                 unsupported.append(_UnsupportedProjection(
                     code=f"typed_deontic.{APPROVAL_NECESSITY_UNRESOLVED}",
                     message="The flat profile cannot determine the scope of this approval requirement.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
+            if SUBJECT_EXCEPTION_UNREPRESENTED in retained or subject_exception_spans(source_text):
+                unsupported.append(_UnsupportedProjection(
+                    code=f"typed_deontic.{SUBJECT_EXCEPTION_UNREPRESENTED}",
+                    message="The flat actor cannot represent an excluded class of participants.",
                     norm=norm,
                     norm_index=norm_index,
                 ))
@@ -1490,7 +1499,7 @@ def _base_provenance(
         # Deliberate residual hygiene pin of current on-disk adapter bytes
         # (distinct from the historical selection identity above).
         "measured_adapter_raw_cid": MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID,
-        "parser_semantics_revision": "structured_exceptions_numeric_hours_modal_forms_purpose_and_quoted_cues_v4",
+        "parser_semantics_revision": "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_and_subject_exclusions_v5",
         "atom_projection_revision": ATOM_PROJECTION_REVISION,
         "selection_lineage_is_historical": True,
         "implementation_representative_arm_id": (IMPLEMENTATION_REPRESENTATIVE_ARM_ID),

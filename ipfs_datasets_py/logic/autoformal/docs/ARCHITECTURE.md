@@ -764,6 +764,26 @@ toolchain identity. Weights order future attempts. Every future proof
 still requires verification. A policy update supplies no statutory
 interpretation, generator training permission or corpus admission.
 
+## Distinguish an excluded participant from the regulated actor
+
+For LIR-23, keep the source span for an actor restriction before the
+operator. In “No officer other than the Director shall sign orders” the
+actor is “officer” and the exclusion is “the Director”. A prohibition
+against the Director would reverse the restriction. A flat rule cannot
+express the difference between these classes.
+
+The [parser](../../deontic/utils/deontic_parser.py) retains the literal
+for review. The [compiler](../../legal_ir/canonical_compiler.py) reports
+`typed_deontic.unrepresented_subject_exception` and withholds that rule
+in both modes. Explicit partial mode can still return a separate rule.
+A previously saved readiness flag cannot authorize a formula export.
+Match only within a supported clause. A quoted label or a restriction on
+the object after the operator has a different role.
+
+When reading a condition from a saved row, check where its connector
+starts. Quotation marks around the value of a real condition do not
+turn the connector into quoted text.
+
 ## Measure the whole captured span
 
 For LIR-23, [ontology capture](../ontology_capture.py) matches each
