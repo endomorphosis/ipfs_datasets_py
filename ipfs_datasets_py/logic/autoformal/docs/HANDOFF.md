@@ -1,5 +1,21 @@
 # Current handoff
 
+## Recheck physical sources between signed binding replays
+
+Bound-source admission fully replays signed history at opening and after
+current review. In between, complete aligned histories can reopen their
+pinned Parquet parents and replay the original producer receipts. The
+intermediate check retains whole-file digests, FD and path identity,
+detached inputs, and the source review backend identity. Histories with
+unresolved receipts or ambiguous file descriptors use the full replay.
+
+The 23 local cases cover legacy and official inputs, current
+revocation, same-inode byte changes, a missing receipt, and signed V5
+software preparation. On the same fictional V5 fixture, the two runs
+returned identical prepared bytes. The readback run did ten full source
+replays and fresh file checks at all five intermediate boundaries. The full
+replay arm ran fifteen complete replays. Full physical V12 decoder qualification remains open.
+
 ## Validate LegalIR records with one canonical CID parse
 
 Record validation retains the exact codec, multihash, canonical spelling,
