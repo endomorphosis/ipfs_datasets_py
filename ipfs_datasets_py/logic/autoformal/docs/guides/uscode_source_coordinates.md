@@ -1,5 +1,54 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Checking May in a printed date
+
+A parser that counts every instance of *may* as a modal can reject a
+sentence with a deadline like “180 days after May 14, 2002” followed by
+“shall”. In a dated response comparison, the pilot and the Lean input
+preparer each regenerate the date observation. Only the three characters
+at the start of the **same complete printed date** receive the month
+reading. The proposed timing must point to the same occurrence. Check
+`calendar_month_interval` in source-relative Unicode codepoints. The
+half-open interval is absent when no May token was exempted.
+
+All other potential cues count, including words in the heading or in a
+quoted object. A second cue still prevents the single-duty comparison.
+Never delete words from the source, treat an arbitrary supplied interval
+as a date, or convert the original temporal exclusion into a deadline.
+The printed-date convention assumes civil days, includes both endpoints
+and makes no calendar adjustment. The response predicate remains a
+hypothesis. Its proof does not decide what the law requires.
+
+### Replaying the training observations
+
+The [paired evidence](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/37e949587b7c6d7d873b8357365233c6bad227cd/experiments/20261218-ipfs-uscode-printed-may-v1)
+uses `justicedao/ipfs_uscode` revision
+`91ca1838853ac82d7a12dd4ab47d9686f47667f9`. Verify `index.json` against
+`060f4cbc3004b382061b592cb7b74c25d30a6c34501df0121714e9f854f450c8`.
+The included instructions separate offline verification of recorded
+results from fresh Lean compilation.
+
+The replay held 53,634 proposals fixed across 1,277 training questions.
+Each policy kept 409 previous readings. The unchanged model policy added
+10, each learned policy added 11, and a literal policy and an always-on
+control each added 16. Together the policies covered 425 questions.
+Of the 16 additions, 13 had flat objects and three had lists. Lean
+4.34.1 returned 63 empty named axiom reports across 58 distinct names
+including 51 case-specific results. The normative projections cover
+deontic FOL, TDFOL and DCEC. FOL and temporal FOL supply content
+projections. This comparison cannot establish agreement among all logics.
+
+The inverse used normalized Lean day statements, frame symbols and a
+separate dictionary. In these examples, choosing the first surface form
+substituted “must” for “shall” every time, costing 80 character edits.
+Exact lookup across the supplied alternatives located 14 of 16 bodies.
+With an external section identifier all 16 matched their original
+positions. Swapping the date, response or section gave zero correct
+section-specific returns. The comparison covers 5,470 body codepoints
+and excludes 552 heading characters. Keep any source gaps intact.
+These exposed training examples provide no held-out result or semantic
+approval.
+
 ## Measuring proof length for dated lists
 
 Use the same source candidate and occurrence bindings for every style.

@@ -2092,3 +2092,47 @@ def test_printed_list_proof_style_regenerates_against_original_inputs(change):
         items[0]["occurrence_bindings"][0]["facets"]["object"]["start_char"] += 1
     with pytest.raises(ValueError):
         gate.validate_ground_printed_day_comparison(r, items, **opts)
+
+
+@pytest.mark.parametrize("listed,obj", [(False, "the café file"), (True, "files—\n(1) 🧾 copies; and\n(2) 来源")])
+def test_dated_may_uses_only_the_checked_month(listed, obj):
+    item = _dated_response_fixture(literal="May 31, 2024", obj=obj)
+    frozen = deepcopy(item)
+    report = (_listed_days if listed else _joint_days)(item)
+    assert item == frozen
+    row, = report["comparisons"]
+    clock = row["calendar"]
+    assert clock["request_status"] == "excluded"
+    assert "ambiguous_unpunctuated_clause_boundary" in clock["boundary_reason_codes"]
+    assert clock["origin"]["date"] == "2024-05-31" and clock["upper"]["date"] == "2024-06-01"
+    text = item["day"]["source_text"]
+    first = text.index("May")
+    assert row["calendar_month_interval"] == [first, first + 3]
+    assert text[slice(*row["calendar_month_interval"])] == "May"
+    assert text[slice(*row["response_interval"])] == "the Registrar shall record " + obj + "."
+    assert not report["admitted"] and not report["legal_authority"] and not report["backend_executed"]
+    assert gate.validate_ground_printed_day_comparison(
+        report, [item], convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN, listed_object=listed)
+    row["calendar_month_interval"][0] += 1
+    with pytest.raises(ValueError):
+        gate.validate_ground_printed_day_comparison(
+            report, [item], convention=PRINTED_DAY_HYPOTHESIS, toolchain=TOOLCHAIN, listed_object=listed)
+
+
+@pytest.mark.parametrize("change", [
+    {"obj": "files that officers may inspect"}, {"obj": "files that officers must inspect"},
+    {"obj": "files dated May 31, 2024"}, {"obj": "files that officers shall inspect"},
+    {"lead": "May I file?\n(a) "}, {"lead": "May 31, 2024\n(a) "},
+    {"lead": "The clerk MAY sign\n(a) "}, {"cue": "may"}, {"verb": "not"},
+])
+def test_dated_may_does_not_hide_another_cue(change):
+    with pytest.raises(ValueError):
+        _joint_days(_dated_response_fixture(literal="May 31, 2024", **change))
+
+
+def test_dated_may_rejects_changed_evidence_and_preserves_other_months():
+    assert "calendar_month_interval" not in _joint_days(_dated_response_fixture())["comparisons"][0]
+    item = _dated_response_fixture(literal="May 31, 2024")
+    item["day"]["request_sha256"] = "0" * 64
+    with pytest.raises(ValueError):
+        _joint_days(item)
