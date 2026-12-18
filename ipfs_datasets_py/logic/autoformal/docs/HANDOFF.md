@@ -1,5 +1,17 @@
 # Current handoff
 
+## Keep fixture identities out of statutory admission
+
+The reviewed V2 and V3 profiles now check the identities in the
+[declaration, typed expression and signed reviews](guides/legal_norm_content_adjudication_v1.md#reviewed-statutory-provenance).
+Changing the three physical source IDs and the declared provenance used
+to give a fictional component both training and evaluation credit. Both
+paths now refuse that declaration. A fixture review can still authenticate
+under the supplied test keys while leaving statutory use blocked.
+
+The 34 local controls use synthetic inputs and ephemeral keys. They
+supply no Title 10 review, independent reviewer credentials or proof.
+
 ## Bind the signed definition edition in the V12 fixture
 
 The shared fictional reviewed-norm fixture now takes its governing

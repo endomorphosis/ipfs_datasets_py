@@ -2264,3 +2264,35 @@ def test_reviewed_v3_reconciles_supplied_source_or_ir_dependency_bytes(
         case, lambda **kwargs: assess(sibling, case, **kwargs),
         artifact_field, observation,
     )
+
+
+def test_reviewed_v3_changing_source_ids_cannot_promote_a_fictional_component(sibling, mixed_case):
+    fixture.relabel_reviewed_fixture_sources(mixed_case)
+    with pytest.raises(ValueError, match="fictional source identities"):
+        mixed_case["preparation"] = prepare(sibling, mixed_case)
+        refresh_signed_reviews(mixed_case, sibling)
+        report = assess(sibling, mixed_case)
+        pytest.fail(f"fixture relabelled with masks {report['training_mask']}/{report['evaluation_gold_mask']}")
+
+
+
+@pytest.mark.parametrize("field", ["occurrence_alias", "node_id", "signature_id", "definition_evidence"])
+def test_reviewed_v3_statutory_label_with_one_fixture_identity(sibling, mixed_case, field):
+    fixture.synthetic_reviewed_ids(mixed_case, field=field)
+    with pytest.raises(ValueError, match="fictional source identities"):
+        prepare(sibling, mixed_case)
+
+
+@pytest.mark.parametrize("field", [None, "review_key_id", "review_evidence"])
+def test_reviewed_v3_statutory_review_identities(sibling, mixed_case, field):
+    fixture.synthetic_reviewed_ids(mixed_case, field=field)
+    mixed_case["preparation"] = prepare(sibling, mixed_case)
+    refresh_signed_reviews(mixed_case, sibling)
+    report = assess(sibling, mixed_case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"]
+    if field is None:
+        assert report["blockers"] == [] and not report["human_identity_and_competence_verified"]
+    else:
+        assert report["blockers"] == ["fictional_identity_promoted_to_statutory_evidence"]
+        assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+        assert report["permitted_uses"] == [] and not report["semantic_use_eligible"]

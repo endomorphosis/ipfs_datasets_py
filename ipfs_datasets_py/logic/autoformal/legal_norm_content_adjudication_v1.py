@@ -804,6 +804,43 @@ def _require_legacy_modal_bool(expression):
           "unsupported result sort. A legacy modal result must be exact Bool")
 
 
+def _has_fictional_identity(value, field=""):
+    """Check identity fields on the bounded JSON snapshot, leaving prose and logical symbols alone."""
+    if type(value) is dict:
+        return any(_has_fictional_identity(item, key) for key, item in value.items())
+    if type(value) is list:
+        return any(_has_fictional_identity(item, field) for item in value)
+    if type(value) is not str:
+        return False
+    if field == "signer_did":
+        return value.startswith("did:example:")
+    if field.endswith("_id") or field in {
+        "jurisdiction", "edition", "governing_edition", "document_revision", "version",
+    }:
+        name = value.strip().casefold()
+        return name in ("fixture", "fictional") or name.startswith(
+            ("fixture:", "fictional:", "fictional-", "fictional_"))
+    return False
+
+
+def _require_reviewed_provenance(body, units):
+    """Only explicit markers can be detected here. Authenticity still needs external review."""
+    if body["provenance_kind"] == "statutory":
+        _need(not _has_fictional_identity(body) and not any(
+            _has_fictional_identity(unit["canonical_ir"]["typed_expression"]) for unit in units),
+            "fictional source identities cannot be promoted to statutory evidence")
+
+
+def _reviewed_identity_blockers(body, policy, reviews):
+    # The signed claims bind the participating keys, principals and evidence.
+    # Other registered keys may be out of scope for this particular decision.
+    if body["provenance_kind"] == "statutory" and (
+        _has_fictional_identity(policy) or _has_fictional_identity(reviews)
+    ):
+        return ["fictional_identity_promoted_to_statutory_evidence"]
+    return []
+
+
 def _reviewed_units(body, source_inputs, relational_inputs):
     source, _, relational, _ = _reviewed_owners()
     units = body["units"]
@@ -839,9 +876,6 @@ def _reviewed_units(body, source_inputs, relational_inputs):
         if unit["kind"] == "definition":
             _need(version["edition"] == body["governing_context"]["governing_edition"],
                   "governing definition source edition differs from the declared governing edition")
-        if body["provenance_kind"] == "statutory":
-            _need(not any(str(version[key]).startswith("fixture:") for key in ("source_id", "release_id", "provision_id")),
-                  "fictional source identities cannot be promoted to statutory evidence")
         ir_inputs = relational_inputs[identity]
         _keys(ir_inputs, {"request_raw", "report", "expected_report_sha256"}, "complete relational replay inputs")
         report = relational.validate_relational_norm_v1(ir_inputs["report"], ir_inputs["request_raw"],
@@ -1070,6 +1104,7 @@ def _reviewed_body(body, source_inputs, relational_inputs):
         version = ref["version"]
         _need(versions.setdefault(key, version) == version, "conflicting dependency versions")
         artifacts[key] = ref["dependency_sha256"]
+    _require_reviewed_provenance(body, units)
     _reviewed_definition_dependencies(body, units)
     # The artifact manifest can be acyclic even when the reviewed units are not.
     # Match the incremental owner's dependent-to-dependency relation.
@@ -1170,6 +1205,7 @@ def assess_reviewed_norm_admission_v2(preparation, registry, policy, reviews, *,
         and row["status"] == "authenticated" for row in authority["reviews"])]
     if not _distinct_pair(current, keys):
         blockers.append("independent_review_roles_missing")
+    blockers.extend(_reviewed_identity_blockers(body, detached["policy"], detached["reviews"]))
     body_ref = {"artifact_id": body["component_id"], "sha256": prepared["declaration_sha256"]}
     evidence = detached["evidence_artifacts"]
     if evidence.get(body["component_id"]) != norm._wire(body):
