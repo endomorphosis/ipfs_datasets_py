@@ -1847,6 +1847,111 @@ def reviewed_v4_random_comparison():
 
 
 @pytest.mark.parametrize("change", [
+    "all", "raw-only", "random-only", "seeded", "abstain", "legacy", "nonboolean",
+    "no-baseline", "no-eligibility", "lower-pair", "wrong-score", "out-of-range", "signed-zero",
+    "random-score", "last-bit", "late-mutation",
+])
+def test_reviewed_v4_posthoc_frozen_cosine_scores(reviewed_v4_random_comparison, change, monkeypatch):
+    import math
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    refs, bank, index, evidence, checkpoint, rankings, blocked = copy.deepcopy(reviewed_v4_random_comparison)
+    raw, = rankings["raw"]["rows"]
+    random, = rankings["random"]["rows"]
+    assert raw["scores"] == [1., 1.]
+    if change in ("random-only", "raw-only", "abstain"):
+        del evidence["formal_lane"], evidence["expected_formal_lane_bindings"]
+        rankings = blocked if change == "abstain" else {change[:-5]: rankings[change[:-5]]}
+    elif change == "no-baseline":
+        rankings = {"lexical": rankings["lexical"]}
+    elif change in ("lower-pair", "signed-zero"):
+        # Preserve the real fixture's four eligible rows and exact weights.
+        # Both omitted candidates score strictly higher than the two ties.
+        row = raw if change == "lower-pair" else random
+        omitted = set(raw["retrieved_ids"]) | {entry["id"] for entry in raw["excluded_examples"]}
+        vectors = {entry["id"]: vector for entry, vector in zip(
+            index["formal_endpoints"], index["formal_vectors"], strict=True)}
+        chosen = sorted((entry for entry in index["formal_endpoints"] if entry["id"] not in omitted),
+                        key=lambda entry: entry["id"])
+        ids = [entry["id"] for entry in chosen]
+        assert len(ids) == 2 and row["weights"] == [.5, .5]
+        assert vectors[ids[0]] == vectors[ids[1]] == [0., 1.] + [0.] * 382
+        row.update(retrieved_ids=ids, retrieved_endpoint_refs=chosen,
+                   context=vectors[ids[0]], context_sha256=retrieval.checkpoint_digest(vectors[ids[0]]),
+                   scores=[-0. if change == "signed-zero" else 0., 0.])
+    elif change == "wrong-score":
+        raw["scores"] = [-.05, -.05]
+    elif change == "out-of-range":
+        raw["scores"] = [-2., -2.]
+    elif change == "random-score":
+        random["scores"][1] = .5
+    elif change == "last-bit":
+        raw["scores"][0] = math.nextafter(1., 2.)
+    elif change == "late-mutation":
+        replay = metrics._replay_raw_cosines
+
+        def mutate(*args, **kwargs):
+            evidence["query_payload"]["query_source_lane"]["rows"][0]["vector"][0] += 1.
+            return replay(*args, **kwargs)
+
+        monkeypatch.setattr(metrics, "_replay_raw_cosines", mutate)
+
+    digest = retrieval.checkpoint_digest
+    options = {}
+    if change != "no-eligibility":
+        options.update(eligibility_evidence=evidence, expected_eligibility_evidence_sha256=digest(evidence))
+    if change == "seeded":
+        options.update(random_order_checkpoint=checkpoint, expected_random_order_checkpoint_sha256=digest(checkpoint))
+    if change == "legacy":
+        def forbidden(*_args, **_kwargs):
+            pytest.fail("implicit numerical replay")
+        monkeypatch.setattr(metrics, "_replay_raw_cosines", forbidden)
+    else:
+        options["replay_raw_cosine"] = 1 if change == "nonboolean" else True
+
+    def score():
+        return _score_v4_fixed_comparison(
+            rankings, refs, bank, ranking_depth=5 if change == "abstain" else 2, current_index_handoff=index,
+            expected_current_index_handoff_sha256=digest(index), **options)
+
+    if change not in ("all", "seeded", "raw-only", "random-only", "abstain", "legacy"):
+        with pytest.raises(ValueError, match="input changed" if change == "late-mutation" else "cosine"):
+            score()
+        return
+    result = score()
+    assert result["random_order_replayed"] is (change == "seeded")
+    assert not result["producer_authenticity_verified"] and result["semantic_relevance_metrics"] is None
+    if change == "legacy":
+        assert "raw_cosine_replay" not in result
+        return
+    audit = result["raw_cosine_replay"]
+    assert audit["queries_recomputed"] == int(change != "abstain")
+    assert audit["scores_replayed"] == {
+        key: int(change != "abstain") for key in rankings if key in ("raw", "random")}
+    assert audit["raw_order_replayed"] is ("raw" in rankings)
+    assert audit["torch_version"] == (None if change == "abstain" else str(torch.__version__))
+
+
+def test_reviewed_v4_posthoc_cosine_geometry_uses_eligible_cpu_matrix():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    query = [float(i % 7 - 2) / 3 for i in range(384)]
+    matrix = {str(i): [float((j * i + 3) % 11 - 5) / 7 for j in range(384)] for i in (4, 3, 2, 1)}
+    eligible = {"1", "2", "4"}
+    order = ["4", "2", "1"]
+    norm = torch.nn.functional.normalize
+    expected = (norm(torch.tensor([query], dtype=torch.float32), dim=-1) @
+                norm(torch.tensor([matrix[i] for i in order], dtype=torch.float32), dim=-1).T)[0]
+    matrix["3"] = None  # The excluded row must never enter the numerical operation.
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        scores = metrics._replay_raw_cosines(query, matrix, eligible)
+    assert list(scores) == order
+    assert list(scores.values()) == expected.tolist()
+    with pytest.raises(ValueError, match="nonzero norm"):
+        metrics._replay_raw_cosines([0.] * 384, matrix, eligible)
+
+
+@pytest.mark.parametrize("change", [
     None, "reported", "abstained", "reversed", "different-pair", "bad-pin", "missing-pin", "missing-checkpoint",
     "without-eligibility", "without-random", "unmatched-checkpoint", "other-history", "stale-history",
     "ranker-changed", "v3", "negative", "large", "boolean", "fraction", "no-seed", "late-seed",

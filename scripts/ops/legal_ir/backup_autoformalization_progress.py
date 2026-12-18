@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Publish sealed project snapshots from a durable, single-writer outbox."""
+
+import argparse
+import fcntl
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+GITHUB = "https://github.com/endomorphosis/"
+HUB_REPOS = {"model": "Publicus/legal-ir-autoencoder",
+             "dataset": "Publicus/autoformalization-artifacts"}
+MAIN = "refs/heads/main"
+BACKUP_PREFIX = "refs/heads/backup/legal-autoformalization/"
+COMMIT = re.compile(r"[0-9a-f]{40}")
+MAX_REQUEST_BYTES = 1024 * 1024
+
+
+class Deferred(ValueError):
+    """A request still needs a publication prerequisite."""
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def read_request(path):
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_REQUEST_BYTES + 1)
+    if len(raw) > MAX_REQUEST_BYTES:
+        raise ValueError("outbox request exceeds size bound")
+    return raw
+
+
+def git(repository, *args, check=True):
+    return subprocess.run(
+        ["git", "--no-optional-locks", "-C", repository, *args],
+        capture_output=True, text=True, errors="surrogateescape",
+        check=check, timeout=600,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
+             "GIT_NO_LAZY_FETCH": "1"},
+    )
+
+
+def remote_tip(repository, url, ref):
+    rows = git(repository, "ls-remote", "--refs", url, ref).stdout.splitlines()
+    if not rows:
+        return None
+    commit, actual_ref = rows[0].split("\t", 1)
+    if len(rows) != 1 or actual_ref != ref or not COMMIT.fullmatch(commit):
+        raise ValueError("unexpected GitHub ref advertisement")
+    return commit
+
+
+def is_ancestor(repository, old, new):
+    return git(repository, "merge-base", "--is-ancestor", old, new, check=False).returncode == 0
+
+
+def gitlinks(repository, commit):
+    output = git(repository, "ls-tree", "-rz", commit).stdout
+    return {path: row.split()[2] for record in output.split("\0") if record
+            for row, path in (record.split("\t", 1),) if row.startswith("160000 commit ")}
+
+
+def github(job, repositories, execute):
+    repo = repositories[job["repository"]]
+    worktree, url = repo["path"], repo["url"]
+    commit, ref = job["commit"], job["ref"]
+    if not re.fullmatch(re.escape(GITHUB) + r"[A-Za-z0-9_.-]+", url):
+        raise ValueError("destination is outside the project GitHub account")
+    if not COMMIT.fullmatch(commit) or git(worktree, "cat-file", "-t", commit).stdout.strip() != "commit":
+        raise ValueError("an exact local commit is required")
+    if ref != MAIN and not re.fullmatch(re.escape(BACKUP_PREFIX) + r"[a-z0-9][a-z0-9-]{0,100}", ref):
+        raise ValueError("ref must be main or a named backup")
+    current = remote_tip(worktree, url, ref)
+    if current == commit or (ref == MAIN and current and is_ancestor(worktree, commit, current)):
+        return {"status": "verified", "remote_ref": ref, "remote_commit": current}
+    if ref == MAIN:
+        if current is None or not is_ancestor(worktree, current, commit):
+            raise Deferred("main needs reconciliation with the current GitHub tip")
+        before = gitlinks(worktree, current)
+        for path, child_commit in gitlinks(worktree, commit).items():
+            if before.get(path) == child_commit:
+                continue
+            child = repositories.get(repo.get("submodules", {}).get(path))
+            if not child or remote_tip(child["path"], child["url"], MAIN) != child_commit:
+                raise Deferred(f"publish the exact child main commit first for {path}")
+    elif current is not None:
+        raise Deferred("the immutable backup ref already names a different commit")
+    if not execute:
+        return {"status": "ready", "remote_ref": ref, "candidate": commit}
+    push = git(worktree, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no",
+               url, f"{commit}:{ref}", check=False)
+    seen = remote_tip(worktree, url, ref)
+    if seen != commit and not (ref == MAIN and seen and is_ancestor(worktree, commit, seen)):
+        raise Deferred(f"Git push not verified (exit {push.returncode})")
+    return {"status": "verified", "remote_ref": ref, "remote_commit": seen}
+
+
+class ExistingHubRepository:
+    """Adapt the existing byte-pinned publisher to an existing model or dataset."""
+
+    def __init__(self, api, repo_type):
+        self.api, self.repo_type = api, repo_type
+
+    def model_info(self, repo_id, **kwargs):
+        return self.api.repo_info(repo_id, repo_type=self.repo_type, **kwargs)
+
+    def create_repo(self, *args, **kwargs):
+        raise Deferred("the configured Hub repository must already exist")
+
+    def create_commit(self, repo_id, *, repo_type, **kwargs):
+        return self.api.create_commit(repo_id, repo_type=self.repo_type, **kwargs)
+
+
+def load_hub_publisher():
+    path = (Path(__file__).resolve().parents[3] /
+            "ipfs_datasets_py/logic/formalization/autoencoder/ir_model_hub_publish.py")
+    spec = importlib.util.spec_from_file_location("ir_backup_hub_publisher", path)
+    if spec is None or spec.loader is None:
+        raise ValueError("could not find the existing IR asset publisher")
+    owner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(owner)
+    return owner
+
+
+def huggingface(job, execute):
+    repo_type, plan = job["repo_type"], job["plan"]
+    hub_id = HUB_REPOS[repo_type]
+    if plan["repository_id"] != hub_id:
+        raise ValueError("unexpected Hugging Face destination")
+    release = job["release"]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,110}", release):
+        raise ValueError("release identifier is invalid")
+    for operation in plan["operations"]:
+        if not operation["path_in_repo"].startswith(f"releases/{release}/"):
+            raise ValueError("all files must use the immutable release prefix")
+    from huggingface_hub import HfApi
+    owner = load_hub_publisher()
+    api = ExistingHubRepository(HfApi(), repo_type)
+    if not execute:
+        captured = owner._capture_plan(plan)
+        payloads = owner._freeze_files(captured)
+        _, _, existing = owner._info(api, hub_id)
+        for operation in captured["operations"]:
+            path = operation["path_in_repo"]
+            if path in existing:
+                owner._verify_file(existing[path], operation, payloads[path])
+        return {"status": "ready", "repo_id": hub_id, "release": release}
+    receipt = owner.publish_ir_model_hub_release(plan, api=api)
+    return {"status": "verified", "repo_id": hub_id, "release": release, "receipt": receipt}
+
+
+def save_receipt(path, data):
+    temporary = path.with_suffix(".pending")
+    with temporary.open("w", encoding="utf-8") as stream:
+        json.dump(data, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state", required=True, type=Path)
+    parser.add_argument("--github-lock", required=True, type=Path)
+    parser.add_argument("--execute", action="store_true")
+    args = parser.parse_args()
+    state = args.state.resolve(strict=True)
+    repositories = json.loads(read_request(state / "repositories.json"))
+    failures = 0
+    with (state / "publication.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for request in sorted((state / "ready").glob("*.json")):
+            try:
+                raw = read_request(request)
+                sha = digest(raw)
+                receipt = state / "published" / (sha + ".json")
+                if receipt.exists():
+                    continue
+                job = json.loads(raw)
+                if job["kind"] == "github":
+                    with args.github_lock.open("a+b") as git_lock:
+                        try:
+                            fcntl.flock(git_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError as error:
+                            raise Deferred("the existing GitHub publisher is active") from error
+                        result = github(job, repositories, args.execute)
+                elif job["kind"] == "huggingface":
+                    result = huggingface(job, args.execute)
+                else:
+                    raise ValueError("unknown publication request type")
+                result.update(request=request.name, request_sha256=sha,
+                              checked_at=datetime.now(timezone.utc).isoformat())
+                if args.execute and result["status"] == "verified":
+                    save_receipt(receipt, result)
+                print(request.name, result["status"], flush=True)
+            except Exception as error:
+                failures += 1
+                detail = str(error) if isinstance(error, Deferred) else type(error).__name__
+                print(request.name, "held", detail, flush=True)
+    return bool(failures)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

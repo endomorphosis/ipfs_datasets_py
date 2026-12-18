@@ -493,6 +493,18 @@ and transfer rows must omit the canonical target. Transfer rows cannot
 claim a target or training eligibility. An explicit claim that fitting
 read the challenge targets invalidates the comparison.
 
+In a V2 comparison, every decoded prediction needs its generated token
+IDs. Replay uses the codec from that model's pinned checkpoint. The
+trace must start with BOS, fit the 64-token bound, finish at EOS and
+yield the reported canonical IR. Check the same rule for latent controls.
+Rows without a decoded result can omit the trace. If they include it,
+the basic size, integer and BOS checks still apply.
+
+Earlier comparisons can lack traces. The flag `decoded_token_traces_required`
+describes the selected format. Replay checks any decoded traces that
+are present, even when the format makes them optional. Agreement with a
+saved sequence cannot establish that the model actually generated it.
+
 These checks compare saved records. They cannot show what a historical
 training process read or rule out information encoded in source text.
 
@@ -572,6 +584,24 @@ agreement for every draw. An abstention stays in the denominator. Without
 the checkpoint, the scorer can still check uniform weights and the saved
 context, but it reports no order replay. This check does not restore the
 model, verify cosine scores or authorize use of training examples.
+
+To check the raw baseline, pass `replay_raw_cosine=True` with the
+pinned V4 eligibility evidence and current index. The scorer uses
+PyTorch on CPU to normalize the retained source vector and every
+permitted TRAIN vector in index order, then multiplies the full
+float32 matrix. It requires the exact raw top-k including endpoint
+tie order. For both raw and random results, every returned score
+must match the recomputation. Checking the random order still needs
+the separate checkpoint pin.
+
+The optional `raw_cosine_replay` field records the runtime, number
+of distinct queries recomputed, number of scored queries checked by
+method and whether raw order was verified. Abstentions earn no checks.
+Leave the option off to retain the ordinary dependency-free comparison
+and the prior report shape. Reproduction is exact for the selected
+runtime. A difference in numerical behavior can prevent replay. Learned
+projections, embedding provenance and semantic relevance need separate
+evidence.
 
 A canonical round trip can only complete L2 after successful L1 and T1
 results. Each failure must agree with the completed prefix and the first
