@@ -34,6 +34,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 from pathlib import Path, PurePosixPath
 import re
 from types import MappingProxyType
@@ -1747,6 +1748,26 @@ WIRE_REISSUE_CONTROL_PATHS = (
 )
 
 
+def read_retained_uscode_artifact(root: Path, relative_path: str) -> bytes:
+    path = root / normalize_relative_artifact_path(relative_path)
+    if path.resolve(strict=True) != path or not path.is_relative_to(root):
+        raise ValueError(f"retained release requires an unaliased file: {relative_path}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as handle:
+        before = os.fstat(handle.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError(f"retained release requires a regular file: {relative_path}")
+        body = handle.read(before.st_size + 1)
+        after = os.fstat(handle.fileno())
+    def generation(info):
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    if not (generation(before) == generation(after) == generation(path.lstat())
+            and len(body) == before.st_size):
+        raise ValueError(f"retained release file changed during read: {relative_path}")
+    return body
+
+
 def prepare_uscode_wire_metadata_reissue(
     parent_controls: Mapping[str, bytes],
     *,
@@ -2829,6 +2850,7 @@ __all__ = [
     "releases_are_byte_identical",
     "render_dataset_card",
     "prepare_uscode_wire_metadata_reissue",
+    "read_retained_uscode_artifact",
     "stage_uscode_hf_release",
     "validate_uscode_hf_release",
 ]

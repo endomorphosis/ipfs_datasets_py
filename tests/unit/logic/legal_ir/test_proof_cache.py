@@ -3873,6 +3873,45 @@ def test_proof_reuse_rechecks_record_after_expected_context_read(change: str) ->
     assert record.content_cid == original_cid
 
 
+@pytest.mark.parametrize("field", [None, "assumptions", "proof_obligations"])
+@pytest.mark.parametrize("lookup_type", ["cid", "source", "profile"])
+def test_cache_lookup_rechecks_envelope_after_bound_evidence_replay(monkeypatch, field, lookup_type):
+    from ipfs_datasets_py.logic.legal_ir import proof_cache
+
+    record, _, receipt, _, _ = _bound_record()
+    cache = LegalProofCache()
+    assert cache.put(record) is record
+    original_wire = record.to_dict()
+    original_validate = proof_cache._validate_proof_binding
+    reviewed = []
+
+    def validate_then_observe(*args, **kwargs):
+        checked = original_validate(*args, **kwargs)
+        reviewed.append(checked["receipt_digest"])
+        if field is not None:
+            # Model the caller changing its shallow record after the genuine
+            # replay, before lookup returns that same instance.
+            record.artifact[field][0]["statement"] = "A different fictional statement."
+        return checked
+
+    monkeypatch.setattr(proof_cache, "_validate_proof_binding", validate_then_observe)
+    if lookup_type == "cid":
+        lookup, key = cache.get, record.content_cid
+    elif lookup_type == "source":
+        lookup, key = cache.get_by_source_digest, record.source_digest
+    else:
+        lookup, key = cache.get_by_profile, record.profile
+    if field is None:
+        assert lookup(key) is record
+        assert record.to_dict() == original_wire
+    else:
+        with pytest.raises(LegalProofIntegrityError, match="envelope mutated"):
+            lookup(key)
+        assert record.content_cid == original_wire["content_cid"]
+        assert record.artifact[field][0] != original_wire["artifact"][field][0]
+    assert reviewed == [receipt.digest]
+
+
 @pytest.mark.parametrize("kind", ["artifact-premises", "artifact-source", "assumption-source"])
 def test_bound_record_rejects_mapping_instead_of_original_sequence(kind):
     """A changed wire record cannot reuse the unmodified digest or content ID."""

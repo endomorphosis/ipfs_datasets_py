@@ -577,6 +577,10 @@ def _restore_reviewed(checkpoint, *, _admission_version=None):
                  "reviewed parameter shape/values differ")
         _require(_raw(value.tolist()) == _raw(state[key]), "reviewed tensor must preserve exact float32 values")
         restored[key] = value
+    if progress["optimizer_steps"] == 0:
+        # This trainer starts from the pinned seed and does not warm-start.
+        _require(checkpoint_digest(state) == checkpoint["initial_model_state_sha256"],
+                 "zero-step reviewed checkpoint differs from its seeded initialization")
     model.load_state_dict(restored)
     model.eval()
     return torch, model

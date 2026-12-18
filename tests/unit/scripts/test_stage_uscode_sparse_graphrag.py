@@ -328,3 +328,140 @@ def test_plan_digest_binds_manifest_and_target(cli) -> None:
     )
     assert plan["plan_digest"] != other["plan_digest"]
     assert plan["manifest_digest"] == other["manifest_digest"]
+
+
+@pytest.fixture(scope="module")
+def wire_reissue_stage_inputs(cli):
+    from ipfs_datasets_py.processors.legal_data.uscode_hf_release import (
+        WIRE_REISSUE_CONTROL_PATHS,
+        prepare_uscode_wire_metadata_reissue,
+    )
+
+    parent = cli.build_fixture_candidate()
+    controls = {path: parent.artifact(path).content for path in WIRE_REISSUE_CONTROL_PATHS}
+    pins = {
+        "expected_manifest_sha256": parent.artifact("manifest.json").sha256,
+        "expected_readme_sha256": parent.artifact("README.md").sha256,
+    }
+
+    def load_parquet(path):
+        return parent.artifact(path).content
+
+    replacement = prepare_uscode_wire_metadata_reissue(controls, load_parquet=load_parquet, **pins)
+    options = {"base_revision": "b" * 40, "staging_branch": "stage/uscode-retained-wire", **pins}
+    return controls, replacement, load_parquet, options
+
+
+def test_wire_reissue_stage_plan_is_eight_pinned_controls_and_has_no_mutation(cli, wire_reissue_stage_inputs):
+    import hashlib
+
+    parent, replacement, load_parquet, options = wire_reissue_stage_inputs
+    visited = []
+
+    def observed_load(path):
+        visited.append(path)
+        return load_parquet(path)
+
+    plan = cli.plan_stage_from_wire_reissue(parent, replacement, load_parquet=observed_load, **options)
+    proposed = json.loads(replacement["manifest.json"])
+    assert plan["stage_profile"] == "retained-wire-metadata-reissue/v1"
+    assert plan["target_repo"] == plan["dataset_id"] == "justicedao/ipfs_uscode"
+    assert plan["base_revision"] == options["base_revision"]
+    assert plan["staging_branch"] == options["staging_branch"]
+    assert plan["publication_seal"] is None
+    assert plan["dry_run"] is True
+    assert plan["manifest_digest"] == proposed["manifest_digest"]
+    assert plan["release_root_cid"] == proposed["release_root_cid"]
+    assert plan["operations"] == ["add_only_upload"]
+    assert set(visited) == set(proposed["wire_metadata"]["data_files"][0]["path"])
+    paths = {row["relative_path"] for row in plan["artifacts"]}
+    assert paths == set(replacement) == {
+        "README.md", "manifest.json", "release_metadata.json", "dataset_configs.json",
+        "dataset_infos.json", "reports/admission.json", "reports/quality.json",
+        "reports/reproducibility.json",
+    }
+    assert len(plan["artifacts"]) == plan["upload_file_count"] == 8
+    assert plan["upload_bytes"] == sum(map(len, replacement.values()))
+    for row in plan["artifacts"]:
+        raw = replacement[row["relative_path"]]
+        assert row["operation"] == "add_only_upload"
+        assert row["size_bytes"] == len(raw)
+        assert row["sha256"] == hashlib.sha256(raw).hexdigest()
+    receipt = cli.build_dry_run_receipt(plan)
+    assert receipt["plan_digest"] == plan["plan_digest"]
+    assert receipt["staged_diff_digest"] == plan["staged_diff_digest"]
+    assert receipt["upload_file_count"] == 8
+    assert receipt["admitted"] is False
+    assert receipt["plan"] == plan
+    cli.assert_safe_stage_plan(receipt["plan"])
+    altered = {**plan, "wire_reissue": {**plan["wire_reissue"], "retained_descriptor_sha256": "0" * 64}}
+    with pytest.raises(cli.StageSafetyError, match="plan commitment"):
+        cli.build_dry_run_receipt(altered)
+    for flag in ("live_network", "remote_write_contacted", "mutation_authorized",
+                 "mutation_executed", "main_published", "tokens_used"):
+        assert receipt[flag] is False
+
+    other_parent = {**options, "base_revision": "c" * 40}
+    other_plan = cli.plan_stage_from_wire_reissue(parent, replacement, load_parquet=load_parquet, **other_parent)
+    assert other_plan["plan_digest"] != plan["plan_digest"]
+    assert other_plan["manifest_digest"] == plan["manifest_digest"]
+
+
+@pytest.mark.parametrize("damage", ["stale-replacement", "resealed-shard-descriptor"])
+def test_wire_reissue_stage_plan_refuses_replacement_that_differs_from_regeneration(
+    cli, wire_reissue_stage_inputs, damage
+):
+    from ipfs_datasets_py.huggingface.release import canonical_json_bytes
+    from ipfs_datasets_py.processors.legal_data.uscode_release_schema import digest_mapping
+
+    parent, replacement, load_parquet, options = wire_reissue_stage_inputs
+    altered = dict(replacement)
+    if damage == "stale-replacement":
+        altered["README.md"] = parent["README.md"]
+        assert altered["README.md"] != replacement["README.md"]
+    else:
+        manifest = json.loads(replacement["manifest.json"])
+        row = next(row for row in manifest["artifacts"]
+                   if row["relative_path"].startswith("data/") and row["first_key"])
+        # first_key is a descriptor field excluded from the package-root hash.
+        # Reseal the manifest so the stage planner must verify prior descriptors.
+        row["first_key"] = "0" + row["first_key"]
+        manifest.pop("manifest_digest")
+        manifest["manifest_digest"] = digest_mapping(manifest)
+        altered["manifest.json"] = canonical_json_bytes(manifest) + b"\n"
+    with pytest.raises(cli.StageUscodeError):
+        cli.plan_stage_from_wire_reissue(parent, altered, load_parquet=load_parquet, **options)
+
+
+@pytest.mark.parametrize(
+    "unsafe_option",
+    [{"staging_branch": "main"}, {"base_revision": "5700d4"}],
+    ids=["main-branch", "abbreviated-base"],
+)
+def test_wire_reissue_stage_plan_refuses_unsafe_destination_before_loading_shards(
+    cli, wire_reissue_stage_inputs, unsafe_option
+):
+    parent, replacement, _, options = wire_reissue_stage_inputs
+
+    def load_parquet(_path):
+        pytest.fail("unsafe destination reached Parquet reader")
+
+    with pytest.raises((cli.StageUscodeError, ValueError)):
+        cli.plan_stage_from_wire_reissue(parent, replacement, load_parquet=load_parquet,
+                                        **{**options, **unsafe_option})
+
+
+
+def test_wire_reissue_cli_refuses_mutation_before_any_file_read(cli, monkeypatch, capsys):
+    def fail_read(*_args):
+        pytest.fail("offline staging with mutation flags reached a file reader")
+
+    monkeypatch.setattr(cli, "read_retained_uscode_artifact", fail_read)
+    status = cli.main([
+        "--reissue-parent-controls", "parent-controls", "--reissue-candidate-controls", "changed-controls",
+        "--reissue-retained", "parent-data", "--staging-branch", "stage/uscode-retained-wire",
+        "--base-revision", "b" * 40, "--expected-parent-manifest-sha256", "a" * 64,
+        "--expected-observed-readme-sha256", "c" * 64, "--authorize-mutation",
+    ])
+    assert status == 2
+    assert "wire reissue is an offline staging plan" in capsys.readouterr().err

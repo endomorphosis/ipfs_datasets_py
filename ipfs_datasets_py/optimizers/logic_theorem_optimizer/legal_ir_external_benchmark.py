@@ -1138,11 +1138,13 @@ def _decompiler_score(
     def term_key(value: str) -> str:
         return unicodedata.normalize("NFC", value).lower()
 
-    # Compare alternate spellings under the same normalization used to score.
+    # Null and empty text are legacy absence markers. Preserve malformed values
+    # as conflicts with supplied text, including falsy non-text values.
     outputs = {
         term_key(output.strip()) if isinstance(output, str) else None
         for field in ("decompiled_text", "decompiler_output", "round_trip_text")
-        if (output := prediction.get(field))
+        if (output := prediction.get(field)) is not None
+        and (not isinstance(output, str) or output != "")
     }
     output_conflict = len(outputs) > 1
     text = (next(iter(outputs)) or "") if len(outputs) == 1 else ""

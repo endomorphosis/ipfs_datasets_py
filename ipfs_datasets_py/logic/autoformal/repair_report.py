@@ -11,7 +11,7 @@ import hashlib
 from pathlib import Path
 from typing import Any, Mapping
 
-from .lake_probe import FIXTURE_BEARER, pattern_from_fixture, pattern_from_rule
+from .lake_probe import FIXTURE_BEARER, pattern_from_fixture, pattern_from_rule, stored_formula_rule
 from .supervisor_queue import EDIT_SCOPES
 
 
@@ -81,23 +81,12 @@ def _symbols(paths: list[str], needles: list[str]) -> list[str]:
 
 def _formulas(autoencoder: Mapping[str, Any]) -> list[dict[str, Any]]:
     rows = []
-    for item in list(autoencoder.get("formulas") or [])[:6]:
-        if not isinstance(item, Mapping):
-            continue
-        arguments = [str(part) for part in item.get("arguments") or []]
-        actor = ""
-        scope = ""
-        for part in arguments:
-            if part.startswith("actor:"):
-                actor = part.split(":", 1)[1]
-            elif part.startswith("scope:"):
-                scope = part.split(":", 1)[1]
-        rule = {
-            "action": str(item.get("predicate") or ""),
-            "actor": actor,
-            "modality": str(item.get("op") or ""),
-            "object": scope,
-        }
+    for item in list(autoencoder.get("formulas") or []):
+        rule = stored_formula_rule(item)
+        if not rule:
+            # Keep an unrenderable slot so a later consumer cannot check a prefix.
+            item = {}
+        arguments = list(item.get("arguments", ()))
         duty = pattern_from_rule(rule)
         fixture = pattern_from_fixture(rule)
         if duty is not None:
@@ -110,7 +99,7 @@ def _formulas(autoencoder: Mapping[str, Any]) -> list[dict[str, Any]]:
             lake = "unrendered"
             code = -1
         row = {
-            "arguments": arguments[:4],
+            "arguments": arguments,
             "lake": lake,
             "lake_code": code,
             "op": str(item.get("op") or ""),
@@ -167,6 +156,9 @@ def repair_report(
     paths = [str(path) for path in EDIT_SCOPES.get(mode, EDIT_SCOPES["compiler_abstain"])]
     needles = ["compile", "decompil", "parse", "formula", *fields]
     formulas = _formulas(captured)
+    from .span_agreement import measured_decode
+
+    decoded = measured_decode(captured)
     return {
         "admitted": False,
         "autoencoder": {
@@ -177,8 +169,11 @@ def repair_report(
             "ir_compression_ratio": captured.get("ir_compression_ratio"),
             "reconstruction_loss": captured.get("reconstruction_loss"),
             "view_cross_entropy_loss": captured.get("view_cross_entropy_loss"),
-            "decoded_text": str(captured.get("decoded_text") or "")[:240],
+            "decoded_text": decoded[:240],
+            "decoded_text_measured": decoded,
+            "decoded_truncated": len(decoded) > 240,
             "formulas": formulas,
+            "formulas_omitted": captured.get("formulas_omitted", 0),
             "structural": str(captured.get("structural") or "")[:180],
         },
         "compiler": {
@@ -188,7 +183,7 @@ def repair_report(
             "rule": compiled.get("rule") if isinstance(compiled.get("rule"), dict) else {},
             "status": str(compiled.get("compiler_status") or compiled.get("status") or ""),
         },
-        "citations": citations[:6],
+        "citations": citations,
         "diagnostic": diagnostic,
         "edit_paths": paths,
         "error": error,
@@ -206,6 +201,29 @@ def repair_report(
 
 
 _CODEC: Any = None
+
+
+def compact_codec_formulas(encoded: Any) -> tuple[list[dict[str, Any]], int]:
+    """Keep all arguments in the six-formula preview and count the remaining slots."""
+    raw_formulas = list(getattr(encoded.modal_ir, "formulas", []) or [])
+    formulas = []
+    for formula in raw_formulas[:6]:
+        operator = formula.operator.to_dict()
+        predicate = formula.predicate.to_dict()
+        metadata = dict(getattr(formula, "metadata", {}) or {})
+        entry = {
+            "arguments": [str(item) for item in predicate.get("arguments") or []],
+            "op": str(operator.get("symbol") or operator.get("name") or ""),
+            "predicate": str(predicate.get("name") or ""),
+        }
+        aliased = str(metadata.get("aliased_from") or "")
+        role = str(predicate.get("role") or "")
+        if aliased:
+            entry["aliased_from"] = aliased
+        if role:
+            entry["role"] = role
+        formulas.append(entry)
+    return formulas, len(raw_formulas) - len(formulas)
 
 
 def codec_capture(text: str, *, include_full_evidence: bool = False) -> dict[str, Any]:
@@ -240,23 +258,7 @@ def codec_capture(text: str, *, include_full_evidence: bool = False) -> dict[str
                 "codec_input_text": source, "input_normalization": "strip",
             }
         return result
-    formulas = []
-    for formula in list(getattr(encoded.modal_ir, "formulas", []) or [])[:6]:
-        operator = formula.operator.to_dict()
-        predicate = formula.predicate.to_dict()
-        metadata = dict(getattr(formula, "metadata", {}) or {})
-        entry = {
-            "arguments": [str(item) for item in predicate.get("arguments") or []][:4],
-            "op": str(operator.get("symbol") or operator.get("name") or ""),
-            "predicate": str(predicate.get("name") or ""),
-        }
-        aliased = str(metadata.get("aliased_from") or "")
-        role = str(predicate.get("role") or "")
-        if aliased:
-            entry["aliased_from"] = aliased
-        if role:
-            entry["role"] = role
-        formulas.append(entry)
+    formulas, omitted = compact_codec_formulas(encoded)
     losses = dict(getattr(encoded, "losses", {}) or {})
     from ipfs_datasets_py.logic.modal.ir_symbol_catalog import bluebook_symbols
 
@@ -269,9 +271,10 @@ def codec_capture(text: str, *, include_full_evidence: bool = False) -> dict[str
         "ir_compression_ratio": float(losses.get("ir_compression_ratio") or 0.0),
         "reconstruction_loss": float(losses.get("text_reconstruction_loss") or 0.0),
         "view_cross_entropy_loss": losses.get("guidance_legal_ir_view_cross_entropy_loss"),
-        "citations": citations[:6],
+        "citations": citations,
         "decoded_text": " ".join(str(getattr(encoded, "decoded_text", "") or "").split()),
         "formulas": formulas,
+        "formulas_omitted": omitted,
         "structural": " ".join(str((encoded.metadata or {}).get("modal_decompiler_structural_text") or "").split())[:180],
         "token_loss": float(losses.get("source_decompiled_text_token_loss") or 0.0),
     }

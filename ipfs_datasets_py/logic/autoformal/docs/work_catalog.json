@@ -11683,7 +11683,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-18T08:18:04+00:00",
+  "last_updated_at_utc": "2026-12-18T10:49:20+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41819,6 +41819,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Training-only audit of 1,277 dated questions. Width 32 and the literal rule both supported 349, including 64 prior cases. The other 928 remain unresolved. Of 349 conditional comparisons, 343 suffixes uniquely matched a location without section context and all 349 with it. No legal acceptance or model promotion.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 721,
+      "id": "ipfs-uscode-dated-origin-replay-20261218",
+      "observed_bytes": 7062,
+      "observed_sha256": "54f58257a344b04fdb17aee8d4bb21da809bfe700ed9a3a8678bc3913dd68ef5",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/dated-origin-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Rechecked 2,792 global and section-specific location scores for 349 training observations. All six identical-word substitutions incurred the full location penalty. Verified 16 public cache files and offline replay. Remaining 928 questions unresolved. No independent legal acceptance or held-out result.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

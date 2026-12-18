@@ -156,6 +156,33 @@ def test_pretty_raw_bytes_and_full_canonical_report_digest_are_distinct(owner, t
     assert validate(owner, bundle, data) == bundle
 
 
+def test_report_binding_uses_the_bytes_verified_before_owner_handoff(owner, tmp_path, monkeypatch):
+    data = case(tmp_path)
+    key = "parent_text_views"
+    report_bytes = data["arguments"]["report_bytes"]
+    pins = data["arguments"]["expected_report_pins"][key]
+    original = report_bytes[key]
+    replacement = original + b"\n"
+    assert json.loads(replacement) == json.loads(original)
+    owners = owner._owners
+
+    def replace_after_raw_verification():
+        assert report_bytes[key] == original
+        report_bytes[key] = replacement
+        return owners()
+
+    monkeypatch.setattr(owner, "_owners", replace_after_raw_verification)
+    bundle = build(owner, data)
+    assert report_bytes[key] == replacement
+    assert bundle["manifest"]["report_bindings"][key] == {
+        "raw_cid": cid_for_bytes(original),
+        "raw_sha256": pins["raw_sha256"],
+        "raw_bytes": len(original),
+        "canonical_sha256": pins["canonical_sha256"],
+        "owner_schema": data["reports"][key]["schema"],
+    }
+
+
 def test_parent_projection_uses_only_the_two_child_owned_view_replays(owner, tmp_path, monkeypatch):
     data = case(tmp_path)
     views = owner._owners()[0]

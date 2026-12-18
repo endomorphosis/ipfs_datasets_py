@@ -37,6 +37,12 @@ _POST_MODAL_DEEMED = re.compile(r"\s+(?:not\s+)?be\s+deemed\b", re.IGNORECASE)
 _CONDITION_HEAD_PATTERN = re.compile(rf"{_CONDITION_HEAD}\b", re.IGNORECASE)
 _ALTERNATIVE_CLAUSE = re.compile(r"\bwhether\s+or\s+not\b", re.IGNORECASE)
 _CLAUSE_BOUNDARY = re.compile(r"[,;]")
+_DEONTIC_CUE = re.compile(
+    r"\b(?:shall|must|should|need\s+not|ought\s+to|it\s+is\s+the\s+duty\s+of"
+    r"|(?:is|are)\s+(?:(?:not\s+)?(?:required|mandatory|forbidden|permitted)"
+    r"|under\s+(?:an|no)\s+obligation\s+to))\b",
+    re.IGNORECASE,
+)
 
 
 # Bound noun phrases to six lexical words. The pattern starts at a clause
@@ -201,6 +207,35 @@ def drops_alternative_clause(observed: str, projected: str) -> bool:
         and not (" " + projected).endswith(" " + observed[match.start():])
         for match in matches
     )
+
+
+def unrepresented_deontic_operator_spans(
+    source: str, *, owned_spans: list[tuple[int, int]],
+) -> tuple[tuple[int, int], ...] | None:
+    """Find observed cues outside represented modal and qualifier spans."""
+    covered: list[tuple[int, int]] = []
+    for start, end in sorted(owned_spans):
+        if covered and start <= covered[-1][1]:
+            lower, upper = covered[-1]
+            covered[-1] = (lower, max(upper, end))
+        else:
+            covered.append((start, end))
+
+    quoted = _quoted_mask(source, include_unclosed=False)
+    index = 0
+    uncovered = []
+    for match in _DEONTIC_CUE.finditer(source):
+        start, end = match.span()
+        while index < len(covered) and covered[index][1] <= start:
+            index += 1
+        if index < len(covered) and covered[index][0] <= start and end <= covered[index][1]:
+            continue
+        if any(quoted[start:end]):
+            continue
+        if len(uncovered) == MAX_DIAGNOSTICS:
+            return None
+        uncovered.append((start, end))
+    return tuple(uncovered)
 
 
 def analyze_canonical_source(source_text: str) -> dict:

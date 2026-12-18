@@ -1,7 +1,9 @@
 """Probe ``lake build Legal`` on compiled autoformal norms.
 
-A successful Lake build is not a legal admit. This module does not write the
-project tree and refuses imports, sorry, admit, and axiom.
+A successful build describes a rendering fixture. It confers no legal or
+proof authority. The probe rejects unsupported Lean tokens conservatively,
+including in comments. A batch must render every rule within the source
+limit before any of it is sent to Lake.
 """
 from __future__ import annotations
 
@@ -12,10 +14,25 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 
 MAX_SOURCE = 16_384
+# Lean tokens, not whitespace-separated words. `(sorry)`, `sorry;`,
+# `sorryAx`, `unsafe`, and `constant` stay incomplete or unsafe when
+# punctuation or a comment sits beside them.
+_INCOMPLETE_TOKEN = re.compile(
+    r"(?<![A-Za-z0-9_'])(?:sorryAx|sorry|admit|axiom|unsafe|constant)(?![A-Za-z0-9_'])"
+)
+_IMPORT_TOKEN = re.compile(r"(?<![A-Za-z0-9_'])import(?![A-Za-z0-9_'])")
+# Keep the fixture language narrow, including inside comments and strings.
+_UNSUPPORTED_TOKEN = re.compile(
+    r"#|@\s*\[|(?<![A-Za-z0-9_'])(?:elab_rules|elab|macro_rules|macro|syntax|"
+    r"builtin_initialize|initialize|run_cmd|run_tac|notation|infixl|infixr|infix|"
+    r"prefix|postfix|attribute|instance|set_option|open|local|scoped|export|alias|"
+    r"variables|variable|parameters|parameter|include|omit|universes|universe|"
+    r"prelude|module)(?![A-Za-z0-9_'])"
+)
 _MODALITY_CODE = {
     "obligation": 0,
     "permission": 1,
@@ -121,9 +138,27 @@ def render_norm(pattern: Mapping[str, Any], *, suffix: str = "") -> str:
     )
 
 
-def render_logic_batch(rules: Sequence[Mapping[str, Any]]) -> tuple[str, int]:
-    """Render norm fingerprints and stitch fixtures. A fixture is not a duty."""
+def _take_piece(pieces: list[str], size: int, count: int, piece: str) -> tuple[int, int]:
+    """Keep one rendered rule. A rule that does not fit fails the whole batch."""
 
+    encoded = len(piece.encode("utf-8"))
+    if size + encoded > MAX_SOURCE:
+        raise LakeProbeError("source_too_large")
+    pieces.append(piece)
+    return size + encoded, count + 1
+
+
+def render_logic_batch(rules: Sequence[Mapping[str, Any]]) -> tuple[str, int]:
+    """Render norm fingerprints and stitch fixtures. A fixture is not a duty.
+
+    Every supplied rule must render. An unknown rule or a batch past the source
+    cap raises ``LakeProbeError`` instead of returning a prefix.
+    """
+
+    return _render_rules(rules, separator="")
+
+
+def _render_rules(rules: Iterable[Mapping[str, Any]], *, separator: str) -> tuple[str, int]:
     pieces: list[str] = []
     count = 0
     size = 0
@@ -135,31 +170,51 @@ def render_logic_batch(rules: Sequence[Mapping[str, Any]]) -> tuple[str, int]:
         elif fixture is not None:
             piece = render_fixture(fixture, suffix=str(count))
         else:
-            continue
-        encoded = len(piece.encode("utf-8"))
-        if size + encoded > MAX_SOURCE:
-            break
-        pieces.append(piece)
-        size += encoded
-        count += 1
+            raise LakeProbeError("unrenderable_rule")
+        size, count = _take_piece(pieces, size, count, (separator if pieces else "") + piece)
     return "".join(pieces), count
 
 
+def stored_formula_rule(formula: Mapping[str, Any]) -> dict[str, str]:
+    """Use one unambiguous actor and scope for both the repair log and Lake."""
+    if not isinstance(formula, Mapping):
+        return {}
+    arguments = formula.get("arguments", ())
+    if not isinstance(arguments, (list, tuple)) or not all(isinstance(a, str) for a in arguments):
+        return {}
+    actor = [a[6:] for a in arguments if a.startswith("actor:")]
+    scope = [a[6:] for a in arguments if a.startswith("scope:")]
+    action, modality = formula.get("predicate"), formula.get("op")
+    if len(actor) > 1 or len(scope) > 1 or not isinstance(action, str) or not isinstance(modality, str):
+        return {}
+    return {
+        "action": action,
+        "actor": actor[0] if actor else "",
+        "modality": modality,
+        "object": scope[0] if scope else "",
+    }
+
+
+def stored_formula_source(formulas: Sequence[Mapping[str, Any]]) -> str:
+    """Preserve the stored-program separators and refuse any incomplete rendering."""
+    try:
+        source, _ = _render_rules((stored_formula_rule(f) for f in formulas), separator="\n")
+    except LakeProbeError:
+        return ""
+    return source
+
+
 def render_norm_batch(rules: Sequence[Mapping[str, Any]]) -> tuple[str, int]:
+    """Render every supplied norm. A missing pattern or an overflow fails closed."""
+
     pieces: list[str] = []
     count = 0
     size = 0
     for rule in rules:
         pattern = pattern_from_rule(rule)
         if pattern is None:
-            continue
-        piece = render_norm(pattern, suffix=str(count))
-        encoded = len(piece.encode("utf-8"))
-        if size + encoded > MAX_SOURCE:
-            break
-        pieces.append(piece)
-        size += encoded
-        count += 1
+            raise LakeProbeError("unrenderable_rule")
+        size, count = _take_piece(pieces, size, count, render_norm(pattern, suffix=str(count)))
     return "".join(pieces), count
 
 
@@ -190,23 +245,38 @@ def lake_executable() -> str | None:
     return found
 
 
+def source_refusal(source: str) -> str:
+    """Return a refusal code, or an empty string when the text may be compiled.
+
+    The scan matches ``lake_check`` before any Lake executable is consulted.
+    """
+
+    raw = str(source or "")
+    if _IMPORT_TOKEN.search(raw):
+        return "imports_refused"
+    body = raw.strip()
+    if not body:
+        return "empty"
+    if len(body.encode()) > MAX_SOURCE:
+        return "source_too_large"
+    if _INCOMPLETE_TOKEN.search(body):
+        return "sorry_or_axiom"
+    if _UNSUPPORTED_TOKEN.search(body):
+        return "unsupported_lean"
+    return ""
+
+
 def lake_check(source: str, *, timeout: int = 180) -> dict[str, Any]:
     """Compile one self-contained Lean file with ``lake build Legal``."""
 
     raw = str(source or "")
-    if "import " in raw or raw.lstrip().startswith("import"):
-        return {"lake_ok": False, "error": "imports_refused", "log": "", "admitted": False, "formalized": False}
-    body = raw.strip()
-    if not body:
-        return {"lake_ok": False, "error": "empty", "log": "", "admitted": False, "formalized": False}
-    if len(body.encode()) > MAX_SOURCE:
-        return {"lake_ok": False, "error": "source_too_large", "log": "", "admitted": False, "formalized": False}
-    words = set(body.split())
-    if words & {"sorry", "admit", "axiom"}:
-        return {"lake_ok": False, "error": "sorry_or_axiom", "log": "", "admitted": False, "formalized": False}
+    refused = source_refusal(raw)
+    if refused:
+        return {"lake_ok": False, "error": refused, "log": "", "admitted": False, "formalized": False}
     lake = lake_executable()
     if not lake:
         return {"lake_ok": False, "error": "lake_not_on_path", "log": "", "admitted": False, "formalized": False}
+    body = raw.strip()
     pkg = Path(tempfile.mkdtemp(prefix="autoformal-lake-"))
     (pkg / "lean-toolchain").write_text(_lean_toolchain(), encoding="utf-8")
     (pkg / "lakefile.lean").write_text(
@@ -231,17 +301,43 @@ def lake_check(source: str, *, timeout: int = 180) -> dict[str, Any]:
             "admitted": False,
             "formalized": False,
         }
-    output = ((proc.stdout or "") + (proc.stderr or ""))[-8000:]
-    errors = "\n".join(line for line in output.splitlines() if line.startswith("error:"))[:2000]
-    ok = proc.returncode == 0 and "error:" not in output and "Built Legal" in output
+    output = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    errors = "\n".join(line for line in output.splitlines() if "error:" in line)[:2000]
+    built = re.search(r"(?m)^[ \t]*(?:[✔✓][ \t]*)?(?:\[\d+/\d+\][ \t]*)?Built Legal(?: \([^\n]*\))?[ \t]*$", output)
+    ok = proc.returncode == 0 and not errors and built is not None
     return {
         "lake_ok": ok,
         "error": "" if ok else (errors or "build_failed"),
-        "log": output,
+        "log": output[-8000:],
         "returncode": proc.returncode,
         "admitted": False,
         "formalized": False,
     }
+
+
+def check_rendered_source(
+    source: str,
+    *,
+    check: Callable[[str], Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Apply the same source policy and result checks to each rendering route."""
+
+    if check is None:
+        result = lake_check(source)
+    else:
+        refusal = source_refusal(source)
+        result = {"error": refusal, "log": ""} if refusal else dict(check(source))
+    status = result.get("returncode", 0)
+    ok = (
+        result.get("lake_ok") is True
+        and type(status) is int
+        and status == 0
+        and not result.get("error")
+    )
+    if not ok and not result.get("error"):
+        result["error"] = "build_failed"
+    result.update(lake_ok=ok, admitted=False, formalized=False)
+    return result
 
 
 def probe_census_rules(
@@ -251,20 +347,24 @@ def probe_census_rules(
 ) -> dict[str, Any]:
     """One ``lake build Legal`` for the compiled norms of a census round."""
 
-    source, count = render_norm_batch(rules)
     receipt = {
         "admitted": False,
         "formalized": False,
         "lake_ok": False,
         "error": "no_renderable_norms",
         "log": "",
-        "theorem_count": count,
+        "theorem_count": 0,
         "target": "Legal",
     }
+    try:
+        source, count = render_norm_batch(rules)
+    except LakeProbeError as exc:
+        receipt["error"] = str(exc)
+        return receipt
+    receipt["theorem_count"] = count
     if count < 1 or not source.strip():
         return receipt
-    checked = dict((check or lake_check)(source))
-    receipt.update(checked)
+    receipt.update(check_rendered_source(source, check=check))
     receipt["theorem_count"] = count
     receipt["target"] = "Legal"
     receipt["admitted"] = False

@@ -791,6 +791,28 @@ against those exact local controls, with all 1,206 physical rows intact.
 The Hub release, legal-review decisions and corpus admission remain separate
 prerequisites.
 
+### Dry-run the replacement on a pinned staging branch
+
+Use the staging planner to replay the builder against retained shards and
+compare all eight proposed control files byte for byte. Supply the immutable
+parent revision and a non-production branch.
+
+```bash
+python scripts/ops/legal_data/stage_uscode_sparse_graphrag.py --dry-run \
+  --reissue-parent-controls "$PARENT_CONTROLS" \
+  --reissue-candidate-controls "$REPLACEMENT_CONTROLS" --reissue-retained "$SHARDS" \
+  --base-revision "$PARENT_REVISION" --staging-branch "$STAGING_BRANCH" \
+  --expected-parent-manifest-sha256 "$MANIFEST_SHA256" \
+  --expected-observed-readme-sha256 "$README_SHA256" --output "$STAGE_RECEIPT"
+```
+
+The receipt binds the observed parent card, parent and replacement manifest
+hashes, exact staged file population, and unchanged descriptor inventory.
+For the 119-102 proposal, the plan contains eight files totaling 1,160,009
+bytes. Independent readback matched all 1,819 retained descriptors against
+the immutable Hub tree. Staging, immutable remote viewer readback, and
+human publication approval are separate release steps.
+
 ## Whole U.S. Code release and self-supervised experiments
 
 The command below uses the same repository checkout, source lease, resource
@@ -2547,6 +2569,61 @@ the paired positions leaves the words unchanged. Score the location
 as wrong even with zero character edits. Count the section as external
 information and charge the separate source read for restored headings.
 This test establishes neither model advantage nor semantic equivalence.
+
+## Score the exact position of a dated response
+
+Start with [the portable proof companion](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/08d6522ba3f5ca03803a5b77fa25570ade26bfc9/experiments/20261218-ipfs-uscode-dated-origins-v1).
+Its `index.json` has SHA-256
+`8b72a0eaba7abeb2f17acba5335dcec400fd1ee904e4156480b9e3a258c723f7`.
+Keep the downloaded files read-only. Follow `USAGE.md` in a separate
+working directory per agent. The example checks both compressed and raw
+bytes, rebuilds the frozen partition from the release metadata, and
+compares the replies with the saved observations. It runs offline.
+Follow the linked Lean cache instructions to check a proof again.
+
+For new observations, save the complete answer from
+`recover_indexed_dated_action_wording` with section context before
+supplying any target positions. Preserve the order of the original
+queries, including repeated views. Keep the physical positions of the
+intended readings separately. Use the matching published release for
+every file and observation.
+
+```python
+from scripts.ops.legal_ir import check_legal_uscode_family_bridge as pilot
+
+comparison = pilot.compare_dated_action_origins(
+    answer, terms=views, originals=targets, hosts=hosts,
+    release_id=release_id, partitions=partitions,
+)
+global_results = comparison["rows"]
+section_results = comparison["section_rows"]
+```
+
+* Each target contains the complete original `selector`, `section_node_cid`
+  and the half-open `char_start` and `char_end` of the response within
+  that source span. Obtain these independently of the returned intervals.
+* Key `hosts` by `source_span_id` for originals and hits. Supply the
+  materialized train evidence row as `binding`, the exact parent text as
+  `document_text` and its published section node as `node`. Use the
+  [physical span read](#find-an-exact-quote-and-keep-its-source) for
+  trusted inputs. This comparison checks their consistency. It cannot
+  authenticate an arbitrary caller's records.
+* `text_exact` measures the literal response alone. A withheld or
+  different occurrence incurs the entire original response length as
+  `position_loss`. The unit is one Unicode code point. Equality requires
+  the selector, section, relative interval and document interval,
+  including UTF-8 offsets. A matching fragment leaves the rest of the
+  host, including any heading, outside this score.
+
+On the 349 cached training observations, global retrieval left 886 of
+92,169 response characters unresolved. With external section context
+all locations matched. Exchanging the original locations of the three
+identical-word pairs gave six text matches and 886 misplaced characters.
+All 1,047 section-specific controls with one changed input were withheld.
+One global response substitution led to a different source. Charge the
+external context separately and retain the 928 unsupported questions
+from the initial screen. The cache makes no claim about their answers
+or the legal meaning of the retrieved passages.
 
 ## Recover a dated response
 

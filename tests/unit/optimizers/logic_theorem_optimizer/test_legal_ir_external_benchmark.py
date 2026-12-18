@@ -504,6 +504,37 @@ def test_external_benchmark_blocks_conflicting_decompiler_outputs(alias):
     assert result.scores["decompiler_expectations"] == pytest.approx(1 / 3)
 
 
+@pytest.mark.parametrize("field", ["decompiled_text", "decompiler_output", "round_trip_text"])
+@pytest.mark.parametrize(
+    ("observation", "blocked"),
+    [
+        pytest.param(False, True, id="false"),
+        pytest.param(0, True, id="zero"),
+        pytest.param(0.0, True, id="float-zero"),
+        pytest.param([], True, id="empty-array"),
+        pytest.param({}, True, id="empty-object"),
+        pytest.param(None, False, id="null"),
+        pytest.param("", False, id="empty-text"),
+    ],
+)
+def test_external_benchmark_supplied_falsy_decompiler_alias(field, observation, blocked):
+    packet, control = _packets()
+    prediction = {**_prediction(packet), "packet_digest": packet.digest}
+    if field == "decompiled_text":
+        prediction["decompiler_output"] = prediction.pop("decompiled_text")
+    prediction[field] = observation
+
+    report = evaluate_external_legal_expert_benchmark([packet, control], [prediction, _prediction(control)])
+    selected, retained = report.packet_results
+
+    assert selected.accepted is (not blocked)
+    assert selected.block_reasons == (("conflicting_decompiler_output",) if blocked else ())
+    assert selected.scores["decompiler_expectations"] == pytest.approx(1 / 3 if blocked else 1.0)
+    assert retained.accepted
+    assert report.to_dict()["external_validity"]["packet_count"] == 2
+    assert report.external_validity_score == (0.5 if blocked else 1.0)
+
+
 @pytest.mark.parametrize("required", [True, False])
 def test_external_benchmark_preserves_disagreement_in_required_round_trip_observations(required):
     from dataclasses import replace

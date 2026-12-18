@@ -1267,6 +1267,12 @@ receipt publication checks still apply.
 
 ## Checked proof feedback and training updates
 
+The USLM proof-feedback owner credits a changed Lean term as a checked
+negative only when the typed result and its bound receipt agree on a
+single compiler mismatch. A timeout, exhausted output allowance, or
+inconsistent result leaves the negative unresolved. Harvest, cold replay
+and frozen evaluation apply the same check.
+
 `ProofFeedbackTrainingTarget` replays the independently selected proof
 receipt before matching a positive record. Reading the current sample
 or projection inputs can change a nested obligation or assumption.
@@ -1316,6 +1322,46 @@ job rechecks the binding digest and passes through the original
 preparation, root and scheduler policy checks, admission and cleanup.
 A saved selection conveys no lease, budget renewal or permission to
 run a model. See [worker setup](HANDOFF.md#reuse-an-approved-validation-binding-after-a-restart).
+
+## Read complete span evidence
+
+For LIR-13, LIR-14 and LIR-23, [span evidence](../span_evidence.py) keeps
+the 240-character display field in Parquet. Its [repair record](../repair_report.py)
+carries the complete normalized decoder text and a truncation flag.
+[Agreement](../span_agreement.py) and the [exchange reader](../span_cache_exchange.py)
+use that full observation. If decoding fails, a decoded-input run records an
+unattempted compiler slot. Explicit source mode still compiles the supplied
+source. Neither path can fill missing decoder text with the input.
+
+The compact codec view contains the first six formulas, every argument of
+each and a count of omitted formulas. The diagnostic Lake check requires a
+complete, renderable list and an available check budget. The evidence
+publisher records the exact span for each check. Two spans may yield the
+same Lean text and only one may have been checked. Keep those observations
+separate. A successful fingerprint fixture conveys no legal authority.
+
+## Check complete Lake fixtures
+
+For LIR-13 and LIR-14, the [Lake probe](../lake_probe.py) checks a batch
+only when every submitted rule can be rendered within the byte limit.
+The [statute and term renderer](../lean_units.py) keeps complete source
+bytes for the selected entries. An entry limit leaves an explicit list
+of omitted IDs. The [span cache](../span_cache.py) records that overflow
+and withholds the check. A later complete request can use the same text
+and still needs a check. Entries skipped by the term budget also remain
+eligible for a later pass.
+
+The probe screens the fixture text conservatively before dispatch. The
+build result uses the entire output and an exact target name. Only the log
+excerpt is shortened. Preserve the full generated text when comparing an
+autoencoder response with a source fragment. A trailing exception can
+change the comparison.
+
+The indexed span status and the seal flag must agree before exporting a
+checkpoint. Census completion writes both together and clears the completed
+claim. Reopen a saved database and compare the Parquet and database views
+when checking progress across agents. A span seal records the compiler
+result. Legal review and the kernel evidence below are separate decisions.
 
 ## Current Lean verifier profile
 

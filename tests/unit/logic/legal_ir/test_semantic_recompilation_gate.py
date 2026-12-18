@@ -744,6 +744,54 @@ def test_roundtrip_l2_overflow_ids_separate_full_original_requests_and_legacy_su
     assert len({cycle.l2_result.request_cid for cycle in cycles}) == len(requests)
 
 
+@pytest.mark.parametrize("with_request", [False, True], ids=["receipt-only", "selected-request"])
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        pytest.param("false_count", "roundtrip execution profile changed", id="false-count"),
+        pytest.param("float_count", "roundtrip execution profile changed", id="float-count"),
+        pytest.param("stage_object", "completed_stages must be an array", id="stage-object"),
+    ],
+)
+def test_saved_roundtrip_cid_does_not_normalize_wrong_field_types(with_request, field, message):
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError
+
+    request = measured_parity_compiler_request(
+        "Agency shall publish notice.", request_id="wire-type-identity", atom_vocabulary=_vocabulary(),
+    )
+    cycle = CanonicalSemanticRoundTrip().run(request)
+    assert cycle.status is OperationStatus.SUCCESS
+    wire = cycle.to_dict()
+    if field == "stage_object":
+        stages = dict.fromkeys(wire["completed_stages"])
+        with pytest.raises(CanonicalContractError, match=message):
+            replace(cycle, completed_stages=stages)
+        wire["completed_stages"] = stages
+    else:
+        wire["model_call_count"] = False if field == "false_count" else 0.0
+    assert wire["result_cid"] == cycle.result_cid
+
+    with pytest.raises(CanonicalContractError, match=message):
+        CanonicalSemanticRoundTripResult.from_dict(wire, expected_request=request if with_request else None)
+
+
+def test_saved_roundtrip_preserves_valid_types_and_recompilation_receipt():
+    request = measured_parity_compiler_request(
+        "Agency shall publish notice.", request_id="wire-type-control", atom_vocabulary=_vocabulary(),
+    )
+    cycle = CanonicalSemanticRoundTrip().run(request)
+    wire = cycle.to_dict()
+    assert type(wire["model_call_count"]) is int and wire["model_call_count"] == 0
+    assert type(wire["completed_stages"]) is list
+    restored = CanonicalSemanticRoundTripResult.from_dict(wire, expected_request=request)
+    assert restored == cycle and restored.to_dict() == wire
+
+    original_gate = evaluate_semantic_recompilation_gate(cycle)
+    restored_gate = evaluate_semantic_recompilation_gate(restored)
+    assert restored_gate.admitted and restored_gate.receipt == original_gate.receipt
+    assert restored_gate.receipt.recompilation_cid == cycle.result_cid
+
+
 @pytest.mark.parametrize("case", ["matching", "provenance", "component_trace"])
 def test_saved_l2_internal_consistency_without_independent_request(case):
     from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError

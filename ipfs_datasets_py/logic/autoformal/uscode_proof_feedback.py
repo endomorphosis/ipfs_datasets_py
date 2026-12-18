@@ -285,18 +285,24 @@ def _flip(term, kind):
     return pairs.lean_term(other)
 
 
-def _check_negative(probe, receipt, recipe, bootstrap):
+def _check_negative(probe, receipt, recipe, bootstrap, *, result):
     """Infrastructure failures and inconclusive diagnostics are not rejections."""
+    diagnostics = receipt.diagnostics
     return (not probe.source_agrees and not receipt.accepted
+            and isinstance(result, lean.TheoremResult)
+            and result.status is lean.ResultStatus.ERROR
+            and not result.exceeded_bounds
+            and result.witness.get("receipt_id") == receipt.receipt_id
+            and result.diagnostics == diagnostics and len(diagnostics) == 1
+            and result.reason == diagnostics[0]
             and receipt.native_identity_checked_after_compile
             and receipt.toolchain.to_dict() == bootstrap.toolchain.to_dict()
             and receipt.native_identity is not None
             and receipt.native_identity.observation_kind == "bounded_native_version_probe"
             and receipt.expected_proposition == probe.statement and receipt.theorem_name == NAME
             and receipt.submitted_source == probe.generate(STRATEGIES[recipe])
-            and any("lean reported error diagnostics:" in s and
-                    ("Type mismatch" in s or "Tactic `rfl` failed" in s)
-                    for s in receipt.diagnostics))
+            and diagnostics[0].startswith("lean reported error diagnostics: ")
+            and ("Type mismatch" in diagnostics[0] or "Tactic `rfl` failed" in diagnostics[0]))
 
 
 def _save_raw(probe, backend, *, path, recipe, bootstrap):
@@ -304,7 +310,8 @@ def _save_raw(probe, backend, *, path, recipe, bootstrap):
     path.write_bytes(wire(outcome.to_dict()))
     return {"receipt_file_sha256": file_sha(path), "term": probe.term, "recipe": recipe,
             "fidelity_mismatch": not probe.source_agrees,
-            "native_rejection": _check_negative(probe, outcome.receipt, recipe, bootstrap),
+            "native_rejection": _check_negative(probe, outcome.receipt, recipe, bootstrap,
+                                                result=outcome.result),
             "accepted": outcome.receipt.accepted, "reward": 0}
 
 
@@ -450,9 +457,10 @@ def _replay_slots(evidence, summary, rows, forecast, manifest_sha256):
             rejected = problem(row, _flip(guess["term"], kind), cohort_sha256=manifest_sha256)
             raw = _pinned(folder/(kind+".json"), control["receipt_file_sha256"])
             receipt = lean.LeanKernelReceipt.from_dict(raw["receipt"])
+            result = lean.TheoremResult.from_dict(raw["result"])
             require(control["term"] == rejected.term and control["reward"] == 0
                     and control["recipe"] == "product" and control["native_rejection"] is True
-                    and _check_negative(rejected, receipt, "product", bootstrap),
+                    and _check_negative(rejected, receipt, "product", bootstrap, result=result),
                     "control rejection not established")
             negatives.append(rejected.term)
         observations.append((row, {k: v.score for k, v in rewards.items()}, negatives))
@@ -796,7 +804,8 @@ def evaluate_frozen(directory, *, out, fitted, fitted_sha256, lake_executable, t
                     status = "accepted"
                 else:
                     require(not rec.accepted, "unexpected acceptance for unmatched term")
-                    status = "rejected" if _check_negative(prob, rec, name, bootstrap) else "unresolved"
+                    status = ("rejected" if _check_negative(prob, rec, name, bootstrap, result=outcome.result)
+                              else "unresolved")
                 item["receipts"][name] = {"status": status, "sha256": file_sha(path)}
                 counts["native:"+status] += 1
         (folder/"proofs.json").write_bytes(wire(records))

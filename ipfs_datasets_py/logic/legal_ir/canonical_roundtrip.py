@@ -515,6 +515,7 @@ class CanonicalSemanticRoundTripResult:
         if (
             value["source_withheld"] is not True
             or value["fallback_used"] is not False
+            or type(value["model_call_count"]) is not int
             or value["model_call_count"] != 0
             or value["model_receipt_cids"] != []
         ):
@@ -538,7 +539,7 @@ class CanonicalSemanticRoundTripResult:
             source_cid=value["source_cid"],  # type: ignore[arg-type]
             policy_cid=value["policy_cid"],  # type: ignore[arg-type]
             terminal_stage=value["terminal_stage"],  # type: ignore[arg-type]
-            completed_stages=tuple(value["completed_stages"]),  # type: ignore[arg-type]
+            completed_stages=value["completed_stages"],  # type: ignore[arg-type]
             l1_result=(
                 None
                 if stage_results["l1"] is None

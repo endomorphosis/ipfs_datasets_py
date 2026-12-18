@@ -845,6 +845,9 @@ class LegalProofRecord:
                     artifact, receipt, by_digest[receipt.digest], jurisdiction=self.jurisdiction,
                     retain_archived_profile=True,
                 )
+        # Proof replay can run while a caller still owns nested record data.
+        # Return the live record only if its envelope still matches the CID.
+        self._checked_envelope()
         return self
 
     @classmethod

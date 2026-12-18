@@ -283,6 +283,28 @@ def test_reviewed_zero_steps_preserve_seeded_state_without_claiming_training(
     assert checkpoint["progress"]["optimizer_state_retained"] is False
 
 
+def test_reviewed_restore_rejects_zero_step_checkpoint_with_a_changed_weight(
+        reviewed_fixture_owner, reviewed_case, tmp_path):
+    args, inputs = _reviewed_case_arguments(reviewed_fixture_owner, reviewed_case)
+    checkpoint = retrieval.train_reviewed_retriever(*args, **inputs, steps=0, joint_dimension=8)["checkpoint"]
+    path = tmp_path / "original.json"
+    digest = retrieval.save_checkpoint(checkpoint, path)
+    assert retrieval.load_checkpoint(path, expected_sha256=digest) == checkpoint
+
+    contradictory = copy.deepcopy(checkpoint)
+    weight = contradictory["model_state"]["source.weight"][0]
+    weight[0] = 0.5 if weight[0] != 0.5 else -0.5
+    assert contradictory["progress"]["optimizer_steps"] == 0
+    assert contradictory["initial_model_state_sha256"] != retrieval.checkpoint_digest(
+        contradictory["model_state"])
+    # A valid byte digest authenticates these bytes, including their contradiction.
+    raw = retrieval._raw(contradictory) + b"\n"
+    bad_path = tmp_path / "contradictory.json"
+    bad_path.write_bytes(raw)
+    with pytest.raises(ValueError, match="zero-step reviewed checkpoint"):
+        retrieval.load_checkpoint(bad_path, expected_sha256=hashlib.sha256(raw).hexdigest())
+
+
 @pytest.mark.parametrize("damage", ["missing_pair_review", "missing_current_endpoint", "preparation_pin", "bare_ready_flags"])
 def test_reviewed_training_denies_unreplayed_inputs_before_model_or_optimizer(
         reviewed_fixture_owner, reviewed_case, monkeypatch, damage):

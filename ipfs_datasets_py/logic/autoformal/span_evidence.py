@@ -121,28 +121,11 @@ def _disposition(formulas: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _lean_source(formulas: Sequence[Mapping[str, Any]]) -> str:
-    from .lake_probe import pattern_from_fixture, pattern_from_rule, render_fixture, render_norm
+    """Render every stored formula. An incomplete list is an empty source."""
 
-    parts: list[str] = []
-    for formula in list(formulas)[:4]:
-        if not isinstance(formula, Mapping):
-            continue
-        arguments = [str(part) for part in formula.get("arguments") or []]
-        actor = next((part.split(":", 1)[1] for part in arguments if part.startswith("actor:")), "")
-        scope = next((part.split(":", 1)[1] for part in arguments if part.startswith("scope:")), "")
-        rule = {
-            "action": str(formula.get("predicate") or ""),
-            "actor": actor,
-            "modality": str(formula.get("op") or ""),
-            "object": scope,
-        }
-        duty = pattern_from_rule(rule)
-        fixture = pattern_from_fixture(rule)
-        if duty is not None:
-            parts.append(render_norm(duty, suffix=str(len(parts))))
-        elif fixture is not None:
-            parts.append(render_fixture(fixture, suffix=str(len(parts))))
-    return "\n".join(parts)
+    from .lake_probe import stored_formula_source
+
+    return stored_formula_source(formulas)
 
 
 def _with_citations(formulas: list[dict[str, Any]], citations: Sequence[str]) -> list[dict[str, Any]]:
@@ -151,7 +134,7 @@ def _with_citations(formulas: list[dict[str, Any]], citations: Sequence[str]) ->
     present = {str(item.get("predicate") or "") for item in formulas}
     rows = list(formulas)
     for symbol in citations:
-        if symbol in present or len(rows) >= 8:
+        if symbol in present:
             continue
         extra = formula_evidence(
             {"formulas": [{"arguments": [], "op": "Frame", "predicate": symbol, "role": "citation"}]}
@@ -160,7 +143,7 @@ def _with_citations(formulas: list[dict[str, Any]], citations: Sequence[str]) ->
             continue
         rows.append(extra[0])
         present.add(symbol)
-    return rows[:8]
+    return rows
 
 
 def _auto_block(
@@ -174,7 +157,10 @@ def _auto_block(
         "cosine_similarity": captured.get("cosine_similarity"),
         "cross_entropy_loss": captured.get("cross_entropy_loss"),
         "decoded_text": decoded[:240],
-        "formulas": [dict(item) for item in formulas[:8]],
+        "decoded_text_measured": decoded,
+        "decoded_truncated": len(decoded) > 240,
+        "formulas_omitted": captured.get("formulas_omitted", 0),
+        "formulas": [dict(item) for item in formulas],
         "ir_compression_loss": captured.get("ir_compression_loss"),
         "ir_compression_ratio": captured.get("ir_compression_ratio"),
         "reconstruction_loss": captured.get("reconstruction_loss"),
@@ -195,7 +181,7 @@ def _success_repair(
     return {
         "admitted": False,
         "autoencoder": _auto_block(captured, formulas, decoded, structural),
-        "citations": list(citations)[:8],
+        "citations": list(citations),
         "compiler": {
             "decompiled": str(compiled.get("decompiled") or "")[:240],
             "fields": _strings(compiled.get("fields"), limit=8),
@@ -255,13 +241,14 @@ def generate_span_evidence(
     dataset_id: str = DATASET_ID,
     repository_id: str = DEFAULT_REPOSITORY_ID,
     compiler_input_mode: str = "decoded",
+    on_lake_result: Callable[[str, str, Mapping[str, Any]], None] | None = None,
 ) -> list[dict[str, Any]]:
     """Census each span and project one evidence row. Does not open the span cache."""
 
     if compiler_input_mode not in {"decoded", "source"}:
         raise SpanEvidenceError("compiler_input_mode must be decoded or source")
     from .repair_report import formula_evidence, repair_report
-    from .span_agreement import annotate_compiled_batch, decide_span, result_alignment
+    from .span_agreement import annotate_compiled_batch, measured_decode
 
     if capture is None:
         from .repair_report import codec_capture
@@ -293,18 +280,30 @@ def generate_span_evidence(
             continue
         legal_id = str(span.get("legal_id") or "")
         captured = dict(capture(text) or {})
-        decoded = " ".join(str(captured.get("decoded_text") or text).split())
-        compiler_input = text if compiler_input_mode == "source" else (decoded or text)
-        compiled = dict(compile_one(session, compiler_input, span_id) or {})
+        decoded = " ".join(measured_decode(captured).split())
+        compiler_input = text if compiler_input_mode == "source" else decoded
+        if compiler_input:
+            compiled = dict(compile_one(session, compiler_input, span_id) or {})
+        else:
+            compiled = {"compiler_status": "not_run_missing_decode", "reason": "missing_decoded_text"}
         status = str(compiled.get("compiler_status") or compiled.get("status") or "")
         agrees = status in {"compiled", "roundtrip_ok"}
         rule = compiled.get("rule") if isinstance(compiled.get("rule"), Mapping) else {}
         fields = _strings(compiled.get("fields"), limit=8)
         reason = "" if agrees else str(compiled.get("reason") or "compiler_abstain")
-        citations = _strings([*list(captured.get("citations") or []), *bluebook_symbols(text)], limit=8)
+        raw_citations = [*list(captured.get("citations") or []), *bluebook_symbols(text)]
+        citations = _strings(raw_citations, limit=len(raw_citations) or 1)
         formulas = _with_citations(formula_evidence(captured), citations)
+        formulas_omitted = captured.get("formulas_omitted", 0)
+        if type(formulas_omitted) is not int or formulas_omitted < 0:
+            formulas_omitted = None
         structural = " ".join(str(captured.get("structural") or "").split())
-        enriched = {**captured, "citations": citations, "formulas": formulas}
+        enriched = {
+            **captured,
+            "citations": citations,
+            "formulas": formulas,
+            "formulas_omitted": formulas_omitted,
+        }
         compiled_view = {
             "compiler_status": status,
             "decompiled": str(compiled.get("decompiled") or ""),
@@ -317,8 +316,8 @@ def generate_span_evidence(
         else:
             repair = repair_report(compiler=compiled_view, autoencoder=enriched)
             autoencoder = dict(repair.get("autoencoder") or {})
-            autoencoder["formulas"] = [dict(item) for item in formulas[:8]]
-            repair = {**repair, "autoencoder": autoencoder, "citations": citations[:8]}
+            autoencoder["formulas"] = [dict(item) for item in formulas]
+            repair = {**repair, "autoencoder": autoencoder, "citations": list(citations)}
         prepared.append(
             {
                 "agrees": agrees,
@@ -329,6 +328,7 @@ def generate_span_evidence(
                 "decompiled": str(compiled.get("decompiled") or ""),
                 "ir_compression_loss": captured.get("ir_compression_loss"),
                 "legal_id": legal_id,
+                "formulas_omitted": formulas_omitted,
                 "reason": reason,
                 "reconstruction_loss": captured.get("reconstruction_loss"),
                 "repair": repair,
@@ -338,28 +338,10 @@ def generate_span_evidence(
                 "text": text,
             }
         )
-    annotated = annotate_compiled_batch(prepared, lake_check=lake_check, lake_limit=lake_limit)
-    remaining = max(0, int(lake_successes))
-    check = lake_check
-    if check is None and remaining:
-        from .lake_probe import lake_check as default_lake_check
-
-        check = default_lake_check
-    if check is not None and remaining:
-        revised: list[dict[str, Any]] = []
-        for item in annotated:
-            if remaining <= 0 or item.get("agrees") is not True:
-                revised.append(item)
-                continue
-            formulas = list(((item.get("repair") or {}).get("autoencoder") or {}).get("formulas") or [])
-            source = _lean_source(formulas)
-            if not source:
-                revised.append(decide_span(item, lake_ok=False))
-                continue
-            receipt = dict(check(source) or {})
-            revised.append(decide_span(item, lake_ok=receipt.get("lake_ok") is True))
-            remaining -= 1
-        annotated = revised
+    annotated = annotate_compiled_batch(
+        prepared, lake_check=lake_check, lake_limit=lake_limit,
+        lake_successes=lake_successes, on_lake_result=on_lake_result,
+    )
     rows = [
         _project_row(
             item,
@@ -386,7 +368,8 @@ def _project_row(
     autoencoder = dict(repair.get("autoencoder") or {})
     compiler = dict(repair.get("compiler") or {})
     formulas = [dict(formula) for formula in autoencoder.get("formulas") or [] if isinstance(formula, Mapping)]
-    citations = _strings(repair.get("citations"), limit=8)
+    stored_citations = list(repair.get("citations") or [])
+    citations = _strings(stored_citations, limit=len(stored_citations) or 1)
     alignment = result_alignment(item)
     census = dict(item.get("census") or {})
     agrees = item.get("agrees") is True

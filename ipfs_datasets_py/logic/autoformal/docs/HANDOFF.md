@@ -1,5 +1,76 @@
 # Current handoff
 
+## Keep decoder evidence and Lake observations attached to their spans
+
+In LIR-13, LIR-14 and LIR-23 the census now reads the full measured
+decode after Parquet export. A missing output remains visible. A truncated
+preview alone cannot justify agreement. An ambiguous actor, incomplete
+formula list, missing render or inconsistent build result precludes
+success. Each observation identifies the exact attempted span even when
+other spans compiled to the same fixture text.
+
+The local software suite passed 303 cases, including all 39 controls that
+previously failed across four checks. One installed Lake test was excluded.
+The Lake responses in these tests were supplied fixtures. No model training,
+new proof, review or statutory admission is claimed. Preserve archived
+records and regenerate incomplete observations from the pinned inputs before reuse.
+
+## Keep reviewed source uses distinct and bind their exact report bytes
+
+LIR-06 and LIR-07. A nested U.S. Code address written entirely in the
+section and the equivalent spelling with its last label in the
+subsection field now identify the same logical source occurrence.
+The use tracker keeps the signed identities unchanged. Distinct
+nested positions and source selectors still survive as separate uses.
+
+The parent occurrence adapter now carries the SHA-256-verified report
+bytes through parsing, CID generation, and byte accounting. A later
+replacement of a caller's report entry cannot attach different bytes
+to the original raw digest even when the canonical report matches.
+
+The V2 and V3 review fixtures exercise both accepted distinct uses
+and rejected aliases. The parent occurrence regression compares
+raw digests, raw CIDs, and lengths through the public build.
+Actual Title 10 interpretation and permitted uses still require
+independent review.
+
+
+## Check the full Lake input and persist the completed span state
+
+LIR-13 and LIR-14 now [reject incomplete fixture batches](ARCHITECTURE.md#check-complete-lake-fixtures).
+A rule that cannot be rendered blocks the batch. Oversized units keep
+their source intact for diagnosis. A later run can check a unit that was
+deferred. The family comparison keeps the complete decoder response and
+recognizes a duration supplied by the compiler. The unanchored “until
+Monday” fixture still abstains.
+
+On DuckDB 1.4.3 an indexed status could remain pending, claimed, unsealed
+or gap after the seal flag became true. New writes update both fields in
+one statement. Previously exported observations retain their original
+bytes. Replay from the original source before relying on a conflicting row.
+
+The earlier 301 software checks covered reopen, Parquet export,
+advisory resume and worker claim tests. All 93 selected checks also passed
+after the independent benchmark and wire changes. Two installed Lake cases were
+excluded. The software results confer no statutory or proof authority.
+
+## Check the physical source of a restored dated response
+
+The [position check](guides/uscode_source_coordinates.md#score-the-exact-position-of-a-dated-response)
+connects the 349 conditional Lean cases to the existing U.S. Code index.
+Each worker can replay all three saved lookup pages offline. All 16
+[companion files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/08d6522ba3f5ca03803a5b77fa25570ade26bfc9/experiments/20261218-ipfs-uscode-dated-origins-v1)
+passed anonymous readback. The replay checked 2,792 global and scoped
+outcomes and six identical-word substitutions. A wrong index digest
+was refused. The substitutions lost 886 characters of location credit
+despite zero wording errors.
+
+The integrated comparison at `123c24c1caa2ac2986e075d30544b488268d8dfb`
+passed 4,682 distinct local tests. The ordinary suite covered 4,263
+and the native suite covered 1,493 with 1,074 in common. This observation
+reuses earlier proof and model outputs. The 928 unresolved questions,
+independent interpretation review and held-out evaluation remain open.
+
 ## Reopen a consistent set of proof records
 
 The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) now
@@ -7991,6 +8062,17 @@ entity data are still required before signing a real release crosswalk.
 [Retained documentary bundle](https://github.com/endomorphosis/lift_coding/tree/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank)
 
 
+The additive 2024 documentary bank covers all six retained occurrences.
+It binds physical rows 34, 35, 36, 1525, and 1570 in the original
+1,649-span report. Row 36 supplies the previously separate §101(b)(3)
+source, and the earlier rows match their retained bytes. The unsigned
+crosswalk SHA-256 is
+`0e049a79ff92e342e77a433525c6952ea2595eb833afd944e900c6f3fd94db0b`.
+All six requests await independent signed source and context review,
+including the governing interpretation and directed definition-use
+links. Training and evaluation masks are zero.
+
+
 ### Prepare the physical span crosswalk before review signatures
 
 `prepare_physical_span_crosswalk_v4` takes an explicitly selected,
@@ -10955,3 +11037,49 @@ strict V2 metadata intake and replayed all three oversized coordinate
 joins against the original 1,206 physical rows. The published Hub law
 revision still uses its original metadata. Statutory review and corpus
 admission remain pending.
+
+
+### Pin the proposed wire replacement before staging
+
+The US Code staging planner now regenerates the retained-wire proposal from
+its pinned parent controls and Parquet bytes. It binds the eight exact
+control files to the explicit immutable base and non-production branch.
+The real 119-102 dry run verified the eight files and the official immutable
+tree matched 1,819 retained data, routing and lineage descriptors. Remote
+staging and human approval remain pending.
+
+### Refuse malformed round-trip evidence in the external benchmark
+
+A supplied decompiler alias with a non-text value now conflicts with the
+valid reconstructed text, including falsy values such as zero and false.
+Missing, null and empty-text aliases retain their existing behavior.
+Blocked predictions remain in the evaluation denominator.
+
+### Retain unrepresented source operators
+
+The flat compiler reports recognized deontic cues without a parsed
+operator or qualifier. It withholds rules derived from a quoted modal
+and exposes the original character range in strict and partial results.
+The parser maps normalized whitespace and protected abbreviations back
+to the original source, including repeated sentences and CRLF lines.
+
+### Recheck preserved proof and checkpoint evidence
+
+A bound proof-cache record rechecks its content envelope after replay
+before returning the record to its caller. A reviewed checkpoint
+reporting zero optimizer steps must match the verified seeded weights.
+Qualification exercised local proof-cache fixtures and reviewed
+retrieval fixtures with fictional signatures.
+
+### Preserve exact round-trip and Lean feedback evidence
+
+Saved canonical round trips require an integer zero model-call count
+and a sequence of completed stages. Boolean, floating-point and
+object-shaped values are refused during decoding. Reopening a valid
+round trip preserves its result CID and recompilation receipt.
+
+The USLM proof feedback path now checks the typed result, receipt and
+diagnostic together before counting a changed term as a Lean rejection.
+Runs that exceed the aggregate deadline or output allowance cannot
+provide a negative training example. The existing proof length reward
+compares checked proof bodies for the same obligation.

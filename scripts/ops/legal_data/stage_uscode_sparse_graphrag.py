@@ -39,7 +39,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -55,11 +55,15 @@ from ipfs_datasets_py.processors.legal_data.uscode_hf_release import (  # noqa: 
     DEFAULT_DATASET_REPO_ID,
     DEFAULT_SOURCE_REVISION,
     MANIFEST_FILENAME,
+    WIRE_REISSUE_CONTROL_PATHS,
+    ReleaseArtifact,
     UscodeHFReleaseError,
     UscodeHuggingFaceRelease,
     build_uscode_hf_release,
     fixture_family_rows,
     fixture_legacy_files,
+    prepare_uscode_wire_metadata_reissue,
+    read_retained_uscode_artifact,
     validate_uscode_hf_release,
 )
 from ipfs_datasets_py.processors.legal_data.uscode_release_schema import (  # noqa: E402
@@ -78,6 +82,7 @@ CODE_VERSION: Final = "1"
 
 STAGE_PLAN_SCHEMA: Final = "ipfs_datasets_py/uscode-sparse-graphrag-stage-plan@1"
 DRY_RUN_RECEIPT_SCHEMA: Final = "ipfs_datasets_py/uscode-sparse-graphrag-stage-receipt@1"
+WIRE_REISSUE_STAGE_PROFILE: Final = "retained-wire-metadata-reissue/v1"
 
 DEFAULT_DATASET_REPO: Final = DEFAULT_DATASET_REPO_ID
 # Public production pin — staging branch must not equal this without a seal.
@@ -365,8 +370,7 @@ def build_fixture_candidate() -> UscodeHuggingFaceRelease:
     return release
 
 
-def _planned_artifact(release: UscodeHuggingFaceRelease, relative_path: str) -> dict[str, Any]:
-    art = release.artifact(relative_path)
+def _planned_artifact(art: ReleaseArtifact) -> dict[str, Any]:
     return {
         "content_cid": art.content_cid,
         "family": art.family,
@@ -416,53 +420,96 @@ def plan_stage_from_release(
     )
     base = require_immutable_revision(base_revision, name="base_revision")
 
-    artifacts = [
-        _planned_artifact(release, item.relative_path) for item in release.artifacts
-    ]
-    operations = _assert_operations_add_only(
-        [item["operation"] for item in artifacts]
+    return _build_stage_plan(
+        artifacts=[_planned_artifact(item) for item in release.artifacts],
+        dataset_id=dataset_id, branch=branch, base=base, package_version=package_version,
+        manifest_digest=release.manifest_digest, release_root_cid=release.release_root_cid,
+        release_point=release.release_point, release_profile=release.release_profile,
+        source_revision=release.source_revision, publication_seal=publication_seal, dry_run=dry_run,
     )
-    upload_bytes = sum(int(item["size_bytes"]) for item in artifacts)
 
-    # Binding payload for plan_digest (no secrets, no absolute paths).
+
+def plan_stage_from_wire_reissue(
+    parent_controls: Mapping[str, bytes],
+    replacement_controls: Mapping[str, bytes],
+    *,
+    expected_manifest_sha256: str,
+    expected_readme_sha256: str,
+    load_parquet: Callable[[str], bytes],
+    base_revision: str,
+    staging_branch: str,
+) -> dict[str, Any]:
+    """Reproduce and plan exactly the eight wire replacements on a staging branch."""
+    base = require_immutable_revision(base_revision, name="base_revision")
+    branch = assert_non_production_staging_branch(staging_branch, production_revision=base)
+    assert_non_production_staging_branch(branch)
+    parent = dict(parent_controls)
+    replacement = dict(replacement_controls)
+    if set(replacement) != set(WIRE_REISSUE_CONTROL_PATHS) or any(
+        type(raw) is not bytes or not raw for raw in replacement.values()
+    ):
+        raise StageUscodeError("exact replacement wire controls required")
+    expected = prepare_uscode_wire_metadata_reissue(
+        parent, expected_manifest_sha256=expected_manifest_sha256,
+        expected_readme_sha256=expected_readme_sha256, load_parquet=load_parquet,
+    )
+    if replacement != expected:
+        raise StageUscodeError("replacement controls differ from retained wire reissue replay")
+
+    manifest = json.loads(expected[MANIFEST_FILENAME])
+    dataset = _normalize_dataset_id(manifest["dataset_repo_id"], label="retained dataset")
+    descriptors = {row["relative_path"]: row for row in manifest["artifacts"]}
+    selected = []
+    for path in WIRE_REISSUE_CONTROL_PATHS:
+        descriptor = descriptors.get(path, {"media_type": "application/json", "family": "manifest",
+                                           "schema_id": manifest["schema_version"]})
+        selected.append(_planned_artifact(ReleaseArtifact(
+            relative_path=path, content=expected[path], media_type=descriptor["media_type"],
+            family=descriptor["family"], schema_id=descriptor["schema_id"],
+        )))
+    retained = [row for row in manifest["artifacts"] if row["relative_path"] not in expected]
+    reissue = {
+        "parent_manifest_sha256": hashlib.sha256(parent[MANIFEST_FILENAME]).hexdigest(),
+        "observed_parent_readme_sha256": hashlib.sha256(parent["README.md"]).hexdigest(),
+        "replacement_manifest_sha256": hashlib.sha256(expected[MANIFEST_FILENAME]).hexdigest(),
+        "retained_descriptor_sha256": hashlib.sha256(canonical_json_bytes(retained)).hexdigest(),
+        "retained_descriptor_count": len(retained),
+    }
+    return _build_stage_plan(
+        artifacts=selected, dataset_id=dataset, branch=branch, base=base,
+        package_version=manifest["package_version"], manifest_digest=manifest["manifest_digest"],
+        release_root_cid=manifest["release_root_cid"], release_point=manifest["release_point"],
+        release_profile=manifest["release_profile"], source_revision=manifest["source_revision"],
+        publication_seal=None, dry_run=True, wire_reissue=reissue,
+    )
+
+
+def _stage_plan_digests(plan: Mapping[str, Any]) -> tuple[str, str]:
+    artifacts = plan["artifacts"]
+    diff_fields = ("relative_path", "sha256", "size_bytes")
+    diff = {
+        **{key: plan[key] for key in ("base_revision", "release_root_cid", "staging_branch", "target_repo")},
+        "artifacts": [{key: item[key] for key in diff_fields} for item in artifacts],
+    }
+    if "wire_reissue" in plan:
+        diff["stage_profile"] = plan["stage_profile"]
+        diff["wire_reissue"] = plan["wire_reissue"]
     binding = {
-        "artifacts": [
-            {
-                "relative_path": a["relative_path"],
-                "sha256": a["sha256"],
-                "size_bytes": a["size_bytes"],
-                "content_cid": a["content_cid"],
-                "operation": a["operation"],
-            }
-            for a in artifacts
-        ],
-        "base_revision": base,
-        "dataset_id": dataset_id,
+        **diff,
+        **{key: plan[key] for key in ("dataset_id", "manifest_digest", "package_version", "schema")},
+        "artifacts": [{key: item[key] for key in (*diff_fields, "content_cid", "operation")} for item in artifacts],
         "legacy_files_deleted": False,
-        "manifest_digest": release.manifest_digest,
-        "package_version": package_version,
-        "release_root_cid": release.release_root_cid,
-        "schema": STAGE_PLAN_SCHEMA,
-        "staging_branch": branch,
-        "target_repo": dataset_id,
     }
-    plan_digest = hashlib.sha256(canonical_json_bytes(binding)).hexdigest()
-    staged_diff = {
-        "artifacts": [
-            {
-                "relative_path": a["relative_path"],
-                "sha256": a["sha256"],
-                "size_bytes": a["size_bytes"],
-            }
-            for a in artifacts
-        ],
-        "base_revision": base,
-        "release_root_cid": release.release_root_cid,
-        "staging_branch": branch,
-        "target_repo": dataset_id,
-    }
-    staged_diff_digest = hashlib.sha256(canonical_json_bytes(staged_diff)).hexdigest()
+    return (hashlib.sha256(canonical_json_bytes(binding)).hexdigest(),
+            hashlib.sha256(canonical_json_bytes(diff)).hexdigest())
 
+
+def _build_stage_plan(
+    *, artifacts, dataset_id, branch, base, package_version, manifest_digest,
+    release_root_cid, release_point, release_profile, source_revision,
+    publication_seal, dry_run, wire_reissue=None,
+) -> dict[str, Any]:
+    operations = _assert_operations_add_only([item["operation"] for item in artifacts])
     plan: dict[str, Any] = {
         "acceptance": {
             "add_only": True,
@@ -483,30 +530,31 @@ def plan_stage_from_release(
         "forbidden_operations": sorted(FORBIDDEN_OPERATIONS),
         "goal_id": GOAL_ID,
         "legacy_files_deleted": False,
-        "manifest_digest": release.manifest_digest,
+        "manifest_digest": manifest_digest,
         "manifest_path": MANIFEST_FILENAME,
         "operations": list(operations),
         "package_version": package_version,
-        "plan_digest": plan_digest,
         "producer": PRODUCER,
         "production_revision": PRODUCTION_REVISION,
         "program_id": PROGRAM_ID,
         "publication_seal": publication_seal,
-        "release_point": release.release_point,
-        "release_profile": release.release_profile,
-        "release_root_cid": release.release_root_cid,
+        "release_point": release_point,
+        "release_profile": release_profile,
+        "release_root_cid": release_root_cid,
         "schema": STAGE_PLAN_SCHEMA,
-        "source_revision": release.source_revision,
-        "staged_diff_digest": staged_diff_digest,
+        "source_revision": source_revision,
         "staging_branch": branch,
         "task_id": TASK_ID,
         "target_repo": dataset_id,
-        "upload_bytes": upload_bytes,
+        "upload_bytes": sum(item["size_bytes"] for item in artifacts),
         "upload_file_count": len(artifacts),
         "visibility": "public",
         "visibility_change_allowed": False,
     }
-    reject_credentials_in_payload(plan, label="stage_plan")
+    if wire_reissue is not None:
+        plan["stage_profile"] = WIRE_REISSUE_STAGE_PROFILE
+        plan["wire_reissue"] = wire_reissue
+    plan["plan_digest"], plan["staged_diff_digest"] = _stage_plan_digests(plan)
     reject_identity_contamination(plan, label="stage_plan")
     assert_safe_stage_plan(plan)
     return plan
@@ -594,7 +642,35 @@ def assert_safe_stage_plan(plan: Mapping[str, Any]) -> None:
             # proven add-only above; still prefer an explicit ban list.
             pass
 
+    if "wire_reissue" in plan or "stage_profile" in plan:
+        _assert_safe_wire_reissue_plan(plan)
     reject_credentials_in_payload(plan, label="stage_plan")
+
+
+def _assert_safe_wire_reissue_plan(plan: Mapping[str, Any]) -> None:
+    if (plan.get("stage_profile") != WIRE_REISSUE_STAGE_PROFILE
+            or plan.get("dry_run") is not True or plan.get("publication_seal") is not None
+            or plan["dataset_id"] != plan["target_repo"]
+            or plan["operations"] != ["add_only_upload"]):
+        raise StageSafetyError("wire replacement requires the offline staging profile")
+    assert_non_production_staging_branch(plan["staging_branch"], production_revision=plan["base_revision"])
+    artifacts = plan["artifacts"]
+    by_path = {item["relative_path"]: item for item in artifacts}
+    if (len(artifacts) != len(WIRE_REISSUE_CONTROL_PATHS) or set(by_path) != set(WIRE_REISSUE_CONTROL_PATHS)
+            or plan["upload_file_count"] != len(artifacts)
+            or any(type(item.get("size_bytes")) is not int or item["size_bytes"] <= 0 for item in artifacts)
+            or plan["upload_bytes"] != sum(item["size_bytes"] for item in artifacts)):
+        raise StageSafetyError("wire replacement stage must select exactly eight control files")
+    reissue = plan.get("wire_reissue")
+    hash_fields = {"parent_manifest_sha256", "observed_parent_readme_sha256",
+                   "replacement_manifest_sha256", "retained_descriptor_sha256"}
+    if (not isinstance(reissue, Mapping) or set(reissue) != hash_fields | {"retained_descriptor_count"}
+            or any(not isinstance(reissue[key], str) or not _SHA256_RE.fullmatch(reissue[key]) for key in hash_fields)
+            or type(reissue["retained_descriptor_count"]) is not int or reissue["retained_descriptor_count"] < 1
+            or by_path[MANIFEST_FILENAME]["sha256"] != reissue["replacement_manifest_sha256"]):
+        raise StageSafetyError("wire replacement provenance differs")
+    if _stage_plan_digests(plan) != (plan["plan_digest"], plan.get("staged_diff_digest")):
+        raise StageSafetyError("wire replacement plan commitment differs")
 
 
 def build_fixture_stage_plan(
@@ -702,6 +778,15 @@ def build_dry_run_receipt(plan: Mapping[str, Any]) -> dict[str, Any]:
             "visibility_change_allowed": False,
         },
     }
+    if "wire_reissue" in plan:
+        receipt["admitted"] = False
+        receipt["stage_profile"] = plan["stage_profile"]
+        receipt["plan"] = json.loads(canonical_json_bytes(plan))
+        receipt["next_operator_actions"] = [
+            "Review the eight-file plan and pinned parent revision",
+            "Verify an immutable staged candidate through the remote viewer canary",
+            "Require a separate human publication seal for promotion",
+        ]
     reject_credentials_in_payload(receipt, label="dry_run_receipt")
     reject_identity_contamination(receipt, label="dry_run_receipt")
     return receipt
@@ -1011,7 +1096,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--base-revision",
-        default=DEFAULT_BASE_REVISION,
+        default=None,
         help=(
             "Immutable base revision the stage branch forks from "
             f"(default: {DEFAULT_BASE_REVISION})"
@@ -1055,7 +1140,37 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Override path to the sealed stage-plan fixture",
     )
+    parser.add_argument("--reissue-parent-controls", type=Path,
+                        help="Parent control directory for an offline retained wire staging plan")
+    parser.add_argument("--reissue-candidate-controls", type=Path,
+                        help="Existing eight replacement controls to replay")
+    parser.add_argument("--reissue-retained", type=Path, help="Exact parent Parquet directory")
+    parser.add_argument("--expected-parent-manifest-sha256")
+    parser.add_argument("--expected-observed-readme-sha256")
     return parser
+
+
+def _wire_reissue_receipt(args: argparse.Namespace) -> dict[str, Any]:
+    inputs = (args.reissue_parent_controls, args.reissue_candidate_controls, args.reissue_retained,
+              args.expected_parent_manifest_sha256, args.expected_observed_readme_sha256, args.base_revision)
+    if not all(inputs):
+        raise StageUscodeError("wire reissue requires both control directories, retained shards, both pins and an explicit base")
+    if args.authorize_mutation or args.publication_seal or args.fixture_only or args.check or args.write_fixture:
+        raise StageSafetyError("wire reissue is an offline staging plan")
+    assert_non_production_staging_branch(args.staging_branch)
+    retained = args.reissue_retained.resolve(strict=True)
+    parent = args.reissue_parent_controls.resolve(strict=True)
+    candidate = args.reissue_candidate_controls.resolve(strict=True)
+    controls = {path: read_retained_uscode_artifact(parent, path) for path in WIRE_REISSUE_CONTROL_PATHS}
+    proposed = {path: read_retained_uscode_artifact(candidate, path) for path in WIRE_REISSUE_CONTROL_PATHS}
+    plan = plan_stage_from_wire_reissue(
+        controls, proposed, expected_manifest_sha256=args.expected_parent_manifest_sha256,
+        expected_readme_sha256=args.expected_observed_readme_sha256, base_revision=args.base_revision,
+        staging_branch=args.staging_branch, load_parquet=lambda path: read_retained_uscode_artifact(retained, path),
+    )
+    if plan["target_repo"] != args.target_repo:
+        raise StageSafetyError("wire reissue target differs from the retained parent dataset")
+    return build_dry_run_receipt(plan)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1083,6 +1198,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         dry_run = True
 
     try:
+        if any((args.reissue_parent_controls, args.reissue_candidate_controls, args.reissue_retained,
+                args.expected_parent_manifest_sha256, args.expected_observed_readme_sha256)):
+            try:
+                receipt = _wire_reissue_receipt(args)
+                write_json(args.output, receipt)
+            except OSError as error:
+                raise StageUscodeError("unable to read retained controls or write the staging receipt") from error
+            return 0
+        args.base_revision = args.base_revision or DEFAULT_BASE_REVISION
         if args.write_fixture:
             if not args.fixture_only:
                 raise StageUscodeError("--write-fixture requires --fixture-only")
