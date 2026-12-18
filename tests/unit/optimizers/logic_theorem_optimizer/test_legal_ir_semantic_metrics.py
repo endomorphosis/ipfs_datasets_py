@@ -551,6 +551,45 @@ def test_retrieved_payload_metrics_keep_source_only_abstentions_in_matched_cohor
         owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options())
 
 
+
+@pytest.mark.parametrize("damage", [
+    "target", "control", "meaning", "fitted", "mode", "count", "bool-count", "split",
+    "partial", "retrieval-with-reason", "empty-reason", "target-alias", "no-guard",
+])
+def test_retrieved_payload_metrics_refuse_consistent_misreporting(damage):
+    owner, rankings, references, candidates, options = _retrieved_payload_case_with_query_rows()
+    for producer in rankings.values():
+        row = producer["rows"][0]
+        if damage == "target":
+            producer["query_target_payload_accessed"] = True
+        elif damage == "control":
+            producer["controlling_authority_selected"] = True
+        elif damage == "meaning":
+            producer["semantic_correctness_verified"] = True
+        elif damage == "fitted":
+            producer["training_executed"] = True
+        elif damage == "mode":
+            producer["model_forward_executed"] = True
+        elif damage == "count":
+            producer.update(retrieved_count=1, abstention_count=1)
+        elif damage == "bool-count":
+            producer.update(retrieved_count=2, abstention_count=False)
+        elif damage == "split":
+            row["source_split"] = "train"
+        elif damage == "partial":
+            row.pop("query_vector_sha256")
+        elif damage == "retrieval-with-reason":
+            row["abstention_reasons"] = ["insufficient_permitted_training_examples"]
+        elif damage == "empty-reason":
+            row.update(status="abstained", retrieved_ids=[], retrieved_endpoint_refs=[], abstention_reasons=[])
+        elif damage == "target-alias":
+            producer["target_access"] = 0
+        elif damage == "no-guard":
+            producer["query_split_guard_verified"] = False
+    with pytest.raises(ValueError):
+        owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options())
+
+
 def test_retrieved_complete_payloads_bind_frozen_rankings_and_separate_local_matches_from_legal_relevance():
     owner,rankings,references,candidates,options=_retrieved_payload_case()
     report=owner.evaluate_complete_norm_retrieval_rankings(rankings,references,candidates,**options())

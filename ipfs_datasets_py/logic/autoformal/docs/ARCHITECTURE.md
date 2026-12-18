@@ -169,6 +169,19 @@ in the population. It provides no vector or retrieval measurement. Older
 cohorts can omit the optional fields consistently. Rankings and scores may
 differ between methods.
 
+For V4, pass the independently pinned current index and
+`eligibility_evidence` with its `expected_eligibility_evidence_sha256`
+using the retriever's checkpoint digest. Supply the exact `preparation`,
+`split_manifest`, `dependency_manifest`, `expected_query_split` and
+`query_payload`. The payload contains the original query rows, source
+lane, expected lane bindings and opaque forbidden reference hashes. Keep
+reference text and formal targets out of it. The scorer replays source
+fingerprints, TRAIN membership, source family, jurisdiction and forbidden
+artifact exclusions in endpoint order, including queries that abstained.
+Without these inputs `exclusion_basis` is `producer_reported`. Even a
+successful replay establishes consistency only. Review authenticity,
+legal applicability and ranking quality need separate evidence.
+
 A canonical round trip can only complete L2 after successful L1 and T1
 results. Each failure must agree with the completed prefix and the first
 unsuccessful result. If the request boundary discarded a response, that

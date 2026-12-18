@@ -1351,7 +1351,8 @@ def test_reviewed_v4_tiny_joint_updates_restore_and_rank_current_index(steps, tm
     assert model.checkpoint == original_checkpoint
 
 
-def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False):
+def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_out=None,
+                                  split_metadata=None, exclude_artifact=False):
     """Run the signed producer with fixed vectors and no learned-model execution."""
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
@@ -1359,7 +1360,19 @@ def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False):
     historical_handoff = owner.reviewed_mask_compile_v4(case)
     assert historical_handoff["reviewed_objective_mask_ready"] is True
     indexed, query, lane, expected = _reviewed_structural_query_fixture(owner, case, admission_version="v4",
-        share_first_statute_family=share_first_statute_family)
+        share_first_statute_family=share_first_statute_family, split_metadata=split_metadata)
+    forbidden = {query["id"]: []}
+    if exclude_artifact:
+        forbidden[query["id"]].append(indexed["preparation"]["formal_endpoints"][-1]["formal_view_sha256"])
+    if evidence_out is not None:
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+        inputs = indexed["preparation_inputs"]
+        evidence_out.update(copy.deepcopy(dict(
+            preparation=indexed["preparation"], split_manifest=inputs["split_manifest"],
+            dependency_manifest=inputs["dependency_manifest"], expected_query_split=splits.HOLDOUT_SPLIT,
+            query_payload=dict(query_rows=[query], query_source_lane=lane, expected_query_lane_bindings=expected,
+                               forbidden_reference_formal_sha256s=forbidden))))
     current_index_handoff = owner.reviewed_mask_compile_v4(indexed)
     assert current_index_handoff["reviewed_objective_mask_ready"] is True
     current_index_sha256 = retrieval.checkpoint_digest(current_index_handoff)
@@ -1395,7 +1408,8 @@ def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False):
     references = [{"id": query["id"], "canonical_ir": reference}]
 
     def retrieve(modes, top_k):
-        rankings = {mode: _structural_call(producer, owner, indexed, query, lane, expected, mode=mode, top_k=top_k)
+        rankings = {mode: _structural_call(producer, owner, indexed, query, lane, expected, forbidden=forbidden,
+                                                     mode=mode, top_k=top_k)
                     for mode in modes}
         assert all(report["current_index_handoff_sha256"] == current_index_sha256 for report in rankings.values())
         return rankings
@@ -1444,7 +1458,7 @@ def reviewed_v4_retrieved_comparison(reviewed_v4_fixed_comparison):
 
 def _score_v4_fixed_comparison(
         rankings, references, candidates, *, ranking_depth, current_index_handoff=None,
-        expected_current_index_handoff_sha256=None):
+        expected_current_index_handoff_sha256=None, **evidence_checks):
     """Score frozen retrieval outputs with optional detached index evidence."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
 
@@ -1460,7 +1474,7 @@ def _score_v4_fixed_comparison(
     return metrics.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates,
         expected_rankings_sha256=pin(rankings), expected_reference_rows_sha256=pin(references),
         expected_candidate_rows_sha256=pin(candidates), ranking_depth=ranking_depth, cutoffs=(1, ranking_depth),
-        **evidence)
+        **evidence, **evidence_checks)
 
 
 def test_reviewed_v4_actual_fixed_rankings_reach_posthoc_comparison(reviewed_v4_retrieved_comparison):
@@ -1470,6 +1484,8 @@ def test_reviewed_v4_actual_fixed_rankings_reach_posthoc_comparison(reviewed_v4_
         rankings, references, candidates, ranking_depth=2, current_index_handoff=current_index_handoff,
         expected_current_index_handoff_sha256=index_pin,
     )
+    assert result["eligibility_evidence_replayed"] is False
+    assert result["exclusion_basis"] == "producer_reported"
     assert result["reference_count"] == 1 and result["candidate_view_count"] == 6
     assert result["candidate_bank_bound_to_producer_index"] is True
     assert result["input_commitments"]["current_index_handoff"] == index_pin
@@ -1791,3 +1807,125 @@ def test_reviewed_checkpoint_replays_governing_correction_outside_both_indexed_n
     assert not revised["decoder_context_admitted"] and not revised["legal_applicability_verified"]
     assert hashlib.sha256(path.read_bytes()).hexdigest() == file_pin
     assert revised["current_index_differs_from_training"] is True
+
+@pytest.fixture(scope="module")
+def reviewed_v4_eligibility_comparison():
+    evidence = {}
+    retrieve, refs, bank, index, _ = _reviewed_v4_fixed_comparison(
+        share_first_statute_family=True, evidence_out=evidence)
+    return refs, bank, index, evidence, retrieve(("raw", "lexical"), 2), retrieve(("raw",), 5)
+
+
+@pytest.mark.parametrize("damage", [
+    None, "abstained", "unpaired", "pin", "no-index", "omit", "promote", "swap-reason", "order",
+    "identity", "exposure", "vector", "foreign-text", "empty-source", "source-context", "sample-id",
+    "split", "dependency", "query-split", "preparation", "forbidden", "abstention", "abstained-omit",
+    "abstained-source", "evidence-mutation",
+])
+def test_reviewed_v4_posthoc_eligibility_replay(reviewed_v4_eligibility_comparison, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    refs, bank, index, evidence, actual, abstained = copy.deepcopy(reviewed_v4_eligibility_comparison)
+    blocked = damage in ("abstained", "abstention", "abstained-omit", "abstained-source")
+    results, depth = (abstained, 5) if blocked else (actual, 2)
+    payload = evidence["query_payload"]
+    query, = payload["query_rows"]
+    endpoint = index["formal_endpoints"][0]
+    digest = retrieval.checkpoint_digest
+    if damage == "foreign-text":
+        query["source_text"] += " Now."
+    elif damage == "empty-source":
+        query["source_text"] = ""
+    elif damage == "source-context":
+        payload["query_source_lane"]["rows"][0]["input"]["context"]["text"] = "hidden outcome"
+    elif damage == "sample-id":
+        query["split_sample_id"] = endpoint["split_sample_id"]
+    elif damage == "split":
+        evidence["split_manifest"]["metadata"]["additional"] = "alternate"
+    elif damage == "dependency":
+        evidence["dependency_manifest"]["artifacts"].pop()
+    elif damage == "query-split":
+        evidence["expected_query_split"] = "train"
+    elif damage == "preparation":
+        evidence["preparation"]["formal_endpoints"][0]["exposure_group"] = "edited"
+    elif damage == "forbidden":
+        payload["forbidden_reference_formal_sha256s"][query["id"]].append(
+            actual["raw"]["rows"][0]["retrieved_endpoint_refs"][0]["formal_view_sha256"])
+    elif damage == "evidence-mutation":
+        original = metrics.evaluate_complete_norm_payloads
+
+        def mutate(*args, **kwargs):
+            evidence["expected_query_split"] = "train"
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(metrics, "evaluate_complete_norm_payloads", mutate)
+
+    # The ranking pin covers the edited reports. Even mutually consistent
+    # methods must not reintroduce the query's excluded statute family.
+    for report in results.values():
+        row, = report["rows"]
+        if damage in ("omit", "promote", "abstained-omit"):
+            removed = row["excluded_examples"].pop(0)
+            row["eligible_rows"] += 1
+            if damage == "promote":
+                assert removed["id"] == endpoint["id"]
+                row["retrieved_ids"][0] = endpoint["id"]
+                row["retrieved_endpoint_refs"][0] = endpoint
+        elif damage == "swap-reason":
+            row["excluded_examples"][0]["reason"] = "forbidden_reference_artifact"
+        elif damage == "order":
+            row["excluded_examples"].reverse()
+        elif damage == "identity":
+            row["source_sha256"] = endpoint["source_sha256"]
+        elif damage == "exposure":
+            row["source_exposure_group"] = "another-family"
+        elif damage == "vector":
+            row["query_vector_sha256"] = "9" * 64
+        elif damage == "abstention":
+            row["abstention_reasons"] = ["query_representation_unavailable"]
+        elif damage == "abstained-source":
+            row["source_sha256"] = "e" * 64
+        if damage in ("forbidden", "foreign-text", "sample-id", "empty-source", "source-context"):
+            report["query_input_sha256"] = digest(payload)
+
+    def score():
+        return _score_v4_fixed_comparison(
+            results, refs, bank, ranking_depth=depth, current_index_handoff=None if damage == "no-index" else index,
+            expected_current_index_handoff_sha256=digest(index), eligibility_evidence=evidence,
+            expected_eligibility_evidence_sha256=(
+                None if damage == "unpaired" else "8" * 64 if damage == "pin" else digest(evidence)))
+
+    if damage not in (None, "abstained"):
+        with pytest.raises(ValueError):
+            score()
+        return
+    comparison = score()
+    assert comparison["input_commitments"]["eligibility_evidence"] == digest(evidence)
+    assert comparison["eligibility_evidence_replayed"] is True
+    assert comparison["producer_authenticity_verified"] is False
+    assert comparison["source_or_dependency_split_verified"] is False
+    assert comparison["legal_applicability_metrics"] is comparison["semantic_relevance_metrics"] is None
+    assert query["source_text"] not in json.dumps(comparison)
+    for result in comparison["methods"].values():
+        case, = result["cases"]
+        assert case["eligible_candidate_count"] == 4
+        assert result["cutoffs"]["1"]["denominator"] == 1
+        assert result["abstention_count"] == int(blocked)
+    if not blocked:
+        assert sum(comparison["methods"]["raw"]["cases"][0]["cutoff_matches"]["1"].values()) == 8
+
+
+def test_reviewed_v4_posthoc_eligibility_replays_profiled_source_and_forbidden_artifact():
+    evidence = {}
+    retrieve, refs, bank, index, _ = _reviewed_v4_fixed_comparison(
+        evidence_out=evidence, split_metadata={"near_duplicate_jaccard_threshold": 1.0}, exclude_artifact=True)
+    rankings = retrieve(("raw",), 2)
+    row, = rankings["raw"]["rows"]
+    assert row["excluded_examples"]
+    assert {item["reason"] for item in row["excluded_examples"]} == {"forbidden_reference_artifact"}
+    report = _score_v4_fixed_comparison(
+        rankings, refs, bank, ranking_depth=2, current_index_handoff=index,
+        expected_current_index_handoff_sha256=retrieval.checkpoint_digest(index),
+        eligibility_evidence=evidence, expected_eligibility_evidence_sha256=retrieval.checkpoint_digest(evidence))
+    assert report["eligibility_evidence_replayed"] is True
+    assert report["methods"]["raw"]["cases"][0]["eligible_candidate_count"] == row["eligible_rows"]

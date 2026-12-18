@@ -1,5 +1,25 @@
 # Current handoff
 
+## Replay the eligible comparison population
+
+For LIR-20 and LIR-23, a new ranking digest alone can still describe the
+wrong comparison. In the signed fictional V4 fixture, deleting one family
+exclusion raised the eligible count from four to five. Ranking that item
+first raised the count of literal matching fields from eight to ten.
+
+Supply the pinned eligibility evidence and current index described in
+[Compare methods](ARCHITECTURE.md#compare-methods-on-the-same-evidence).
+The scorer now refuses both edits. The clean raw and lexical results and
+the insufficient-candidates abstention retained their exact metrics.
+Historical reports with no eligibility evidence keep producer-reported
+exclusions. Neither mode establishes legal relevance or authenticates
+an original model run.
+
+All 413 selected local checks passed. The separate saved-input comparison
+ran without loading a model library. A learned ranking comparison still
+needs an eligible frozen population, current checkpoint and independent
+source, split and index pins.
+
 ## Check live proof selection, timing phrases and decoder fit records
 
 After a proof cache switches to live selection, a source miss or an exact

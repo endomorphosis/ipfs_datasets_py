@@ -2709,10 +2709,164 @@ __all__ += ["COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA", "evaluate_complete_norm_payl
 
 
 
+def _check_retrieval_observations(producer, retrieved, abstained):
+    """Reject contradictions even when all methods repeat them in a pinned package."""
+    for key in ("qualified", "admitted", "proof_authority", "semantic_correctness_verified",
+                "target_access", "teacher_forcing", "training_executed", "controlling_authority",
+                "controlling_authority_selected", "legal_applicability_verified", "decoder_context_admitted",
+                "query_target_payload_accessed", "governing_definition_or_proof_context_modified",
+                "heldout_evaluation_performed", "input_embedding_runtime_computation_proven",
+                "query_source_runtime_computation_proven", "historical_training_requalification_performed"):
+        if producer.get(key, False) is not False:
+            raise ValueError(f"contradictory retrieval claim for {key}")
+    for key in ("query_split_guard_verified", "reference_identifier_exclusions_used",
+                "training_target_exemplars_accessed"):
+        if producer.get(key, True) is not True:
+            raise ValueError(f"contradictory retrieval claim for {key}")
+    expected_forward = producer["mode"] == "joint" and retrieved > 0
+    if producer.get("model_forward_executed", expected_forward) is not expected_forward:
+        raise ValueError("model execution claim differs from ranking mode or retrieval count")
+    for key, count in (("retrieved_count", retrieved), ("abstention_count", abstained)):
+        value = producer.get(key, count)
+        if type(value) is not int or value != count:
+            raise ValueError(f"{key} differs from the complete retrieval row population")
+
+
+def _retrieval_split_population(evidence, index):
+    """Join the retained V4 preparation to its closed split and dependency artifact."""
+    from ...logic.autoformal import legal_graph_dependencies as dependencies
+    from ...logic.autoformal.legal_norm_content_adjudication_v1 import norm_content_adjudication_sha256 as digest
+    from ...logic.formalization.autoencoder import alignment_lane_bundle as lanes
+    from . import legal_ir_eval_splits as splits
+
+    prep, split = evidence["preparation"], evidence["split_manifest"]
+    if (prep.get("schema") != "alignment-reviewed-pair-preparation/v4"
+            or digest(prep) != index.get("preparation_sha256")
+            or type(prep.get("body")) is not dict or type(prep.get("subject")) is not dict):
+        raise ValueError("retained preparation differs from current V4 index")
+    endpoints = {side: index[side + "_endpoints"] for side in ("source", "formal")}
+    for key in ("source_endpoints", "formal_endpoints", "ordered_endpoint_sha256", "source_profile_sha256",
+                "context_set_sha256", "body_sha256", "source_representation_profile"):
+        if key not in prep or _complete_norm_payload_wire(prep[key]) != _complete_norm_payload_wire(index.get(key)):
+            raise ValueError(f"index {key} differs from retained preparation")
+    body = prep["body"]
+    split_pin = lanes._digest(split)
+    if (digest(endpoints) != index["ordered_endpoint_sha256"] or digest(body) != index["body_sha256"]
+            or type(body.get("ledger_id")) is not str or body.get("split_manifest_sha256") != split_pin):
+        raise ValueError("retained endpoint order, body or split digest differs")
+    manifest = dependencies.validate_dependency_manifest(
+        evidence["dependency_manifest"], expected_manifest_sha256=prep["subject"].get("dependency_manifest_sha256"))
+    if not any(item["artifact_id"] == body["ledger_id"] + ":split" and item["artifact_sha256"] == split_pin
+               for item in manifest["artifacts"]):
+        raise ValueError("reviewed split artifact missing from retained dependency manifest")
+
+    population = splits.LegalIRSplitManifest.from_mapping(split)
+    if not splits.validate_legal_ir_eval_splits(population).passed:
+        raise ValueError("retained retrieval split failed leakage checks")
+    examples = {example.sample_id: example for example in population.examples}
+    for side in endpoints.values():
+        for endpoint in side:
+            sample = examples.get(endpoint.get("split_sample_id"))
+            if (sample is None or population.assignments.get(sample.sample_id) != splits.TRAIN_SPLIT
+                    or endpoint.get("split") != splits.TRAIN_SPLIT or not sample.lineage_group_id
+                    or endpoint.get("exposure_group") != sample.lineage_group_id or not sample.jurisdiction
+                    or sample.jurisdiction != splits._safe_key(endpoint.get("jurisdiction"))):
+                raise ValueError("index endpoint differs from retained TRAIN split")
+    return population, examples
+
+
+def _replay_retrieval_eligibility(evidence, index, query_ids, depth):
+    """Recompute eligibility from detached source-only inputs before consulting reference scores."""
+    from ...logic.formalization.autoencoder import alignment_lane_bundle as lanes
+    from . import legal_ir_eval_splits as splits
+
+    fields = {"preparation", "split_manifest", "dependency_manifest", "query_payload"}
+    if (type(evidence) is not dict or set(evidence) != fields | {"expected_query_split"}
+            or any(type(evidence[key]) is not dict for key in fields)
+            or evidence["expected_query_split"] not in splits.PROTECTED_LEGAL_IR_SPLITS or depth > 16):
+        raise ValueError("complete V4 eligibility evidence and a protected query split required")
+    payload = evidence["query_payload"]
+    if (set(payload) != {"query_rows", "query_source_lane", "expected_query_lane_bindings",
+                         "forbidden_reference_formal_sha256s"}
+            or type(payload["query_rows"]) is not list or len(payload["query_rows"]) != len(query_ids)
+            or type(payload["forbidden_reference_formal_sha256s"]) is not dict
+            or set(payload["forbidden_reference_formal_sha256s"]) != set(query_ids)
+            or len(_complete_norm_payload_wire(payload)) > 16 * 1024 * 1024):
+        raise ValueError("complete bounded source-only query and exclusion inputs required")
+    population, examples = _retrieval_split_population(evidence, index)
+    lane = payload["query_source_lane"]
+    checked = lanes.validate_lane_bundle(lane, expected_bindings=payload["expected_query_lane_bindings"])
+    if (checked["profile_sha256"] != index["source_profile_sha256"] or checked["dimension"] != 384
+            or checked["stage"] not in {"raw_embedding", lanes.COMPLETE_COMPOSITION_STAGE}
+            or checked["stage"] != index["source_representation_profile"]["stage"]
+            or lane["profile"]["inference_input_recipe"] != "exact_source_only/v1"
+            or len(lane["rows"]) != len(query_ids)):
+        raise ValueError("query representation differs from retained source-only index profile")
+    profiled = any(key in population.metadata for key in (
+        "near_duplicate_jaccard_threshold", "campaign_split_profile", "unicode_data_version"))
+    expected = {}
+    for query, row in zip(payload["query_rows"], lane["rows"], strict=True):
+        if (type(query) is not dict or set(query) != {"id", "source_text", "split_sample_id"}
+                or row["id"] != query["id"] or row["id"] not in query_ids or row["id"] in expected
+                or type(query["split_sample_id"]) is not str):
+            raise ValueError("ordered target-free query identities required")
+        key, text = query["id"], query["source_text"]
+        if (type(text) is not str or not 0 < len(text.encode("utf-8")) <= 262144 or not text.strip()
+                or row["input"]["source_text"] != text or row["input"]["context"] != {
+                    "role": "none_required", "text": "", "bindings": {}, "sha256": hashlib.sha256(b"").hexdigest()}):
+            raise ValueError("query text or empty source-only context differs")
+        sample = examples.get(query["split_sample_id"])
+        if (sample is None or not sample.lineage_group_id
+                or population.assignments.get(sample.sample_id) != evidence["expected_query_split"]):
+            raise ValueError("query sample is outside the retained protected split")
+        if profiled:
+            content, tokens = splits.legal_ir_split_source_fingerprint(text, metadata=population.metadata)
+            if tokens != sample.token_fingerprint:
+                raise ValueError("retained query token fingerprint differs")
+        else:
+            content = splits._content_hash(text)
+        if content != sample.content_hash:
+            raise ValueError("query text differs from retained split sample")
+        forbidden = payload["forbidden_reference_formal_sha256s"][key]
+        if (type(forbidden) is not list or len(forbidden) > 128
+                or not all(type(item) is str and re.fullmatch(r"[a-f0-9]{64}", item) for item in forbidden)
+                or len(set(forbidden)) != len(forbidden)):
+            raise ValueError("bounded unique opaque reference digests required")
+        source = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        excluded = []
+        # Independently replay the retriever's first matching rule in endpoint order.
+        for endpoint in index["formal_endpoints"]:
+            train = examples[endpoint["split_sample_id"]]
+            if (endpoint["id"] == key or train.sample_id == sample.sample_id
+                    or endpoint["source_sha256"] == source or train.content_hash == sample.content_hash):
+                reason = "same_source_or_identity"
+            elif (train.lineage_group_id == sample.lineage_group_id
+                  or (sample.statute_family and train.statute_family == sample.statute_family)):
+                reason = "reference_source_family"
+            elif endpoint["formal_view_sha256"] in forbidden:
+                reason = "forbidden_reference_artifact"
+            elif sample.jurisdiction and train.jurisdiction != sample.jurisdiction:
+                reason = "query_jurisdiction_differs"
+            else:
+                continue
+            excluded.append({"id": endpoint["id"], "reason": reason})
+        reasons = []
+        if row["status"] != "available":
+            reasons.append("query_representation_unavailable")
+        if len(index["formal_endpoints"]) - len(excluded) < depth:
+            reasons.append("insufficient_permitted_training_examples")
+        inputs = dict(query_input_sha256=row["input_sha256"], query_vector_sha256=row["vector_sha256"],
+                      source_split=evidence["expected_query_split"], split_sample_id=sample.sample_id,
+                      source_exposure_group=sample.lineage_group_id)
+        expected[key] = (source, inputs, excluded, reasons, text)
+    return hashlib.sha256(_complete_norm_payload_wire(payload)).hexdigest(), checked["bundle_sha256"], expected
+
+
 def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidate_rows, *,
         expected_rankings_sha256, expected_reference_rows_sha256, expected_candidate_rows_sha256,
         ranking_depth, cutoffs=(1, 3), current_index_handoff=None,
-        expected_current_index_handoff_sha256=None):
+        expected_current_index_handoff_sha256=None, eligibility_evidence=None,
+        expected_eligibility_evidence_sha256=None):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -2725,9 +2879,12 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     Index-conditioned availability requires the complete V4 handoff and its
     independently selected checkpoint-wire digest. Without the handoff,
     availability is measured relative to the supplied candidate bank.
-    Query eligibility uses the frozen producer's reported exclusions. When
-    recorded, the source and input identities for each query must agree
-    across methods. A source-only abstention needs no vector or split fields.
+    By default exclusions are producer reports. Supply the independently
+    pinned V4 preparation, split and dependency manifests, expected query
+    split and query payload as eligibility_evidence to recompute them. This
+    checks consistency, without authenticating the original review or run.
+    Recorded query identities must agree across methods. A source-only
+    abstention needs no vector or split fields.
     Absent exact counterparts have no conditional-match denominator. Unknown
     semantic relevance remains unscored, even when payload fields match.
     """
@@ -2752,10 +2909,14 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     if has_index:
         need(type(current_index_handoff) is dict and pin(expected_current_index_handoff_sha256),
              'complete index handoff and independent digest required')
+    replay = eligibility_evidence is not None
+    need(replay == (expected_eligibility_evidence_sha256 is not None)
+         and (not replay or (has_index and pin(expected_eligibility_evidence_sha256))),
+         'eligibility replay requires the retained V4 index, evidence and independent pins')
     original = [rankings, reference_rows, candidate_rows,
-                cutoffs if type(cutoffs) is list else list(cutoffs), current_index_handoff]
+                cutoffs if type(cutoffs) is list else list(cutoffs), current_index_handoff, eligibility_evidence]
     frozen = _complete_norm_payload_copy(original)
-    ranked, references, candidates, cutoffs, index = frozen
+    ranked, references, candidates, cutoffs, index, evidence = frozen
     need(all(type(k) is int and 1<=k<=ranking_depth for k in cutoffs)
          and cutoffs==sorted(set(cutoffs)), 'explicit increasing integer cutoffs required')
     for value,pinned in zip(frozen[:3],(expected_rankings_sha256,expected_reference_rows_sha256,expected_candidate_rows_sha256),strict=True):
@@ -2825,6 +2986,13 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         need(context_pin == index['context_set_sha256'],
              'index context-set digest differs from complete endpoint scopes')
 
+    if replay:
+        need(sha(evidence) == expected_eligibility_evidence_sha256, 'independent eligibility evidence digest differs')
+        try:
+            query_pin, lane_pin, expected_rows = _replay_retrieval_eligibility(evidence, index, refs, ranking_depth)
+        except (KeyError, TypeError, IndexError, AttributeError) as exc:
+            raise ValueError("malformed retained V4 retrieval evidence") from exc
+
     pair_cases=[dict(case_id='pair:'+str(i)+':'+str(j),reference=ref,candidate=candidate,outcome='complete')
                 for i,ref in enumerate(refs.values()) for j,candidate in enumerate(bank.values())]
     pairs=evaluate_complete_norm_payloads(pair_cases);metric_names=list(pairs['metric_numerators'])
@@ -2874,6 +3042,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         rows=producer.get('rows');need(type(rows) is list and len(rows)==len(refs),'complete enrolled query denominator required')
         ids=[row.get('id') if type(row) is dict else None for row in rows]
         need(all(identity(key) for key in ids) and len(ids)==len(set(ids)) and set(ids)==set(refs),'unique complete query population required')
+        if replay:
+            need((offered["query_input_sha256"], offered["query_lane_bundle_sha256"]) == (query_pin, lane_pin)
+                 and ids == list(expected_rows), "retained query lane, payload or row order differs")
+            need(method in ("joint", "raw", "random", "lexical"), "unknown V4 retrieval mode")
         if order is None:order=ids
         need(ids==order,'frozen query order differs between methods')
         totals={str(k):dict.fromkeys(metric_names,0) for k in cutoffs}
@@ -2896,6 +3068,17 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             if status == 'retrieved' or inputs:
                 need(query_inputs.setdefault(qid, inputs) == inputs,
                      'retrieval methods have different reported query input identities')
+            if inputs:
+                from . import legal_ir_eval_splits as splits
+
+                need(len(inputs) == len(input_digest_fields) + len(input_split_fields)
+                     and inputs["source_split"] in splits.PROTECTED_LEGAL_IR_SPLITS and source is not None,
+                     "reported query requires complete inputs and a protected source split")
+            if "abstention_reasons" in row:
+                reasons = row["abstention_reasons"]
+                need(type(reasons) is list and bool(reasons) == (status == "abstained")
+                     and all(identity(reason) and reason.strip() for reason in reasons),
+                     "reported query disposition differs from abstention reasons")
             excluded=row.get('excluded_examples');need(type(excluded) is list,'explicit query candidate exclusions required')
             excluded_ids=[]
             for item in excluded:
@@ -2905,6 +3088,18 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             need(len(excluded_ids)==len(set(excluded_ids)) and not set(chosen).intersection(excluded_ids)
                  and type(row.get('eligible_rows')) is int and row['eligible_rows']==len(bank)-len(excluded_ids),
                  'complete eligible candidate population required')
+            if replay:
+                raw_pin, observed_inputs, omissions, reasons, text = expected_rows[qid]
+                if method == "lexical" and not reasons:
+                    from .frame_bm25_selector import BM25FrameSelector
+
+                    if not BM25FrameSelector(())._tokenize(text):
+                        reasons = ["lexical_query_unscorable"]
+                need(source == raw_pin and excluded == omissions,
+                     "query source or ordered candidate exclusions differ from eligibility replay")
+                need(row.get("abstention_reasons") == reasons and (status == "abstained") == bool(reasons)
+                     and inputs == ({} if reasons else observed_inputs),
+                     "query eligibility, inputs or abstention differs from replay")
             links=row.get('retrieved_endpoint_refs',[])
             need(type(links) is list and len(links)==len(chosen),'complete ranked producer endpoint links required')
             for key,link in zip(chosen,links,strict=True):
@@ -2940,6 +3135,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                 candidate_bank_conditional_exact_match_rates=conditional,
                 eligible_index_match_counts=dict(available) if has_index else dict.fromkeys(metric_names),
                 conditional_exact_match_rates=dict(conditional) if has_index else dict.fromkeys(metric_names))
+        _check_retrieval_observations(producer, len(refs) - abstentions, abstentions)
         methods[method] = dict(query_count=len(refs), retrieved_count=len(refs)-abstentions,
             abstention_count=abstentions, cutoffs=by_cutoff, cases=case_details)
     need(_complete_norm_payload_wire(_complete_norm_payload_copy(original))==_complete_norm_payload_wire(frozen),
@@ -2948,8 +3144,11 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                        candidates=expected_candidate_rows_sha256)
     if has_index:
         commitments['current_index_handoff'] = expected_current_index_handoff_sha256
+    if replay:
+        commitments["eligibility_evidence"] = expected_eligibility_evidence_sha256
     return dict(schema='complete-norm-retrieved-example-payload-diagnostics/v1',
-        candidate_bank_bound_to_producer_index=has_index,
+        candidate_bank_bound_to_producer_index=has_index, eligibility_evidence_replayed=replay,
+        exclusion_basis="retained_source_and_split_replay" if replay else "producer_reported",
         scope='posthoc_literal_structural_and_custody_payload_comparison_only',reference_count=len(refs),
         candidate_view_count=len(bank),unique_candidate_payload_count=len({sha(value) for value in bank.values()}),
         ranking_depth=ranking_depth,cutoffs=list(cutoffs),methods=methods,pair_diagnostics=details,
