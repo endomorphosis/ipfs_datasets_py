@@ -1921,6 +1921,17 @@ def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
             connector = re.match(r"and\s+", sentence[start:end], re.IGNORECASE)
             if connector:
                 start += connector.end()
+        # In an inverted negative the actor follows the modal. Retain the
+        # negative connector in the source of the new duty, including its offset.
+        if index and re.match(r"(?:nor|neither)\b", sentence[start:end], re.I):
+            inverted = _MODAL_RE.match(sentence, start, end)
+            if (not inverted or inverted["subject"].lower() not in {"nor", "neither"}
+                    or not _split_inverted_action(inverted["action"], inverted["modal"].lower())
+                    or [m.start("modal") for m in _OPERATIVE_MODAL_RE.finditer(sentence, start, end)
+                        if m.start("modal") in top_level] != [inverted.start("modal")]):
+                return []
+            ranges.append((start, end))
+            continue
         if start >= end or re.match(r"(?:or|nor|but|and)\b", sentence[start:end], re.IGNORECASE):
             return []
         operative = _leading_modal_qualifier_end(sentence, start, end, top_level)
@@ -2440,7 +2451,8 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
             continue
         if subject_text.lower().startswith("within ") and _MODAL_RE.search(sentence, match.end()):
             continue
-        inverted_lead = subject_text.lower() in {"and", "or", "nor", "but", "neither"}
+        lead_word = subject_text.lower()
+        inverted_lead = lead_word in {"and", "or", "nor", "but", "neither"}
         if _skip_subject(subject_text) and not inverted_lead:
             continue
         if _EMBEDDED_RELATIVE_SUBJECT_RE.match(subject_text) and any(
@@ -2452,8 +2464,21 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
         subject_text = _restore_provided_that(sentence, subject_text, match)
         subject_text = _restore_otherwise(sentence, subject_text, match)
         inline_action = _inline_parenthetical_exception_action(sentence, match)
+        subject_span = match.span("subject")
         action_span = inline_action.span("action") if inline_action else match.span("action")
         support_span = (match.start(), inline_action.end()) if inline_action else match.span()
+        if inverted_lead:
+            negative = lead_word in {"nor", "neither"}
+            parts = _split_inverted_action(sentence[slice(*action_span)], modal if negative else None)
+            if not parts:
+                continue
+            # Split before cleaning whitespace. The verb may also occur in
+            # the actor's name, e.g. "the grant officer grant access".
+            subject_text = _clean_phrase(parts["subject"])
+            subject_span = (action_span[0] + parts.start("subject"), action_span[0] + parts.end("subject"))
+            action_span = (action_span[0] + parts.start("action"), action_span[1])
+            if negative:
+                norm_type, deontic_operator = "prohibition", "F"
         action_text = _keep_inhabitant_clause(
             sentence,
             _restore_interrupted_action(
@@ -2469,14 +2494,6 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
         if follows and follows.lower() not in action_text.lower():
             action_text = f"{action_text}, {follows}"
         action_text = _flatten_relative_shall(action_text)
-        if inverted_lead:
-            repaired_subject, repaired_action = _split_inverted_action(action_text)
-            if not repaired_subject:
-                continue
-            subject_text = repaired_subject
-            action_text = repaired_action
-            if inverted_lead in {"nor", "neither"}:
-                norm_type, deontic_operator = "prohibition", "F"
         lead = _clause_lead(sentence, match)
         if lead and lead.lower() not in action_text.lower():
             action_text = f"{action_text} {lead}"
@@ -2514,7 +2531,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
                 action_text=action_text,
                 support_span=(0, len(sentence)) if has_fronted_modal else support_span,
                 field_spans={
-                    "subject": list(match.span("subject")),
+                    "subject": list(subject_span),
                     "modal": list(match.span("modal")),
                     "action": list(action_span),
                 },
@@ -2637,20 +2654,23 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
         inverted = _INVERTED_SHALL_RE.search(sentence)
         if inverted:
             rest = " ".join(inverted.group("rest").split())
-            subject_match = _INVERTED_SUBJECT_RE.match(rest) or _INVERTED_COMMA_SUBJECT_RE.match(rest)
+            lead = inverted.group("lead").lower()
+            modal = re.sub(r"\s+", " ", inverted.group("modal").lower()).strip()
+            subject_match = _split_inverted_action(rest, modal if lead == "nor" else None)
             if subject_match:
                 subject_text = _clean_phrase(subject_match.group("subject"))
                 action_text = _clean_action(subject_match.group("action"))
             else:
                 subject_text = "person" if re.search(r"\b(?:himself|herself|themselves)\b", rest, re.I) else ""
                 action_text = _clean_action(rest)
-            lead = inverted.group("lead").lower()
-            modal = re.sub(r"\s+", " ", inverted.group("modal").lower()).strip()
             if lead == "nor" or modal.endswith("not"):
                 norm_type, deontic_operator = "prohibition", "F"
             else:
                 norm_type, deontic_operator = classify_modal(modal)
-            if subject_text and action_text and not _skip_subject(subject_text):
+            # A reflexive pronoun cannot supply a missing actor or override
+            # a rejected negative head in the fallback path.
+            if ((lead != "nor" or subject_match) and subject_text and action_text
+                    and not _skip_subject(subject_text)):
                 elements.append(
                     _finalize_element(
                         _build_element(
@@ -5896,13 +5916,17 @@ def _contained_by_other(element: dict, elements: list) -> bool:
     return False
 
 
-def _split_inverted_action(action_text: str) -> tuple[str, str]:
-    """``nor shall any person be subject`` stores the person, not ``nor``."""
-
-    match = _INVERTED_SUBJECT_RE.match(action_text or "") or _INVERTED_COMMA_SUBJECT_RE.match(action_text or "")
-    if not match:
-        return "", ""
-    return _clean_phrase(match.group("subject")), _clean_action(match.group("action"))
+def _split_inverted_action(action_text: str, negative_modal: str | None) -> re.Match[str] | None:
+    """Locate the post-modal actor and predicate without normalizing their offsets."""
+    match = _INVERTED_SUBJECT_RE.match(action_text) or _INVERTED_COMMA_SUBJECT_RE.match(action_text)
+    if match and negative_modal is not None:
+        # "Nor must" can negate a requirement. A second negative can also
+        # reverse the reading. Neither has a single safe flat projection.
+        if negative_modal not in {"shall", "may"} or re.search(
+            r"\b(?:not|no|none|neither|nor|never)\b", match["subject"], re.I
+        ):
+            return None
+    return match
 
 
 def _with_condition(element: dict, surface: str) -> dict:
