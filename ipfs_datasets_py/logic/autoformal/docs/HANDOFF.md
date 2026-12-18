@@ -1,5 +1,34 @@
 # Current handoff
 
+## Check the Lean invocation before reusing a proof
+
+LIR-14 and LIR-15 now compare the [compiler settings](ARCHITECTURE.md#current-lean-verifier-profile)
+with the selected proof request. Rebuilding every result digest could
+previously give theorem credit to a version query or to a proof carrying
+a different memory limit. The generic outcome, direct proof selection,
+shadow writer and migration now check the relevant settings. Recompute
+aggregate coverage under v12 from the full bindings. Keep earlier rows
+for inspection.
+
+On c4a5ac963, 48 of 55 new software cases exposed false acceptance.
+A second check found eight contradictory standalone summaries and two
+old-version paths. An intermediate fix rejected two opaque fictional
+metadata examples before they could test non-text keys. Their saved
+descriptors remain readable. The fixture loader caught a test
+parameter generator running at import time. Its cases are now literal
+data. Run the kernel, legal cache, proof store
+and migration suites together. The modeled cases confer no native
+execution credit or statutory approval.
+
+## Reuse verified source openings across one decoder request
+
+The V12 child keeps one bounded verified opening for its held-out query. The T5 checkpoint loader uses a separate opening scope across its three V5 preparations. Both paths still reopen the selected files, replay current review and producer checks, and retain the original full replay for unsupported or changed inputs. The physical release coordinator continues its independent replay.
+
+The local suites passed 50 distinct selected cases. The signed query also passed on the current edition-guard base and uses one full opening across ten checks. A same-size source edit during generation is refused before the child publishes outputs. The signed checkpoint restore performs one full opening across three preparations and produces equal input receipts with zero optimizer steps.
+
+The original physical V12 fixture on bc328ad9 acknowledged 129 callbacks before reaching the existing 120-second work limit. The parent reaped the child, drained its scheduler and retained the timeout receipt. Full physical V12 qualification remains open.
+
+
 ## Check occurrence identity before rewarding a reconstruction
 
 The [ordered wording lookup](guides/uscode_source_coordinates.md#recovering-repeated-wording-in-order)
@@ -12210,6 +12239,8 @@ The source-bound preparation checks each explicit governing-definition context r
 
 A reviewed incompatible label on the source and formal view of the same currently admitted unit blocks both training masks. Signed V2, V3 and V4 controls retain the conflict for inspection and leave explicitly unknown relations outside the objective.
 
+Held-out context checks keep each normalized U.S. Code provision in one split across source editions, releases, and governing instruments. Signed fictional V2 and V3 controls refuse cross-edition overlap before the producer runs and preserve distinct subsection identities.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -12241,6 +12272,11 @@ two-element list containing its path and raw bytes. V4 checks the compiled inven
 and reconstructs the declaration bindings from the executed inputs before joining
 them to the current verified corpus rows. The resulting observation keeps its
 conditional, historical scope. Proof authority and eligibility stay pending.
+
+Direct physical V4 release checks now recheck the selected review, viewer
+receipt and archived paired tables at the closing boundary. This keeps
+the returned observation tied to the current caller selection when file
+close or a viewer verifier changes the supplied evidence during replay.
 
 The mixed-sort reconstruction diagnostics replay both retained §7214
 alternatives through the existing sorted relational validator. Each

@@ -4834,7 +4834,7 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
                 current[late_change] = {"different_live_source": b"replaced"}
             return [{"id": row["id"], "unit_id": row["unit_id"], "outcome": "abstained", "candidate": None,
                 "generated_token_ids": [self.tokenizer.bos_token_id, self.tokenizer.eos_token_id],
-                "generated_text": "", "reason": "fixture abstention"} for row in records]
+                "generated_text": None, "reason": "empty_output"} for row in records]
 
     backend = AbstainingBackend()
     backend.tokenizer = _CompleteReviewedByteTokenizer()
@@ -5612,13 +5612,33 @@ def test_reviewed_local_loader_v5_changed_stage_requires_training_intent(tmp_pat
 
 
 def test_reviewed_local_loader_v5_restores_exact_builtin_pair_with_signed_source_bound_inputs(tmp_path, monkeypatch):
+    from collections import Counter
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
+
     maximum = 4096
     fixture = _reviewed_local_v5_signed_fixture(tmp_path, monkeypatch,
         model_limit=maximum, job_limit=maximum, compact_tokenizer=True)
     data, local = fixture.data, fixture.local
+    source_checks = Counter()
+
+    def observe_source_check(label, name):
+        original = getattr(corpus_source_bindings, name)
+
+        def observed(*args, **kwargs):
+            source_checks[label] += 1
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(corpus_source_bindings, name, observed)
+
+    observe_source_check("full", "validate_source_bindings")
+    observe_source_check("current_review", "_require_current_binding_reviews")
+    observe_source_check("intermediate", "_recheck_bound_alignment_files")
+    observe_source_check("readback", "_recheck_final_source_readback")
     local.torch.manual_seed(90210)
     assert not local.torch.equal(local.torch.get_rng_state(), local.pair_rng)
     runtime, receipt = worker.load_local_reviewed_source_bound_decoder_runtime_v5(**fixture.load_options)
+    assert source_checks == {"full": 1, "current_review": 15, "intermediate": 15, "readback": 29}
     assert type(runtime.backend) is worker.TorchReviewedDecoderBackend and runtime.backend is not local.backend
     assert runtime.backend.restored_checkpoint_matches(local.checkpoint["model_state"], local.checkpoint["optimizer_state"])
     assert local.torch.equal(local.torch.get_rng_state(), local.pair_rng)

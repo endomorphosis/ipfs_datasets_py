@@ -1570,7 +1570,8 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before combining the archival fixture and published proof controls: 966c476193ab1e3810d3e860276cd5376e341be1fcf4969b92c58f0bb5e4db30
 # Before standalone exact-CID reads: bde84d46f2772313a04813bb53e7fd408f2804e25fc2b49f827611145710d276
 # Before the claim source controls: bbb8ec9b4e211b2e0e397f732ae36ef0e115ed4ea6470624bc4dbd9aa5ae3c86
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "73448fd4cae69a109b1fb2f52be65a171d44db989b630228010d0667bd23b6ad"
+# Before the managed execution profile controls: 73448fd4cae69a109b1fb2f52be65a171d44db989b630228010d0667bd23b6ad
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "2d539650fd31cddfec43faea912fb19b34c9422f5c3ce23aa332c38acda16db0"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -4582,3 +4583,67 @@ def _exercise_cold_cache_policy(tmp_path, backend, bounds, version, *, fictional
             "resource_admission_scope": "caller-owned; not granted by this test",
         }, sort_keys=True, indent=2) + "\n", encoding="utf-8",
     )
+
+
+@pytest.mark.parametrize("changed", [
+    "plain", "managed", "large", "version", "missing", "foreign", "module",
+    "managed-threads", "managed-resident", "managed-stack", "managed-no-environment",
+    "managed-empty", "managed-child", "managed-floor", "managed-enforcement",
+])
+def test_lean_outcome_replays_compiler_profile_against_request(changed):
+    """Rebuild the entire result witness, without relying on a stale hash to reject it."""
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    outcome, _, request = _bound_lean_outcome()
+    receipt = outcome.receipt
+    chain = receipt.toolchain
+    if changed in {"version", "missing", "foreign"}:
+        chain = replace(chain, command_template={
+            "version": "{lean} --version", "missing": "", "foreign": "{lean} --json Other.lean",
+        }[changed])
+    elif changed == "module":
+        chain = replace(chain, module_id="wasm")
+    elif changed != "plain":
+        if changed == "large":
+            request = replace(request, bounds=replace(request.bounds, max_memory_bytes=5 * 1024**3))
+        memory = request.bounds.max_memory_bytes
+        profile = dict(
+            cpu_slots=2, child_process_slots=2,
+            address_space_bytes=max(4 * 1024**3, memory), resident_memory_bytes=memory,
+            resident_memory_enforcement="sampled_process_tree_rss",
+            environment={"LEAN_NUM_THREADS": "2", "LEAN_STACK_SIZE_KB": "65536", "LEAN_MAIN_USE_THREAD": "0"},
+        )
+        if changed == "managed-threads":
+            profile["cpu_slots"] = 3
+        elif changed == "managed-resident":
+            profile["resident_memory_bytes"] *= 2
+        elif changed == "managed-stack":
+            profile["environment"]["LEAN_STACK_SIZE_KB"] = "1"
+        elif changed == "managed-no-environment":
+            del profile["environment"]
+        elif changed == "managed-empty":
+            profile = {"cpu_slots": 2}
+        elif changed == "managed-child":
+            profile["child_process_slots"] = 0
+        elif changed == "managed-floor":
+            profile["address_space_bytes"] = memory
+        elif changed == "managed-enforcement":
+            profile["resident_memory_enforcement"] = "none"
+        chain = replace(chain, command_template="{lean} -s65536 -j2 --json {source_file}",
+                        metadata={**chain.metadata.to_dict(), "native_resource_profile": profile})
+
+    binding = lean.LeanSourceBinding.bind(request, receipt.submitted_source)
+    receipt = replace(receipt, request_digest=request.digest, source_binding=binding, toolchain=chain)
+    assert LeanKernelReceipt.from_dict(receipt.to_dict()) == receipt
+    metadata = outcome.result.metadata.to_dict()
+    metadata.update(kernel_receipt=receipt.to_dict(), source_binding=binding.to_dict())
+    result = replace(outcome.result, bounds=request.bounds, result_id=lean._result_id("lean", request),
+                     metadata=metadata, witness=receipt._theorem_witness())
+    fields = dict(request=request, request_digest=request.digest, source_binding=binding,
+                  receipt=receipt, result=result)
+    if changed in {"plain", "managed", "large"}:
+        assert replace(outcome, **fields).result.status is ResultStatus.PROVED
+    else:
+        with pytest.raises(LeanKernelError, match="compiler profile"):
+            replace(outcome, **fields)

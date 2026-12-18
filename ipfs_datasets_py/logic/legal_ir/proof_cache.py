@@ -370,6 +370,30 @@ def _verification_profile(context: Mapping[str, Any]) -> Any:
     return metadata.get("verification_profile") if isinstance(metadata, Mapping) else None
 
 
+def _recorded_resources_match(
+    toolchain: Mapping[str, Any], *, request_memory: int | None = None, fictional: bool = False,
+) -> bool:
+    """Rebuild a managed profile. A standalone summary has no original request."""
+    from ..backends.kernel.lean import _managed_profile_matches
+
+    metadata = toolchain["metadata"]
+    if "native_resource_profile" not in metadata:
+        return True
+    profile = metadata["native_resource_profile"]
+    if not isinstance(profile, Mapping):
+        return False
+    if fictional or request_memory is None:
+        # Descriptive fixtures may carry opaque context without a command,
+        # or only the thread count in a command example. Neither reports RSS.
+        if not toolchain["command_template"]:
+            return not {"environment", "resident_memory_enforcement",
+                        "resident_memory_bytes", "address_space_bytes"}.intersection(profile)
+        if set(profile) == {"cpu_slots"}:
+            return True
+    memory = profile.get("resident_memory_bytes") if request_memory is None else request_memory
+    return _managed_profile_matches(metadata, memory)
+
+
 def _check_coverage_toolchain(context: dict[str, Any]) -> None:
     toolchain = context["toolchain"]
     if context["backend_id"] != "lean" or not _CONTEXT_DIGEST_RE.fullmatch(context["axiom_policy_digest"]):
@@ -389,6 +413,7 @@ def _check_coverage_toolchain(context: dict[str, Any]) -> None:
     if (observed.to_dict() != toolchain or toolchain["plane"] != "native"
             or observed.kernel_id != context["backend_id"] or observed.version != context["backend_version"]
             or not _native_compiler_profile_matches(observed)
+            or not _recorded_resources_match(toolchain)
             or _verification_profile(context) != _CURRENT_LEAN_VERIFICATION_PROFILE
             or not _CONTEXT_DIGEST_RE.fullmatch(metadata["native_identity_digest"])
             or policy != context["axiom_policy_digest"] or policy != metadata["axiom_policy_digest"]):
@@ -443,6 +468,15 @@ def _binding_authority_matches_context(
 ) -> bool:
     """Require the result to name the configuration selected for this proof."""
     return binding["result"]["authority"].get("configuration_digest") == stable_digest(context)
+
+
+def _binding_matches_compiler_request(binding: Mapping[str, Any]) -> bool:
+    """Check request-specific resource claims at issuance and every reuse boundary."""
+    kernel = binding["result"]["payload"]["kernel_receipt"]
+    return _recorded_resources_match(
+        kernel["toolchain"], request_memory=binding["request"]["bounds"]["max_memory_bytes"],
+        fictional=kernel["native_identity"]["observation_kind"] == "trusted_fictional_identity_fixture",
+    )
 
 
 def _claim_covers_obligation_sources(
@@ -599,7 +633,8 @@ def _validate_proof_binding(
     if not archived:
         fictional = kernel.native_identity.observation_kind == "trusted_fictional_identity_fixture"
         if (not _native_compiler_profile_matches(kernel.toolchain)
-                or not (kernel.toolchain.command_template or fictional)):
+                or not (kernel.toolchain.command_template or fictional)
+                or (not retain_archived_profile and not _binding_matches_compiler_request(binding))):
             raise LegalProofIntegrityError("proof toolchain does not match the supported Lean compiler profile")
     # Replay the same source-alias and encoding policy as a fresh backend run;
     # an archival receipt cannot bypass a stricter current request boundary.
@@ -827,6 +862,7 @@ class LegalProofRecord:
                         if (obligation_id is None or receipt.obligation_id == obligation_id)
                         and _verification_profile(bindings[receipt.digest]["context"]) == _CURRENT_LEAN_VERIFICATION_PROFILE
                         and _binding_authority_matches_context(bindings[receipt.digest], context)
+                        and _binding_matches_compiler_request(bindings[receipt.digest])
                         and _claim_covers_obligation_sources(bindings[receipt.digest], artifact, receipt.obligation_id)
                         and _canonical_bytes(_json_ready(bindings[receipt.digest]["context"])) == _canonical_bytes(context))
         if not matches:
@@ -850,7 +886,8 @@ class LegalProofRecord:
             if (not _claim_covers_obligation_sources(binding, artifact, obligation_id)
                     or _verification_profile(context) != _CURRENT_LEAN_VERIFICATION_PROFILE
                     or not _context_has_digest_pins(context)
-                    or not _binding_authority_matches_context(binding, context)):
+                    or not _binding_authority_matches_context(binding, context)
+                    or not _binding_matches_compiler_request(binding)):
                 continue
             # The declaration and proposition are checked per receipt. All
             # other context identities must agree for their proofs to combine.

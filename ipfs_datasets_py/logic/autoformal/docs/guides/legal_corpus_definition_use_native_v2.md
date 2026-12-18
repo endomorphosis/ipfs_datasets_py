@@ -17,6 +17,12 @@ without these properties retains its original evidence scope and cannot
 qualify a new export. The check trusts the original test report. It
 does not authenticate a rewritten report or grant proof authority.
 
+Physical V4 release replay checks that the caller still selects the same
+current review, viewer receipt and retained paired-cache tables after the
+physical reads close. A change prevents the report from being returned.
+The signed fictional controls exercise changed review observations at file
+close and changed receipt or table selections from the viewer verifier.
+
 ## Signed physical applications inside a permission
 
 Use the [signed physical V4 component](legal_corpus_graph_exchange.md#physical-graph-and-law-identity)

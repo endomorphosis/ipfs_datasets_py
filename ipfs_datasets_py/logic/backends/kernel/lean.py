@@ -697,6 +697,10 @@ class LeanKernelOutcome:
         if self.receipt.accepted:
             if self.receipt.toolchain.metadata.get("verification_profile") != LEAN_KERNEL_VERIFICATION_PROFILE:
                 raise LeanKernelError("accepted outcomes require the current explicit verification profile")
+            toolchain = self.receipt.toolchain
+            if (not toolchain.command_template or not _native_compiler_profile_matches(toolchain)
+                    or not _managed_profile_matches(toolchain.metadata, self.request.bounds.max_memory_bytes)):
+                raise LeanKernelError("outcome compiler profile differs from the selected Lean request")
             source, _, translation = _payload_source(self.request)
             payload = self.request.payload
             if (
@@ -1183,6 +1187,39 @@ def _native_compiler_argv(
         f"-s{LEAN_NATIVE_THREAD_STACK_KIB}", f"-j{cpu_slots}",
     )
     return executable, *resource_arguments, "--json", source_file
+
+
+def _managed_environment(cpu_slots: int) -> dict[str, str]:
+    return {"LEAN_NUM_THREADS": str(cpu_slots),
+            "LEAN_STACK_SIZE_KB": str(LEAN_NATIVE_THREAD_STACK_KIB),
+            "LEAN_MAIN_USE_THREAD": "0"}
+
+
+def _managed_profile(cpu_slots: int, child_slots: int, memory_bytes: int) -> dict[str, Any]:
+    return {
+        "cpu_slots": cpu_slots,
+        "child_process_slots": child_slots,
+        "address_space_bytes": max(LEAN_NATIVE_ADDRESS_SPACE_FLOOR_BYTES, memory_bytes),
+        "resident_memory_bytes": memory_bytes,
+        "environment": _managed_environment(cpu_slots),
+        "resident_memory_enforcement": "sampled_process_tree_rss",
+    }
+
+
+def _managed_profile_matches(metadata: Mapping[str, Any], memory_bytes: object) -> bool:
+    """Compare the complete saved launch profile with the originating request."""
+    if "native_resource_profile" not in metadata:
+        return True  # Plain compiler invocation, checked separately against its command.
+    profile = metadata["native_resource_profile"]
+    if not isinstance(profile, Mapping):
+        return False
+    cpu, children = profile.get("cpu_slots"), profile.get("child_process_slots")
+    if (type(cpu) is not int or cpu <= 0 or type(children) is not int or children <= 0
+            or type(memory_bytes) is not int or memory_bytes <= 0):
+        return False
+    # Structural equality alone would also accept float and boolean aliases.
+    expected = _managed_profile(cpu, children, memory_bytes)
+    return stable_digest(FrozenMap(profile).to_dict()) == stable_digest(expected)
 
 
 def _native_compiler_profile_matches(toolchain: KernelToolchainBinding) -> bool:
@@ -1869,9 +1906,7 @@ class LeanKernelBackend:
     def _native_resource_environment(self) -> dict[str, str]:
         if not self._managed_resource_runner:
             return {}
-        return {"LEAN_NUM_THREADS": str(self._runner.cpu_slots),
-                "LEAN_STACK_SIZE_KB": str(LEAN_NATIVE_THREAD_STACK_KIB),
-                "LEAN_MAIN_USE_THREAD": "0"}
+        return _managed_environment(self._runner.cpu_slots)
 
     def _tool_request(self, source: str, bounds: ExecutionBounds, *,
                       declaration: str | None = None, expected_proposition: str = "",
@@ -2045,14 +2080,9 @@ class LeanKernelBackend:
                 "axiom_policy_digest": policy_digest,
             }
             if self._managed_resource_runner:
-                metadata["native_resource_profile"] = {
-                    "cpu_slots": self._runner.cpu_slots,
-                    "child_process_slots": self._runner.child_process_slots,
-                    "address_space_bytes": max(LEAN_NATIVE_ADDRESS_SPACE_FLOOR_BYTES, request.bounds.max_memory_bytes),
-                    "resident_memory_bytes": request.bounds.max_memory_bytes,
-                    "environment": self._native_resource_environment(),
-                    "resident_memory_enforcement": "sampled_process_tree_rss",
-                }
+                metadata["native_resource_profile"] = _managed_profile(
+                    self._runner.cpu_slots, self._runner.child_process_slots, request.bounds.max_memory_bytes,
+                )
             toolchain = KernelToolchainBinding(
                 toolchain_id=f"toolchain:lean:native:{self.backend_version}",
                 kernel_id=self.backend_id,

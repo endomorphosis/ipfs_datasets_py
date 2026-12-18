@@ -3551,7 +3551,7 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     """
     _release_v4_policy()
     _need(type(include_declared_eligibility) is bool, "explicit boolean eligibility selection required")
-    retained_paired_cache_files = _physical_v4_retained_input_snapshot(
+    paired_cache_snapshot = _physical_v4_retained_input_snapshot(
         replay_retained_artifacts, retained_paired_cache_files)
     if bound_component_inputs is not None or expected_bound_component_inputs_sha256 is not None:
         _need(checked_native is None, "source-bound physical replay requires its separate Native observer")
@@ -3647,7 +3647,7 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         expected_request_sha256=expected_request_sha256, reviewed_version=4,
         _native_transport="direct-packet/v1", _observe_checked_context=observer,
         replay_retained_artifacts=replay_retained_artifacts,
-        _retained_paired_cache_files=retained_paired_cache_files, _observe_law_viewer=viewer_observer,
+        _retained_paired_cache_files=paired_cache_snapshot, _observe_law_viewer=viewer_observer,
         _include_verified_corpus_row_bindings=graph_selection is not None,
         **({"_bound_source_options": source_options} if source_options is not None else {}))
     whole_project = None
@@ -3712,6 +3712,18 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
               and norm._snapshot(source_options["bound_component_inputs"])[1]
                   == norm._snapshot(bound_component_inputs)[1] == expected_bound_component_inputs_sha256,
               "bound component inputs changed during physical release replay")
+    if paired_cache_snapshot is not None:
+        _need(_physical_v4_retained_input_snapshot(replay_retained_artifacts, retained_paired_cache_files)
+              == paired_cache_snapshot, "retained paired-cache selection changed during physical replay")
+    if law_viewer_readback is not None:
+        _need(type(law_viewer_readback.get("receipt_raw")) is bytes
+              and type(law_viewer_readback.get("expected_receipt_sha256")) is str
+              and law_viewer_readback == {"receipt_raw": viewer_raw, "expected_receipt_sha256": viewer_sha256},
+              "law viewer readback selection changed during physical replay")
+    if observer is not None:
+        current = _physical_v4_current_review_selection(current_review, source_bound=source_options is not None)
+        _need(hashlib.sha256(_canonical(current)).hexdigest() == review["caller_observation_sha256"],
+              "current review selection changed during physical replay")
     return report
 
 

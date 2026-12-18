@@ -2857,7 +2857,8 @@ def _fixture_reprofile_unicode_split(splits, manifest, rows):
     return resolved.to_dict()
 
 
-def _rich_heldout_provision_alias_bindings(texts, prefix, provision_id):
+def _rich_heldout_provision_alias_bindings(texts, prefix, provision_id, *,
+        selected_release="fixture:shared-release", selected_edition="fictional-edition-1"):
     from ipfs_datasets_py.logic.autoformal import corpus_source
 
     instrument = "fixture:rich-mixed-" + prefix.lower()
@@ -2869,8 +2870,9 @@ def _rich_heldout_provision_alias_bindings(texts, prefix, provision_id):
         sha256 = hashlib.sha256(raw).hexdigest()
         source = corpus_source.build_source_version(
             source_id="fixture:shared-permission" if selected else unit_id,
-            release_id="fixture:shared-release" if selected else instrument,
-            edition="fictional-edition-1", provision_id=provision_id if selected else unit_id,
+            release_id=selected_release if selected else instrument,
+            edition=selected_edition if selected else "fictional-edition-1",
+            provision_id=provision_id if selected else unit_id,
             raw_bytes=raw, expected_raw_sha256=sha256, extracted_text=text,
             expected_extracted_sha256=sha256, extraction_profile="identity/v1",
             normalization_profile="identity/v1", media_type="text/plain",
@@ -2885,7 +2887,7 @@ def _rich_heldout_provision_alias_bindings(texts, prefix, provision_id):
 
 def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source_identity=False,
         defer_heldout_check=False, training_prefix="T", split_overlap=None, shared_extracted_view=False,
-        source_bound_training=None, provision_ids=None, governing_instrument_id=None):
+        source_bound_training=None, provision_ids=None, governing_instrument_id=None, provision_revisions=None):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as ch
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
@@ -2922,7 +2924,8 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
             texts[2] = "SECXND permits inspectors to examine inventzries with assistants at a specified event and time."
         source_bindings = None
         if provision_ids is not None:
-            source_bindings = _rich_heldout_provision_alias_bindings(texts, prefix, provision_ids[partition])
+            source_bindings = _rich_heldout_provision_alias_bindings(texts, prefix, provision_ids[partition],
+                **(provision_revisions[partition] if provision_revisions is not None else {}))
         elif shared_extracted_view:
             from ipfs_datasets_py.logic.autoformal import corpus_source
             # The selected passages are independent text samples. The full
@@ -3323,6 +3326,47 @@ def test_reviewed_rich_heldout_checks_logical_subsections_before_producer(same_i
     else:
         artifact = _producer_evaluate(options, producer)
         assert len(calls) == artifact.to_dict()["metrics"]["complete_norm_payload"]["denominator"] == 3
+
+
+@pytest.mark.parametrize("version", ["v2", "v3"])
+@pytest.mark.parametrize("subsection", ["2", "3"], ids=["same-subsection", "different-subsection"])
+def test_reviewed_rich_heldout_groups_usc_occurrences_across_editions(version, subsection):
+    train_id = "usc:us:10:9999(b)(2);edition=2023"
+    holdout_id = f"usc:us:10:9999(b);subsection={subsection};edition=2024"
+    ch, options, _, _, components = _rich_v3_heldout_case(
+        version=version, provision_ids={"train": train_id, "holdout": holdout_id},
+        provision_revisions={
+            "train": {"selected_release": "fixture:release-2023", "selected_edition": "2023"},
+            "holdout": {"selected_release": "fixture:release-2024", "selected_edition": "2024"},
+        },
+        defer_heldout_check=True,
+    )
+    dispositions = [components[partition]["declaration"] for partition in ("train", "holdout")]
+    assert dispositions[0]["governing_context"]["instrument_id"] != dispositions[1]["governing_context"]["instrument_id"]
+    train, holdout = [declaration["units"][2]["source_version"] for declaration in dispositions]
+    assert (train["provision_id"], holdout["provision_id"]) == (train_id, holdout_id)
+    assert (train["edition"], holdout["edition"]) == ("2023", "2024")
+    assert train["release_id"] != holdout["release_id"]
+    assert train["raw_artifact"]["sha256"] != holdout["raw_artifact"]["sha256"]
+    assert train["extracted_view"]["sha256"] != holdout["extracted_view"]["sha256"]
+    context = options["reviewed_training_context"]
+    assert options["binding"].receipt()["status"] == context["binding"].receipt()["status"] == "ready"
+    assert ch.splits.require_legal_ir_split_guard(context["split_manifest"]).passed
+
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    if subsection == "2":
+        with pytest.raises(ValueError, match="heldout and TRAIN share a reviewed U.S. Code provision across editions"):
+            _producer_evaluate(options, producer)
+        assert calls == []
+    else:
+        artifact = _producer_evaluate(options, producer)
+        assert len(calls) == 1
+        assert len(calls[0]) == artifact.to_dict()["metrics"]["complete_norm_payload"]["denominator"] == 3
 
 
 def _ranked_mixed_context_join(mode, *, capture=None):

@@ -421,7 +421,7 @@ stores. Either way the worker and coordinator must agree on both.
 For current reuse the authority configuration in the proved result must
 match the digest of the selected context. Validate and compare a single
 snapshot of the dependency revisions. The coverage projection uses
-`bound-v2-coherent-coverage/v11`. For each binding, the claim's reference
+`bound-v2-coherent-coverage/v12`. For each binding, the claim's reference
 IDs must include every source of the selected obligation and of the
 assumptions it cites. An assumption may come from another provision.
 An unused assumption imposes no such requirement. All references must
@@ -1628,9 +1628,24 @@ failed attempt. The capability probe can report a different executable
 alias or version string. The bound native identity in the checked
 receipt determines the actual executable and compiler version.
 
+A proved outcome must describe a Lean compilation of the staged source.
+Rebuild the command from the CPU count. For a managed run, check the
+positive slot counts, thread environment, sampled process-tree RSS policy,
+and the resident limit from the request. The virtual address limit is the
+larger of that limit and 4 GiB. The cache checks these settings when
+binding a proof, selecting a receipt and computing aggregate coverage.
+
+A saved summary can establish only internal consistency of its settings.
+It lacks the original request. Retained fictional descriptors can have
+opaque metadata without a command, or a command with only the thread
+count. Neither establishes an observed resource limit. The receipt
+reader still supports inspection of the original wire. The additional
+comparison requires a request and leaves Lean elaboration, permitted
+axioms, execution limits and existing receipt IDs unchanged.
+
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v8 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v11`.
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v12`.
 The claim must cover the sources of the selected obligation and each
 premise it uses. When the artifact also maps one of those subjects to
 source material, check the direct references, spans and parent bindings.

@@ -1581,7 +1581,8 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         checkpoint_declarations, permitted_context, retrieved_examples, producer,
         allow_heldout_evaluation=False, reviewed_training_context=None, context_policy_guard=None,
         typed_structure_profile=None, candidate_syntax_profile=None, known_candidate_inputs=None,
-        reviewed_training_context_profile=None, bound_component_inputs=None, physical_corpus_inputs=None):
+        reviewed_training_context_profile=None, bound_component_inputs=None, physical_corpus_inputs=None,
+        _opening_reuse=None):
     """Evaluate one opt-in validation callback against replayed reviewed targets.
 
     Default hparam_selection never relabels heldout/training use. Explicit
@@ -1759,6 +1760,10 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     binding_inputs = dict(split_manifest=split_manifest, admission_inputs=admission_inputs,
                          exposure_records=exposure_records, bound_component_inputs=bound_component_inputs,
                          _admission_version=admission_version)
+    if _opening_reuse is not None:
+        require(admission_version == "v3" and bound_component_inputs is not None,
+                "opening reuse requires a source-bound V3 binding")
+        binding_inputs["_opening_reuse"] = _opening_reuse
     before, latest_assessed_at = _validate_reviewed_source_span_consumer_binding(binding, rows, **binding_inputs)
     require(before["operation"] == operation and before["status"] == "ready",
             "ready reviewed binding for the explicit operation required; no relabelling")

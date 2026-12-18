@@ -1515,6 +1515,7 @@ def source_bound_ranked_fixture(tmp_path_factory, rich_fixture_owners):
         if options["sample_id_prefix"] == "v4:a:":
             return bound_case
         other = mixed.fixture.reviewed_norm_fixture_v2(mixed.legacy, fixture_namespace="ranked-second-context",
+            source_edition=governing["governing_edition"],
             source_texts=["A river warden is an officer nominated by the island council.",
                           "Wardens must retain ferry manifests unless the council grants an exemption.",
                           "A warden may inspect the river chart with the captain after a tide change."])

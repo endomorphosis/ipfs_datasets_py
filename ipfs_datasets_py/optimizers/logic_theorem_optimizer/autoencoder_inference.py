@@ -1764,7 +1764,12 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
     mixed_admission = source_bound or request["schema"] in ("reviewed-source-evaluation-request/v3", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
     prepare_binding = (consumer.prepare_reviewed_source_span_consumer_binding_v3 if mixed_admission
                        else consumer.prepare_reviewed_source_span_consumer_binding_v2)
-    binding_options = {"bound_component_inputs": current_query_source()} if source_bound else {}
+    binding_options = {}
+    if source_bound:
+        from ...logic.autoformal import corpus_source_bindings
+
+        query_openings = corpus_source_bindings._BoundSourceOpeningReuse(inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+        binding_options = {"bound_component_inputs": current_query_source(), "_opening_reuse": query_openings}
     binding = prepare_binding(rows,
         expected_rows_sha256=canonical_sha(rows), split_manifest=manifest,
         expected_split_manifest_sha256=canonical_sha(manifest), admission_inputs=admission,
@@ -1909,7 +1914,8 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
             current_query_bound_component_inputs_provider=current_query_source,
             expected_query_bound_component_inputs_sha256=bound_replay["query_bound_component_inputs_sha256"],
             expected_checkpoint_admission_inputs_sha256=bound_replay["checkpoint_admission_inputs_sha256"],
-            expected_checkpoint_bound_component_inputs_sha256=bound_replay["checkpoint_bound_component_inputs_sha256"])
+            expected_checkpoint_bound_component_inputs_sha256=bound_replay["checkpoint_bound_component_inputs_sha256"],
+            _query_opening_reuse=query_openings)
     else:
         runtime, load_receipt = load_runtime(registry=registry,
             current_admission_provider=current_admission, execution_guard=execution_guard,

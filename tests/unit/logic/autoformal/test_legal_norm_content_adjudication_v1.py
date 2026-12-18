@@ -796,7 +796,8 @@ def reviewed_resign_v2(case):
 def reviewed_norm_fixture_v2(owner, *, fixture_namespace="act-v1", source_texts=None,
         permitted_uses=None, predicate_prefix=None, document_revision=None,
         governing_instrument_id=None, definition_provision_id=None,
-        cross_references=None, dependency_artifacts=None, source_bindings=None):
+        cross_references=None, dependency_artifacts=None, source_bindings=None,
+        source_edition="fictional-edition-1"):
     """One fictional definition and two distinct complete normative provisions.
 
     This public test helper deliberately exercises the existing source,
@@ -872,7 +873,7 @@ def reviewed_norm_fixture_v2(owner, *, fixture_namespace="act-v1", source_texts=
         raw = text.encode("utf-8")
         provision_id = definition_provision_id if index == 0 and definition_provision_id is not None else unit_id
         version = source_owner.build_source_version(source_id=unit_id, release_id=instrument_id,
-            edition="fictional-edition-1", provision_id=provision_id, raw_bytes=raw,
+            edition=source_edition, provision_id=provision_id, raw_bytes=raw,
             expected_raw_sha256=sha(raw), extracted_text=text, expected_extracted_sha256=sha(raw),
             extraction_profile="identity/v1", normalization_profile="identity/v1", media_type="text/plain")
         occurrence = source_owner.build_source_occurrence(version, expected_raw_sha256=sha(raw),
