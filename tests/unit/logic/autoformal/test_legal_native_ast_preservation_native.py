@@ -1636,6 +1636,53 @@ def assert_installed_mixed_native(receipt, preparation, executable, binaries, ou
     assert json.loads((output / "build-receipt.json").read_bytes()) == receipt
 
 
+def assert_installed_mixed_role_order_mutation_fails(preparation, executable, binaries, evidence_path):
+    """Isolate the Lean witness check from the normal pre-execution replay guard."""
+    files = dict(preparation.files)
+    instance = meta(preparation)["expected_modules"][2].replace(".", "/") + ".lean"
+    original = files[instance]
+    original_roles = '⟨"Action", ["actor", "recipient", "event", "moment"]⟩'
+    swapped_roles = '⟨"Action", ["recipient", "actor", "event", "moment"]⟩'
+    ledger = next(line for line in original.splitlines()
+                  if line.startswith("noncomputable def mixedArgumentRoles :"))
+    assert ledger.count(original_roles) == 1
+    files[instance] = original.replace(ledger, ledger.replace(original_roles, swapped_roles), 1)
+    assert files[instance] != original
+    proof_line = next(index + 1 for index, line in enumerate(original.splitlines(), 1)
+                      if line.startswith("theorem mixed_typed_value_exact "))
+    assert original.splitlines()[proof_line - 1].strip() == "rfl"
+    command = (str(executable), "--offline", "--no-cache", "build", "legal")
+    run = process.BoundedToolRunner().run(process.ToolRunRequest(
+        argv=command, input_files=files, output_paths=(instance,),
+        owned_process_observation=True,
+        environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "1"},
+        limits=process.ToolRunLimits(
+            timeout_seconds=45, cpu_seconds=45, resident_memory_bytes=2 * 1024**3,
+            max_output_bytes=native.MAX_CAPTURE_BYTES, max_input_bytes=native.MAX_PROJECT_BYTES,
+            max_workspace_bytes=128 * native.MAX_RECORD_BYTES, max_output_files=1,
+        ),
+    ))
+    diagnostics = [line for line in (run.stdout + "\n" + run.stderr).splitlines()
+                   if line.startswith("error: " + instance + ":")]
+    assert run.runtime is process.ToolRuntime.NATIVE and run.command == command
+    assert run.returncode == 1 and run.workspace_cleaned and not run.error
+    assert not any((run.timed_out, run.cancelled, run.unavailable, run.output_truncated,
+                    run.workspace_limit_exceeded, run.resource_exhausted))
+    assert native._observed_process_scope(run.native_lifecycle, run.pid, process)
+    assert run.native_lifecycle.cleanup_confirmed
+    assert native._binary_recheck(binaries)
+    assert run.output_files == {instance: files[instance].encode("utf-8")}
+    assert len(diagnostics) == 1 and diagnostics[0].startswith(f"error: {instance}:{proof_line}:")
+    assert "rfl" in diagnostics[0]
+    evidence_path.write_bytes(canonical({
+        "original_preparation_sha256": preparer.preparation_sha256(preparation),
+        "mutated_file": instance, "mutated_file_sha256": sha(run.output_files[instance]),
+        "theorem": "mixed_typed_value_exact", "diagnostic": diagnostics[0],
+        "binary_sha256": binaries, "returncode": run.returncode,
+        "native_lifecycle": run.native_lifecycle.to_dict(),
+    }))
+
+
 def test_installed_lean_mixed_reviewed_graph_preservation(mixed_native_reviewed_graph, tmp_path):
     """Real five-obligation proof joins the actual complete fictional V3 graph subject."""
     data = mixed_native_reviewed_graph
@@ -1674,6 +1721,10 @@ def test_installed_lean_mixed_complete_grammar_preservation(
     receipt = build_mixed_native(captured, preparation, executable, output, timeout_seconds=45)
     assert_installed_mixed_native(receipt, preparation, executable, binaries, output)
     assert captured[0]["source_bound"] is False
+    if operator == "O":
+        assert_installed_mixed_role_order_mutation_fails(
+            preparation, executable, binaries, tmp_path / "role-order-negative-observation.json",
+        )
 
 
 @pytest.mark.parametrize("alternative", [0, 1])

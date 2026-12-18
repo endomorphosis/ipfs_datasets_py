@@ -11674,6 +11674,10 @@ component, and occurrence, then records the typed input and corpus row
 hashes. Existing split and exposure checks apply. The signed fictional test
 keeps its training mask at zero. V5 retains its own staging checks.
 
+The installed mixed-sort preservation test swaps two same-sort role labels
+in a separate Lean source witness. The original project closes five checks
+without axioms. Lean refuses the mutated witness at the typed-value equality.
+
 Proof-feedback V3 requires the candidate to preserve each parent success
 on the same validation case and protected metric before TRAIN exactness
 can influence selection. Archived V1 and V2 selections keep their
@@ -11686,6 +11690,10 @@ typed-expression and source-binding match against the frozen panel.
 The reconstruction benchmark checks projection metrics, coverage, and
 ordered outputs for each matched reference/prepared pair. It saves both
 outputs when they differ, including when their aggregate losses agree.
+Each backend must cover the frozen held-out population and checkpoint
+dimensions before parity is scored. Reported source-group counts now
+come from the enrolled panel, with separate covered, zero-known,
+and untrained projection counts.
 
 The source-conditioned pipeline still needs independent signed statutory
 review for the real Title 10 occurrences. The mathematical proof supplies
