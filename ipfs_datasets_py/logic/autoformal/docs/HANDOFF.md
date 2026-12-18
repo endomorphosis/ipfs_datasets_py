@@ -363,6 +363,13 @@ to check the recorded theorem set and book views using new local objects.
 to compare against the first matched 239-object run without executing Lean.
 Keep the source rebuild separate from rederiving projections in a newer checkout.
 
+[Check noun predictions](guides/uscode_source_coordinates.md#checking-noun-predictions-with-alternative-proofs)
+with the replayed policy and frozen 17-model roster. The selected
+model matched both directions on 84/85 held-out observations. The
+constrained search and rule control each matched 85. The test excludes
+negative quantifiers. The two alternate proofs and length penalty apply
+to the same fixed stability theorem. The governing property remains open.
+
 [Share and recover noun checkpoints](guides/uscode_source_coordinates.md#sharing-exact-noun-checkpoints-between-workers)
 with `package-noun-models`, `stage-snapshot`, `restore-snapshot` and
 `recover-noun-parent`. Both copies of the restart produced identical

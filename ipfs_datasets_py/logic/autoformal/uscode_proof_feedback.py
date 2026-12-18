@@ -1376,7 +1376,8 @@ def _strategy_policy(attempts, *, proof_pin, binary_pin, design, bodies=None):
     if bodies is None:
         bodies = pairs._CLAUSE_BODIES
     require(any(bodies is v for v in (pairs._CLAUSE_BODIES,pairs._LIST_BODIES,pairs._ATTR_BODIES,
-                                       pairs._QUANTITY_BODIES,pairs._CHAIN_BODIES,pairs._CLASS_BODIES)),
+                                       pairs._QUANTITY_BODIES,pairs._CHAIN_BODIES,pairs._CLASS_BODIES,
+                                       pairs._NOUN_BODIES)),
             "unknown proof catalog")
     policy = LeanstralProofPolicy(strategies=tuple(bodies))
     before, updates = policy.probabilities(), []
@@ -1708,7 +1709,7 @@ def prove_list_strategies(directory, *, manifest_sha256, partitions, parent_repo
 
 
 def _checked_numbered_readback(directory, proof, expected, executable, *, actions=False, attribution=False,
-                               quantity=False,chain=False,classes=False):
+                               quantity=False,chain=False,classes=False,nouns=False):
     """Require exact predictions, roles and argument order from the local native consumer."""
     script = pairs._action_replay_source() if actions else pairs._list_replay_source()
     message = "checked action roles\n" if actions else "checked numbered roles\n"
@@ -1720,6 +1721,8 @@ def _checked_numbered_readback(directory, proof, expected, executable, *, action
         script,message=pairs._chain_decoder_readback(),"checked modal sites\n"
     if classes:
         script,message=pairs._class_decoder_readback(),"checked class readings\n"
+    if nouns:
+        script,message=pairs._noun_decoder_readback(),"checked noun readings\n"
     result = proof["dispatch"]
     obs = _pinned(directory/"replay.json",result["process_sha256"])
     require(result["passed"] is True and result["match"] is True
@@ -1733,13 +1736,14 @@ def _checked_numbered_readback(directory, proof, expected, executable, *, action
             and obs["stdout"]==message, "different argument replay")
 
 
-def _cached_list_policy(data, evidence, pin, *, actions=False, attribution=False, quantity=False,chain=False,classes=False):
+def _cached_list_policy(data, evidence, pin, *, actions=False, attribution=False, quantity=False,chain=False,
+                        classes=False,nouns=False):
     from . import uscode_definitions as defs
 
     inputs,exe,binaries,forecasts,code,paths,attempts,expected,design = data
     receipt = _pinned(evidence/"receipt.json",pin)
-    require(sum((actions,attribution,quantity,chain,classes))<=1,"ambiguous decoder family")
-    module=("USCodeClassDecoder" if classes else "USCodeChainDecoder" if chain else "USCodeQuantityDecoder" if quantity else
+    require(sum((actions,attribution,quantity,chain,classes,nouns))<=1,"ambiguous decoder family")
+    module=("USCodeNounDecoder" if nouns else "USCodeClassDecoder" if classes else "USCodeChainDecoder" if chain else "USCodeQuantityDecoder" if quantity else
             "USCodeAttributionDecoder" if attribution else
             "USCodeActions" if actions else "USCodeNumbered")
     require(receipt["module"]==module and receipt["import_passed"] is True
@@ -1752,9 +1756,10 @@ def _cached_list_policy(data, evidence, pin, *, actions=False, attribution=False
             "incomplete numbered proof cache")
     defs._checked_module(evidence,receipt,binaries)
     _checked_numbered_readback(evidence,receipt,expected,exe,actions=actions,attribution=attribution,
-                               quantity=quantity,chain=chain,classes=classes)
+                               quantity=quantity,chain=chain,classes=classes,nouns=nouns)
     result = _strategy_policy(attempts,proof_pin=pin,binary_pin=sha(wire(binaries)),
-                              design=design,bodies=pairs._CLASS_BODIES if classes else pairs._CHAIN_BODIES if chain else
+                              design=design,bodies=pairs._NOUN_BODIES if nouns else
+                              pairs._CLASS_BODIES if classes else pairs._CHAIN_BODIES if chain else
                               pairs._QUANTITY_BODIES if quantity else
                               pairs._ATTR_BODIES if attribution else pairs._LIST_BODIES)
     result["preferred"] = max(result["after"],key=result["after"].get)
@@ -1976,7 +1981,9 @@ def _strategy_bindings(batch,forecasts,code,paths,raw,expected,*,declare,module,
             continue
         program,targets,ns,_=declare(row,obs["encode"]["value"])
         require(names==targets and code.count(program)==1,"different proven packet")
-        link=([row["context_sha256"],row["observed_sha256"],row["readings"]] if module=="USCodeClassDecoder" else
+        link=([row["context_sha256"],row["observed_sha256"],row["relation"],row["views"],row["choice"],row["readings"]]
+              if module=="USCodeNounDecoder" else
+              [row["context_sha256"],row["observed_sha256"],row["readings"]] if module=="USCodeClassDecoder" else
               row["windows"] if module=="USCodeChainDecoder" else
               row["equations"] if module=="USCodeQuantityDecoder" else row["link"])
         item["comparison"]=sha(wire([item["row_sha256"],ns,goal,link]))
@@ -3079,23 +3086,34 @@ def _noun_evidence(directory, manifest_sha256, local, train, validation):
     for row in pairs._bound_nouns(library,header):
         pairs._screen_modal_pair(row,counts,pair,"nominal token budget")
         pool.append(row)
-    _noun_roster(pool, pair, train, validation, m["decisions"])
+    _noun_roster(pool, pair, train, validation, m["decisions"], files=m["files"])
     models = _pinned(library/"models.json", header["files"]["models.json"])
     require(file_sha(library/"receipt.json")==parents["nominals_sha256"]
             and file_sha(directory/"manifest.json")==manifest_sha256, "noun evidence changed during replay")
     return _noun_frames(models)
 
 
-def _noun_roster(pool, pair, train, validation, decisions):
+def _noun_roster(pool, pair, train, validation, decisions, *, files=None):
     import hashlib
 
     remaining = {"train":iter(train), "validation":iter(validation)}
     digest = hashlib.sha256()
+    projected = {k:hashlib.sha256() for k in pairs._OPERATIONS}
+    sizes = dict.fromkeys(pairs._OPERATIONS,0)
     for row,reason in pairs._definition_roster(pool,pair=pair,exposure=pairs._NOUN_EXPOSURE):
         split = row["split"]
         digest.update(wire(dict(id=row["id"],split=split,cluster=row["cluster"],decision=reason or "selected")))
-        if not reason and split in remaining:
-            require(wire(next(remaining[split],None))==wire(row), "different selected noun observation")
+        if not reason:
+            require(split in projected, "unknown noun split")
+            raw=wire(row)
+            projected[split].update(raw)
+            sizes[split]+=1
+            if split in remaining:
+                require(wire(next(remaining[split],None))==raw, "different selected noun observation")
+    if files is not None:
+        # Check the commitment to every split without opening the held-out files.
+        require(files=={k:dict(operation=op,sha256=projected[k].hexdigest(),rows=sizes[k])
+                        for k,op in pairs._OPERATIONS.items()}, "different noun split commitments")
     require(train and validation and all(next(rows,None) is None for rows in remaining.values())
             and digest.hexdigest()==decisions, "incomplete noun exclusions")
 
@@ -3229,3 +3247,102 @@ def _noun_controls(rows, frames, vocab):
 def train_noun_updates(directory, **inputs):
     """Give feedback for preserving all readings. Governing context remains unresolved."""
     return _train_witnesses(directory,family="noun",**inputs)
+
+
+_NOUN_POLICY = "legal-uslm-noun-strategies/v1"
+
+
+def _noun_sample(rows):
+    """Interleave stratum queues. Never select or replace a sample using a model result."""
+    from collections import defaultdict
+    groups=defaultdict(list)
+    for r in sorted(rows,key=lambda x:sha(x["id"].encode())):
+        require(r["split"]=="train" and r["id"]==r["source"], "expected training noun")
+        groups[r["relation"],r["choice"]].append(r)
+    sample=[r for i in range(64) for key in sorted(groups) for r in groups[key][i:i+1]][:64]
+    require(0<len(sample)==len({r["wording"] for r in sample})==len({r["id"] for r in sample}),
+            "empty or repeated noun sample")
+    return sample
+
+
+def _noun_compiler(local):
+    """Only locally rebuilt object files can be passed as imports."""
+    from . import uscode_definitions as defs
+
+    nominal=_pinned(local["nominals"]/"receipt.json",local["nominals_sha256"])
+    native=defs.local_rebuilt_corpus(local["proof"],manifest_sha256=local["proof_sha256"],
+             rebuilt=local["rebuilt"],rebuilt_sha256=local["rebuilt_sha256"],lake_executable=local["lake_executable"])
+    require(nominal["passed"] is True and nominal["binaries"]==native["binaries"]
+            and nominal["rebuilt_sha256"]==local["rebuilt_sha256"] and nominal["module"]=="USCodeNominals"
+            and nominal["source_archive_sha256"]==native["receipt"]["archive_sha256"],
+            "different local noun compiler")
+    inputs=native["inputs"]
+    obj=defs._checked_module(local["nominals"],nominal,native["binaries"])
+    require(set(obj)=={"compiled/USCodeNominals.olean"} and not inputs.keys() & obj.keys(),"duplicate noun module")
+    inputs.update(obj)
+    return inputs,native["executable"],native["binaries"]
+
+
+def _noun_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local,*,verified=None):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+    import torch
+
+    require(torch.get_num_threads()==1,"deterministic proof sample")
+    if verified is None:
+        def read(split):
+            return pairs.read_noun_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                         split=split,operation=pairs._OPERATIONS[split])
+        train,valid=read("train"),read("validation")
+        _noun_evidence(directory,manifest_sha256,local,train,valid)
+        inputs,exe,binaries=_noun_compiler(local)
+    else:
+        train,valid,inputs,exe,binaries=verified
+    parent,loaded=pairs._reopen_copy(parent_report,parent_sha256,manifest_sha256=manifest_sha256,
+                                     schema=pairs._NOUN_FIT)
+    require(parent["alphabet_check"]==manifest_sha256 and parent["validation_used_for_gradients"] is False
+            and parent["validation_readings"]==len(valid) and parent["train_readings"]==len(train)
+            and parent["tune"]==aligned._sha(aligned._raw(pairs._noun_examples(valid[:8])[:16]))
+            and parent["inputs"]==[aligned._sha(aligned._raw(pairs._noun_schedule(group,parent["schedule"])))
+                                   for group in pairs._definition_batches(train)],"different nominal training data")
+    sample=_noun_sample(train)
+    forecasts=pairs._noun_metrics(loaded,sample,cycles=False)["predictions"]
+    require(all((obs[d]["status"]=="generated")==obs[d]["generated"]
+                for obs in forecasts for d in ("encode","decode")), "free noun predictions required")
+    code,paths,attempts,expected=_strategy_bindings(sample,forecasts,
+        *pairs._noun_module(sample,{"train":forecasts},strategies=True),
+        declare=lambda r,t:pairs._noun_declaration(r,t,strategies=True),
+        module="USCodeNounDecoder",goal=pairs._NOUN_GOAL,bodies=pairs._NOUN_BODIES)
+    design={"schema":_NOUN_POLICY,"manifest_sha256":manifest_sha256,"parent_sha256":parent_sha256,
+            "weights":parent["weights"],"nominals_sha256":local["nominals_sha256"],
+            "rebuilt_sha256":local["rebuilt_sha256"],"enrolled":len(sample),
+            "eligible":sum(t["both_exact"] for t in attempts),
+            "sample":"train ID digest order, interleaved by relation and reading set, up to 64",
+            "predictions_sha256":sha(wire(forecasts)),"attempts_sha256":sha(wire(attempts)),
+            "readback_sha256":sha(expected),"strategies":list(pairs._NOUN_BODIES),
+            "goal_sha256":sha(pairs._NOUN_GOAL.encode()),"holdout_read":False,"canary_read":False,
+            "independent_review_required":False,"meaning_selected":False,
+            "semantic_updates":0,"provider_calls":0,**pairs._LIMITS}
+    return inputs,exe,binaries,forecasts,code,paths,attempts,expected,design
+
+
+def prove_noun_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,**local):
+    """Check two proofs of the same property on exact two-way training predictions."""
+    inputs,exe,binaries,forecasts,code,paths,attempts,expected,design=_noun_strategy_data(
+         directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
+    out.mkdir(parents=True,exist_ok=False)
+    for name,record in (("design",design),("predictions",forecasts),("attempts",attempts)):
+        (out/(name+".json")).write_bytes(wire(record))
+    result=pairs._packet_check(inputs,exe,binaries,code,paths,expected,out=out,quantity=False,nouns=True)
+    receipt={**design,**result,"design_sha256":sha(wire(design))}
+    (out/"receipt.json").write_bytes(wire(receipt))
+    return receipt
+
+
+def learn_noun_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,
+                          evidence,evidence_sha256,**local):
+    """Pay length-sensitive rewards only for checked terms with exact field replay."""
+    data=_noun_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
+    result=_cached_list_policy(data,evidence,evidence_sha256,nouns=True)
+    out.mkdir(parents=True,exist_ok=False)
+    (out/"policy.json").write_bytes(wire(result))
+    return result

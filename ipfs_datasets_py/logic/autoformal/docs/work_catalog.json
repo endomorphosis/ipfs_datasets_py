@@ -617,7 +617,8 @@
         "read_noun_pairs",
         "train_noun_model",
         "package_noun_models",
-        "recover_noun_parent"
+        "recover_noun_parent",
+        "evaluate_noun_models"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"
@@ -677,7 +678,9 @@
         "prove_class_strategies",
         "learn_class_strategies",
         "replay_snapshot_feedback",
-        "train_noun_updates"
+        "train_noun_updates",
+        "prove_noun_strategies",
+        "learn_noun_strategies"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"

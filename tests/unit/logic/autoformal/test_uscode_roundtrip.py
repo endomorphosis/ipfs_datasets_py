@@ -1503,3 +1503,42 @@ def test_noun_resume_rejects_replaced_or_orphaned_donors(change):
         frames[1]["stages"].append("2"*64)
     with pytest.raises(ValueError):
         p._noun_resume_chain(index,"2"*64)
+
+
+@pytest.mark.parametrize("phrase,choices",[
+    ("No person;",4),("Every worker who is not a member;",8),
+    ("The café related to the town.",12),("An act by an officer.",12),
+])
+def test_noun_language_keeps_all_observable_choices_and_resolves_only_local_pointers(phrase,choices):
+    stream,table,options,term=p._noun_language(phrase,"encode")
+    assert len(options)==len(set(options))==choices and options==sorted(options)
+    assert not any(k.startswith(("kind","read","noun")) for k in stream.split())
+    selected=[p._noun_output(s.split(),"encode",table) for s in options]
+    assert term in selected and all(p.noun_prose(v)==phrase for v in selected)
+    assert {p.parse_noun_term(v)[-1] for v in selected}==set(p._NOUN_CHOICES)
+    _,reverse,words,direct=p._noun_language(term,"decode")
+    decoded=[p._noun_output(s.split(),"decode",reverse) for s in words]
+    assert 1<len(words)<=5 and phrase==direct and direct in decoded
+    assert all(s.endswith("".join(p.parse_noun_term(term)[1:5])) for s in decoded)
+    with pytest.raises(ValueError):
+        p._noun_language("If any member shall act.","encode")
+
+
+def test_noun_evaluation_does_not_open_holdout_when_validation_replay_fails(monkeypatch,tmp_path):
+    from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+    unexpected=lambda *a,**k:pytest.fail("opened protected population")
+    selection={"weights":"f"*64,"checkpoint":{"sha256":"e"*64}}
+    model,plan=tmp_path/"rep","a"*64
+    monkeypatch.setattr(p,"_noun_lineup",lambda *a:(unexpected,[],[dict(kind="f",relation="bare",choice="allIn")],
+                       {},[(model,{},selection,plan)]))
+    monkeypatch.setattr(feedback,"_noun_compiler",lambda *a:({},None,{}))
+    monkeypatch.setattr(feedback,"_pinned",lambda *a:{"source_archive_sha256":"b"*64})
+    monkeypatch.setattr(p,"_rank_definition_models",lambda rows,groups:selection)
+    def deny(*a):
+        raise ValueError("replay refused")
+    monkeypatch.setattr(p,"_fit_replay",deny)
+    out=tmp_path/"results"
+    with pytest.raises(ValueError,match="replay refused"):
+        p.evaluate_noun_models(tmp_path,manifest_sha256="c"*64,partitions=None,models=[(model,plan)],out=out,
+                              nominals_sha256="d"*64,rebuilt_sha256="1"*64)
+    assert not (out/"lock.json").exists()

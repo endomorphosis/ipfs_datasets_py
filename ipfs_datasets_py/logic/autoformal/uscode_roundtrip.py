@@ -5055,8 +5055,8 @@ def _quantity_module(rows,forecasts,*,strategies=False,recipe="reuse"):
     return _packet_module(rows,forecasts,strategies,recipe,_quantity_stream,_quantity_output,quantity=True)
 
 
-def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,chain=False,classes=False):
-    require(sum((quantity,chain,classes))<=1,"ambiguous decoder")
+def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,chain=False,classes=False,nouns=False):
+    require(sum((quantity,chain,classes,nouns))<=1,"ambiguous decoder")
     decoder="USCodeQuantityDecoder" if quantity else "USCodeAttributionDecoder"
     module=decoder+".lean"
     declare=_quantity_declaration if quantity else _attr_declaration
@@ -5073,6 +5073,11 @@ def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,cha
         module=decoder+".lean"
         paths={decoder+"."+k:module for k in ("oneSubject","packetAgreement","opposite")}
         code=[_CLASS_LEAN]
+    if nouns:
+        decoder,declare="USCodeNounDecoder",_noun_declaration
+        module=decoder+".lean"
+        paths={decoder+"."+k:module for k in _NOUN_THEOREMS}
+        code=[_NOUN_LEAN]
     expected=bytearray()
     require(rows and forecasts and all(len(v)==len(rows) for v in forecasts.values())
             and len({r["id"] for r in rows})==len(rows),"invalid packet predictions")
@@ -5103,6 +5108,8 @@ def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,cha
         wanted=(1+int(strategies))*len(items)+2
     if classes:
         wanted=(1+int(strategies))*len(items)+3
+    if nouns:
+        wanted=(1+int(strategies))*len(items)+len(_NOUN_THEOREMS)
     require(len(paths)==wanted,"lost decoder theorem")
     blocks=[]
     for i in range(0,len(items),32):
@@ -5118,13 +5125,15 @@ def _attr_check(inputs,exe,binaries,code,paths,expected,*,out):
     return _packet_check(inputs,exe,binaries,code,paths,expected,out=out,quantity=False)
 
 
-def _packet_check(inputs,exe,binaries,code,paths,expected,*,out,quantity,chain=False,classes=False):
+def _packet_check(inputs,exe,binaries,code,paths,expected,*,out,quantity,chain=False,classes=False,nouns=False):
     from . import uscode_definitions as defs
 
     decoder="USCodeQuantityDecoder" if quantity else "USCodeAttributionDecoder"
     reader=_quantity_decoder_readback if quantity else _attr_readback
     message="checked quantity roles\n" if quantity else "checked attribution roles\n"
-    require(sum((quantity,chain,classes))<=1,"ambiguous packet")
+    require(sum((quantity,chain,classes,nouns))<=1,"ambiguous packet")
+    if nouns:
+        decoder,reader,message="USCodeNounDecoder",_noun_decoder_readback,"checked noun readings\n"
     if classes:
         decoder,reader,message="USCodeClassDecoder",_class_decoder_readback,"checked class readings\n"
     if chain:
@@ -8247,7 +8256,7 @@ def _noun_metrics(loaded,rows,*,ablation=None,cycles=True):
                               maximum=191)
     result=_copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,examples=_noun_examples(rows),
             generate=generate,parse=parse_noun_term,prose=noun_prose,roles=_NOUN_FIELDS,
-            keys=lambda r:("relation_"+r["relation"],"choice_"+r["choice"],"kind_"+r["kind"]))
+            keys=_noun_strata)
     counts=result["counts"]
     for row,obs in zip(rows,result["predictions"],strict=True):
         if obs["encode"]["generated"]:
@@ -8641,3 +8650,267 @@ def recover_noun_parent(directory, *, manifest_sha256, partitions, snapshot, sna
         custody._noreplace(stage,dest)
         custody._fsync_directory(parent)
     return receipt
+
+
+# Share the class quantifier vocabulary. The subject is now the denotation
+# of a view of a noun phrase. The governing property is a parameter.
+_NOUN_LEAN = ("""import USCode
+import USCodeNominals
+namespace USCodeNounDecoder
+open USCodePredication USCodeNominals
+set_option autoImplicit false
+
+""" + _CLASS_LEAN[_CLASS_LEAN.index("inductive ReadingSet"):_CLASS_LEAN.index("structure Packet")] +
+    _CLASS_LEAN[_CLASS_LEAN.index("variable {E"):_CLASS_LEAN.index("def Packet.agrees")] + r'''
+inductive Relation where
+  | bare | relative | excepted | agent | topic | complement
+inductive View where
+  | base | restrict | subtract | hasItem | allItems | liveAll
+
+def Relation.views : Relation → List View
+  | .bare => [.base]
+  | .relative => [.restrict]
+  | .excepted => [.subtract]
+  | .agent | .topic | .complement => [.hasItem, .allItems, .liveAll]
+
+def View.subject (h i : E → Prop) (r : E → E → Prop) : View → E → Prop
+  | .base => h
+  | .restrict => Select h i
+  | .subtract => Except h i
+  | .hasItem => WithSome h i r
+  | .allItems => WithAll h i r
+  | .liveAll => WithLive h i r
+
+structure Packet where
+  determiner : String
+  head : String
+  connector : String
+  complement : String
+  ending : String
+  relation : Relation
+  readingSet : ReadingSet
+
+def restrictedAs (d h l i e : String) (k : Relation) (q : ReadingSet) : Packet := ⟨d,h,l,i,e,k,q⟩
+
+def Packet.words (p : Packet) : String :=
+  p.determiner ++ p.head ++ p.connector ++ p.complement ++ p.ending
+
+theorem withinHead (v : View) (h i : E → Prop) (r : E → E → Prop) (x : E) :
+    v.subject h i r x → h x := by
+  cases v with
+  | base => exact fun a => a
+  | restrict | subtract | hasItem | allItems | liveAll => exact fun a => a.1
+
+theorem preserve (q : Reading) (s p t : E → Prop) (eqv : ∀ x, s x → (p x ↔ t x)) :
+    q.holds s p ↔ q.holds s t := by
+  cases q with
+  | inclusion => exact ⟨fun a x hx => (eqv x hx).mp (a x hx),fun b x hx => (eqv x hx).mpr (b x hx)⟩
+  | exclusion => exact ⟨fun a x hx u => a x hx ((eqv x hx).mpr u),fun b x hx u => b x hx ((eqv x hx).mp u)⟩
+  | inside =>
+    exact ⟨fun ⟨x,hx,b⟩ => ⟨x,hx,(eqv x hx).mp b⟩,fun ⟨x,hx,b⟩ => ⟨x,hx,(eqv x hx).mpr b⟩⟩
+  | outside =>
+    exact ⟨fun ⟨x,hx,b⟩ => ⟨x,hx,fun u => b ((eqv x hx).mpr u)⟩,
+           fun ⟨x,hx,b⟩ => ⟨x,hx,fun u => b ((eqv x hx).mp u)⟩⟩
+
+def Packet.stable (a : Packet) (h i : E → Prop) (r : E → E → Prop) (p t : E → Prop) : Prop :=
+  ∀ v ∈ a.relation.views, ∀ q ∈ a.readingSet.choices,
+    q.holds (v.subject h i r) p ↔ q.holds (v.subject h i r) t
+
+theorem localChange (a : Packet) (h i : E → Prop) (r : E → E → Prop) (p t : E → Prop)
+    (eqv : ∀ x, h x → (p x ↔ t x)) : a.stable h i r p t :=
+  fun v _ q _ => preserve q _ p t (fun x hx => eqv x (withinHead v h i r x hx))
+
+theorem compareAt (a : Packet) (h i : E → Prop) (r : E → E → Prop) (p : E → Prop)
+    (v : View) (_ : v ∈ a.relation.views) (x : E) (hx : v.subject h i r x)
+    (single : ∀ y, v.subject h i r y → y = x) :
+    ∀ q ∈ a.readingSet.choices, q.holds (v.subject h i r) p ↔ q.value (p x) :=
+  fun q _ => oneSubject q x hx single
+
+theorem selectedConflict (v : View) (h i : E → Prop) (r : E → E → Prop) (p : E → Prop)
+    (live : ∃ x, v.subject h i r x) (a : Classifies (v.subject h i r) p)
+    (b : Excludes (v.subject h i r) p) : False := by
+  obtain ⟨x,hx⟩ := live
+  exact b x hx (a x hx)
+
+#print axioms oneSubject
+#print axioms withinHead
+#print axioms preserve
+#print axioms localChange
+#print axioms compareAt
+#print axioms selectedConflict
+''')
+_NOUN_THEOREMS = ("oneSubject","withinHead","preserve","localChange","compareAt","selectedConflict")
+_NOUN_GOAL = """{E : Type} (h i : E → Prop) (r : E → E → Prop) (p t : E → Prop)
+    (eqv : ∀ x, h x → (p x ↔ t x)) : emitted.stable h i r p t"""
+_NOUN_BODIES = {
+    "reuse":"localChange emitted h i r p t eqv",
+    "unfold":"fun v _ q _ => preserve q (v.subject h i r) p t (fun x hx => eqv x (withinHead v h i r x hx))",
+}
+
+
+def _noun_decoder_readback():
+    from . import uscode_definitions as defs
+    cls = _class_decoder_readback()
+    nom = defs._nominal_reader()
+    return ("import USCodeNounDecoder\nopen USCodeNounDecoder\n" +
+            cls[cls.index("def interpretations"):cls.index("def Packet.observe")] +
+            nom[nom.index("def cueType"):nom.index("def nominalOf")] + r'''
+def Relation.label : Relation → String
+  | .bare => "bare"
+  | .relative => "relative"
+  | .excepted => "excepted"
+  | .agent => "agent"
+  | .topic => "topic"
+  | .complement => "complement"
+
+def View.label : View → String
+  | .base => "base"
+  | .restrict => "restrict"
+  | .subtract => "subtract"
+  | .hasItem => "hasItem"
+  | .allItems => "allItems"
+  | .liveAll => "liveAll"
+
+def Packet.observe (p : Packet) : Option (List String) := do
+  let det := (p.determiner.dropEnd 1).toString.toLower
+  guard (!det.isEmpty && p.determiner.toLower == det ++ " " && !p.head.isEmpty)
+  let choices ← interpretations det false
+  guard (choices == p.readingSet.choices.map Reading.label)
+  let cue := p.connector.trimAscii.toString.toLower
+  if cue.isEmpty then guard (p.connector.isEmpty && p.complement.isEmpty)
+  else guard (p.connector.toLower == " " ++ cue ++ " " && !p.complement.isEmpty)
+  let relation ← cueType cue
+  let views := localAlternatives relation
+  guard (relation == Relation.label p.relation && views == p.relation.views.map View.label)
+  return [p.words,p.determiner,p.head,p.connector,p.complement,p.ending,relation,
+          String.intercalate "," views,String.intercalate "," choices]
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for block in decoded do
+      for (key,p) in block do
+        let some cells := Packet.observe p | throw (IO.userError ("unbound noun phrase " ++ key))
+        h.putStrLn (String.intercalate "\t" (key :: cells))
+  IO.println "checked noun readings"
+''')
+
+
+def _noun_declaration(row,term,*,strategies=False,recipe="reuse"):
+    from . import uscode_definitions as defs
+
+    fields=parse_noun_term(term)
+    q=source.nominal_segment(row["wording"],**{k:row[k] for k in ("kind","flags","container")})
+    require(recipe in _NOUN_BODIES and q and q["status"]=="hypothesis" and row["term"]==term
+            and _noun_fields(row["wording"],q)==fields and fields[-2:]==[row["relation"],row["choice"]]
+            and row["views"]==_NOUN_VIEWS[row["relation"]] and q["readings"]==row["readings"]
+            and row["negative"]==(q["determiner"]=="no"), "unbound nominal term")
+    expected=defs._tsv(row["id"],row["wording"],*fields[:6],",".join(row["views"]),",".join(row["readings"]))
+    expression=re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+    ns="Local"+sha(wire([row["id"],term]))
+    lines=["namespace "+ns,"def emitted : Packet := "+expression]
+    names=[]
+    for name,body in _NOUN_BODIES.items():
+        if strategies or name==recipe:
+            names.append(name if strategies else "stability")
+            lines.extend(["theorem "+names[-1]+" "+_NOUN_GOAL+" :=\n  "+body,"#print axioms "+names[-1]])
+    lines.append("end "+ns)
+    return "\n".join(lines)+"\n",["USCodeNounDecoder."+ns+"."+k for k in names],ns,expected
+
+
+def _noun_module(rows,forecasts,*,strategies=False,recipe="reuse"):
+    return _packet_module(rows,forecasts,strategies,recipe,_noun_stream,_noun_output,quantity=False,nouns=True)
+
+
+_NOUN_SEARCH = "local-noun-alternatives/v1"
+_NOUN_CHOICES = ("allIn","allOut","someIn","inPossible")
+
+
+def _noun_language(value,direction):
+    """Use the visible cue to propose an arity. Do not admit a relation from arity alone."""
+    stream,table=_noun_stream(value,direction)
+    options=set()
+    inputs={s:k for k,s in table.items()}
+    def candidate(v):
+        tokens,_=_noun_stream(v,"decode" if direction=="encode" else "encode",inputs=inputs)
+        require(_noun_output(tokens.split(),direction,table)==v,"different noun spelling")
+        options.add(tokens)
+    if direction=="encode":
+        q=source.nominal_segment(value,kind="f",flags=0,container="content")
+        require(q and q["status"]=="hypothesis","unsupported nominal input")
+        fields=_noun_fields(value,q)
+        direct=noun_term(fields)
+        kind=fields[5]
+        kinds=(("bare",) if kind=="bare" else ("relative","excepted") if kind in ("relative","excepted")
+               else ("agent","topic","complement"))
+        for relation in kinds:
+            for choice in _NOUN_CHOICES:
+                candidate(noun_term([*fields[:5],relation,choice]))
+    else:
+        fields=parse_noun_term(value)
+        direct="".join(fields[:5])
+        candidate(direct)
+        for det in ("each ","no ","one ","the "):
+            if fields[0][0].isupper():
+                det=det.capitalize()
+            try:
+                candidate(det+"".join(fields[1:5]))
+            except ValueError as exc:
+                if str(exc) not in ("unavailable nominal wording","nominal token budget"):
+                    raise
+    return stream,table,sorted(options),direct
+
+
+def _noun_strata(row):
+    return ("relation_"+row["relation"],"choice_"+row["choice"],"kind_"+row["kind"])
+
+
+def _compare_nouns(loaded,rows):
+    def generate(value,direction):
+        return _constrained_local(loaded,value,direction,language=_noun_language,stream_for=_noun_stream,
+                emit=_noun_output,policy=_NOUN_SEARCH,observable_only=True,maximum=192)
+    result=_compare_local(loaded,rows,policy=_NOUN_SEARCH,generate=generate,keys=_noun_strata)
+    result["scope"]=("Source grammar supplies boundaries and connector arity. Rank four reading sets across "
+                     "up to three relations or up to five determiner spellings. The rules also generate the targets.")
+    return result
+
+
+def evaluate_noun_models(directory,*,manifest_sha256,partitions,models,out,updates=(),proof_policy=None,**local):
+    """Freeze one validation choice, then check every distinct exact forward occurrence in Lean."""
+    from . import uscode_proof_feedback as feedback
+    import time
+
+    started=time.monotonic()
+    read,train,valid,parents,replays=_noun_lineup(directory,manifest_sha256,partitions,models,updates,local)
+    inputs,exe,binaries=feedback._noun_compiler(local)
+    recipe,policy="reuse",None
+    if proof_policy is not None:
+        evidence,cache_pin,document,digest=proof_policy
+        wanted=feedback._pinned(Path(document),digest)
+        target=wanted["parent_sha256"]
+        require(target in parents,"unknown noun proof parent")
+        location,=[p for p,v in models if v==target]
+        data=feedback._noun_strategy_data(directory,manifest_sha256,partitions,location,target,local,
+                                            verified=(train,valid,inputs,exe,binaries))
+        rebuilt=feedback._cached_list_policy(data,Path(evidence),cache_pin,nouns=True)
+        require(wire(rebuilt)==wire(wanted) and digest==sha(wire(rebuilt)),"noun strategy mismatch")
+        recipe=rebuilt["preferred"]
+        policy=dict(cache=cache_pin,policy=digest,parent=target,updates=rebuilt["updates"])
+    groups=sorted({label for row in valid for label in _noun_strata(row)})
+    selected=_rank_definition_models([r for _,_,r,_ in replays],groups=groups)
+    lock=_freeze(replays,selected,schema="legal-uslm-noun-evaluation/v1",search_policy=_NOUN_SEARCH,
+        models=models,updates=updates,manifest_sha256=manifest_sha256,library_sha256=local["nominals_sha256"],
+        policy="validation both, minimum relation/reading/kind rate, bound, cycles, summed NLL, smaller model",
+        extra={"validation_groups":groups,"proof_strategy":recipe,"proof_policy":policy,
+               "source_archive":feedback._pinned(directory/"manifest.json",manifest_sha256)["source_archive_sha256"],
+               "rebuilt_sha256":local["rebuilt_sha256"],"proof_body_bytes":len(_NOUN_BODIES[recipe].encode()),
+               "proof_goal_sha256":sha(_NOUN_GOAL.encode()),"selection_uses_free_generation_only":False,
+               "loss_breaks_ties":True,"independent_review_required":False})
+    rows,forecasts,results=_evaluate_locked(read,valid,replays,selected,out=out,lock=lock,
+             evaluate=lambda model,rs,report:_noun_metrics(model,rs),compare=_compare_nouns)
+    code,paths,attempts,expected=_noun_module(rows,forecasts,recipe=recipe)
+    (out/"attempts.json").write_bytes(wire(attempts))
+    checked=_packet_check(inputs,exe,binaries,code,paths,expected,out=out,quantity=False,nouns=True)
+    return _finish_evaluation(out,lock,checked,results,attempts,started,
+        "Shared native check per exact forward occurrence. Keep predictions and abstentions by arm. The "
+        "stability theorem covers every offered reading under an explicit predicate agreement assumption. "
+        "References are grammar hypotheses. The property, attachment and statutory meaning remain open.")

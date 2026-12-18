@@ -4948,6 +4948,86 @@ differ in training time and consequently in the previous artifact digest.
 This is one reproducibility check. Keep both reports and count the final
 state once when ranking. Do not pool the two scores.
 
+### Checking noun predictions with alternative proofs
+
+The [resumed training line](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/af9ac5386905e91befcccfe4d8d4cc28e61cd0c3/releases/20261218-uslm-119-102-nouns-resumed-4805ee47)
+and [same-host replication](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/5958cb6cc71c5b7baee677def5cb2ba15a1977d0/releases/20261218-uslm-119-102-nouns-replica-4805ee47)
+each include the three ancestors. An isolated checkout loaded all eight
+states in each and reproduced the ordered validation scores 146, 152,
+153 and 154 out of 158. Use the second lineage with the original fit roster.
+The final checkpoint digest is `d22276dd8c5e8df6e332c16d02183e843f94745bcd4280a2dc64065f6f6c1751`.
+Its tensor digest also identifies the result of the first lineage.
+
+Use the original ten `noun_runs`, both `noun_updates` and the same
+pinned source arguments. Keep new output names for every attempt.
+
+```bash
+parent="$WORK/noun-fit-10/report.json"
+run="$WORK/noun-fit-12"
+"${usc[@]}" fit-nouns "${noun_pairs[@]}" --hidden 32 --epochs 3 \
+  --schedule relations --seed 1759 --parent-report "$parent" \
+  --parent-sha256 "$(file_pin "$parent")" --out "$run"
+inputs=("${noun_pairs[@]}" "${ground[@]}" --nominals "$WORK/nominals"
+  --nominals-sha256 "$(file_pin "$WORK/nominals/receipt.json")")
+choice=("$run/report.json" "$(file_pin "$run/report.json")")
+learn=("${inputs[@]}" --parent-report "${choice[0]}" --parent-sha256 "${choice[1]}")
+cache="$WORK/noun-proofs"
+policy="$WORK/noun-policy"
+"${usc[@]}" prove-noun-strategies "${learn[@]}" --out "$cache" || exit 1
+cpin="$(file_pin "$cache/receipt.json")"
+"${usc[@]}" learn-noun-strategies "${learn[@]}" --evidence "$cache" \
+  --evidence-sha256 "$cpin" --out "$policy" || exit 1
+"${usc[@]}" evaluate-nouns "${inputs[@]}" "${noun_runs[@]}" --entry "${choice[@]}" \
+  "${noun_updates[@]}" --proof-policy "$cache" "$cpin" "$policy/policy.json" \
+  "$(file_pin "$policy/policy.json")" --out "$WORK/noun-eval"
+```
+
+The proof states that two properties agreeing on the head class give
+equivalent results for each restricted subject and quantifier. It holds
+for arbitrary domains. Each restriction implies membership in the head.
+Inclusion and exclusion are inconsistent if the selected set has a
+witness. On an empty set both universal readings can hold. A separate
+lemma compares all readings on a singleton. These checks leave the
+actual properties, referents and governing scope open.
+
+Of 64 training occurrences interleaved by relation and reading, 53 had
+two exact predictions. Lean checked two proofs for each and six shared
+theorems. An initial field lookup error in the reader earned no rewards.
+The corrected reader reproduced the full 53-row table. Each award requires
+replay of the locked goal, both bodies, source and prediction bindings,
+empty axiom lists and the corresponding table. With the shared library
+held fixed, the 33-byte application earned 0.96878 and the 93-byte
+expanded proof earned 0.91674. The policy moved from 0.5 to 0.77214 for
+the shorter application. This trains a two-action proof policy. It does
+not update the semantic decoder or measure the cost of the common library.
+
+The run replayed 11 fits and six update arms. The validation rank used
+exact joint count, worst rate among observed relation, choice and part
+types, bound terms, successful cycles, summed directional loss and size.
+The selected model was fit 12. All split digests were rederived from
+the source and exclusions. The validation ledger and selection lock were
+written before opening the canary or holdout files.
+
+| Split | Free forward | Free reverse | Both | Constrained both | Rules both | Forward / reverse loss in nats per token |
+|---|---:|---:|---:|---:|---:|---:|
+| Validation (158) | 154 | 155 | 154 | 157 | 158 | 0.04748 / 0.08070 |
+| Canary (33) | 33 | 33 | 33 | 33 | 33 | 0.02249 / 0.04226 |
+| Holdout (85) | 84 | 84 | 84 | 85 | 85 | 0.04814 / 0.08013 |
+
+Constrained search uses surface boundaries and connector arity to
+rank up to twelve readings or five determiner spellings. Rules generate
+the weak targets. On holdout a free forward output was invalid and the
+reverse prediction for that phrase was wrong. The holdout has 76 ambiguous,
+six existential and three universal positive phrases. Negative quantifiers,
+agent, exception and topic relations are absent. Do not tune on these
+observations. Use a new population to assess changes.
+
+The reader checked 276 distinct forward occurrences across all three arms,
+including deterministic controls. It checks the exact words, cuts, cue
+class, views and reading set. The 282 empty axiom reports include the six
+shared theorems. A successful control gives no credit to a failed model
+prediction. No new parts enter the corpus denominator here.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

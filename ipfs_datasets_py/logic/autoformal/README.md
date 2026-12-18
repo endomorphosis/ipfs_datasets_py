@@ -9,6 +9,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Check noun predictions](docs/guides/uscode_source_coordinates.md#checking-noun-predictions-with-alternative-proofs)
+using two checked proofs, the training cache and a frozen evaluation.
+The scores distinguish free generation, constrained ranking and the
+rules that supply the local targets.
+
 [Compare noun restrictions](docs/guides/uscode_source_coordinates.md#comparing-noun-restrictions-without-assuming-a-predicate)
 under alternative readings. Keep the containing predicate open. Check
 both vacuous universals and actual witnesses.

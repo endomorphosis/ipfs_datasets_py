@@ -1,5 +1,264 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "noun_evaluation_v1": {
+    "continuations": {
+      "11": {
+        "append_parent": "0d95e0a5a4f0da517cb9a97300aadfeab2c973b6",
+        "bytes": 9073278,
+        "downloaded_verified": 7,
+        "files": 7,
+        "preserved_files": 7533,
+        "release": "releases/20261218-uslm-119-102-nouns-resumed-4805ee47",
+        "repo": "Publicus/legal-ir-autoencoder",
+        "repo_type": "model",
+        "revision": "af9ac5386905e91befcccfe4d8d4cc28e61cd0c3",
+        "server_metadata_verified": true,
+        "sha256": "8df4b797e1c63a30ef117509b9806b96e97d261ffce2921ce24b8f1f02508d3e",
+        "restored_states": 8,
+        "forecast_pin": "e211244ba502b47a4164f1ef11106d9127585a8a0f8b69b97811ccebd46e9c2c",
+        "fit_sha256": "c554267c44b21c19d0fbbddfc6b3263c0d15953c090b8f579eef389dbc53085c",
+        "scores": [
+          146,
+          152,
+          153,
+          154
+        ]
+      },
+      "12": {
+        "append_parent": "af9ac5386905e91befcccfe4d8d4cc28e61cd0c3",
+        "bytes": 9073282,
+        "downloaded_verified": 7,
+        "files": 7,
+        "preserved_files": 7540,
+        "release": "releases/20261218-uslm-119-102-nouns-replica-4805ee47",
+        "repo": "Publicus/legal-ir-autoencoder",
+        "repo_type": "model",
+        "revision": "5958cb6cc71c5b7baee677def5cb2ba15a1977d0",
+        "server_metadata_verified": true,
+        "sha256": "d5e2881680bf990280632989a878575cb9a66158435552549512c7f37dcdc5d9",
+        "restored_states": 8,
+        "forecast_pin": "fc34f2adfa81b2379668d06dbda6226859a3d2d7d62b5b2ac37cbd031412a02a",
+        "fit_sha256": "5e9aec82642c1244e0d893ca73552e8120e429fabbf5eb90acae6f3acbe5f7e2",
+        "scores": [
+          146,
+          152,
+          153,
+          154
+        ]
+      }
+    },
+    "policy": {
+      "enrolled": 64,
+      "eligible": 53,
+      "updates": 53,
+      "before": {
+        "reuse": 0.5,
+        "unfold": 0.5
+      },
+      "after": {
+        "reuse": 0.7721353928633108,
+        "unfold": 0.22786460713668918
+      },
+      "parent_sha256": "5e9aec82642c1244e0d893ca73552e8120e429fabbf5eb90acae6f3acbe5f7e2",
+      "attempts_sha256": "c057d70331eb86edcd3dddca46d23ac37fd9041599c252d65a217f7330bcd6bc",
+      "preferred": "reuse",
+      "semantic_updates": 0,
+      "holdout_read": false,
+      "canary_read": false,
+      "first_failure_sha256": "ec9d17a361e0bef1361eb2f444ffc03045dbcf2145a65200a1196fddd425617a",
+      "first_failure": "Lean reader name resolution, no rows, no reward",
+      "checked_sha256": "11622d1455b47cdc762afe83e07170d0b97dbdaf2d090e0a0f363a826b00a013",
+      "axioms": 112,
+      "proofs": 106,
+      "reward": {
+        "reuse": {
+          "proof_utf8_bytes": 33,
+          "length_penalty": 0.03122043519394513,
+          "reward": 0.9687795648060549
+        },
+        "unfold": {
+          "proof_utf8_bytes": 93,
+          "length_penalty": 0.08325872873769025,
+          "reward": 0.9167412712623098
+        }
+      }
+    },
+    "evaluation": {
+      "selected": "5e9aec82642c1244e0d893ca73552e8120e429fabbf5eb90acae6f3acbe5f7e2",
+      "weights": "9ac55cd46b37dc515ffae99064df1d035abc0503a1dc1f6c3a135418d2cd2c38",
+      "selected_checkpoint": "d22276dd8c5e8df6e332c16d02183e843f94745bcd4280a2dc64065f6f6c1751",
+      "selected_arm": null,
+      "proof_strategy": "reuse",
+      "proof_policy": {
+        "cache": "11622d1455b47cdc762afe83e07170d0b97dbdaf2d090e0a0f363a826b00a013",
+        "parent": "5e9aec82642c1244e0d893ca73552e8120e429fabbf5eb90acae6f3acbe5f7e2",
+        "policy": "c130148c69e3e0c0b37e227686b8c147932161de8846056f0fc9db440e230c47",
+        "updates": 53
+      },
+      "proof_body_bytes": 33,
+      "proof_goal_sha256": "d5a632d77034d541bd561f37b7e03b861ac79199c838f9b6e15d81efe9a60028",
+      "manifest": "f0d8b82b96b8231f9160bee8fdfa29d1d3095f24261398f3eab69c11e851b8a8",
+      "library": "92481b77f0852e13b5fa37cd90f87297abf5ad11d6780489da80f17fa8106a36",
+      "lock_sha256": "fc3e56d300d1ccf8c2544d84a1a24c19509ef8b430405039c9638c53332bd731",
+      "replayed_sha256": "d335f73ee9d90b0bcfbde0d19d7e0426ee79effd17307ed5f5a6b26a9abc5ea8",
+      "attempts_sha256": "145f4e3be67f91b9a8697019e3ec21c5fbc3fbd3d52d454d7df6b485d2d90bae",
+      "source_sha256": "34f08cef3b8e9df86545d1209c11cd41e07cec61106980cd94897d95d26d208b",
+      "source_archive": "55c8d19543c4a972a33e33532b592ac3984c83fdcb04de9f5a64ef1f8483d300",
+      "axiom_reports": 282,
+      "validation_groups": [
+        "choice_allIn",
+        "choice_inPossible",
+        "kind_f",
+        "kind_s",
+        "relation_bare",
+        "relation_complement",
+        "relation_topic"
+      ],
+      "seconds": 121.71483875415288,
+      "native_seconds": 2.448231992078945,
+      "scope": "Shared native check per exact forward occurrence. Keep predictions and abstentions by arm. The stability theorem covers every offered reading under an explicit predicate agreement assumption. References are grammar hypotheses. The property, attachment and statutory meaning remain open.",
+      "report_sha256": "421d283b311d6157a3257a8a3a0bfe3d7aa06e11f8970cfa793a702a79fc150b",
+      "replayed_models": 17,
+      "native_readbacks": 276,
+      "readback_sha256": "905a65e1ffc4ee7087dd3e700ad92b280292c1546eab4f85b00c59d4e5cf75c2",
+      "results": {
+        "canary": {
+          "free": {
+            "readings": 33,
+            "encode_exact": 33,
+            "decode_exact": 33,
+            "both_exact": 33,
+            "bound": 33
+          },
+          "constrained": {
+            "readings": 33,
+            "encode_exact": 33,
+            "decode_exact": 33,
+            "both_exact": 33,
+            "bound": 33
+          },
+          "rules": {
+            "readings": 33,
+            "encode_exact": 33,
+            "decode_exact": 33,
+            "both_exact": 33,
+            "bound": 33
+          },
+          "strata": {
+            "01_20:n": 33,
+            "choice_allIn:n": 6,
+            "choice_inPossible:n": 27,
+            "kind_f:n": 19,
+            "kind_s:n": 14,
+            "relation_bare:n": 9,
+            "relation_complement:n": 23,
+            "relation_topic:n": 1
+          },
+          "cycles": [
+            33,
+            33
+          ],
+          "nats_per_token": {
+            "decode": 0.04226364195346832,
+            "encode": 0.022494904604387578
+          },
+          "forecasts_sha256": "3637125dffaf1e72a8808bdecb83196cfe4acb4714c059494c0069660209ec3e",
+          "grammar_sha256": "57df7e712525fb701084cee3f8f7d4ce004ef86df01dad3dae71fc590299870e"
+        },
+        "holdout": {
+          "free": {
+            "readings": 85,
+            "encode_exact": 84,
+            "decode_exact": 84,
+            "both_exact": 84,
+            "bound": 84
+          },
+          "constrained": {
+            "readings": 85,
+            "encode_exact": 85,
+            "decode_exact": 85,
+            "both_exact": 85,
+            "bound": 85
+          },
+          "rules": {
+            "readings": 85,
+            "encode_exact": 85,
+            "decode_exact": 85,
+            "both_exact": 85,
+            "bound": 85
+          },
+          "strata": {
+            "01_20:n": 84,
+            "21_40:n": 1,
+            "choice_allIn:n": 3,
+            "choice_inPossible:n": 76,
+            "choice_someIn:n": 6,
+            "kind_f:n": 59,
+            "kind_s:n": 26,
+            "relation_bare:n": 23,
+            "relation_complement:n": 58,
+            "relation_relative:n": 4
+          },
+          "cycles": [
+            84,
+            84
+          ],
+          "nats_per_token": {
+            "decode": 0.08012847138317399,
+            "encode": 0.04814321435744466
+          },
+          "forecasts_sha256": "5846a3f493242f13ea5300f13e00cd28a718f3918639395adad32409a56f3e09",
+          "grammar_sha256": "32d51674d60455c86c0103f538eb22cfdd107a29765e6bb625f4b40a409823ce"
+        },
+        "validation": {
+          "free": {
+            "readings": 158,
+            "encode_exact": 154,
+            "decode_exact": 155,
+            "both_exact": 154,
+            "bound": 154
+          },
+          "constrained": {
+            "readings": 158,
+            "encode_exact": 157,
+            "decode_exact": 158,
+            "both_exact": 157,
+            "bound": 157
+          },
+          "rules": {
+            "readings": 158,
+            "encode_exact": 158,
+            "decode_exact": 158,
+            "both_exact": 158,
+            "bound": 158
+          },
+          "strata": {
+            "01_20:n": 157,
+            "21_40:n": 1,
+            "choice_allIn:n": 5,
+            "choice_inPossible:n": 153,
+            "kind_f:n": 97,
+            "kind_s:n": 61,
+            "relation_bare:n": 42,
+            "relation_complement:n": 113,
+            "relation_topic:n": 3
+          },
+          "cycles": [
+            155,
+            154
+          ],
+          "nats_per_token": {
+            "decode": 0.08069983080085297,
+            "encode": 0.04748032728100524
+          },
+          "forecasts_sha256": "522b73d7eb8dc2d4295b174717986fe43342270bffa63f5a49dc75a18c8da99c",
+          "grammar_sha256": "24c460c919ff6421e6a742631ae190251329fbf9cf2c56241204a2e51ce23e5b"
+        }
+      },
+      "semantics_established": false,
+      "independent_review_required": false
+    }
+  },
   "noun_feedback_recovery": {
     "bundle": {
       "append_parent": "45eb7796ef7682b100e99d75cbb40108719cfd03",

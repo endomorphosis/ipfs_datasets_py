@@ -333,14 +333,22 @@ def release_main(argv: list[str]) -> int:
     nresume.add_argument("--snapshot",type=Path,required=True)
     nresume.add_argument("--snapshot-sha256",required=True)
     nresume.add_argument("--checkpoint-sha256",required=True)
-    for selector in (nominals,nouns,nupdate,npackage,nresume):
+    nprove=commands.add_parser("prove-noun-strategies",help="check alternative proofs for noun restrictions")
+    nlearn=commands.add_parser("learn-noun-strategies",help="rank alternative proofs from verified training predictions")
+    for cmd in (nprove,nlearn):
+        cmd.add_argument("--parent-report",type=Path,required=True)
+        cmd.add_argument("--parent-sha256",required=True)
+    nlearn.add_argument("--evidence",type=Path,required=True)
+    nlearn.add_argument("--evidence-sha256",required=True)
+    neval=commands.add_parser("evaluate-nouns",help="check frozen noun predictions and local stability in Lean")
+    for selector in (nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--rebuilt", type=Path, required=True)
         selector.add_argument("--rebuilt-sha256", required=True)
         selector.add_argument("--lake", type=Path, required=True)
-    for selector in (nouns,nupdate,npackage,nresume):
+    for selector in (nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--nominals", type=Path, required=True)
         selector.add_argument("--nominals-sha256", required=True)
-    for selector in (nupdate,npackage,nresume):
+    for selector in (nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--pairs",type=Path,required=True)
         selector.add_argument("--pairs-sha256",required=True)
     def noun_options():
@@ -350,7 +358,7 @@ def release_main(argv: list[str]) -> int:
                     rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
                     nominals=args.nominals, nominals_sha256=args.nominals_sha256)
     nominals.add_argument("--out", type=Path, required=True)
-    for selector in (join, offline, nominals, nouns, nupdate, npackage, nresume):
+    for selector in (join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
         for kind in ("proof", "coordinates", "projections"):
             selector.add_argument("--" + kind, type=Path, required=True)
             selector.add_argument("--" + kind + "-sha256", required=True)
@@ -595,7 +603,7 @@ def release_main(argv: list[str]) -> int:
         cmd.add_argument("--seed",type=int,default=1729)
     cfit.add_argument("--schedule",choices=("once","uniform","alternatives","length"),default="once")
     gfit.add_argument("--schedule",choices=("once","uniform","polarity","readings","articles","verbs"),default="once")
-    for command in (nouns, nfit, nupdate, npackage, nresume, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
+    for command in (nouns, nfit, nupdate, npackage, nresume,nprove,nlearn,neval, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
                     apairs, afit, aruns, spairs, sfit, sruns):
         command.add_argument("--corpus", type=Path, required=True)
         command.add_argument("--source-census", type=Path, required=True)
@@ -1106,10 +1114,11 @@ def release_main(argv: list[str]) -> int:
                              help="all validation.json files in frozen replay order, including the winner")
     class_eval=commands.add_parser("evaluate-classes",help="check frozen class readings and source roles in Lean")
     class_inputs(class_eval)
-    for cmd in (class_eval,npackage):
+    for cmd in (class_eval,npackage,neval):
         cmd.add_argument("--entry",nargs=2,action="append",required=True,metavar=("REPORT","SHA256"))
         cmd.add_argument("--updates",nargs=2,action="append",default=[],metavar=("REPORT","SHA256"))
-    class_eval.add_argument("--proof-policy",nargs=4,metavar=("CACHE","CACHE_SHA256","POLICY","POLICY_SHA256"))
+    for cmd in (class_eval,neval):
+        cmd.add_argument("--proof-policy",nargs=4,metavar=("CACHE","CACHE_SHA256","POLICY","POLICY_SHA256"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1857,7 +1866,7 @@ def release_main(argv: list[str]) -> int:
                        "comparisons":result["comparisons"],"both_exact":{k:v["validation"]["counts"]["both_exact"]
                        for k,v in result["arms"].items()}}))
             return 0
-        if args.command in ("evaluate-actions","evaluate-attributions","evaluate-quantities","evaluate-chains","evaluate-classes"):
+        if args.command in ("evaluate-actions","evaluate-attributions","evaluate-quantities","evaluate-chains","evaluate-classes","evaluate-nouns"):
             from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
                                         child_process_slots=2,timeout=180):
@@ -1871,8 +1880,9 @@ def release_main(argv: list[str]) -> int:
                     "evaluate-quantities":(pairs.evaluate_quantity_models,quantity_options),
                     "evaluate-chains":(pairs.evaluate_chain_models,chain_options),
                     "evaluate-classes":(pairs.evaluate_class_models,class_options),
+                    "evaluate-nouns":(pairs.evaluate_noun_models,noun_options),
                 }[args.command]
-                alphabet={} if args.command in ("evaluate-quantities","evaluate-chains","evaluate-classes") else dict(
+                alphabet={} if args.command in ("evaluate-quantities","evaluate-chains","evaluate-classes","evaluate-nouns") else dict(
                         alphabet_check=args.alphabet_check,alphabet_sha256=args.alphabet_sha256)
                 result = evaluate(args.pairs,manifest_sha256=args.pairs_sha256,
                         partitions=partitions,models=[(Path(p),pin) for p,pin in args.entry],
@@ -1886,7 +1896,8 @@ def release_main(argv: list[str]) -> int:
                             "prove-attribution-strategies","learn-attribution-strategies",
                             "prove-quantity-strategies","learn-quantity-strategies",
                             "prove-chain-strategies","learn-chain-strategies",
-                            "prove-class-strategies","learn-class-strategies"):
+                            "prove-class-strategies","learn-class-strategies",
+                            "prove-noun-strategies","learn-noun-strategies"):
             from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
             prove = args.command.startswith("prove-")
             verify,learn,options = {
@@ -1895,6 +1906,7 @@ def release_main(argv: list[str]) -> int:
                 "quantity":(feedback.prove_quantity_strategies,feedback.learn_quantity_strategies,quantity_options),
                 "chain":(feedback.prove_chain_strategies,feedback.learn_chain_strategies,chain_options),
                 "class":(feedback.prove_class_strategies,feedback.learn_class_strategies,class_options),
+                "noun":(feedback.prove_noun_strategies,feedback.learn_noun_strategies,noun_options),
             }[args.command.split("-")[1]]
             lane = ResourceLane.HAMMER_LEAN if prove else ResourceLane.TRAINER
             with acquire_resource_lease(lane,cpu_slots=2 if prove else 1,memory_mb=12800,

@@ -1107,3 +1107,75 @@ def test_noun_reward_recomputes_exclusions_and_order():
                           ([dict(first,source_sha256="unbound")],pin)):
         with pytest.raises(ValueError):
             pr._noun_roster(pool,p._noun_pair,rows,[second],expected)
+
+
+def _noun_forecast(row):
+    p=pr.pairs
+    pred=dict(id=row["id"],row_sha256=pr.sha(pr.wire(row)),source_bound=True,encode_exact=True,decode_exact=True)
+    for d,src,dst in (("encode","wording","term"),("decode","term","wording")):
+        pred[d]=dict(generated=True,ended=True,value=row[dst],tokens=p._noun_pair(row,d)["target"].split(),
+                     target_access=False,input_sha256=pr.sha(row[src].encode()))
+    return pred
+
+
+@pytest.mark.parametrize("phrase",["A tomato of a plant;","Every person;","No vegetable other than the tomato;",
+                                   "Every worker who is not a member;","The café related to the town.",
+                                   "An act by an officer."])
+def test_noun_length_signal_requires_both_directions_and_all_views(phrase):
+    p=pr.pairs
+    row=dict(_noun_case(phrase,"usc02.xml:1:0"),context_sha256="e"*64,observed_sha256="c"*64)
+    pred=_noun_forecast(row)
+    def make(item):
+        raw=p._noun_module([row],{"train":[item]},strategies=True)
+        return pr._strategy_bindings([row],[item],*raw,declare=lambda x,t:p._noun_declaration(x,t,strategies=True),
+                    module="USCodeNounDecoder",goal=p._NOUN_GOAL,bodies=p._NOUN_BODIES)
+    code,paths,attempts,expected=make(pred)
+    assert len(paths)==len(p._NOUN_THEOREMS)+2 and code.count(p._NOUN_GOAL)==2
+    assert phrase.encode() in expected and expected.decode().rstrip().split("\t")[-2:]==[
+            ",".join(row["views"]),",".join(row["readings"])]
+    assert all(k in code for k in ("Except h i","Select h i","WithSome h i r","WithLive h i r","WithAll h i r"))
+    assert "live : ∃ x" in code and "choices == p.readingSet.choices" in p._noun_decoder_readback()
+    def policy(bodies):
+        return pr._strategy_policy(attempts,proof_pin="a"*64,binary_pin="b"*64,design={"eligible":1},bodies=bodies)
+    assert policy(p._NOUN_BODIES)["after"]["reuse"]>0.5
+    with pytest.raises(ValueError):
+        policy(dict(p._NOUN_BODIES,reuse="trivial"))
+    with pytest.raises(ValueError):
+        make(dict(pred,encode=dict(pred["encode"],target_access=True)))
+    with pytest.raises(ValueError):
+        make(dict(pred,encode=dict(pred["encode"],tokens=pred["encode"]["tokens"][:-1])))
+    for bad in (dict(views=[]),dict(choice="other"),dict(negative=not row["negative"]),dict(readings=[])):
+        with pytest.raises(ValueError):
+            p._noun_declaration(dict(row,**bad),row["term"])
+    failed=dict(pred["decode"],generated=False,ended=False)
+    del failed["value"]
+    _,paths,attempts,expected=make(dict(pred,decode=failed,decode_exact=False))
+    assert not expected and not attempts[0]["bindings"] and len(paths)==len(p._NOUN_THEOREMS)
+    with pytest.raises(ValueError):
+        policy(p._NOUN_BODIES)
+
+
+def test_noun_training_sample_balances_cells_before_forecasts_and_checks_source():
+    rows=[_noun_case("Every tomato;","y"),_noun_case("Each person;","z"),
+          _noun_case("No person;","x"),_noun_case()]
+    batch=pr._noun_sample(rows)
+    assert batch==pr._noun_sample(reversed(rows)) and len({(r["relation"],r["choice"]) for r in batch[:3]})==3
+    for bad in (rows[0],dict(rows[0],id="j"),dict(rows[0],split="validation")):
+        with pytest.raises(ValueError):
+            pr._noun_sample([*rows,bad])
+
+
+def test_noun_population_rejects_rewritten_unopened_split_commitment():
+    p=pr.pairs
+    pool=[dict(_noun_case(v,k),split=k) for k,v in zip(p._OPERATIONS,
+            ["A tomato of a plant;","Every vessel;","No vegetable;","Some apples;"],strict=True)]
+    decisions=[pr.wire(dict(id=r["id"],split=r["split"],cluster=r["cluster"],decision=why or "selected"))
+               for r,why in p._definition_roster(pool,pair=p._noun_pair,exposure=p._NOUN_EXPOSURE)]
+    pin=pr.sha(b"".join(decisions))
+    files={r["split"]:dict(sha256=pr.sha(pr.wire(r)),rows=1,operation=p._OPERATIONS[r["split"]]) for r in pool}
+    def check():
+        pr._noun_roster(pool,p._noun_pair,pool[:1],pool[1:2],pin,files=files)
+    check()
+    files["holdout"]["sha256"]=files["train"]["sha256"]
+    with pytest.raises(ValueError):
+        check()
