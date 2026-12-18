@@ -1,5 +1,93 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Recovering repeated wording in order
+
+A rule can occur twice, even inside one section. Consider three queries
+with possible whole-span ranks `[2, 9]`, `[5]` and `[2, 9]`. If the
+queries follow physical order, the only possible answers are 2, 5 and 9.
+For two queries with ranks `[2, 9]` and `[12]`, keep 12 and leave
+the first occurrence unresolved. If no increasing assignment exists,
+withhold the entire window.
+
+Use `recover_ordered_indexed_wording` in
+`scripts/ops/legal_ir/check_legal_uscode_family_bridge.py` only when
+the caller has an independent reason to trust the sequence. The function
+takes the existing ground triples, the pinned local release and its
+TRAIN partitions. Keep section node identifiers in query order. Leave
+them out for a global stream. Neither path sorts the caller's queries.
+
+```python
+answer = bridge.recover_ordered_indexed_wording(
+    triples, release_root=release_root, partitions=partitions,
+    revision=revision, section_node_cids=nodes, window=16,
+)
+```
+
+Supply up to 1,000 queries subject to the existing shared scan bounds.
+The window size must be an integer from 1 to 1,000. Each section's
+subsequence has its own consecutive windows. The windows are independent.
+Keep window boundaries intact across calls. A pair of fixed returns in
+different windows can refer to the same occurrence.
+
+The scan ranks whole spans by shard path, physical row and starting
+character offset. Each rank is local to this batch. It is neither a
+graph score nor a section number. The forward and reverse passes give
+the earliest and latest feasible ranks of each query. The interval can
+have gaps. `order_fixed` returns a selector only when both bounds agree.
+`order_ambiguous` and `order_conflict` return no wording or selector.
+
+### Score the location separately
+
+Keep the original selectors outside the lookup. Freeze the complete
+answer and retain its canonical digest in a separate trusted record.
+At scoring time, use that recorded digest and the expected release
+identity. Recomputing either from a submitted answer loses the check.
+
+```python
+comparison = bridge.compare_ordered_wording_origins(
+    answer, answer_sha256=frozen_digest, terms=triples,
+    original_selectors=originals, release_id=expected_release,
+    partitions=partitions,
+)
+```
+
+Only `same_occurrence` gives positional agreement. Preserve
+`different_occurrence` and `withheld` as separate outcomes.
+This check alone grants no reward, legal acceptance or training status.
+
+### Reproduce the source comparison
+
+The [offline evidence](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/66b1ee0c165bbe7a5e64b62b0b15333ec0e73db1/experiments/20261218-ipfs-uscode-ordered-wording-v1)
+uses the [ipfs_uscode release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9).
+For a local copy of all 45 files, check the verifier's SHA-256
+`40d29fb867843ec13cc36b2524f3b4db5b0ec24dea73282c43dfb469d3607698`
+before running it with Python 3.11 or later.
+
+```sh
+python3 -BIS ./verify.py.txt . a670fa2f4f092f25fa7f5d5ee796163f8d0d139a39472d57f59ca9e4872d164a
+```
+
+Across 175,766 TRAIN attempts, the section-only lookup recovered 173,492
+positions. Adding order in windows of 16 recovered 174,751 with zero
+wrong positions. Whole-span character loss dropped from 651,446 to
+383,388 out of 54,890,336. The metric charges every character of each
+wrong, withheld or refused span. It includes all 918 earlier refusals.
+Identical wording accounts for 1,257 of the 1,259 additional positions.
+Exchanging two middle queries produced 42 wrong fixed answers, reversing
+windows produced 18, and giving a different matching section produced
+6,573. Never infer input order from the success of the lookup.
+
+A separate local replay covered the 6,431 queries in all 502 windows
+with multiple candidate positions. Eleven scans returned 6,334 exact
+positions, checked against a separate physical projection, and withheld
+97. These queries overlap the larger comparison. Lean 4.34.1 checked
+the rank bounds for those 502 windows in 42 builds. It reported 964
+empty named axiom lists across 513 distinct declarations. Four altered
+inputs failed. The offline verifier reconstructs the Lean source and
+checks the saved compiler observations and object digests. It does
+not run Lean. The mathematical result assumes the candidate lists and
+the order. It cannot establish the fidelity of a statutory interpretation.
+
 ## Keeping both named roles
 
 For an actor such as “the Registrar, in consultation with the Director,”
