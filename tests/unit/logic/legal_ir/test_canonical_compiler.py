@@ -1760,3 +1760,152 @@ def test_except_when_is_not_two_independent_qualifiers() -> None:
     assert [i.code for i in result.unsupported_semantics] == [
         "typed_deontic.overlapping_qualifiers",
     ]
+
+
+@pytest.mark.parametrize("source", [
+    "The agency may file notice only when emergency.",
+    "The agency may only file notice when emergency.",
+    "Only where emergency, the agency may file notice.",
+    "The agency must file notice only provided that emergency.",
+    "The agency must file notice only whenever emergency.",
+    "The agency must file notice even if emergency.",
+    "Even if emergency, the agency must file notice.",
+    "The agency must file notice as long as emergency.",
+    "As long as emergency, the agency must file notice.",
+    "The agency must file notice irrespective of emergency.",
+    "Irrespective of emergency, the agency must file notice.",
+    "Whether or not emergency, the agency must file notice.",
+])
+def test_flat_compiler_refuses_unrepresented_condition_operator(source):
+    for allow_partial in (False, True):
+        result = TypedDeonticCanonicalCompiler().compile(
+            _request(source, allow_explicit_partial=allow_partial),
+        )
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert [issue.code for issue in result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_condition_direction",
+        ]
+
+
+@pytest.mark.parametrize(("unsupported", "separator"), [
+    ("The agency must file notice even if emergency", ". "),
+    ("The agency must file notice even if emergency", "; "),
+    ("The agency must file notice as long as emergency", ". "),
+    ("The agency must file notice as long as emergency", "; "),
+    ("As long as emergency, the agency must file notice", ". "),
+    ("Whether or not emergency, the agency must file notice", ". "),
+    ("The agency shall be deemed to file notice", ". "),
+    ("The agency shall be deemed to file notice", "; "),
+])
+def test_unrepresented_operator_does_not_remove_neighboring_rule(unsupported, separator):
+    vocabulary = _vocabulary(actors=("agency", "clerk"), actions=("file", "retain"),
+                             objects=("notice", "record"))
+    compiler = TypedDeonticCanonicalCompiler()
+    ordinary = "The clerk may retain record."
+    expected = compiler.compile(_request(ordinary, vocabulary=vocabulary))
+    found = compiler.compile(
+        _request(unsupported + separator + ordinary, vocabulary=vocabulary,
+                 allow_explicit_partial=True),
+    )
+    assert found.status is OperationStatus.SUCCESS
+    assert found.canonical_ir == expected.canonical_ir
+    assert len(found.unsupported_semantics) == 1
+    assert found.unsupported_semantics[0].disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+
+@pytest.mark.parametrize("fronted", ["As long as emergency", "Whether or not emergency"])
+def test_partial_request_cannot_project_compound_norm_with_unrepresented_fronted_clause(fronted):
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        f"{fronted}, the agency must file notice; The clerk may retain record.",
+        vocabulary=_vocabulary(actors=("agency", "clerk"), actions=("file", "retain"),
+                               objects=("notice", "record")),
+        allow_explicit_partial=True,
+    ))
+    # The existing parser emits one compound record for this form.
+    # Withhold that record rather than claim a separate projected rule.
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_condition_direction",
+    ]
+
+
+def test_deemed_conduct_does_not_become_a_duty_to_perform_it():
+    for allow_partial in (False, True):
+        result = TypedDeonticCanonicalCompiler().compile(_request(
+            "The agency shall be deemed to file notice.", allow_explicit_partial=allow_partial,
+        ))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert [issue.code for issue in result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_deemed_predicate",
+        ]
+
+
+@pytest.mark.parametrize(("source", "object_atom", "conditions"), [
+    ("The agency may file notice when emergency.", "notice", ("emergency",)),
+    ("The agency may file notice provided that emergency.", "notice", ("emergency",)),
+    ('The agency may file a notice titled "even if".', 'a notice titled "even if"', ()),
+    ('The agency may file a notice titled "only when".', 'a notice titled "only when"', ()),
+])
+def test_condition_operator_controls_keep_plain_conditions_and_literal_titles(
+        source, object_atom, conditions):
+    vocabulary = _vocabulary(objects=(object_atom,), qualifiers=conditions)
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (
+        CanonicalRule("P", "agency", "file", object_atom, conditions=conditions),
+    )
+    assert not result.unsupported_semantics
+
+
+@pytest.mark.parametrize("object_atom", ["notice", "zero_notice", "a_notice"])
+def test_negative_object_count_cannot_be_erased_or_substituted(object_atom):
+    vocabulary = _vocabulary(objects=(object_atom,))
+    for allow_partial in (False, True):
+        result = TypedDeonticCanonicalCompiler().compile(_request(
+            "The agency may file no notice.", vocabulary=vocabulary,
+            allow_explicit_partial=allow_partial,
+        ))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert [issue.code for issue in result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_cardinality",
+        ]
+
+
+def test_exact_negative_object_count_remains_intact_through_controlled_prose():
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    reference = CanonicalRoundTripIR((CanonicalRule("P", "agency", "file", "no_notice"),))
+    rendered = SourceWithheldCanonicalDecompiler().decompile(DecompilerRequest(reference, "no-count"))
+    assert rendered.status is OperationStatus.SUCCESS and rendered.text == "Agency may file no notice."
+    vocabulary = _vocabulary(objects=("no_notice", "notice", "zero_notice"))
+    result = TypedDeonticCanonicalCompiler().compile(_request(rendered.text, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == reference
+    assert not result.unsupported_semantics
+
+
+def test_projected_predicate_cannot_drop_whether_or_not_clause():
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        "The agency must file notice whether or not emergency.",
+        allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_condition_direction",
+    ]
+
+
+def test_complete_whether_or_not_reporting_object_remains_literal():
+    object_atom = "whether or not approval exists"
+    vocabulary = _vocabulary(actions=("report",), objects=(object_atom,))
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        "The agency must report whether or not approval exists.", vocabulary=vocabulary,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "report", object_atom),)
+    assert not result.unsupported_semantics

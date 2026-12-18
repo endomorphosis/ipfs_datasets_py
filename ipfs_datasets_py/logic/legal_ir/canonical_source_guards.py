@@ -25,9 +25,18 @@ _APPROVAL_REQUIREMENT = re.compile(
     re.IGNORECASE,
 )
 
-_ONLY_IF = re.compile(r"\b(?:(?P<additive>not)\s+)?only\s+if\b", re.IGNORECASE)
+_CONDITION_HEAD = r"(?:if|when(?:ever)?|where|provided\s+that)"
+_UNREPRESENTED_CONDITION = re.compile(
+    rf"\b(?:(?P<additive>not)\s+)?only\s+{_CONDITION_HEAD}\b"
+    r"|\b(?:even\s+if|as\s+long\s+as|irrespective\s+of)\b"
+    r"|\b(?P<fronted_alternative>whether\s+or\s+not)\b",
+    re.IGNORECASE,
+)
 _POST_MODAL_ONLY = re.compile(r"\s+only(?=\s)", re.IGNORECASE)
-_IF_HEAD = re.compile(r"if\b", re.IGNORECASE)
+_POST_MODAL_DEEMED = re.compile(r"\s+(?:not\s+)?be\s+deemed\b", re.IGNORECASE)
+_CONDITION_HEAD_PATTERN = re.compile(rf"{_CONDITION_HEAD}\b", re.IGNORECASE)
+_ALTERNATIVE_CLAUSE = re.compile(r"\bwhether\s+or\s+not\b", re.IGNORECASE)
+_CLAUSE_BOUNDARY = re.compile(r"[,;]")
 
 
 # Bound noun phrases to six lexical words. The pattern starts at a clause
@@ -114,10 +123,17 @@ def _local_span(value: object, length: int) -> tuple[int, int] | None:
 def has_unrepresented_condition_direction(
     source_text: object, *, support_span: object, field_spans: object, conditions: object,
 ) -> bool:
-    """Identify a scoped restriction the flat condition list cannot express."""
-    if not isinstance(source_text, str) or "only" not in source_text.casefold():
+    """Identify a source clause whose relation the flat condition list cannot encode."""
+    if not isinstance(source_text, str):
         return False
     length = len(source_text)
+    spans = field_spans if isinstance(field_spans, Mapping) else {}
+    modal = _local_span(spans.get("modal"), length)
+    subject = _local_span(spans.get("subject"), length)
+    prefix = _POST_MODAL_ONLY.match(source_text, modal[1]) if modal is not None else None
+    matches = tuple(_UNREPRESENTED_CONDITION.finditer(source_text))
+    if not matches and prefix is None:
+        return False
     support = _local_span(support_span, length)
     condition_spans = [
         span for item in (conditions if isinstance(conditions, (list, tuple)) else ())
@@ -125,24 +141,64 @@ def has_unrepresented_condition_direction(
     ]
     quoted = _quoted_mask(source_text)
     scopes = [support, *condition_spans] if support is not None else condition_spans
-    for match in _ONLY_IF.finditer(source_text):
+    for match in matches:
         start, end = match.span()
-        if match["additive"] is None and not any(quoted[start:end]) and (
-            support is None or any(start < upper and end > lower for lower, upper in scopes)
-        ):
+        if match["additive"] is not None or any(quoted[start:end]):
+            continue
+        if support is not None and end < support[0]:
+            # Some fronted clauses are omitted from both parser span lists.
+            # Bind one only across the first unquoted comma to the adjacent norm.
+            previous = source_text.rfind(";", 0, start)
+            while previous >= 0 and quoted[previous]:
+                previous = source_text.rfind(";", 0, previous)
+            if not source_text[previous + 1:start].strip():
+                boundary = next((
+                    separator for separator in _CLAUSE_BOUNDARY.finditer(source_text, end, support[0])
+                    if not quoted[separator.start()]
+                ), None)
+                if (boundary is not None and boundary.group() == ","
+                        and not source_text[boundary.end():support[0]].strip()):
+                    return True
+        if match["fronted_alternative"] is not None:
+            # An opaque subject must not impersonate a fronted clause
+            # followed by a different actor in controlled prose.
+            if subject is not None and start == subject[0] and end < subject[1] and any(
+                separator.group() == "," and not quoted[separator.start()]
+                and source_text[separator.end():subject[1]].strip()
+                for separator in _CLAUSE_BOUNDARY.finditer(source_text, end, subject[1])
+            ):
+                return True
+        elif support is None or any(start < upper and end > lower for lower, upper in scopes):
             return True
 
-    # "May only file ... if ..." can restrict the act or its condition.
-    # Treat it as unresolved only for this modal and its trailing if-clause.
-    modal = _local_span(field_spans.get("modal"), length) if isinstance(field_spans, Mapping) else None
-    if modal is None:
-        return False
-    prefix = _POST_MODAL_ONLY.match(source_text, modal[1])
-    if prefix is None or any(quoted[prefix.start():prefix.end()]):
-        return False
-    return any(
-        start >= prefix.end() and not quoted[start] and _IF_HEAD.match(source_text, start) is not None
+    # A modal-adjacent "only" can restrict the act or its trailing condition.
+    # Use only the condition spans attached to this modal.
+    return prefix is not None and not any(quoted[prefix.start():prefix.end()]) and any(
+        start >= prefix.end() and not quoted[start]
+        and _CONDITION_HEAD_PATTERN.match(source_text, start) is not None
         for start, _end in condition_spans
+    )
+
+
+def has_deemed_predicate(source_text: object, *, field_spans: object) -> bool:
+    """Reject the ambiguity between a deeming rule and an ordinary modality."""
+    if not isinstance(source_text, str) or not isinstance(field_spans, Mapping):
+        return False
+    modal = _local_span(field_spans.get("modal"), len(source_text))
+    match = _POST_MODAL_DEEMED.match(source_text, modal[1]) if modal is not None else None
+    return match is not None and not any(_quoted_mask(source_text)[match.start():match.end()])
+
+
+def drops_alternative_clause(observed: str, projected: str) -> bool:
+    """Keep an observed alternative unless the selected literal predicate preserves it."""
+    matches = tuple(_ALTERNATIVE_CLAUSE.finditer(observed))
+    if not matches:
+        return False
+    quoted = _quoted_mask(observed)
+    return any(
+        not any(quoted[match.start():match.end()])
+        and not (" " + projected).endswith(" " + observed[match.start():])
+        for match in matches
     )
 
 

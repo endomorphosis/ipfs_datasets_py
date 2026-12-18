@@ -442,6 +442,7 @@ def test_compiler_system_replays_real_external_benchmark_report(tmp_path, capsys
 
 @pytest.mark.parametrize("evaluation", [
     "plain", "observation-alias", "unmeasured-arguments", "absent-reference", "absent-measurement", "subset",
+    "family-alias-conflict",
 ])
 def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
     from dataclasses import replace
@@ -483,6 +484,8 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
             "decompiled_text": packet.decompiler_expectations.expected_reading,
             "round_trip_success": True,
         })
+    if evaluation == "family-alias-conflict":
+        predictions[0]["ir_families"] = list(second.expected_ir_families)
     benchmark = evaluate_external_legal_expert_benchmark(executed, predictions).to_dict()
     expect_complete = evaluation != "unmeasured-arguments"
     first_row = benchmark["external_validity"]["packet_results"][0]
@@ -493,7 +496,7 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
     else:
         assert first_row["detail"]["semantic_equivalence"]["complete"] is expect_complete
     assert first_row["scores"]["semantic_equivalence"] == (1.0 if expect_complete else 0.0)
-    assert benchmark["accepted"] is expect_complete
+    assert benchmark["accepted"] is (expect_complete and evaluation != "family-alias-conflict")
     if evaluation == "absent-measurement":
         del first_row["detail"]["semantic_equivalence"]
 
@@ -510,6 +513,10 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
     assert result["packet_count"] == len(executed)
     assert gate.accepted is (evaluation in {"plain", "observation-alias"}), gate.to_dict()
     if evaluation == "unmeasured-arguments":
+        assert result["failed_packet_ids"] == [first.packet_id]
+        assert result["external_validity_score"] == 0.5
+    elif evaluation == "family-alias-conflict":
+        assert first_row["block_reasons"] == ["conflicting_predicted_ir_families"]
         assert result["failed_packet_ids"] == [first.packet_id]
         assert result["external_validity_score"] == 0.5
     elif evaluation in {"absent-reference", "absent-measurement"}:

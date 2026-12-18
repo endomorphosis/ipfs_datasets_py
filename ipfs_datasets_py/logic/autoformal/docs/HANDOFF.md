@@ -10849,3 +10849,25 @@ The V3 admission owner validates each full source view once per reviewed
 unit and then checks each typed range against that validated parent.
 Signed fictional controls cover overlapping aliases, disjoint passages,
 different subsections and resealed invalid UTF-8 positions.
+
+### Preserve source clause meaning in the flat compiler
+
+The compiler abstains on restricted and concessive clause forms such as
+only when and even if when the flat condition list cannot preserve their
+meaning. Deeming clauses do not become duties to perform the referenced
+act. A direct negative count such as no notice needs a complete literal
+object. The source-withheld realizer also refuses incompatible clause
+surfaces. An independently parsed rule can still appear in an explicit
+partial result.
+
+### Keep reviewed targets out of producer context
+
+The held-out rich retrieval producer refuses a typed target in an
+escaped training annotation even when its opening quote follows an
+unfinished quote in prose. The check uses the existing scan budget.
+
+### Reconcile external benchmark family declarations
+
+The external benchmark compares all nonempty family aliases. A
+contradiction fails that packet and keeps it in the scoring population.
+Equivalent normalized declarations produce the same family result.

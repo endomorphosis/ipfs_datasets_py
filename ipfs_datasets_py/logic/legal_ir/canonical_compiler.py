@@ -77,7 +77,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-and-direction/v20"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-and-direction/v21"
 """Preserve literal counts and refuse unsupported condition direction."""
 
 
@@ -167,13 +167,13 @@ _CARDINAL_WORD: Final = (
 )
 _CARDINAL_VALUE: Final = rf"(?:[0-9]+|{_CARDINAL_WORD})"
 _CARDINAL_OBJECT_START_RE: Final = re.compile(
-    rf"\A(?:the )?(?:[0-9]+\b|{_CARDINAL_WORD}(?= |$)|(?:both|several|multiple)\b)"
+    rf"\A(?:the )?(?:[0-9]+\b|{_CARDINAL_WORD}(?= |$)|no(?= |$)|(?:both|several|multiple)\b)"
 )
 _CARDINAL_CUE_RE: Final = re.compile(
     rf"\b(?:{_CARDINAL_COMPARATOR}|(?:between|up to|only) (?={_CARDINAL_VALUE}\b))\b"
 )
 _DIRECT_COUNTED_OBJECT_RE: Final = re.compile(
-    rf"(?:the )?(?:{_CARDINAL_COMPARATOR} )?{_CARDINAL_VALUE} "
+    rf"(?:the )?(?:(?:{_CARDINAL_COMPARATOR} )?{_CARDINAL_VALUE}|no) "
     r"(?!(?:and|or|to|through|per|each)\b)(?P<entity>[^\W\d_].*)"
 )
 _ALLOWED_REQUEST_CONFIG: Final = frozenset({"document_type"})
@@ -781,7 +781,11 @@ def _project_legal_norms(
         approval_requirement_span,
         temporal_boundary_splits_action,
     )
-    from .canonical_source_guards import has_unrepresented_condition_direction
+    from .canonical_source_guards import (
+        drops_alternative_clause,
+        has_deemed_predicate,
+        has_unrepresented_condition_direction,
+    )
 
     if not isinstance(vocabulary, CanonicalAtomVocabulary):
         raise CanonicalContractError("vocabulary must be CanonicalAtomVocabulary")
@@ -824,7 +828,14 @@ def _project_legal_norms(
             ):
                 unsupported.append(_UnsupportedProjection(
                     code="typed_deontic.unrepresented_condition_direction",
-                    message="This restrictive condition has no direction in the flat condition list.",
+                    message="The flat condition list cannot preserve the relation expressed by this clause.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
+            if has_deemed_predicate(source_text, field_spans=field_spans):
+                unsupported.append(_UnsupportedProjection(
+                    code="typed_deontic.unrepresented_deemed_predicate",
+                    message="A deeming clause cannot be represented as an ordinary action under this modal.",
                     norm=norm,
                     norm_index=norm_index,
                 ))
@@ -911,6 +922,16 @@ def _project_legal_norms(
         # retained action after recognized temporal material is separated.
         source_action = _clean_text(" ".join(_flatten_strings(action_text)))
         source_verb, _, source_object = source_action.partition(" ")
+        if drops_alternative_clause(
+            _readable_atom_key(source_action), _readable_atom_key(f"{action} {object_atom}"),
+        ):
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unrepresented_condition_direction",
+                message="The projected action drops an explicit whether-or-not clause.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
         if _has_cardinality(source_action, source_object):
             counted = _DIRECT_COUNTED_OBJECT_RE.fullmatch(_readable_atom_key(source_object))
             if (counted is not None
