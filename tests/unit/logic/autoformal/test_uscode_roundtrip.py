@@ -1002,3 +1002,104 @@ def test_changing_one_modal_must_not_collapse_ambiguous_sites():
         assert fields[:5]==proposed[:5] and fields[6:]==proposed[6:]
         assert sum(a!=b for a,b in zip(fields[5],proposed[5],strict=True))<=1
     assert p._chain_stream(r["wording"],"encode")[0]==stream
+
+
+def test_observed_modal_force_is_checked_even_if_every_source_word_survives(monkeypatch):
+    row,fields=_two_sites("A buyer must not export tomatoes and must not trade them.")
+    text=row["wording"]
+    monkeypatch.setattr(p,"_chain_rule",lambda *a,**k:pytest.fail("weak target not available"))
+    ok=p.inspect_chain_prediction(text,row["term"])
+    assert ok["supported"] and not ok["meaning_selected"] and ok["codes"]==["ON","ON"]
+    assert ok["readings"][0]==["forbidden","requiredOmission"]
+    fields[5][1]="obligation"
+    guessed=p.chain_term(fields)
+    assert p.chain_prose(guessed)==text
+    verdict=p.inspect_chain_prediction(text,guessed)
+    assert not verdict["supported"] and verdict["status"]=="different_force"
+    assert verdict["mismatched_sites"]==[1]
+    data,result=p._chain_audit_row("demo",text,fields,verdict)
+    assert b"obligation" in data and result==b"demo\tforce_or_site\n"
+    assert p.inspect_chain_prediction(text,guessed+" ")["status"]=="malformed"
+    assert p.inspect_chain_prediction(text.replace("tomatoes","berries"),guessed)["status"]=="changed_text"
+
+
+def test_visible_modal_cues_cannot_move_into_an_opaque_role():
+    row,fields=_two_sites("The grower may pick tomatoes and shall sell the fruit.")
+    fields=[*[x[:1] for x in fields[:7]],fields[-1]]
+    fields[3][0]+=" and shall sell the fruit"
+    fields[6][0]="final"
+    hidden=p.chain_term(fields)
+    assert p.chain_prose(hidden)==row["wording"]
+    assert p.inspect_chain_prediction(row["wording"],hidden)["status"]=="shifted_cues"
+    bad=deepcopy(fields)
+    bad[2][0]="must"
+    bad[3][0]=" not sell"
+    assert p.inspect_chain_prediction(p._chain_words(bad),p.chain_term(bad))["status"]=="shifted_cues"
+
+
+@pytest.mark.parametrize("text",[
+    "The Office shall meet or may close.",
+    "No member shall leave and may speak.",
+    "If required, no person shall leave and may speak.",
+    "The board may meet, but no member may leave.",
+    "A festival shall end on a day which the mayor may select.",
+    "shall keep the log and may inspect it.",
+    "The board may close, as the case may be, or shall meet.",
+])
+def test_inspection_keeps_ambiguous_cues_negative_subjects_and_inherited_actors(text):
+    row,fields=_two_sites(text)
+    result=p.inspect_chain_prediction(text,row["term"])
+    assert result["supported"] and not result["bearer_identity_verified"]
+    assert [p._LEAN_MODES[k] for k in result["codes"]]==fields[5]
+    assert len(result["readings"])==len(fields[2])==2
+    assert p._chain_audit_row("row",text,fields,result)[1].startswith(b"row\tsupported\t")
+
+
+def test_two_attachments_can_agree_on_text_and_change_the_available_readings():
+    first=[["",", and "],["The office ","no person "],["may","shall"],
+           [" meet"," leave"],["stated","stated"],["permission","negativeShall"],["resumed","final"],"."]
+    second=[[""," "],["The office ",""],["may","shall"],[" meet, and no person"," leave"],
+            ["stated","parameter"],["permission","obligation"],["unsplit","final"],"."]
+    text=p._chain_words(first)
+    left,right=[p.inspect_chain_prediction(text,p.chain_term(f)) for f in (first,second)]
+    assert left["supported"] and right["supported"] and left["codes"]==["P","NShall"]
+    assert right["codes"]==["P","O"]
+    assert set(left["readings"][1]).isdisjoint(right["readings"][1])
+    assert all(not v["meaning_selected"] for v in (left,right))
+
+
+def test_no_subject_with_unsupported_cue_is_recorded_and_not_filled():
+    fields=[[""],["No other person "],["must not"],[" leave"],["stated"],
+            ["negObligationCue"],["final"],"."]
+    verdict=p.inspect_chain_prediction(p._chain_words(fields),p.chain_term(fields))
+    assert verdict==dict(status="open_force",supported=False)
+
+
+def test_modal_alternatives_with_intersection_do_not_claim_a_witness():
+    _,first=_two_sites("The judge may not leave.")
+    second=deepcopy(first)
+    second[5][0]="negObligationCue"
+    comparison,=p._chain_alternative_evidence({},first,second)
+    assert comparison["intersection"]==["forbidden"]
+    assert comparison["witness"] is None and not comparison["source_contradiction"]
+
+
+def test_guard_rejects_prediction_for_another_source_and_retains_no_output():
+    r,fields=_two_sites("The board shall vote.")
+    r["split"]="validation"
+    def success(key,value):
+        tokens,_=p._chain_stream(value,"decode" if key=="wording" else "encode")
+        return dict(generated=True,ended=True,tokens=tokens.split(),target_access=False,
+                    value=value,input_sha256=p.sha(r[key].encode()))
+    good=dict(id=r["id"],row_sha256=p.sha(p.wire(r)),source_bound=True,
+              encode_exact=True,decode_exact=True,encode=success("wording",r["term"]),
+              decode=success("term",r["wording"]))
+    missing=dict(good,source_bound=False,encode_exact=False,
+                 encode={**{k:good["encode"][k] for k in ("target_access","input_sha256")},
+                         "status":"incomplete","generated":False})
+    a,b,rows,counts=p._chain_guard_tables([r],{"greedy":[missing],"other":[good],"third":[good]}, {})
+    assert rows.count(b"\n")==3 and a.count(b"\n")==b.count(b"\n")==1
+    assert counts["validation"]["greedy"]["missing"]==1
+    assert counts["validation"]["third"]["forward_exact"]==1
+    with pytest.raises(ValueError,match="different paired prediction"):
+        p._chain_guard_tables([r],{"greedy":[dict(good,id="wrong")]},{})

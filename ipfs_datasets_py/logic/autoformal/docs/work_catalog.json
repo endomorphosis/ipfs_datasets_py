@@ -581,7 +581,9 @@
         "prepare_chain_pairs",
         "read_chain_pairs",
         "train_chain_model",
-        "evaluate_chain_models"
+        "evaluate_chain_models",
+        "inspect_chain_prediction",
+        "audit_chain_predictions"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"

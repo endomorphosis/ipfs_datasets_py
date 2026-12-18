@@ -6500,3 +6500,426 @@ def evaluate_chain_models(directory,*,manifest_sha256,partitions,models,out,upda
     return _finish_evaluation(out,lock,checked,results,attempts,started,
         "Check each exact forward packet once including deterministic controls. Compare the shared point "
         "assumption on each local window. No decision about co-reference or governing meaning.")
+
+
+# A prediction may agree with every source cue and still propose a different
+# bearer. Keep this separate from both the weak labeler and the fit objective.
+_CHAIN_GUARD="legal-uslm-chain-observations/v1"
+
+
+def _chain_modal_spans(text):
+    return [(i,s) for i,s,k in _chain_lex(text) if k.startswith("cue")]
+
+
+def _chain_sites(fields):
+    at=0
+    bearer=""
+    anchors=[]
+    codes=[]
+    for j,(lead,actor,cue,act,site,_,edge) in enumerate(zip(*fields[:7],strict=True)):
+        at+=len(lead)+len(actor)
+        anchors.append((at,cue))
+        at+=len(cue)+len(act)
+        if site=="stated":
+            bearer=actor[:-1]
+            if (j or lead) and bearer.startswith("no "):
+                bearer="No "+bearer[3:]
+        if site=="parameter":
+            bearer=""
+        codes.append(source.cue_mode(bearer.strip(" "),cue))
+    return anchors,codes
+
+
+def inspect_chain_prediction(text,term):
+    """Check an emitted term with source and lexical rules only. Never substitute an expected output."""
+    from . import legal_relational_contrast as contrast
+
+    try:
+        fields=parse_chain_term(term)
+    except ValueError:
+        return dict(status="malformed",supported=False)
+    if _chain_words(fields)!=text:
+        return dict(status="changed_text",supported=False)
+    try:
+        targets=_chain_modal_spans(text)
+    except ValueError:
+        return dict(status="unsupported_source",supported=False)
+    positions,codes=_chain_sites(fields)
+    if targets!=positions:
+        return dict(status="shifted_cues",supported=False)
+    if "open" in codes:
+        return dict(status="open_force",supported=False)
+    wrong=[i for i,(code,force) in enumerate(zip(codes,fields[5],strict=True)) if _LEAN_MODES[code]!=force]
+    return dict(status="different_force" if wrong else "supported",supported=not wrong,
+                mismatched_sites=wrong,codes=codes,
+                readings=[list(contrast._CUE_READINGS[c]) for c in codes],
+                bearer_identity_verified=False,meaning_selected=False)
+
+
+def _chain_observable(fields,codes):
+    """Read the complete native result, including references to all local scope alternatives."""
+    from . import legal_relational_contrast as contrast
+
+    values=[_chain_words(fields),fields[-1]]
+    links=[]
+    kinds=list(contrast._MODAL_FORMS)
+    prior=()
+    for j,code in enumerate(codes):
+        choices=contrast._CUE_READINGS[code]
+        values.extend(v[j] for v in fields[:5])
+        values.extend((code,fields[6][j],",".join(choices)))
+        if prior:
+            links.append(",".join(str(4*(kinds.index(a)*len(kinds)+kinds.index(b))+i)
+                                  for a in prior for b in choices for i in range(4)))
+        prior=choices
+    return [*values,";".join(links)]
+
+
+def _chain_audit_lean():
+    """Use the same Packet, alternatives and observed-site reader as the frozen evaluation."""
+    pre=_chain_decoder_readback().split("def main :")[0]
+    names=("sourceBound","preservesAlternatives","rejectsDespiteSurfaceCycle")
+    module="USCodeChainAudit"
+    header="import USCode\nimport USCodeChainDecoder\nnamespace "+module+"\n"
+    program=header+pre.partition("\n")[2]+r'''
+def anchors (p : Packet) : List (Nat × String) := Id.run do
+  let mut pos := 0
+  let mut result := []
+  for b in p.sites do
+    pos := pos + b.lead.length + b.subject.length
+    result := (pos,b.cue) :: result
+    pos := pos + b.cue.length + b.act.length
+  return result.reverse
+
+def lexical (who : String) (first : Bool) : List Bound → Option (List Mode)
+  | [] => some []
+  | b :: bs => do
+    let actor := match b.site with
+      | .parameter => ""
+      | .shared => who
+      | .stated =>
+        let s := (b.subject.dropEnd 1).toString
+        if first && b.lead.isEmpty then s else cleanSubject s
+    let (m,_) ← decodeMode actor b.cue
+    return m :: (← lexical actor false bs)
+
+-- Keep the mathematical comparison generic. The concrete lexer's
+-- attachment and tokenization decisions remain executable assumptions.
+section
+variable {W C M R A : Type} [DecidableEq W] [DecidableEq C] [DecidableEq M]
+
+def check (w s : W) (c a : C) (actual lexicalModes : M) (result : Option R) : Option R :=
+  if w = s ∧ c = a ∧ actual = lexicalModes then result else none
+
+theorem sourceBound (w s : W) (c a : C) (m l : M) (result : Option R) (r : R)
+    (h : check w s c a m l result = some r) :
+    w = s ∧ c = a ∧ m = l ∧ result = some r := by
+  unfold check at h
+  split at h
+  · rename_i hp
+    exact ⟨hp.1,hp.2.1,hp.2.2,h⟩
+  · cases h
+
+theorem preservesAlternatives (w s : W) (c a : C) (m l : M) (result : Option R) (r : R)
+    (h : check w s c a m l result = some r) (readings : M → A) :
+    readings m = readings l :=
+  congrArg readings (sourceBound w s c a m l result r h).2.2.1
+
+theorem rejectsDespiteSurfaceCycle (w : W) (c a : C) (m l : M) (result : Option R)
+    (readings : M → A) (bad : readings m ≠ readings l) :
+    check w w c a m l result = none := by
+  cases h : check w w c a m l result with
+  | none => rfl
+  | some r => exact (bad (preservesAlternatives w w c a m l result r h readings)).elim
+end
+
+def inspect (p : Packet) (text : String) (spans : List (Nat × String)) : Option (List String) :=
+  check p.words text (anchors p) spans (some (p.sites.map Bound.mode))
+    (lexical "" true p.sites) (observed p)
+
+def data : String := include_str "predictions.tsv"
+'''
+    program+="".join("#print axioms "+name+"\n" for name in names)+"end "+module+"\n"
+    return program,{module+"."+k:module+".lean" for k in names}
+
+
+def _chain_audit_readback():
+    """Closed interchange, including predictions that failed the frozen forward metric."""
+    def cases(xs):
+        return "\n".join('  | "'+x+'" => some .'+x for x in dict.fromkeys(xs))
+    return r'''import USCodeChainAudit
+open USCodeChainAudit USCodeChainDecoder USCodeBody
+
+def siteOf : String → Option Site
+@SITE@
+  | _ => none
+
+def modeOf : String → Option Mode
+@MODE@
+  | _ => none
+
+def edgeOf : String → Option Edge
+@EDGE@
+  | _ => none
+
+def readSite (ss : List String) : Option Bound := do
+  let [l,s,c,a,b,m,e] := ss | none
+  return bindAt l s c a (← siteOf b) (← modeOf m) (← edgeOf e)
+
+def readSpan (ss : List String) : Option (Nat × String) := do
+  let [x,c] := ss | none
+  return (← x.toNat?, c)
+
+def readRow (line : String) : Option String := do
+  let key :: text :: ending :: size :: rest := line.splitOn "\t" | none
+  let n ← size.toNat?
+  guard (n > 0 && n ≤ 8)
+  let sites ← (List.range n).mapM (fun i => readSite ((rest.drop (7*i)).take 7))
+  let tail := rest.drop (7*n)
+  guard (tail.length % 2 == 0 && !tail.isEmpty && tail.length ≤ 16)
+  let spans ← (List.range (tail.length / 2)).mapM (fun i => readSpan ((tail.drop (2*i)).take 2))
+  let p := sequenceOf sites ending
+  let result := inspect p text spans
+  let state := if p.words != text then "changed_text" else
+    if anchors p != spans then "shifted_cues" else if result.isSome then "supported" else "force_or_site"
+  return String.intercalate "\t" (key :: state :: result.getD [])
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for line in USCodeChainAudit.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      let some cells := readRow line.toString | throw (IO.userError "invalid candidate table")
+      h.putStrLn cells
+  IO.println "checked emitted modal predictions"
+'''.replace("@SITE@",cases(_CHAIN_SITES)).replace("@MODE@",cases(_LEAN_MODES.values())).replace(
+    "@EDGE@",cases(_CHAIN_EDGES))
+
+
+def _chain_audit_row(key,text,fields,verdict):
+    from . import uscode_definitions as defs
+    require(1<=len(fields[0])<=8,"unbounded prediction")
+    data=defs._tsv(key,text,fields[-1],len(fields[0]),*(s for row in zip(*fields[:7],strict=True) for s in row),
+                   *(s for pair in _chain_modal_spans(text) for s in pair))
+    decision=verdict["status"]
+    if decision in ("open_force","different_force"):
+        decision="force_or_site"
+    content=_chain_observable(fields,verdict["codes"]) if verdict["supported"] else []
+    return data,defs._tsv(key,decision,*content)
+
+
+def _frozen_chain_inputs(evaluation,evaluation_sha256,manifest_sha256,local):
+    """Reopen only an enrolled and completed evaluation. This does not rerun fitting or inference."""
+    from . import uscode_definitions as defs
+
+    get=defs._pinned_json
+    report=get(evaluation/"report.json",evaluation_sha256)
+    require(report["schema"]=="legal-uslm-modal-chain-evaluation/v1" and report["passed"]
+            and report["module"]=="USCodeChainDecoder" and report["validation_replayed"]
+            and report["import_passed"] and report["manifest"]==manifest_sha256
+            and report["library"]==local["modal_chains_sha256"] and report["holdout_read"]
+            and report["canary_read"] and report["splits"]==["validation","canary","holdout"]
+            and report["secondary"]==["constrained","rules_only"] and report["greedy"]
+            and report["search_policy"]==_CHAIN_SEARCH and report["updates"]==0
+            and not report["meaning_selected"] and not report["review_required"],"unfrozen chain evaluation")
+    lock=get(evaluation/"lock.json",report["lock_sha256"])
+    replayed=get(evaluation/"replayed.json",report["replayed_sha256"])
+    require(all(report[k]==v for k,v in lock.items()) and lock["validation_replayed"]
+            and lock["weights"]==report["weights"] and lock["manifest"]==manifest_sha256
+            and lock["replayed_sha256"]==report["replayed_sha256"],"changed validation lock")
+    candidates=[(k,None) for k in lock["enrolled"]]
+    candidates.extend((k,arm) for k in lock["updates_enrolled"] for arm in ("matched","checked","half"))
+    selected=[r for r in replayed if r["selected"]]
+    require(len(selected)==1 and [(r["report"],r["arm"]) for r in replayed]==candidates
+            and len(candidates)==len(set(candidates)) and 0<len(candidates)<=24
+            and (selected[0]["report"],selected[0]["arm"],selected[0]["weights"])==
+                (lock["selected"],lock["selected_arm"],lock["weights"])
+            and selected[0]["counts"]==report["results"]["validation"]["counts"]
+            and selected[0]["loss"]==report["results"]["validation"]["teacher_forced"],
+            "changed validation winner or enrolled roster")
+    check=report["dispatch"]
+    require(check["match"] and check["passed"] and check["rows"]==check["expected"]>0
+            and check["observed_sha256"]==check["expected_sha256"]==file_sha(evaluation/"observed.tsv")
+            and check["process_sha256"]==file_sha(evaluation/"replay.json")
+            and check["source_sha256"]==file_sha(evaluation/"Replay.lean")==sha(_chain_decoder_readback().encode()),
+            "changed original decoder execution")
+    return report
+
+
+def _audited_chain_roster(directory,manifest_sha256,partitions,evaluation,report):
+    """Authenticate original tokens, scores and attempts without using their correctness as a filter."""
+    from . import uscode_definitions as defs
+    get=defs._pinned_json
+    rows=[]
+    enrolled=defaultdict(list)
+    for split in report["splits"]:
+        claims=report["results"][split]
+        primary=get(evaluation/(split+".json"),claims["sha256"])
+        secondary=get(evaluation/(split+"-grammar.json"),claims["grammar_sha256"])
+        require(primary["weights"]==report["weights"] and primary["counts"]==claims["counts"]
+                and primary["teacher_forced"]==claims["teacher_forced"]
+                and secondary["policy"]==report["search_policy"] and secondary["search_pins"]==report["search_pins"]
+                and set(secondary["arms"])==set(report["secondary"]),"different predictions or policy")
+        group=read_chain_pairs(directory,manifest_sha256=manifest_sha256,split=split,
+                               partitions=partitions,operation=_OPERATIONS[split])
+        rows.extend(group)
+        for name,results in {"greedy":primary,**secondary["arms"]}.items():
+            counts=results["counts"]
+            if name!="greedy":
+                require(dict(counts,compiled=counts["bound"])==claims[name],"different grammar totals")
+            ledger=results["predictions"]
+            require(len(ledger)==counts["readings"]==len(group)
+                    and counts["bound"]==counts["encode_exact"]==sum(q["encode_exact"] for q in ledger)
+                    and counts["decode_exact"]==sum(q["decode_exact"] for q in ledger)
+                    and counts["both_exact"]==sum(q["encode_exact"] and q["decode_exact"] for q in ledger),
+                    "different chain totals")
+            enrolled[name].extend(ledger)
+    # This replays the frozen declaration roster for provenance only.
+    # Unsuccessful and ungrammatical attempts stay in enrolled.
+    code,paths,attempts,expected=_chain_module(rows,enrolled,recipe=report["proof_strategy"])
+    require(sha(code.encode())==report["source_sha256"] and sha(wire(paths))==report["theorems_sha256"]
+            and sha(wire(attempts))==file_sha(evaluation/"attempts.json")==report["attempts_sha256"]
+            and sha(expected)==report["dispatch"]["observed_sha256"],"changed chain decoder declaration")
+    return rows,enrolled
+
+
+def _chain_alternative_evidence(frames,proposed,reference):
+    """Compare modes under explicit local identification only. Neither attachment is privileged."""
+    from . import legal_relational_contrast as contrast
+    from . import uscode_proof_feedback as feedback
+
+    by_mode={}
+    for mode,force in _LEAN_MODES.items():
+        choices=contrast._CUE_READINGS[mode]
+        require(by_mode.setdefault(force,choices)==choices,"ambiguous polarity alias")
+    changes=[]
+    for i,(a,b) in enumerate(zip(proposed[5],reference[5],strict=True)):
+        if a==b:
+            continue
+        left,right=by_mode[a],by_mode[b]
+        adjacent=i-1 if i else 1
+        neighbor=()
+        if len(reference[2])>1 and reference[5][adjacent]==proposed[5][adjacent]:
+            neighbor=by_mode[reference[5][adjacent]]
+        shared=sorted(set(left)&set(right))
+        witness=None
+        if not shared:
+            if neighbor:
+                witness=feedback._chain_witness(frames,int(i>0),left,right,neighbor)
+            if witness is None:
+                witness=feedback._chain_witness(frames,0,left,right,())
+        changes.append(dict(site=i,proposal=a,comparison=b,proposal_readings=list(left),
+                     other_readings=list(right),intersection=shared,witness=witness,
+                     assumes_same_bearer_and_action=True,source_contradiction=False))
+    return changes
+
+
+def _chain_posthoc_record(r,attempt,verdict,frames):
+    term=attempt["encode"].get("value")
+    exact,reverse=_replay_pair(r,attempt,_chain_stream,_chain_output)
+    require(not exact or verdict["supported"],"rejected original exact spelling")
+    result=dict(id=r["id"],split=r["split"],source_sha256=sha(r["wording"].encode()),
+                forward_sha256=sha(wire(attempt["encode"])),row_sha256=sha(wire(r)),
+                forward_exact=exact,reverse_exact=reverse,verdict=verdict,selected=False,
+                weak_roles_differ=None,force_comparisons=[])
+    if verdict["status"] not in ("supported","different_force","open_force"):
+        return result
+    fields=parse_chain_term(term)
+    baseline=parse_chain_term(r["term"])
+    differences=[k for k,x,y in zip(_CHAIN_FIELDS,fields,baseline,strict=True) if x!=y]
+    result["weak_roles_differ"]=differences
+    if "forces" in differences:
+        result["force_comparisons"]=_chain_alternative_evidence(frames,fields,baseline)
+    return result
+
+
+def _chain_guard_tables(rows,enrolled,frames):
+    """Check every prediction. Never convert an abstention to a success."""
+    raw,answer,records=bytearray(),bytearray(),bytearray()
+    by_key={}
+    counts=defaultdict(lambda:defaultdict(Counter))
+    for name,forecasts in sorted(enrolled.items()):
+        for r,prediction in zip(rows,forecasts,strict=True):
+            at=counts[r["split"]][name]
+            e=prediction["encode"]
+            v=inspect_chain_prediction(r["wording"],e["value"]) if e["generated"] else dict(
+                status="missing",supported=False,reason=e["status"])
+            key=None
+            if e["generated"]:
+                require(v["status"] not in ("unsupported_source","malformed"),"unreadable saved chain")
+                # Deduplicate exact (occurrence, prediction) pairs only. Every arm retains its attempt.
+                key=sha(wire([r["id"],r["wording"],e["value"]]))
+                if key not in by_key:
+                    data,expected=_chain_audit_row(key,r["wording"],parse_chain_term(e["value"]),v)
+                    raw.extend(data)
+                    answer.extend(expected)
+                    by_key[key]=v
+                require(by_key[key]==v,"inconsistent repeated prediction")
+            detail=_chain_posthoc_record(r,prediction,v,frames)
+            records.extend(wire(dict(detail,arm=name,native_key=key)))
+            at["n"]+=1
+            at[v["status"]]+=1
+            at["generated"]+=int(e["generated"])
+            at["forward_exact"]+=int(detail["forward_exact"])
+            at["reverse_exact"]+=int(detail["reverse_exact"])
+            at["both_exact"]+=int(detail["forward_exact"] and detail["reverse_exact"])
+            if v["supported"] and not detail["forward_exact"]:
+                at["alternative_attachment"]+=1
+                if detail["force_comparisons"]:
+                    at["alternative_with_force_change"]+=1
+            if detail["force_comparisons"]:
+                at["observed_force_change"]+=1
+                at["distinguishable_force_change"]+=any(c["witness"] for c in detail["force_comparisons"])
+            if e["generated"] and not v["supported"]:
+                at["declined"]+=1
+    for arms in counts.values():
+        for at in arms.values():
+            require(at["n"]==at["generated"]+at["missing"] and
+                    at["generated"]==at["supported"]+at["declined"] and
+                    at["supported"]==at["forward_exact"]+at["alternative_attachment"],"lost prediction")
+    require(len(by_key)==raw.count(b"\n")==answer.count(b"\n")>0,"incomplete chain readback")
+    return bytes(raw),bytes(answer),bytes(records),{split:dict(arms) for split,arms in counts.items()}
+
+
+def audit_chain_predictions(directory,*,manifest_sha256,partitions,evaluation,evaluation_sha256,out,**local):
+    """Retrospective lexical check without inference, training, reselection or review."""
+    from . import uscode_definitions as defs, uscode_proof_feedback as feedback, legal_relational_contrast as contrast
+    import time
+
+    started=time.monotonic()
+    report=_frozen_chain_inputs(evaluation,evaluation_sha256,manifest_sha256,local)
+    proof,inputs,exe=feedback._chain_evidence(directory,manifest_sha256,local)
+    require(proof["source_archive"]==report["source_archive"] and len(inputs)==report["imported_objects"],
+            "changed modal inputs")
+    module=defs._checked_module(evaluation,report,proof["binaries"])
+    require(not module.keys()&inputs.keys(),"overlapping compiled module")
+    inputs={**inputs,**module}
+    rows,enrolled=_audited_chain_roster(directory,manifest_sha256,partitions,evaluation,report)
+    frames=feedback._chain_links(local,rows)
+    data,expected,records,counts=_chain_guard_tables(rows,enrolled,frames)
+    out.mkdir(parents=True,exist_ok=False)
+    files={"predictions.tsv":sha(data),"audit.jsonl":sha(records)}
+    (out/"predictions.tsv").write_bytes(data)
+    (out/"audit.jsonl").write_bytes(records)
+    code,paths=_chain_audit_lean()
+    built=defs._import_local({**inputs,"predictions.tsv":data},code,paths,binaries=proof["binaries"],
+                             executable=exe,module="USCodeChainAudit",out=out)
+    dispatch=(defs._compiled_replay(inputs,receipt=built,script_source=_chain_audit_readback(),expected=expected,
+                       out=out,executable=exe,expected_stdout="checked emitted modal predictions\n")
+              if built["passed"] else {"passed":False})
+    source._stage_checked_files(out,files,keep=False)
+    result={**built,**_LIMITS,"schema":_CHAIN_GUARD,"evaluation":evaluation_sha256,
+            **{k:report[k] for k in ("lock_sha256","manifest","source_archive","selected","selected_arm",
+               "selected_checkpoint","weights","library","replayed_sha256","attempts_sha256")},
+            "counts":counts,"dispatch":dispatch,"files":files,"review_required":False,
+            "post_hoc":True,"selection_changed":False,"meaning_selected":False,
+            "updates":0,"new_model_calls":0,"inference_reexecuted":False,
+            "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (source,defs,feedback,contrast)},
+            "producer":file_sha(Path(__file__)),"import_passed":built["passed"],
+            "passed":built["passed"] and dispatch["passed"] and dispatch["rows"]==expected.count(b"\n"),
+            "seconds":time.monotonic()-started,
+            "scope":"Frozen predictions, lexical sites supplied by the masked source tokenizer. "
+                    "The comparison theorem is parametric. Readings depend on the proposed bearer. "
+                    "Attachments remain hypotheses. A shared-effect witness distinguishes readings "
+                    "under an identification and does not establish inconsistency of the law."}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result

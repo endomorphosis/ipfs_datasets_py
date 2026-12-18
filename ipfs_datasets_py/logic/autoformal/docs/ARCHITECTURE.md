@@ -2,6 +2,13 @@
 
 ## Alternative readings and proofs without review
 
+Use `inspect_chain_prediction` for a source-only consistency test of
+an emitted modal packet, including its proposed subject. The native
+comparison consumes supplied cue positions and emitted fields and
+recomputes the supported modes. It never takes reference roles as
+a condition of admission. The locked evaluation remains a separate
+comparison against weak targets.
+
 The `predications` sweep uses local class and existential alternatives
 without a review gate. It reuses earlier universal and argument proofs,
 checks additional existential projections, and combines the checked

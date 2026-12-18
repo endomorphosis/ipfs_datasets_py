@@ -1,5 +1,179 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "chain_guard": {
+    "admitted": false,
+    "attempts_sha256": "a62537ff91c0728399ce477ca43ae5e8dfa9bff6c20c7f92b469c6d595935d84",
+    "axiom_reports": 3,
+    "binaries": {
+      "lake": "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
+      "lean": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085"
+    },
+    "binary_match": true,
+    "compiled": {
+      "USCodeChainAudit.olean": "3ab1875ce3d3e56bcb41c504a42cd76bb5e2a784f57f2c5ed5c3c365818bb7a1"
+    },
+    "correct_translation_proved": false,
+    "counts": {
+      "canary": {
+        "constrained": {
+          "both_exact": 737,
+          "forward_exact": 737,
+          "generated": 737,
+          "n": 737,
+          "reverse_exact": 737,
+          "supported": 737
+        },
+        "greedy": {
+          "alternative_attachment": 12,
+          "both_exact": 706,
+          "changed_text": 12,
+          "declined": 12,
+          "forward_exact": 707,
+          "generated": 731,
+          "missing": 6,
+          "n": 737,
+          "reverse_exact": 725,
+          "supported": 719
+        },
+        "rules_only": {
+          "both_exact": 737,
+          "forward_exact": 737,
+          "generated": 737,
+          "n": 737,
+          "reverse_exact": 737,
+          "supported": 737
+        }
+      },
+      "holdout": {
+        "constrained": {
+          "both_exact": 714,
+          "declined": 1,
+          "different_force": 1,
+          "distinguishable_force_change": 1,
+          "forward_exact": 714,
+          "generated": 715,
+          "n": 715,
+          "observed_force_change": 1,
+          "reverse_exact": 715,
+          "supported": 714
+        },
+        "greedy": {
+          "alternative_attachment": 21,
+          "both_exact": 667,
+          "changed_text": 16,
+          "declined": 18,
+          "different_force": 1,
+          "distinguishable_force_change": 2,
+          "forward_exact": 668,
+          "generated": 707,
+          "missing": 8,
+          "n": 715,
+          "observed_force_change": 2,
+          "open_force": 1,
+          "reverse_exact": 697,
+          "supported": 689
+        },
+        "rules_only": {
+          "both_exact": 715,
+          "forward_exact": 715,
+          "generated": 715,
+          "n": 715,
+          "reverse_exact": 715,
+          "supported": 715
+        }
+      },
+      "validation": {
+        "constrained": {
+          "both_exact": 1412,
+          "forward_exact": 1412,
+          "generated": 1412,
+          "n": 1412,
+          "reverse_exact": 1412,
+          "supported": 1412
+        },
+        "greedy": {
+          "alternative_attachment": 26,
+          "both_exact": 1350,
+          "changed_text": 16,
+          "declined": 20,
+          "distinguishable_force_change": 4,
+          "forward_exact": 1355,
+          "generated": 1401,
+          "missing": 11,
+          "n": 1412,
+          "observed_force_change": 4,
+          "open_force": 4,
+          "reverse_exact": 1393,
+          "supported": 1381
+        },
+        "rules_only": {
+          "both_exact": 1412,
+          "forward_exact": 1412,
+          "generated": 1412,
+          "n": 1412,
+          "reverse_exact": 1412,
+          "supported": 1412
+        }
+      }
+    },
+    "diagnostics": [],
+    "dispatch": {
+      "expected": 2974,
+      "expected_sha256": "5398988815441964d1fde184a333b504e82d01bd5f0e450479dda086bcb30c13",
+      "match": true,
+      "observed_sha256": "5398988815441964d1fde184a333b504e82d01bd5f0e450479dda086bcb30c13",
+      "passed": true,
+      "process_sha256": "94076c02176a5c0c0f1979ac6f539caeb5f822682e23247d4beaebd7d805ebb2",
+      "rows": 2974,
+      "seconds": 1.0475951749831438,
+      "source_sha256": "65b4ac605f3868455e34e7c6dc94f6ba5e92fc3598fac60685cf16b240c34ff9"
+    },
+    "evaluation": "47f832559ec796da02542a44d815bc61d0ffd41a4c717af8ad79ea9729fa1085",
+    "expected": 3,
+    "files": {
+      "audit.jsonl": "1d55beea3b6ae4a78f3fe62912f0701f3178f62b54c0ffc5b58af0357cacdf30",
+      "predictions.tsv": "26006c253137631d5ec9497a0f8eeeea8ffff934c26aa1af9da3c1c077707d1c"
+    },
+    "formalized": false,
+    "import_passed": true,
+    "imported_objects": 236,
+    "inference_reexecuted": false,
+    "legal_gold": false,
+    "library": "6a7d3a19a8e63e9586267abb20017ed554963f986fec62f4beed2439e3081166",
+    "lock_sha256": "dc4c1fcbe3ed019823efb0a07f98c7cd52036bec300ff0d3e2bb8e6ab3ec762b",
+    "manifest": "a384602e010b9fceee38916b014f880b3cf925071a1093767250188ecb3c4e13",
+    "meaning_selected": false,
+    "module": "USCodeChainAudit",
+    "native_seconds": 0.4966541399480775,
+    "new_model_calls": 0,
+    "passed": true,
+    "post_hoc": true,
+    "process_sha256": "c2e9d3c808b510a9b81cfe23129ff2f8bccb4ab0f57c89b0032a54f52b32c123",
+    "producer": "f97cdcf613cfd971bb54390ca3d26223b6810d4c9f3b735385843e37fb510075",
+    "producers": {
+      "ipfs_datasets_py.logic.autoformal.legal_relational_contrast": "f3458f69670436ea511ef2d28c2b176be02f7974a0424b653961a10a81807b80",
+      "ipfs_datasets_py.logic.autoformal.uscode_definitions": "8bb80714fcb8e044f52bd95a699e258716a9b12bf7a425b20b303cb0549d2502",
+      "ipfs_datasets_py.logic.autoformal.uscode_proof_feedback": "1d4b93e50f6a1f229a7a0ba93fb52218e1ffe082be3af01b0900c7dfc15aaec9",
+      "ipfs_datasets_py.logic.autoformal.uscode_uslm": "31bc808bec05a40d2db36cbc4100d19d1badd7aea8536b4d0f7cb8a827b3ce4c"
+    },
+    "replayed_sha256": "a51e4ca3dfa546d58c9bd5c8ca6a8056975018622a3a484e5e2c199be69b9c32",
+    "review_required": false,
+    "schema": "legal-uslm-chain-observations/v1",
+    "scope": "Frozen predictions, lexical sites supplied by the masked source tokenizer. The comparison theorem is parametric. Readings depend on the proposed bearer. Attachments remain hypotheses. A shared-effect witness distinguishes readings under an identification and does not establish inconsistency of the law.",
+    "seconds": 128.57143421203364,
+    "selected": "2fa7d697144dc5c47735fe5051cc1dfb8a317a13a5900dbb3c45ac1046c232d8",
+    "selected_arm": null,
+    "selected_checkpoint": "718e683507ac8b082450b67ece85f0aade1b662e18fc3330ed43750f33eaa70f",
+    "selection_changed": false,
+    "source_archive": "55c8d19543c4a972a33e33532b592ac3984c83fdcb04de9f5a64ef1f8483d300",
+    "source_match": true,
+    "source_semantics_verified": false,
+    "source_sha256": "fe66d0df096d324db50eff56517f140f6af5a8ee48802234760082080c96ee3d",
+    "theorems_sha256": "3c110c875166e219e8e84bf3d20595acdad2ef5421b53c9174f6cb1f47966397",
+    "updates": 0,
+    "weights": "67ccd35f43a98d9a4c706e5248f92c75d06421c0ff72507c56a14b624fcab14e",
+    "receipt_sha256": "2d2d521497a0996916b8108246e822d2ab795786ade6d786eab2d6f464c8191d"
+  },
   "predications": {
     "additional_sha256": "33ca0b3deb0e4e36eabfe9171705507fd87ba065659e63c7b7131caaea5118f0",
     "admitted": false,

@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+Use [the prediction audit](docs/guides/uscode_source_coordinates.md#checking-unsuccessful-modal-predictions)
+to test modal force against source wording even when the model
+misses the training target. Keep alternate attachments unresolved.
+
 For classification edge cases, run `predications` after `modal-chains`.
 The [source guide](docs/guides/uscode_source_coordinates.md#when-do-classifications-conflict)
 shows how to compare contrary claims and competing proofs with one

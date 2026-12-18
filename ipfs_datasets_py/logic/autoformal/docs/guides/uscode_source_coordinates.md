@@ -1986,6 +1986,45 @@ the chosen model's contribution from the union of exact expressions
 in `observed.tsv`. Replaying a proof of a conditional property does
 not decide which reading governs a provision.
 
+## Checking unsuccessful modal predictions
+
+Reopen an evaluation by its existing digest. Use the source and
+`chain_training` inputs from the same frozen campaign.
+
+```bash
+"${usc[@]}" audit-chain-predictions "${chain_training[@]}" \
+  --evaluation "$OUT/chain-evaluation" \
+  --evaluation-sha256 "$(file_pin "$OUT/chain-evaluation/report.json")" \
+  --out "$OUT/chain-guard"
+```
+
+At inference, call `uscode_roundtrip.inspect_chain_prediction(text, term)`
+with the original normalized part and a proposed term. The check accepts
+no training label. It requires unchanged words, every visible cue at its
+original position, a supported subject polarity and the mode corresponding
+to the cue. A different attachment can satisfy all of these. A caller
+should retain supported alternatives, the status of each declined
+candidate and the source, without inferring a governing reading.
+
+The command additionally checks the frozen validation roster, decoder
+module, input bindings and scored token sequences. It passes every
+distinct emitted forward term to Lean, including mistakes. Missing
+outputs stay in `audit.jsonl`. Follow its native key into
+`predictions.tsv` and `observed.tsv`. The compiled comparator uses
+the supplied words and lexical positions and its own reading of the
+proposed sites. Its generic theorems guarantee equality of checked
+values and preservation under a common projection. They do not certify
+the tokenizer or choose the correct bearer. The executable replay
+compares those concrete observations with the Python calculation.
+
+Look at `force_comparisons` for a changed reading set, the original
+model frame and which assignments distinguish it after identifying
+bearer and conduct. The comparison to the saved target happens only
+for diagnostics. A different truth value in one assignment does not
+prove that two formulas cannot both hold. The
+[post hoc audit](../TRAINING_HISTORY.md#checking-the-emitted-modal-candidates)
+retains the original accuracies and effort.
+
 ## When do classifications conflict?
 
 After `modal-chains`, reuse the `chains` array from the preceding section.

@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+The `audit-chain-predictions` command reopens a completed evaluation.
+All 2,974 distinct emitted terms on 119-102 matched the native
+comparison. Keep the 25 missing attempts and 59 compatible alternate
+attachments in the ledger. The free and ranked branches both changed
+one “must not” to an obligation. The check declined both. This was
+post hoc and the frozen results stand.
+
 Start the classification replay with `predications` after `modal-chains`.
 The release check matched 9,200 hypotheses and 20 controls. Among
 1,851 nominated pairs, 48 clash under shared property and a single

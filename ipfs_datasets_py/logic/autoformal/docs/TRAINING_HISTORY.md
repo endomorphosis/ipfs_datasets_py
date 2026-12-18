@@ -111,6 +111,36 @@ No new blocks receive credit. The proof says how support combines
 within an adjacent window. It cannot establish that the words denote
 the chosen predicates or that either statement governs.
 
+### Checking the emitted modal candidates
+
+The earlier build selected exact forward terms. The post hoc check
+reopened the original lock and all 8,592 arm-by-row attempts. There
+were 25 missing forward outputs. Lean matched all 2,974 distinct
+occurrence-term pairs after deduplicating 8,567 outputs across arms.
+No weights changed and no prediction was replaced. The generic
+comparison theorems gave three empty axiom reports. A preliminary
+attempt specializing the theorem to concrete string operations
+failed the dependency test with `propext`, `Classical.choice` and
+`Quot.sound`. The generic theorems are about the implemented
+comparison over its supplied values. Parsing remains a tested boundary.
+
+| Free decoder | N | Missing | Different words | Open force | Wrong force | Compatible alternative roles | Forward exact |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Validation | 1,412 | 11 | 16 | 4 | 0 | 26 | 1,355 |
+| Canary | 737 | 6 | 12 | 0 | 0 | 12 | 707 |
+| Holdout | 715 | 8 | 16 | 1 | 1 | 21 | 668 |
+
+The ranked and free decoder made the same second-site force error
+at `usc26.xml:15426:0`. The check declined both. In shared frame
+`s1101c0`, holding the bearer and acts fixed, an obligation and the
+retained readings of “must not” distinguish the two conjunctive
+formulas. The other five observed changes in force across all three
+splits involve unresolved negative subjects. The 59 free predictions
+that preserve lexical force while changing roles remain alternatives,
+without a new correctness label. The rule control passed all three
+splits by construction. These post hoc results provide no fresh
+holdout estimate.
+
 ## Quantitative decoder
 
 The [reproduction commands](guides/uscode_source_coordinates.md#training-on-quantitative-expressions)

@@ -976,6 +976,10 @@ def release_main(argv: list[str]) -> int:
     chain_eval.add_argument("--updates",nargs=2,action="append",default=[],metavar=("REPORT","SHA256"))
     chain_eval.add_argument("--proof-policy",nargs=4,metavar=("CACHE","CACHE_SHA256","POLICY","POLICY_SHA256"))
     chain_inputs(commands.add_parser("predications",help="test competing class readings on common and separate witnesses"))
+    chain_audit=commands.add_parser("audit-chain-predictions",help="check all emitted modal predictions before scoring")
+    chain_training(chain_audit)
+    chain_audit.add_argument("--evaluation",type=Path,required=True)
+    chain_audit.add_argument("--evaluation-sha256",required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1813,6 +1817,18 @@ def release_main(argv: list[str]) -> int:
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
                                         child_process_slots=2,timeout=240):
                 result=defs.build_predications(**chain_options(),out=args.out)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                    "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
+                return int(not result["passed"])
+        if args.command=="audit-chain-predictions":
+            from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=240):
+                _,partitions=uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
+                    inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
+                result=pairs.audit_chain_predictions(args.pairs,manifest_sha256=args.pairs_sha256,
+                    partitions=partitions,evaluation=args.evaluation,evaluation_sha256=args.evaluation_sha256,
+                    out=args.out,**chain_options())
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])
