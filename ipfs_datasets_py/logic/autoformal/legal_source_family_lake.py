@@ -1340,21 +1340,8 @@ def _printed_day_lemma(name, row):
   ⟨by decide, by decide, by decide, by decide, by decide, translate p {n} {a} {b} (by decide)⟩"""
 
 
-def prepare_printed_day_comparison(requests, *, convention, toolchain):
-    """Check literal-date arithmetic under one explicitly supplied convention.
-
-    Regenerate all date observations. Each result stays bound to an excluded
-    source proposal. The quantified response is abstract. No recurrence,
-    officeholder, calendar adjustment, obligation or legal effect is inferred.
-    """
-    from . import legal_canonical_calendar as calendar
-    from . import legal_temporal_deadline_interpretation as deadline
-
-    if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
-        raise ValueError("explicit version-pinned Lean toolchain required")
-    if (type(convention) is not dict or convention.keys() != _DAY_CONVENTION.keys()
-            or any(type(convention[k]) is not type(v) or convention[k] != v for k, v in _DAY_CONVENTION.items())):
-        raise ValueError("explicit printed-day convention required")
+def _printed_day_inputs(requests):
+    """Bind the same bounded date evidence in the pilot and the gate."""
     if type(requests) not in (tuple, list) or not 0 < len(requests) <= MAX_ROWS:
         raise ValueError("bounded printed-day request list required")
     keys = {"receipt", "proposal_receipt", "source_text", "document_text", "rule_rows", "request_id", "request_sha256"}
@@ -1374,6 +1361,25 @@ def prepare_printed_day_comparison(requests, *, convention, toolchain):
         raise ValueError("bounded finite JSON for printed days required") from error
     if len({r["request_id"] for r in items}) != len(items):
         raise ValueError("duplicate printed-day request")
+    return raw, items
+
+
+def prepare_printed_day_comparison(requests, *, convention, toolchain):
+    """Check literal-date arithmetic under one explicitly supplied convention.
+
+    Regenerate all date observations. Each result stays bound to an excluded
+    source proposal. The quantified response is abstract. No recurrence,
+    officeholder, calendar adjustment, obligation or legal effect is inferred.
+    """
+    from . import legal_canonical_calendar as calendar
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
+        raise ValueError("explicit version-pinned Lean toolchain required")
+    if (type(convention) is not dict or convention.keys() != _DAY_CONVENTION.keys()
+            or any(type(convention[k]) is not type(v) or convention[k] != v for k, v in _DAY_CONVENTION.items())):
+        raise ValueError("explicit printed-day convention required")
+    raw, items = _printed_day_inputs(requests)
 
     def current():
         if _pins() != _IMPORTED_PINS:
@@ -1651,6 +1657,15 @@ def _listed_lemma(action, clock, listing, compared, *, proof_style=None):
   ⟨{compared}, rfl, {proof}⟩"""
 
 
+def _printed_may_span(calendar):
+    """Locate just the month in a regenerated, complete civil date."""
+    date = calendar["date_source"]
+    if date["source_text"].startswith("May "):
+        start = date["source_span"]["char_start"]
+        return start, start + len("May")
+    return None
+
+
 def _dated_response(item, calendar, *, listed_object=False):
     """Validate every interval in the full candidate before extracting its suffix."""
     candidate = item["candidate"]
@@ -1677,6 +1692,10 @@ def _dated_response(item, calendar, *, listed_object=False):
     a, b = timing["start_char"], timing["end_char"]
     if {"char_start": a, "char_end": b} != clock["source_span"]:
         raise ValueError("calendar and prediction refer to different occurrences")
+    # Only this exact month under the printed-date hypothesis is a
+    # calendar token. Count other cues even in the header or object.
+    month = _printed_may_span(calendar)
+    cues = [m.group() for m in re.finditer(r"\b(?:shall|must|may)\b", source, re.I) if m.span() != month]
     prefix = source[:a]
     begin = b + 3
     if (len(prefix) >= 280 or ("\n" not in prefix and a >= 60)
@@ -1684,7 +1703,7 @@ def _dated_response(item, calendar, *, listed_object=False):
             or (not listed_object and "\n" in source[a:]) or "\r" in source
             or not timing["source_text"].startswith(("No later than ", "Not later than "))
             or source[b:begin] != " , " or not source.endswith(".")
-            or re.findall(r"\b(?:shall|must|may)\b", source, re.I) != ["shall"]
+            or cues != ["shall"]
             or facets["modality"]["source_text"] != "shall"
             or not re.fullmatch(r"the [A-Z][a-zA-Z]+(?: (?:of|the|for|[A-Z][A-Za-z]+)){0,12}", rule["actor"])
             or not re.fullmatch(r"[a-z]{2,48}", rule["action"])
@@ -1723,6 +1742,8 @@ def _dated_response(item, calendar, *, listed_object=False):
         "response_sha256": _sha(text), "response_is_derived": True, "independent_norm": False,
         "header_interpreted": False, "object_is_opaque": True,
     }
+    if month is not None:
+        row["calendar_month_interval"] = list(month)
     if listed_object:
         row["listed_object"] = _listed_object(source, facets["object"], binding)
     return triple, row
@@ -1764,6 +1785,9 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, li
     Keep the original, excluded clock and the full source in the joint input
     digest. The caller supplies the civil-day convention. No external graph
     node, model identity, guard interpretation or legal meaning is attested.
+
+    Treat May in the checked printed date as a month only for this
+    comparison. Record its exact interval and keep all calendar exclusions.
 
     With listed_object=True, require an explicit flat list in every object.
     Compare joint and separate day witnesses for a supplied conjunctive

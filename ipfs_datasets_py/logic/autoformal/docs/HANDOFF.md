@@ -1,5 +1,16 @@
 # Current handoff
 
+## Distinguish the printed month from a modal cue
+
+The [source coordinate guide](guides/uscode_source_coordinates.md#checking-may-in-a-printed-date)
+describes the regenerated date evidence and two independent cue checks.
+The matched training replay kept 409 comparisons and added 16. All 16
+required the precise May span. Their two Lean builds reported 51
+case-specific names with empty axiom lists. The 852 unresolved inputs,
+the source owner's original exclusions and the legal interpretation
+remain open. Compare the supplied section against the original position
+before using a recovered quote. Two passages also occur in other sections.
+
 ## Reuse verified V12 transport decodes within one evaluation
 
 V12 holds a bounded, detached decode of the selected query and checkpoint
@@ -608,6 +619,18 @@ training examples or one cycle cannot offset a drop on another validation
 facet. Frozen version 1 reports retain their original selection rule.
 
 ## USLM 119-102
+
+LIR-14 and LIR-22. The [ground pair reader](guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments)
+and the proof builder now check the same occurrence ID, block and span
+geometry, declared fingerprint and typed slot coordinates. A block link
+to the wrong occurrence previously survived even when every outer file
+digest matched. Overlength hypotheses count as unsupported. Repetition
+controls stay parseable at both grammar limits.
+
+The archived 76 training examples and their 152 altered terms replayed
+unchanged with the original supporting source processors. This checks
+compatibility and internal coordinates. Physical source replay and
+independent interpretation review remain separate requirements.
 
 LIR-14 and LIR-22. Replaying [ground proof feedback](guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments)
 now regenerates the request for each negative control and checks the
