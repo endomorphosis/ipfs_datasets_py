@@ -125,6 +125,35 @@ The applicability predicate still needs a reviewed statutory binding.
 Preparation supplies no statutory interpretation, training eligibility or
 native preservation admission.
 
+### Propose quoted String rules from source text
+
+`legal_quoted_relational_source_v1.prepare_quoted_relational_candidate_v1`
+takes the original source bytes and a reusable predicate lexicon, each
+with its independently supplied SHA-256. The supported construction is
+`For each A and B, if G, L only if R.` or
+`For each A and B, if G, L whenever R.` Both quantify over the two named
+participants. The inner implication is `L → R` for `only if` and
+`R → L` for `whenever`. Exactly one matched curly quotation supplies a
+String payload. Punctuation, ASCII quotes and Unicode code points inside
+it are literal data.
+
+Use the `legal-quoted-relational-predicate-lexicon/v1` schema. Entries
+declare a predicate `symbol`, a lexical `pattern`, the argument
+`roles`, and an optional `literal_symbol`. A pattern such as
+`{subject} displays {literal} to {object}` consumes its entire clause.
+The semantic slots are subject, object, and then the String, even
+when the text places the quotation between the two participants.
+Explicit phrases such as `the sampling probe` or `the probe` refer to
+the previously declared participant if there is one unambiguous match.
+
+The result carries the exact request and grounding ranges when the
+whole input is supported. Character and UTF-8 byte intervals are
+half-open and refer to the original text. Unknown phrases, ambiguous
+participants, multiple lexical matches, and unsupported punctuation
+abstain. Freeze the lexicon and predictions before opening reference
+targets. The output is an unreviewed authored-profile candidate;
+statutory qualification still requires independent evidence.
+
 ## Bounded candidate interface census
 
 The existing owner also exposes `prepare_candidate_ir_interface_v1`,

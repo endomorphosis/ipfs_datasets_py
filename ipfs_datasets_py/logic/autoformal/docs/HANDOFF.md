@@ -1,5 +1,26 @@
 # Current handoff
 
+## Propose a typed quoted rule before opening its reference
+
+The quoted-source proposer takes exact UTF-8 and a separately pinned
+predicate lexicon. It resolves two explicit participants, an outer
+condition, and one `only if` or `whenever` implication. It records
+participant, clause, operator, and literal offsets in character and
+UTF-8 coordinates. Unknown phrases and competing lexical analyses
+abstain without a partial request.
+
+Two fictional TRAIN sentences produced frozen candidate requests from
+one shared lexicon. Both compiled in installed Lean and reconstructed
+from the compiled modules alone. The scorer then opened the independent
+TRAIN references and found two complete typed-structure matches.
+Predicate and role names came from the authored TRAIN lexicon. Held-out
+files remained sealed. This is a fixed lexical baseline for a limited
+English construction. Learning and statutory interpretation remain
+separate.
+
+[Frozen source-only predictions and compiled scoring](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/quoted-source-to-lean-ruhWUqrS/CLOSED-raw-source-to-compiled-prose-train.json)
+[Quoted-source API](guides/legal_relational_norm_v1.md#propose-quoted-string-rules-from-source-text)
+
 ## Compare compiled String rules with independently selected targets
 
 The compiled String evaluator joins each frozen prediction to the exact
