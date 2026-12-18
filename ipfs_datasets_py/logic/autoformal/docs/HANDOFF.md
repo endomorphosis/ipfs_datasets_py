@@ -9307,3 +9307,17 @@ V2, V3 and V4 report shapes and malformed or inconsistent evidence.
 The diagnostic describes resubstitution on the reviewed training grid.
 The earlier GTE run has no separating-anchor result because the complete
 pinned training report and handoff are unavailable.
+
+### Reject ambiguous saved Title 10 review envelopes
+
+The official XML delivery CLI requires UTF-8 JSON with unique object
+members in its saved review inputs, source custody and retained
+preparation. Three controls reproduced successful delivery after a
+conflicting field had been inserted into an envelope. The CLI refuses
+each before writing the packet. The complete owning suite passed all
+171 local cases.
+
+After the change, replaying the six pinned Title 10 inputs reproduced
+the existing 227,328-byte current-lineage packet exactly. It includes
+five blank guides, 45 active answer slots, 35 deferred questions, and
+zero recorded reviews. Independent statutory review remains pending.

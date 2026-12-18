@@ -30,6 +30,18 @@ def _read_review_file(directory, name, byte_limit, expected_sha256=None):
     return raw
 
 
+def _parse_review_json(raw, name):
+    def unique_members(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"{name}: duplicate review JSON key")
+            result[key] = value
+        return result
+
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_members)
+
+
 def _restore_review_documents(directory, documents, custody_documents):
     if (type(documents) is not list or type(custody_documents) is not list
             or not 1 <= len(documents) == len(custody_documents) <= 10):
@@ -106,10 +118,12 @@ def _official_xml_review_packets(argv):
 
     directory = os.open(args.review_directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        input_file = json.loads(_read_review_file(directory, "review-inputs.json", 128 * 1024**2, input_sha))
-        custody = json.loads(_read_review_file(directory, "source-custody.json", 16 * 1024**2, custody_sha))
+        input_file = _parse_review_json(
+            _read_review_file(directory, "review-inputs.json", 128 * 1024**2, input_sha), "review-inputs.json")
+        custody = _parse_review_json(
+            _read_review_file(directory, "source-custody.json", 16 * 1024**2, custody_sha), "source-custody.json")
         preparation_raw = _read_review_file(directory, "review-preparation.json", 128 * 1024**2, retained_file_sha)
-        preparation_file = json.loads(preparation_raw)
+        preparation_file = _parse_review_json(preparation_raw, "review-preparation.json")
         corpus_contracts.require_keys(input_file, {"schema", "inputs"}, "saved review input envelope")
         corpus_contracts.require_keys(preparation_file, {"schema", "preparation"}, "saved review preparation envelope")
         if (input_file["schema"] != "legal-olrc-uslm-source-review-inputs/v1"

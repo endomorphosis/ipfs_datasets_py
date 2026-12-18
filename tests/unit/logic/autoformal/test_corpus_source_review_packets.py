@@ -1360,6 +1360,30 @@ def test_saved_official_packet_cli_refuses_replay_drift_before_output(
     assert not output.exists()
 
 
+@pytest.mark.parametrize(("filename", "raw_pin"), [
+    ("review-inputs.json", "--expected-review-inputs-sha256"),
+    ("source-custody.json", "--expected-source-custody-sha256"),
+    ("review-preparation.json", None),
+])
+def test_saved_official_packet_cli_refuses_pinned_duplicate_members(
+        tmp_path, official_packet_case, filename, raw_pin):
+    original = tmp_path / "inputs"
+    original.mkdir()
+    flags, _ = _write_saved_official_packet_inputs(original, official_packet_case,
+                                                  official_packet_case["preparation"])
+    path = original / filename
+    clean = path.read_bytes()
+    ambiguous = b'{\n  "schema": "conflicting-review-envelope/v1",' + clean[1:]
+    assert json.loads(ambiguous) == json.loads(clean)
+    path.write_bytes(ambiguous)
+    if raw_pin is not None:
+        flags[flags.index(raw_pin) + 1] = sha(ambiguous)
+    output = tmp_path / "output"
+    with pytest.raises(ValueError, match="duplicate review JSON key"):
+        _saved_official_packet_cli()([*flags, "--output-directory", str(output)])
+    assert not output.exists()
+
+
 @pytest.mark.parametrize("extra_pin", [
     "--expected-retained-preparation-file-sha256",
     "--expected-current-preparation-manifest-sha256",
