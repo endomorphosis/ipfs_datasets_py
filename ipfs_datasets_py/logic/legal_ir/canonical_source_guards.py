@@ -117,6 +117,76 @@ def _opaque_quoted_view(source: str) -> str:
     return "".join("\ufffc" if inside else char for char, inside in zip(source, quoted))
 
 
+SPELLED_SMALL_NUMBER = (
+    r"twenty[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
+    r"|thirty[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
+    r"|forty[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
+    r"|fifty[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
+    r"|sixty[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
+    r"|seventy[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
+    r"|eighty[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
+    r"|ninety[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
+    r"|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
+    r"|ten|one|two|three|four|five|six|seven|eight|nine"
+    r"|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+)
+
+DAY_COUNT_MODIFIER_UNREPRESENTED = "unrepresented_day_count_modifier"
+_DAY_COUNT = re.compile(
+    r"\b(?:within|(?:not|no)\s+(?:later|more|less)\s+than|for|"
+    r"(?:for\s+)?(?:at\s+least|(?:a\s+)?minimum\s+of))\s+"
+    rf"(?:\d+|a|(?:{SPELLED_SMALL_NUMBER})(?:\s+\(\d+\))?)\s+"
+    r"(?:(?:calendar|business)\s+)?days?\b",
+    re.IGNORECASE,
+)
+_CALENDAR_ITEM = (
+    r"(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|weekends?|"
+    r"(?:(?:public|legal|federal|state|national|bank|court)\s+)?holidays?|"
+    r"(?:the\s+)?(?:day|date)\s+of\s+(?:notice|service|filing|receipt|delivery))\b"
+)
+_DAY_LIST = re.compile(
+    r"\b(?P<prefix>(?:except(?:\s+for)?|other\s+than|excluding|including|"
+    r"(?:exclusive|inclusive)\s+of|not\s+(?:counting|including)|counting)\s+)?"
+    + _CALENDAR_ITEM
+    + r"(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)" + _CALENDAR_ITEM + r")*"
+    r"(?P<suffix>\s+(?:excepted|excluded|(?:not\s+(?:to\s+be\s+)?)?(?:included|counted))\b)?",
+    re.IGNORECASE,
+)
+_DAY_COUNT_BREAK = re.compile(
+    r"[.;!?]|\b(?:shall|must|may(?!\s+\d)|unless|provided|if|when|where)\b", re.IGNORECASE,
+)
+
+
+def day_count_modifier_spans(source: object) -> tuple[tuple[int, int], ...]:
+    """Locate explicit counting conventions without deciding which days count.
+
+    A weekday list can follow the quantity or its trigger. Stop at the next
+    duration, condition or duty, and leave ordinary object exceptions alone.
+    """
+    if not isinstance(source, str) or not _DAY_COUNT.search(source):
+        return ()
+    syntax = _opaque_quoted_view(source)
+    spans = []
+    starts = list(_DAY_COUNT.finditer(syntax))
+    for i, match in enumerate(starts):
+        limit = starts[i + 1].start() if i + 1 < len(starts) else len(syntax)
+        stop = _DAY_COUNT_BREAK.search(syntax, match.end(), limit)
+        if stop:
+            limit = stop.start()
+        for days in _DAY_LIST.finditer(syntax, match.end(), limit):
+            if not (days["prefix"] or days["suffix"]):
+                continue
+            gap = syntax[match.end():days.start()].strip(" \t\r\n,(")
+            if gap and not re.match(r"(?:after|from|before|following)\s", gap, re.IGNORECASE):
+                break
+            end = days.end()
+            if "(" in syntax[match.end():days.start()] and syntax.startswith(")", end):
+                end += 1
+            spans.append((match.start(), end))
+            break
+    return tuple(spans)
+
+
 # A class excluded from a regulated actor is not itself that actor. The
 # flat rule vocabulary cannot express the class difference.
 SUBJECT_EXCEPTION_UNREPRESENTED = "unrepresented_subject_exception"

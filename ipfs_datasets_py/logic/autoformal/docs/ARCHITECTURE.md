@@ -764,6 +764,26 @@ toolchain identity. Weights order future attempts. Every future proof
 still requires verification. A policy update supplies no statutory
 interpretation, generator training permission or corpus admission.
 
+## Review explicit calendar conventions before counting days
+
+In “file within 10 days (Sundays excepted)”, the exclusion affects
+the count. Treating Sunday as a general exception to filing changes
+the rule. A plain ten-day deadline also drops part of the source.
+
+`day_count_modifier_spans` in `canonical_source_guards.py` locates
+the unquoted phrase. The parser preserves the original text and
+character range as `unsupported_day_count_modifier`. A separately
+observed date such as “after May 1” keeps its own range. The typed
+record, formula builder and compiler each check the source even
+when a saved warning list is empty. Explicit partial compilation
+can keep a separate duty with independent support. The deadline
+interpreter checks the exact cue offset, so another unmodified
+deadline in the same document remains available for declaration.
+
+This guard covers explicit lists of weekdays, weekends, holidays
+and some event dates adjacent to a day count or its trigger. It
+does not select a holiday calendar or compute a due date.
+
 ## Keep abbreviated names in the same duty
 
 Read “No officer other than Dr. Green shall sign” as one sentence for

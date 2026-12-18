@@ -1,5 +1,23 @@
 # Current handoff
 
+## Preserve qualifications on counted days
+
+LIR-23 now holds a modified day count before flat projection or a
+plain tick declaration. A filing duty with “Sundays excepted” used to
+lose the deadline or become conditional on the weekday. Projection
+v32 and parser semantics v8 preserve the fronted modal checks and
+record `unrepresented_day_count_modifier` for the affected rule.
+
+On 09798380, 41 of 47 focused cases failed before the change. The
+integrated run passed 1,620 local software cases with the JevOps
+statement lock from the pinned workspace revision. An earlier sparse
+run lacked that dependency. These checks use authored clauses and
+supply no statutory interpretation, model evaluation or Lean result.
+
+Next check a non-calendar parenthetical after a count. In “deliver a
+copy within 10 days (the Director excepted)”, the qualified action
+and the time bound both need independent coverage.
+
 ## Preserve fronted modal scope and recheck file-backed graph sources
 
 LIR-23 separates a comma-delimited leading condition or exception from
@@ -48,9 +66,7 @@ name. The integrated selection passed 1,286 local cases with projection
 v30. This evidence covers the tested name forms. It supplies no name
 resolution or statutory interpretation.
 
-Next check day-count exclusions. A deadline phrase followed by “Sundays
-excepted” can still lose the exclusion or the whole bound. Preserve the
-literal for review and withhold an unsupported calendar inference.
+The subsequent calendar check above covers explicit day-count exclusions.
 
 ## Preserve excluded actors and distinguish quoted conditions
 

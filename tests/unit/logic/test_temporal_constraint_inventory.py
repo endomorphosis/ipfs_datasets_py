@@ -317,3 +317,43 @@ def test_quoted_title_punctuation_does_not_split_the_owning_sentence(parser):
     assert parser._split_legal_sentences(title + " " + independent) == [
         title.rstrip("."), independent.rstrip("."),
     ]
+
+
+@pytest.mark.parametrize("span", [
+    "within 10 days (Sundays excepted)",
+    "within 10 days, not counting holidays",
+    "within twenty one days (Saturdays excluded)",
+    "within 10 days, exclusive of Sundays",
+    "within 10 days, Sundays and legal holidays not to be counted",
+    "within 10 days inclusive of Sundays",
+    "not later than 2 days after May 1, weekends excepted",
+    "for at least 10 days, holidays excepted",
+    "a minimum of 10 days, holidays excluded",
+    "within 10 days, Saturdays and Sundays not included",
+    "within 10 days excluding the day of receipt",
+    "not later than 12 days after notice, excluding weekends",
+    "no later than ten days after filing (public holidays included)",
+    "within 7 business days (bank holidays excluded)",
+    "within 7 days,\n Sundays\texcepted",
+])
+def test_day_count_convention_has_one_exact_observation_and_no_default_calendar(parser, span):
+    text = f"Le greffier Émile shall file notice {span}."
+    inventory = parser.extract_temporal_constraint_inventory(text)
+    observed = inventory["retained"]
+    detail, = [row for row in observed if row["temporal_kind"] == "unsupported_day_count_modifier"]
+    assert detail["raw_text"] == text[slice(*detail["span"])] == span
+    assert detail["calendar"] == "" and detail["quantity"] is None
+    other = [(row["temporal_kind"], row["raw_text"]) for row in observed if row is not detail]
+    assert other == ([("after_date", "after May 1")] if "May 1" in span else [])
+    assert parser.extract_temporal_constraint_details(text) == observed
+
+
+@pytest.mark.parametrize("suffix", [
+    " except in an emergency", " except as provided in section 7",
+    " unless a holiday intervenes", " excluding sealed records",
+    ". The clerk shall publish notices on Sundays excepted from the order",
+])
+def test_day_count_convention_does_not_consume_other_restrictions(parser, suffix):
+    text = f'Clerk shall file “within 2 days (Sundays excepted)” within 10 days{suffix}.'
+    assert all(item["temporal_kind"] != "unsupported_day_count_modifier"
+               for item in parser.extract_temporal_constraint_details(text))

@@ -363,7 +363,7 @@ def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
         IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID
     )
     assert provenance["compiler_config_cid"] == (TYPED_DEONTIC_COMPILER_CONFIG_CID)
-    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_and_fronted_modal_scope_v7"
+    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_fronted_modal_scope_and_day_counts_v8"
     assert provenance["atom_projection_revision"] == ATOM_PROJECTION_REVISION
     assert provenance["selection_lineage_is_historical"] is True
     assert provenance["fallback_used"] is False
@@ -2669,3 +2669,83 @@ def test_dotted_excluded_actor_never_supplies_a_projected_surname(join):
     ))
     assert [(r.actor, r.action) for r in result.canonical_ir.rules] == [("clerk", "file")]
     assert "typed_deontic.unrepresented_subject_exception" in [d.code for d in result.diagnostics]
+
+
+@pytest.mark.parametrize("duration", [
+    "within 10 days (Sundays excepted)",
+    "within 10 days, Sundays excepted",
+    "within 10 days excluding Sundays",
+    "within 10 days except holidays",
+    "within 10 days (including Sundays)",
+    "within 10 days, Saturdays, Sundays, and legal holidays excepted",
+    "within ten days (weekends excluded)",
+    "within 10 calendar days after receipt, federal holidays excluded",
+    "not later than 10 days after receipt (holidays excepted)",
+])
+@pytest.mark.parametrize("partial", [False, True])
+def test_day_count_convention_cannot_disappear_or_become_an_unless_clause(duration, partial):
+    source = f"Agency shall file notice {duration}."
+    result = CanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(qualifiers=("within_10_days", "sundays", "holidays")),
+        allow_explicit_partial=partial,
+    ))
+    assert result.canonical_ir is None
+    issue, = [issue for issue in result.unsupported_semantics
+              if issue.code == "typed_deontic.unrepresented_day_count_modifier"]
+    assert source[issue.start:issue.end] == duration
+
+
+def test_day_count_convention_restricts_only_the_affected_rule_in_explicit_partial_mode():
+    duration = "within 10 days (Sundays excepted)"
+    source = f"Agency shall file notice {duration}. Company A shall submit backup report."
+    result = CanonicalCompiler().compile(_request(source, allow_explicit_partial=True))
+    rule, = result.canonical_ir.rules
+    assert (rule.actor, rule.action, rule.object) == ("company_a", "submit", "backup_report")
+    issue, = result.unsupported_semantics
+    assert source[issue.start:issue.end] == duration
+
+
+def test_day_count_convention_blocks_warning_free_typed_projection_and_formula():
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = "Agency shall file notice within 10 days (Sundays excepted)."
+    element, = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(element)
+    stale = replace(norm, field_spans={}, temporal_constraints=[], exceptions=[], quality=replace(
+        norm.quality, parser_warnings=[], promotable_to_theorem=True, export_readiness={"blockers": []},
+    ))
+    marker = "unrepresented_day_count_modifier"
+    assert marker in norm.quality.parser_warnings
+    for item in (norm, stale):
+        assert not item.proof_ready
+        assert item.decoder_requires_validation
+        assert marker in item.blockers
+        formula = build_deontic_formula_record_from_ir(item)
+        assert not formula["proof_ready"] and marker in formula["blockers"]
+        with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+            project_legal_norms([item], _vocabulary())
+
+
+def test_day_count_convention_preserves_the_plain_deadline_and_independent_exception():
+    source = "Agency shall file notice within 10 days unless emergency."
+    result = CanonicalCompiler().compile(_request(source))
+    assert result.status is OperationStatus.SUCCESS
+    rule, = result.canonical_ir.rules
+    assert rule.temporal == ("within_10_days",)
+    assert rule.exceptions == ("emergency",)
+
+
+def test_day_count_convention_overflow_withholds_the_full_request():
+    from ipfs_datasets_py.logic.legal_ir import canonical_source_guards as guards
+
+    source = " ".join(["Agency shall file notice within 2 days (weekends excluded)."]
+                      * (guards.MAX_DIAGNOSTICS + 1))
+    result = CanonicalCompiler().compile(_request(source, allow_explicit_partial=True))
+    assert result.canonical_ir is None
+    issue, = result.unsupported_semantics
+    assert issue.code == "source.day_count_modifier_overflow"
+    assert source[issue.start:issue.end] == source
