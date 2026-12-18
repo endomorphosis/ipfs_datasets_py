@@ -141,3 +141,21 @@ def test_split_condition_continuation_is_not_an_independent_obligation():
 ])
 def test_simple_supported_grammar_and_literal_labels_are_not_blanket_refused(text):
     assert unsupported_source_grammar(text) == []
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_direct_file_reader_uses_the_canonical_ir_types(changed):
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(autoformal.__file__).with_name("semantic_integrity.py")
+    spec = importlib.util.spec_from_file_location("span_cycle_check", path)
+    reader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reader)
+    second = _rule(modality="P") if changed else _rule()
+    case = _cycle([_rule()], [second])
+    report = reader.canonical_cycle_integrity(case)
+    assert report == canonical_cycle_integrity(case)
+    assert report["passed"] is (not changed)
+    assert report["full_source_equivalence_proved"] is False
+    assert report["admitted"] is False

@@ -67,7 +67,10 @@ def canonical_cycle_integrity(result: Any) -> dict[str, Any]:
     stage/result CIDs which also include request and source identities.  This
     checks preservation of L1 by L2, not whether L1 captured the original law.
     """
-    from ..legal_ir.canonical_contracts import CanonicalRoundTripIR, OperationStatus
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
+        CanonicalRoundTripIR,
+        OperationStatus,
+    )
 
     l1 = getattr(result, "l1_result", None)
     l2 = getattr(result, "l2_result", None)

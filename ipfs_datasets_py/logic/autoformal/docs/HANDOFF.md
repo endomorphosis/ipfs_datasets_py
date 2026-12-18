@@ -1,5 +1,18 @@
 # Current handoff
 
+## Show term overflow in the affected sections
+
+The local entity, integrity and Lean unit software tests passed 142 cases.
+Six failures reproduced first across the two checks, including missed
+omissions, whitespace in section IDs and direct file imports. The section
+report and its projected term now use the renderer’s statute IDs.
+
+A separate five-file parser and rendering check passed 104 of 158 cases.
+All 54 failures also occurred in the earlier baseline. Keep these cases
+open, including exception scope, omitted clauses and display expectations.
+No installed Lean run, model change, statutory review or admission was
+part of this change.
+
 ## Verify distinct official review requests and decoder outcomes
 
 The official source review intake now uses the reviewed-admission
