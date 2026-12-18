@@ -1657,6 +1657,99 @@ def _listed_lemma(action, clock, listing, compared, *, proof_style=None):
   ⟨{compared}, rfl, {proof}⟩"""
 
 
+# Keep the entire candidate actor in each of the existing five expressions.
+# A separate input equation is required even when both titles occur verbatim.
+_ROLE_RESPONSE = """def RoleProjection (r : Frame) (lead link partner : String) : Prop :=
+  (∀ {E A : Type} (i : Interpretation E A) (resolve : String → E → E → E),
+    i.constant r.actor = resolve link (i.constant lead) (i.constant partner) →
+    let content := fun t =>
+      i.atom r.pred [resolve link (i.constant lead) (i.constant partner), i.constant r.obj] t
+    let norm := i.modal r.force [] none content
+    fol r i = content ∧ temporal r i = content ∧
+    deontic r i = norm ∧ temporalNorm r i = norm ∧ dcec r (adapt r i) = norm) ∧
+  ∃ (j : Interpretation Bool Unit) (resolve : String → Bool → Bool → Bool),
+    j.constant r.actor = resolve link (j.constant lead) (j.constant partner) ∧
+    fol r j 0 ∧ ¬ j.atom r.pred [j.constant lead, j.constant r.obj] 0
+
+theorem compareRoles (r : Frame) (lead link partner : String)
+    (whole : r.actor ≠ lead) (different : partner ≠ lead) (shared : Preserves r) :
+    RoleProjection r lead link partner := by
+  constructor
+  · intro E A i resolve h
+    obtain ⟨action, modal, temporalEq, cognitive, _⟩ := shared i
+    have body : fol r i =
+        fun t => i.atom r.pred [resolve link (i.constant lead) (i.constant partner), i.constant r.obj] t :=
+      congrArg (fun e t => i.atom r.pred [e, i.constant r.obj] t) h
+    have norm := modal.trans (congrArg (i.modal r.force [] none) body)
+    exact ⟨body, action.symm.trans body, norm, temporalEq.symm.trans norm,
+           cognitive.symm.trans (temporalEq.symm.trans norm)⟩
+  · let j : Interpretation Bool Unit :=
+      { agent := fun _ => ()
+        cognitive := fun _ _ p => p
+        constant := fun k => if k = lead then false else true
+        function := fun _ _ => false
+        atom := fun _ args _ => args.head? = some true
+        modal := fun _ _ _ p => p
+        frame := fun _ _ _ => False
+        frameScalar := fun x _ => x
+        member := fun _ _ => False
+        subclass := fun _ _ => False }
+    have ha : j.constant r.actor = true := if_neg whole
+    have hl : j.constant lead = false := if_pos rfl
+    have hp : j.constant partner = true := if_neg different
+    refine ⟨j, fun _ x y => x || y, ?_, ?_, ?_⟩
+    · change j.constant r.actor = (j.constant lead || j.constant partner)
+      rw [ha, hl, hp]
+    · change some (j.constant r.actor) = some true
+      exact congrArg some ha
+    · intro h
+      have bad : false = true := hl.symm.trans (Option.some.inj h)
+      cases bad"""
+
+
+_DATED_TITLE = r"the [A-Z][a-zA-Z]+(?: (?:of|the|for|[A-Z][A-Za-z]+)){0,12}"
+_INTERVENING = re.compile(
+    rf"(?P<lead>{_DATED_TITLE}), "
+    r"(?P<relation>in consultation with|in coordination with|in cooperation with|acting through) "
+    rf"(?P<partner>{_DATED_TITLE}),"
+)
+
+
+def _intervening_role(source, field):
+    """Locate both titles and the connector within the same complete actor."""
+    text = field["source_text"]
+    match = _INTERVENING.fullmatch(text)
+    if match is None or match["lead"] == match["partner"]:
+        raise ValueError("expected a complete intervening role with distinct titles")
+    symbols = bridge._Symbols("deontic_fol")
+    parts = {}
+    for key in ("lead", "relation", "partner"):
+        a, b = (field["start_char"] + i for i in match.span(key))
+        value = source[a:b]
+        if value != match[key]:
+            raise ValueError("intervening role outside the predicted occurrence")
+        token = (_sha(_json(["intervening-relation/v1", value])) if key == "relation"
+                 else symbols.bind("constant", value))
+        parts[key] = {"interval": [a, b], "utf8": [len(source[:a].encode()), len(source[:b].encode())],
+                      "text_sha256": _sha(value), "symbol": token}
+    return {**parts, "actor_symbol": symbols.bind("constant", text), "actor_sha256": _sha(text),
+            "actor_replaced": False, "meaning_verified": False, "relation_asserted": False}
+
+
+def _role_lemma(action, clock, role, compared):
+    frame = action["frame"]
+    if frame["actor"] != role["actor_symbol"]:
+        raise ValueError("intervening role differs from the regenerated ground actor")
+    row = "row_" + frame["request"]
+    name = "role_" + _sha(_json([frame["request"], clock["goal"], role]))
+    args = " ".join(_json(role[k]["symbol"]) for k in ("lead", "relation", "partner"))
+    n, t, stop = clock["days"], clock["origin"]["date_ordinal"], clock["upper"]["date_ordinal"]
+    return name, f"""theorem {name} :
+    Compares {row} {n} {t} {stop} ∧ {row}.actor = {_json(frame["actor"])} ∧
+    RoleProjection {row} {args} :=
+  ⟨{compared}, rfl, compareRoles _ _ _ _ (by decide) (by decide) preserved_{frame["request"]}⟩"""
+
+
 def _printed_may_span(calendar):
     """Locate just the month in a regenerated, complete civil date."""
     date = calendar["date_source"]
@@ -1666,7 +1759,7 @@ def _printed_may_span(calendar):
     return None
 
 
-def _dated_response(item, calendar, *, listed_object=False):
+def _dated_response(item, calendar, *, listed_object=False, intervening_role=False):
     """Validate every interval in the full candidate before extracting its suffix."""
     candidate = item["candidate"]
     source = item["day"]["source_text"]
@@ -1692,6 +1785,7 @@ def _dated_response(item, calendar, *, listed_object=False):
     a, b = timing["start_char"], timing["end_char"]
     if {"char_start": a, "char_end": b} != clock["source_span"]:
         raise ValueError("calendar and prediction refer to different occurrences")
+    role = _intervening_role(source, facets["actor"]) if intervening_role else None
     # Only this exact month under the printed-date hypothesis is a
     # calendar token. Count other cues even in the header or object.
     month = _printed_may_span(calendar)
@@ -1705,7 +1799,7 @@ def _dated_response(item, calendar, *, listed_object=False):
             or source[b:begin] != " , " or not source.endswith(".")
             or cues != ["shall"]
             or facets["modality"]["source_text"] != "shall"
-            or not re.fullmatch(r"the [A-Z][a-zA-Z]+(?: (?:of|the|for|[A-Z][A-Za-z]+)){0,12}", rule["actor"])
+            or (role is None and not re.fullmatch(_DATED_TITLE, rule["actor"]))
             or not re.fullmatch(r"[a-z]{2,48}", rule["action"])
             or rule["action"] in {"be", "by", "each", "competitively", "jointly", "not", "never"}
             or rule["object"] != rule["object"].strip()):
@@ -1742,6 +1836,8 @@ def _dated_response(item, calendar, *, listed_object=False):
         "response_sha256": _sha(text), "response_is_derived": True, "independent_norm": False,
         "header_interpreted": False, "object_is_opaque": True,
     }
+    if role is not None:
+        row["intervening_role"] = role
     if month is not None:
         row["calendar_month_interval"] = list(month)
     if listed_object:
@@ -1776,7 +1872,8 @@ def _listed_proof_sizes(input_sha256, clock, listing):
     }
 
 
-def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, listed_object=False, proof_style=None):
+def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, listed_object=False,
+                                          proof_style=None, intervening_role=False):
     """Compare explicit modal placements at the same printed date.
 
     Each request contains the complete original day question, a canonical
@@ -1794,7 +1891,13 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, li
     reading or the two existential orders for a disjunctive reading. Neither
     the content hypothesis nor the distribution of a duty is asserted.
 
-    For lists, choose "explicit", "infer_items" or "infer_args" to get a
+    With intervening_role=True, require two titles and one supported
+    connector in the complete actor of every response. Preserve that actor.
+    The additional lemma needs an explicit equation to interpret its parts
+    and shows that retaining only the lead can change the action. This
+    profile supports plain and listed objects with the default terms.
+
+    For lists without that profile, choose "explicit", "infer_items" or "infer_args" to get a
     v2 report with per-pair UTF-8 costs. The latter styles let Lean infer
     list arguments or all available arguments from the same statements.
     Omit proof_style to keep the original v1 report. Regeneration alone
@@ -1805,7 +1908,11 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, li
 
     if type(listed_object) is not bool:
         raise ValueError("explicit boolean for listed_object required")
+    if type(intervening_role) is not bool:
+        raise ValueError("explicit boolean for intervening_role required")
     if proof_style is not None:
+        if intervening_role:
+            raise ValueError("proof_style does not cover the additional role theorem")
         if not listed_object:
             raise ValueError("proof_style requires listed_object=True")
         if type(proof_style) is not str or proof_style not in ("explicit", "infer_items", "infer_args"):
@@ -1824,13 +1931,17 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, li
                                              convention=convention, toolchain=toolchain)
     actions, rows = [], []
     for item, clock in zip(requests, clocks["comparisons"], strict=True):
-        triple, row = _dated_response(item, clock, listed_object=listed_object)
+        triple, row = _dated_response(item, clock, listed_object=listed_object,
+                                      intervening_role=intervening_role)
         actions.extend(triple)
         rows.append(row)
     grounded = prepare_shared_ground_comparison(actions, toolchain=toolchain)
     ns = "LegalSourceFamily.DatedAction"
     parts = [grounded["lean_source"], clocks["lean_source"], _DATED_ACTION]
     extra = [ns + "." + n for n in ("distinctOrders", "compareResponses")]
+    if intervening_role:
+        parts.append(_ROLE_RESPONSE)
+        extra.append(ns + ".compareRoles")
     if listed_object:
         parts.append(_LISTED_RESPONSE)
         extra.extend([ns + ".compareJoint", ns + ".compareAlternative"])
@@ -1841,6 +1952,12 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, li
         parts.append(lemma)
         extra.append(ns + "." + name)
         row.update(response=action, goal=extra[-1])
+        if intervening_role:
+            role = row["intervening_role"]
+            label, body = _role_lemma(action, row["calendar"], role, name)
+            role["goal"] = ns + "." + label
+            parts.append(body)
+            extra.append(role["goal"])
         if listed_object:
             listing = row["listed_object"]
             label, body = _listed_lemma(action, row["calendar"], listing, name, proof_style=proof_style)
@@ -1872,6 +1989,10 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, li
                   "during the window under arbitrary modal interpretations. No officeholder, start date, "
                   "adjustment, legal force, citation or temporal attachment is resolved."),
     }
+    if intervening_role:
+        kind = "list" if listed_object else "day"
+        report["schema"] = f"legal-source-ground-printed-role-{kind}-comparison/v1"
+        report["scope"] += " The intervening relation is a conditional reading of the unchanged actor."
     if proof_style is not None:
         report["schema"] = "legal-source-ground-printed-list-comparison/v2"
         report["proof_metrics"] = {
@@ -1882,10 +2003,11 @@ def prepare_ground_printed_day_comparison(requests, *, convention, toolchain, li
 
 
 def validate_ground_printed_day_comparison(report, requests, *, convention, toolchain, listed_object=False,
-                                           proof_style=None):
+                                           proof_style=None, intervening_role=False):
     """Regenerate the clock, native frame and conditional comparisons from the original inputs."""
     expected = prepare_ground_printed_day_comparison(
-        requests, convention=convention, toolchain=toolchain, listed_object=listed_object, proof_style=proof_style)
+        requests, convention=convention, toolchain=toolchain, listed_object=listed_object,
+        proof_style=proof_style, intervening_role=intervening_role)
     try:
         matches = type(report) is dict and _json(report) == _json(expected)
     except (TypeError, ValueError, RecursionError) as error:
