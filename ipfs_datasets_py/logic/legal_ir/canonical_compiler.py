@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-and-counts/v19"
-"""Keep ordered roles, qualifier boundaries, citation surfaces and literal counts."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-and-direction/v20"
+"""Preserve literal counts and refuse unsupported condition direction."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -781,6 +781,7 @@ def _project_legal_norms(
         approval_requirement_span,
         temporal_boundary_splits_action,
     )
+    from .canonical_source_guards import has_unrepresented_condition_direction
 
     if not isinstance(vocabulary, CanonicalAtomVocabulary):
         raise CanonicalContractError("vocabulary must be CanonicalAtomVocabulary")
@@ -814,6 +815,16 @@ def _project_legal_norms(
                 unsupported.append(_UnsupportedProjection(
                     code=f"typed_deontic.{APPROVAL_NECESSITY_UNRESOLVED}",
                     message="The flat profile cannot determine the scope of this approval requirement.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
+            if has_unrepresented_condition_direction(
+                source_text, support_span=data.get("support_span"),
+                field_spans=field_spans, conditions=data.get("conditions"),
+            ):
+                unsupported.append(_UnsupportedProjection(
+                    code="typed_deontic.unrepresented_condition_direction",
+                    message="This restrictive condition has no direction in the flat condition list.",
                     norm=norm,
                     norm_index=norm_index,
                 ))

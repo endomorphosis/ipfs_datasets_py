@@ -119,10 +119,11 @@ def _reviewed_units(body, source_inputs, relational_inputs):
         version = unit["source_version"]
         raw_sha, view_sha = version["raw_artifact"]["sha256"], version["extracted_view"]["sha256"]
         _need(type(inputs["raw_bytes"]) is bytes, "original raw source bytes required")
-        source.validate_source_version(version, expected_raw_sha256=raw_sha, raw_bytes=inputs["raw_bytes"],
-            extracted_text=inputs["extracted_text"], expected_extracted_sha256=view_sha)
-        occurrence = source.validate_source_occurrence(unit["occurrence"], source_version=version,
-            expected_raw_sha256=raw_sha, extracted_text=inputs["extracted_text"], expected_extracted_sha256=view_sha)
+        extracted_text = inputs["extracted_text"]
+        parent = source.validate_source_version(version, expected_raw_sha256=raw_sha, raw_bytes=inputs["raw_bytes"],
+            extracted_text=extracted_text, expected_extracted_sha256=view_sha)
+        occurrence = source._bind_occurrence_to_parent(
+            source._occurrence_shape(unit["occurrence"]), parent, extracted_text)
         source_uses.add(unit, version, occurrence)
         if body["provenance_kind"] == "statutory":
             _need(not any(str(version[key]).startswith("fixture:") for key in ("source_id", "release_id", "provision_id")),
@@ -145,8 +146,9 @@ def _reviewed_units(body, source_inputs, relational_inputs):
                   "exact integer source coordinates required")
             _need(occurrence["start_char"] <= row["start_char"] < row["end_char"] <= occurrence["end_char"],
                   "typed-node correspondence leaves the reviewed occurrence")
-            source.build_source_occurrence(version, expected_raw_sha256=raw_sha,
-                extracted_text=inputs["extracted_text"], expected_extracted_sha256=view_sha,
+            # Each typed range still replays its exact character and UTF-8
+            # geometry against the full source view verified above.
+            source._build_occurrence_for_validated_parent(parent, extracted_text=extracted_text,
                 **{key: row[key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")})
             intervals.append((row["start_char"], row["end_char"]))
         frontier = occurrence["start_char"]
