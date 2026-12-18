@@ -8135,6 +8135,8 @@ Reviewed admission now checks the modal nodes returned by its typed IR replay. A
 
 The comparison first matches exact rule occurrences. It attributes a facet change only when each side has exactly one unmatched rule for that predicate. Ambiguous leftovers are reported as added or dropped rules. [Exact qualification evidence](/tmp/Guide644-reviewed-reconstruction-and-benchmark-integration-qINchfly/actual-composed-qualification-Evidence646.json)
 
+The preservation classifier also compares occurrence counts. Removing a repeated rule is an under-approximation, and adding one is an over-approximation. Replacing one repeated calendar-day rule with a business-day rule changes both sides and receives a heuristic verdict. Comparison diagnostics retain each affected occurrence and the receipt lists each affected rule CID once.
+
 
 ## Evidence647 — Compare benchmark decompiler terms in Unicode NFC
 
@@ -12142,6 +12144,10 @@ Reviewed checkpoint restore checks recorded optimizer progress against the same 
 
 The signed source-history path now checks the claimed operative role against replayed block regions. A source occurrence that overlaps observed editorial notes in the same document and version is refused. The fictional statutory-field control still builds with zero training and evaluation-gold masks.
 
+The source-bound preparation checks each explicit governing-definition context reference against the exact definition occurrence selected by the typed unit. The signed fictional controls pass with matching references and refuse an unrelated but genuinely authenticated title-scope reference.
+
+A reviewed incompatible label on the source and formal view of the same currently admitted unit blocks both training masks. Signed V2, V3 and V4 controls retain the conflict for inspection and leave explicitly unknown relations outside the objective.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -12193,6 +12199,13 @@ The external-validity gate now applies its semantic thresholds to each
 candidate family's saved scores. The local controls cover a complete family
 report without a duplicate aggregate, a withheld family measurement, and a
 below-threshold family score hidden by a perfect aggregate.
+
+Held-out checkpoint retention now replays the saved canonical typed-structure
+audit when both artifacts select it. It binds the metric schema and both
+stored copies of the audit, then counts canonical formula coverage on the
+same complete population as literal payload agreement. The signed fictional
+control keeps the denominator at three while one formula is retained, one
+becomes invalid, and one appears after an abstention.
 
 The installed mixed-sort preservation test swaps two same-sort role labels
 in a separate Lean source witness. The original project closes five checks

@@ -825,7 +825,8 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
                 _fail('conflicting complete component source record identity')
             component_records[cid] = record
     context_bindings = []
-    for link, unit in zip(links, units, strict=True):
+    unit_occurrences = {unit['unit_id']: unit['occurrence']['record_cid'] for unit in units}
+    for link, unit, prepared_unit in zip(links, units, prepared['units'], strict=True):
         contracts.require_keys(link, {'unit_id', 'request_cid', 'binding_declaration_ref',
             'context_declaration', 'governing_context', 'legal_as_of_civil_date'},
             'explicit bound norm component unit')
@@ -869,6 +870,15 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         if (official and old_context['availability'] == 'required_unavailable'
                 and choice.get('resolved_context_ref') != _ref(supplied)):
             _fail('official context resolution differs from signed declaration')
+        # An explicitly declared governing-definition reference must identify
+        # the same occurrence actually selected by the reviewed typed unit.
+        declared_definitions = {(ref['record_kind'], ref['record_cid'])
+            for ref in supplied['context_references'] if ref['purpose'] == 'governing definition'}
+        if declared_definitions:
+            selected_definitions = {('source_occurrence', unit_occurrences[use['definition_unit_id']])
+                for use in prepared_unit['canonical_ir']['definition_uses'] if use['use_unit_id'] == unit['unit_id']}
+            if not declared_definitions <= selected_definitions:
+                _fail('governing definition context differs from selected typed definition occurrences')
         context_catalog = catalog['records'] if official else component_records
         for reference in supplied['context_references']:
             record = context_catalog.get(reference['record_cid'])

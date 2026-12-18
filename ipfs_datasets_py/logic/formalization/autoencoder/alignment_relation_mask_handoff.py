@@ -545,6 +545,12 @@ def _compile_reviewed_train_relation_masks(preparation, registry, policy, review
             i, j = divmod(index, m)
             scoped_pair = (source_identities[i], formal_identities[j])
             is_positive = relation != "incompatible"
+            # Keep a contradictory review visible, but do not use it to train
+            # against the exact unit whose source-to-IR admission just replayed.
+            if (not is_positive
+                    and source[i]["admission_sha256"] == formal[j]["admission_sha256"]
+                    and source[i]["unit_id"] == formal[j]["unit_id"]):
+                blockers.append("incompatible_pair_contradicts_current_endpoint_admission")
             if objective_labels.setdefault(scoped_pair, is_positive) != is_positive:
                 blockers.append("conflicting_objective_labels_for_exact_scoped_endpoint_pair")
     if checked["unavailable_vector_ids"]:

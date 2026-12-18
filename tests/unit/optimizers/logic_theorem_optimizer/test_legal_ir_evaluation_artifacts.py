@@ -4224,6 +4224,66 @@ def test_reviewed_producer_typed_structure_opt_in_binds_reports_and_cache(mixed)
     assert legacy.to_dict()["metrics"]["complete_norm_payload"] == artifact.to_dict()["metrics"]["complete_norm_payload"]
 
 
+@pytest.fixture(scope="module")
+def reviewed_typed_retention_artifacts():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    _, options, populations, _, _ = _rich_v3_heldout_case()
+    rows = populations["holdout"]
+    original = _producer_exact_outputs(rows)
+    prior_outputs, next_outputs = deepcopy(original), deepcopy(original)
+    prior_outputs[2].update(outcome="abstained", candidate=None)
+    next_outputs[1]["candidate"]["typed_expression"]["content_digest"] = "0" * 64
+    typed_options = dict(options, typed_structure_profile=metrics.CANONICAL_TYPED_STRUCTURE_PROFILE)
+    candidate_options = dict(typed_options, checkpoint_declarations=dict(options["checkpoint_declarations"],
+        decoder={"id": "fixture:typed-after", "sha256": "3" * 64}))
+    before = _producer_owner.evaluate_reviewed_source_span_producer_artifact(
+        **typed_options, producer=lambda _: deepcopy(prior_outputs))
+    after = _producer_owner.evaluate_reviewed_source_span_producer_artifact(
+        **candidate_options, producer=lambda _: deepcopy(next_outputs))
+    legacy = _producer_evaluate(options, lambda _: deepcopy(prior_outputs))
+    return before, after, legacy
+
+
+def test_reviewed_retention_replays_canonical_typed_structure_for_the_complete_panel(
+        reviewed_typed_retention_artifacts):
+    before, after, legacy = reviewed_typed_retention_artifacts
+    report = _compare_reviewed_retention(before, after)
+    typed = report["canonical_typed_structure_retention"]
+    assert typed["denominator"] == report["denominator"] == 3
+    assert typed["before"] == before.to_dict()["metrics"]["canonical_typed_structure"]
+    assert typed["after"] == after.to_dict()["metrics"]["canonical_typed_structure"]
+    assert typed["before"]["counts"] == {"canonical_formula": 2, "not_checked": 1, "invalid_complete": 0}
+    assert typed["after"]["counts"] == {"canonical_formula": 2, "not_checked": 0, "invalid_complete": 1}
+    assert typed["paired_canonical_formula_counts"] == {
+        "matched_both": 1, "matched_before_only": 1, "matched_after_only": 1, "matched_neither": 0}
+    assert typed["retention_rate"] == 0.5
+    assert report["counts"] == {"retained": 1, "lost": 1, "gained": 1, "still_incorrect": 0}
+    assert report["proof_authority"] is report["current_admission_replayed"] is False
+    assert "canonical_typed_structure_retention" not in _compare_reviewed_retention(legacy, legacy)
+    with pytest.raises(ValueError, match="frozen source, split, dependencies, context, compiler, encoder or budget"):
+        _compare_reviewed_retention(legacy, after)
+
+
+@pytest.mark.parametrize("damage", ("forged_typed_count", "boolean_count", "missing_typed_report", "dropped_profile"))
+def test_reviewed_retention_refuses_resealed_typed_structure_changes(reviewed_typed_retention_artifacts, damage):
+    before, after, _ = reviewed_typed_retention_artifacts
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    report = deepcopy(payload["typed_structure_comparison"])
+    if damage == "missing_typed_report":
+        del payload["typed_structure_comparison"]
+    elif damage == "dropped_profile":
+        del payload["configuration"]["typed_structure_profile"]
+    else:
+        report["counts"]["invalid_complete"] = True if damage == "boolean_count" else 0
+        payload["typed_structure_comparison"] = deepcopy(report)
+        offered["metrics"]["canonical_typed_structure"] = deepcopy(report)
+    offered["metadata"]["content_sha256"] = _producer_digest(payload)
+    with pytest.raises(ValueError, match="typed.structure"):
+        _compare_reviewed_retention(before, type(after).from_dict(offered))
+
+
 @pytest.mark.parametrize("profile", [False, 1, {}, "unknown"])
 def test_reviewed_producer_typed_structure_invalid_profile_refuses_before_callback(monkeypatch, profile):
     case = _producer_reviewed_case(monkeypatch);options = _producer_bridge_options(case)
