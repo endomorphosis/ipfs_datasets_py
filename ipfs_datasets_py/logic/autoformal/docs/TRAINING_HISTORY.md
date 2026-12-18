@@ -1,5 +1,31 @@
 # Training and experiment history
 
+## Measure four frozen proof candidates on fresh Lean goals
+
+An independent eight-goal panel compared the two step-192 models
+with constructive-first, generic-tactic-first, and literal
+length-first orderings of the same 19 bodies. The first four entries
+of each ranking were frozen before opening checker witnesses. The
+existing Lean backend checked all selected bodies against the exact
+supplied propositions. All eight witnesses passed without axioms.
+
+Constructive-first verified four goals at rank one and five within
+four ranks. At the same five-goal coverage, taking the first verified
+proof averaged 91.8 bytes over 20 logical attempts. Taking the
+shortest verified proof averaged 48.6 bytes over 32. Literal
+length-first verified three goals and averaged 5.67 bytes.
+Both learned orders verified one goal with an 11-byte proof.
+Free generation reached the 96-token cap on every prompt in both
+model arms.
+
+Across all five ranked arms, sharing exact per-goal proof checks
+reduced 160 logical attempts to 78 native candidate checks. The
+evaluation separately ran eight checker witnesses. The result
+measures supplied fictional Lean goals and leaves the deterministic
+constructive-first order as the stronger baseline on this panel.
+
+[Frozen choices, proof lengths and exact native receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/frozen-checked-proof-search-k4-0BoPGOWt/CLOSED-fresh-four-candidate-proof-coverage-and-length.json)
+
 ## Continue training with two Lean-rejected model outputs
 
 Both width-16 arms restored the same model, optimizer, and RNG at

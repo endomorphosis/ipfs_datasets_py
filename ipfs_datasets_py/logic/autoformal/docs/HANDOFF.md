@@ -1,5 +1,17 @@
 # Current handoff
 
+## Compare proof search coverage and length at a fixed budget
+
+On eight fresh fictional goals, constructive-first verified five
+within four attempts per goal. Choosing the shortest verified proof
+kept that coverage and reduced the mean checked body from 91.8 to
+48.6 bytes. The two checked-feedback models each verified one of
+the same eight goals with ranked candidates. All eight independent
+Lean controls passed. The measured search starts from a supplied
+Lean goal and establishes no statutory translation or admission.
+
+[Frozen four-candidate comparison](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/frozen-checked-proof-search-k4-0BoPGOWt/CLOSED-fresh-four-candidate-proof-coverage-and-length.json)
+
 ## Retain operative text around nested repeal markers
 
 The existing source segmentation can now keep the numbered operative
