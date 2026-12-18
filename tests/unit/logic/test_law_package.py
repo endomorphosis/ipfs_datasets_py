@@ -788,3 +788,298 @@ def test_law_build_refuses_partial_walk(tmp_path, monkeypatch):
     assert not result["lake_ok"] and result["built"] == []
     assert result["lake_error"] == "source_unreadable"
     assert events == []
+
+
+def _law_receipt(law, tmp_path, monkeypatch):
+    project = tmp_path / "package"
+    manifest = write_law_package(project, law["assembled"])
+    _fixture_lake(monkeypatch)
+    receipt = lake_build_law(project)
+    assert receipt["lake_ok"] is True and receipt["built"]
+    return project, manifest, receipt
+
+
+def test_law_receipt_only_credits_compiled_rows(law, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal.law_package import apply_lake_result
+
+    project, manifest, receipt = _law_receipt(law, tmp_path, monkeypatch)
+    apply_lake_result(project, json.loads(json.dumps(receipt)))
+    saved = manifest.read_bytes()
+    apply_lake_result(project, receipt)
+    assert manifest.read_bytes() == saved
+    rows = pq.read_table(manifest).to_pylist()
+    assert {"term_shard", "term", "gap", "section", "kernel"} <= {r["record_kind"] for r in rows}
+    for row in rows:
+        assert not row["formalized"] and not row["admitted"]
+        if row["record_kind"] in ("gap", "package", "toolchain"):
+            assert not row["lake_ok"] and row["lake_error"] == "lake_not_run"
+        else:
+            assert row["lake_ok"] and row["lake_error"] == ""
+
+    # A later failed attempt clears the earlier compile observation.
+    _fixture_lake(monkeypatch, stdout="error: failed")
+    failed = lake_build_law(project)
+    assert failed["lake_ok"] is False and failed["lake_error"] == "lake_failed"
+    apply_lake_result(project, failed)
+    assert all(not row["lake_ok"] and row["lake_error"] == "lake_failed"
+               for row in pq.read_table(manifest).to_pylist())
+
+
+@pytest.mark.parametrize("change", [
+    "truthy", "integer", "error", "missing-inputs", "other-inputs",
+    "missing-module", "extra-module", "duplicate", "admitted", "formalized",
+    "source", "fresh-member", "changed-config", "manifest-source", "manifest-id",
+    "manifest-role", "manifest-gap", "manifest-order",
+])
+def test_law_receipt_refuses_mismatched_evidence(law, tmp_path, monkeypatch, change):
+    from ipfs_datasets_py.logic.autoformal.law_package import apply_lake_result
+
+    project, manifest, receipt = _law_receipt(law, tmp_path, monkeypatch)
+    if change == "truthy":
+        receipt["lake_ok"] = "false"
+    elif change == "integer":
+        receipt["lake_ok"] = 1
+    elif change == "error":
+        receipt["lake_error"] = "blocked"
+    elif change == "missing-inputs":
+        receipt.pop("inputs_sha256", None)
+    elif change == "other-inputs":
+        receipt["inputs_sha256"] = "0" * 64
+    elif change == "missing-module":
+        receipt["built"].pop()
+    elif change == "extra-module":
+        receipt["built"].append("Law.Foreign")
+    elif change == "duplicate":
+        receipt["built"].append(receipt["built"][0])
+    elif change in ("admitted", "formalized"):
+        receipt[change] = True
+    elif change == "source":
+        path = project / "Law/Kernel.lean"
+        path.write_bytes(path.read_bytes() + b"\n")
+    elif change == "fresh-member":
+        (project / "Law/New.lean").write_bytes(b"def other := 0\n")
+    elif change == "changed-config":
+        (project / "lakefile.lean").write_bytes(b"import Lake\n")
+    else:
+        table = pq.read_table(manifest)
+        rows = table.to_pylist()
+        row = next(r for r in rows if r["record_kind"] == "section")
+        if change == "manifest-source":
+            row["sha256"] = "0" * 64
+        elif change == "manifest-id":
+            row["legal_id"] = "unrelated"
+        elif change == "manifest-role":
+            row["module"] = "Law.Kernel"
+        elif change == "manifest-gap":
+            next(r for r in rows if r["record_kind"] == "gap")["reason"] = "changed"
+        else:
+            rows.reverse()
+        pq.write_table(pa.Table.from_pylist(rows, schema=table.schema), manifest)
+    before = manifest.read_bytes()
+    with pytest.raises(LawPackageError):
+        apply_lake_result(project, receipt)
+    assert manifest.read_bytes() == before
+
+
+@pytest.mark.parametrize("change", [
+    "source", "kernel-module", "term-declaration", "missing-module", "unknown-row",
+    "duplicate-module", "toolchain", "during-build",
+])
+def test_law_receipt_requires_coherent_manifest_at_build(law, tmp_path, monkeypatch, change):
+    project = tmp_path / "package"
+    manifest = write_law_package(project, law["assembled"])
+    table = pq.read_table(manifest)
+    rows = table.to_pylist()
+    kernel = next(r for r in rows if r["record_kind"] == "kernel")
+
+    def save():
+        pq.write_table(pa.Table.from_pylist(rows, schema=table.schema), manifest)
+
+    if change == "source":
+        kernel["sha256"] = "0" * 64
+    elif change == "kernel-module":
+        kernel["module"] = "Law.Wrong"
+    elif change == "term-declaration":
+        next(r for r in rows if r["record_kind"] == "term")["module"] = "Law.Term.Action.Wrong"
+    elif change == "missing-module":
+        rows.remove(kernel)
+    elif change == "unknown-row":
+        kernel["record_kind"] = "unrelated"
+    elif change == "duplicate-module":
+        rows.append(kernel)
+    elif change == "toolchain":
+        next(r for r in rows if r["record_kind"] == "toolchain")["sha256"] = "1" * 64
+    else:
+        kernel["legal_id"] = "changed-after-preflight"
+    during = change == "during-build"
+    if not during:
+        save()
+    events = _fixture_lake(monkeypatch, during=save if during else None)
+    result = lake_build_law(project)
+    assert result["lake_ok"] is False and result["built"] == [] and result["lake_error"]
+    assert events == (["probe", "build"] if during else [])
+
+
+def test_law_receipt_is_cleared_by_package_writer(law, tmp_path):
+    assembled = law["assembled"]
+    changed = [dict(r, lake_ok=True, lake_error="") for r in assembled["manifest"]]
+    manifest = write_law_package(tmp_path, dict(assembled, manifest=changed))
+    assert all(not r["lake_ok"] and r["lake_error"] == "lake_not_run"
+               for r in pq.read_table(manifest).to_pylist())
+
+
+def test_law_receipt_preserves_later_manifest(law, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal.law_package import apply_lake_result
+
+    project, manifest, receipt = _law_receipt(law, tmp_path, monkeypatch)
+    table = pq.read_table(manifest)
+    rows = table.to_pylist()
+    rows[0]["reason"] = "peer change"
+    save = pq.write_table
+    save(pa.Table.from_pylist(rows, schema=table.schema), tmp_path / "later.parquet")
+    later = (tmp_path / "later.parquet").read_bytes()
+
+    def concurrent_write(*args, **kwargs):
+        save(*args, **kwargs)
+        manifest.write_bytes(later)
+
+    monkeypatch.setattr(pq, "write_table", concurrent_write)
+    with pytest.raises(LawPackageError):
+        apply_lake_result(project, receipt)
+    assert manifest.read_bytes() == later
+
+
+@pytest.mark.parametrize("operation", ["write", "apply"])
+def test_law_receipt_waits_for_current_owner(law, tmp_path, monkeypatch, operation):
+    from ipfs_datasets_py.logic.autoformal.law_package import apply_lake_result
+
+    fcntl = pytest.importorskip("fcntl")
+    project, manifest, receipt = _law_receipt(law, tmp_path, monkeypatch)
+    original = manifest.read_bytes()
+    descriptor = os.open(project, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(LawPackageError, match="busy"):
+            if operation == "write":
+                write_law_package(project, law["assembled"])
+            else:
+                apply_lake_result(project, receipt)
+    finally:
+        os.close(descriptor)
+    assert original == manifest.read_bytes()
+
+
+def test_law_receipt_late_failure_cannot_clear_another_observation(law, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal.law_package import apply_lake_result
+
+    project, manifest, receipt = _law_receipt(law, tmp_path, monkeypatch)
+    _fixture_lake(monkeypatch, stdout="error: fail")
+    failed = lake_build_law(project)
+    apply_lake_result(project, receipt)
+    saved = manifest.read_bytes()
+    with pytest.raises(LawPackageError):
+        apply_lake_result(project, failed)
+    assert saved == manifest.read_bytes()
+
+
+@pytest.mark.parametrize("change", ["kind", "term", "term-path", "legal-id", "role"])
+def test_law_receipt_does_not_relabel_inputs(law, tmp_path, monkeypatch, change):
+    project = tmp_path / "package"
+    manifest = write_law_package(project, law["assembled"])
+    table = pq.read_table(manifest)
+    rows = table.to_pylist()
+    kernel = next(r for r in rows if r["record_kind"] == "kernel")
+    if change == "kind":
+        kernel["record_kind"] = "term_shard"
+    elif change == "term":
+        rows.remove(next(r for r in rows if r["record_kind"] == "term"))
+    elif change == "term-path":
+        next(r for r in rows if r["record_kind"] == "term_shard")["record_kind"] = "kernel"
+    elif change == "legal-id":
+        next(r for r in rows if r["record_kind"] == "section")["legal_id"] = "usc:us:3:999"
+    else:
+        kernel["legal_id"] = "usc:us:1:1"
+    pq.write_table(pa.Table.from_pylist(rows, schema=table.schema), manifest)
+    events = _fixture_lake(monkeypatch)
+    result = lake_build_law(project)
+    assert result["lake_ok"] is False and not events
+
+
+def test_law_receipt_previous_manifest_survives_encoding_failure(law, tmp_path, monkeypatch):
+    project = tmp_path / "package"
+    manifest = write_law_package(project, law["assembled"])
+    before = manifest.read_bytes()
+
+    def interrupted(*args, **kwargs):
+        raise OSError("write interrupted")
+
+    monkeypatch.setattr(pq, "write_table", interrupted)
+    with pytest.raises(OSError, match="write interrupted"):
+        write_law_package(project, law["assembled"])
+    assert manifest.read_bytes() == before
+    assert list(manifest.parent.iterdir()) == [manifest]
+
+
+def test_law_receipt_missing_pin_cannot_claim_even_an_existing_success(law, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal.law_package import apply_lake_result
+
+    project, manifest, receipt = _law_receipt(law, tmp_path, monkeypatch)
+    apply_lake_result(project, receipt)
+    receipt.pop("manifest_sha256", None)
+    saved = manifest.read_bytes()
+    with pytest.raises(LawPackageError):
+        apply_lake_result(project, receipt)
+    assert saved == manifest.read_bytes()
+
+
+@pytest.mark.parametrize("mode", ["ok", "error", "changed", "unavailable"])
+def test_law_receipt_script_fields(law, tmp_path, monkeypatch, capsys, mode):
+    script = _script()
+    project = tmp_path / "built"
+
+    def late():
+        if mode == "changed":
+            path = project / "Law/Kernel.lean"
+            path.write_bytes(path.read_bytes() + b"\n")
+
+    events = _fixture_lake(monkeypatch, during=late, stdout="error: build" if mode == "error" else "")
+    if mode == "unavailable":
+        monkeypatch.setattr("ipfs_datasets_py.logic.autoformal.law_package._installed_lake", lambda: "")
+    exit_code = script.main([
+        "--stitch-dir", str(law["stitch"]), "--spans", str(law["spans"]), "--out", str(project), "--lake"
+    ])
+    captured = capsys.readouterr()
+    assert events == ([] if mode == "unavailable" else ["probe", "build"])
+    rows = pq.read_table(project / "autoformal/law/manifest.parquet").to_pylist()
+    assert all(not row["formalized"] and not row["admitted"] for row in rows)
+    if mode == "changed":
+        assert exit_code == 2 and not captured.out and captured.err
+        assert not any(row["lake_ok"] for row in rows)
+    else:
+        assert exit_code == 0
+        report = json.loads(captured.out)
+        assert report["lake_ok"] is (mode == "ok")
+        assert not report["admitted"] and not report["formalized"] and not report["uploaded"]
+        assert any(r["lake_ok"] for r in rows) == report["lake_ok"]
+        if mode != "ok":
+            assert report["lake_error"] == ("lake_failed" if mode == "error" else "toolchain_unavailable")
+            assert all(r["lake_error"] == report["lake_error"] for r in rows)
+
+
+def test_law_receipt_rechecks_module_at_replacement(law, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal.law_package import apply_lake_result
+
+    project, manifest, receipt = _law_receipt(law, tmp_path, monkeypatch)
+    saved = manifest.read_bytes()
+    save = pq.write_table
+
+    def late(*args, **kwargs):
+        save(*args, **kwargs)
+        kernel = project / "Law/Kernel.lean"
+        kernel.write_bytes(kernel.read_bytes() + b"\n")
+
+    monkeypatch.setattr(pq, "write_table", late)
+    with pytest.raises(LawPackageError):
+        apply_lake_result(project, receipt)
+    assert manifest.read_bytes() == saved
+    assert list(manifest.parent.iterdir()) == [manifest]

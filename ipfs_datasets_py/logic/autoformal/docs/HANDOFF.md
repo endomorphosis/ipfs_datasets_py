@@ -639,6 +639,16 @@ both reconstruction cycles before ranking eligible candidates. A gain on
 training examples or one cycle cannot offset a drop on another validation
 facet. Frozen version 1 reports retain their original selection rule.
 
+## Protect saved Law observations across writers
+
+LIR-14 and LIR-22. The [receipt procedure](guides/uscode_source_coordinates.md#applying-a-build-observation)
+checks every module, shared term and ordered manifest entry before
+recording compile flags. It rejects a changed package and a late failure
+against a newer success. Package assembly clears inherited flags.
+184 software checks passed on the integrated source, including five
+command and save checks using a process fixture. Two installed tests
+were deselected. No new Lean build or statutory approval.
+
 ## Validate the complete Law tree before crediting a build
 
 LIR-14 and LIR-22. The [connected package check](guides/uscode_source_coordinates.md#checking-a-connected-law-package)
