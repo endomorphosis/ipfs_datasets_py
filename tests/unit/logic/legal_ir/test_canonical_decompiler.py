@@ -1341,6 +1341,51 @@ def test_predicate_clause_guard_preserves_exact_controls(calendar_profile, rule,
     assert result.text_cid == cid_for_bytes(surface.encode("utf-8"))
     assert receipt["input_attribution"]["canonical_ir_cid"] == request.canonical_ir.ir_cid
 
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("facet", "atom", "introduced_atom", "kind", "surface"), [
+    ("conditions", "eligible_except_emergency", "emergency", "except",
+     "Clerk must file notice if eligible except emergency."),
+    ("exceptions", "emergency_when_approved", "approved", "when",
+     "Clerk must file notice unless emergency when approved."),
+    ("temporal", "before_the_hearing_except_emergency", "emergency", "except",
+     "Clerk must file notice before the hearing except emergency."),
+], ids=("exception-inside-condition", "condition-inside-exception", "exception-inside-time"))
+def test_typed_qualifier_cannot_introduce_a_clause_in_another_facet(
+        calendar_profile, facet, atom, introduced_atom, kind, surface):
+    from ipfs_datasets_py.logic.bridge.decompiler import detect_surface_semantic_differences
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import analyze_normative_sentence
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", "file", "notice", **{facet: (atom,)})
+    normative, = analyze_normative_sentence(surface, "general")
+    other_facet = "conditions" if facet == "exceptions" else "exceptions"
+    assert not getattr(rule, other_facet)
+    assert [clause["clause_type"] for clause in normative[other_facet]] == [kind]
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("file",), objects=("notice",),
+        qualifiers=tuple(sorted((atom, introduced_atom))),
+    )
+    rebuilt = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(surface, "nested-qualifier", vocabulary)
+    )
+    assert rebuilt.status is OperationStatus.ABSTAINED
+
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    if result.status is OperationStatus.SUCCESS:
+        assert result.text == surface
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": facet, "delimiter": kind}
+    assert result.request_cid == request.request_cid
+    assert result.text is None and result.text_cid is None and result.component_trace == () and receipt is None
+
+    mismatch, = detect_surface_semantic_differences(ir, surface)
+    assert mismatch["kind"] == "unresolved_rule_association"
+    assert mismatch["facet"] == facet and mismatch["delimiter"] == kind
+
 @pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
 @pytest.mark.parametrize(("qualifier", "action", "object_atom"), [
     pytest.param("for_10_days", "retain", "files_for_10_days", id="opaque-duration"),

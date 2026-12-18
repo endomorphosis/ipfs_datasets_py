@@ -194,7 +194,7 @@ def _phrase_in_text(text: str, phrase: str) -> bool:
 
 
 def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str, str]]) -> None:
-    """Keep opaque actor and predicate surfaces separate from typed clauses."""
+    """Keep opaque surfaces and independently typed clause boundaries separate."""
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
         analyze_normative_sentence,
         extract_condition_details,
@@ -240,7 +240,11 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
                 if start <= offset < end:
                     # A subject-to clause changes scope even when it begins
                     # inside an independently supplied typed qualifier.
-                    if kind == "subject_to" or facet in {"actor", "action", "object"}:
+                    crosses_qualifier = (
+                        (qualifier == "exception" and facet in {"conditions", "temporal"})
+                        or (qualifier == "condition" and facet == "exceptions")
+                    )
+                    if kind == "subject_to" or facet in {"actor", "action", "object"} or crosses_qualifier:
                         raise _UnsupportedQualifierSurface(
                             facet, kind, message=f"opaque {kind.replace('_', '-')} clause "
                             f"requires a separate typed {qualifier}",

@@ -64,6 +64,16 @@ reload remains available. The source-withheld renderer declines ambiguous
 timing phrases embedded in opaque atoms. Preserve a recognized deadline,
 recurrence or duration in its own typed field.
 
+### Preserve typed qualifier boundaries in source-withheld prose
+
+The renderer abstains when a condition or temporal atom introduces an
+undeclared exception, or an exception introduces an undeclared
+condition. The same parser-backed boundary check marks the surface
+association unresolved. Six controls reproduced misleading rendering
+across the frozen and named-calendar profiles. All 326 local
+decompiler and reconstruction cases passed after the sparse checkout's
+exact benchmark imports were supplied.
+
 The comparison reader checked the saved versioned experiment across
 12 branches, three initial states and 400 recorded optimizer steps per
 branch before opening challenge references. This was a check of saved

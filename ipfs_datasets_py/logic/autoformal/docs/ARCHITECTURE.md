@@ -385,6 +385,12 @@ the actor and predicate intact and identifies no exception. The legacy
 `if_compared` and `when_compared` atoms can share a spelling. Only exact
 independent recompilation can establish which atom survived.
 
+Both profiles abstain when the parser reads an exception inside a
+condition or time phrase, or a condition inside an exception. For
+example, rendering a single condition atom as “if eligible except
+emergency” would add an exception that the rule never declared. Keep
+those clauses separate in the typed input and check their scope.
+
 ## Temporal qualifiers and proof readiness
 
 For LIR-07 and LIR-23, the [deontic parser](../../deontic/utils/deontic_parser.py)
