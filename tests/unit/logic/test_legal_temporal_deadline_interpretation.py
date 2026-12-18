@@ -614,3 +614,21 @@ def test_date_anchor_does_not_borrow_a_year_from_the_document_or_another_occurre
         bad = printed(PRINTED.replace("2020", "2021"))
         with pytest.raises(ValueError):
             deadline.build_deadline_date_evidence(**(before | {key: bad[key]}))
+
+
+@pytest.mark.parametrize("suffix", [
+    ", Sundays excepted", " (excluding weekends)", ", excluding Sundays",
+    ", Saturdays, Sundays, and legal holidays excepted", " (holidays included)",
+])
+def test_day_count_convention_cannot_supply_an_ordinary_tick_declaration(suffix):
+    text = TEXT[:-1] + suffix + ". " + TEXT
+    receipt, proposal = inputs(text)
+    inventory = requests(receipt, proposal, text)
+    first, second = inventory["requests"]
+    assert first["status"] == "unsupported_surface"
+    assert "unrepresented_day_count_modifier" in first["reason_codes"]
+    assert second["status"] == "awaiting_caller_interpretation"
+    with pytest.raises(ValueError, match="unsupported or excluded"):
+        deadline.prepare_deadline_interpretation(
+            receipt, proposal, declaration(inventory, text), source_text=text,
+        )
