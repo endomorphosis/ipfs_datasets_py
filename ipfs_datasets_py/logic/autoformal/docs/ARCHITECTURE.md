@@ -2,6 +2,14 @@
 
 ## Alternative readings and proofs without review
 
+Part coverage uses member, block and start within the block. Retain
+both the original block union and the direct observation masks. Reuse
+the modal, class and passive power readers in one native pass over
+the books. Multiple hypotheses at one position count once. A grouped
+statement head may cross a sentence boundary. Keep its group-level
+evidence separate. The two proofs of conditional incompatibility in
+`USCodeParts` require both rules, co-activation and a live witness.
+
 Use `inspect_chain_prediction` for a source-only consistency test of
 an emitted modal packet, including its proposed subject. The native
 comparison consumes supplied cue positions and emitted fields and

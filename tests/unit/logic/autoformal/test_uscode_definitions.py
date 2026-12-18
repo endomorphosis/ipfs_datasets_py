@@ -1313,3 +1313,92 @@ def test_same_subject_does_not_make_two_mentions_contradictory():
     assert counts["same_words_opposed"]==1 and counts["same_words_prefix_verb_opposed"]==0
     assert counts["one/same:all_incompatible"]==counts["two/same:some_incompatible"]==1
     assert not counts["two/same:all_incompatible"]
+
+
+def test_mixed_block_does_not_assume_the_rest_of_its_parts():
+    text="Members may vote. A tomato is a fruit."
+    digest=d.sha(text.encode())
+    ctx=u.Context("usc01.xml",dict(block=2,text=text,sha256=digest),())
+    pieces=[(2,1,1,0,0,0,0,"s",text[:17]),(2,1,1,17,17,17,0,"g"," "),
+            (2,1,1,18,18,18,0,"s",text[18:])]
+    prior={0:(1,17,digest)}
+    status,keyed=d._part_status(ctx,pieces,prior,True)
+    assert status=="mixed" and set(keyed)=={0,18}
+    assert d._part_status(ctx,pieces,{},True)[0]=="block_only"
+    assert d._part_status(ctx,pieces,{},False)[0]=="untouched"
+    assert d._part_status(ctx,pieces,prior|{18:(2,len(text),digest)},True)[0]=="direct"
+    assert d._part_transition("mixed",1,1,2)=="direct"
+    assert d._part_transition("block_only",0,1,2)=="mixed"
+    assert d._part_transition("mixed",1,0,2)=="mixed"
+    for bad in ({17:(1,18,digest)},{0:(0,17,digest)},{0:(1,18,digest)},{0:(1,17,"0"*64)}):
+        with pytest.raises(ValueError):
+            d._part_status(ctx,pieces,bad,True)
+    with pytest.raises(ValueError):
+        d._part_status(ctx,pieces,prior,False)
+    with pytest.raises(ValueError):
+        d._part_transition("mixed",1,2,2)
+
+
+def test_statement_heading_with_internal_stop_cannot_be_charged_to_first_part():
+    text="Findings concerning St. Croix"
+    digest=d.sha((text+"—").encode())
+    head=dict(block=3,stop=[len(text),len(text)],suffix="—",sha256=digest)
+    row=dict(grouped=True,source_sha256=digest,block=3,excerpt=d._span(text,0,len(text)),group_pieces=[head])
+    assert d._statement_end(row)==len(text)+1
+    with pytest.raises(ValueError):
+        d._statement_end(dict(row,group_pieces=[dict(head,suffix=":")]))
+    class Source:
+        @staticmethod
+        def lines(name,file):
+            assert file in ("inventory.jsonl","readings.jsonl","terms.jsonl")
+            if name=="statements":
+                yield dict(row,member="usc01.xml",status="hypothesis",**d._LIMITS),None
+    counts=Counter()
+    assert not d._direct_parts({},Source(),counts)
+    assert counts["group_heads"]==1
+
+
+def test_part_census_keeps_all_emitted_hypotheses_with_unique_occurrences():
+    text="A tomato is a fruit."
+    row=dict(node=4,owner=1,block=7,text=text,container="content",status_in_path=None,
+             char=300,utf8=305,sha256=d.sha(text.encode()))
+    ctx=u.Context("usc03.xml",row,({"node":1},{"node":4}))
+    part=(7,4,1,300,305,0,0,"s",text)
+    state=dict(families={k:Counter() for k in d._PART_HANDLERS},start={"predications":420})
+    q=dict(block=7,sha256=row["sha256"])
+    uses,gaps=d._part_uses(ctx,q,part,"structural","block_only",state)
+    (item,line,expected),=uses
+    assert not gaps and not item["governing_attachment_verified"] and not item["meaning_selected"]
+    assert item["index"]==420 and item["family"]=="predications" and item["readings"]==["inclusion","inside"]
+    assert item["proof_input_sha256"]==d.sha(line) and item["proof_output_sha256"]==d.sha(expected)
+    assert "structural_completion" in item["assumptions"] and b"fruit" not in line
+    row["status_in_path"]="repealed"
+    uses,gaps=d._part_uses(ctx,q,part,"structural","block_only",state)
+    assert not uses and gaps==["predications=inactive_or_unowned"]
+
+
+def test_part_native_reader_preserves_all_three_prior_executable_checks():
+    body=d._part_readback()
+    for src,definition in [(d._predication_readback(),"predicationOf"),(d._power_readback(),"inspectPower"),
+                           (d._chain_readback(),"parseSites")]:
+        fragment=src[src.index("def "+definition):src.index("def main :")]
+        assert fragment in body
+    assert "duplicate " in body and "seen==loaded" in body
+    code,paths=d._part_lean()
+    assert "liveConflict" in code and len(paths)==4 and "independent_review" not in code
+    assert {s.rsplit(".",1)[-1] for s in paths}=={
+        "commonContext","directProof","exclusiveContexts","viableApart"}
+
+
+def test_part_census_rejects_a_false_double_count():
+    counts={"blocks":2,"before:mixed":1,"after:direct":1,"before:untouched":1,"after:untouched":1,
+            "parts":3,"form:s":2,"form:f":1,"parts:mixed":0,"parts:new":1,"parts:direct":1,
+            "parts:untouched":1,"direct_parts":2,"without_direct":1,"additional:mixed":1,
+            "considered":1,"uses":2,"observed_rows":2,"overlapping_families":1}
+    summary={"counts":counts,"families":{k:{"hypothesis":int(k!="predications")} for k in d._PART_HANDLERS},
+             "bits":list(d._DIRECT_SOURCES)}
+    parent={"blocks":2,"blank":0,"untouched_nonempty":1}
+    d._check_part_counts(summary,parent)
+    for k in ("parts:new","direct_parts","uses","overlapping_families","after:mixed","parts:untouched"):
+        with pytest.raises(ValueError):
+            d._check_part_counts(dict(summary,counts={**counts,k:counts.get(k,0)+1}),parent)

@@ -8428,8 +8428,8 @@ def local_quantities(*,quantities,quantities_sha256,**local):
 _POWERS="legal-uslm-powers/v1"
 
 
-def _remaining_parts(local,source,counts,*,after):
-    """Full source join for the unassigned population, preserving the earlier list boundary."""
+def _source_blocks(local,source,*,after):
+    """Full source join by block, preserving the earlier list boundary."""
     inv=u.open_inventory(local["inventory"],manifest_sha256=local["inventory_sha256"])
     cross=u.open_crosswalk(local["crosswalk"],inventory_sha256=local["inventory_sha256"],
                            crosswalk_sha256=local["crosswalk_sha256"])
@@ -8455,17 +8455,22 @@ def _remaining_parts(local,source,counts,*,after):
                     and (row["node"],row["owner"] or 0,row["char"],row["utf8"])==items[0][1:5]
                     and a[5]==b[5]==str(int(not t)) and a[4] in ("0","1")
                     and (a[4]=="1" or b[4]=="0"),"shifted remainder source")
-            if a[4:]!=["0","0"]:
-                continue
-            counts["remaining_blocks"]+=1
-            for p in items:
-                if p[7] in ("s","f"):
-                    counts["remaining_parts"]+=1
-                    yield ctx,link,p,b[3]
-    require(next(old,None) is next(groups,None) is next(parts,None) is None and
-            counts["remaining_blocks"]==source.header(after)["counts"]["untouched_nonempty"],
-            "incomplete remainder")
+            yield ctx,link,items,a[4]=="1",b[3]
+    require(next(old,None) is next(groups,None) is next(parts,None) is None,"unmatched block source")
 
+
+def _remaining_parts(local,source,counts,*,after):
+    """Only whole untouched blocks belong to this historical population."""
+    for ctx,link,items,has,tag in _source_blocks(local,source,after=after):
+        if has or not ctx.row["text"]:
+            continue
+        counts["remaining_blocks"]+=1
+        for p in items:
+            if p[7] in ("s","f"):
+                counts["remaining_parts"]+=1
+                yield ctx,link,p,tag
+    require(counts["remaining_blocks"]==source.header(after)["counts"]["untouched_nonempty"],
+            "incomplete remainder")
 
 def _part_reading(ctx,link,part,group,analysis):
     row=ctx.row
@@ -10608,4 +10613,387 @@ def local_predications(*,predications,predications_sha256,**local):
             and not counts["separate_inconsistency"] and not any(result[k] for k in
                 ("independent_review_required","retractions_applied","co_reference_verified","statutory_conflict_established")),
             "different predication profile")
+    return result,objects,exe
+
+
+_PART_SCHEMA="legal-uslm-bound-parts/v1"
+# Each bit denotes a source observation, never a judgement of applicability.
+_DIRECT_SOURCES=("unified","meanings","additional","constructions","statements",
+                 "introductions","powers","modal_chains","predications")
+_PART_HANDLERS=("powers","modal_chains","predications")
+
+
+def _statement_end(r):
+    """The source readback for a group head stops immediately before its exact list boundary."""
+    excerpt=r["excerpt"]
+    stop=excerpt["char_end"]
+    if r["grouped"]:
+        head=r["group_pieces"][0]
+        require(excerpt["char_start"]==0 and stop==head["stop"][0] and head["suffix"] in ("—",":")
+                and head["block"]==r["block"] and head["sha256"]==r["source_sha256"]==
+                sha((excerpt["text"]+head["suffix"]).encode()),"shifted statement boundary")
+        stop+=len(head["suffix"])
+    return stop
+
+
+def _direct_parts(local,source,counts):
+    """Index positive part anchors. A link to one child does not mark its siblings as parsed."""
+    bound=defaultdict(dict)
+    for i,k in enumerate(_DIRECT_SOURCES):
+        path={"unified":"readings.jsonl","meanings":"terms.jsonl"}.get(k,"inventory.jsonl")
+        for r,_ in source.lines(k,path):
+            if k=="unified":
+                if not r["readings"]:
+                    continue
+                m,b,a=r["id"].split(":")
+                n,start=int(b),int(a)
+                end=None
+                digest=r["source_sha256"]
+            else:
+                m,n=r["member"],r["block"]
+                if k=="meanings":
+                    # A collective head may span many pieces. It remains
+                    # structural here unless a different local rule binds it.
+                    if r["terminal"] is None or r["prior"] in ("flat","nested"):
+                        continue
+                elif r["status"]!="hypothesis":
+                    continue
+                if k in ("meanings","additional","constructions"):
+                    start,end=r["part"]
+                    digest=r["block_sha256"]
+                elif k=="introductions":
+                    start,end=r["part"],None
+                    digest=r["sha256"]
+                else:
+                    start,end=r["excerpt"]["char_start"],r["excerpt"]["char_end"]
+                    if k=="statements":
+                        end=_statement_end(r)
+                        if r["grouped"]:
+                            # The head was read as one block. It may have
+                            # internal boundaries (for example “St. Croix”).
+                            counts["group_heads"]+=1
+                            continue
+                    digest=r["source_sha256"]
+                require(all(r[x] is False for x in _LIMITS),"promoted part observation")
+            require(type(n) is int and n>0 and type(start) is int and start>=0 and
+                    (end is None or type(end) is int and end>start),"invalid part anchor")
+            row=bound[m,n]
+            prior,t,previous=row.get(start,(0,None,digest))
+            require(digest==previous and (end is None or t is None or end==t),"conflicting part identities")
+            row[start]=(prior | (1<<i),end or t,digest)
+            counts["prior:"+k]+=1
+    return bound
+
+
+def _part_status(ctx,parts,anchors,attached):
+    """Require every existing local reference to land on a full source part."""
+    row=ctx.row
+    keyed={p[5]:p for p in parts if p[7] in ("s","f")}
+    require(len(keyed)==sum(p[7] in ("s","f") for p in parts) and
+            not anchors.keys()-keyed.keys() and (attached or not anchors) and
+            (bool(keyed)==bool(row["text"])) and (keyed or not attached),"foreign part anchor")
+    for a,(bits,end,digest) in anchors.items():
+        part=keyed[a]
+        text="".join(part[8:11])
+        require(0<bits<1<<len(_DIRECT_SOURCES) and (end is None or a+len(text)==end)
+                and digest==row["sha256"] and row["text"][a:a+len(text)]==text,"shifted part anchor")
+    if not keyed:
+        return "blank",keyed
+    if not attached:
+        return "untouched",keyed
+    if not anchors:
+        return "block_only",keyed
+    return ("mixed" if len(anchors)<len(keyed) else "direct"),keyed
+
+
+def _part_roster(local,source,counts):
+    """Recover exact body coordinates alongside the old six-column union and original grouping."""
+    anchors=_direct_parts(local,source,counts)
+    for ctx,link,items,has,tag in _source_blocks(local,source,after="predications"):
+        prev=anchors.pop((ctx.member,ctx.row["block"]),{})
+        status,keyed=_part_status(ctx,items,prev,has)
+        counts["before:"+status]+=1
+        yield ctx,link,keyed,prev,status,tag
+    require(not anchors,"unmatched part source")
+
+
+def _part_options(text,p,ctx,group):
+    inputs=dict(kind=p[7],flags=p[6],container=ctx.row["container"],grouped=bool(group))
+    for k,fn in zip(_PART_HANDLERS,(u.power_segment,u.modal_chain,u.predication),strict=True):
+        reading=fn(text,**inputs)
+        if reading:
+            yield k,reading
+
+
+def _part_uses(ctx,link,p,group,origin,state):
+    """One hypothesis per matching family. Never pick the first passing family by precedence."""
+    text="".join(p[8:11])
+    kept=[]
+    reasons=[]
+    for k,analysis in _part_options(text,p,ctx,group):
+        item=_part_reading(ctx,link,p,group,analysis)
+        stats=state["families"][k]
+        stats["considered"]+=1
+        if "gap" in item:
+            stats["gap:"+item["gap"]]+=1
+            reasons.append(k+"="+item["gap"])
+            continue
+        require(item["status"]=="hypothesis" and not item["formalized"],"unexpected part result")
+        # Place occurrence-specific F-Logic names above all previous
+        # occurrence numbers in the corresponding namespace.
+        i=state["start"][k]+stats["hypothesis"]
+        if k=="modal_chains":
+            data,answer=_chain_binding(item,state["registry"],state["controls"],stats)
+        elif k=="predications":
+            data,answer=_predication_binding(item,i,stats)
+        else:
+            item.update(_power_fields(item,i))
+            data,answer=_power_line(item)
+        stats["hypothesis"]+=1
+        item.update(family=k,previous_attachment=origin,governing_attachment_verified=False,
+                    proof_input_sha256=sha(data),proof_output_sha256=sha(answer))
+        kept.append((item,data,answer))
+    return kept,reasons
+
+
+def _part_index(local,source):
+    records=source.json("modal_chains","formulas.json")
+    registry={"/".join(r["key"]):r["index"] for r in records}
+    require(list(registry.values())==list(range(len(records))),"changed window reference order")
+    return dict(registry=registry,controls=source.json("modal_chains","diagnostics.json"),
+                families={k:Counter() for k in _PART_HANDLERS},
+                start={k:source.header(k)["counts"]["hypothesis"] for k in _PART_HANDLERS})
+
+
+def _part_transition(before,prior,new,part_count):
+    """Return the new block category given *distinct* part counts."""
+    require(type(part_count) is type(prior) is type(new) is int and 0<=prior<=prior+new<=part_count
+            and ((before=="blank" and not part_count)
+                 or (before in ("untouched","block_only") and part_count>0 and not prior)
+                 or (before=="mixed" and 0<prior<part_count)
+                 or (before=="direct" and prior==part_count>0)),"unbalanced part totals")
+    if not new:
+        return before
+    return "direct" if prior+new==part_count else "mixed"
+
+
+def _part_lean():
+    """Condition a contradiction on co-activation. No policy, axiom or subject identification is inferred."""
+    code=r'''import USCode
+import USCodePredication
+namespace USCodeParts
+open USCodePredication
+set_option autoImplicit false
+
+def data : String := include_str "sites.tsv"
+
+variable {E : Type} {S P : E → Prop} {G H : Prop}
+
+theorem commonContext (left : G → Classifies S P) (right : H → Excludes S P)
+    (live : ∃ x, S x) : ¬ (G ∧ H) :=
+  fun gh => liveConflict (left gh.1) (right gh.2) live
+
+theorem directProof (left : G → Classifies S P) (right : H → Excludes S P)
+    (live : ∃ x, S x) : ¬ (G ∧ H) :=
+  fun gh => Exists.elim live (fun x hx => right gh.2 x hx (left gh.1 x hx))
+
+theorem exclusiveContexts (noOverlap : ¬ (G ∧ H)) :
+    ∃ p : Prop, (G → p) ∧ (H → ¬p) :=
+  ⟨G,fun g => g,fun h g => noOverlap ⟨g,h⟩⟩
+
+theorem viableApart :
+    ∃ gate outcome : Bool → Prop,
+      (∃ i, gate i) ∧ (∃ j, ¬ gate j) ∧
+      (∀ k, gate k → outcome k) ∧ (∀ k, ¬ gate k → ¬ outcome k) :=
+  ⟨fun i => i = true,fun i => i = true,⟨true,rfl⟩,
+    ⟨false,fun h => Bool.noConfusion h⟩,fun _ h => h,fun _ h => h⟩
+
+'''
+    module="USCodeParts"
+    paths={module+"."+name:module+".lean" for name in re.findall(r"^theorem (\w+)",code,re.M)}
+    return code+"".join("#print axioms "+name+"\n" for name in paths)+"end "+module+"\n",paths
+
+
+def _part_readback():
+    """Read a single ordered stream with each earlier executable role checker unchanged."""
+    chain=_chain_readback()
+    pred=_predication_readback()
+    powers=_power_readback()
+    common=chain[:chain.index("def compareChains")].replace("import USCodeModalChains","import USCodeParts")
+    def section(text,start):
+        return text[text.index(start):text.index("def main :")]
+    return (common+section(chain,"def labels")+section(pred,"def interpretations")+
+        "open USCodeAttribution USCodeMeanings USCodePowers\n"+section(powers,"def powerRelation")+r'''
+def checkUse (member key : String) (p : Part) (fields : List String) : Option String := do
+  let family :: rest := fields | none
+  let answer ← match family with
+    | "M" => parseSites key p rest
+    | "P" => predicationOf member key p rest
+    | "A" => do
+      let n ← rest.head? >>= String.toNat?
+      inspectPower key p n rest
+    | _ => none
+  return family ++ "\t" ++ answer
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut targets : Std.HashMap String (List (List String)) := {}
+    let mut loaded := 0
+    for line in USCodeParts.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      let family :: "S" :: key :: args := line.toString.splitOn "\t" |
+        throw (IO.userError "unrecognized part request")
+      let prior := targets.getD key []
+      if prior.any (fun r => r.head? == some family) then throw (IO.userError ("duplicate " ++ key))
+      targets := targets.insert key (prior ++ [family :: args])
+      loaded := loaded+1
+    let required := targets
+    let mut seen := 0
+    for book in books do
+      seen ← book.foldM seen fun n p _ => do
+        let key := s!"{book.member}:{p.block}:{p.offset}"
+        let some requests := required[key]? | return n
+        for args in requests do
+          let some answer := checkUse book.member key p args |
+            throw (IO.userError ("unbound part " ++ key))
+          h.putStrLn answer
+        return n + requests.length
+      IO.println book.member
+    unless seen==loaded do throw (IO.userError "missing observations")
+''')
+
+
+def _gzip_output(path):
+    """Stable header and bounded memory for per-part evidence."""
+    import gzip
+    return gzip.GzipFile(filename=str(path),mode="xb",compresslevel=2,mtime=0)
+
+
+def _part_sweep(local,out):
+    """Keep the old projection intact. Only revisit formerly touched blocks."""
+    source=_modal_sources(local)
+    state=_part_index(local,source)
+    counts=Counter()
+    titles=defaultdict(Counter)
+    data,expected=bytearray(),bytearray()
+    families=dict(zip(_PART_HANDLERS,("A","M","P"),strict=True))
+    def record(m,k,value=1):
+        counts[k]+=value
+        titles[m][k]+=value
+    with (_gzip_output(out/"inventory.jsonl.gz") as inventory,
+          _gzip_output(out/"parts.tsv.gz") as roster):
+        for ctx,link,keyed,prev,status,tag in _part_roster(local,source,counts):
+            m,n=ctx.member,ctx.row["block"]
+            new=0
+            group=tag or ("structural" if status=="block_only" else "")
+            for pos,p in keyed.items():
+                prior=prev.get(pos,(0,))[0]
+                found,issues=[],[]
+                if not prior and status!="untouched":
+                    found,issues=_part_uses(ctx,link,p,group,status,state)
+                    record(m,"considered")
+                if found:
+                    new+=1
+                    record(m,"additional:"+status)
+                    record(m,"overlapping_families",len(found)>1)
+                added=0
+                for item,line,answer in found:
+                    k=item["family"]
+                    control=families[k].encode()+b"\t"
+                    data.extend(control+line)
+                    expected.extend(control+answer)
+                    inventory.write(wire(item))
+                    record(m,"uses")
+                    added|=1<<_DIRECT_SOURCES.index(k)
+                require(added.bit_count()==len(found),"duplicate part family")
+                kind="direct" if prior else "new" if added else status
+                text="".join(p[8:11])
+                record(m,"parts")
+                record(m,"parts:"+kind)
+                record(m,"bytes:"+kind,len(text.encode()))
+                record(m,"form:"+p[7])
+                record(m,"form:"+p[7]+":"+kind)
+                roster.write(_tsv(m,n,pos,p[7],len(text),len(text.encode()),status,prior,added,
+                                  ",".join(issues)))
+            resolved=_part_transition(status,len(prev),new,len(keyed))
+            record(m,"after:"+resolved)
+            record(m,"blocks")
+    for k in ("parts","blocks","considered","uses"):
+        require(counts[k]==sum(t[k] for t in titles.values()),"different part accounting")
+    counts["direct_parts"]=counts["parts:direct"]+counts["parts:new"]
+    counts["without_direct"]=counts["parts"]-counts["direct_parts"]
+    counts["observed_rows"]=expected.count(b"\n")
+    summary={"counts":counts,"members":titles,"families":state["families"],"bits":list(_DIRECT_SOURCES),
+             "family_tags":families,"index_bases":state["start"],
+             "columns":["member","block","char_start","form","chars","utf8_size","prior_block_status",
+                        "prior_mask","added_mask","other_attempts"],
+             "grouped_statement_heads":"block_only unless another reading provides an exact part binding",
+             "coverage_scope":"At least one hypothesis applying to this part. Opaque arguments, unresolved "
+                              "attachments and alternatives remain. No credit from an enclosing list alone."}
+    _check_part_counts(summary,source.header("predications")["counts"])
+    (out/"counts.json").write_bytes(wire(summary))
+    (out/"sites.tsv").write_bytes(data)
+    files={f:file_sha(out/f) for f in ("inventory.jsonl.gz","parts.tsv.gz","counts.json","sites.tsv")}
+    return files,bytes(data),bytes(expected),summary
+
+
+def _check_part_counts(summary,prior):
+    c=Counter(summary["counts"])
+    states=("blank","untouched","block_only","mixed","direct")
+    require(c["blocks"]==prior["blocks"]==sum(c["before:"+k] for k in states)==
+            sum(c["after:"+k] for k in states) and
+            c["before:untouched"]==prior["untouched_nonempty"]==c["after:untouched"] and
+            c["before:blank"]==prior["blank"]==c["after:blank"] and
+            c["parts"]==c["form:s"]+c["form:f"]==c["direct_parts"]+c["without_direct"]
+            and c["direct_parts"]==c["parts:direct"]+c["parts:new"] and
+            c["without_direct"]==c["parts:mixed"]+c["parts:block_only"]+c["parts:untouched"] and
+            c["considered"]==c["parts:mixed"]+c["parts:block_only"]+c["parts:new"] and
+            c["parts:new"]==c["additional:mixed"]+c["additional:block_only"] and
+            c["uses"]==c["observed_rows"]==sum(s["hypothesis"] for s in summary["families"].values())
+            and c["parts:new"]+c["overlapping_families"]<=c["uses"] and
+            summary["bits"]==list(_DIRECT_SOURCES) and set(summary["families"])==set(_PART_HANDLERS),
+            "incomplete per-part inventory")
+
+
+def build_part_census(*,out,**local):
+    """Revisit the interior of mapped blocks under the same lexical and source restrictions."""
+    from . import legal_relational_contrast as contrast, legal_flat_scope_dependencies_v3 as flat
+    from . import legal_statutory_routing as routing
+    from ..bridge import multiview
+
+    parent,objects,exe=local_predications(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    files,data,expected,summary=_part_sweep(local,out)
+    code,paths=_part_lean()
+    build=_import_local({**objects,"sites.tsv":data},code,paths,executable=exe,binaries=parent["binaries"],
+                        module="USCodeParts",out=out)
+    replay=(_compiled_replay(objects,receipt=build,script_source=_part_readback(),expected=expected,out=out,
+                             executable=exe) if build["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_PART_SCHEMA,**_tree_pins(local),**_LIMITS,**build,
+        "counts":summary["counts"],"families":summary["families"],"objects":len(objects),"files":files,
+        "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+        "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast,flat,routing,multiview)},
+        "scope":summary["coverage_scope"],"imports_include_data":True,"independent_review_required":False,
+        "group_implications_admitted":False,"whole_parse_verified":False,
+        "import_passed":build["passed"],"dispatch":replay,
+        "passed":build["passed"] and replay["passed"] and replay["rows"]==summary["counts"]["uses"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_part_census(*,part_census,part_census_sha256,**local):
+    parent,objects,exe=local_predications(**local)
+    result=_checked_capture(part_census,part_census_sha256,parent={**_tree_pins(local),
+        "source_archive":parent["source_archive"]},schema=_PART_SCHEMA,module="USCodeParts",
+        binaries=parent["binaries"],inputs=objects)
+    summary=_pinned_json(part_census/"counts.json",result["files"]["counts.json"])
+    _check_part_counts(summary,parent["counts"])
+    code,paths=_part_lean()
+    require(result["source_sha256"]==sha(code.encode()) and result["theorems_sha256"]==sha(wire(paths))
+            and result["dispatch"]["source_sha256"]==sha(_part_readback().encode()) and
+            result["families"]==summary["families"] and result["counts"]==summary["counts"] and
+            result["dispatch"]["rows"]==result["counts"]["uses"]
+            and not any(result[k] for k in ("independent_review_required","whole_parse_verified",
+                                             "group_implications_admitted")),"different part receipts")
     return result,objects,exe

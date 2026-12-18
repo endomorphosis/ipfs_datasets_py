@@ -400,7 +400,9 @@
         "build_modal_chains",
         "local_modal_chains",
         "build_predications",
-        "local_predications"
+        "local_predications",
+        "build_part_census",
+        "local_part_census"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"

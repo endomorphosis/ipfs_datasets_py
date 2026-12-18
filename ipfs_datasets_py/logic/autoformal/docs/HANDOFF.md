@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+Run `part-census` after `predications`. On USLM 119-102, 343,370 of
+771,908 parts have at least one directly anchored reading. The
+remaining 428,538 are in the part ledger. The 60,126 new hypotheses
+cover 59,943 distinct parts. All matched the compiled readers.
+The block union stays at 547,022. A local reading can still leave
+applicability, dependencies and arguments open.
+
 The `audit-chain-predictions` command reopens a completed evaluation.
 All 2,974 distinct emitted terms on 119-102 matched the native
 comparison. Keep the 25 missing attempts and 59 compatible alternate

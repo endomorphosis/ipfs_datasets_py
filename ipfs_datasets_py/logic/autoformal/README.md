@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+Use [the per-part census](docs/guides/uscode_source_coordinates.md#counting-direct-readings-inside-blocks)
+to distinguish source coverage from group membership. The release has
+343,370 parts with a direct observation and 428,538 without one.
+
 Use [the prediction audit](docs/guides/uscode_source_coordinates.md#checking-unsuccessful-modal-predictions)
 to test modal force against source wording even when the model
 misses the training target. Keep alternate attachments unresolved.

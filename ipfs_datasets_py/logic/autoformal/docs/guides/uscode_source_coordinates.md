@@ -2085,6 +2085,67 @@ hypothesis to 547,022 of 692,662. There are 144,768 untouched nonempty
 blocks and 872 blank blocks. A touched block can contain unresolved
 parts, arguments and terms.
 
+## Counting direct readings inside blocks
+
+```bash
+predications=("${chains[@]}" --predications "$OUT/predications"
+  --predications-sha256 "$(file_pin "$OUT/predications/receipt.json")")
+"${usc[@]}" part-census "${predications[@]}" --out "$OUT/part-census"
+```
+
+There are two separate counts. The block union asks whether any
+hypothesis touched a block, including through a numbered list. The
+direct count asks whether a sentence or fragment has an observation
+anchored to that part. It is deliberately conservative. The nine
+source types and bit order appear in `counts.json`. An occurrence can
+have multiple observations. An enclosing list, structural dependency,
+hanging continuation or collective definition alone gets no direct
+credit. Even a directly bound expression can have opaque arguments.
+Neither count is a measure of verified statutory meaning.
+
+Read `parts.tsv.gz` with the columns in `counts.json`. Join by member,
+block and starting character within the normalized block. The first
+mask identifies earlier direct observations. The second identifies
+new families applied only at previously unbound positions inside
+already touched blocks. `other_attempts` records unsuccessful matches.
+A zero in both masks is an open part, including unvisited whole
+blocks. Gaps and blank blocks are outside the part denominator.
+Look up the new positions in `inventory.jsonl.gz` by occurrence and
+family. In `sites.tsv` and `observed.tsv`, A denotes passive power,
+M a modal sequence and P a predication. Each row carries the same
+request or response as the earlier family reader, preceded by the
+family letter and tab. Each inventory entry hashes the bytes after
+that prefix including the newline. The frame numbering continues
+from the earlier family receipts.
+
+| USLM 119-102 | Before | After |
+|---|---:|---:|
+| Parts with a direct reading | 283,427 | 343,370 |
+| Blocks with a direct reading for each part | 217,404 | 271,435 |
+| Blocks with some direct readings and some open parts | 27,509 | 15,745 |
+| Blocks with only structural or whole-block evidence | 302,109 | 259,842 |
+| Untouched nonempty blocks | 144,768 | 144,768 |
+| Blank blocks | 872 | 872 |
+
+The denominator is 426,884 sentence positions and 345,024 fragments,
+771,908 in all. The sweep revisited 339,040 parts and added 59,943
+distinct positions (22,172 sentences and 37,771 fragments). Of the
+60,126 new observations 46,314 are modal sequences, 12,567 are
+predications and 1,245 are passive powers. There were 183 positions
+with two readings. All 60,126 native readbacks matched. The four
+axiom reports were empty. `commonContext` and `directProof` give
+two derivations of disjoint activation under opposed rules and a
+live common subject. `viableApart` exhibits both contexts separately.
+No independent reviewer, learned model or selection step participated.
+
+All 1,021 grouped statement heads are counted structurally. In 17
+cases a head crossed an internal part boundary, including the boundary
+inside “St. Croix” at T16 block 2347. A head is never assigned to its
+first sentence solely because both begin at zero. The remaining
+428,538 positions consist of 261,364 in blocks with only structural
+or whole-block evidence, 17,733 in mixed blocks and 149,441 in
+untouched blocks. No previously untouched block was promoted.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

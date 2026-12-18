@@ -980,6 +980,13 @@ def release_main(argv: list[str]) -> int:
     chain_training(chain_audit)
     chain_audit.add_argument("--evaluation",type=Path,required=True)
     chain_audit.add_argument("--evaluation-sha256",required=True)
+    def predication_inputs(cmd):
+        chain_inputs(cmd)
+        cmd.add_argument("--predications",type=Path,required=True)
+        cmd.add_argument("--predications-sha256",required=True)
+    def predication_options():
+        return dict(**chain_options(),predications=args.predications,predications_sha256=args.predications_sha256)
+    predication_inputs(commands.add_parser("part-census",help="revisit remaining parts of partially bound blocks"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1829,6 +1836,14 @@ def release_main(argv: list[str]) -> int:
                 result=pairs.audit_chain_predictions(args.pairs,manifest_sha256=args.pairs_sha256,
                     partitions=partitions,evaluation=args.evaluation,evaluation_sha256=args.evaluation_sha256,
                     out=args.out,**chain_options())
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                    "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
+                return int(not result["passed"])
+        if args.command=="part-census":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=240):
+                result=defs.build_part_census(**predication_options(),out=args.out)
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])
