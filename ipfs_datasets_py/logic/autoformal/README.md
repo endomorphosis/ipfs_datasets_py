@@ -279,10 +279,12 @@ A successful theorem receipt supports at most independently checkable
 evidence. A caller can retain a lower evidence ceiling.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
-`LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v10`.
+`LeanKernelBackend@1`. Verifier v2 through v8 receipts remain readable as
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v11`.
 The claim must cover the sources of the selected obligation and each
-premise it uses. All references must resolve in the same artifact.
+premise it uses. When the artifact also maps one of those subjects to
+source material, check the direct references, spans and parent bindings.
+All references must resolve in the same artifact.
 The result authority configuration digest must match the exact proof context.
 See [claim source checks](docs/HANDOFF.md#check-the-sources-of-a-cached-legal-claim) and [the earlier v3 qualification](docs/HANDOFF.md#evidence610--current-lean-verifier-profile).
 

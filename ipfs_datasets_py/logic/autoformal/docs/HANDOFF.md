@@ -76,15 +76,31 @@ source map. The same rule applies to exact
 receipt reuse, live coverage and migration. Retain the original record
 for inspection if its references are missing or inconsistent.
 
-A fictional claim omitted the second provision cited by a required
+Rebuild the current aggregate from the original record under
+`bound-v2-coherent-coverage/v11`. The selected obligation and each used
+premise must agree with their own source bindings. Check spans and
+parent subjects too. A claim that lists both provisions cannot repair a
+premise that cites one but maps only to the other. Formula-only maps
+remain supported. Keep previous summaries under their original keys.
+
+On the December 18 public base, ten such mismatches received credit on
+four paths each. The 40 failures and two checks for retiring the prior
+aggregate passed after the change. All 1,504 local software cases passed,
+including the 80 focused cases and 24 additional positive controls.
+Nine installed Lean cases and one managed SQL case were excluded.
+Reading 74 archived records under their saved contexts retained six
+matching records, 49 retired verifier records and 19 unbound records.
+Two matches describe one weak Title 5 training example. This check
+grants no review or admission and did not invoke Lean.
+
+Earlier, a fictional claim omitted the second provision cited by a required
 premise. Even with the assumption itself intact, the incomplete claim
 previously earned credit when issued, reopened, projected into the
 proof store or migrated. The fix covers all four paths and leaves
-unrelated assumptions optional. Rebuild current coverage from the
-record under `bound-v2-coherent-coverage/v10`. Keep prior summaries
-under their original keys. The Lean verifier profile is unchanged.
+unrelated assumptions optional. That change introduced
+`bound-v2-coherent-coverage/v10`. The Lean verifier profile is unchanged.
 
-Eight incomplete claims and two version checks failed before this
+Eight incomplete claims and two version checks failed before that
 change. All 66 focused checks and all 1,414 cases in the broader
 software selection passed. The broader selection includes the focused
 checks and excludes nine installed Lean cases and one managed SQL case.
@@ -11801,6 +11817,13 @@ the selection changes before commit.
 Ranked reviewed retrieval applies independently selected formal exclusions
 to the complete packed context. The V3 and V4 preparers refuse a context if
 expanding its governing definitions reintroduces an excluded formal view.
+
+The physical training and held-out evaluation handoffs recheck the
+caller's review, admission, source rows, split and exposure selections
+once physical replay closes. They also recheck the existing consumer
+and split-policy implementation identities. The signed fictional cases
+exercise unchanged inputs and changes observed at the law descriptor
+close. The earlier source, graph, occurrence and dataset pins still apply.
 
 The source-bound Native corpus observer joins the live conditional build to
 the independently selected V4 graph and its verified local corpus rows.

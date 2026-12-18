@@ -452,12 +452,40 @@ def _claim_covers_obligation_sources(
     if not refs or not refs.issubset(source.ref_id for source in artifact.source_map.sources):
         return False
     selected = next((item for item in artifact.proof_obligations if item.obligation_id == obligation_id), None)
-    if selected is None or not refs.issuperset(selected.source_refs):
+    if selected is None:
         return False
-    # A premise can cite a different provision. Other assumptions kept on
-    # the artifact need not be inputs to this particular obligation.
+
+    subjects = {item.subject_id: item for item in artifact.source_map.bindings}
+    spans = {span.span_id: span.source_ref_id for span in artifact.source_map.spans}
+
+    def covered(subject_id: str, declared: Sequence[str]) -> bool:
+        if not refs.issuperset(declared):
+            return False
+        # Some artifacts bind only formulas. When the source map also
+        # grounds this subject, its asserted sources must agree with that
+        # lineage and the claim must cover the entire selected lineage.
+        if subject_id not in subjects:
+            return True
+        pending = [subject_id]
+        seen: set[str] = set()
+        sources: set[str] = set()
+        while pending:
+            key = pending.pop()
+            if key in seen:
+                continue
+            seen.add(key)
+            node = subjects[key]
+            sources.update(node.source_ref_ids)
+            sources.update(spans[span_id] for span_id in node.span_ids)
+            pending.extend(node.parent_subject_ids)
+        # Evidence-only derivations make no separate source assertion.
+        return not sources or (sources.issuperset(declared) and refs.issuperset(sources))
+
+    if not covered(obligation_id, selected.source_refs):
+        return False
+    # Unused assumptions may cite unrelated provisions.
     premises = {item.assumption_id: item.source_refs for item in artifact.assumptions}
-    return all(key in premises and refs.issuperset(premises[key]) for key in selected.assumption_ids)
+    return all(key in premises and covered(key, premises[key]) for key in selected.assumption_ids)
 
 
 def _validate_proof_binding(

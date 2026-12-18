@@ -3660,6 +3660,20 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
               f"{label} row occurrence differs from the verified corpus row")
         rows.append({**{key: record[key] for key in ("id", "source_text_sha256", "canonical_ir_sha256")},
                      "verified_corpus_row": corpus_row})
+
+    # The physical replay has closed. Check that the caller still selects
+    # the review and consumer inputs used to prepare this handoff.
+    current = _physical_v4_current_review_selection(current_review, source_bound=True)
+    _need(hashlib.sha256(_canonical(current)).hexdigest() == review["caller_observation_sha256"],
+          "current review selection changed during physical replay")
+    _need(consumer.reviewed_admission_inputs_sha256(admission_inputs) == admission_inputs_sha256,
+          f"{label} consumer admission inputs changed during physical replay")
+    offered = json.loads(consumer._preflight([consumer_rows, split_manifest, exposure_records]))
+    for name, value in zip(("rows", "split_manifest", "exposure"), offered, strict=True):
+        _need(consumer._guard(value).sha256 == prepared["input_sha256s"][name],
+              f"{label} consumer {name} changed during physical replay")
+    _need(consumer._reviewed_implementation() == prepared["implementation"],
+          f"{label} consumer implementation changed during physical replay")
     return {
         "request_sha256": closure["request_sha256"],
         "reviewed_corpus_graph": closure["reviewed_corpus_graph"],

@@ -4320,9 +4320,36 @@ def test_reviewed_corpus_graph_selection_refuses_incomplete_cli_inputs(tmp_path,
     assert "closure" not in result
 
 
-@pytest.mark.parametrize("selection", ["current", "split-blocked", "other-clock"])
+def _change_input_on_physical_law_close(monkeypatch, packet, change):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    law_path = packet["request"]["physical_inputs"]["law_path"]
+    original_open, original_close = os.open, os.close
+    opened = set()
+    closed = []
+
+    def track_open(path, *args, **kwargs):
+        fd = original_open(path, *args, **kwargs)
+        caller = sys._getframe(1).f_code
+        if str(path) == law_path and caller.co_filename == release.__file__ and caller.co_name == "held_file":
+            opened.add(fd)
+        return fd
+
+    def change_after_close(fd):
+        original_close(fd)
+        if fd in opened:
+            opened.remove(fd)
+            closed.append(fd)
+            change()
+
+    monkeypatch.setattr(os, "open", track_open)
+    monkeypatch.setattr(os, "close", change_after_close)
+    return closed
+
+
+@pytest.mark.parametrize("selection", ["current", "split-blocked", "other-clock", "changed-admission"])
 def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_binding(
-        source_bound_physical_context_packet, selection):
+        source_bound_physical_context_packet, selection, monkeypatch):
     from inspect import signature
 
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -4353,11 +4380,23 @@ def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_bindi
             training_binding=binding, training_rows=rows, split_manifest=options["split_manifest"],
             admission_inputs=admitted, exposure_records=options["exposure_records"], **source_options)
 
+    if selection == "changed-admission":
+        def change_admission():
+            admitted["at_time_utc"] = _physical_v4_review_time_offset(current["at_time_utc"], 1)
+
+        closed = _change_input_on_physical_law_close(monkeypatch, packet, change_admission)
     if selection != "current":
-        error = ("ready reviewed training consumer binding required" if selection == "split-blocked"
-                 else "physical review and training admission evaluation times differ")
-        with pytest.raises(ValueError, match=error):
-            prepare()
+        error = {
+            "split-blocked": "ready reviewed training consumer binding required",
+            "other-clock": "physical review and training admission evaluation times differ",
+            "changed-admission": "training consumer admission inputs changed during physical replay",
+        }[selection]
+        try:
+            with pytest.raises(ValueError, match=error):
+                prepare()
+        finally:
+            if selection == "changed-admission":
+                assert len(closed) == 1
         return
 
     receipt = prepare()
@@ -4387,9 +4426,12 @@ def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_bindi
     ("unreviewed-exposure", "ready reviewed heldout evaluation consumer binding required"),
     ("other-clock", "physical review and heldout admission evaluation times differ"),
     ("other-graph", "reviewed corpus selection belongs to a different reviewed graph CID or digest"),
+    ("changed-exposure", "heldout evaluation consumer exposure changed during physical replay"),
+    ("changed-review", "current review selection changed during physical replay"),
+    ("changed-split-policy", "split implementation changed since import"),
 ])
 def test_physical_v4_corpus_row_handoff_requires_the_same_current_heldout_binding(
-        source_bound_physical_context_packet, selection, error):
+        source_bound_physical_context_packet, selection, error, monkeypatch):
     from inspect import signature
 
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -4426,9 +4468,37 @@ def test_physical_v4_corpus_row_handoff_requires_the_same_current_heldout_bindin
     stored = binding.receipt()
     assert stored["operation"] == operation
     assert stored["status"] == ("blocked" if selection == "unreviewed-exposure" else "ready")
+    policy_reads = []
+    if selection == "changed-split-policy":
+        read_bytes = Path.read_bytes
+
+        def read_changed_split_policy(path):
+            raw = read_bytes(path)
+            if path == consumer._SPLIT_SOURCE_PATH:
+                policy_reads.append(path)
+                return raw + b"\n# Fictional replacement policy generation.\n"
+            return raw
+
+    changed = ("changed-exposure", "changed-review", "changed-split-policy")
+    if selection in changed:
+        def change_heldout_inputs():
+            if selection == "changed-exposure":
+                options["exposure_records"][0]["target_exposure"] = "unknown"
+            elif selection == "changed-review":
+                current["at_time_utc"] = _physical_v4_review_time_offset(current["at_time_utc"], 1)
+            else:
+                monkeypatch.setattr(Path, "read_bytes", read_changed_split_policy)
+
+        closed = _change_input_on_physical_law_close(monkeypatch, packet, change_heldout_inputs)
     if error is not None:
-        with pytest.raises(ValueError, match=error):
-            prepare()
+        try:
+            with pytest.raises(ValueError, match=error):
+                prepare()
+        finally:
+            if selection in changed:
+                assert len(closed) == 1
+        if selection == "changed-split-policy":
+            assert policy_reads == [consumer._SPLIT_SOURCE_PATH]
         return
 
     receipt = prepare()
