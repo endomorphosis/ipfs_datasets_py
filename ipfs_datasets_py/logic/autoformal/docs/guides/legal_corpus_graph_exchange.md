@@ -90,6 +90,13 @@ the exact manifest, payload files, projections, row counts and reconstructed
 snapshot; it returns `{"manifest": ..., "snapshot": ...}`. Neither API promotes
 candidate assertions or verifies separately referenced semantic/source evidence.
 
+The loader keeps the manifest and payload generations pinned through
+decoding and final validation. The writer checks the generations it wrote,
+then atomically links the held manifest inode. Writing requires Linux
+descriptor publication through `/proc/self/fd`. An interrupted or changed
+generation cannot produce a successful writer result. Previously saved
+bundles keep the same wire format.
+
 ## Command line
 
 Use an installed package or an explicitly qualified package path. There are no

@@ -9134,6 +9134,22 @@ detects this overlap across a protected boundary. Four controls
 reproduced the defect, and 415 split, membership and benchmark cases
 passed. This result covers recorded source identities and ranges.
 
+### Verify signed-source preservation and graph bundle generations
+
+The existing direct signed-source fixture passed on installed Lean 4.34.1.
+Its source-bound graph retains one fictional definition and two distinct
+normative uses. The separate saved audit verified the original graph CID,
+ten compiled modules and thirty named empty axiom reports. The compilation
+uses explicit hypotheses. Reviewed-graph eligibility passed, while proof
+admission and independent decisions on the real Title 10 inputs remain
+pending.
+
+The graph exchange rechecks the exact member generations after decoding.
+Publication links the held staged manifest inode and checks the written
+payloads through final readback. Twelve regression cases reproduced
+the prior failures, including equal-byte member replacements. The final
+local graph and CLI suite passed all 54 cases.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
