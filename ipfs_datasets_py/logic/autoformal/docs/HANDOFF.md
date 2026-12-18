@@ -1,5 +1,25 @@
 # Current handoff
 
+## Check the Lean invocation before reusing a proof
+
+LIR-14 and LIR-15 now compare the [compiler settings](ARCHITECTURE.md#current-lean-verifier-profile)
+with the selected proof request. Rebuilding every result digest could
+previously give theorem credit to a version query or to a proof carrying
+a different memory limit. The generic outcome, direct proof selection,
+shadow writer and migration now check the relevant settings. Recompute
+aggregate coverage under v12 from the full bindings. Keep earlier rows
+for inspection.
+
+On c4a5ac963, 48 of 55 new software cases exposed false acceptance.
+A second check found eight contradictory standalone summaries and two
+old-version paths. An intermediate fix rejected two opaque fictional
+metadata examples before they could test non-text keys. Their saved
+descriptors remain readable. The fixture loader caught a test
+parameter generator running at import time. Its cases are now literal
+data. Run the kernel, legal cache, proof store
+and migration suites together. The modeled cases confer no native
+execution credit or statutory approval.
+
 ## Reuse verified source openings across one decoder request
 
 The V12 child keeps one bounded verified opening for its held-out query. The T5 checkpoint loader uses a separate opening scope across its three V5 preparations. Both paths still reopen the selected files, replay current review and producer checks, and retain the original full replay for unsupported or changed inputs. The physical release coordinator continues its independent replay.

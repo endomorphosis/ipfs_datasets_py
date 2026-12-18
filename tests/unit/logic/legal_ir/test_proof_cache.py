@@ -708,7 +708,7 @@ def test_bound_claim_source_references_follow_the_selected_obligation(tmp_path, 
     supported = selection in {
         "selected", "with-context", "two-sources", "own-premise", "two-premises", "unused-premise",
     }
-    _assert_claim_source_coverage(tmp_path, entry, supported, artifact, receipt, binding, context)
+    _assert_bound_proof_coverage(tmp_path, entry, supported, artifact, receipt, binding, context)
 
 
 @pytest.mark.parametrize("entry", ["issue", "cold", "shadow", "migration"])
@@ -770,16 +770,17 @@ def test_bound_proof_checks_selected_subject_provenance(
     assert unused.assumption_id not in obligation.assumption_ids
     assert claim.digest == receipt.claim_digest
     assert claim.metadata["artifact_digest"] == artifact.digest
-    _assert_claim_source_coverage(tmp_path, entry, supported, artifact, receipt, binding, context)
+    _assert_bound_proof_coverage(tmp_path, entry, supported, artifact, receipt, binding, context)
 
 
-def _assert_claim_source_coverage(tmp_path, entry, supported, artifact, receipt, binding, context):
+def _assert_bound_proof_coverage(tmp_path, entry, supported, artifact, receipt, binding, context,
+                                 *, refusal="claim source"):
     if entry == "issue":
         kwargs = {key: binding[key] for key in ("claim", "request", "attempt", "result", "context")}
         if supported:
             assert build_legal_proof_binding(artifact, receipt, **kwargs) == binding
         else:
-            with pytest.raises(LegalProofIntegrityError, match="claim source"):
+            with pytest.raises(LegalProofIntegrityError, match=refusal):
                 build_legal_proof_binding(artifact, receipt, **kwargs)
         return
     record = LegalProofCache(root=tmp_path).put(
@@ -1265,8 +1266,20 @@ def test_bound_shadow_proof_scope_is_formal_obligations_only() -> None:
     assert row["key"]["property_value"]["property"] == "declared_formal_obligation_coverage"
 
 
-@pytest.mark.parametrize("command_template", ["{lean} --json {source_file}", "{lean} --version"])
-def test_retained_coverage_lookup_rejects_inconsistent_native_command(command_template):
+@pytest.mark.parametrize("command_template,profile,accepted", [
+    ("{lean} --json {source_file}", None, True),
+    ("{lean} --version", None, False),
+    ("{lean} -s65536 -j2 --json {source_file}", "unchanged", True),
+    ("{lean} -s65536 -j2 --json {source_file}", "address", False),
+    ("{lean} -s65536 -j2 --json {source_file}", "enforcement", False),
+    ("{lean} -s65536 -j2 --json {source_file}", "threads", False),
+    ("{lean} -s65536 -j2 --json {source_file}", "environment", False),
+    ("{lean} -s65536 -j2 --json {source_file}", "child-bool", False),
+    ("{lean} -s65536 -j2 --json {source_file}", "resident-float", False),
+    ("{lean} -s65536 -j2 --json {source_file}", "missing-environment", False),
+    ("{lean} -s65536 -j2 --json {source_file}", "extra-limit", False),
+])
+def test_retained_coverage_lookup_rejects_inconsistent_native_command(command_template, profile, accepted):
     from ipfs_datasets_py.logic.backends.cache_protocol import identity_digest
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
         ProofCacheFamily, RawLegacyRecord, normalize_legacy_record,
@@ -1285,6 +1298,8 @@ def test_retained_coverage_lookup_rejects_inconsistent_native_command(command_te
     )}
     contexts = scope["complete_proof_contexts"]
     contexts[0]["toolchain"]["command_template"] = command_template
+    if profile is not None:
+        contexts[0]["toolchain"]["metadata"]["native_resource_profile"] = _offered_managed_profile(profile)
     key = replace(current.key, property_digest=identity_digest(scope),
                   toolchain_identity_digest=identity_digest(contexts))
     entry = replace(current, key=key, result_payload=scope, envelope=None, entry_digest="")
@@ -1293,7 +1308,7 @@ def test_retained_coverage_lookup_rejects_inconsistent_native_command(command_te
     # Replay a summary sealed by an earlier writer under its exact key.
     cache._entries[key.digest] = entry
     result = cache.lookup(key, now=2.0)
-    if command_template == "{lean} --json {source_file}":
+    if accepted:
         assert result.usable and result.entry is not None
     else:
         assert not result.usable and result.entry is None
@@ -1828,6 +1843,7 @@ def test_artifact_coverage_requires_one_proof_context(variant, projection):
     ("bound-v2-coherent-coverage/v8", True),
     ("bound-v2-coherent-coverage/v9", True),
     ("bound-v2-coherent-coverage/v10", True),
+    ("bound-v2-coherent-coverage/v11", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
@@ -4714,3 +4730,49 @@ def test_proof_binding_checks_the_pair_of_caller_envelopes(read_on, change):
         assert edits == [read_on]
     else:
         assert build_legal_proof_binding(**envelopes, **fields) == binding
+
+
+def _offered_managed_profile(changed):
+    profile = dict(
+        cpu_slots=2, child_process_slots=1, resident_memory_bytes=1_000_000,
+        address_space_bytes=4 * 1024**3, resident_memory_enforcement="sampled_process_tree_rss",
+        environment={"LEAN_NUM_THREADS": "2", "LEAN_STACK_SIZE_KB": "65536", "LEAN_MAIN_USE_THREAD": "0"},
+    )
+    if changed == "resident":
+        profile["resident_memory_bytes"] *= 2
+    elif changed == "address":
+        profile["address_space_bytes"] *= 2
+    elif changed == "enforcement":
+        profile["resident_memory_enforcement"] = "none"
+    elif changed == "threads":
+        profile["environment"]["LEAN_NUM_THREADS"] = "4"
+    elif changed == "environment":
+        profile["environment"]["LEAN_PATH"] = "/unrelated"
+    elif changed == "child-bool":
+        profile["child_process_slots"] = True
+    elif changed == "resident-float":
+        profile["resident_memory_bytes"] = 1_000_000.0
+    elif changed == "missing-environment":
+        del profile["environment"]
+    elif changed == "extra-limit":
+        profile["extra_limit"] = "unbounded"
+    return profile
+
+
+@pytest.mark.parametrize("entry", ["issue", "cold", "shadow", "migration"])
+@pytest.mark.parametrize("changed", [
+    "unchanged", "resident", "address", "enforcement", "threads", "environment",
+    "child-bool", "resident-float", "missing-environment", "extra-limit",
+])
+def test_bound_proof_checks_managed_profile_against_request(tmp_path, entry, changed):
+    """All digests are consistent. The selected request still governs its own limits."""
+    profile = _offered_managed_profile(changed)
+    fixture = _bound_fixture(
+        retained_wire=True, native_resource_profile=profile,
+        toolchain_fields={"command_template": "{lean} -s65536 -j2 --json {source_file}"},
+    )
+    _, receipt, binding, context = fixture
+    assert binding["request"]["bounds"]["max_memory_bytes"] == 1_000_000
+    assert binding["result"]["authority"]["configuration_digest"] == stable_digest(context)
+    assert binding["receipt_digest"] == receipt.digest
+    _assert_bound_proof_coverage(tmp_path, entry, changed == "unchanged", *fixture, refusal="compiler profile")
