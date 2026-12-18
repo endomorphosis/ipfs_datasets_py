@@ -1,5 +1,20 @@
 # Current handoff
 
+## Bind the signed definition edition in the V12 fixture
+
+The shared fictional reviewed-norm fixture now takes its governing
+edition from the validated definition source before it builds dependency
+commitments or signs reviews. When the fixture supplies its own source,
+the edition is still the original fictional edition. The published
+V2 and V3 admission checks continue to refuse mismatches.
+
+The 136 local software cases include the V2 and V3 edition
+refusals, file-backed V3 source binding, and signed V5 input preparation.
+The original-parent physical V12 replay advanced past fixture setup
+and reached its existing 120-second work deadline. The private
+scheduler drained and the attempt was retained. Complete physical
+V12 decoder qualification remains open.
+
 ## Keep the proof binding aligned with the supplied artifact
 
 The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence)

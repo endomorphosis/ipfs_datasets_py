@@ -926,7 +926,7 @@ def reviewed_norm_fixture_v2(owner, *, fixture_namespace="act-v1", source_texts=
     declaration = {"schema": "legal-reviewed-norm-declaration/v2", "component_id": component_id,
         "provenance_kind": "fictional_fixture", "interpretation_id": instrument_id + "/selected-interpretation",
         "governing_context": {"jurisdiction": "fictional-jurisdiction", "instrument_id": governing_instrument_id or instrument_id,
-            "governing_edition": "fictional-edition-1", "legal_as_of_utc": EVALUATED,
+            "governing_edition": units[0]["source_version"]["edition"], "legal_as_of_utc": EVALUATED,
             "valid_from_utc": REVIEWED_START, "valid_until_utc": REVIEWED_END},
         "units": units, "definition_uses": definition_uses,
         "cross_references": [] if cross_references is None else deepcopy(cross_references),
