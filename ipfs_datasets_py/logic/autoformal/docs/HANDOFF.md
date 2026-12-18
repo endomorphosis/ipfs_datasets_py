@@ -1,5 +1,15 @@
 # Current handoff
 
+## Keep the proof binding aligned with the supplied artifact
+
+The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence)
+now reads the caller's evidence before selecting the obligation and receipt.
+Eleven cases reproduced a changed statement or premise list during that
+read, including an edit made while opening the receipt. The builder
+rejects those changes. The cache schema and stored digests stay unchanged.
+These checks use fictional evidence and exercise the offline fixture
+loader. They grant no new proof or statutory authority.
+
 ## Recheck physical sources between signed binding replays
 
 Bound-source admission fully replays signed history at opening and after

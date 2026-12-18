@@ -641,14 +641,21 @@ def build_legal_proof_binding(
     Interpretation/dependency identities are explicit inputs, not legal review
     decisions. Actual statutory admission remains the semantic admission owner's job.
     """
+    # A caller's mapping iterator or to_dict() may edit either envelope.
+    # Detach all five evidence inputs before deciding which pair to bind.
+    normalized_context = _proof_context(context)
+    evidence = dict(claim=_wire(claim, "claim"), request=_wire(request, "request"),
+                    attempt=_wire(attempt, "attempt"), result=_wire(result, "result"))
     produced, _ = _normalize_artifact(artifact)
     proof = ProofReceipt.from_dict(_normalize_theorem_receipt(receipt))
-    normalized_context = _proof_context(context)
+    if isinstance(artifact, Mapping) and isinstance(receipt, Mapping):
+        # Reading a caller-supplied receipt can itself change the artifact.
+        current, _ = _normalize_artifact(artifact)
+        if current.digest != produced.digest:
+            raise LegalProofIntegrityError("artifact changed while reading the proof receipt")
     value = dict(schema_version=LEGAL_PROOF_BINDING_SCHEMA_VERSION,
                  receipt_digest=proof.digest, artifact_digest=produced.digest,
-                 source_digest=produced.declaration_digest, claim=_wire(claim, "claim"),
-                 request=_wire(request, "request"), attempt=_wire(attempt, "attempt"),
-                 result=_wire(result, "result"), context=normalized_context)
+                 source_digest=produced.declaration_digest, context=normalized_context, **evidence)
     return _validate_proof_binding(produced, proof, value, jurisdiction=normalized_context["jurisdiction"])
 
 
