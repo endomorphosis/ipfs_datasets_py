@@ -3,6 +3,7 @@
 Pressure samples are synthetic; these tests neither exhaust host resources nor
 change the user's scheduler. Small real processes exercise cleanup ordering.
 """
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 import sys
@@ -681,6 +682,130 @@ def test_default_native_admission_returns_actual_lifecycle_before_lease_release(
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="owned native observations require Linux")
+@pytest.mark.parametrize("capture", ["binary_and_redacted", "empty", "truncated", "missing_file"])
+def test_owned_native_admission_measures_complete_output_before_sanitizing(owner, tmp_path, capture):
+    scheduler, _, _ = owner
+    marker = "fictional-redaction-value"
+    if capture == "binary_and_redacted":
+        stdout = b"\xff" + marker.encode()
+        stderr = "é\n".encode()
+        file_content = marker.encode()
+    elif capture == "truncated":
+        stdout, stderr, file_content = b"x" * 64, b"", b""
+    else:
+        stdout, stderr, file_content = b"", b"", b""
+    code = f"import os,pathlib; os.write(1, {stdout!r}); os.write(2, {stderr!r}); "
+    if capture != "missing_file":
+        code += f"pathlib.Path('result.txt').write_bytes({file_content!r})"
+    runner = admission.ResourceAdmittedToolRunner(scheduler=scheduler, workspace_root=tmp_path / "runs")
+    result = runner.run(lifecycle.ToolRunRequest(
+        argv=(sys.executable, "-c", code),
+        output_paths=("result.txt",), secrets=(marker,),
+        limits=lifecycle.ToolRunLimits(memory_bytes=128 * MIB, timeout_seconds=5,
+                                       max_output_bytes=32 if capture == "truncated" else 1024),
+    ))
+    assert result.ok and result.workspace_cleaned and result.native_lifecycle.cleanup_confirmed
+    assert_idle(scheduler)
+    if capture == "truncated":
+        assert result.output_truncated and result.native_output_observation is None
+        return
+    if capture == "missing_file":
+        assert not result.output_files and result.native_output_observation is None
+        return
+    measured = result.native_output_observation
+    assert (measured.stdout_bytes, measured.stderr_bytes, measured.output_file_bytes) == (
+        len(stdout), len(stderr), len(file_content),
+    )
+    if capture == "binary_and_redacted":
+        assert result.stdout == "�<redacted>"
+        assert result.output_files["result.txt"] == b"<redacted>"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="owned native observations require Linux")
+def test_held_native_validation_child_releases_after_owned_cleanup(owner, tmp_path, monkeypatch):
+    scheduler, _, _ = owner
+    workspace = tmp_path / "runs"
+    runner = lifecycle.BoundedToolRunner(workspace_root=workspace)
+    results = []
+    releases = []
+    release_lease = scheduler.release
+
+    def observe_release(lease_id, lease_key):
+        active = {row["lease_id"] for row in scheduler.active_leases()}
+        cleaned = bool(results and results[-1].native_lifecycle is not None
+                       and results[-1].native_lifecycle.cleanup_confirmed
+                       and results[-1].workspace_cleaned and not list(workspace.glob("logic-tool-*")))
+        released = release_lease(lease_id, lease_key)
+        releases.append((lease_id, active, cleaned, released))
+        return released
+
+    monkeypatch.setattr(scheduler, "release", observe_release)
+    with scheduler.acquire("orchestration", cpu_slots=1, memory_mb=256, child_process_slots=2, timeout=0) as parent:
+        hold_child = contextmanager(admission._hold_native_validation_child)
+        with hold_child(parent, memory_mb=128, timeout_seconds=5,
+                        request_id="owned-validation-test", cancellation=None) as (child, signal):
+            active = {row["lease_id"]: row for row in scheduler.active_leases()}
+            assert set(active) == {parent.lease_id, child.lease_id}
+            child_record = active[child.lease_id]
+            assert child_record["parent_lease_id"] == parent.lease_id
+            assert child_record["owner_pid"] == parent.owner_pid
+            assert child_record["lane"] == "validation"
+            assert (child_record["cpu_slots"], child_record["memory_mb"], child_record["child_process_slots"]) == (
+                1, 128, 2)
+            assert not signal.is_set() and not releases
+            result = runner.run(lifecycle.ToolRunRequest(
+                argv=(sys.executable, "-c", "print('held-validation-child')"),
+                limits=lifecycle.ToolRunLimits(memory_bytes=128 * MIB, timeout_seconds=2),
+                owned_process_observation=True,
+            ), cancellation=signal)
+            results.append(result)
+            assert result.ok and result.stdout.strip() == "held-validation-child"
+            assert result.native_lifecycle is not None and result.native_lifecycle.leader_reaped
+            assert not child.released and not releases
+
+        assert releases == [(child.lease_id, {parent.lease_id, child.lease_id}, True, True)]
+        assert child.released and not parent.released and not parent.cancelled
+        assert [row["lease_id"] for row in scheduler.active_leases()] == [parent.lease_id]
+    assert_idle(scheduler)
+
+
+def test_held_native_validation_child_refuses_deferred_release(owner):
+    scheduler, _, _ = owner
+    request_id = "deferred-validation-child"
+    hold_child = contextmanager(admission._hold_native_validation_child)
+
+    with scheduler.acquire("orchestration", cpu_slots=1, memory_mb=256, child_process_slots=2, timeout=0) as parent:
+        grandchild = None
+        try:
+            with pytest.raises(schedulers.ResourceSchedulerError, match="native validation child release is still pending"):
+                with hold_child(parent, memory_mb=128, timeout_seconds=5,
+                                request_id=request_id, cancellation=None) as (child, signal):
+                    grandchild = child.acquire_child(lane="validation", memory_mb=64,
+                                                    child_process_slots=1, timeout=0)
+                    assert not signal.is_set() and not grandchild.cancelled
+
+            inspection = dict(expected_request_id=request_id, expected_lane="validation",
+                              expected_owner_pid=child.owner_pid)
+            pending = scheduler.inspect_lease(child.lease_id, **inspection)
+            assert pending["status"] == "release_requested" and pending["lease"]["release_requested"] is True
+            assert pending["descendant_count"] == pending["live_descendant_count"] == 1
+            descendant, = pending["descendants"]
+            assert descendant["lease_id"] == grandchild.lease_id
+            assert descendant["parent_lease_id"] == child.lease_id
+            assert grandchild.cancelled and not grandchild.released
+        finally:
+            if grandchild is not None:
+                released = grandchild.release()
+
+        assert released is True
+        closed = scheduler.inspect_lease(child.lease_id, **inspection)
+        assert closed["status"] == "absent" and closed["descendant_count"] == 0
+        assert [row["lease_id"] for row in scheduler.active_leases()] == [parent.lease_id]
+        assert not parent.released and not parent.cancelled
+    assert_idle(scheduler)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="owned native observations require Linux")
 def test_default_native_composition_preserves_executable_probe(owner, tmp_path):
     executable = Path(sys.executable)
     runner = admission.ResourceAdmittedToolRunner(scheduler=owner[0],
@@ -1051,3 +1176,77 @@ def test_resource_observation_frozen_fields_and_fresh_serialized_nested_facts():
     assert second["effective_limits"]["cpu_soft_seconds"] == 2 and second["rss"]["cap_bytes"] is None
     with pytest.raises(FrozenInstanceError):
         observation.observed_trigger = "changed"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="owned native observations require Linux")
+@pytest.mark.parametrize("cancel_during_release", [False, True], ids=["success", "cancelled-at-release"])
+def test_default_native_success_requires_validation_lease_reclamation(
+    owner, tmp_path, monkeypatch, cancel_during_release,
+):
+    scheduler, _, _ = owner
+    acquire = scheduler.acquire
+    release = scheduler.release
+    cancellation = threading.Event()
+    run_bounded = lifecycle.BoundedToolRunner.run
+    request_id = "native-prover:native"
+    acquired = []
+    completed = []
+
+    def acquire_with_descendant(*args, **kwargs):
+        lease = acquire(*args, **kwargs)
+        if kwargs.get("request_id") == request_id:
+            acquired.append((lease, lease.acquire_child(
+                memory_mb=64, child_process_slots=1, timeout=0,
+                request_id="owned-test-descendant",
+            )))
+        return lease
+
+    def release_with_caller_cancellation(lease_id, lease_key):
+        acknowledged = release(lease_id, lease_key)
+        if cancel_during_release and acquired and lease_id == acquired[0][0].lease_id:
+            cancellation.set()
+        return acknowledged
+
+    def observe_bounded_result(runner, *args, **kwargs):
+        result = run_bounded(runner, *args, **kwargs)
+        completed.append(result)
+        return result
+
+    monkeypatch.setattr(scheduler, "acquire", acquire_with_descendant)
+    monkeypatch.setattr(scheduler, "release", release_with_caller_cancellation)
+    monkeypatch.setattr(lifecycle.BoundedToolRunner, "run", observe_bounded_result)
+    runner = admission.ResourceAdmittedToolRunner(
+        scheduler=scheduler, workspace_root=tmp_path / "runs",
+    )
+
+    tool_request = lifecycle.ToolRunRequest(
+        argv=(sys.executable, "-c", "print('owned-native-completed')"),
+        limits=lifecycle.ToolRunLimits(memory_bytes=128 * MIB, timeout_seconds=2),
+    )
+    try:
+        if cancel_during_release:
+            stopped = runner.run(tool_request, cancellation=cancellation)
+            assert stopped.cancelled and not stopped.ok
+            assert stopped.native_lifecycle.cleanup_confirmed and stopped.workspace_cleaned
+        else:
+            with pytest.raises(schedulers.ResourceSchedulerError, match="native validation child release is still pending"):
+                runner.run(tool_request, cancellation=cancellation)
+        result, = completed
+        assert result.ok and result.stdout.strip() == "owned-native-completed"
+        assert result.native_lifecycle.cleanup_confirmed and result.workspace_cleaned
+        assert not list((tmp_path / "runs").glob("logic-tool-*"))
+
+        (lease, descendant), = acquired
+        identity = dict(expected_request_id=request_id, expected_lane="validation",
+                        expected_owner_pid=lease.owner_pid)
+        pending = scheduler.inspect_lease(lease.lease_id, **identity)
+        assert pending["status"] == "release_requested"
+        assert pending["descendant_count"] == pending["live_descendant_count"] == 1
+        assert pending["descendants"][0]["lease_id"] == descendant.lease_id
+    finally:
+        for lease, descendant in acquired:
+            assert descendant.release() is True
+
+    closed = scheduler.inspect_lease(lease.lease_id, **identity)
+    assert closed["status"] == "absent" and closed["descendant_count"] == 0
+    assert_idle(scheduler)

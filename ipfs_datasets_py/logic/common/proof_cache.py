@@ -2281,6 +2281,37 @@ class UnifiedProofShadowRepository:
 
     # -- lookup / write ------------------------------------------------------
 
+    def _observed_revocation(
+        self, entry_digest: str = "", *, key_digest: str = "",
+    ) -> Dict[str, Any] | None:
+        with self._lock:
+            local = self._revocations.get(entry_digest) or self._revocations.get(f"key:{key_digest}")
+            if local is not None:
+                return dict(local)
+            read = getattr(self._store, "revocation_for", None)
+            if callable(read):
+                return read(entry_digest, key_digest=key_digest)
+            return None
+
+    def _refuse_revoked_lookup(
+        self, *, backend, key_digest: str, entry_digest: str, reason: str,
+        present_in_store: bool, envelope=None,
+    ) -> None:
+        self._record_access_locked(key_digest, rejection=True)
+        self._emit_receipt_locked(
+            backend=backend,
+            operation="lookup",
+            key_digest=key_digest,
+            legacy_entry_digest="",
+            store_entry_digest=entry_digest,
+            digests_match=False,
+            present_in_legacy=False,
+            present_in_store=present_in_store,
+            reason=f"revoked:{reason}",
+            envelope=envelope,
+        )
+        raise ProofAuthorityRevocationError(f"proof entry revoked: {reason}")
+
     def lookup(
         self,
         backend: "LegacyProofBackend | str",
@@ -2293,6 +2324,7 @@ class UnifiedProofShadowRepository:
         """Lookup through the unified store; trust mismatches fail closed."""
 
         from .duckdb_proof_store import (  # noqa: PLC0415
+            DuckDBProofStore,
             DuckDBProofStoreAuthorityError,
             ProofTrustLevel,
             UnifiedProofKey,
@@ -2331,6 +2363,12 @@ class UnifiedProofShadowRepository:
                 raise ProofShadowTrustError(str(error)) from error
 
             reason = getattr(lookup.reason, "value", str(lookup.reason))
+            if lookup.reason is CacheLookupReason.REJECTED and isinstance(self._store, DuckDBProofStore):
+                record = self._observed_revocation(key_digest=key.digest) or {}
+                self._refuse_revoked_lookup(
+                    backend=parsed, key_digest=key.digest, entry_digest=record.get("entry_digest", ""),
+                    reason=record.get("reason", "catalog revocation"), present_in_store=lookup.hit,
+                )
             if reason in {
                 CacheLookupReason.INSUFFICIENT_AUTHORITY.value,
                 "insufficient_authority",
@@ -2419,26 +2457,12 @@ class UnifiedProofShadowRepository:
                     f"proof entry failed integrity rehash: {error}"
                 ) from error
 
-            # Revocation is authoritative in dual/promoted modes.
-            revocation = self._revocations.get(entry.entry_digest) or self._revocations.get(
-                f"key:{key.digest}"
-            )
+            revocation = self._observed_revocation(entry.entry_digest, key_digest=key.digest)
             if revocation is not None:
-                self._record_access_locked(key.digest, rejection=True)
-                self._emit_receipt_locked(
-                    backend=parsed,
-                    operation="lookup",
-                    key_digest=key.digest,
-                    legacy_entry_digest="",
-                    store_entry_digest=entry.entry_digest,
-                    digests_match=False,
-                    present_in_legacy=False,
-                    present_in_store=True,
-                    reason=f"revoked:{revocation.get('reason', '')}",
+                self._refuse_revoked_lookup(
+                    backend=parsed, key_digest=key.digest, entry_digest=entry.entry_digest,
+                    reason=revocation.get("reason", "revoked"), present_in_store=True,
                     envelope=entry.envelope,
-                )
-                raise ProofAuthorityRevocationError(
-                    f"proof entry revoked: {revocation.get('reason', 'revoked')}"
                 )
 
             # Fail closed if the stored key's identities drift.
@@ -2626,14 +2650,14 @@ class UnifiedProofShadowRepository:
         )
 
         with self._lock:
-            self._stats["writes"] += 1
-            if legacy_payload is not None:
-                self._legacy_payloads[(parsed.value, key.digest)] = legacy_payload
             if claim is not None:
                 self._coordinator.publish(claim, entry, key=key, now=now)
                 self._stats["attempts"] += 1
             else:
                 self._store.put(entry, now=now)
+            self._stats["writes"] += 1
+            if legacy_payload is not None:
+                self._legacy_payloads[(parsed.value, key.digest)] = legacy_payload
 
             # Retain immutable envelope material for corpus-index rebuilds.
             if entry.envelope is not None:
@@ -3443,11 +3467,7 @@ class UnifiedProofShadowRepository:
                         )
                     )
 
-        revoked = False
-        if entry_digest and entry_digest in self._revocations:
-            revoked = True
-        if key_digest and f"key:{key_digest}" in self._revocations:
-            revoked = True
+        revoked = self._observed_revocation(entry_digest, key_digest=key_digest) is not None
 
         summary = {
             "schema_version": PROOF_PUBLICATION_SUMMARY_SCHEMA,
@@ -3628,6 +3648,9 @@ class UnifiedProofShadowRepository:
                 "actor_id": actor_id or self._owner_id,
                 "created_at": now,
             }
+            persist = getattr(self._store, "record_key_revocation", None)
+            if callable(persist):
+                persist(entry, record)
             self._revocations[entry.entry_digest] = record
             # Also index by key digest so lookups fail closed even if the
             # entry_digest is rematerialized under a new write attempt.
@@ -3665,13 +3688,12 @@ class UnifiedProofShadowRepository:
             return dict(record)
 
     def is_revoked(self, entry_digest: str) -> bool:
-        with self._lock:
-            return entry_digest in self._revocations
+        return self.revocation_for(entry_digest) is not None
 
     def revocation_for(self, entry_digest: str) -> Dict[str, Any] | None:
-        with self._lock:
-            record = self._revocations.get(entry_digest)
-            return dict(record) if record is not None else None
+        if entry_digest.startswith("key:"):
+            return self._observed_revocation(key_digest=entry_digest.removeprefix("key:"))
+        return self._observed_revocation(entry_digest)
 
     def record_access(
         self,
