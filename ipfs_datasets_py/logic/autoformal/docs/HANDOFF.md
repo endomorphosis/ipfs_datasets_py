@@ -432,6 +432,19 @@ translation run had 51 environment failures involving the research
 adapter and Torch libraries. The focused local checks use recorded
 fictional inputs. They do not run a model or qualify a statutory release.
 
+### Reuse the existing review fingerprint in admission closing checks
+
+Source admission still takes complete detached opening snapshots. The
+seven comparisons that need only the commitment now use the existing
+fingerprint and retain every producer and trust check. The file-backed
+route still reopens the original sources after downstream review.
+
+Four local cases passed against the current source owner, covering
+current and revoked trust and two points of file-backed drift. The first
+trust run stopped at a missing fixture import. The follow-up passed with
+the original helper restored. The complete physical viewer and installed Lean replay retain
+their own qualification.
+
 ## Verify the physical release against reviewed sources
 
 LIR-09, LIR-14 and LIR-21. V2 and both V3 transports previously accepted

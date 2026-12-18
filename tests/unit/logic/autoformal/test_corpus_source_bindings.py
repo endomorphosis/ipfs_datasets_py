@@ -1978,6 +1978,49 @@ def _lir02_current_source_trust(bound_inputs, at_time_utc, *, revoked=False):
             "expected_policy_sha256": legal_graph_review.digest(policy)}
 
 
+@pytest.mark.parametrize("change", ["none", "original", "detached"])
+def test_bound_admission_detaches_once_and_rechecks_both_trust_views(
+        owner, lir02_complete_handoff_case, monkeypatch, change):
+    """Checking the closing digest must not duplicate a complete replay input."""
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    case = lir02_complete_handoff_case
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare(owner, arguments)
+    _, _, _, replay, _, _, source = _lir02_consumer_inputs(case, arguments, report)
+    expected = owner.bound_norm_component_inputs_sha256(source)
+    trust = _lir02_current_source_trust(source, replay["at_time_utc"])
+    copies = []
+    snapshot = norm._snapshot
+    review = owner._require_current_binding_reviews
+
+    def counted(value, **kwargs):
+        result = snapshot(value, **kwargs)
+        if value is source or value is trust:
+            copies.append("source" if value is source else "trust")
+        return result
+
+    def checked(*args, trust_observations, **kwargs):
+        review(*args, trust_observations=trust_observations, **kwargs)
+        (selected,) = trust_observations
+        assert selected == trust and selected is not trust
+        if change != "none":
+            view = trust if change == "original" else selected
+            view["registry"]["generation"] += 1
+
+    monkeypatch.setattr(norm, "_snapshot", counted)
+    monkeypatch.setattr(owner, "_require_current_binding_reviews", checked)
+    options = dict(admission_version="v2", current_source_binding_trust=trust)
+    if change == "none":
+        identity, pin = owner.validate_bound_norm_component_for_admission_v1(source, replay, **options)
+        assert pin == expected
+        assert identity["bound_component_report_sha256"] == source["expected_report_sha256"]
+    else:
+        with pytest.raises(contracts.CorpusContractError, match="current source binding trust changed"):
+            owner.validate_bound_norm_component_for_admission_v1(source, replay, **options)
+    assert copies.count("source") == copies.count("trust") == 1
+
+
 @pytest.mark.parametrize("decision", ["current", "revoked", "wrong_pin"])
 def test_bound_norm_consumer_accepts_only_current_selected_source_trust(
         owner, lir02_complete_handoff_case, decision):

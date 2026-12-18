@@ -117,6 +117,16 @@ typed reader's content digest so that an ignored annotation cannot hide
 a held-out reference. This is an exact-target test. Independent split and
 legal dependency checks remain necessary.
 
+## Recheck source and trust without copying the replay
+
+[Source admission](../corpus_source_bindings.py) takes separate
+opening copies of the component, the preparation and the selected
+trust evidence. Closing checks compare the same type-sensitive
+fingerprints on both the originals and the detached copies. Only
+embedded history can reuse the detached source bytes. File-backed
+history still requires a fresh read after the current review,
+even when a file retains its name, inode and length.
+
 ## Check the time of a correction
 
 Follow the links from the replaced samples to their reviewed components.

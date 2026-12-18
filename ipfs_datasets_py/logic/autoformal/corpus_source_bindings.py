@@ -994,6 +994,12 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         except (ValueError, TypeError, KeyError, OverflowError, RecursionError) as error:
             raise contracts.CorpusContractError('invalid complete admission replay inputs: ' + str(error)) from error
 
+    def fingerprint(value):
+        try:
+            return norm._parent_review_fingerprint(value)
+        except (ValueError, TypeError, KeyError, OverflowError, RecursionError) as error:
+            raise contracts.CorpusContractError('invalid complete admission replay inputs: ' + str(error)) from error
+
     def preparation_subject():
         return {key: admission_inputs.get(key)
                 for key in ('preparation', 'expected_preparation_sha256', 'preparation_inputs', 'at_time_utc')}
@@ -1016,7 +1022,7 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         from . import legal_reviewed_norm_admission_v3 as admission
 
     def check_detached_source():
-        if snapshot(detached)[1] != commitment:
+        if fingerprint(detached) != commitment:
             _fail('bound component replay inputs changed during validation')
 
     def prepare_from_detached_source(**arguments):
@@ -1044,7 +1050,7 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     preparation_sha = admission.norm_content_adjudication_sha256(preparation['preparation'])
     if not checked['norm_preparation_sha256'] == preparation_sha == preparation['expected_preparation_sha256']:
         _fail('bound component norm preparation commitment differs from admission replay')
-    if checked['norm_preparation_inputs_sha256'] != snapshot(preparation['preparation_inputs'])[1]:
+    if checked['norm_preparation_inputs_sha256'] != fingerprint(preparation['preparation_inputs']):
         _fail('bound component original norm preparation inputs differ from admission replay')
     _require_current_binding_reviews(checked, detached['preparation_inputs'], preparation['at_time_utc'],
         trust_observations=trust_observations)
@@ -1055,14 +1061,14 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         closing = validate_source_bindings(inputs['binding_report'], **replay)
         if _digest(closing['manifest']) != inputs['expected_binding_manifest_sha256']:
             _fail('source binding changed during current review')
-    if snapshot(bound_component_inputs)[1] != commitment:
+    if fingerprint(bound_component_inputs) != commitment:
         _fail('bound component replay inputs changed during validation')
     check_detached_source()
-    if (snapshot(preparation_subject())[1] != preparation_commitment
-            or snapshot(preparation)[1] != preparation_commitment):
+    if (fingerprint(preparation_subject()) != preparation_commitment
+            or fingerprint(preparation) != preparation_commitment):
         _fail('admission preparation inputs changed during bound component validation')
-    if (snapshot(current_source_binding_trust)[1] != trust_commitment
-            or snapshot(current_trust)[1] != trust_commitment):
+    if (fingerprint(current_source_binding_trust) != trust_commitment
+            or fingerprint(current_trust) != trust_commitment):
         _fail('current source binding trust changed during validation')
     if checked['producer_pins'] != pins or _bound_norm_source_pins(official) != pins:
         _fail('source binding producers changed during bound component validation')
