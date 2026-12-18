@@ -700,7 +700,8 @@
         "train_tree_updates",
         "prove_tree_strategies",
         "learn_tree_strategies",
-        "replay_tree_snapshots"
+        "replay_tree_snapshots",
+        "train_reservations"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"

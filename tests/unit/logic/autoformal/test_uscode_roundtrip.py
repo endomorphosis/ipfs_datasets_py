@@ -1828,3 +1828,42 @@ def test_weak_ground_term_does_not_abort_the_cohort_at_its_limit(length):
             p.parse_lean_term(term)
     else:
         assert status == "complete" and pair["term"] == term
+
+
+@pytest.mark.parametrize("lead",["Nothing in ","nothing in "])
+@pytest.mark.parametrize("arg",["section (a), (b), or (c)", "this part, except as provided herein,"])
+def test_restricted_instrument_is_one_reversible_phrase_and_keeps_commas(lead,arg):
+    text = "fruit, vegetables, and seeds"
+    f = [lead,arg,"shall","NShall","be construed","construction","exclusion","absent",text,"."]
+    row = dict(id="usc02.xml:1:0",wording=p._attr_prose(f),term=p.attribution_term(f),
+               mode=f[3],relation=f[5],status=f[6],participant=False,readings=p._attr_options(f[5],f[3])[2])
+    obs = _attr_reading_observation(row,runs=True)
+    for d,k,v in (("encode","wording","term"),("decode","term","wording")):
+        stream,table = p._instrument_stream(row[k],d)
+        actual = p._instrument_pair(row,d)
+        assert actual["source"]==stream and len(stream.split())<len(p._attr_pair(row,d,runs=True)["source"].split())
+        assert arg.replace(",","\ue003") in table.values() and text in table.values()
+        tokens = actual["target"].split()
+        obs[d]["tokens"] = tokens
+        assert p._instrument_output(tokens,d,table)==row[v]
+        with pytest.raises(ValueError):
+            p._instrument_output(tokens[:-2]+tokens[-1:],d,table)
+        with pytest.raises(ValueError,match="reserved punctuation"):
+            p._instrument_stream(row[k].replace(",","\ue003"),d)
+    code,paths,attempts,expected = p._instrument_module([row],{"frozen":[obs]})
+    assert len(paths)==9 and arg in code and arg.encode() in expected and "\ue003" not in code
+    assert attempts[0]["arms"]["frozen"]["expected_proofs"]
+    obs["encode"]["target_access"]=True
+    with pytest.raises(ValueError,match="assisted paired"):
+        p._instrument_module([row],{"frozen":[obs]})
+
+
+def test_ordinary_subject_and_comma_in_tail_do_not_become_instrument_text():
+    fields = _sample_attribution()
+    fields[1] = "The agency, acting alone,"
+    fields[8] = "a tomato, berry, or seed"
+    row = dict(id="ordinary",wording=p._attr_prose(fields),term=p.attribution_term(fields))
+    for d in ("encode","decode"):
+        assert p._instrument_pair(row,d)==p._attr_pair(row,d,runs=True)
+    with pytest.raises(ValueError,match="noncanonical"):
+        p._instrument_commas("The agency\ue003 acting alone, may include a fruit.","encode",restore=True)

@@ -344,9 +344,15 @@ def release_main(argv: list[str]) -> int:
         selector.add_argument("--adjacent",action="store_true",help="use operator-adjacent nested checkpoints")
     forces=commands.add_parser("group-forces",help="compare directional consequences of coordinated rules")
     reservations = commands.add_parser("reservations", help="check alternative readings for skipped source clauses")
+    rfit = commands.add_parser("fit-reservations",help="train, freeze and check a bidirectional restriction decoder")
+    for key in ("model","reservations"):
+        rfit.add_argument("--"+key,type=Path,required=True)
+        rfit.add_argument("--"+key+"-sha256",required=True)
+    rfit.add_argument("--previous",type=Path,required=True,help="cohort header pinned by the parent model")
+    rfit.add_argument("--checkpoint-sha256",required=True)
     for selector in (forces,reservations):
         selector.add_argument("--out",type=Path,required=True)
-    for selector in (trees_in,*tree_supervised,forces,reservations):
+    for selector in (trees_in,*tree_supervised,forces,reservations,rfit):
         selector.add_argument("--items",type=Path,required=True)
         selector.add_argument("--items-sha256",required=True)
     def outline_options():
@@ -373,11 +379,11 @@ def release_main(argv: list[str]) -> int:
         cmd.add_argument("--evidence",type=Path,required=True)
         cmd.add_argument("--evidence-sha256",required=True)
     neval=commands.add_parser("evaluate-nouns",help="check frozen noun predictions and local stability in Lean")
-    for selector in (trees_in,*tree_supervised,items,forces,reservations,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,forces,reservations,rfit,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--rebuilt", type=Path, required=True)
         selector.add_argument("--rebuilt-sha256", required=True)
         selector.add_argument("--lake", type=Path, required=True)
-    for selector in (trees_in,*tree_supervised,items,forces,reservations,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,forces,reservations,rfit,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--nominals", type=Path, required=True)
         selector.add_argument("--nominals-sha256", required=True)
     for selector in (*tree_supervised,nupdate,npackage,nresume,nprove,nlearn,neval):
@@ -390,7 +396,7 @@ def release_main(argv: list[str]) -> int:
                     rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
                     nominals=args.nominals, nominals_sha256=args.nominals_sha256)
     nominals.add_argument("--out", type=Path, required=True)
-    for selector in (trees_in,*tree_supervised,items,forces,reservations,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,forces,reservations,rfit,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
         for kind in ("proof", "coordinates", "projections"):
             selector.add_argument("--" + kind, type=Path, required=True)
             selector.add_argument("--" + kind + "-sha256", required=True)
@@ -643,7 +649,7 @@ def release_main(argv: list[str]) -> int:
         cmd.add_argument("--seed",type=int,default=1729)
     cfit.add_argument("--schedule",choices=("once","uniform","alternatives","length"),default="once")
     gfit.add_argument("--schedule",choices=("once","uniform","polarity","readings","articles","verbs"),default="once")
-    for command in (trees_in, *tree_supervised, tree_fit, nouns, nfit, nupdate, npackage, nresume,nprove,nlearn,neval, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
+    for command in (trees_in, *tree_supervised, tree_fit, rfit, nouns, nfit, nupdate, npackage, nresume,nprove,nlearn,neval, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
                     apairs, afit, aruns, spairs, sfit, sruns):
         command.add_argument("--corpus", type=Path, required=True)
         command.add_argument("--source-census", type=Path, required=True)
@@ -1205,6 +1211,22 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"passed": result["passed"], "counts": result["counts"],
                                   "sha256": uslm.file_sha(args.out/"receipt.json")}, sort_keys=True))
                 return 0
+        if args.command=="fit-reservations":
+            from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=7400,
+                                        child_process_slots=2, timeout=600):
+                import torch
+                torch.set_num_threads(1)
+                _,partitions=uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
+                    inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
+                result=feedback.train_reservations(previous=args.previous,model=args.model,model_sha256=args.model_sha256,
+                    checkpoint_sha256=args.checkpoint_sha256,reservations=args.reservations,
+                    reservations_sha256=args.reservations_sha256,items=args.items,items_sha256=args.items_sha256,
+                    partitions=partitions,out=args.out,**noun_options())
+                print(json.dumps({"passed":result["passed"],"winner":result["lock"]["winner"],
+                      "checkpoint":result["lock"]["checkpoint_sha256"],"counts":result["counts"],
+                      "sha256":uslm.file_sha(args.out/"receipt.json")},sort_keys=True))
+                return 0 if result["passed"] else 1
         if args.command in ("group-items","group-forces","reservations"):
             from ipfs_datasets_py.logic.autoformal import corpus_index
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=7200,

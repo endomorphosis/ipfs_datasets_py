@@ -1242,6 +1242,18 @@ def train_definition_updates(directory, *, manifest_sha256, partitions, library,
                 evaluate=pairs._definition_metrics, out=out)
 
 
+def _matched_candidates(inputs, choices, options, out, rate, epochs, reward_weight, seed):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+
+    candidates = {}
+    for name, strength in [("matched", 0.0), ("checked", reward_weight)]:
+        candidates[name] = feedback.train_updates(inputs, choices, **options, out=out/name,
+            learning_rate=rate, epochs=epochs, reward_weight=strength, seed=seed, max_seconds=1800)
+    candidates["half"] = feedback.matched_blend(candidates["matched"], candidates["checked"],
+                                               **options, out=out/"half")
+    return candidates
+
+
 def _train_paired_updates(inputs, choices, summary, validation, parent, *, started, library, evidence_sha256,
                           parent_sha256, manifest_sha256, epochs, seed, reward_weight, schema, evaluate, out,
                           certificates=None):
@@ -1267,12 +1279,8 @@ def _train_paired_updates(inputs, choices, summary, validation, parent, *, start
     if certificates is not None:
         (out/"certificates.json").write_bytes(wire(certificates))
         require(file_sha(out/"certificates.json") == design["certificates_sha256"], "changed control proof")
-    candidates, arms = {}, {}
-    for name, strength in [("matched", 0.0), ("checked", reward_weight)]:
-        candidates[name] = feedback.train_updates(inputs, choices, **options, out=out/name,
-            learning_rate=design["learning_rate"], epochs=epochs, reward_weight=strength, seed=seed, max_seconds=1800)
-    candidates["half"] = feedback.matched_blend(candidates["matched"], candidates["checked"],
-                                               **options, out=out/"half")
+    candidates = _matched_candidates(inputs, choices, options, out, design["learning_rate"], epochs, reward_weight, seed)
+    arms = {}
     for name, desc in candidates.items():
         loaded = feedback.load_update(desc, **options)
         scores = evaluate(loaded, validation)
@@ -2324,8 +2332,18 @@ def _attr_training_links(local,train):
     require(not indices,"lost training readback")
 
 
-def _attr_controls(rows,frames,vocab):
+def _attr_controls(rows,frames,vocab,*,runs=False,instruments=False):
     from collections import Counter
+    from functools import partial
+
+    require(not (runs and instruments),"ambiguous attribution spelling")
+    pair = pairs._instrument_pair if instruments else partial(pairs._attr_pair,runs=runs)
+    stream = pairs._instrument_stream if instruments else partial(pairs._attr_stream,runs=runs)
+    def alternative_words(fields,direction,table):
+        if instruments:
+            value = pairs.attribution_term(fields) if direction=="encode" else pairs._attr_prose(fields)
+            return pairs._instrument_target(value,direction,table)
+        return pairs._attr_candidate(fields,direction,table,runs=runs)
 
     choices,certs,cache,counts=[],{}, {},Counter()
     for r in rows:
@@ -2337,8 +2355,8 @@ def _attr_controls(rows,frames,vocab):
                 "invalid attribution training alternative")
         entry=certs[key]={"row_sha256":sha(wire(r)),"comparisons":[]}
         counts["screened"]+=1
-        samples=[pairs._attr_pair(r,k) for k in ("encode","decode")]
-        tables=[pairs._attr_stream(r[v],k)[1] for v,k in (("wording","encode"),("term","decode"))]
+        samples=[pair(r,k) for k in ("encode","decode")]
+        tables=[stream(r[v],k)[1] for v,k in (("wording","encode"),("term","decode"))]
         options=[]
         for alternative in pairs._attr_changes(fields):
             k=fields[5],fields[3],alternative[3]
@@ -2348,7 +2366,7 @@ def _attr_controls(rows,frames,vocab):
             if not w:
                 counts["overlap_or_unseparated"]+=1
                 continue
-            words=[pairs._attr_candidate(alternative,sample["direction"],t)
+            words=[alternative_words(alternative,sample["direction"],t)
                    for sample,t in zip(samples,tables,strict=True)]
             if any(set(s.split())-vocab for s in words):
                 counts["unavailable_token"]+=1
@@ -2557,8 +2575,12 @@ def _attr_strategy_data(directory,manifest_sha256,partitions,parent_report,paren
 
 def prove_attribution_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,**local):
     """Check alternative proof bodies for one fixed statement per exact training pair."""
-    inputs,exe,binaries,forecasts,code,paths,attempts,expected,design=_attr_strategy_data(
-            directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
+    return _prove_attribution_data(_attr_strategy_data(
+            directory,manifest_sha256,partitions,parent_report,parent_sha256,local),out)
+
+
+def _prove_attribution_data(data,out):
+    inputs,exe,binaries,forecasts,code,paths,attempts,expected,design=data
     out.mkdir(parents=True,exist_ok=False)
     for name,record in (("design",design),("predictions",forecasts),("attempts",attempts)):
         (out/(name+".json")).write_bytes(wire(record))
@@ -4606,3 +4628,463 @@ def train_tree_updates(directory, *, adjacent=False, **inputs):
     """Feedback from checked local truth differences. Independent predicate slots remain assumptions."""
     require(type(adjacent) is bool,"nested spelling required")
     return _train_witnesses(directory,family="tree-adjacent" if adjacent else "tree",**inputs)
+
+
+_RESERVATION_FIT = "legal-uslm-reservation-copy/v1"
+_RESERVATION_LIMITS = {**pairs._LIMITS, "meaning_selected":False, "independent_review_required":False,
+                       "applicability_verified":False, "provider_calls":0, "zero_shot_claim":False}
+
+
+def _reservation_history(local, previous, partitions, archive):
+    """Recreate the archived parent's source roster from projections and native local readbacks."""
+    from . import uscode_uslm as u, uscode_definitions as d
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    root, _, report, files = u._snapshot_plan(local["proof"],local["proof_sha256"])
+    proj, _, index, _ = u._snapshot_plan(local["projections"],local["projections_sha256"])
+    require(report["source_archive_sha256"] == archive and previous["schema"] == pairs._ATTRIBUTIONS
+            and previous["exposure_titles"] == sorted(pairs._EXPOSURE)
+            and previous["near_duplicate_threshold"] == pairs._NEAR
+            and all(previous[k] is False for k in (*pairs._LIMITS,"meaning_selected","role_selected")),
+            "unrelated reservation parent")
+    route = report["inputs"]
+    def folder(key):
+        require(route[key]["sha256"] == previous[key+"_sha256"], "unrelated attribution dependency")
+        return Path(route[key]["path"]).parent
+
+    def receipt(key):
+        path = str(folder(key)/"receipt.json")
+        require(route[key]["path"]==path and _original_member(files,path)==route[key]["sha256"],
+                "unrelated attribution receipt")
+        result = json.loads(u._snapshot_read(root,path,files[path]))
+        require(result["passed"] is True and result["schema"]==route[key]["schema"],
+                "unverified attribution source")
+        return result
+
+    book, a, b = (receipt(k) for k in ("bodies","constructions","status_arguments"))
+    crosswalk = local["coordinates"]/folder("crosswalk")
+    heads = u.open_crosswalk(crosswalk,inventory_sha256=book["inventory_sha256"],
+                             crosswalk_sha256=previous["crosswalk_sha256"])
+    require(heads["splits"]==previous["partitions"]==partitions.verification_summary()
+            and b["constructions_sha256"]==previous["constructions_sha256"]
+            and b["source_archive"]==a["source_archive"]==archive
+            and b["counts"]["occurrences"]==a["counts"]["hypothesis"]==previous["counts"]["screened"]>0,
+            "different source or partition population")
+    def read(key,h,names,tag):
+        for name in names:
+            path = str(folder(key)/name)
+            meta = index["components"][path]
+            require(meta["parent"]==key and file_sha(custody._canonical(proj/path))==
+                    meta["sha256"]==h["files"][name], "different parent term projection")
+        data = custody._canonical(local["rebuilt"]/key/"observed.tsv").read_bytes()
+        replay = h["dispatch"]
+        require(h["inventory_sha256"]==book["inventory_sha256"] and h["bodies_sha256"]==previous["bodies_sha256"]
+                and h["crosswalk_sha256"]==previous["crosswalk_sha256"] and h["axiom_reports"]==h["expected"]>0
+                and h["import_passed"] and replay["passed"] and all(h[k] is False for k in d._LIMITS)
+                and sha(data)==replay["observed_sha256"]==replay["expected_sha256"], "different parent readback")
+        return [line for line in data.splitlines(keepends=True) if line.startswith(tag)]
+
+    terms = read("constructions",a,("inventory.jsonl","terms.jsonl"),b"T\t")
+    roles = read("status_arguments",b,("origins.jsonl",),b"S\t")
+    old = list(pairs._joined_attr_sources(proj/folder("constructions"),proj/folder("status_arguments"),
+                      root/folder("bodies"),book,crosswalk,heads,a,terms,roles))
+    return old,crosswalk,heads
+
+
+def _reservation_readings(directory,receipt,crosswalk,heads):
+    """Check every emitted packet, including its status, alternatives and physical parent."""
+    from collections import defaultdict
+    from . import uscode_uslm as u, uscode_definitions as d, corpus_index as ci
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    def read(name,pin):
+        raw = custody._canonical(directory/name).read_bytes()
+        require(sha(raw)==pin, "changed reservation source")
+        return raw.splitlines(keepends=True)
+
+    inventory = map(json.loads,read("inventory.jsonl",receipt["files"]["inventory.jsonl"]))
+    observations = read("observed.tsv",receipt["dispatch"]["observed_sha256"])
+    expressions = read("expressions.jsonl",receipt["files"]["expressions.jsonl"])
+    checked = (x for x in observations if x.startswith(b"P\t"))
+    rows, by_block = [],defaultdict(list)
+    for occurrence,raw,line in zip((x for x in inventory if x["status"]=="hypothesis"),expressions,checked,strict=True):
+        row = json.loads(raw)
+        term = ci._reservation_term(occurrence)
+        text = term["wording"]
+        role = d._attribution_role(occurrence,text)
+        digest = sha(text.encode())
+        require(row["occurrence_sha256"]==sha(wire(occurrence)) and all(row[k]==v for k,v in term.items())
+                and row["source_sha256"]==digest==occurrence["part_sha256"] and occurrence["sequence"]==len(rows)
+                and row["split"]==occurrence["split"] and row["assumptions"]==occurrence["assumptions"]
+                and bool(role["participant_reading"]) is row["participant"] and not role["role_selected"]
+                and not any(row[k] for k in ("model_inference","attribution_selected","scope_established"))
+                and line==b"P\t"+pairs._attr_declaration(row,row["term"],strategies=True)[3],
+                "different reservation expression")
+        for name in ("runs","literal"):
+            require(row["paired_sha256"][name]=={k:sha(wire(pairs._attr_pair(row,k,runs=name=="runs")))
+                    for k in ("encode","decode")}, "different reservation alphabet")
+        link = dict(source=row["id"],input_sha256=row["occurrence_sha256"],term_sha256=sha(line),
+                    sequence=occurrence["sequence"],meaning_selected=False)
+        row.update(source=row["id"],normalized=text,sha256=digest,member=occurrence["member"],link=link,
+                   part=occurrence["part"],role_ambiguous=role["role_ambiguous"],warnings=occurrence["assumptions"])
+        rows.append(row)
+        by_block[occurrence["member"],occurrence["block"]].append((row,occurrence["block_sha256"]))
+    for member,parent in u._crosswalk_stream(crosswalk,heads):
+        for row,digest in by_block.pop((member,parent["block"]),()):
+            require(parent["sha256"]==digest and parent.get("split")==row["split"]
+                    and (row["split"] is not None)==d._joint_section([parent]),"different reservation owner")
+            row["parents"] = [parent]
+    require(rows and not by_block,"missing reservation parent")
+    return rows
+
+
+def _reservation_cohorts(old, rows, previous, parent, partitions):
+    """Replay the parent's exact inputs, then exclude cross-split aliases under all three spellings."""
+    from collections import Counter,defaultdict
+    from functools import partial
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+
+    roster = old + rows
+    require(len({v["id"] for v in roster})==len(roster),"repeated source occurrence")
+    original = defaultdict(list)
+    decisions,counts = [],Counter()
+    for row in old:
+        pairs._screen_modal_pair(row,counts,pairs._attr_pair,"attribution token budget")
+    for row,reason in pairs._definition_roster(old,pair=pairs._attr_pair):
+        decisions.append(wire(dict(id=row["id"],split=row["split"],cluster=row["cluster"],decision=reason or "selected")))
+        if not reason:
+            original[row["split"]].append(row)
+    require(sha(b"".join(decisions))==previous["decisions"] and set(original)==set(pairs._OPERATIONS)
+            and all(len(v)==previous["files"][k]["rows"] and
+                    sha(b"".join(map(wire,v)))==previous["files"][k]["sha256"] for k,v in original.items()),
+            "different historical attribution cohort")
+    for split in ("train","validation"):
+        _authorize_reservations(original[split],split,partitions)
+    old_train, = pairs._definition_batches(original["train"])
+    schedule = pairs._attr_schedule(old_train,"relations",runs=True)
+    require(sha(aligned._raw(schedule))==parent["training"]["training_pairs_sha256"],
+            "parent never trained on this schedule")
+    # The old cohort stays frozen. Never admit previously rejected rows for rehearsal.
+    streams = (pairs._attr_pair,partial(pairs._attr_pair,runs=True),pairs._instrument_pair)
+    signatures = [{x["id"]:(x["cluster"],why) for x,why in pairs._definition_roster(roster,pair=stream)}
+                  for stream in streams]
+    def reasons(row):
+        cells = [table[row["id"]] for table in signatures]
+        require(len(cells)==3 and all(k==row["cluster"] for k,_ in cells),"inconsistent source cluster")
+        return [v for _,v in cells]
+
+    blocked = {s:[[row["id"],*reasons(row)] for row in original[s] if any(reasons(row))]
+               for s in pairs._OPERATIONS}
+    groups,ledger = defaultdict(list),[]
+    outcomes = Counter()
+    for row in rows:
+        why = reasons(row)
+        ledger.append([row["id"],row["cluster"],row["split"],*why])
+        exclusion = next(filter(None,why),None)
+        outcomes[exclusion or "kept"] += 1
+        if not exclusion:
+            groups[row["split"]].append(row)
+    require(set(groups)==set(pairs._OPERATIONS) and not blocked["validation"],"unsafe retention sample")
+    _authorize_reservations(groups["train"],"train",partitions)
+    _authorize_reservations(groups["validation"],"validation",partitions)
+    rehearsal = [row for row in old_train if not any(reasons(row))]
+    rehearsal = sorted(rehearsal,key=lambda x:sha(x["id"].encode()))[:len(groups["train"])]
+    require(len(rehearsal)==len(groups["train"])>0,"unbalanced rehearsal sample")
+    _authorize_reservations(rehearsal,"train",partitions)
+    manifest = dict(decisions_sha256=sha(wire(ledger)),prior_decisions_sha256=previous["decisions"],
+        inherited_schedule_sha256=parent["training"]["training_pairs_sha256"],historical_pairs=len(schedule),
+        historical_roster=len(old),supplement=len(rows),quarantined=blocked,disposition=dict(outcomes),
+        memberships={s:dict(rows=len(v),sha256=sha(wire(v))) for s,v in groups.items()},
+        rehearsal_sha256=sha(wire([v["id"] for v in rehearsal])),retention_sha256=sha(wire(original["validation"])),
+        split_operations=pairs._OPERATIONS,protected_inference=False,training_only_rehearsal=True,
+        threshold=pairs._NEAR,exposed=sorted(pairs._EXPOSURE),**_RESERVATION_LIMITS)
+    return groups,rehearsal,original["validation"],ledger,manifest
+
+
+def _authorize_reservations(rows,split,partitions):
+    require(rows and split in pairs._OPERATIONS and len({row["cluster"] for row in rows})==len(rows)
+            and all(len(row["parents"])==1 and row["split"]==row["parents"][0]["split"]==split
+                    and row["id"]==row["source"] and row["sha256"]==sha(row["wording"].encode())
+                    and row["wording"]==pairs.attribution_prose(row["term"]) for row in rows),
+            "different source or operation")
+    partitions.authorize(pairs._OPERATIONS[split],sorted({row["parents"][0]["parent"] for row in rows}))
+
+
+def _reservation_schedule(train,rehearsal):
+    """A single observation per direction. Hold rehearsal size and total steps fixed across updates."""
+    require(train and len(train)==len(rehearsal) and len(train)+len(rehearsal)<=4096
+            and all(row["split"]=="train" for row in train+rehearsal)
+            and len({row["cluster"] for row in train+rehearsal})==len(train)+len(rehearsal)
+            and len({row["id"] for row in train+rehearsal})==len(train)+len(rehearsal),"unsafe rehearsal mix")
+    batch, = pairs._definition_batches(train+rehearsal)
+    return [pairs._instrument_pair(row,d) for row in batch for d in ("encode","decode")]
+
+
+def _reservation_inputs(previous,model,model_sha256,checkpoint_sha256,reservations,reservations_sha256,
+                        local,partitions):
+    """Read only the old cohort header. Rederive all training labels and the original split commitments."""
+    from . import uscode_uslm as u, corpus_index as ci
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    _,manifest,index,_ = u._snapshot_plan(model,model_sha256)
+    selection = index["selection"]["attribution"]
+    require(manifest["kind"]=="model" and selection["checkpoint"]==checkpoint_sha256
+            and selection["state"]==index["checkpoints"][checkpoint_sha256]["state_sha256"],
+            "unrelated inherited model")
+    old = _pinned(custody._canonical(previous),selection["manifest_sha256"],canonical=True)
+    require(old["partitions"]==partitions.verification_summary(),"wrong historical source partitions")
+    parent = pairs.load_snapshot_checkpoint(model,manifest_sha256=model_sha256,checkpoint_sha256=checkpoint_sha256)
+    proof,objects,exe = ci.local_reservations(reservations=reservations,reservations_sha256=reservations_sha256,**local)
+    require(proof["source_archive_sha256"]==index["source_archive_sha256"],"different training corpus")
+    history,crosswalk,bindings = _reservation_history(local,old,partitions,index["source_archive_sha256"])
+    rows = _reservation_readings(reservations,proof,crosswalk,bindings)
+    groups,rehearsal,retention,decisions,cohort = _reservation_cohorts(history,rows,old,parent,partitions)
+    frames = _pinned(reservations/"frames.json",proof["files"]["frames.json"])
+    cohort.update(model_sha256=model_sha256,selection=selection,reservations_sha256=reservations_sha256,
+                  frames_sha256=proof["files"]["frames.json"],source_archive_sha256=index["source_archive_sha256"],
+                  reservations_readback_sha256=proof["dispatch"]["observed_sha256"],
+                  dependencies={k:v for k,v in local.items() if k.endswith("_sha256")},
+                  partitions=partitions.verification_summary(),producer=file_sha(Path(__file__)),
+                  paired_implementation=file_sha(Path(pairs.__file__)),legacy_encoder_current=pairs._attr_encoder_pin())
+    return groups,rehearsal,retention,decisions,cohort,parent,frames,(objects,exe,proof["binaries"])
+
+
+_RESERVATION_ARMS = ("frozen","adapted","matched","checked","half")
+_RESERVATION_FACTORS = dict(epochs=1, seed=1729, copy_dropout=0.2, learning_rate=0.00015,
+                            alignment_weight=0.5, coverage_weight=0.15)
+_RESERVATION_RULE = ("Exclude a decline in new or prior two-way exactness or an increase in text-preserving "
+                     "role errors. Maximize new exact pairs, then retained exact pairs. Minimize role errors "
+                     "and mean validation log loss across cohorts and directions. Prefer the first arm in a tie.")
+
+
+def _reservation_rank(arms):
+    """Guard both grammars. A shorter prediction does not compensate for a missing role."""
+    import math
+
+    require(set(arms)==set(_RESERVATION_ARMS),"missing comparison arm")
+    scores = {}
+    for name in _RESERVATION_ARMS:
+        result = []
+        for key in ("validation","retention"):
+            observed = arms[name][key]
+            n = observed["counts"]
+            correct,wrong = n["both_exact"],n["preserved_text_wrong_roles"]
+            require(observed["weight_ablation"] is None and observed["cycles_enabled"] is True
+                    and type(correct) is int and type(wrong) is int and min(correct,wrong)>=0
+                    and correct+wrong<=n["readings"]==arms["frozen"][key]["counts"]["readings"]
+                    and n["readings"]>0 and observed["weights"]==arms[name]["weights"],"different validation scope")
+            losses = []
+            for d in ("encode","decode"):
+                obs = observed["teacher_forced"][d]
+                base = arms["frozen"][key]["teacher_forced"][d]
+                loss = obs["nats_per_token"]
+                require(obs["tokens"]==base["tokens"]>0 and obs["unavailable_target_types_summed_by_example"]==0
+                        and type(loss) is float and math.isfinite(loss) and loss>=0,"incomparable loss")
+                losses.append(loss)
+            result.append((correct,-wrong,sum(losses)))
+        x,y = result
+        scores[name] = (x[0],y[0],x[1],y[1],-(x[2]+y[2])/4)
+    eligible = [name for name,value in scores.items()
+                if all(a>=b for a,b in zip(value[:4],scores["frozen"][:4],strict=True))]
+    return dict(winner=max(eligible,key=lambda name:(*scores[name][:2],sum(scores[name][2:4]),scores[name][-1])),
+                eligible=eligible,ranking={k:list(v) for k,v in scores.items()},rule=_RESERVATION_RULE)
+
+
+def _reservation_write(folder,name,data):
+    path = folder/(name+".json")
+    with path.open("xb") as f:
+        f.write(wire(data))
+    return file_sha(path)
+
+
+def _reservation_score(folder,name,model,rows,*,ablation=None,legacy=False):
+    result = (pairs._attr_metrics(model,rows,runs=True) if legacy else
+              pairs._instrument_metrics(model,rows,ablation=ablation))
+    require(len(rows)==len(result["predictions"])==result["counts"]["readings"]
+            and all(o[d].get("target_access") is False for o in result["predictions"] for d in ("encode","decode")),
+            "incomplete or assisted evaluation")
+    pin = _reservation_write(folder,name,result)
+    return {k:v for k,v in result.items() if k!="predictions"} | {"sha256":pin},result["predictions"]
+
+
+def _reservation_fit(out,source,rehearsal,validation,retention,parent,frames,cohort):
+    from ...optimizers.logic_theorem_optimizer import (
+        autoencoder_paired_copy_aligned as aligned,autoencoder_paired_copy_feedback as feedback)
+
+    train, = pairs._definition_batches(source)
+    examples = _reservation_schedule(train,rehearsal)
+    tuning = [pairs._instrument_pair(r,d) for r in validation[:8] for d in ("encode","decode")]
+    design = dict(schema=_RESERVATION_FIT,cohort_sha256=cohort,arms=list(_RESERVATION_ARMS),
+                  parent_sha256=parent["descriptor"]["sha256"],parameters=_RESERVATION_FACTORS,
+                  reward_weight=0.1,update_rate=0.0001,training_pairs_sha256=sha(aligned._raw(examples)),
+                  tuning_pairs_sha256=sha(aligned._raw(tuning)),training_pairs=len(examples),
+                  selected_by=_RESERVATION_RULE,validation_used_for_gradients=False,
+                  canary_read=False,holdout_read=False,**_RESERVATION_LIMITS)
+    fit_pin = _reservation_write(out,"design",design)
+    desc = aligned.train_paired_copy_continuation(examples,tuning,parent_descriptor=parent["descriptor"],
+            output_dir=out/"adapted",max_seconds=900,**design["parameters"])
+    adapted = aligned.load_paired_copy_continuation(desc)
+    stage = adapted["training"]
+    require(stage["epochs_completed"]==design["parameters"]["epochs"] and stage["optimizer_steps"]>0
+            and stage["training_pairs_sha256"]==design["training_pairs_sha256"]
+            and stage["tuning_pairs_sha256"]==design["tuning_pairs_sha256"]
+            and stage["parent"]["artifact_sha256"]==design["parent_sha256"]
+            and stage["parent"]["weights_sha256"]==parent["training"]["final_state_sha256"]
+            and stage["tuning_used_for_fit_or_selection"] is False,"different supervised continuation")
+    choices,cases,totals = _attr_controls(train,frames,set(adapted["config"]["vocabulary"]),instruments=True)
+    evidence = dict(design_sha256=fit_pin,cases=cases,choices=choices,counts=dict(totals),
+                    choices_sha256=sha(feedback.raw(choices)),meaning_selected=False)
+    pin = _reservation_write(out,"certificates",evidence)
+    options = dict(parent_descriptor=desc,evidence_sha256=pin)
+    donors = _matched_candidates(examples,choices,options,out,design["update_rate"],design["parameters"]["epochs"],
+                                 design["reward_weight"],design["parameters"]["seed"])
+    models = {"frozen":parent,"adapted":adapted}
+    models.update({k:feedback.load_update(v,**options) for k,v in donors.items()})
+    _check_tree_blend(models,{k:v["sha256"] for k,v in donors.items()},evidence["choices_sha256"])
+    arms,baseline = {},{}
+    for name,model in models.items():
+        state = model["training"]
+        arm = dict(checkpoint_sha256=model["descriptor"]["sha256"],weights=state["final_state_sha256"],
+                hidden=model["config"]["hidden_size"],vocabulary=len(model["config"]["vocabulary"]),
+                parameters=sum(x.numel() for x in model["model"].parameters()))
+        if name!="frozen":
+            arm["training"] = {k:state[k] for k in ("optimizer_steps","training_seconds","training_loss",
+                "seconds","initial","final","updates","reward_weight","coefficient","control","treatment",
+                "update","schedule_sha256","training_pairs_sha256","added_vocabulary","history") if k in state}
+        for group,rows in (("validation",validation),("retention",retention)):
+            arm[group],_ = _reservation_score(out,name+"-"+group,model,rows)
+            if name=="frozen":
+                baseline[group],_ = _reservation_score(out,"inherited-"+group,model,rows,legacy=True)
+        arms[name] = arm
+    decision = _reservation_rank(arms)
+    selection = dict(design_sha256=fit_pin,evidence_sha256=pin,comparisons=dict(totals),
+        arms=arms,inherited_spelling=baseline,canary_read=False,holdout_read=False,**decision,**_RESERVATION_LIMITS)
+    selection_pin = _reservation_write(out,"selection",selection)
+    return models,selection,selection_pin
+
+
+def _reservation_strategy_data(train,selected,selection_pin,native):
+    sample = _action_training_sample(train)
+    forecasts = pairs._instrument_metrics(selected,sample,cycles=False)["predictions"]
+    require(all(o[d]["status"]=="generated" if o[d]["generated"] else "value" not in o[d]
+                for o in forecasts for d in ("encode","decode")), "assisted training emission")
+    module = pairs._instrument_module(sample,{"train":forecasts},strategies=True)
+    code,paths,attempts,expected = _strategy_bindings(sample,forecasts,*module,
+        declare=lambda row,t:pairs._attr_declaration(row,t,strategies=True),module="USCodeAttributionDecoder",
+        goal=pairs._ATTR_GOAL,bodies=pairs._ATTR_BODIES)
+    design = dict(schema="legal-uslm-reservation-policy/v1",selection_sha256=selection_pin,
+        checkpoint_sha256=selected["descriptor"]["sha256"],weights=selected["training"]["final_state_sha256"],
+        enrolled=len(sample),eligible=sum(t["both_exact"] for t in attempts),
+        sample="training ID digest order, up to 16 per prefix and directive multiplicity",
+        predictions_sha256=sha(wire(forecasts)),attempts_sha256=sha(wire(attempts)),
+        goal_sha256=sha(pairs._ATTR_GOAL.encode()),strategies=list(pairs._ATTR_BODIES),
+        readback_sha256=sha(expected),holdout_read=False,canary_read=False,semantic_updates=0,**_RESERVATION_LIMITS)
+    return (*native,forecasts,code,paths,attempts,expected,design)
+
+
+def _reservation_evaluate(out,models,groups,partitions,selection,lock,policy,native):
+    """Open protected populations only with the full enrollment, frozen choice and cached policy."""
+    from copy import deepcopy
+    from . import uscode_definitions as d
+
+    pin = file_sha(out/"lock.json")
+    require(_pinned(out/"lock.json",pin,canonical=True)==lock
+            and file_sha(out/"selection.json")==lock["selection_sha256"]==sha(wire(selection))
+            and file_sha(out/"policy.json")==lock["policy_sha256"]==sha(wire(policy))
+            and policy["selection_sha256"]==lock["selection_sha256"] and policy["preferred"]==lock["recipe"]
+            and selection["winner"]==lock["winner"]==_reservation_rank(selection["arms"])["winner"]
+            and set(models)==set(_RESERVATION_ARMS),"invalid reservation lock")
+    for name,model in models.items():
+        arm = selection["arms"][name]
+        require(model["descriptor"]["sha256"]==file_sha(Path(model["descriptor"]["path"]))==arm["checkpoint_sha256"]
+                and model["training"]["final_state_sha256"]==arm["weights"],"different checkpoint on qualification")
+    winner = models[lock["winner"]]
+    require(winner["descriptor"]["sha256"]==policy["checkpoint_sha256"]==lock["checkpoint_sha256"]
+            and lock["recipe"] in pairs._ATTR_BODIES and policy["evidence"]==file_sha(out/"train"/"receipt.json"),
+            "policy trained on another model")
+    scores,rows,forecasts = {},[],{name:[] for name in models}
+    for split in ("canary","holdout"):
+        cohort = groups[split]
+        _authorize_reservations(cohort,split,partitions)
+        readings = scores[split] = {}
+        rows.extend(cohort)
+        for name,model in models.items():
+            readings[name],predictions = _reservation_score(out,name+"-"+split,model,cohort)
+            forecasts[name].extend(predictions)
+        readings["inherited"],_ = _reservation_score(out,"inherited-"+split,models["frozen"],cohort,legacy=True)
+        for ablation in ("zero_output_head","disable_copy"):
+            readings[ablation],_ = _reservation_score(out,ablation+"-"+split,
+                    deepcopy(winner) if ablation=="zero_output_head" else winner,cohort,ablation=ablation)
+    require(file_sha(out/"lock.json")==pin,"changed qualification lock")
+    code,paths,attempts,expected = pairs._instrument_module(rows,forecasts,recipe=lock["recipe"])
+    directory = out/"evaluation"
+    directory.mkdir()
+    attempt_pin = _reservation_write(directory,"attempts",attempts)
+    objects,exe,binaries = native
+    check = pairs._attr_check(objects,exe,binaries,code,paths,expected,out=directory)
+    result = dict(**check,attempts_sha256=attempt_pin,lock_sha256=pin,observations=scores,
+                  by_arm={name:sum(bool(v["arms"][name]["expected_proofs"]) for v in attempts) for name in models},
+                  enrolled=len(rows),proof_basis="one emitted term per occurrence with any exact forward prediction",
+                  **_RESERVATION_LIMITS)
+    _reservation_write(directory,"receipt",result)
+    require(result["passed"] and result["source_sha256"]==sha(code.encode())
+            and result["theorems_sha256"]==sha(wire(paths)) and result["imported_objects"]==len(objects)
+            and all(count==sum(s[name]["counts"]["encode_exact"] for s in scores.values())
+                    for name,count in result["by_arm"].items()),"incomplete frozen Lean qualification")
+    d._checked_module(directory,result,binaries)
+    _checked_numbered_readback(directory,result,expected,exe,attribution=True)
+    return result
+
+
+def train_reservations(*,previous,model,model_sha256,checkpoint_sha256,reservations,reservations_sha256,
+                       partitions,out,**local):
+    """Recover a source-bound parent, fit once, lock the policy, then check free predictions in Lean."""
+    import time
+    import torch
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    started = time.monotonic()
+    out = custody._canonical(out,existing=False)
+    require(torch.get_num_threads()==1 and not out.exists() and all(p!=out and p not in out.parents
+            for p in (custody._canonical(v,directory=True) for v in (previous.parent,model,reservations,
+                *(local[k] for k in ("nominals","items","rebuilt","proof","coordinates","projections"))))),
+            "separate reservation run and single CPU thread required")
+    out.mkdir(parents=True)
+    data = _reservation_inputs(previous,model,model_sha256,checkpoint_sha256,reservations,reservations_sha256,
+                               local,partitions)
+    groups,rehearsal,retention,decisions,cohort,parent,frames,native = data
+    require(_reservation_write(out,"decisions",decisions)==cohort["decisions_sha256"],"changed split audit")
+    cohort_pin = _reservation_write(out,"cohort",cohort)
+    prep = time.monotonic()
+    models,selection,selection_pin = _reservation_fit(out,groups["train"],rehearsal,groups["validation"],
+                                                      retention,parent,frames,cohort_pin)
+    fitted = time.monotonic()
+    selected = models[selection["winner"]]
+    bound = _reservation_strategy_data(groups["train"],selected,selection_pin,native)
+    proof = _prove_attribution_data(bound,out/"train")
+    require(proof["passed"],"failed native proof comparison")
+    proof_pin = file_sha(out/"train"/"receipt.json")
+    replayed = _reservation_strategy_data(groups["train"],selected,selection_pin,native)
+    policy = _cached_list_policy(replayed,out/"train",proof_pin,attribution=True)
+    policy_pin = _reservation_write(out,"policy",policy)
+    lock = dict(selection_sha256=selection_pin,cohort_sha256=cohort_pin,policy_sha256=policy_pin,
+                winner=selection["winner"],checkpoint_sha256=selected["descriptor"]["sha256"],
+                weights=selected["training"]["final_state_sha256"],recipe=policy["preferred"],
+                protected_inference=False,**_RESERVATION_LIMITS)
+    lock_pin = _reservation_write(out,"lock",lock)
+    frozen = time.monotonic()
+    test = _reservation_evaluate(out,models,groups,partitions,selection,lock,policy,native)
+    require(file_sha(out/"lock.json")==lock_pin and file_sha(out/"selection.json")==selection_pin
+            and file_sha(out/"cohort.json")==cohort_pin and file_sha(out/"policy.json")==policy_pin
+            and file_sha(reservations/"receipt.json")==reservations_sha256
+            and file_sha(Path(__file__))==cohort["producer"] and file_sha(Path(pairs.__file__))==cohort["paired_implementation"],
+            "different final reservation dependencies")
+    result = dict(schema=_RESERVATION_FIT,passed=True,lock=lock,lock_sha256=lock_pin,
+            train_receipt_sha256=proof_pin,evaluation_sha256=file_sha(out/"evaluation"/"receipt.json"),
+            training_updates=policy["updates"],eligible=selection["eligible"],
+            counts={k:len(v) for k,v in groups.items()},proof_axioms=proof["axiom_reports"],
+            evaluation_axioms=test["axiom_reports"],selected_readbacks=test["by_arm"][selection["winner"]],
+            seconds=dict(preparation=prep-started,training_and_selection=fitted-prep,policy=frozen-fitted,
+                         evaluation=time.monotonic()-frozen),**_RESERVATION_LIMITS)
+    _reservation_write(out,"receipt",result)
+    return result

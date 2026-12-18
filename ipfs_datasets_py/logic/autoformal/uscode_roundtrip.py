@@ -4790,6 +4790,13 @@ def _attr_sources(constructions,status_arguments,bodies,crosswalk,partitions,*,c
         return [line for line in raw.splitlines(keepends=True) if line.startswith(tag)]
     terms=observed(constructions,a,defs._CONSTRUCTIONS,defs._CONSTRUCTION_READBACK,b"T\t")
     roles=observed(status_arguments,b,defs._STATUS_ARGUMENTS,defs._STATUS_READBACK,b"S\t")
+    yield from _joined_attr_sources(constructions,status_arguments,bodies,book,crosswalk,parents,a,terms,roles)
+
+
+def _joined_attr_sources(constructions,status_arguments,bodies,book,crosswalk,parents,a,terms,roles):
+    """Replay either repository captures or authenticated archive members against the same source blocks."""
+    from . import uscode_definitions as defs
+
     def items(path):
         with path.open("rb") as f:
             yield from map(json.loads,f)
@@ -4908,6 +4915,68 @@ def train_attribution_model(directory,*,manifest_sha256,partitions,out,hidden=8,
 
 
 _ATTR_SEARCH="attribution-spellings/v1"
+
+
+def _instrument_commas(value,direction,*,restore=False):
+    """Hide list commas inside the restriction from the inherited lead splitter.
+
+    Copy the entire instrument as a literal. The public term and prose have
+    ordinary commas. Re-escaping is mandatory in both directions so that
+    punctuation cannot be added to an unrelated role. No occurrence lookup.
+    """
+    require(direction in ("encode","decode") and type(value) is str and value,"unknown instrument input")
+    mark = "\ue003"
+    if restore:
+        text = value.replace(mark,",")
+        require(_instrument_commas(text,direction)==value,"noncanonical restriction punctuation")
+        return text
+    require(mark not in value,"reserved punctuation escape")
+    if direction=="encode":
+        lead = next((s for s in ("Nothing in ","nothing in ") if value.startswith(s)),None)
+        if lead:
+            first = _ATTR_VERB_RUN.search(value,len(lead))
+            if first:
+                return value[:first.start()].replace(",",mark)+value[first.start():]
+        return value
+    fields = parse_attribution_term(value)
+    if fields[0] in ("Nothing in ","nothing in "):
+        fields[1] = fields[1].replace(",",mark)
+    return attribution_term(fields)
+
+
+def _instrument_stream(value,direction,*,inputs=None):
+    return _attr_stream(_instrument_commas(value,direction),direction,inputs=inputs,runs=True)
+
+
+def _instrument_output(tokens,direction,table):
+    rendered = _attr_output(tokens,direction,table,runs=True)
+    return _instrument_commas(rendered,"decode" if direction=="encode" else "encode",restore=True)
+
+
+def _instrument_target(value,direction,table):
+    inverse = "decode" if direction=="encode" else "encode"
+    target,_ = _instrument_stream(value,inverse,inputs={v:k for k,v in table.items()})
+    require(_instrument_output(target.split(),direction,table)==value,"unfaithful instrument pair")
+    return target
+
+
+def _instrument_pair(row,direction):
+    start,end=("wording","term") if direction=="encode" else ("term","wording")
+    stream,table=_instrument_stream(row[start],direction)
+    target = _instrument_target(row[end],direction,table)
+    return {"id":row["id"]+"/"+direction,"direction":direction,"source":stream,"target":target}
+
+
+def _instrument_module(rows,forecasts,*,strategies=False,recipe="reuse"):
+    return _packet_module(rows,forecasts,strategies,recipe,_instrument_stream,_instrument_output,quantity=False)
+
+
+def _instrument_metrics(loaded,rows,*,ablation=None,cycles=True):
+    def generate(v,d):
+        return _copy_generate(loaded,v,d,ablation=ablation,stream_for=_instrument_stream,emit=_instrument_output,maximum=192)
+    return _copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,
+             examples=[_instrument_pair(row,d) for row in rows for d in ("encode","decode")],
+             generate=generate,parse=parse_attribution_term,prose=attribution_prose,roles=_ATTR_FIELDS,keys=_attr_strata)
 
 
 def _attr_changes(fields):

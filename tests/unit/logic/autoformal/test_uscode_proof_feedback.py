@@ -2117,3 +2117,64 @@ def test_ground_completed_roster_excludes_unlisted_proofs_and_bad_cache_index(tm
                    {"0/failed.json": {}}]:
         with pytest.raises(ValueError):
             check({**content, **change})
+
+
+def test_reservation_rehearsal_rejects_protected_rows_and_cluster_collisions():
+    p = pr.pairs
+    def make(key):
+        fields = _attr_example()
+        fields[1] = "The agency "+key
+        return dict(id=key,source=key,split="train",cluster=key,wording=p._attr_prose(fields),
+                    term=p.attribution_term(fields),readings=["forbidden","requiredOmission"])
+    a,b = make("A"),make("B")
+    examples = pr._reservation_schedule([a],[b])
+    assert len(examples)==len({r["id"] for r in examples})==4
+    assert examples==pr._reservation_schedule([b],[a])
+    for tampered in (dict(b,cluster="A"),dict(b,id="A"),dict(b,split="holdout"),dict(b,split="validation")):
+        with pytest.raises(ValueError,match="unsafe rehearsal"):
+            pr._reservation_schedule([a],[tampered])
+    worlds = dict(shared=dict(cases=[_active(False),_active(True)]),independent=dict(cases=[]))
+    f = p.parse_attribution_term(a["term"])
+    vocab = {t for v in (f,*p._attr_changes(f))
+             for s,d in ((p._attr_prose(v),"encode"),(p.attribution_term(v),"decode"))
+             for t in p._instrument_stream(s,d)[0].split()}
+    choices,certs,counts = pr._attr_controls([a],worlds,vocab,instruments=True)
+    assert counts["used"]==1 and len(choices)==len(certs["A"]["comparisons"])==2
+    assert {v["target"] for v in choices}=={v["target"] for v in examples if v["id"].startswith("A/")}
+    with pytest.raises(ValueError,match="invalid attribution"):
+        pr._attr_controls([dict(a,split="holdout")],worlds,vocab,instruments=True)
+
+
+def test_reservation_rank_blocks_forgotten_or_role_swapped_results():
+    def score(n,wrong,loss):
+        return dict(weights="state",cycles_enabled=True,weight_ablation=None,
+            counts=dict(both_exact=n,readings=10,preserved_text_wrong_roles=wrong),
+            teacher_forced={d:dict(tokens=101,nats_per_token=loss,unavailable_target_types_summed_by_example=0)
+                            for d in ("encode","decode")})
+    data = {k:dict(weights="state",validation=score(8,0,0.05),retention=score(8,0,0.04))
+            for k in pr._RESERVATION_ARMS}
+    assert pr._reservation_rank(data)["winner"]=="frozen"
+    data["matched"]["validation"]=score(10,0,0.0)
+    data["matched"]["retention"]=score(7,0,0.0)
+    data["checked"]["validation"]=score(9,1,0.0)
+    data["half"]["validation"]=score(8,0,0.04)
+    result = pr._reservation_rank(data)
+    assert result["eligible"]==["frozen","adapted","half"] and result["winner"]=="half"
+    data["adapted"]["retention"]=score(9,0,0.05)
+    assert pr._reservation_rank(data)["winner"]=="adapted"
+    for bad in (float("nan"),float("inf"),-0.1,None):
+        data["matched"]["validation"]=score(10,0,bad)
+        with pytest.raises(ValueError,match="incomparable"):
+            pr._reservation_rank(data)
+    with pytest.raises(ValueError,match="missing comparison"):
+        pr._reservation_rank({"frozen":data["frozen"]})
+
+
+def test_reservation_lock_rejects_a_changed_policy_before_protected_inference(tmp_path):
+    selection = {"winner":"matched"}
+    lock = dict(selection_sha256=pr._reservation_write(tmp_path,"selection",selection),
+                policy_sha256=pr._reservation_write(tmp_path,"policy",{"recipe":"reuse"}))
+    pr._reservation_write(tmp_path,"lock",lock)
+    (tmp_path/"policy.json").write_text("{}")
+    with pytest.raises(ValueError,match="invalid reservation lock"):
+        pr._reservation_evaluate(tmp_path,{},None,None,selection,lock,{"recipe":"reuse"},None)
