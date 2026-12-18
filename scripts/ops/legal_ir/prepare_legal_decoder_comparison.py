@@ -159,12 +159,28 @@ def oov_panel(queue, frozen_codec):
     return rows
 
 
+def frozen_plan_rows(splits):
+    """Freeze each authored group's ordered membership with its source and target."""
+    from scripts.ops.legal_ir.validate_legal_decoder_comparison_inputs import GROUP_FIELDS, GROUPED_SPLITS
+
+    planned = []
+    for split, rows in splits.items():
+        for row in rows:
+            entry = {"id": row["id"], "split": split, "source_sha256": sha(row["source_text"].encode()),
+                     "canonical_target_sha256": sha(canonical_bytes(row["canonical_ir"])) if "canonical_ir" in row else None}
+            if split in GROUPED_SPLITS:
+                entry.update({field: row[field] for field in GROUP_FIELDS})
+            planned.append(entry)
+    return planned
+
+
 def prepare(output_directory, *, fixture=FIXTURE, prior_corpus=PRIOR, review_queue=QUEUE):
     from ipfs_datasets_py.logic.autoformal.tree_pin import require_workspace_logic_tree
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_embedding_production as receipt_codec
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_embedding_runtime as producer
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_corpus_manifest import SourceArtifact, SourceSpan
+    from scripts.ops.legal_ir.validate_legal_decoder_comparison_inputs import FROZEN_PLAN_SCHEMA
     require_workspace_logic_tree()
     started = time.monotonic()
     fixture_ref, prior_ref, queue_ref = map(file_ref, (fixture, prior_corpus, review_queue))
@@ -179,11 +195,8 @@ def prepare(output_directory, *, fixture=FIXTURE, prior_corpus=PRIOR, review_que
     panels["oov"] = oov_panel(queue, frozen_codec)
     output = Path(output_directory).resolve()
     output.mkdir(parents=True, exist_ok=False)
-    plan_rows = [{"id": row["id"], "split": split,
-                  "source_sha256": sha(row["source_text"].encode()),
-                  "canonical_target_sha256": sha(canonical_bytes(row["canonical_ir"])) if "canonical_ir" in row else None}
-                 for split, rows in {**{s: authored[s] for s in ORIGINAL_SPLITS}, **panels}.items() for row in rows]
-    plan = {"schema": "legal-decoder-comparison-frozen-plan/v1",
+    plan_rows = frozen_plan_rows({**{split: authored[split] for split in ORIGINAL_SPLITS}, **panels})
+    plan = {"schema": FROZEN_PLAN_SCHEMA,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "fixture": fixture_ref, "prior_corpus": prior_ref, "review_queue": queue_ref,
             "preparer": file_ref(__file__), "leakage_checks": leakage, "rows": plan_rows,

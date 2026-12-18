@@ -26,9 +26,11 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     CanonicalAtomVocabulary,
     CanonicalContractError,
     CanonicalRoundTripIR,
+    CanonicalRule,
     CanonicalStructuredTextCompiler,
     CompilerRequest,
     CompilerResult,
+    DecompilerRequest,
     OperationStatus,
     UnsupportedDisposition,
 )
@@ -796,6 +798,60 @@ def test_minimum_duration_inside_condition_stays_in_condition() -> None:
     assert rule.object == "the file"
     assert rule.conditions == ("the hold continues for at least 20 days",)
     assert rule.temporal == ()
+
+
+@pytest.mark.parametrize(("original", "offered"), [
+    ("at_least_2_reports", "at_least_3_reports"),
+    ("at_least_2_reports", "at_most_2_reports"),
+    ("at_least_2_reports", "reports"),
+    ("at_most_2_reports", "at_most_3_reports"),
+    ("exactly_two_reports", "exactly_three_reports"),
+    ("2_reports", "reports"),
+    ("reports", "at_least_2_reports"),
+    ("at_least_several_reports", "at_least_several_reports"),
+    ("2-3_reports", "2-3_reports"),
+    ("2_or_more_reports", "2_or_more_reports"),
+    ("a_packet_containing_at_least_2_reports", "a_packet_containing_at_least_2_reports"),
+])
+def test_counted_roundtrip_refuses_changed_or_unsupported_cardinality(original, offered) -> None:
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    reference = CanonicalRoundTripIR((CanonicalRule("O", "clerk", "file", original),))
+    rendered = SourceWithheldCanonicalDecompiler().decompile(DecompilerRequest(reference, "counted-reference"))
+    assert rendered.status is OperationStatus.SUCCESS and rendered.text is not None
+    vocabulary = _vocabulary(actors=("clerk",), actions=("file",), objects=(offered,))
+    compiler = TypedDeonticCanonicalCompiler()
+    for allow_partial in (False, True):
+        result = compiler.compile(_request(rendered.text, vocabulary=vocabulary,
+                                           allow_explicit_partial=allow_partial))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert any(issue.code == "typed_deontic.unrepresented_cardinality"
+                   for issue in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("object_atom", "temporal"), [
+    ("at_least_2_reports", ()),
+    ("at_most_2_reports", ()),
+    ("exactly_two_reports", ()),
+    ("no_fewer_than_2_reports", ()),
+    ("2_reports", ()),
+    ("2_reports", ("within_10_days",)),
+    ("2_reports", ("for_at_least_4_days",)),
+    ("reports", ()),
+])
+def test_counted_roundtrip_preserves_exact_count_and_separate_time(object_atom, temporal) -> None:
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    reference = CanonicalRoundTripIR((CanonicalRule("O", "clerk", "file", object_atom, temporal=temporal),))
+    rendered = SourceWithheldCanonicalDecompiler().decompile(DecompilerRequest(reference, "counted-reference"))
+    assert rendered.status is OperationStatus.SUCCESS and rendered.text is not None
+    vocabulary = _vocabulary(actors=("clerk",), actions=("file",),
+                             objects=(object_atom,), qualifiers=temporal)
+    compiled = TypedDeonticCanonicalCompiler().compile(_request(rendered.text, vocabulary=vocabulary))
+    assert compiled.status is OperationStatus.SUCCESS
+    assert compiled.canonical_ir == reference
+    assert compiled.unsupported_semantics == ()
 
 
 @pytest.mark.parametrize(("source_window", "substitute"), [

@@ -32,6 +32,20 @@ def test_panels_use_only_original_training_vocabulary_and_keep_families_together
         assert {row["qualifier_pattern"] for row in rows} >= {"deadline-exception", "minimum-exception"}
 
 
+def test_frozen_rows_bind_ordered_authored_groups_without_including_targets():
+    authored = fixture()
+    panels = prepare.make_panels(authored)
+    rows = prepare.frozen_plan_rows({"train": authored["train"], **panels})
+    for split, originals in panels.items():
+        frozen = [row for row in rows if row["split"] == split]
+        assert [(row["id"], row["family_group"], row["actor_action_group"]) for row in frozen] == [
+            (row["id"], row["family_group"], row["actor_action_group"]) for row in originals
+        ]
+        assert all("canonical_ir" not in row for row in frozen)
+    assert all("family_group" not in row and "actor_action_group" not in row
+               for row in rows if row["split"] == "train")
+
+
 @pytest.mark.parametrize("field", ["source_text", "canonical_ir"])
 def test_panel_cannot_reuse_a_prior_source_or_target(field):
     authored = fixture()

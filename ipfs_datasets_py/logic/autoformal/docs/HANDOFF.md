@@ -1,5 +1,28 @@
 # Current handoff
 
+## Literal counts in the canonical round trip
+
+LIR-07 and LIR-23. Projection v19 preserves a counted direct object
+together with its comparator. A missing quantity, a different quantity
+or a different comparator can change a duty even when the actor, verb
+and deadline match. The [compiler rules](ARCHITECTURE.md#preserve-role-order-and-clause-boundaries)
+describe when the flat profile abstains. Keep earlier projections under
+their recorded configuration.
+
+On fictional text the prior projection accepted 11 unsupported or
+altered cases. A separate check varied the modality, count and time
+window. All 54 exact offers reconstructed the original typed rule and
+all 54 substitutions abstained. This checks software fidelity only.
+Relational cardinality, source review and Lean verification remain
+separate obligations.
+
+## Grouped decoder comparison
+
+Generate a fresh comparison plan for any new grouped fit. Version 2 commits
+to the ordered development and challenge memberships with both authored
+group labels. The comparison checks this commitment before preparing
+projections. Version 1 remains readable for historical inspection.
+
 ## USLM 119-102
 
 [Restore the proof and model snapshots](guides/uscode_source_coordinates.md#restoring-the-us-code-proof-and-model-snapshots)
@@ -7,6 +30,14 @@ to start a separate worktree. Four pinned releases contain all 355 numerical
 checkpoints, the historical policies, v8 proof feedback and the input tables.
 The tested joins preserve unresolved semantics. Never replace a training
 candidate by an evaluation winner or load proof modules by directory search.
+
+Use [original OLRC XML intake](guides/uscode_source_coordinates.md#prepare-source-reviews-from-original-olrc-xml)
+to start source review from the pinned release index and archive. The measured
+plan covers 50,690 of 60,444 main-section occurrences. It retains 9,597
+structural holds and 157 complete sections held by the paired-span bound.
+Two adjacent batches materialized original XML selections and source-only
+Parquet, and the second invocation reopened the first batch before continuing.
+The outputs leave governing edition, legal review, and statutory admission open.
 
 [Term applications](guides/uscode_source_coordinates.md#comparing-definitions-at-actual-uses)
 reopened 469,575 indexed mentions. 392,477 support conditional queries
@@ -332,6 +363,43 @@ Separate two kinds of alternatives. Multiple proofs of one fixed statement
 compete on checked length. Different readings need individual scope, overlap
 and counterexample records. Neither frequency nor proof length settles which
 reading governs a statute.
+
+## Keep concurrent publication on the selected revision
+
+Follow the [outbox procedure](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
+when sharing verified work. An intermediate fast-forward could reach
+Git after initial inspection and still let the next writer succeed.
+The backup command now checks the advertised ref inside the push,
+preserves an existing hook's veto and supports a pinned main base.
+
+On the revision with the earlier removal and local-CI checks, eight
+local regressions still failed. Coverage includes a subdirectory
+checkout, distinct carriage-return and newline path bytes, missing or
+aliased locks, a changed base and competing main and backup pushes.
+The 21 local tests also check child-first publication and idempotent
+receipt replay. The tests use disposable local Git repositories.
+
+## Replay learned rankings and check the decoder projection
+
+For LIR-20 and LIR-23, the [ranking comparison](ARCHITECTURE.md#compare-methods-on-the-same-evidence)
+can now restore a selected V4 checkpoint and verify the learned
+selection and exact weighted context. A signed fictional fixture used
+the same initial state for zero and three masked optimizer steps.
+Four of six TRAIN views remained eligible. The first result changed
+from three matching literal fields to eight, tying the raw baseline.
+One query and an authored diagnostic reference cannot establish a
+retrieval advantage.
+
+Previously both arms accepted each other's rows. Replaying both
+checkpoints rejected all 16 altered observations across the two arms
+and retained four genuine controls. The producer and its historical
+checkpoint format are unchanged.
+
+The [saved decoder comparison](ARCHITECTURE.md#check-the-evidence-behind-a-comparison)
+also requires the selected latent projection on every V2 baseline
+row. Five altered examples previously passed despite an absent or
+incorrect projection. The check leaves historical omissions visible
+and supplies no new decoder inference or legal qualification.
 
 ## Decode saved predictions before comparing decoder branches
 
@@ -10485,3 +10553,19 @@ Component identities in the manifest come from the checked graph. Changes
 to the caller's pin list after graph validation cannot alter them. Rebuild
 fresh review evidence with the current producer hashes. Existing reviewed
 records keep their original provenance and eligibility limits.
+
+
+### Register the complete U.S. Code ingestion owner
+
+The GraphRAG integration at `03ac6b00` added reference and passage-review
+functions after the ingestion owner had registered its implementation.
+A clean import then failed the release coordinator's existing integrity
+check. Registration now occurs after the full module initializes. The
+coordinator still rejects a replaced retrieval-review function.
+
+The ingestion and source-coordinate suites passed all 262 cases. Two
+fictional V4 checks also passed for a complete corpus view and a missing
+provenance field. The first source-coordinate run lacked its sparse
+checkout's tracked processor fixtures. The rerun used those exact files.
+Independent statutory review and installed Lean proof qualification
+remain open.

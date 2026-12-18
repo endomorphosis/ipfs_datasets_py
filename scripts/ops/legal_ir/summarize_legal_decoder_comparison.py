@@ -3,9 +3,10 @@
 
 References are opened only after verifying the completed comparison and every
 frozen checkpoint. Current comparisons replay saved decoded tokens with the
-corresponding checkpoint codec. Older records can report descriptive counts
-when token traces are missing. Counts describe authored compositions, without
-statistical independence or statutory semantic qualification claims.
+corresponding checkpoint codec and check the latent baseline's projection ID.
+Older records can report descriptive counts when this evidence is missing.
+Counts describe authored compositions, without statistical independence or
+statutory semantic qualification claims.
 """
 from __future__ import annotations
 
@@ -324,8 +325,8 @@ def _validate_saved_token_traces(rows, codec, *, require_decoded_tokens):
                     "saved generation token trace differs from the recorded canonical IR")
 
 
-def _generation_rows(report, checkpoint_sha256, control, *, latent_enabled,
-                     checkpoint_codec=_UNPINNED, require_decoded_tokens=False):
+def _generation_rows(report, name, checkpoint_sha256, control, *, latent_enabled,
+                     checkpoint_codec=_UNPINNED, current_receipt=False):
     generation = report["generation"]
     require(generation.get("control") == control
             and generation.get("generation_inputs_contained_references") is False,
@@ -352,8 +353,16 @@ def _generation_rows(report, checkpoint_sha256, control, *, latent_enabled,
         emitted.extend(batch["rows"])
     require(len(rows) == len(emitted) and all(digest(row) == digest(item) for row, item in zip(rows, emitted)),
             "saved generation rows differ from batch receipts")
+    if name == "existing_latent":
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_latent_formula import PROJECTION_ID
+
+        for row in rows:
+            require(type(row) is dict, "saved generation row must be an object")
+            if current_receipt or "projection_id" in row:
+                require(row.get("projection_id") == PROJECTION_ID,
+                        "saved latent baseline projection differs or is missing")
     if checkpoint_codec is not _UNPINNED:
-        _validate_saved_token_traces(rows, checkpoint_codec, require_decoded_tokens=require_decoded_tokens)
+        _validate_saved_token_traces(rows, checkpoint_codec, require_decoded_tokens=current_receipt)
     return rows
 
 
@@ -377,8 +386,8 @@ def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recor
     label = name + "/" + panel
     require(type(rows) is list and bool(rows), "complete nonempty frozen panel required: " + label)
     report = read(directory / name / (panel + ".json"))
-    predictions = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled,
-                                   checkpoint_codec=checkpoint_codec, require_decoded_tokens=require_decoded_tokens)
+    predictions = _generation_rows(report, name, checkpoint_sha256, "normal", latent_enabled=latent_enabled,
+                                   checkpoint_codec=checkpoint_codec, current_receipt=require_decoded_tokens)
     replay = score(predictions, rows, rows)
     require(digest(report["metrics"]) == digest(replay), "saved panel measurements differ from replay: " + label)
     metrics = {key: value for key, value in replay.items() if key != "rows"}
@@ -392,8 +401,8 @@ def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpo
                        checkpoint_codec=_UNPINNED, require_decoded_tokens=False):
     path = directory / name / filename
     report, artifact = _read_artifact(path)
-    predictions = _generation_rows(report, checkpoint_sha256, control, latent_enabled=latent_enabled,
-                                   checkpoint_codec=checkpoint_codec, require_decoded_tokens=require_decoded_tokens)
+    predictions = _generation_rows(report, name, checkpoint_sha256, control, latent_enabled=latent_enabled,
+                                   checkpoint_codec=checkpoint_codec, current_receipt=require_decoded_tokens)
     recorded = report["metrics"]["rows"]
     require(len(predictions) == len(recorded) == len(challenge), "prediction coverage differs: " + name)
     latent_digests = [] if latent_enabled is not None or name == "existing_latent" else None
@@ -469,8 +478,8 @@ def dataset_transfer(directory, name, sources, *, checkpoint_sha256, latent_enab
                      shared_projected_inputs=None, checkpoint_codec=_UNPINNED, require_decoded_tokens=False):
     path = directory / name / "dataset-transfer.json"
     report, artifact = _read_artifact(path)
-    rows = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled,
-                            checkpoint_codec=checkpoint_codec, require_decoded_tokens=require_decoded_tokens)
+    rows = _generation_rows(report, name, checkpoint_sha256, "normal", latent_enabled=latent_enabled,
+                            checkpoint_codec=checkpoint_codec, current_receipt=require_decoded_tokens)
     require(len(rows) == len(sources), "dataset transfer source coverage differs")
     statuses, reasons = Counter(), Counter()
     for source, prediction in zip(sources, rows):
@@ -689,6 +698,7 @@ def summarize(directory, *, corpus_path=None, target_path=None):
         "prepared_fitting_inputs_verified": prepared_fit is not None,
         "prepared_evaluation_inputs_verified": prepared_fit is not None,
         "decoded_token_traces_required": require_decoded_tokens,
+        "latent_baseline_projection_id_required_and_verified": require_decoded_tokens,
         "challenge_count": len(challenge), "family_group_count": len({r["family_group"] for r in challenge}),
         "actor_action_group_count": len({r["actor_action_group"] for r in challenge}),
         "training_steps": step_counts, "requested_steps_per_branch": plan["new_steps_per_arm"],

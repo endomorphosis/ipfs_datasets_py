@@ -743,13 +743,7 @@ def inventory_uscode_documents(
 ) -> dict[str, Any]:
     """One uncompiled span per sentence. No compiler and no model."""
 
-    docs = [normalize_uscode_hit(item) for item in documents]
-    docs = [item for item in docs if item.get("text")]
-    releases = {d.get("release_id") for d in docs}
-    if releases and releases != {None}:
-        if len(releases) != 1 or (release_id and release_id not in releases):
-            raise ValueError("retrieval and requested U.S. Code release must agree")
-        release_id = next(iter(releases))
+    docs, release_id = _uscode_inventory_inputs(documents, release_id)
     methods = {d["retrieval_method"] for d in docs}
     method = "mixed" if len(methods) > 1 else next(iter(methods), RETRIEVAL_METHOD)
     spans: list[dict[str, Any]] = []
@@ -775,26 +769,10 @@ def inventory_uscode_documents(
             digest = hashlib.sha256(
                 json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
             ).hexdigest()
-            spans.append(
-                {
-                    "canonical_citation": document["canonical_citation"],
-                    "document_ordinal": ordinal,
-                    "entry_cid": document["entry_cid"],
-                    "id": f"{span_prefix}.span-{index}",
-                    "legal_id": document["legal_id"],
-                    "reason": "",
-                    "release_point": document["release_point"],
-                    "retrieval_method": document["retrieval_method"],
-                    "retrieval_score": document["score"],
-                    "section": document["section"],
-                    "source_span_id": f"uscode-span-{digest}",
-                    "span_text_sha256": identity["text_sha256"],
-                    "status": "uncompiled",
-                    "text": sentence,
-                    "title": document["title"],
-                    "unit_id": unit_id,
-                }
-            )
+            spans.append(_uncompiled_uscode_span(
+                document, ordinal, f"{span_prefix}.span-{index}", f"uscode-span-{digest}",
+                sentence, identity["text_sha256"],
+            ))
     return {
         "admitted": False,
         "compiled": False,
@@ -815,6 +793,38 @@ def inventory_uscode_documents(
     }
 
 
+def _uscode_inventory_inputs(documents, release_id):
+    docs = [normalize_uscode_hit(item) for item in documents]
+    docs = [item for item in docs if item.get("text")]
+    releases = {document.get("release_id") for document in docs}
+    if releases and releases != {None}:
+        if len(releases) != 1 or (release_id and release_id not in releases):
+            raise ValueError("retrieval and requested U.S. Code release must agree")
+        release_id = next(iter(releases))
+    return docs, release_id
+
+
+def _uncompiled_uscode_span(document, ordinal, record_id, source_span_id, text, text_sha256):
+    return {
+        "canonical_citation": document["canonical_citation"],
+        "document_ordinal": ordinal,
+        "entry_cid": document["entry_cid"],
+        "id": record_id,
+        "legal_id": document["legal_id"],
+        "reason": "",
+        "release_point": document["release_point"],
+        "retrieval_method": document["retrieval_method"],
+        "retrieval_score": document["score"],
+        "section": document["section"],
+        "source_span_id": source_span_id,
+        "span_text_sha256": text_sha256,
+        "status": "uncompiled",
+        "text": text,
+        "title": document["title"],
+        "unit_id": document["document_id"],
+    }
+
+
 def census_uscode_ledger(ledger: dict[str, Any], compile_one) -> dict[str, Any]:
     """Compile each uncompiled U.S. Code span. Abstain becomes a named gap."""
 
@@ -831,6 +841,10 @@ def census_uscode_ledger(ledger: dict[str, Any], compile_one) -> dict[str, Any]:
 
 SOURCE_COORDINATE_SCHEMA = "uscode-source-coordinates/v1"
 SOURCE_COORDINATE_PROFILE = "python_whitespace_collapse_sentence_inventory/v1"
+SOURCE_REGION_COORDINATE_SCHEMA = "uscode-source-coordinates/v2"
+SOURCE_REGION_COORDINATE_PROFILE = "source_regions_sentence_inventory/v1"
+SOURCE_REGION_SPAN_ID_SCHEMA = "uscode-source-region-span/v1"
+_SOURCE_SENTENCE_DELIMITER = re.compile(r"(?<=[.!?])\s+")
 SOURCE_COORDINATE_LIMITS = {
     "max_documents": 128,
     "max_text_bytes": 1024 * 1024,
@@ -926,6 +940,111 @@ def _source_coordinates_boundaries(text: str, positions: list[int]) -> dict[int,
     return result
 
 
+def _normalized_region_boundaries(text: str, positions: list[int]) -> dict[int, int]:
+    """Map trimmed source endpoints into the complete normalized document."""
+    requested = sorted(set(positions))
+    result: dict[int, int] = {}
+    index = 0
+    normalized_start = 0
+    for token in re.finditer(r"\S+", text):
+        while index < len(requested) and requested[index] <= token.end():
+            position = requested[index]
+            if position < token.start():
+                raise USCodeSourceCoordinatesError("region boundary falls in collapsed whitespace")
+            result[position] = normalized_start + position - token.start()
+            index += 1
+        if index == len(requested):
+            break
+        normalized_start += token.end() - token.start() + 1
+    if index != len(requested):
+        raise USCodeSourceCoordinatesError("source region boundary is unavailable")
+    return result
+
+
+def _source_region_selection(
+    regions: list[dict[str, int]], views: list[dict], maximum: int
+) -> tuple[list[dict[str, int]], dict[int, list[tuple[int, int]]]]:
+    if type(regions) is not list or not 0 < len(regions) <= maximum:
+        raise USCodeSourceCoordinatesError("bounded nonempty source region list required")
+    canonical = []
+    grouped: dict[int, list[tuple[int, int]]] = {}
+    previous_document, previous_end = -1, 0
+    keys = {"input_document_ordinal", "start_char", "end_char"}
+    for region in regions:
+        if (type(region) is not dict or region.keys() != keys
+                or any(type(value) is not int for value in region.values())):
+            raise USCodeSourceCoordinatesError("closed source region row with exact integers required")
+        ordinal, start, end = (region["input_document_ordinal"], region["start_char"], region["end_char"])
+        if not 0 <= ordinal < len(views) or not 0 <= start < end <= views[ordinal]["source_char_count"]:
+            raise USCodeSourceCoordinatesError("source region outside supplied document")
+        if ordinal < previous_document or (ordinal == previous_document and start < previous_end):
+            raise USCodeSourceCoordinatesError("source regions must be ordered and disjoint")
+        if not views[ordinal]["source_text"][start:end].strip():
+            raise USCodeSourceCoordinatesError("source region has no non-whitespace text")
+        canonical.append(dict(region))
+        grouped.setdefault(ordinal, []).append((start, end))
+        previous_document, previous_end = ordinal, end
+    return canonical, grouped
+
+
+def _original_sentence_intervals(text: str) -> Iterable[tuple[int, int]]:
+    """Scan source offsets using the sentence delimiter before whitespace collapse."""
+    start = 0
+    for separator in _SOURCE_SENTENCE_DELIMITER.finditer(text):
+        yield start, separator.start()
+        start = separator.end()
+    if start < len(text):
+        yield start, len(text)
+
+
+def _source_region_intersections(text: str, regions: list[tuple[int, int]]) -> Iterable[tuple[int, int]]:
+    """Merge ordered source regions and sentence intervals without a full sentence list."""
+    region_iterator = iter(regions)
+    region = next(region_iterator, None)
+    for sentence_start, sentence_end in _original_sentence_intervals(text):
+        while region is not None and region[1] <= sentence_start:
+            region = next(region_iterator, None)
+        while region is not None and region[0] < sentence_end:
+            start, end = region
+            left = max(start, sentence_start)
+            right = min(end, sentence_end)
+            source = text[left:right]
+            lstripped = source.lstrip()
+            if lstripped:
+                trimmed_start = right - len(lstripped)
+                trimmed_end = trimmed_start + len(lstripped.rstrip())
+                yield trimmed_start, trimmed_end
+            if end > sentence_end:
+                break
+            region = next(region_iterator, None)
+        if region is None:
+            break
+
+
+def _source_sentence_ranges(
+    text: str, normalized: str, sentences: Iterable[str]
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    ranges = []
+    cursor = 0
+    for sentence in sentences:
+        start = normalized.find(sentence, cursor)
+        if start < cursor:
+            raise USCodeSourceCoordinatesError("ordered normalized source occurrence differs")
+        cursor = start + len(sentence)
+        ranges.append((start, cursor))
+    positions = _source_coordinates_boundaries(text, [position for pair in ranges for position in pair])
+    return [(positions[start], positions[end]) for start, end in ranges], ranges
+
+
+def _source_region_span_counts(text: str, regions: list[tuple[int, int]]) -> dict[str, int]:
+    """Measure the existing sentence and clip populations before assigning IDs."""
+    normalized = _clean(text)
+    if not normalized:
+        return {"full_sentences": 0, "clipped_spans": 0}
+    full_count = 1 + sum(1 for _ in _SOURCE_SENTENCE_DELIMITER.finditer(normalized))
+    return {"full_sentences": full_count, "clipped_spans": sum(1 for _ in _source_region_intersections(text, regions))}
+
+
 def uscode_source_coordinates_sha256(report: Mapping[str, Any]) -> str:
     """Hash the FULL canonical report, including its content seal."""
     return hashlib.sha256(_source_coordinates_wire(
@@ -938,14 +1057,28 @@ def inventory_uscode_source_coordinates(
     query: str = "",
     release_id: str = "",
     limits: Mapping[str, int] | None = None,
+    source_regions: list[dict[str, int]] | None = None,
 ) -> dict[str, Any]:
-    """Bind legacy spans to exact supplied text occurrences without changing IDs.
+    """Bind sentences to the complete original document by default.
 
-    This separate report retains every supplied document, including empty text.
-    Coordinates address the decoded input field, before Python whitespace
-    collapse. They do not recover upstream trimming, markup, Parquet bytes or
-    an authenticated legal source. The historical inventory remains unchanged.
+    Opt-in source regions clip existing sentences and give the intersections
+    distinct IDs. Coordinates are in the exact supplied text and its full
+    normalized view. Every supplied document, including empty text, is kept.
     """
+    report, _ = _inventory_uscode_source_coordinates(
+        documents, query=query, release_id=release_id, limits=limits, source_regions=source_regions
+    )
+    return report
+
+
+def _inventory_uscode_source_coordinates(
+    documents: list[Mapping[str, Any]] | tuple[Mapping[str, Any], ...],
+    *,
+    query: str,
+    release_id: str,
+    limits: Mapping[str, int] | None,
+    source_regions: list[dict[str, int]] | None,
+) -> tuple[dict[str, Any], list[dict]]:
     bounds = _source_coordinates_limits(limits)
     if type(documents) not in (list, tuple) or len(documents) > bounds["max_documents"]:
         raise USCodeSourceCoordinatesError("bounded document list or tuple required")
@@ -954,6 +1087,7 @@ def inventory_uscode_source_coordinates(
     if len(query) + len(release_id) > bounds["max_metadata_bytes"]:
         raise USCodeSourceCoordinatesError("query and release_id byte bound exceeded")
     _source_coordinates_wire({"query": query, "release_id": release_id}, bounds["max_metadata_bytes"])
+    scoped = source_regions is not None
     inputs = []
     views = []
     total_bytes = 0
@@ -978,13 +1112,13 @@ def inventory_uscode_source_coordinates(
         metadata = _source_coordinates_metadata(
             {key: value for key, value in document.items() if key != "text"}, bounds["max_metadata_bytes"])
         normalized = _clean(text)
-        if normalized:
+        if normalized and not scoped:
             # Count the existing _sentences delimiter before the legacy owner
             # allocates span rows. Segmentation and IDs still come from it.
             span_count += 1
             if span_count > bounds["max_spans"]:
                 raise USCodeSourceCoordinatesError("complete source span count exceeds bound")
-            for _ in re.finditer(r"(?<=[.!?])\s+", normalized):
+            for _ in _SOURCE_SENTENCE_DELIMITER.finditer(normalized):
                 span_count += 1
                 if span_count > bounds["max_spans"]:
                     raise USCodeSourceCoordinatesError("complete source span count exceeds bound")
@@ -1001,43 +1135,87 @@ def inventory_uscode_source_coordinates(
         })
         inputs.append({**metadata, "text": text})
         document_ordinal += bool(normalized)
-    legacy = inventory_uscode_documents(inputs, query=query, release_id=release_id)
-    release_id = legacy["release_id"]
+    grouped: dict[int, list[dict]] = {}
+    if scoped:
+        canonical_regions, regions_by_document = _source_region_selection(
+            source_regions, views, bounds["max_spans"]
+        )
+        scoped_documents, release_id = _uscode_inventory_inputs(inputs, release_id)
+    else:
+        legacy = inventory_uscode_documents(inputs, query=query, release_id=release_id)
+        release_id = legacy["release_id"]
+        if len(legacy["spans"]) != span_count:
+            raise USCodeSourceCoordinatesError("sentence inventory profile changed")
+        for span in legacy["spans"]:
+            grouped.setdefault(span["document_ordinal"], []).append(span)
     if len(release_id) + len(query) > bounds["max_metadata_bytes"]:
         raise USCodeSourceCoordinatesError("query and effective release_id byte bound exceeded")
     _source_coordinates_wire({"query": query, "release_id": release_id}, bounds["max_metadata_bytes"])
-    if len(legacy["spans"]) != span_count:
-        raise USCodeSourceCoordinatesError("sentence inventory profile changed")
-    grouped: dict[int, list[dict]] = {}
-    for span in legacy["spans"]:
-        grouped.setdefault(span["document_ordinal"], []).append(span)
+    if scoped:
+        release_sha256 = hashlib.sha256(release_id.encode("utf-8")).hexdigest()
     spans = []
-    if span_count:
+    replay_rows = []
+    if views:
         # The existing geometry helper retains requested boundaries only; it
         # makes no parent-custody claim and constructs no per-character array.
         from .legal_parent_text_views import _byte_positions
     for view in views:
-        selected = grouped.get(view["document_ordinal"], [])
-        if not selected:
-            continue
-        ranges = []
-        cursor = 0
-        for span in selected:
-            start = view["normalized_text"].find(span["text"], cursor)
-            if start < cursor:
-                raise USCodeSourceCoordinatesError("ordered normalized source occurrence differs")
-            cursor = start + len(span["text"])
-            ranges.append((start, cursor))
-        source_positions = _source_coordinates_boundaries(
-            view["source_text"], [position for pair in ranges for position in pair])
-        byte_positions = _byte_positions(view["source_text"], list(source_positions.values()))
-        for span, (start, end) in zip(selected, ranges):
-            source_start, source_end = source_positions[start], source_positions[end]
+        ordinal = view["input_document_ordinal"]
+        if scoped:
+            regions = regions_by_document.get(ordinal)
+            if regions is None:
+                continue
+            clips = []
+            for clip in _source_region_intersections(view["source_text"], regions):
+                if len(spans) + len(clips) >= bounds["max_spans"]:
+                    raise USCodeSourceCoordinatesError("clipped source span count exceeds bound")
+                clips.append(clip)
+            positions = [position for start, end in clips for position in (start, end)]
+            normalized_positions = _normalized_region_boundaries(view["source_text"], positions)
+            occurrences = [
+                (None, start, end, normalized_positions[start], normalized_positions[end])
+                for start, end in clips
+            ]
+            document = scoped_documents[view["document_ordinal"]]
+            identity = {
+                "schema": SOURCE_REGION_SPAN_ID_SCHEMA,
+                "release_sha256": release_sha256,
+                "input_document_ordinal": ordinal,
+                "source_document_sha256": view["source_text_sha256"],
+                "source_metadata_sha256": hashlib.sha256(_source_coordinates_wire(
+                    view["source_metadata"], bounds["max_metadata_bytes"]
+                )).hexdigest(),
+            }
+        else:
+            selected = grouped.get(view["document_ordinal"], [])
+            if not selected:
+                continue
+            source_ranges, ranges = _source_sentence_ranges(
+                view["source_text"], view["normalized_text"], (span["text"] for span in selected),
+            )
+            positions = [position for pair in source_ranges for position in pair]
+            occurrences = [
+                (span, source_start, source_end, start, end)
+                for span, (source_start, source_end), (start, end) in zip(selected, source_ranges, ranges)
+            ]
+        byte_positions = _byte_positions(view["source_text"], positions)
+        for span, source_start, source_end, start, end in occurrences:
             text = view["source_text"][source_start:source_end]
+            if scoped:
+                normalized = view["normalized_text"][start:end]
+                span_id = "uscode-region-span-" + hashlib.sha256(_source_coordinates_wire(
+                    {**identity, "source_char_start": source_start, "source_char_end": source_end},
+                    bounds["max_report_bytes"],
+                )).hexdigest()
+                span = _uncompiled_uscode_span(
+                    document, view["document_ordinal"], span_id, span_id, normalized,
+                    hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
+                )
             if _clean(text) != span["text"]:
                 raise USCodeSourceCoordinatesError("selected source does not reproduce the normalized span")
+            replay_rows.append(span)
             spans.append({
-                "input_document_ordinal": view["input_document_ordinal"],
+                "input_document_ordinal": ordinal,
                 "document_ordinal": view["document_ordinal"],
                 "source_document_sha256": view["source_text_sha256"],
                 "source_span_id": span["source_span_id"],
@@ -1051,9 +1229,10 @@ def inventory_uscode_source_coordinates(
                 "source_text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
             })
     report = {
-        "schema": SOURCE_COORDINATE_SCHEMA, "profile": SOURCE_COORDINATE_PROFILE,
+        "schema": SOURCE_REGION_COORDINATE_SCHEMA if scoped else SOURCE_COORDINATE_SCHEMA,
+        "profile": SOURCE_REGION_COORDINATE_PROFILE if scoped else SOURCE_COORDINATE_PROFILE,
         "query": query, "release_id": release_id, "limits": bounds,
-        "span_identity_schema": SCHEMA,
+        "span_identity_schema": SOURCE_REGION_SPAN_ID_SCHEMA if scoped else SCHEMA,
         "coordinate_origin": {
             "field": "text", "supplied_field": "exact decoded input mapping text",
             "characters": "Unicode code points; half-open",
@@ -1064,10 +1243,12 @@ def inventory_uscode_source_coordinates(
             "training_authorized", "training_gold_qualified", "formalized", "admitted"), False),
         "documents": views, "spans": spans,
     }
+    if scoped:
+        report["source_regions"] = canonical_regions
     report["source_coordinates_sha256"] = hashlib.sha256(
         _source_coordinates_wire(report, bounds["max_report_bytes"])).hexdigest()
     _source_coordinates_wire(report, bounds["max_report_bytes"])
-    return report
+    return report, replay_rows
 
 
 def validate_uscode_source_coordinates(
@@ -1080,15 +1261,42 @@ def validate_uscode_source_coordinates(
     limits: Mapping[str, int] | None = None,
 ) -> None:
     """Verify an independent full-report pin and replay every supplied document."""
+    replay_uscode_coordinate_spans(
+        report, documents, expected_report_sha256=expected_report_sha256,
+        query=query, release_id=release_id, limits=limits,
+    )
+
+
+def replay_uscode_coordinate_spans(
+    report: Mapping[str, Any],
+    documents: list[Mapping[str, Any]] | tuple[Mapping[str, Any], ...],
+    *,
+    expected_report_sha256: str,
+    query: str = "",
+    release_id: str = "",
+    limits: Mapping[str, int] | None = None,
+) -> list[dict]:
+    """Verify the exact report and return only its replayed inventory rows."""
     if (type(report) is not dict or type(expected_report_sha256) is not str
             or re.fullmatch(r"[0-9a-f]{64}", expected_report_sha256) is None
             or uscode_source_coordinates_sha256(report) != expected_report_sha256):
         raise USCodeSourceCoordinatesError("independent source-coordinate report pin differs")
-    expected = inventory_uscode_source_coordinates(
-        documents, query=query, release_id=release_id, limits=limits)
+    schema = report.get("schema")
+    if schema == SOURCE_REGION_COORDINATE_SCHEMA:
+        regions = report.get("source_regions")
+        if type(regions) is not list:
+            raise USCodeSourceCoordinatesError("explicit source regions required for coordinate v2")
+    elif schema == SOURCE_COORDINATE_SCHEMA:
+        regions = None
+    else:
+        raise USCodeSourceCoordinatesError("unknown source-coordinate report schema")
+    expected, rows = _inventory_uscode_source_coordinates(
+        documents, query=query, release_id=release_id, limits=limits, source_regions=regions
+    )
     maximum = expected["limits"]["max_report_bytes"]
     if _source_coordinates_wire(report, maximum) != _source_coordinates_wire(expected, maximum):
         raise USCodeSourceCoordinatesError("complete source-coordinate replay differs")
+    return rows
 
 
 def _occurrence_span_selectors(document, *, release_id, shard_sha256):
@@ -1627,15 +1835,6 @@ def materialize_local_uscode_train_spans(
         selectors, partitions=partitions, release=release, resolver=local, output_directory=output_directory)
 
 
-from ipfs_datasets_py.logic.autoformal import corpus_contracts as _joined_owner_contracts_v1
-
-_JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_guard_v1(
-    globals(), value_names=('SCHEMA', 'RETRIEVAL_METHOD', 'SOURCE_COORDINATE_SCHEMA', 'SOURCE_COORDINATE_PROFILE', 'SOURCE_COORDINATE_LIMITS'),
-    class_names=('USCodeSourceCoordinatesError',),
-    imported_function_names=('_sentences',),
-    alias_names=('Any', 'Callable', 'Iterable', 'Mapping', 'Sequence', '__builtins__', '__loader__', '__spec__', '_joined_owner_contracts_v1', '_sentences', 'census_ledger', 'hashlib', 'json', 're', 'tag_facets'))
-
-
 # A separate, fixed comparison source. The House publication explicitly
 # excludes PL 119-101. Its label must never be inferred from the Hub label.
 _HOUSE_COMPARISON_ARCHIVE = (
@@ -2139,3 +2338,17 @@ def review_uscode_retrieval(
     if review_children:
         lookup["child_review_profile"] = "uscode-isolated-child-review/v1"
     return {"source_comparison": review, "uslm_target_lookup": lookup}
+
+
+# The release gate snapshots this module's full function roster.
+from ipfs_datasets_py.logic.autoformal import corpus_contracts as _joined_owner_contracts_v1
+
+_JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_guard_v1(
+    globals(), value_names=(
+        'SCHEMA', 'RETRIEVAL_METHOD', 'SOURCE_COORDINATE_SCHEMA', 'SOURCE_COORDINATE_PROFILE',
+        'SOURCE_COORDINATE_LIMITS', 'SOURCE_REGION_COORDINATE_SCHEMA', 'SOURCE_REGION_COORDINATE_PROFILE',
+        'SOURCE_REGION_SPAN_ID_SCHEMA',
+    ),
+    class_names=('USCodeSourceCoordinatesError',),
+    imported_function_names=('_sentences',),
+    alias_names=('Any', 'Callable', 'Iterable', 'Mapping', 'Sequence', '_SOURCE_SENTENCE_DELIMITER', '__builtins__', '__loader__', '__spec__', '_joined_owner_contracts_v1', '_sentences', 'census_ledger', 'hashlib', 'json', 're', 'tag_facets'))

@@ -10,6 +10,12 @@ import re
 import struct
 
 
+LEGACY_FROZEN_PLAN_SCHEMA = "legal-decoder-comparison-frozen-plan/v1"
+FROZEN_PLAN_SCHEMA = "legal-decoder-comparison-frozen-plan/v2"
+GROUPED_SPLITS = ("development", "challenge")
+GROUP_FIELDS = ("family_group", "actor_action_group")
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -58,7 +64,8 @@ def validate_inputs(corpus, challenge_targets_path):
     require(corpus["label_origin"] == "authored_synthetic_not_legal_authority", "authored provenance required")
     require(corpus["independently_reviewed"] is False, "corpus misstates independent review")
     plan = _parse(_verified(corpus["frozen_plan"]))
-    require(plan["schema"] == "legal-decoder-comparison-frozen-plan/v1", "frozen plan schema differs")
+    require(plan["schema"] in (LEGACY_FROZEN_PLAN_SCHEMA, FROZEN_PLAN_SCHEMA), "frozen plan schema differs")
+    group_membership_bound = plan["schema"] == FROZEN_PLAN_SCHEMA
     sealed_bytes = _bytes(challenge_targets_path)
     sealed_ref = corpus["sealed_targets"]
     require(len(sealed_bytes) == sealed_ref["bytes"] and hashlib.sha256(sealed_bytes).hexdigest() == sealed_ref["sha256"],
@@ -67,6 +74,11 @@ def validate_inputs(corpus, challenge_targets_path):
     require({key: len(rows) for key, rows in splits.items()} == plan["split_counts"], "frozen split counts differ")
     plan_rows = {row["id"]: row for row in plan["rows"]}
     require(len(plan_rows) == len(plan["rows"]), "duplicate identities in frozen plan")
+    if group_membership_bound:
+        for split in GROUPED_SPLITS:
+            require([row["id"] for row in splits[split]] ==
+                    [row["id"] for row in plan["rows"] if row["split"] == split],
+                    "authored group row order differs from frozen plan")
     all_rows = {}
     source_seen, target_seen, groups = {}, {}, {}
     for split, rows in splits.items():
@@ -93,8 +105,12 @@ def validate_inputs(corpus, challenge_targets_path):
                         "normalized source or complete target overlaps partitions")
                 source_seen[normalized] = split
                 target_seen[target_sha] = split
-            if split in ("development", "challenge"):
-                for key in ("family_group", "actor_action_group"):
+            if split in GROUPED_SPLITS:
+                for key in GROUP_FIELDS:
+                    if group_membership_bound:
+                        label = row.get(key)
+                        require(type(label) is str and bool(label.strip()) and label == planned.get(key),
+                                "authored group membership differs from frozen plan")
                     group = (key, row[key])
                     require(group not in groups or groups[group] == split, "new family group crosses split")
                     groups[group] = split
@@ -158,4 +174,6 @@ def validate_inputs(corpus, challenge_targets_path):
             "frozen_plan_sha256": corpus["frozen_plan"]["sha256"],
             "sealed_targets_sha256": sealed_ref["sha256"], "sealed_targets_parsed": False,
             "source_vector_binding_verified": True, "canonical_target_hashes_verified": "visible targets only",
-            "training_only_vocabulary_verified": True, "semantic_qualification": False}
+            "training_only_vocabulary_verified": True,
+            "authored_group_membership_verified": group_membership_bound,
+            "semantic_qualification": False}

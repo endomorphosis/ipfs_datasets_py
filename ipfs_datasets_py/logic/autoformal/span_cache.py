@@ -220,11 +220,12 @@ def _coordinate_binding_key(span_id: str, source_sha256: str) -> str:
 
 def _coordinate_replay(report: Any, expected_report_sha256: str) -> tuple[dict, list[dict]]:
     """Replay stored supplied text, without asserting independently verified law."""
-    from .uscode_ingest import (SOURCE_COORDINATE_LIMITS, inventory_uscode_documents,
-                                validate_uscode_source_coordinates)
+    from .uscode_ingest import SOURCE_COORDINATE_LIMITS, replay_uscode_coordinate_spans
     _coordinate_pin(expected_report_sha256)
     fields = {"schema", "profile", "query", "release_id", "limits", "span_identity_schema",
               "coordinate_origin", "authority", "documents", "spans", "source_coordinates_sha256"}
+    if type(report) is dict and report.get("schema") == "uscode-source-coordinates/v2":
+        fields.add("source_regions")
     if (type(report) is not dict or set(report) != fields
             or type(report["documents"]) is not list or type(report["spans"]) is not list
             or type(report["query"]) is not str or type(report["release_id"]) is not str
@@ -239,11 +240,9 @@ def _coordinate_replay(report: Any, expected_report_sha256: str) -> tuple[dict, 
             raise SpanCacheError("source-coordinate report requires exact supplied document views")
         documents.append({**view["source_metadata"], "text": view["source_text"]})
     try:
-        validate_uscode_source_coordinates(report, documents,
+        spans = replay_uscode_coordinate_spans(report, documents,
             expected_report_sha256=expected_report_sha256, query=report["query"],
             release_id=report["release_id"], limits=report["limits"])
-        spans = inventory_uscode_documents(documents, query=report["query"],
-                                          release_id=report["release_id"])["spans"]
     except (ValueError, TypeError, KeyError) as error:
         raise SpanCacheError("persisted source-coordinate report replay differs") from error
     return report, spans
@@ -294,6 +293,23 @@ def validate_source_coordinate_rows(report, rows, *, expected_report_sha256: str
         seen.add(index)
         indices.append(index)
     return indices
+
+
+def prepare_source_coordinate_rows(report, *, expected_report_sha256: str) -> list[dict]:
+    """Project source-only rows for the existing paired export without opening a cache."""
+    pin = _coordinate_pin(expected_report_sha256)
+    frozen = _coordinate_load(_coordinate_wire(report, MAX_SOURCE_COORDINATE_REPORT_BYTES,
+        sort_keys=False).decode("utf-8"), MAX_SOURCE_COORDINATE_REPORT_BYTES)
+    frozen, spans = _coordinate_replay(frozen, pin)
+    if not 1 <= len(spans) <= MAX_BATCH:
+        raise SpanCacheError("bounded nonempty source-only span population required")
+    return [
+        {**{key: span[key] for key in ("source_span_id", "text", "legal_id")},
+         "source_provenance_json": _coordinate_wire(
+             _coordinate_reference(frozen, spans, pin, index),
+             MAX_SOURCE_COORDINATE_REFERENCE_BYTES).decode("utf-8")}
+        for index, span in enumerate(spans)
+    ]
 
 
 def write_fresh_source_coordinate_cache(path, report, documents, *, expected_report_sha256,

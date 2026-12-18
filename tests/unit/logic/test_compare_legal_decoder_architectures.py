@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import struct
+from types import SimpleNamespace
 
 import pytest
 
@@ -154,7 +155,7 @@ validator = importlib.util.module_from_spec(validator_spec)
 validator_spec.loader.exec_module(validator)
 
 
-def validation_case(tmp_path, monkeypatch):
+def validation_case(tmp_path, monkeypatch, *, group_plan=False, two_challenge=False):
     """A diagnostic receipt stub isolates the runner's binding checks."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_embedding_production as receipt_module
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec
@@ -164,6 +165,9 @@ def validation_case(tmp_path, monkeypatch):
     challenge = {"id": "new-challenge", "source_text": "The agency shall disclose the file.",
                  "canonical_ir": rule(object="the file"), "family_group": "new-family", "actor_action_group": "new-group"}
     rows = train + [challenge]
+    if two_challenge:
+        rows.append({**challenge, "id": "new-challenge-permission", "source_text": "The agency may disclose the file.",
+                     "canonical_ir": rule(modality="P", object="the file")})
     plan_rows, bindings, receipt_inputs, receipt_results, source_paths = [], [], [], [], {}
     splits = {key: [] for key in ("train", "tuning", "heldout", "regression", "development", "challenge", "oov")}
     def saved(name, payload, *, raw=False):
@@ -174,15 +178,18 @@ def validation_case(tmp_path, monkeypatch):
     receipt_ref = saved("receipt.json", b"diagnostic receipt stub", raw=True)
     for i, row in enumerate(rows):
         row = copy.deepcopy(row)
-        split = "challenge" if i == len(train) else "train"
+        split = "challenge" if i >= len(train) else "train"
         digest = hashlib.sha256(row["source_text"].encode()).hexdigest()
         row.update(source_sha256=digest, canonical_target_sha256=validator.canonical_digest(row["canonical_ir"]),
                    embedding=[0.] * 384)
         source_path = tmp_path / (str(i) + ".txt")
         source_path.write_text(row["source_text"])
         source_paths[digest] = str(source_path)
-        plan_rows.append({"id": row["id"], "split": split, "source_sha256": digest,
-                          "canonical_target_sha256": row["canonical_target_sha256"]})
+        planned = {"id": row["id"], "split": split, "source_sha256": digest,
+                   "canonical_target_sha256": row["canonical_target_sha256"]}
+        if group_plan and split == "challenge":
+            planned.update({field: row[field] for field in validator.GROUP_FIELDS})
+        plan_rows.append(planned)
         if split == "challenge":
             del row["canonical_ir"]
         splits[split].append(row)
@@ -192,7 +199,8 @@ def validation_case(tmp_path, monkeypatch):
             "source": {"artifact": {"sha256": digest, "bytes": len(row["source_text"].encode())}}})
         receipt_results.append({"input_id": str(i), "status": "embedded",
                                "vector": {"bits": struct.pack(">384f", *row["embedding"]).hex()}})
-    plan_ref = saved("plan.json", {"schema": "legal-decoder-comparison-frozen-plan/v1",
+    plan_ref = saved("plan.json", {"schema": (validator.FROZEN_PLAN_SCHEMA if group_plan else
+                                             validator.LEGACY_FROZEN_PLAN_SCHEMA),
         "split_counts": {key: len(value) for key, value in splits.items()}, "rows": plan_rows,
         "leakage_checks": {"frozen_codec_sha256": validator.canonical_digest(frozen_codec)}})
     # This content would fail JSON parsing, proving pre-training verification
@@ -222,6 +230,87 @@ def test_input_validator_checks_native_bindings_without_parsing_sealed_targets(t
     assert result["rows_verified"] == 73
     assert result["sealed_targets_parsed"] is False
     assert result["source_vector_binding_verified"] is True
+    assert result["authored_group_membership_verified"] is False
+
+
+def test_preparation_refuses_uncommitted_group_membership_before_projection(tmp_path, monkeypatch):
+    corpus, sealed, _ = validation_case(tmp_path, monkeypatch)
+    # Study labels can be corrected independently of source, target and vector
+    # identity. A current fit needs a freeze that actually fixes those labels.
+    corpus["splits"]["challenge"][0]["family_group"] = "alternative-authored-family"
+    path = tmp_path / "corpus.json"
+    path.write_text(json.dumps(corpus))
+    args = SimpleNamespace(corpus=path, challenge_targets=Path(sealed))
+
+    class UnusedLatentModule:
+        @property
+        def LatentFormulaDecoder(self):
+            pytest.fail("reached projection preparation with uncommitted authored groups")
+
+    with pytest.raises(ValueError, match="frozen authored group membership"):
+        comparison.preparation(args, tmp_path, None, None, None, UnusedLatentModule())
+
+
+def test_preparation_retains_frozen_group_membership_without_opening_targets(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.formalization.autoencoder import legal_384_package
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec
+
+    corpus, sealed, _ = validation_case(tmp_path, monkeypatch, group_plan=True, two_challenge=True)
+    path = tmp_path / "corpus.json"
+    path.write_text(json.dumps(corpus))
+    args = SimpleNamespace(corpus=path, challenge_targets=Path(sealed))
+    monkeypatch.setattr(legal_384_package, "_rows", lambda rows, _: rows)
+    package = SimpleNamespace(model=object(), _payload={"formula_checkpoint": {}, "core_binding": {},
+                                                         "embedding_contract": {}})
+    joint = SimpleNamespace(_core_binding=lambda _: {}, raw_projection=lambda _, sample: sample["embedding"])
+
+    class StubProjection:
+        def __init__(self, checkpoint, *, expected_binding):
+            pass
+
+        def project(self, rows):
+            return rows
+
+    training = [{key: row[key] for key in ("id", "source_text", "canonical_ir")}
+                for row in corpus["splits"]["train"]]
+    source = {"codec": legal_formula_codec.fit_codec(training)}
+    rows, _, _ = comparison.preparation(args, tmp_path, source, package, joint,
+                                         SimpleNamespace(LatentFormulaDecoder=StubProjection))
+    assert [row["id"] for row in rows["challenge"]] == ["new-challenge", "new-challenge-permission"]
+    for row in rows["challenge"]:
+        assert row["family_group"] == "new-family" and row["actor_action_group"] == "new-group"
+        assert "canonical_ir" not in row
+    evidence = json.loads((tmp_path / "input-validation.json").read_bytes())
+    assert evidence["authored_group_membership_verified"] is True
+    assert evidence["sealed_targets_parsed"] is False
+
+
+@pytest.mark.parametrize("field", ("family_group", "actor_action_group"))
+def test_input_validator_rejects_group_only_changes(tmp_path, monkeypatch, field):
+    corpus, sealed, _ = validation_case(tmp_path, monkeypatch, group_plan=True)
+    corpus["splits"]["challenge"][0][field] = "another-disjoint-group"
+    with pytest.raises(ValueError, match="group membership differs from frozen plan"):
+        validator.validate_inputs(corpus, sealed)
+
+
+def test_input_validator_rejects_missing_group_commitment_in_current_plan(tmp_path, monkeypatch):
+    corpus, sealed, _ = validation_case(tmp_path, monkeypatch, group_plan=True)
+    ref = corpus["frozen_plan"]
+    path = Path(ref["path"])
+    plan = json.loads(path.read_bytes())
+    del plan["rows"][-1]["family_group"]
+    raw = json.dumps(plan, sort_keys=True).encode()
+    path.write_bytes(raw)
+    ref.update(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    with pytest.raises(ValueError, match="group membership differs from frozen plan"):
+        validator.validate_inputs(corpus, sealed)
+
+
+def test_input_validator_rejects_authored_group_order_drift(tmp_path, monkeypatch):
+    corpus, sealed, _ = validation_case(tmp_path, monkeypatch, group_plan=True, two_challenge=True)
+    corpus["splits"]["challenge"].reverse()
+    with pytest.raises(ValueError, match="group row order differs from frozen plan"):
+        validator.validate_inputs(corpus, sealed)
 
 
 @pytest.mark.parametrize("mutation,reason", [

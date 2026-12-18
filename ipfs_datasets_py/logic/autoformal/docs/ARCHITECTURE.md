@@ -515,6 +515,13 @@ describes the selected format. Replay checks any decoded traces that
 are present, even when the format makes them optional. Agreement with a
 saved sequence cannot establish that the model actually generated it.
 
+Every current V2 row of the existing latent decoder baseline must
+carry its producer's projection ID, including abstentions and the
+zeroed and rotated controls. The summary reports this requirement as
+`latent_baseline_projection_id_required_and_verified`. Historical
+receipts can omit the ID. A present ID must always agree. Source and
+hybrid arms retain their own evidence contracts.
+
 These checks compare saved records. They cannot show what a historical
 training process read or rule out information encoded in source text.
 
@@ -612,6 +619,24 @@ and the prior report shape. Reproduction is exact for the selected
 runtime. A difference in numerical behavior can prevent replay. Learned
 projections, embedding provenance and semantic relevance need separate
 evidence.
+
+For learned scores, pass the exact V4 `joint_checkpoint` and
+`expected_joint_checkpoint_sha256` alongside the pinned eligibility
+evidence and current index. This explicitly selects CPU model replay.
+The caller remains responsible for model use and resource admission.
+The canonical retriever checks its original implementation paths,
+runtime, historical training masks and weights. The current index may
+have changed under the same representation profiles.
+
+Only the source vector and eligible TRAIN vectors enter the model.
+Each retrieved query must reproduce the top-k and tie order over the
+entire eligible matrix, every score, the temperature weights and the
+final float32 context. The optional `joint_projection_replay` record
+counts the queries and eligible pairs recomputed. Abstentions contribute
+zero forwards. A zero-step checkpoint can reproduce scores too.
+This check cannot authenticate past execution, regenerate embeddings,
+renew historical reviews or determine legal relevance. Omitting the
+checkpoint preserves the original reporting scope and loads no model.
 
 A canonical round trip can only complete L2 after successful L1 and T1
 results. Each failure must agree with the completed prefix and the first
@@ -717,12 +742,22 @@ interpretation, generator training permission or corpus admission.
 ## Preserve role order and clause boundaries
 
 For LIR-07 and LIR-23 the [typed compiler](../../legal_ir/canonical_compiler.py)
-uses projection revision v17. Ordered words distinguish an actor or
+uses projection revision v19. Ordered words distinguish an actor or
 object from a permutation with the same vocabulary. The flat profile
 declines coordinated participants and detected multiple predicates
 under one modal when it cannot preserve their roles. It can retain an
 exact institutional name or quoted document title. Approximate lexical
 matching elsewhere remains a heuristic.
+
+Projection v19 retains the earlier citation checks. It takes the verb
+and counted direct object from the complete action after separating
+recognized time qualifiers. For “file at least 2 reports within 10 days”,
+the vocabulary must express the verb and the full phrase “at least 2
+reports”. A plausible match such as “at most 2 reports” fails, as does a
+count added to a bare “reports”. The compiler reports
+`typed_deontic.unrepresented_cardinality` for a count it detects but
+cannot preserve. This bounded literal check leaves the interpretation of
+quantifiers and comparisons to a reviewed relational representation.
 
 A condition or exception must match a complete surface. Keep raw
 clause text when supplied. To split overlapping or compound clauses,

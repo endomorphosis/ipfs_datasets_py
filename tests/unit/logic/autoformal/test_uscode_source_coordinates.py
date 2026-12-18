@@ -1748,3 +1748,195 @@ def test_quote_fragments_recheck_original_intervals(quote_release, monkeypatch, 
     monkeypatch.setattr(UscodeQueryClient, "published_quotes", corrupt)
     with pytest.raises(ingest.USCodeSourceCoordinatesError, match="quote"):
         ingest.retrieve_uscode_quotes(["café ré"], **quote_release, locate_spans=True, locate_fragments=True)
+
+
+def test_source_regions_clip_legacy_sentences_to_exact_operative_coordinates():
+    prefix = " \t§ Heading before \n"
+    first = "Ω agency\tshall act."
+    second = "Café\u00a0may file"
+    text = prefix + first + "\r\n " + second + "\t Editorial notes follow.  "
+    documents = [document(""), document(text)]
+    stop = text.index(" Editorial")
+    regions = [{"input_document_ordinal": 1, "start_char": len(prefix) - 1, "end_char": stop}]
+
+    legacy = ingest.inventory_uscode_source_coordinates(documents)
+    assert [row["text"] for row in legacy["spans"]] == [
+        "§ Heading before Ω agency shall act.", "Café may file Editorial notes follow."
+    ]
+
+    report = ingest.inventory_uscode_source_coordinates(documents, source_regions=regions)
+    assert report["schema"] == "uscode-source-coordinates/v2"
+    assert report["profile"] == "source_regions_sentence_inventory/v1"
+    assert report["source_regions"] == regions
+    assert report["documents"] == legacy["documents"]
+    assert report["authority"] == legacy["authority"]
+    assert len(report["spans"]) == 2
+    assert {span["source_span_id"] for span in report["spans"]}.isdisjoint(
+        span["source_span_id"] for span in legacy["spans"]
+    )
+
+    normalized_document = report["documents"][1]["normalized_text"]
+    for span, exact, normalized in zip(
+        report["spans"], [first, second], ["Ω agency shall act.", "Café may file"]
+    ):
+        assert span["input_document_ordinal"] == 1
+        assert span["document_ordinal"] == 0
+        assert span["source_char_start"] == text.index(exact)
+        assert span["source_char_end"] == text.index(exact) + len(exact)
+        assert text.encode("utf-8")[
+            span["source_utf8_byte_start"]:span["source_utf8_byte_end"]
+        ].decode("utf-8") == exact
+        assert normalized_document[
+            span["normalized_char_start"]:span["normalized_char_end"]
+        ] == normalized
+        assert span["source_text"] == exact
+        assert span["text"] == normalized
+
+    assert validate(report, documents) is None
+    rows = ingest.replay_uscode_coordinate_spans(
+        report, documents, expected_report_sha256=ingest.uscode_source_coordinates_sha256(report)
+    )
+    assert [row["text"] for row in rows] == ["Ω agency shall act.", "Café may file"]
+    for row, span in zip(rows, report["spans"]):
+        assert row["source_span_id"] == row["id"] == span["source_span_id"]
+        assert row["span_text_sha256"] == span["span_text_sha256"]
+        assert row["legal_id"] == row["unit_id"] == "usc:10:1"
+    assert ingest.replay_uscode_coordinate_spans(
+        legacy, documents, expected_report_sha256=ingest.uscode_source_coordinates_sha256(legacy)
+    ) == ingest.inventory_uscode_documents(documents)["spans"]
+
+
+def test_disjoint_regions_can_split_one_sentence_without_positional_aliases():
+    documents = [document("ΩAlpha skipΩBeta")]
+    regions = [
+        {"input_document_ordinal": 0, "start_char": 1, "end_char": 6},
+        {"input_document_ordinal": 0, "start_char": 11, "end_char": 16},
+    ]
+    report = ingest.inventory_uscode_source_coordinates(documents, source_regions=regions)
+    assert [row["text"] for row in report["spans"]] == ["Alpha", "ΩBeta"]
+    assert len({row["source_span_id"] for row in report["spans"]}) == 2
+    assert validate(report, documents) is None
+
+    # The same occurrence has the same ID in a smaller selection.
+    later_only = ingest.inventory_uscode_source_coordinates(documents, source_regions=regions[1:])
+    assert later_only["spans"] == report["spans"][1:]
+
+    changed_documents = [document("ЖAlpha skipΩBeta")]
+    changed_report = ingest.inventory_uscode_source_coordinates(
+        changed_documents, source_regions=regions
+    )
+    assert [row["text"] for row in changed_report["spans"]] == ["Alpha", "ΩBeta"]
+    assert {row["source_span_id"] for row in report["spans"]}.isdisjoint(
+        row["source_span_id"] for row in changed_report["spans"]
+    )
+
+    # A self-seal and an updated external SHA are not enough to move a region
+    # while keeping the old occurrence, source text and identity.
+    shifted = deepcopy(report)
+    shifted["source_regions"][0]["start_char"] += 1
+    with pytest.raises(ingest.USCodeSourceCoordinatesError, match="replay differs"):
+        validate(reseal(shifted), documents)
+
+
+def test_regions_are_closed_ordered_disjoint_and_bounded():
+    documents = [document("Alpha   Beta")]
+    first = {"input_document_ordinal": 0, "start_char": 0, "end_char": 5}
+    second = {"input_document_ordinal": 0, "start_char": 5, "end_char": 12}
+    forbidden = [
+        [],
+        (first,),
+        [first, first],
+        [second, first],
+        [first, {**second, "start_char": 4}],
+        [{**first, "input_document_ordinal": False}],
+        [{**first, "input_document_ordinal": 1}],
+        [{**first, "end_char": 13}],
+        [{**first, "start_char": -1}],
+        [{**first, "end_char": 0}],
+        [{**first, "start_char": 5, "end_char": 8}],
+        [{**first, "source_span_id": "extra"}],
+    ]
+    for regions in forbidden:
+        with pytest.raises(ingest.USCodeSourceCoordinatesError):
+            ingest.inventory_uscode_source_coordinates(documents, source_regions=regions)
+    report = ingest.inventory_uscode_source_coordinates(documents, source_regions=[first, second])
+    assert [span["text"] for span in report["spans"]] == ["Alpha", "Beta"]
+    with pytest.raises(ingest.USCodeSourceCoordinatesError):
+        ingest.inventory_uscode_source_coordinates(
+            documents, source_regions=[first, second], limits={"max_spans": 1}
+        )
+    with pytest.raises(ingest.USCodeSourceCoordinatesError, match="clipped source span count"):
+        ingest.inventory_uscode_source_coordinates(
+            [document("Alpha. Beta gamma.")],
+            source_regions=[
+                {"input_document_ordinal": 0, "start_char": 0, "end_char": 11},
+                {"input_document_ordinal": 0, "start_char": 12, "end_char": 18},
+            ],
+            limits={"max_spans": 2},
+        )
+
+
+def test_scoped_span_cap_counts_only_clips_without_legacy_materialization(monkeypatch):
+    prefix = " \t§ Header.\r\nBefore!\u202f"
+    first = "ΩAlpha\u2003shall go"
+    gap = " \tEXCLUDE \u00a0"
+    second = "βCafé\u00a0may file."
+    tail = "\r\n\u2009"
+    text = prefix + first + gap + second + tail + "After? Other. \t"
+    documents = [
+        document("Skipped. Elsewhere!"),
+        document("\t\u00a0"),
+        document(text, score=0.125, release_point="fixture-rp"),
+    ]
+    second_start = len(prefix + first + gap)
+    regions = [
+        {"input_document_ordinal": 2, "start_char": len(prefix) - 1, "end_char": len(prefix + first) + 2},
+        {"input_document_ordinal": 2, "start_char": second_start - 2, "end_char": second_start + len(second + tail)},
+    ]
+    invocation = dict(query="scoped notice", release_id="fixture-release")
+    prior_limits = {"max_spans": 12, "max_report_bytes": 8192}
+    full = ingest.inventory_uscode_source_coordinates(documents, limits=prior_limits, **invocation)
+    assert len(full["spans"]) == 7
+    compatible = ingest.inventory_uscode_source_coordinates(
+        documents, source_regions=regions, limits=prior_limits, **invocation,
+    )
+    assert ingest.uscode_source_coordinates_sha256(compatible) == (
+        "2efe44de18680b1d2ff99545af2c150981f7abf9bed3b64595957ddc6c1a383a"
+    )
+
+    def forbidden_legacy_allocation(*args, **kwargs):
+        pytest.fail("scoped coordinates allocated legacy full-view sentences")
+
+    monkeypatch.setattr(ingest, "inventory_uscode_documents", forbidden_legacy_allocation)
+    monkeypatch.setattr(ingest, "_sentences", forbidden_legacy_allocation)
+    scoped_limits = {**prior_limits, "max_spans": 2}
+    scoped = ingest.inventory_uscode_source_coordinates(
+        documents, source_regions=regions, limits=scoped_limits, **invocation,
+    )
+    compatible["limits"]["max_spans"] = 2
+    assert scoped == reseal(compatible)
+    assert [row["source_text"] for row in scoped["spans"]] == [first, second]
+    assert [row["text"] for row in scoped["spans"]] == ["ΩAlpha shall go", "βCafé may file."]
+    assert [(row["normalized_char_start"], row["normalized_char_end"]) for row in scoped["spans"]] == [
+        (18, 33), (42, 57),
+    ]
+    assert [(row["source_char_start"], row["source_char_end"]) for row in scoped["spans"]] == [
+        (21, 36), (47, 62),
+    ]
+    assert [(row["source_utf8_byte_start"], row["source_utf8_byte_end"]) for row in scoped["spans"]] == [
+        (24, 42), (54, 72),
+    ]
+
+    rows = ingest.replay_uscode_coordinate_spans(
+        scoped, documents, expected_report_sha256=ingest.uscode_source_coordinates_sha256(scoped),
+        limits=scoped_limits, **invocation,
+    )
+    assert hashlib.sha256(
+        json.dumps(rows, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest() == "b66c1b5b069c652a18b1076a3091ff718d426b69910d05e8f21a838433917014"
+    with pytest.raises(ingest.USCodeSourceCoordinatesError, match="complete source span count"):
+        ingest.inventory_uscode_source_coordinates(documents, limits=scoped_limits, **invocation)
+    with pytest.raises(ingest.USCodeSourceCoordinatesError, match="complete source-coordinate byte bound"):
+        ingest.inventory_uscode_source_coordinates(
+            documents, source_regions=regions, limits={**scoped_limits, "max_report_bytes": 2048}, **invocation,
+        )

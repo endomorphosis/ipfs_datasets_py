@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from ipfs_datasets_py.logic.autoformal.uscode_ingest import (
     census_uscode_ledger,
     hub_sparse_graphrag_searcher,
@@ -14,6 +16,21 @@ from ipfs_datasets_py.logic.autoformal.uscode_ingest import (
     retrieve_uscode_hits,
     sparse_graphrag_searcher,
 )
+
+
+def test_joined_release_guard_checks_the_fully_initialized_ingest_owner(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts, legal_release_coordinator_v1, uscode_ingest,
+    )
+
+    legal_release_coordinator_v1._joined_release_guard()
+
+    def changed_review(*args, **kwargs):
+        raise AssertionError("the replacement must never execute")
+
+    monkeypatch.setattr(uscode_ingest, "review_uscode_retrieval", changed_review)
+    with pytest.raises(corpus_contracts.CorpusContractError, match="loaded-owner implementation binding differs"):
+        legal_release_coordinator_v1._joined_release_guard()
 
 
 def test_inventory_splits_retrieved_sections_and_does_not_compile() -> None:
