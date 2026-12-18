@@ -1368,6 +1368,144 @@ def test_retrieved_payloads_keep_unbound_bank_availability_separate_from_index_e
         assert report["semantic_relevance_metrics"] is report["legal_applicability_metrics"] is None
 
 
+@pytest.fixture(scope="module")
+def reviewed_training_separation_inputs():
+    import struct
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_joint_retrieval as retrieval
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_declarations as declarations
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as masks
+
+    handoff = masks.reviewed_mask_compile_v2(declarations.reviewed_pair_fixture_v2())
+    assert handoff["objective_positive_mask"] == [[True, True, False], [False, False, True]]
+    assert handoff["objective_permitted_negative_mask"] == [[False, False, True], [False, False, False]]
+    # Authored score grid: each negative outranks its reviewed positives.
+    # Larger UNKNOWN and analogy scores do not enter either direction.
+    # [[0.1, 0.2, 0.9], [100.0, 100.0, 0.4]] gives one source and two formal hits.
+    all_formal_recall = struct.unpack(">f", struct.pack(">f", 2 / 3))[0]
+    report = dict(
+        schema="legal-joint-retrieval-training/v2",
+        recall_scope="reviewed_training_grid_resubstitution_only",
+        heldout_evaluation_performed=False,
+        training_handoff_sha256=retrieval.checkpoint_digest(handoff),
+        handoff_content_sha256=handoff["content_sha256"],
+        source_rows=2, formal_rows=3, no_separation_signal=False,
+        unknown_pair_count=1, analogy_retrieval_only_pair_count=1,
+        training_source_positive_recall_at_1=0.5,
+        training_formal_positive_recall_at_1=all_formal_recall,
+    )
+    return report, handoff, retrieval.checkpoint_digest
+
+
+def test_saved_reviewed_training_recall_excludes_positive_only_anchors(reviewed_training_separation_inputs):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+
+    report, handoff, digest = reviewed_training_separation_inputs
+    result = owner.evaluate_reviewed_training_separation(report, handoff,
+        expected_training_report_sha256=digest(report), expected_training_handoff_sha256=digest(handoff))
+    assert result["directions"] == {
+        "source": {"anchor_count": 2, "separating_anchor_count": 1, "hits_at_1": 0, "recall_at_1": 0.0},
+        "formal": {"anchor_count": 3, "separating_anchor_count": 1, "hits_at_1": 0, "recall_at_1": 0.0},
+    }
+    assert result["heldout_evaluation_performed"] is result["model_executed"] is False
+
+
+@pytest.mark.parametrize("version", ("v3", "v4"))
+def test_reviewed_training_separation_replays_current_mask_domains(version):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_joint_retrieval import checkpoint_digest
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_declarations as declarations
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as masks
+
+    make_case = getattr(declarations, "reviewed_pair_fixture_" + version)
+    args, options = masks.reviewed_mask_arguments_v2(make_case())
+    compile_masks = getattr(masks.subject, "compile_reviewed_train_relation_masks_" + version)
+    handoff = compile_masks(*args, **options)
+    report = dict(
+        schema="legal-joint-retrieval-training/" + version,
+        recall_scope="reviewed_training_grid_resubstitution_only",
+        heldout_evaluation_performed=False, no_separation_signal=False,
+        training_handoff_sha256=checkpoint_digest(handoff),
+        handoff_content_sha256=handoff["content_sha256"],
+        source_rows=handoff["source_row_count"], formal_rows=handoff["formal_row_count"],
+        unknown_pair_count=handoff["unknown_pair_count"],
+        analogy_retrieval_only_pair_count=handoff["analogy_retrieval_only_pair_count"],
+        training_source_positive_recall_at_1=1.0, training_formal_positive_recall_at_1=1.0,
+    )
+    if version == "v4":
+        report.update(endpoint_admission_version="v3", context_set_sha256=handoff["context_set_sha256"])
+    result = owner.evaluate_reviewed_training_separation(report, handoff,
+        expected_training_report_sha256=checkpoint_digest(report),
+        expected_training_handoff_sha256=checkpoint_digest(handoff))
+    for direction in ("source", "formal"):
+        coverage = result["directions"][direction]
+        assert coverage["hits_at_1"] == coverage["separating_anchor_count"] > 0
+        assert coverage["recall_at_1"] == 1.0
+
+
+@pytest.mark.parametrize(("mask", "recall", "hits", "rate"), [
+    ([False, False], 1.0, 0, None),
+    ([False, True], 1.0, 1, 1.0),
+    ([True, True], 0.5, 1, 0.5),
+])
+def test_separating_anchor_recall_preserves_exact_integer_count(mask, recall, hits, rate):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+
+    assert owner._separating_anchor_recall_at_one(recall, mask) == {
+        "anchor_count": len(mask), "separating_anchor_count": sum(mask),
+        "hits_at_1": hits, "recall_at_1": rate,
+    }
+
+
+@pytest.mark.parametrize(("damage", "expected_error"), [
+    ("report-pin", "evidence pins differ"),
+    ("handoff-pin", "evidence pins differ"),
+    ("unpaired", "report and handoff differ"),
+    ("non-float32", "integer float32 hit fraction"),
+    ("negative-zero", "integer float32 hit fraction"),
+    ("fractional-hit", "integer float32 hit fraction"),
+    ("lost-positive-only-hit", "contradicts the positive-only anchors"),
+    ("uncovered-anchor", "positive coverage"),
+    ("overlapping-masks", "masks overlap"),
+    ("legacy-report", "supported reviewed training report required"),
+])
+def test_saved_reviewed_training_recall_refuses_unsupported_evidence(
+        reviewed_training_separation_inputs, damage, expected_error):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+
+    original_report, original_handoff, digest = reviewed_training_separation_inputs
+    report, handoff = deepcopy(original_report), deepcopy(original_handoff)
+    if damage == "unpaired":
+        report["training_handoff_sha256"] = "a" * 64
+    elif damage == "legacy-report":
+        report["schema"] = "legal-joint-retrieval-training/v1"
+    elif damage in ("non-float32", "negative-zero", "fractional-hit", "lost-positive-only-hit"):
+        report["training_formal_positive_recall_at_1"] = {
+            "non-float32": 2 / 3, "negative-zero": -0.0,
+            "fractional-hit": 0.5, "lost-positive-only-hit": 0.0,
+        }[damage]
+    elif damage in ("uncovered-anchor", "overlapping-masks"):
+        if damage == "uncovered-anchor":
+            handoff["objective_positive_mask"][1][2] = False
+        else:
+            handoff["objective_permitted_negative_mask"][0][0] = True
+        del handoff["content_sha256"]
+        handoff["content_sha256"] = admission.norm_content_adjudication_sha256(handoff)
+        report["training_handoff_sha256"] = digest(handoff)
+        report["handoff_content_sha256"] = handoff["content_sha256"]
+    report_pin = digest(report)
+    handoff_pin = digest(handoff)
+    if damage == "report-pin":
+        report["source_rows"] = 3
+    elif damage == "handoff-pin":
+        handoff["actual_fit_authorized"] = True
+
+    with pytest.raises(ValueError, match=expected_error):
+        owner.evaluate_reviewed_training_separation(report, handoff,
+            expected_training_report_sha256=report_pin, expected_training_handoff_sha256=handoff_pin)
+
+
 @pytest.mark.parametrize("missing", ("handoff", "digest"))
 def test_retrieved_payload_metrics_require_an_independent_index_handoff_pair(missing):
     owner, rankings, references, bank, options = _retrieved_payload_case()

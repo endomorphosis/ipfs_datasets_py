@@ -2715,6 +2715,103 @@ __all__ += ["COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA", "evaluate_complete_norm_payl
 
 
 
+def _separating_anchor_recall_at_one(recall, has_negative):
+    """Recover integer hits from the trainer's complete float32 mean."""
+    import struct
+
+    if type(recall) is not float or not 0 <= recall <= 1:
+        raise ValueError("reviewed training recall must be a float32 proportion")
+    anchor_count = len(has_negative)
+    total_hits = round(recall * anchor_count)
+    expected_recall = struct.unpack(">f", struct.pack(">f", total_hits / anchor_count))[0]
+    if struct.pack(">d", recall) != struct.pack(">d", expected_recall):
+        raise ValueError("reviewed training recall differs from an integer float32 hit fraction")
+    separating_count = sum(has_negative)
+    # The reviewed mask guarantees a positive at every anchor. Without any
+    # permitted negative, a masked top-one result is necessarily positive.
+    separating_hits = total_hits - (anchor_count - separating_count)
+    if not 0 <= separating_hits <= separating_count:
+        raise ValueError("reviewed training recall contradicts the positive-only anchors")
+    return {
+        "anchor_count": anchor_count,
+        "separating_anchor_count": separating_count,
+        "hits_at_1": separating_hits,
+        "recall_at_1": separating_hits / separating_count if separating_count else None,
+    }
+
+
+def evaluate_reviewed_training_separation(training_report, training_handoff, *,
+        expected_training_report_sha256, expected_training_handoff_sha256):
+    """Replay separating-anchor Recall@1 from independently pinned saved TRAIN data.
+
+    Both commitments use the retriever's canonical checkpoint JSON wire. The
+    handoff supplies the exact permitted relation masks. The reported recall
+    must match an integer float32 hit fraction on the complete mask. This
+    describes training resubstitution and never replays training or establishes
+    review authority, actual model behavior, or held-out performance.
+    """
+    from . import legal_joint_retrieval as retrieval
+
+    originals = [training_report, training_handoff]
+    frozen = _complete_norm_payload_copy(originals)
+    report, handoff = frozen
+    if type(report) is not dict or type(handoff) is not dict:
+        raise ValueError("complete saved reviewed training report and handoff required")
+    report_sha = retrieval.checkpoint_digest(report)
+    handoff_sha = retrieval.checkpoint_digest(handoff)
+    if (type(expected_training_report_sha256) is not str or report_sha != expected_training_report_sha256
+            or type(expected_training_handoff_sha256) is not str or handoff_sha != expected_training_handoff_sha256):
+        raise ValueError("independent reviewed training evidence pins differ")
+
+    schema = report.get("schema")
+    if schema not in ("legal-joint-retrieval-training/v2", "legal-joint-retrieval-training/v3",
+                      "legal-joint-retrieval-training/v4"):
+        raise ValueError("supported reviewed training report required")
+    version = schema.rsplit("/", 1)[1]
+    _, _, _, negative = retrieval._reviewed_arrays(handoff, _admission_version=version)
+    relation_counts = ("unknown_pair_count", "analogy_retrieval_only_pair_count")
+    if any(type(handoff.get(key)) is not int or handoff[key] < 0 for key in relation_counts):
+        raise ValueError("complete reviewed training relation counts required")
+    expected_fields = dict(
+        recall_scope="reviewed_training_grid_resubstitution_only",
+        heldout_evaluation_performed=False,
+        training_handoff_sha256=handoff_sha,
+        handoff_content_sha256=handoff["content_sha256"],
+        source_rows=len(negative),
+        formal_rows=len(negative[0]),
+        no_separation_signal=not any(any(row) for row in negative),
+        unknown_pair_count=handoff.get("unknown_pair_count"),
+        analogy_retrieval_only_pair_count=handoff.get("analogy_retrieval_only_pair_count"),
+    )
+    if version == "v4":
+        expected_fields.update(endpoint_admission_version="v3",
+                               context_set_sha256=handoff["context_set_sha256"])
+    if _complete_norm_payload_wire({key: report.get(key) for key in expected_fields}) != _complete_norm_payload_wire(
+            expected_fields):
+        raise ValueError("reviewed training report and handoff differ")
+    coverage = {
+        "source": [any(row) for row in negative],
+        "formal": [any(column) for column in zip(*negative, strict=True)],
+    }
+    by_direction = {
+        direction: _separating_anchor_recall_at_one(
+            report.get(f"training_{direction}_positive_recall_at_1"), mask)
+        for direction, mask in coverage.items()
+    }
+    if _complete_norm_payload_wire(_complete_norm_payload_copy(originals)) != _complete_norm_payload_wire(frozen):
+        raise ValueError("reviewed training diagnostic inputs changed during replay")
+    return dict(schema="reviewed-training-separating-anchor-recall/v1",
+                scope=report["recall_scope"],
+                training_report_sha256=report_sha,
+                training_handoff_sha256=handoff_sha,
+                directions=by_direction,
+                heldout_evaluation_performed=False,
+                model_executed=False)
+
+
+__all__ += ["evaluate_reviewed_training_separation"]
+
+
 def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidate_rows, *,
         expected_rankings_sha256, expected_reference_rows_sha256, expected_candidate_rows_sha256,
         ranking_depth, cutoffs=(1, 3), current_index_handoff=None,
