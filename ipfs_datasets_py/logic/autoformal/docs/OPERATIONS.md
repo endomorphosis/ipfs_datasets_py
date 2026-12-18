@@ -40,6 +40,11 @@ selected commit available in its configured repository until receipt.
 
 * Put each submodule on its own main first. Check that the parent
   records that exact child. Existing gitlinks must remain in the tree.
+  For a registered child the publisher reads the selected commit's
+  `.gitmodules`. Each changed link needs one matching path and one URL
+  for the configured child repository. A change to the registration alone
+  also requires a fresh child check. If a partial clone lacks the relevant
+  configuration blobs, restore those exact objects before retrying.
 * Use `[skip ci]` in each selected tip for local CI. Preview checks
   ancestry and links. The installed service also checks the skip marker
   before a new push. A preview creates no publication receipt.

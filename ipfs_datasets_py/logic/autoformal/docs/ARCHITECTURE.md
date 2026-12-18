@@ -413,11 +413,13 @@ stores. Either way the worker and coordinator must agree on both.
 For current reuse the authority configuration in the proved result must
 match the digest of the selected context. Validate and compare a single
 snapshot of the dependency revisions. The coverage projection uses
-`bound-v2-coherent-coverage/v9`. For each binding, the claim's reference
-IDs must contain every source of the selected obligation and all must
-resolve in the same artifact. A claim can also cite a governing definition
-in the artifact's source map. A reference to that definition alone cannot
-stand in for the clause being proved.
+`bound-v2-coherent-coverage/v10`. For each binding, the claim's reference
+IDs must include every source of the selected obligation and of the
+assumptions it cites. An assumption may come from another provision.
+An unused assumption imposes no such requirement. All references must
+resolve in the artifact's source map. A claim may cite an additional
+governing definition, but that citation alone cannot establish coverage
+of the clause being proved.
 
 A retained receipt can still be opened under its original identity.
 A missing or different configuration or a source mismatch prevents
@@ -1549,8 +1551,9 @@ receipt determines the actual executable and compiler version.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v9`.
-The claim must cover the selected obligation's sources within the artifact.
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v10`.
+The claim must cover the sources of the selected obligation and each
+premise it uses. All references must resolve in the same artifact.
 The result authority configuration digest must match the exact proof context.
 See [claim source checks](HANDOFF.md#check-the-sources-of-a-cached-legal-claim) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
 

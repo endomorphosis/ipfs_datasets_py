@@ -447,14 +447,17 @@ def _binding_authority_matches_context(
 def _claim_covers_obligation_sources(
     binding: Mapping[str, Any], artifact: FormalizationArtifact, obligation_id: str,
 ) -> bool:
-    """A claim can name additional context, but only from this artifact."""
+    """Cover the selected obligation and every premise it names, within this artifact."""
     refs = set(binding["claim"].get("source_refs", ()))
     if not refs or not refs.issubset(source.ref_id for source in artifact.source_map.sources):
         return False
-    return any(
-        item.obligation_id == obligation_id and refs.issuperset(item.source_refs)
-        for item in artifact.proof_obligations
-    )
+    selected = next((item for item in artifact.proof_obligations if item.obligation_id == obligation_id), None)
+    if selected is None or not refs.issuperset(selected.source_refs):
+        return False
+    # A premise can cite a different provision. Other assumptions kept on
+    # the artifact need not be inputs to this particular obligation.
+    premises = {item.assumption_id: item.source_refs for item in artifact.assumptions}
+    return all(key in premises and refs.issuperset(premises[key]) for key in selected.assumption_ids)
 
 
 def _validate_proof_binding(
@@ -507,7 +510,7 @@ def _validate_proof_binding(
     if not retain_archived_profile and not _claim_covers_obligation_sources(
         binding, artifact, receipt.obligation_id,
     ):
-        raise LegalProofIntegrityError("claim sources do not match the artifact and selected obligation")
+        raise LegalProofIntegrityError("claim sources do not match the artifact, selected obligation and its premises")
     for item in claim.obligations:
         if (item.obligation_id not in obligations
                 or _canonical_bytes(item.to_dict()) != _canonical_bytes(obligations[item.obligation_id].to_dict())):

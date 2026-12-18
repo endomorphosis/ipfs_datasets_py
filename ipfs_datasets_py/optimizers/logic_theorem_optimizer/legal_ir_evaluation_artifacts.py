@@ -1507,12 +1507,81 @@ def _reviewed_producer_measurement_scope():
             cost_per_correctly_accepted_formalization=None))
 
 
+def _check_saved_physical_corpus_handoff(evidence, admission, references):
+    """Check the saved receipt against the observed admission, without replaying law files."""
+    from hashlib import sha256
+
+    from ...logic.autoformal import corpus_contracts as contracts
+    from ...processors.legal_data.uscode_release_schema import validate_entry_cid
+    from ...utils.cid_utils import canonical_dag_json_bytes
+
+    message = "physical corpus handoff differs from the observed heldout admission"
+
+    def need(condition):
+        if not condition:
+            raise InvalidEvaluationArtifactError(message)
+
+    need(type(evidence) is dict and set(evidence) == {"receipt", "sha256"})
+    try:
+        receipt = contracts.validate_record(evidence["receipt"],
+            schema="legal-reviewed-corpus-evaluation-handoff/v1", fields=(
+                "request_sha256", "reviewed_corpus_graph", "bound_component_identity",
+                "bound_component_inputs_sha256", "admission_assessment_sha256", "admission_inputs_sha256",
+                "input_sha256s", "provenance_kind", "rows", "heldout_evaluation",
+                "reviewed_evaluation_gold_mask", "training_mask", "evaluation_executed",
+                "proof_authority", "corpus_admitted"))
+        contracts.require_sha256(receipt["request_sha256"], "physical corpus request SHA256")
+        contracts.require_sha256(receipt["bound_component_inputs_sha256"], "physical corpus source inputs SHA256")
+        graph = receipt["reviewed_corpus_graph"]
+        contracts.require_keys(graph, {"graph_sha256", "graph_cid", "current_review_observation_cid"},
+                               "physical corpus graph linkage")
+        contracts.require_sha256(graph["graph_sha256"], "physical corpus graph SHA256")
+        for field in ("graph_cid", "current_review_observation_cid"):
+            contracts.require_cid(graph[field], field, codecs=("dag-json",))
+    except ValueError as error:
+        raise InvalidEvaluationArtifactError(message) from error
+    need(sha256(canonical_dag_json_bytes(receipt)).hexdigest() == evidence["sha256"])
+    joined = ("bound_component_identity", "bound_component_inputs_sha256", "admission_assessment_sha256",
+              "admission_inputs_sha256", "input_sha256s", "provenance_kind", "heldout_evaluation")
+    need(canonical_dag_json_bytes({key: receipt[key] for key in joined})
+         == canonical_dag_json_bytes({key: admission.get(key) for key in joined}))
+    need(type(receipt["reviewed_evaluation_gold_mask"]) is int
+         and receipt["reviewed_evaluation_gold_mask"] == admission["evaluation_gold_mask"]
+         and type(receipt["training_mask"]) is int and receipt["training_mask"] == 0
+         and all(receipt[key] is False for key in ("evaluation_executed", "proof_authority", "corpus_admitted")))
+    observed = admission["rows"]
+    heldout_units = admission["heldout_evaluation"]["dependency_group"]["source_units"]
+    need(type(receipt["rows"]) is list
+         and len(receipt["rows"]) == len(observed) == len(heldout_units) == len(references))
+    identity = {"id", "source_text_sha256", "canonical_ir_sha256"}
+    fields = {"entry_cid", "record_sha256", "legal_id", "source_cid", "release_point", "manifest_sha256",
+              "parquet_path", "parquet_sha256", "repository_id", "revision", "unit_id", "source_version_cid",
+              "source_occurrence_cid", "document_revision"}
+    for row, expected, unit, reference in zip(receipt["rows"], observed, heldout_units, references, strict=True):
+        need(type(row) is dict and set(row) == identity | {"verified_corpus_row"}
+             and all(row[key] == expected.get(key) for key in identity))
+        physical = row["verified_corpus_row"]
+        need(type(physical) is dict and set(physical) == fields
+             and all(type(value) is str and bool(value) for value in physical.values())
+             and physical["unit_id"] == expected["unit_id"]
+             and physical["source_occurrence_cid"] == expected["occurrence_cid"]
+             and physical["source_version_cid"] == unit["source_version_cid"]
+             and physical["document_revision"] == reference["canonical_ir"]["source_binding"]["document_revision"])
+        try:
+            for key in ("record_sha256", "manifest_sha256", "parquet_sha256"):
+                contracts.require_sha256(physical[key], key)
+            for key in ("entry_cid", "source_cid"):
+                need(validate_entry_cid(physical[key], name=key) == physical[key])
+        except ValueError as error:
+            raise InvalidEvaluationArtifactError(message) from error
+
+
 def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_manifest,
         admission_inputs, exposure_records, compiler_commit, input_profile,
         checkpoint_declarations, permitted_context, retrieved_examples, producer,
         allow_heldout_evaluation=False, reviewed_training_context=None, context_policy_guard=None,
         typed_structure_profile=None, candidate_syntax_profile=None, known_candidate_inputs=None,
-        reviewed_training_context_profile=None, bound_component_inputs=None):
+        reviewed_training_context_profile=None, bound_component_inputs=None, physical_corpus_inputs=None):
     """Evaluate one opt-in validation callback against replayed reviewed targets.
 
     Default hparam_selection never relabels heldout/training use. Explicit
@@ -1548,7 +1617,12 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     source handoff and independent SHA256 with the context inputs.
     When supplied, bound_component_inputs is replayed by the existing consumer
     at every gate. Only its validated receipt and commitments are recorded.
-    The producer never receives the replay inputs.
+    The producer never receives the replay inputs. An optional physical corpus
+    handoff supplies canonical receipt bytes and their SHA256 along with the
+    exact V4 request, review selection, graph, and source input pins. The
+    coordinator replays that receipt before dispatch and after the last policy
+    check. The producer sees the same arguments, and the evaluation cache key
+    commits to the verified receipt.
     Stored artifacts are historical observations. Generic cache retrieval does
     not replay current admission: any later eligibility use requires another
     canonical reviewed-consumer validation against current review inputs.
@@ -1647,6 +1721,27 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
                 "explicit checkpoint identity and SHA256 declaration required")
     require(text(compiler_commit), "explicit compiler identity declaration required")
     admission_version = _reviewed_binding_version(binding)
+    require(physical_corpus_inputs is None or (allow_heldout_evaluation and admission_version == "v3"
+            and bound_component_inputs is not None), "physical corpus handoff requires source-bound V3 heldout evaluation")
+    physical_fields = ("request_raw", "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph",
+                       "expected_bound_component_inputs_sha256")
+
+    def capture_physical_inputs():
+        closed(physical_corpus_inputs, {*physical_fields, "handoff_raw", "expected_handoff_sha256"},
+               "physical corpus handoff inputs")
+        supplied = dict(physical_corpus_inputs)
+        require(all(type(supplied[key]) is bytes for key in ("request_raw", "handoff_raw"))
+                and all(type(supplied[key]) is str and re.fullmatch(r"[0-9a-f]{64}", supplied[key])
+                        for key in ("expected_request_sha256", "expected_handoff_sha256",
+                                    "expected_bound_component_inputs_sha256")),
+                "physical corpus receipt and request require exact bytes and SHA256 pins")
+        graph = supplied["expected_reviewed_corpus_graph"]
+        require(type(graph) is tuple and len(graph) == 2 and all(type(value) is str for value in graph),
+                "physical corpus handoff requires the independently selected graph")
+        supplied["current_review"] = snapshot(supplied["current_review"])
+        return supplied
+
+    selected_physical = capture_physical_inputs() if physical_corpus_inputs is not None else None
     binding_inputs = dict(split_manifest=split_manifest, admission_inputs=admission_inputs,
                          exposure_records=exposure_records, bound_component_inputs=bound_component_inputs,
                          _admission_version=admission_version)
@@ -1786,11 +1881,39 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     arguments = snapshot(arguments)
     output_holder = {}
 
+    def replay_physical_handoff(admission):
+        from ...logic.autoformal import corpus_contracts as contracts, legal_release_coordinator_v1 as release
+        from ...utils.cid_utils import canonical_dag_json_bytes
+
+        current_inputs = capture_physical_inputs()
+        require(all(current_inputs[key] == selected_physical[key]
+                    for key in selected_physical if key != "current_review")
+                and stable_digest(current_inputs["current_review"]) == stable_digest(selected_physical["current_review"]),
+                "physical corpus handoff inputs changed during producer evaluation")
+        inputs = selected_physical
+        try:
+            raw = inputs["handoff_raw"]
+            digest = inputs["expected_handoff_sha256"]
+            offered = contracts.load_record_bytes(raw, expected_sha256=digest)
+            evidence = {"sha256": digest, "receipt": offered}
+            _check_saved_physical_corpus_handoff(evidence, admission, row_copy)
+            require(canonical_dag_json_bytes(offered) == raw, "canonical physical corpus handoff bytes required")
+            current = release.prepare_reviewed_corpus_evaluation_handoff_v1(
+                **{name: inputs[name] for name in physical_fields}, bound_component_inputs=bound_component_inputs,
+                evaluation_binding=binding, evaluation_rows=rows, split_manifest=split_manifest,
+                admission_inputs=admission_inputs, exposure_records=exposure_records)
+            require(canonical_dag_json_bytes(current) == raw, "physical corpus handoff differs from current replay")
+        except ValueError as error:
+            raise InvalidEvaluationArtifactError("physical corpus handoff replay failed: " + str(error)) from error
+        return evidence
+
     def dispatch(consumed_rows):
         if allow_heldout_evaluation:
             require(admission_inputs.get("expected_reviews_sha256") == selected_review_set,
                     "signed heldout review set changed before the callback")
         require(stable_digest(snapshot(consumed_rows)) == stable_digest(row_copy), "consumed reference population differs")
+        if physical_corpus_inputs is not None:
+            output_holder["physical_corpus_handoff"] = replay_physical_handoff(before)
         offered = snapshot(arguments)
         started = time.monotonic()
         try:
@@ -1859,6 +1982,9 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
                 raise
             if policy_failure is not None:
                 raise policy_failure
+    if physical_corpus_inputs is not None:
+        require(replay_physical_handoff(after) == output_holder["physical_corpus_handoff"],
+                "physical corpus handoff changed during producer evaluation")
     outputs = snapshot(output_holder["outputs"])
     require(type(outputs) is list and len(outputs) == len(row_copy), "complete ordered producer population required")
     for row, output in zip(row_copy, outputs):
@@ -1892,6 +2018,8 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     if aggregate_rich:
         configuration.update(profile="reviewed-source-span-producer-heldout-aggregate-TRAIN/v4",
                              reviewed_training_context_profile=reviewed_training_context_profile)
+    if physical_corpus_inputs is not None:
+        configuration["physical_corpus_handoff"] = output_holder["physical_corpus_handoff"]
     if typed_report is not None:
         configuration["typed_structure_profile"] = typed_structure_profile
     if candidate_report is not None:
@@ -2367,6 +2495,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             fields.add("rich_training_context")
         if config.get("profile") == "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4":
             fields.add("reviewed_training_context_profile")
+        if "physical_corpus_handoff" in config:
+            fields.add("physical_corpus_handoff")
         require(set(config) == fields,
                 "closed rich TRAIN retention configuration required" if rich_profile
                 else "closed source-only retention configuration required")
@@ -2979,6 +3109,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                             for index, (observed, row, unit) in enumerate(zip(observed_rows, references,
                                                                            source_units, strict=True))),
                     "retention references differ from observed reviewed admission rows")
+            if "physical_corpus_handoff" in config:
+                _check_saved_physical_corpus_handoff(config["physical_corpus_handoff"], admission, references)
         require(payload.get("declared_compiler_identity") == artifact.key.compiler_commit
                 and artifact.key == LegalIREvaluationCacheKey.for_sample({"rows": references},
                     compiler_commit=artifact.key.compiler_commit,

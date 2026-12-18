@@ -2628,6 +2628,73 @@ def test_plain_actor_without_an_exclusion_keeps_the_prohibition():
     assert rule.action == "authenticate"
     assert rule.object == "orders"
 
+
+@pytest.mark.parametrize("suffix", [
+    "unless, in an emergency, the clerk objects",
+    "except, during emergency",
+    "except",
+])
+def test_punctuated_exception_cannot_disappear_during_reconstruction(suffix):
+    source = f"The agency must file notice {suffix}."
+    neighbor = "The clerk may retain record."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain"), objects=("notice", "record"),
+        qualifiers=("in_an_emergency", "during_emergency", "the_clerk_objects"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    for allow_partial in (False, True):
+        result = compiler.compile(_request(
+            source, vocabulary=vocabulary, allow_explicit_partial=allow_partial,
+        ))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert [issue.code for issue in result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_punctuated_exception",
+        ]
+    result = compiler.compile(_request(
+        f"{source} {neighbor}", vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("P", "clerk", "retain", "record"),)
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_punctuated_exception",
+    ]
+
+
+def test_opaque_punctuated_exception_cannot_be_rendered_as_an_unqualified_duty():
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    rule = CanonicalRule("O", "agency", "file", "notice_unless,_in_an_emergency,_the_clerk_objects")
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(CanonicalRoundTripIR((rule,)), "opaque-punctuated-exception"),
+    )
+    assert rendered.status is OperationStatus.ABSTAINED
+    assert rendered.text is None
+    assert rendered.error.details == {"facet": "object", "delimiter": "unless"}
+
+
+@pytest.mark.parametrize(("object_atom", "exception"), [
+    ("notice", "in_an_emergency"),
+    ('"sample_unless,_in_an_emergency"', None),
+])
+def test_punctuated_exception_roundtrip_guard_preserves_explicit_qualifiers_and_quoted_titles(
+        object_atom, exception):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    exceptions = (exception,) if exception else ()
+    rule = CanonicalRule("O", "agency", "file", object_atom, exceptions=exceptions)
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(CanonicalRoundTripIR((rule,)), "punctuated-exception-controls"),
+    )
+    assert rendered.status is OperationStatus.SUCCESS
+    result = TypedDeonticCanonicalCompiler().compile(_request(rendered.text, vocabulary=_vocabulary(
+        actors=("agency",), actions=("file",), objects=(object_atom,), qualifiers=exceptions,
+    )))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (rule,)
+    assert not result.unsupported_semantics
+
+
 @pytest.mark.parametrize("source", [
     "If the applicant may appeal, no officer other than the Director shall sign orders.",
     "No officer other than the Director is authorized to sign orders.",

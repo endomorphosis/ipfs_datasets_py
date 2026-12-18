@@ -576,6 +576,8 @@ def _bound_fixture(*, extra_obligation: bool = False,
                    reuse_context_overrides: dict[str, Any] | None = None,
                    claim_refs: tuple[str, ...] | None = None,
                    obligation_refs: tuple[str, ...] | None = None,
+                   more_premises: tuple[Assumption, ...] = (),
+                   unused_premises: tuple[Assumption, ...] = (),
                    retained_wire: bool = False,
                    artifact: FormalizationArtifact | None = None):
     if sample is None:
@@ -584,13 +586,15 @@ def _bound_fixture(*, extra_obligation: bool = False,
         artifact = _legal_artifact(sample)
     source_ref = artifact.source_map.sources[0].ref_id
     assumption = Assumption("assumption:fictional-premise", "An explicitly fictional premise.", source_refs=(source_ref,))
-    obligation = ProofObligation(obligation_id, "True", assumption_ids=(assumption.assumption_id,),
+    selected_premises = (assumption, *more_premises)
+    obligation = ProofObligation(obligation_id, "True",
+                                 assumption_ids=tuple(item.assumption_id for item in selected_premises),
                                  logic_family="lean4", metadata={"fixture_only": True},
                                  source_refs=(source_ref,) if obligation_refs is None else obligation_refs)
     obligations = (obligation,)
     if extra_obligation:
         obligations += (replace(obligation, obligation_id="obligation:unproved-second"),)
-    artifact = replace(artifact, assumptions=(assumption,), proof_obligations=obligations)
+    artifact = replace(artifact, assumptions=(*selected_premises, *unused_premises), proof_obligations=obligations)
     toolchain = _fictional_cache_toolchain()
     policy = toolchain.metadata["axiom_policy_digest"]
     if native_resource_profile is not None:
@@ -648,6 +652,7 @@ def _bound_fixture(*, extra_obligation: bool = False,
 @pytest.mark.parametrize("selection", [
     "selected", "with-context", "foreign-only", "foreign-extra", "context-only", "missing",
     "two-sources", "partial",
+    "own-premise", "missing-premise", "two-premises", "partial-premise", "unused-premise",
 ])
 def test_bound_claim_source_references_follow_the_selected_obligation(tmp_path, entry, selection):
     """Reissue the entire fictional chain. No stale digest explains a refusal."""
@@ -667,16 +672,37 @@ def test_bound_claim_source_references_follow_the_selected_obligation(tmp_path, 
         "missing": (),
         "two-sources": (other.ref_id, selected.ref_id),
         "partial": (selected.ref_id,),
+        "own-premise": (other.ref_id, selected.ref_id),
+        "missing-premise": (other.ref_id,),
+        "two-premises": (other.ref_id, selected.ref_id),
+        "partial-premise": (selected.ref_id,),
+        "unused-premise": (selected.ref_id,),
     }[selection]
     required = (selected.ref_id, other.ref_id) if selection in {"two-sources", "partial"} else (selected.ref_id,)
+    if selection in {"own-premise", "missing-premise"}:
+        required = (other.ref_id,)
+    shared_premise = Assumption("assumption:scope", "A fictional scope premise.",
+                                source_refs=(selected.ref_id, other.ref_id))
+    used = selection in {"two-premises", "partial-premise"}
     artifact, receipt, binding, context = _bound_fixture(
-        sample=sample, artifact=artifact, claim_refs=refs, obligation_refs=required, retained_wire=True)
+        sample=sample, artifact=artifact, claim_refs=refs, obligation_refs=required, retained_wire=True,
+        more_premises=(shared_premise,) if used else (),
+        unused_premises=(shared_premise,) if selection == "unused-premise" else (),
+    )
     claim = IRClaim.from_dict(binding["claim"])
     assert claim.source_refs == refs
     assert claim.obligations[0].source_refs == required
     assert claim.digest == receipt.claim_digest == binding["request"]["claim_digest"]
     assert claim.metadata["artifact_digest"] == artifact.digest
-    supported = selection in {"selected", "with-context", "two-sources"}
+    if selection in {"own-premise", "missing-premise"}:
+        assert claim.assumptions[0].source_refs == (selected.ref_id,)
+        assert claim.assumptions[0].assumption_id in claim.obligations[0].assumption_ids
+    if used or selection == "unused-premise":
+        assert shared_premise in claim.assumptions
+        assert (shared_premise.assumption_id in claim.obligations[0].assumption_ids) is used
+    supported = selection in {
+        "selected", "with-context", "two-sources", "own-premise", "two-premises", "unused-premise",
+    }
     if entry == "issue":
         kwargs = {key: binding[key] for key in ("claim", "request", "attempt", "result", "context")}
         if supported:
@@ -1658,6 +1684,7 @@ def test_artifact_coverage_requires_one_proof_context(variant, projection):
     ("bound-v2-coherent-coverage/v6", True),
     ("bound-v2-coherent-coverage/v7", True),
     ("bound-v2-coherent-coverage/v8", True),
+    ("bound-v2-coherent-coverage/v9", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (

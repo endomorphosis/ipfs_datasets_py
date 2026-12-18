@@ -38,6 +38,7 @@ _POST_MODAL_ONLY = re.compile(r"\s+only(?=\s)", re.IGNORECASE)
 _POST_MODAL_DEEMED = re.compile(r"\s+(?:not\s+)?be\s+deemed\b", re.IGNORECASE)
 _CONDITION_HEAD_PATTERN = re.compile(rf"{_CONDITION_HEAD}\b", re.IGNORECASE)
 _ALTERNATIVE_CLAUSE = re.compile(r"\bwhether\s+or\s+not\b", re.IGNORECASE)
+_PUNCTUATED_EXCEPTION_HEAD = re.compile(r"\b(?:unless|except)(?=[,;:.!?]|\s*\Z)", re.IGNORECASE)
 _CLAUSE_BOUNDARY = re.compile(r"[,;]")
 _DEONTIC_CUE = re.compile(
     r"\b(?:shall|mustn['’]t|must|shouldn['’]t|should|needn['’]t|need\s+not|ought\s+to"
@@ -115,6 +116,13 @@ def _opaque_quoted_view(source: str) -> str:
         return source
     quoted = _quoted_mask(source, include_unclosed=False)
     return "".join("\ufffc" if inside else char for char, inside in zip(source, quoted))
+
+
+def punctuated_exception_head_spans(source: str) -> tuple[tuple[int, int], ...]:
+    """Locate unquoted exception heads followed by punctuation or missing a body."""
+    if _PUNCTUATED_EXCEPTION_HEAD.search(source) is None:
+        return ()
+    return tuple(match.span() for match in _PUNCTUATED_EXCEPTION_HEAD.finditer(_opaque_quoted_view(source)))
 
 
 SPELLED_SMALL_NUMBER = (

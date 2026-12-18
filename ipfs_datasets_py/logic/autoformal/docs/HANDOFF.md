@@ -1,5 +1,30 @@
 # Current handoff
 
+## Replay physical corpus evidence in held-out scoring
+
+The reviewed evaluator can bind a physical V4 handoff to the exact review
+selection and held-out component. It replays the request before the
+producer call and after the final policy check. The producer still
+receives only the selected source text and permitted context. The
+verified receipt forms part of the evaluation cache key.
+
+Saved retention comparisons validate the receipt's typed review and row
+commitments and require both panels to use the same physical evidence.
+The fixture uses fictional signed reviews, real Parquet rows and
+authored outputs. Title 10 admission and measured model quality remain
+pending.
+
+
+## Check the committed child repository during outbox publication
+
+The [existing outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
+compares the selected parent registration with the configured child
+origin. Previously a parent could pass the child tip check even when
+its committed URL selected a different repository. The publisher checks
+both link and registration changes, including a URL change with the same
+commit. Tests use local bare remotes and alter the working copy after
+selection. Immutable backup refs retain their separate recovery rules.
+
 ## Bind held-out corpus rows and preservation-index replay
 
 Physical V4 now has a separate receipt for a complete held-out evaluation
@@ -19,18 +44,32 @@ retained engineering observations in FOL and TDFOL.
 ## Check the sources of a cached legal claim
 
 For LIR-14 and LIR-15, each new legal proof binding must name every
-source of its selected obligation in the claim. Extra context must come
-from the same artifact's source map. The same rule applies to exact
+source of its selected obligation and every source of a premise the
+obligation cites. Extra context must come from the same artifact's
+source map. The same rule applies to exact
 receipt reuse, live coverage and migration. Retain the original record
 for inspection if its references are missing or inconsistent.
+
+A fictional claim omitted the second provision cited by a required
+premise. Even with the assumption itself intact, the incomplete claim
+previously earned credit when issued, reopened, projected into the
+proof store or migrated. The fix covers all four paths and leaves
+unrelated assumptions optional. Rebuild current coverage from the
+record under `bound-v2-coherent-coverage/v10`. Keep prior summaries
+under their original keys. The Lean verifier profile is unchanged.
+
+Eight incomplete claims and two version checks failed before this
+change. All 66 focused checks and all 1,414 cases in the broader
+software selection passed. The broader selection includes the focused
+checks and excludes nine installed Lean cases and one managed SQL case.
+The first fixture preflight stopped before testing. Restoring the 11
+tracked fixture files allowed the original failures to be measured.
 
 A fictional obligation depended on two sources. A claim that named
 only one still earned proof credit after the entire chain was reissued.
 Another claim named a source outside the artifact. The selected baseline
 had 20 source failures and two checks for retiring the old aggregate.
-The new coverage version is `bound-v2-coherent-coverage/v9`. Regenerate
-coverage from the underlying record. Keep prior summaries under their
-original keys.
+That earlier check introduced `bound-v2-coherent-coverage/v9`.
 
 The software selection passed 1,392 cases after restoring 11 tracked
 fixture files. An earlier run had 20 failures from the missing files
@@ -1826,6 +1865,21 @@ norms, profile and history substitutions, the original unmodified
 nonmodal profiles and a synthetic build packet. The software replay
 gave no proof receipt, no live authentication and zero masks. Installed
 execution and legal review remain unqualified for this new path.
+
+The physical Native-side validator now recomputes closing commitments
+directly from the caller inputs, working review inputs, and both project
+envelopes. Opening validation still takes detached copies. Both paths
+share the type-separated SHA-256 framing and the same structure and byte
+bounds. Large evidence bytes go straight into the hash after their length
+prefix. This preserves the original commitment for stored evidence.
+
+On one retained 11.8 MB fictional payload, median CPU time fell from
+0.200 to 0.159 seconds for a closing commitment and from 0.160 to 0.130
+seconds for a parent review fingerprint. The 153 distinct review cases
+passed across two invocations after restoring the tracked documentary
+fixture for the ten cases that needed it. This measures review
+commitments only. Managed Lean capture and detached replay have separate
+qualification.
 
 ### Preserve the assumptions of a definition inside a permission
 
@@ -11733,3 +11787,13 @@ matching typed deadline. Unresolved and approximate tails refuse the
 clipped rule. Explicit partial mode can keep a neighboring independent
 rule and records the refusal. Three baseline cases lost the deadline;
 the qualified local branch passed 1,132 checks.
+
+### Keep unresolved exception clauses out of unconditional rules
+
+The controlled compiler now withholds an action when its remaining
+unquoted text starts with a punctuated or bodyless `unless` or `except`.
+The source-withheld decompiler also refuses an opaque predicate that
+would hide the same exception. Complete supported exceptions and quoted
+labels keep their existing round trip. Explicit partial mode can keep
+a separate complete rule. Four baseline cases lost an exception, and
+1,138 local software cases passed after the fix.
