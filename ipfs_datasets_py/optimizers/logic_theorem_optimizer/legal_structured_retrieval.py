@@ -446,19 +446,20 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                               "ir_artifact_id")
     identities.update(unit[field] for unit in group["source_units"] for field in source_identity_fields)
     targets = set()
-    typed_targets = {}
+    typed_targets = set()
     for row in reference_rows:
         canonical_ir = row["canonical_ir"]
         expression = canonical_ir["typed_expression"]
         targets.update((bound._guard(canonical_ir).sha256, bound._guard(expression).sha256))
         if type(expression) is dict and "content_digest" in expression:
-            expression_id = expression.get("expression_id")
-            if type(expression_id) is str and type(expression["content_digest"]) is str:
-                typed_targets.setdefault(expression_id, set()).add(expression["content_digest"])
+            if type(expression["content_digest"]) is str:
+                # The typed reader hashes its identity fields, while the
+                # transport below also includes annotations and metadata.
+                typed_targets.add(expression["content_digest"])
             # The digest-omitted decoder codec can recover this one computed field.
             model_expression = {key: child for key, child in expression.items() if key != "content_digest"}
             targets.add(bound._guard(model_expression).sha256)
-    digests = targets | {group["declaration_sha256"], group["dependency_manifest_sha256"],
+    digests = targets | typed_targets | {group["declaration_sha256"], group["dependency_manifest_sha256"],
                          heldout_evaluation["dependency_group_sha256"]}
     digests.update(artifact["artifact_sha256"] for artifact in group["dependencies"])
     digests.update(pin["sha256"] for pin in group["legal_dependency_pins"] if pin["sha256"] is not None)
@@ -479,6 +480,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     opening = re.compile(r'"|\{(?=\s*")|\[(?=\s*(?:[\[{"]|(?:true|false|null|[-+0-9.eE]+)\s*[,\]]))')
     object_start = re.compile(r'\{\s*"\Z')
     quoted_start = re.compile(r'"\s*[\[{\\]')
+    digest_literal = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
     reference_initials = set("0123456789abcdefABCDEFSs")
     reference_initials.update(identity[0] for identity in identities if identity)
     # Each character can occupy at most two JSON Unicode escapes.
@@ -544,23 +546,27 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         if type(item) is str:
             reject_reference(item)
             screen_text(item, depth)
+            # A source annotation may name an answer by digest outside JSON.
+            if len(item) >= 64:
+                for literal in digest_literal.finditer(item):
+                    reject_reference(literal.group())
         elif type(item) in (dict, list):
             _require(bound._guard(item).sha256 not in targets, "query target subtree in rich producer context")
-            if type(item) is dict:
-                expression_id = item.get("expression_id")
-                if (type(expression_id) is str and expression_id in typed_targets
-                        and type(item.get("root")) is dict and type(item.get("signature")) is dict):
-                    # Match the existing typed reader, which can reconstruct
-                    # the exact target even if the serialized object has notes.
-                    remaining -= len(bound._preflight(item))
-                    _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
-                    try:
-                        decoded = TypedExpression.from_dict(item)
-                    except (TypeError, ValueError):
-                        pass
-                    else:
-                        _require(decoded.content_digest not in typed_targets[expression_id],
-                                 "query target subtree in rich producer context")
+            if (type(item) is dict and typed_targets and "expression_id" in item
+                    and type(item.get("root")) is dict and type(item.get("signature")) is dict):
+                # Decode through the typed reader before comparing identities.
+                # Scalar IDs can normalize to text. A substituted digest cannot
+                # hide an answer recoverable by dropping that computed field.
+                remaining -= len(bound._preflight(item))
+                _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
+                encoded = {key: child for key, child in item.items() if key != "content_digest"}
+                try:
+                    decoded = TypedExpression.from_dict(encoded)
+                except (TypeError, ValueError):
+                    pass
+                else:
+                    _require(decoded.content_digest not in typed_targets,
+                             "query target subtree in rich producer context")
             for child in (*item.keys(), *item.values()) if type(item) is dict else item:
                 screen(child, depth + 1)
 

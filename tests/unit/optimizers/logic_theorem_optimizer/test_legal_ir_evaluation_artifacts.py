@@ -6116,6 +6116,7 @@ def test_reviewed_source_only_retention_keeps_returned_all_error_outputs():
     "typed-expression", "full-canonical-ir", "nested-expression", "annotated-expression",
     "digest-omitted-expression", "unrelated-digest-omitted-expression", "unrelated-json",
     "annotated-envelope", "annotated-root", "unrelated-annotated-envelope",
+    "typed-content-digest", "embedded-digest", "wrong-digest", "unrelated-digest",
 ])
 def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, encoding):
     import json
@@ -6123,7 +6124,17 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
 
     _, original, populations, _, _ = _rich_v3_heldout_case()
     reference = original["rows"][2]["canonical_ir"]
-    if encoding == "full-canonical-ir":
+    if encoding == "typed-content-digest":
+        payload = reference["typed_expression"]["content_digest"]
+    elif encoding in ("embedded-digest", "unrelated-digest"):
+        source = (populations["train"][2]["canonical_ir"] if encoding == "unrelated-digest" else reference)
+        payload = "Example [sha256:" + source["typed_expression"]["content_digest"].upper() + "]"
+    elif encoding == "wrong-digest":
+        payload = dict(reference["typed_expression"], content_digest="0" * 64)
+        # The entire held-out answer is still recoverable via the normal reader.
+        without = {k: v for k, v in payload.items() if k != "content_digest"}
+        assert mixed.ast.TypedExpression.from_dict(without).to_dict() == reference["typed_expression"]
+    elif encoding == "full-canonical-ir":
         payload = reference
     elif encoding == "nested-expression":
         payload = {"authored_context": [reference["typed_expression"]]}
@@ -6170,7 +6181,8 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
                        for entry in row["context"]["retrieved"]) for row in arguments)
         return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
 
-    if encoding in ("unrelated-json", "unrelated-digest-omitted-expression", "unrelated-annotated-envelope"):
+    if encoding in ("unrelated-json", "unrelated-digest-omitted-expression",
+                    "unrelated-annotated-envelope", "unrelated-digest"):
         _, options, _, _, _ = _rich_v3_heldout_case()
         result = _producer_evaluate(options, producer)
         assert len(calls) == 1
@@ -6243,7 +6255,8 @@ def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards(reviewed_rich_JSO
     assert context == before
 
 
-@pytest.mark.parametrize("encoding", ["direct", "nested", "annotated", "digest-omitted-expression", "unrelated"])
+@pytest.mark.parametrize("encoding", ["direct", "nested", "annotated", "digest-omitted-expression",
+                                      "wrong-digest", "embedded-digest", "unrelated"])
 def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_scoring(
         reviewed_aggregate_rich_retention_artifacts, monkeypatch, encoding):
     import json
@@ -6253,7 +6266,11 @@ def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_sco
     target = deepcopy(fixture["rows"][2]["canonical_ir"]["typed_expression"])
     if encoding == "digest-omitted-expression":
         del target["content_digest"]
+    elif encoding == "wrong-digest":
+        target["content_digest"] = "f" * 64
     text = json.dumps(target, sort_keys=True, indent=2)
+    if encoding == "embedded-digest":
+        text = "Retained target SHA256:" + target["content_digest"].upper() + " for comparison."
     if encoding == "nested":
         text = json.dumps({"source_notes": [text]})
     elif encoding == "annotated":
@@ -6289,7 +6306,36 @@ def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_sco
     monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", unexpected_score)
     with pytest.raises(ValueError, match="frozen heldout boundary") as exc:
         _compare_reviewed_retention(*panels)
-    assert "query target subtree" in str(exc.value.__cause__)
+    label = "heldout reference identity" if encoding == "embedded-digest" else "query target subtree"
+    assert label in str(exc.value.__cause__)
+
+
+@pytest.mark.parametrize("value", [42, 3.125, True])
+@pytest.mark.parametrize("encoding", ["decoded", "annotation", "different-id"])
+def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards_for_scalar_ids(
+        reviewed_rich_JSON_screen_inputs, value, encoding):
+    import json
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    heldout, rows = reviewed_rich_JSON_screen_inputs
+    references = deepcopy(rows)
+    ir = references[-1]["canonical_ir"]
+    omitted = dict(ir["typed_expression"], expression_id=str(value))
+    del omitted["content_digest"]
+    target = ir["typed_expression"] = TypedExpression.from_dict(omitted).to_dict()
+    payload = dict(omitted, expression_id=43 if encoding == "different-id" else value)
+    assert (TypedExpression.from_dict(payload).to_dict() == target) is (encoding != "different-id")
+    context = {"note": json.dumps(payload) if encoding == "annotation" else payload}
+    original = deepcopy(context)
+    if encoding == "different-id":
+        structured._screen_reviewed_heldout_context(context,
+            heldout_evaluation=heldout, reference_rows=references)
+    else:
+        with pytest.raises(ValueError, match="query target subtree"):
+            structured._screen_reviewed_heldout_context(context,
+                heldout_evaluation=heldout, reference_rows=references)
+    assert context == original
 
 
 @pytest.mark.parametrize("wrapper, refused", [

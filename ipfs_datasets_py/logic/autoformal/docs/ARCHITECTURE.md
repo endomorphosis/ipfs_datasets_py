@@ -710,6 +710,17 @@ complete replay inputs and their independently selected digest together.
 The existing admission checks run outside the prediction callback. Never
 send the held-out reference to that callback.
 
+[Held-out context screening](../../../optimizers/logic_theorem_optimizer/legal_structured_retrieval.py)
+checks each typed expression's own content digest as well as the
+transport hashes. These can differ even with empty metadata. A TRAIN
+annotation that names the answer by hash can reveal which candidate
+matches it. The evaluator checks digest literals in prose and structured
+examples before invoking a producer or scoring a saved panel. When a
+computed digest is absent or incorrect, the typed reader can still
+reconstruct the same expression. Compare that identity after decoding,
+including scalar identifiers that the reader converts to strings.
+Shared signatures and predicates alone remain permissible.
+
 ## Physical release comparisons
 
 The [release coordinator](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity)

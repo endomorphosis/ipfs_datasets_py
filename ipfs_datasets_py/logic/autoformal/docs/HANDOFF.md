@@ -1212,6 +1212,18 @@ keeps the original failures and the added checks separate. Preserve earlier
 source and checkpoint identities. These fixtures grant no training or
 review authority and establish no model-quality result.
 
+## Keep held-out typed answers out of retrieved examples
+
+LIR-20 and LIR-23. The [context screen](ARCHITECTURE.md#check-the-source-used-by-admission-and-evaluation)
+now rejects an answer named by its typed content digest or supplied with
+a substituted digest. Both reached a producer through independently
+signed fictional TRAIN inputs. The same two forms reached scoring after
+both saved panels were resealed. The shared reader checks the decoded
+expression identity, preserving unrelated TRAIN examples. Source prose
+and existing checkpoint identities stay unchanged. This screen covers
+exact recoverable targets. It cannot establish independence from a
+paraphrase, undisclosed training data or external retrieval.
+
 ## Verify held-out query fingerprints before reviewed ranking
 
 The [reviewed retriever](../../../optimizers/logic_theorem_optimizer/legal_joint_retrieval.py)
