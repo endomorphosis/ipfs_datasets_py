@@ -505,6 +505,13 @@ describes the selected format. Replay checks any decoded traces that
 are present, even when the format makes them optional. Agreement with a
 saved sequence cannot establish that the model actually generated it.
 
+Every current V2 row of the existing latent decoder baseline must
+carry its producer's projection ID, including abstentions and the
+zeroed and rotated controls. The summary reports this requirement as
+`latent_baseline_projection_id_required_and_verified`. Historical
+receipts can omit the ID. A present ID must always agree. Source and
+hybrid arms retain their own evidence contracts.
+
 These checks compare saved records. They cannot show what a historical
 training process read or rule out information encoded in source text.
 
@@ -602,6 +609,24 @@ and the prior report shape. Reproduction is exact for the selected
 runtime. A difference in numerical behavior can prevent replay. Learned
 projections, embedding provenance and semantic relevance need separate
 evidence.
+
+For learned scores, pass the exact V4 `joint_checkpoint` and
+`expected_joint_checkpoint_sha256` alongside the pinned eligibility
+evidence and current index. This explicitly selects CPU model replay.
+The caller remains responsible for model use and resource admission.
+The canonical retriever checks its original implementation paths,
+runtime, historical training masks and weights. The current index may
+have changed under the same representation profiles.
+
+Only the source vector and eligible TRAIN vectors enter the model.
+Each retrieved query must reproduce the top-k and tie order over the
+entire eligible matrix, every score, the temperature weights and the
+final float32 context. The optional `joint_projection_replay` record
+counts the queries and eligible pairs recomputed. Abstentions contribute
+zero forwards. A zero-step checkpoint can reproduce scores too.
+This check cannot authenticate past execution, regenerate embeddings,
+renew historical reviews or determine legal relevance. Omitting the
+checkpoint preserves the original reporting scope and loads no model.
 
 A canonical round trip can only complete L2 after successful L1 and T1
 results. Each failure must agree with the completed prefix and the first
