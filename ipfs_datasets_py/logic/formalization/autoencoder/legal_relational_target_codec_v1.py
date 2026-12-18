@@ -67,6 +67,8 @@ _SOURCE_RELS = (
     "ipfs_datasets_py/logic/intent_ir/formalize/modal_projections.py",
     "ipfs_datasets_py/logic/autoformal/legal_family_routes.py",
     "ipfs_datasets_py/logic/autoformal/family_qualification.py",
+    "ipfs_datasets_py/logic/autoformal/legal_temporal_ownership_corpus.py",
+    "ipfs_datasets_py/logic/autoformal/legal_temporal_event_proposer_v4.py",
     "ipfs_datasets_py/logic/autoformal/legal_canonical_calendar.py",
     "ipfs_datasets_py/logic/autoformal/legal_canonical_qualified.py",
     "ipfs_datasets_py/logic/formalization/autoencoder/native_family_lean_emitters.py",
