@@ -1630,7 +1630,7 @@ def _lir02_repin(arguments):
 
 def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_lead=False,
                          fixture_namespace="lir02-handoff", source_texts=None, section=1,
-                         predicate_prefix=None):
+                         predicate_prefix=None, editorial_last=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
     application_fixture = helper().helper()
@@ -1676,8 +1676,11 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
         '<html><head><meta charset="utf-8"><title>Fictional component</title></head><body>'
         f'<h3 class="section-head">§{section}. Fictional covered officers</h3><!-- field-start:statute -->'
         + ("<p>Except during an emergency, the following provisions apply.</p>" if unselected_lead else "")
-        + "".join("<p>" + text + "</p>" for text in texts)
-        + '<!-- field-end:statute --><h4 class="notes-head">Historical and Revision Notes</h4>'
+        + "".join("<p>" + text + "</p>" for text in (texts[:-1] if editorial_last else texts))
+        + '<!-- field-end:statute -->'
+        + ('<!-- field-start:notes --><h4 class="note-head">Editorial Notes</h4><p>'
+           + texts[-1] + '</p><!-- field-end:notes -->' if editorial_last else "")
+        + '<h4 class="notes-head">Historical and Revision Notes</h4>'
         '<p>Authored engineering fixture only.</p></body></html>').encode("utf-8"))
     data = source_fixture.signed_case(
         source_owner, tmp_path, trust_mode="external_pinned_trust", sign_all=True,
@@ -2348,6 +2351,20 @@ def _lir02_prepare_mixed(owner, arguments):
     return api(**arguments)
 
 
+def _lir02_mixed_admission_replay(owner, case):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare_mixed(owner, arguments)
+    handoff = dict(report=report, expected_report_sha256=norm.norm_review_sha256(report),
+                   preparation_inputs=arguments)
+    replay = dict(preparation=report["norm_preparation"],
+                  expected_preparation_sha256=report["norm_preparation_sha256"],
+                  preparation_inputs=arguments["norm_preparation_inputs"],
+                  at_time_utc=arguments["binding_replay_inputs"]["history_replay_inputs"]["at_time_utc"])
+    return handoff, replay
+
+
 def test_bound_mixed_norm_component_replays_current_source_and_exact_v3_preparation(
         owner, lir02_complete_mixed_handoff_case):
     from ipfs_datasets_py.logic.autoformal import legal_relational_norm_v1 as relational
@@ -2388,17 +2405,9 @@ def test_bound_mixed_norm_component_replays_current_source_and_exact_v3_preparat
 def test_bound_mixed_admission_rechecks_file_after_replay(owner, tmp_path, monkeypatch, when, filename):
     from ipfs_datasets_py.logic import profile_g
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
-    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
 
     case = _lir02_complete_case(tmp_path, owner, mixed=True)
-    arguments = _lir02_arguments(case)
-    report = _lir02_prepare_mixed(owner, arguments)
-    handoff = dict(report=report, expected_report_sha256=norm.norm_review_sha256(report),
-                   preparation_inputs=arguments)
-    replay = dict(preparation=report["norm_preparation"],
-                  expected_preparation_sha256=report["norm_preparation_sha256"],
-                  preparation_inputs=arguments["norm_preparation_inputs"],
-                  at_time_utc=arguments["binding_replay_inputs"]["history_replay_inputs"]["at_time_utc"])
+    handoff, replay = _lir02_mixed_admission_replay(owner, case)
     missing_receipt = filename == "missing-original.json"
     file = None if filename is None else tmp_path / ("original.json" if missing_receipt else filename)
     saved = tmp_path / "held-original-receipt.json"
@@ -2450,17 +2459,8 @@ def test_bound_mixed_admission_rechecks_file_after_replay(owner, tmp_path, monke
 
 @pytest.mark.parametrize("available", [True, False])
 def test_bound_mixed_admission_keeps_both_full_source_replays(owner, tmp_path, monkeypatch, available):
-    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
-
     case = _lir02_complete_case(tmp_path, owner, mixed=True)
-    arguments = _lir02_arguments(case)
-    report = _lir02_prepare_mixed(owner, arguments)
-    handoff = {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
-               "preparation_inputs": arguments}
-    replay = {"preparation": report["norm_preparation"],
-              "expected_preparation_sha256": report["norm_preparation_sha256"],
-              "preparation_inputs": arguments["norm_preparation_inputs"],
-              "at_time_utc": arguments["binding_replay_inputs"]["history_replay_inputs"]["at_time_utc"]}
+    handoff, replay = _lir02_mixed_admission_replay(owner, case)
     validate = owner.validate_source_bindings
     current_review = owner._require_current_binding_reviews
     calls = []
@@ -2475,6 +2475,7 @@ def test_bound_mixed_admission_keeps_both_full_source_replays(owner, tmp_path, m
 
     monkeypatch.setattr(owner, "validate_source_bindings", observe_replay)
     monkeypatch.setattr(owner, "_require_current_binding_reviews", observe_current_review)
+    monkeypatch.setattr(owner, "_build_final_source_readback", lambda checked, replay: None)
     if not available:
         monkeypatch.setattr(owner, "_recheck_bound_alignment_files", lambda replay: False)
 
@@ -2490,6 +2491,134 @@ def test_bound_mixed_admission_keeps_both_full_source_replays(owner, tmp_path, m
     with pytest.raises(contracts.CorpusContractError, match="bound component report commitment differs"):
         owner.validate_bound_norm_component_for_admission_v1(
             {**handoff, "expected_report_sha256": "0" * 64}, replay, admission_version="v3")
+
+
+@pytest.mark.parametrize("fault", (None, "signature", "selected page", "result type"))
+def test_bound_mixed_admission_reopens_final_custody_after_current_review(
+        owner, lir02_complete_mixed_handoff_case, monkeypatch, fault):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
+    from ipfs_datasets_py.logic.autoformal import legal_parent_parquet_pages as pages
+    from ipfs_datasets_py.logic.autoformal import legal_producer_page_lineage as lineage
+
+    handoff, replay = _lir02_mixed_admission_replay(owner, lir02_complete_mixed_handoff_case)
+    validate = owner.validate_source_bindings
+    current_review = owner._require_current_binding_reviews
+    readback = owner._recheck_final_source_readback
+    verify = review._verify_signature
+    read_pages = pages.read_selected_parent_rows
+    read_lineage = lineage.validate_producer_page_lineage
+    calls = []
+    final_checks = set()
+    current_review_done = False
+
+    def observe_replay(*args, **kwargs):
+        calls.append("full source replay")
+        return validate(*args, **kwargs)
+
+    def observe_current_review(*args, **kwargs):
+        nonlocal current_review_done
+        value = current_review(*args, **kwargs)
+        current_review_done = True
+        calls.append("current review")
+        return value
+
+    def observe_readback(plan):
+        calls.append("final readback")
+        return readback(plan)
+
+    def observe_signature(*args, **kwargs):
+        if current_review_done:
+            final_checks.add("signature")
+            if fault == "signature":
+                return "invalid"
+        return verify(*args, **kwargs)
+
+    def observe_pages(*args, **kwargs):
+        if current_review_done:
+            final_checks.add("selected page")
+            if fault == "selected page":
+                raise pages.ParentParquetPagesError("selected parent page decoder unavailable")
+        return read_pages(*args, **kwargs)
+
+    def observe_lineage(*args, **kwargs):
+        value = read_lineage(*args, **kwargs)
+        if current_review_done and fault == "result type":
+            final_checks.add("result type")
+            return {**value, "valid": 1}
+        return value
+
+    monkeypatch.setattr(owner, "validate_source_bindings", observe_replay)
+    monkeypatch.setattr(owner, "_require_current_binding_reviews", observe_current_review)
+    monkeypatch.setattr(owner, "_recheck_final_source_readback", observe_readback)
+    monkeypatch.setattr(review, "_verify_signature", observe_signature)
+    monkeypatch.setattr(pages, "read_selected_parent_rows", observe_pages)
+    monkeypatch.setattr(lineage, "validate_producer_page_lineage", observe_lineage)
+
+    pin = owner.bound_norm_component_inputs_sha256(handoff)
+    if fault is None:
+        identity, digest = owner.validate_bound_norm_component_for_admission_v1(handoff, replay, admission_version="v3")
+        assert identity["bound_component_report_sha256"] == handoff["expected_report_sha256"]
+        assert digest == pin
+        assert final_checks == {"signature", "selected page"}
+    else:
+        with pytest.raises(contracts.CorpusContractError) as caught:
+            owner.validate_bound_norm_component_for_admission_v1(handoff, replay, admission_version="v3")
+        message = {"signature": "signature changed", "selected page": "selected parent page decoder unavailable",
+                   "result type": "reader outcome or inputs changed"}[fault]
+        error = caught.value
+        causes = []
+        while error is not None:
+            causes.append(str(error))
+            error = error.__cause__
+        assert any(message in cause for cause in causes), causes
+        assert fault in final_checks
+
+    assert calls == ["full source replay", "current review", "final readback"]
+    assert owner.bound_norm_component_inputs_sha256(handoff) == pin
+
+
+def test_final_source_readback_falls_back_when_registered_decoder_changes(
+        owner, lir02_complete_mixed_handoff_case, monkeypatch):
+    from multiformats.multibase import raw
+
+    handoff, replay = _lir02_mixed_admission_replay(owner, lir02_complete_mixed_handoff_case)
+    encoder = type(raw.get("base32"))
+    decode = encoder.decode
+    target = handoff["preparation_inputs"]["binding_report"]["records"][0]["record_cid"][1:]
+    reviews = owner._require_current_binding_reviews
+    validate = owner.validate_source_bindings
+    calls = []
+
+    def selective_decode(self, value):
+        if value == target:
+            raise ValueError("the selected registered decoder cannot decode the binding record")
+        return decode(self, value)
+
+    def observe_replay(*args, **kwargs):
+        calls.append("full source replay")
+        return validate(*args, **kwargs)
+
+    def change_decoder(*args, **kwargs):
+        result = reviews(*args, **kwargs)
+        calls.append("current review")
+        monkeypatch.setattr(encoder, "decode", selective_decode)
+        return result
+
+    def forbid_readback(_plan):
+        pytest.fail("a changed raw decoder received the selected final readback")
+
+    monkeypatch.setattr(owner, "validate_source_bindings", observe_replay)
+    monkeypatch.setattr(owner, "_require_current_binding_reviews", change_decoder)
+    monkeypatch.setattr(owner, "_recheck_final_source_readback", forbid_readback)
+    with pytest.raises((ValueError, LookupError)) as caught:
+        owner.validate_bound_norm_component_for_admission_v1(handoff, replay, admission_version="v3")
+    error = caught.value
+    causes = []
+    while error is not None:
+        causes.append(str(error))
+        error = error.__cause__
+    assert any("cannot decode the binding record" in cause or "CID is not decodable" in cause for cause in causes)
+    assert calls == ["full source replay", "current review", "full source replay"]
 
 
 def test_bound_mixed_norm_component_rechecks_parent_bytes_after_preparation(owner, tmp_path, monkeypatch):
@@ -2832,3 +2961,51 @@ def test_bound_mixed_norm_graph_requires_process_evidence_separate_from_preparat
         ]
         with pytest.raises(ValueError, match="currently eligible"):
             graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **graph_options)
+
+
+@pytest.mark.parametrize("editorial", [False, True], ids=["statute-field", "editorial-note"])
+def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path, editorial):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_alignment_adapter as alignment
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed_fixture
+
+    case = _lir02_complete_case(tmp_path, owner, mixed=True, editorial_last=editorial)
+    chosen = case["choices"][-1]
+    assert chosen["declared_region_role"] == "operative_body"
+    occurrence_cid = chosen["source_occurrence_ref"]["record_cid"]
+    document_cid = chosen["document_observation_ref"]["record_cid"]
+    (observation,) = [
+        row for row in catalog(case["binding_data"]).values()
+        if row["schema"] == alignment.OBSERVATION_SCHEMA and row["kind"] == "block"
+        and row["source_occurrence_cid"] == occurrence_cid
+        and row["related_records"]["document_record_cid"] == document_cid
+    ]
+    assert observation["observations"]["region_kind"] == ("editorial_notes" if editorial else "statute")
+    arguments = _lir02_arguments(case)
+    reviewed_case = case["case"]
+    mixed_fixture.assert_signatures_valid(reviewed_case)
+    args, options = mixed_fixture.fixture.reviewed_assessment_arguments_v2(admission, reviewed_case)
+    reviewed = admission.assess_reviewed_norm_admission_v3(*args, **options)
+    assert reviewed["fixture_only"] is reviewed["semantic_use_eligible"] is True
+    assert reviewed["review_authority"]["authenticated_evidence_count"] == 2
+
+    def build():
+        report = _lir02_prepare_mixed(owner, arguments)
+        bound = {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+                 "preparation_inputs": arguments}
+        return graphs.build_reviewed_source_bound_norm_graph_v4(
+            reviewed, *args, expected_admission_sha256=admission.norm_content_adjudication_sha256(reviewed),
+            bound_component_inputs=bound, expected_bound_component_inputs_sha256=_lir02_commit(bound), **options,
+        )
+
+    if editorial:
+        with pytest.raises(ValueError, match="operative source role conflicts with replayed block region"):
+            build()
+    else:
+        graph = build()
+        assert graph["admission_record"]["upstream_semantic_use_eligible"] is True
+        assert graph["source_occurrences"][-1]["record_cid"] == occurrence_cid
+        assert graph["semantic_use_eligible"] is False
+        assert graph["training_mask"] == graph["evaluation_gold_mask"] == 0

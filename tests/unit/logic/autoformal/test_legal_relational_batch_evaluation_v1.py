@@ -36,6 +36,7 @@ def _load_fixture():
 
 
 _FIXTURE = _load_fixture()
+mixed_retained_reports = _FIXTURE.mixed_retained_reports
 
 
 def wire(value):
@@ -182,7 +183,7 @@ COMPARISONS = {
 }
 
 
-def assert_unreviewed(report):
+def assert_unreviewed(report, *, profile="full-selected-authored-relational-output-diagnostics/v1"):
     assert set(report) == {
         "schema", "profile", "status", "inputs", "population", "reference_availability",
         "coverage", "observation_ledger", "occurrences", "terminal_counts", "valid_typed_output",
@@ -192,7 +193,7 @@ def assert_unreviewed(report):
         "limitations",
     }
     assert report["schema"] == "legal-relational-batch-evaluation/v1"
-    assert report["profile"] == "full-selected-authored-relational-output-diagnostics/v1"
+    assert report["profile"] == profile
     assert report["status"] == "full_selected_unreviewed_relational_batch_evaluated"
     assert report["generation_claims_are_declarations_only"] is True
     assert report["metric_reference_access"] is True
@@ -271,6 +272,59 @@ def test_mixed_population_accounts_every_terminal_outcome_and_every_submitted_ro
     assert len(pair["comparison_sha256"]) == 64
     assert validate(mixed_case, report) == report
     assert mixed_case == before
+
+
+def test_explicit_mixed_sort_batch_accounts_for_every_selected_occurrence(base_request, mixed_retained_reports):
+    left, right = mixed_retained_reports
+    ids = ["self", "cross", "missing", "duplicate", "malformed", "unverifiable", "abstained",
+           "unsupported", "wrong-profile", "without-reference"]
+    case = case_for(ids, base_request, unavailable={"without-reference"})
+    legacy_reference = case["references"]["rows"][0].copy()
+    for ref in case["references"]["rows"]:
+        if ref["status"] == "available":
+            ref.update(request_utf8=left["request_raw"].decode(), request_sha256=sha(left["request_raw"]),
+                       report=left["report"], report_sha256=digest(left["report"]))
+    by_id = {row["id"]: row for row in case["population"]["rows"]}
+    duplicate = decoded(by_id["duplicate"], left["request_raw"])
+    case["predictions"]["rows"] = [
+        decoded(by_id["self"], left["request_raw"]),
+        decoded(by_id["cross"], right["request_raw"]),
+        duplicate,
+        deepcopy(duplicate),
+        decoded(by_id["malformed"], left["request_raw"], unexpected_field=True),
+        decoded(by_id["unverifiable"], left["request_raw"], target_access=True),
+        withheld(by_id["abstained"]),
+        withheld(by_id["unsupported"], "unsupported"),
+        decoded(by_id["wrong-profile"], base_request),
+        decoded(by_id["without-reference"], right["request_raw"]),
+    ]
+    with pytest.raises(owner.RelationalBatchEvaluationError, match="available original reference replay refused"):
+        prepare(case)
+    options = {"comparison_profile": paired.MIXED_COMPARISON_PROFILE}
+    report = prepare(case, **options)
+    assert_unreviewed(report, profile="full-selected-authored-mixed-relational-output-diagnostics/v1")
+    assert_original_commitments(case, report)
+    assert report["terminal_counts"] == dict.fromkeys(TERMINAL_STATUSES, 1) | {"compared": 2}
+    assert [row["status"] for row in report["occurrences"]] == [
+        "compared", "compared", "missing", "duplicate", "malformed", "unverifiable_generation", "abstained",
+        "unsupported", "invalid_typed_output", "valid_without_reference",
+    ]
+    assert report["valid_typed_output"] == {"count": 3, "total": 10, "fraction": 0.3}
+    assert report["coverage"]["missing_ids"] == ["missing"]
+    assert report["coverage"]["duplicate_ids"] == {"duplicate": [2, 3]}
+    for metric in COMPARISONS:
+        count = 2 if metric in {"family_profile_equal", "signature_declarations_equal", "argument_roles_equal"} else 1
+        assert_metric(report["full_selected_structure_diagnostics"][metric], count, 10)
+        assert_metric(report["comparable_pair_structure_diagnostics"][metric], count, 2)
+    same, different = [row["pair_diagnostic"] for row in report["occurrences"][:2]]
+    assert same["feature_counts"] == {"total": 111, "shared": 111, "reference_only": 0, "candidate_only": 0}
+    assert different["feature_counts"] == {"total": 192, "shared": 30, "reference_only": 81, "candidate_only": 81}
+    assert validate(case, report, **options) == report
+    with pytest.raises(owner.RelationalBatchEvaluationError):
+        validate(case, report)
+    case["references"]["rows"][0] = legacy_reference
+    with pytest.raises(owner.RelationalBatchEvaluationError, match="available original reference replay refused"):
+        prepare(case, **options)
 
 
 @pytest.mark.parametrize("kind", ["missing", "abstained", "unsupported", "invalid"],
@@ -785,13 +839,14 @@ def test_source_fence_failure_refuses_instead_of_becoming_invalid_candidate_outp
     assert owner._SELF_PIN == old_pin
 
 
-@pytest.mark.parametrize("trusted_owner,field", [
-    ("relational", "_SELF_PIN"), ("relational", "_OWNER_PINS"),
-    ("paired", "_SELF_PIN"), ("paired", "_OPERATION_PINS"),
+@pytest.mark.parametrize("trusted_owner,field,mixed", [
+    ("relational", "_SELF_PIN", False), ("relational", "_OWNER_PINS", False),
+    ("paired", "_SELF_PIN", False), ("paired", "_OPERATION_PINS", False),
+    ("relational", "_MIXED_OWNER_PINS", True),
 ], ids=["first-use-relational-import-anchor", "first-use-relational-cache",
-        "first-use-pair-import-anchor", "first-use-pair-cache"])
+        "first-use-pair-import-anchor", "first-use-pair-cache", "first-use-mixed-relational-cache"])
 def test_first_use_owner_identity_failure_refuses_even_with_all_references_unavailable(
-        base_request, trusted_owner, field):
+        base_request, trusted_owner, field, mixed):
     case = case_for(["unique-candidate"], base_request, unavailable={"unique-candidate"})
     trusted = relational if trusted_owner == "relational" else paired
     mismatch = sha(b"controlled stale fixed-owner identity")
@@ -801,10 +856,12 @@ def test_first_use_owner_identity_failure_refuses_even_with_all_references_unava
             str(Path(trusted.__file__).resolve()): sha(b"controlled stale fixed-owner cache"),
         }
         mismatch[next(iter(mismatch))] = sha(b"controlled stale fixed-owner cache")
+    candidate_owner = "prepare_mixed_relational_norm_v1" if mixed else "prepare_relational_norm_v1"
+    options = {"comparison_profile": paired.MIXED_COMPARISON_PROFILE} if mixed else {}
     with patch.object(owner, "_OPERATION_SNAPSHOTS", None), patch.object(trusted, field, mismatch), patch.object(
-            relational, "prepare_relational_norm_v1", side_effect=AssertionError("candidate lowering reached")) as lowering:
-        with pytest.raises(ValueError):
-            prepare(case)
+            relational, candidate_owner, side_effect=AssertionError("candidate lowering reached")) as lowering:
+        with pytest.raises(owner.RelationalBatchEvaluationError, match="trusted relational owner"):
+            prepare(case, **options)
         lowering.assert_not_called()
 
 

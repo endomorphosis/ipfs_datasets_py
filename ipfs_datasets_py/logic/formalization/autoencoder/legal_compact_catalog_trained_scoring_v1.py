@@ -32,7 +32,7 @@ _SELF_PATH = Path(__file__).absolute()
 _SOURCE_SPECS = (
     ("trained", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_trained_runtime_v2",
      "logic/formalization/autoencoder/legal_compact_content_trained_runtime_v2.py",
-     "7d707e24890608f43fb7fd208aecd98a6bdddab3875e1c2302a092de1a3a3d60"),
+     "2bd65715bd61f3dd03c5f1b62866df1e9973f611cdb688f3d618f0541da1eec1"),
     ("catalog", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_catalog_tokens_v1",
      "logic/formalization/autoencoder/legal_compact_catalog_tokens_v1.py",
      "820ba4dd251dd0321801b90b15290287f52d701040d3a2dae8ec80f258664528"),
@@ -48,7 +48,7 @@ _SOURCE_SPECS = (
     (None, None, "logic/formalization/autoencoder/legal_compact_content_selection_v1.py",
      "976149576bede631115153b60a01951ce25f039c20ef4961f9a579cf3005dd83"),
     (None, None, "logic/autoformal/legal_relational_batch_evaluation_v1.py",
-     "6644fee5fa3797efdf0778056fa204edb26b30dbb337bcd1db95dca196cb4488"),
+     "c5824ab180d1fcb91a9e821d36f21f1c1ff88796f018792ffdd6e3ec9f61425c"),
     (None, None, "optimizers/logic_theorem_optimizer/modal_latent_formula.py",
      "ec5bdcd752d157c9fc0257a45551cfe9ce7be172af767e8ed769bf1bc8a31d36"),
     (None, None, "optimizers/logic_theorem_optimizer/domain_384_autoencoder.py",

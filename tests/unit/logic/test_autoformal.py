@@ -1120,3 +1120,31 @@ def test_matching_section_number_does_not_resolve_a_different_statute_reference(
                                          qualifiers=("section 4401",))
     with pytest.raises(CanonicalContractError, match="unsupported semantics"):
         project_legal_norms((SimpleNamespace(to_dict=lambda: dict(data)),), vocabulary)
+
+
+def test_inverted_modal_must_not_require_taking_private_property() -> None:
+    autoformal = _autoformal()
+    text = "Nor shall private property be taken for public use, without just compensation."
+    for partial in (False, True):
+        result = autoformal.compile_span(autoformal.SESSION, text, "property", allow_partial=partial)
+        [rule] = result["rules"]
+        assert rule["modality"] == "F"
+        assert rule["actor"] == "private property"
+        assert rule["object"] == "taken for public use"
+        assert rule["exceptions"] == ["just compensation"]
+        assert result["decompiled"] == "Private property must not be taken for public use unless just compensation."
+        assert result["roundtrip"] is True
+        assert result["admitted"] is False
+
+
+def test_inverted_modal_binding_survives_clause_boundaries() -> None:
+    autoformal = _autoformal()
+    for separator in (";", ":"):
+        text = f"The clerk shall grant access{separator} nor shall any officer deny the request."
+        result = autoformal.compile_span(autoformal.SESSION, text, "ordered")
+        assert result["compilation_complete"]
+        assert sorted((r["actor"], r["modality"], r["action"]) for r in result["rules"]) == [
+            ("clerk", "O", "grant"), ("officer", "F", "deny")
+        ]
+        assert "Officer must not deny the request." in result["decompiled"]
+        assert result["admitted"] is False

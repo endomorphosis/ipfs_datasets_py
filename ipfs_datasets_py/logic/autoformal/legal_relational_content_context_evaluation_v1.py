@@ -46,7 +46,7 @@ _SELF_PATH = Path(__file__).absolute()
 _ROOT = _SELF_PATH.parents[2]
 _DIRECT_SPECS = (
     ("logic/autoformal/legal_relational_batch_evaluation_v1.py",
-     "6644fee5fa3797efdf0778056fa204edb26b30dbb337bcd1db95dca196cb4488"),
+     "c5824ab180d1fcb91a9e821d36f21f1c1ff88796f018792ffdd6e3ec9f61425c"),
     ("logic/formalization/autoencoder/legal_compact_content_tokens_v1.py",
      "e32ed5143f8bb4d388ba7bf0bddf4891bf886c5be5d02da3288d0bbcaa01448c"),
     ("logic/autoformal/legal_compact_content_v1.py",

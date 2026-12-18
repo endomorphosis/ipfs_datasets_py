@@ -22,6 +22,47 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
 )
 
 
+INVERTED_MODAL_UNRESOLVED = "inverted_modal_unresolved"
+_INVERTED_NEGATIVE = re.compile(r"\b(?:nor|neither)\s+(?P<modal>shall|may|must)\b", re.I)
+
+
+def inverted_modal_unresolved(
+    source: object, support_span: object, field_spans: object, modality: object, norm_type: object,
+) -> bool:
+    """Recheck negative inversion even for persisted, previously cleared rows."""
+    if not isinstance(source, str) or not _INVERTED_NEGATIVE.search(source):
+        return False
+    from .utils.deontic_parser import _MODAL_RE, _split_inverted_action
+
+    quoted = _quoted_mask(source)
+    support = _local_span(support_span, len(source))
+    fields = field_spans if isinstance(field_spans, Mapping) else {}
+    modal = _local_span(fields.get("modal"), len(source))
+    action = _local_span(fields.get("action"), len(source))
+    for cue in _INVERTED_NEGATIVE.finditer(source):
+        if quoted[cue.start()]:
+            continue
+        if not support or not modal or not action:
+            return True
+        if not (support[0] <= modal[0] < modal[1] <= support[1]
+                and support[0] <= action[0] < action[1] <= support[1]):
+            return True
+        if cue.end() <= support[0] or cue.start() >= support[1]:
+            continue  # A separate clause owns this occurrence.
+        # A swallowed second head is not part of the first predicate.
+        if (cue.start() < support[0] or modal != cue.span("modal")
+                or canonical_modality_operator(modality) != "F"
+                or canonical_modality_operator("", norm_type) != "F"):
+            return True
+        head = _MODAL_RE.match(source, cue.start())
+        if head is None or head.span("modal") != modal:
+            return True
+        parts = _split_inverted_action(head["action"], head["modal"].lower())
+        if parts is None or action[0] != head.start("action") + parts.start("action"):
+            return True
+    return False
+
+
 PURPOSE_ADJUNCT_UNREPRESENTED = "purpose_adjunct_unrepresented"
 _PURPOSE_MARKER = re.compile(r"\bin\s+order\s+to\b", re.IGNORECASE)
 _PURPOSE_STOP = re.compile(r"[,.;!?]|\b(?:unless|except|provided\s+that|if|when|where)\b", re.IGNORECASE)
@@ -3520,6 +3561,12 @@ class LegalNormIR:
         return DAY_COUNT_MODIFIER_UNREPRESENTED in self.unresolved_duration_blockers
 
     @property
+    def has_unresolved_inverted_modal(self) -> bool:
+        return inverted_modal_unresolved(
+            self.source_text, self.support_span.to_list(), self.field_spans, self.modality, self.norm_type,
+        )
+
+    @property
     def has_unresolved_subject_exception(self) -> bool:
         return (
             SUBJECT_EXCEPTION_UNREPRESENTED in self.quality.parser_warnings
@@ -3550,6 +3597,7 @@ class LegalNormIR:
             and not self.has_unrepresented_action_upper_bound
             and not self.has_unresolved_approval_necessity
             and not self.has_unresolved_purpose
+            and not self.has_unresolved_inverted_modal
             and not self.has_unresolved_subject_exception
             and not self.unresolved_duration_blockers
         )
@@ -3563,6 +3611,8 @@ class LegalNormIR:
         result = _list_of_strings(blockers) if isinstance(blockers, list) else list(self.quality.parser_warnings)
         if self.has_unresolved_purpose and PURPOSE_ADJUNCT_UNREPRESENTED not in result:
             result.append(PURPOSE_ADJUNCT_UNREPRESENTED)
+        if self.has_unresolved_inverted_modal and INVERTED_MODAL_UNRESOLVED not in result:
+            result.append(INVERTED_MODAL_UNRESOLVED)
         if self.has_unresolved_subject_exception and SUBJECT_EXCEPTION_UNREPRESENTED not in result:
             result.append(SUBJECT_EXCEPTION_UNREPRESENTED)
         result.extend(reason for reason in self.unresolved_duration_blockers if reason not in result)
@@ -3576,6 +3626,7 @@ class LegalNormIR:
             self.has_unrepresented_action_upper_bound
             or self.has_unresolved_approval_necessity
             or self.has_unresolved_purpose
+            or self.has_unresolved_inverted_modal
             or self.has_unresolved_subject_exception
             or bool(self.unresolved_duration_blockers)
             or parser_warnings_require_decoder_validation(self.quality.parser_warnings)

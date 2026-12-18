@@ -363,7 +363,7 @@ def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
         IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID
     )
     assert provenance["compiler_config_cid"] == (TYPED_DEONTIC_COMPILER_CONFIG_CID)
-    assert provenance["parser_semantics_revision"] == "scoped_day_counts_and_literal_deadline_attachments_v10"
+    assert provenance["parser_semantics_revision"] == "source_bound_inverted_modal_negation_v11"
     assert provenance["atom_projection_revision"] == ATOM_PROJECTION_REVISION
     assert provenance["selection_lineage_is_historical"] is True
     assert provenance["fallback_used"] is False
@@ -2947,3 +2947,71 @@ def test_deadline_attachment_respects_verified_neighbor(phrase):
     issue, = result.unsupported_semantics
     assert issue.code == "typed_deontic.unrepresented_deadline_attachment"
     assert text[issue.start:issue.end] == phrase
+
+
+@pytest.mark.parametrize("allow_partial", [False, True])
+@pytest.mark.parametrize("clause, operator", [
+    ("Nor shall the officer deny access", "F"),
+    ("Neither shall the officer deny access", "F"),
+    ("Nor may the officer deny access", "F"),
+    ("The officer shall not deny access", "F"),
+    ("The officer shall deny access", "O"),
+    ("The officer may deny access", "P"),
+])
+def test_inverted_modal_clauses_keep_polarity_through_independent_recompilation(clause, operator, allow_partial):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
+
+    vocabulary = _vocabulary(
+        actors=("officer",), actions=("deny",), objects=("access",), qualifiers=("suspended",)
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    source = f"{clause} unless suspended."
+    result = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=allow_partial))
+    assert result.status is OperationStatus.SUCCESS
+    [rule] = result.canonical_ir.rules
+    assert (rule.modality, rule.actor, rule.action, rule.object) == (operator, "officer", "deny", "access")
+    assert rule.exceptions == ("suspended",)
+    rendered = decompile_rule(rule)
+    assert ("must not deny" in rendered) == (operator == "F")
+    replay = compiler.compile(_request(rendered, vocabulary=vocabulary))
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir == result.canonical_ir
+
+
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_inverted_modal_follows_a_separate_duty_without_changing_the_first_actor(allow_partial):
+    source = "The clerk shall grant access; nor shall any officer deny access."
+    vocabulary = _vocabulary(actors=("clerk", "officer"), actions=("grant", "deny"), objects=("access",))
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=vocabulary, allow_explicit_partial=allow_partial)
+    )
+    assert result.status is OperationStatus.SUCCESS
+    # The canonical IR sorts by rule, independently of the source order.
+    assert sorted((r.modality, r.actor, r.action, r.object) for r in result.canonical_ir.rules) == [
+        ("F", "officer", "deny", "access"), ("O", "clerk", "grant", "access")
+    ]
+
+
+@pytest.mark.parametrize("modal, norm_type", [("O", "obligation"), ("F", "permission"), ("P", "prohibition")])
+def test_inverted_modal_refuses_replayed_wrong_polarity(modal, norm_type):
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    [row] = extract_normative_elements("Nor shall the clerk deny access.")
+    retained = LegalNormIR.from_parser_element(row).to_dict()
+    retained.update(modality=modal, norm_type=norm_type, proof_ready=True)
+    vocabulary = _vocabulary(actors=("clerk",), actions=("deny",), objects=("access",))
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms((_Norm(retained),), vocabulary)
+
+
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_inverted_modal_requires_its_own_actor_even_with_an_opaque_matching_atom(allow_partial):
+    source = "The clerk shall grant access; nor shall issue notice."
+    vocabulary = _vocabulary(actors=("clerk",), actions=("grant",), objects=("access nor shall issue notice",))
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=vocabulary, allow_explicit_partial=allow_partial)
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert any(d.code == "typed_deontic.inverted_modal_unresolved" for d in result.diagnostics)

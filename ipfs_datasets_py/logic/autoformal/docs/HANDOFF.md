@@ -1,5 +1,40 @@
 # Current handoff
 
+## Keep “nor shall” negative
+
+LIR-07 and LIR-23 now preserve a [negative inverted clause](ARCHITECTURE.md#negative-clauses-with-an-inverted-subject)
+as a prohibition. The parser used a Boolean where the negative word
+was needed. That turned “nor shall private property be taken” into an
+affirmative obligation. Parser semantics v11 and projection v34 also
+prevent a stale affirmative row from supplying fresh proof readiness.
+A supported semicolon clause carries its own actor and qualifiers.
+
+On 40daa6079 the same 45 controls went from 32 failures to all passing.
+The wider local run passed 1,117 cases and retained 55 existing failures
+across the autoformal and ontology suites. The long joined example now
+preserves the prohibition and compensation exception but still lacks
+the jeopardy clause. Check the missing subject and coordination boundaries
+before claiming full coverage. No model, Lean or statutory review result
+is implied by this change.
+
+## Revalidate final bound source custody with live checks
+
+Complete aligned V3 histories retain the full opening replay and the
+independent current-review decision. At final custody the owner performs
+fresh signature checks and reruns the pinned alignment and page-lineage
+readers for each distinct full request. It checks both CID providers and
+the original input commitments and producer identities. Other profiles
+and histories without a complete plan use full replay.
+
+All 28 scoped local software cases passed. On the same signed
+fictional V5 fixture, CPU time was 42.3 seconds for
+complete final replays and 27.1 seconds for live
+readback. Both preparations produced identical bytes.
+The original physical V12 fixture returned from checkpoint restore
+and reached its unchanged work deadline during the next admission check.
+The child and scheduler closed, and the failed attempt was retained.
+Complete physical V12 qualification remains open.
+
 ## Check both officials in a dated response
 
 The [role comparison](guides/uscode_source_coordinates.md#keeping-both-named-roles)
@@ -12083,6 +12118,8 @@ Saved rich retention replay requires a valid lowercase SHA-256 for the prepared 
 
 Reviewed checkpoint restore checks recorded optimizer progress against the same input-consistency rule used by the fitter. Opposite reviewed labels on identical source and formal objective inputs cause refusal when the checkpoint claims training steps. Seed-only diagnostics and consistent fitted checkpoints have passing controls.
 
+The signed source-history path now checks the claimed operative role against replayed block regions. A source occurrence that overlaps observed editorial notes in the same document and version is refused. The fictional statutory-field control still builds with zero training and evaluation-gold masks.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -12121,6 +12158,19 @@ self-comparison matches all 111 typed paths. Both cross-comparisons keep
 the same signature and ordered roles. Their typed structures differ even
 after accounting for binder renaming. Equality operands retain their binder paths separately
 from predicate roles. Both alternatives remain unreviewed.
+
+The raw authored batch evaluator now accepts the mixed comparison profile
+explicitly on preparation and validation. Its ten-occurrence control replays
+both retained §7214 alternatives with two comparable pairs and three valid
+typed candidates. Missing, duplicate, malformed, unverified, abstained,
+unsupported and wrong-profile outputs remain in the full denominator.
+The separate comparable-pair denominator stays at two. This batch carries
+zero training and evaluation-gold masks.
+
+The external-validity gate now applies its semantic thresholds to each
+candidate family's saved scores. The local controls cover a complete family
+report without a duplicate aggregate, a withheld family measurement, and a
+below-threshold family score hidden by a perfect aggregate.
 
 The installed mixed-sort preservation test swaps two same-sort role labels
 in a separate Lean source witness. The original project closes five checks

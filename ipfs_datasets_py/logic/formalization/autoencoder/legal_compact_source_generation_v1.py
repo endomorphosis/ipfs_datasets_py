@@ -32,14 +32,14 @@ _SPECS = (
      "f41adafd7ed43f2156ddcc1fa12ac1d89aa408062f4cb200661a5ea3d73825fb"),
     ("generation", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_generation_v1",
      "logic/formalization/autoencoder/legal_compact_content_generation_v1.py",
-     "aaaf0fe004b0080beefdb0a40489ffeb74f9739dd35c94606b203eaba756c11e"),
+     "a18e9054278b4a72e4031c482b729a038bed6101d2d44a89e6fc7894652009c5"),
     ("tokens", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_tokens_v1",
      "logic/formalization/autoencoder/legal_compact_content_tokens_v1.py",
      "e32ed5143f8bb4d388ba7bf0bddf4891bf886c5be5d02da3288d0bbcaa01448c"),
     (None, None, "logic/autoformal/legal_relational_batch_evaluation_v1.py",
-     "6644fee5fa3797efdf0778056fa204edb26b30dbb337bcd1db95dca196cb4488"),
+     "c5824ab180d1fcb91a9e821d36f21f1c1ff88796f018792ffdd6e3ec9f61425c"),
     (None, None, "logic/autoformal/legal_relational_content_context_evaluation_v1.py",
-     "b013bfa23083f9a47c07e3e8b1e60b58fc0c964bc95b7d62f1f883c437666f71"),
+     "1633f67b3fa6e381aa78c096da5826dfec9fd85b08e24b89831962f49bb09b60"),
 )
 _AUTHORITY = dict.fromkeys((
     "source_semantics_verified", "source_encoder_authenticated", "conditioning_producer_verified",

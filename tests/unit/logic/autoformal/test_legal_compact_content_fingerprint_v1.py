@@ -22,7 +22,7 @@ import unittest
 
 
 _HEAD_SHA256 = "cfd82646d3e4a25c7a884f004a01aa28a7ae280376d8ab364b457a5f7462bbf7"
-_RUNTIME_SHA256 = "7d707e24890608f43fb7fd208aecd98a6bdddab3875e1c2302a092de1a3a3d60"
+_RUNTIME_SHA256 = "2bd65715bd61f3dd03c5f1b62866df1e9973f611cdb688f3d618f0541da1eec1"
 _LEAF_RELATIVE = Path("logic/formalization/autoencoder")
 _ALLOWED_IMPORTS = frozenset(("__future__", "hashlib", "importlib", "json",
     "json.encoder", "math", "os", "pathlib", "re", "stat", "struct"))

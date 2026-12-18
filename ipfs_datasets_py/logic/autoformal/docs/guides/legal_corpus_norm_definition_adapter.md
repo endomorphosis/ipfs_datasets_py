@@ -348,6 +348,11 @@ result follows. Hosted CI remains unqualified.
 
 
 
+The V4 source-bound route also checks the declared operative source role
+against replayed aligned markup. A selected occurrence overlapping a block
+classified as editorial notes is ineligible as an operative unit. The check
+is limited to the observed block region.
+
 ## Read a reviewed provision in document order
 
 LIR-10 and LIR-11. Call `assemble_reviewed_provision_v1` with the V4
