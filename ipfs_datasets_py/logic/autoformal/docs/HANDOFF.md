@@ -1,5 +1,16 @@
 # Current handoff
 
+## Measure one local proof-model width increase
+
+The 44,400-parameter checkpoint completed two proofs on TRAIN under the
+existing limit, and Lean rejected both. Against eight new fictional
+goals, both model widths accepted one 12-byte ranked proof and generated
+zero accepted proofs freely. The authorized Lean controls checked all
+eight goals. The two exact TRAIN rejections are retained for checked
+feedback. The width trial grants no corpus coverage or model promotion.
+
+[Matched experiment and actual Lean results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/matched-proof-width-eval-79of5YH6/CLOSED-matched-proof-width-with-guarded-Lean-results.json)
+
 ## Preserve a direct repeal marker outside the operative roster
 
 The XML inventory recognizes the bounded OLRC form of a direct

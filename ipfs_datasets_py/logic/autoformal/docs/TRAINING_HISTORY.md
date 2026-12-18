@@ -1,5 +1,27 @@
 # Training and experiment history
 
+## Compare hidden widths with the same checked proof feedback
+
+The GPT-2 proof-token fixture grew from hidden width 8 to 16 and
+from 21,432 to 44,400 parameters. The tokenizer, ten fictional TRAIN
+goals, checked recipe bank, 160-update budget, and length-discounted
+reward stayed paired. The wider model completed two TRAIN generations.
+The existing Lean kernel check rejected both and assigned zero reward.
+Both widths selected the same ten accepted TRAIN recipes at a mean of
+17.5 proof bytes.
+
+On eight independently authored Lean goals, each width ranked the
+same 12-byte proof first on its only accepted goal. Both had zero
+accepted free proofs. The wider model reached EOS once, and the
+byte-token round-trip check refused that output. The narrower model
+reached the 96-token limit on all eight. A separate fixed constructive
+recipe verified three goals. All eight checker-only witnesses passed
+after one reserved binder was renamed. The original witness rejection,
+seven unaffected controls, and all frozen model predictions remain
+in the record. No checkpoint was promoted.
+
+[Width comparison, native feedback, and independent controls](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/matched-proof-width-eval-79of5YH6/CLOSED-matched-proof-width-with-guarded-Lean-results.json)
+
 ## Test whether positive proof-prefix supervision improves free generation
 
 Two matched 21,432-parameter local models each took 160 steps from
