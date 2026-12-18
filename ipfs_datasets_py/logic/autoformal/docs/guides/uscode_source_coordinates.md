@@ -762,6 +762,35 @@ character coordinates. Editorial material stays out of operative selections.
 Independent meaning review is still required for any training, evaluation,
 or admission that relies on statutory interpretation.
 
+## Reissue wire metadata for retained Parquet shards
+
+The full-release builder can stage the wire envelope around an existing
+legacy release. Supply its pinned manifest and the separately pinned
+observed README, along with the remaining parent control files and retained
+Parquet shards. Use an output directory that does not exist.
+
+```bash
+python scripts/ops/legal_data/build_uscode_full_hf_release.py \
+  --reissue-retained "$SHARDS" --reissue-controls "$PARENT_CONTROLS" \
+  --expected-parent-manifest-sha256 "$MANIFEST_SHA256" \
+  --expected-observed-readme-sha256 "$README_SHA256" \
+  --output-dir "$REPLACEMENT_CONTROLS"
+```
+
+The builder verifies the digest, envelope schema and row count of every
+selected shard. It measures decoded Arrow bytes and emits eight replacement
+controls with recomputed build, release and manifest commitments. The
+routing indexes, data and lineage keep their original descriptors. The new
+controls can be inspected in isolation before any existing publication gate
+is selected.
+
+The retained 119-102 release reissue checked all 1,812 selected Parquet
+shards and measured 7,407,362 rows. The existing V2 source intake accepted
+the local control proposal. Each of the three oversized occurrences replayed
+against those exact local controls, with all 1,206 physical rows intact.
+The Hub release, legal-review decisions and corpus admission remain separate
+prerequisites.
+
 ## Whole U.S. Code release and self-supervised experiments
 
 The command below uses the same repository checkout, source lease, resource

@@ -8,6 +8,8 @@ Operator-oriented end-to-end pipeline:
   4. Package additive publicus-ir-graphrag/v2 release (no Hub upload here)
 
 Full-release CLI metadata defaults to hf-default-parquet-envelope/v1.
+Use --reissue-retained to stage the eight wire control files around a retained
+legacy release whose data shards and prior controls can be verified.
 Use --legacy-metadata-profile only to request the previous metadata layout;
 the core producer API keeps its existing default.
 
@@ -19,6 +21,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import stat
 import sys
 import time
 from collections import defaultdict
@@ -49,8 +53,11 @@ from ipfs_datasets_py.processors.legal_data.uscode_graph import (  # noqa: E402
     project_uscode_graph,
 )
 from ipfs_datasets_py.processors.legal_data.uscode_hf_release import (  # noqa: E402
+    MANIFEST_FILENAME,
     WIRE_METADATA_PROFILE,
+    WIRE_REISSUE_CONTROL_PATHS,
     build_uscode_hf_release,
+    prepare_uscode_wire_metadata_reissue,
     stage_uscode_hf_release,
     validate_uscode_hf_release,
 )
@@ -403,6 +410,56 @@ def build_family_rows(
     return family_rows
 
 
+def _read_retained_file(root: Path, relative_path: str) -> bytes:
+    path = root / relative_path
+    if path.resolve(strict=True) != path or not path.is_relative_to(root):
+        raise ValueError(f"retained release requires an unaliased file: {relative_path}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as handle:
+        before = os.fstat(handle.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError(f"retained release requires a regular file: {relative_path}")
+        body = handle.read(before.st_size + 1)
+        after = os.fstat(handle.fileno())
+    def generation(info):
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    if not (generation(before) == generation(after) == generation(path.lstat())
+            and len(body) == before.st_size):
+        raise ValueError(f"retained release file changed during read: {relative_path}")
+    return body
+
+
+def _stage_wire_reissue(args: argparse.Namespace) -> int:
+    data_root = args.reissue_retained.expanduser().resolve(strict=True)
+    control_root = (args.reissue_controls or data_root).expanduser().resolve(strict=True)
+    output = args.output_dir.expanduser().absolute()
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(f"wire reissue needs a fresh output directory: {output}")
+    controls = {path: _read_retained_file(control_root, path) for path in WIRE_REISSUE_CONTROL_PATHS}
+    replacement = prepare_uscode_wire_metadata_reissue(
+        controls,
+        expected_manifest_sha256=args.expected_parent_manifest_sha256,
+        expected_readme_sha256=args.expected_observed_readme_sha256,
+        load_parquet=lambda path: _read_retained_file(data_root, path),
+    )
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    # The manifest records the committed control file population. Place it last
+    # so an interrupted staging operation has no complete manifest.
+    for path, body in replacement.items():
+        target = output / path
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with target.open("xb") as handle:
+            handle.write(body)
+            handle.flush()
+            os.fsync(handle.fileno())
+    manifest = json.loads(replacement[MANIFEST_FILENAME])
+    print(json.dumps({"ok":True, "scope":"retained_wire_metadata_reissue",
+        "output_dir":str(output), "manifest_digest":manifest["manifest_digest"],
+        "release_root_cid":manifest["release_root_cid"], "published":False}, sort_keys=True))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -438,7 +495,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Emit previous metadata instead of the default strict HF Parquet envelope",
     )
+    parser.add_argument("--reissue-retained", type=Path,
+                        help="Read retained Parquet shards and emit only the replacement wire controls")
+    parser.add_argument("--reissue-controls", type=Path,
+                        help="Read the parent control files from a separate directory")
+    parser.add_argument("--expected-parent-manifest-sha256")
+    parser.add_argument("--expected-observed-readme-sha256")
     args = parser.parse_args(list(argv) if argv is not None else None)
+    if args.reissue_retained is not None:
+        if args.legacy_metadata_profile or not (
+            args.expected_parent_manifest_sha256 and args.expected_observed_readme_sha256
+        ):
+            parser.error("wire reissue requires both parent pins and the wire metadata profile")
+        return _stage_wire_reissue(args)
+    if args.reissue_controls or args.expected_parent_manifest_sha256 or args.expected_observed_readme_sha256:
+        parser.error("retained controls and their pins require --reissue-retained")
 
     laws_path = args.laws_parquet.expanduser().resolve()
     if not laws_path.is_file():

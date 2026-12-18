@@ -1,5 +1,19 @@
 # Current handoff
 
+## Reopen a consistent set of proof records
+
+The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) now
+checks record files throughout disk reads, including the interval when
+the index is decoded. A missing or newly restored index cannot switch the
+selection rules mid-scan. A partial restore that adds a competing record
+during legacy recovery requires a fresh read.
+
+Twelve changes to files or index membership previously went undetected.
+All 48 focused checks passed after the fix, including retries, a failed
+directory scan and a same-content replacement at open. The installed
+Lean fixture loader uses the updated test digest. These checks exercise
+local cache behavior with fictional records.
+
 ## Keep proof records intact during publication
 
 The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) retains
@@ -10894,3 +10908,38 @@ part's rows. The existing default, custody checks, and 16 MiB report
 bound stay in place. The three previously held 119-102 occurrences
 replayed through unsigned authoring with their original boundaries and
 all 1,206 spans. Their statutory review and admission remain pending.
+
+### Check the complete source predicate before crediting lexical projection
+
+A proposed actor and predicate must retain the observed source surfaces
+for a complete flat compilation. Substituted actors, altered objects
+and dropped action qualifiers produce a source-bound diagnostic. A
+complete quoted title supersedes a parser-cut fragment. Exact typed
+temporal suffixes are checked at their observed locations. Explicit
+partial mode retains historical lexical proposals with their losses,
+which block a full recompilation receipt.
+
+### Reconcile current dependency observations and quantity replay
+
+V2 admission checks raw cross-reference dependency observations against
+the reviewed digest when bytes are supplied. Positive quantity
+preparation compares complete replay bytes and checks caller custody
+after the final owner replay. Boolean and integer thresholds differ.
+
+### Measure complete civil-date observations
+
+The external benchmark's legacy surface coverage v3 requires a valid
+complete civil date or its explicit year-only form. Impossible dates
+and embedded date fragments withhold temporal credit. Historical v2
+coverage must be replayed for current promotion.
+
+
+### Reissue the retained release wire controls
+
+The full-release builder accepts retained legacy metadata and Parquet
+through `--reissue-retained`. On 119-102 it verified all 1,812 selected
+shards and generated eight replacement controls. The local proposal passed
+strict V2 metadata intake and replayed all three oversized coordinate
+joins against the original 1,206 physical rows. The published Hub law
+revision still uses its original metadata. Statutory review and corpus
+admission remain pending.

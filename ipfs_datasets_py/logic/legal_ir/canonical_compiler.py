@@ -77,7 +77,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-and-direction/v21"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-and-direction/v22"
 """Preserve literal counts and refuse unsupported condition direction."""
 
 
@@ -604,6 +604,126 @@ def _readable_atom_key(atom: str) -> str:
     return _clean_text(atom.replace("_", " ")).casefold()
 
 
+def _core_surface_key(surface: str) -> str:
+    key = _clean_text(surface.replace("_", " "))
+    return key.lower() if key.isascii() else key
+
+
+def _matches_core_noun(observed: str, projected: str) -> bool:
+    if observed == projected:
+        return True
+    article, _, noun = observed.partition(" ")
+    if article not in {"the", "a", "an"}:
+        noun = observed
+    if noun == projected:
+        return True
+    # Paired delimiters around a whole title are presentation.
+    return len(noun) >= 2 and (noun[0], noun[-1]) in {
+        ('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’"),
+    } and noun[1:-1] == projected
+
+
+def _observed_predicate_surfaces(
+    source: str,
+    spans: Mapping[str, object],
+    observed_action: str,
+    observed_object: str,
+    represented_temporal: Sequence[object],
+) -> list[tuple[str, str]]:
+    """Reuse source-bound typed suffixes without dropping unmeasured text."""
+    from .canonical_source_guards import _local_span, _quoted_mask
+
+    surfaces = [(observed_action, observed_object)]
+    action_span = _local_span(spans.get("action"), len(source))
+    if action_span is None:
+        return surfaces
+    start, end = action_span
+    if _core_surface_key(source[start:end]) != _core_surface_key(observed_action):
+        return surfaces
+    if end < len(source) and any(quote in source[start:end] for quote in ('"', "“", "‘", "'")):
+        quoted = _quoted_mask(source, include_unclosed=False)
+        if quoted[end - 1]:
+            while end < len(source) and quoted[end]:
+                end += 1
+            if end != action_span[1]:
+                object_span = _local_span(spans.get("action_object"), len(source))
+                verb_span = _local_span(spans.get("action_verb"), len(source))
+                object_start = verb_span[1] if verb_span is not None and verb_span[0] == start else start
+                if object_span is not None and start < object_span[0] < end:
+                    object_start = object_span[0]
+                # A recovered closing quote supersedes the parser's
+                # incomplete surface rather than adding another candidate.
+                surfaces[0] = (source[start:end], source[object_start:end])
+
+    suffixes = []
+    for item in represented_temporal:
+        span = _local_span(item.get("span"), len(source)) if isinstance(item, Mapping) else None
+        if span is not None and source[span[0]:span[1]] == item.get("raw_text"):
+            suffixes.append(span)
+    core_end = end
+    for begin, finish in sorted(suffixes, key=lambda span: span[1], reverse=True):
+        if start < begin < finish <= core_end and not source[finish:core_end].strip():
+            core_end = begin
+    if core_end != end:
+        object_span = _local_span(spans.get("action_object"), len(source))
+        object_text = observed_object
+        if object_span is not None and start <= object_span[0] < core_end < object_span[1]:
+            object_text = source[object_span[0]:core_end]
+        surfaces.append((source[start:core_end], object_text))
+    return surfaces
+
+
+def _matches_core_predicate(observed: str, observed_object: str, rule: CanonicalRule) -> bool:
+    predicate = _core_surface_key(observed)
+    action = _core_surface_key(rule.action)
+    if predicate == action:
+        # Some measured action atoms are complete predicates with a
+        # separately selected object. Check both projections.
+        trailing = _core_surface_key(observed_object)
+    elif predicate.startswith(action + " "):
+        trailing = predicate[len(action) + 1:]
+    else:
+        return False
+    return _matches_core_noun(trailing, _core_surface_key(rule.object))
+
+
+def _source_core_surface_issues(
+    data: Mapping[str, object],
+    rule: CanonicalRule,
+    observed_action: str,
+    observed_object: str,
+    represented_temporal: Sequence[object],
+) -> tuple[str, ...]:
+    """Check complete observed slots before crediting a lexical proposal."""
+    from .canonical_source_guards import _local_span
+
+    source = data.get("source_text")
+    field_spans = data.get("field_spans")
+    if not isinstance(source, str) or not isinstance(field_spans, Mapping):
+        return ()
+    support = _local_span(data.get("support_span"), len(source))
+    if support is None:
+        return ()
+
+    issues = []
+    subject = _local_span(field_spans.get("subject"), len(source))
+    if subject is not None:
+        start, end = subject
+        determiner = _core_surface_key(source[support[0]:start])
+        if determiner in {"a", "all", "an", "any", "each", "every", "some", "the"}:
+            # The parser can retain the determiner outside the subject span.
+            start = support[0]
+        if not _matches_core_noun(_core_surface_key(source[start:end]), _core_surface_key(rule.actor)):
+            issues.append("actor")
+
+    predicates = _observed_predicate_surfaces(
+        source, field_spans, observed_action, observed_object, represented_temporal,
+    )
+    if not any(_matches_core_predicate(action, object_text, rule) for action, object_text in predicates):
+        issues.append("predicate")
+    return tuple(issues)
+
+
 def _has_cardinality(predicate: str, object_surface: str) -> bool:
     """Recognize a bounded count cue without interpreting it."""
     if _CARDINAL_OBJECT_START_RE.match(_readable_atom_key(object_surface)):
@@ -979,7 +1099,8 @@ def _project_legal_norms(
             continue
 
         facet_issue_index = len(unsupported)
-        if _clean_text(" ".join(_flatten_strings(object_text))) and not object_atom:
+        source_object_text = _clean_text(" ".join(_flatten_strings(object_text)))
+        if source_object_text and not object_atom:
             unsupported.append(
                 _UnsupportedProjection(
                     code="typed_deontic.unmapped_object",
@@ -994,12 +1115,13 @@ def _project_legal_norms(
 
         # A medial calendar or hearing phrase leaves unresolved words in
         # the action. A close lexical object match cannot discard them.
-        temporal_atoms = [
-            "" if temporal_boundary_splits_action(data.get("field_spans"), item)
-            else _temporal_atom(item, vocabulary.qualifiers)
+        temporal_matches = [
+            (item, "" if temporal_boundary_splits_action(data.get("field_spans"), item)
+             else _temporal_atom(item, vocabulary.qualifiers))
             for item in temporal
             if _clean_text(" ".join(_flatten_strings(item)))
         ]
+        temporal_atoms = [atom for _, atom in temporal_matches]
         conditions, unmapped_conditions = _project_qualifiers(
             data.get("conditions"), vocabulary.qualifiers,
         )
@@ -1060,6 +1182,19 @@ def _project_legal_norms(
         unsupported[facet_issue_index:facet_issue_index] = _unrepresented_semantic_facets(
             data, norm, norm_index, rule
         )
+        for field in _source_core_surface_issues(
+            data, rule, source_action, source_object_text,
+            [item for item, atom in temporal_matches if atom],
+        ):
+            if field == "predicate" and source_object_text and not object_atom:
+                # The unmapped-object diagnostic already reports this loss.
+                continue
+            unsupported.append(_UnsupportedProjection(
+                code=f"typed_deontic.unrepresented_{field}_surface",
+                message=f"The vocabulary selection does not preserve the complete observed {field}.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
         projected.append(
             _ProjectedRule(
                 rule=rule,

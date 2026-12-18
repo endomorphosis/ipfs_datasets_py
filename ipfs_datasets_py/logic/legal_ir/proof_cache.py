@@ -213,8 +213,29 @@ def _sync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
-def _index_generation(info: os.stat_result) -> tuple[int, ...]:
+def _file_generation(info: os.stat_result) -> tuple[int, ...]:
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _record_generation(path: Path) -> tuple[int, ...]:
+    try:
+        info = path.stat()
+    except OSError as exc:
+        raise LegalProofIntegrityError(
+            f"proof record generation changed or unreadable: {path.name}"
+        ) from exc
+    if not stat.S_ISREG(info.st_mode):
+        raise LegalProofIntegrityError(f"proof record must be a regular file: {path.name}")
+    return _file_generation(info)
+
+
+def _record_inventory(directory: Path) -> dict[Path, tuple[int, ...]]:
+    # An unreadable directory must never look like an empty legacy cache.
+    try:
+        paths = sorted(path for path in directory.iterdir() if path.match("*.json"))
+    except OSError as exc:
+        raise LegalProofIntegrityError("unable to enumerate proof records") from exc
+    return {path: _record_generation(path) for path in paths}
 
 
 def _normalize_artifact(
@@ -1095,7 +1116,7 @@ class LegalProofCache:
             info = path.lstat()
         except FileNotFoundError:
             return None
-        return _index_generation(info)
+        return _file_generation(info)
 
     def _legacy_index_allowed(self) -> bool:
         try:
@@ -1287,7 +1308,10 @@ class LegalProofCache:
                     raise LegalProofCacheError(
                         f"proof record not found for content_cid={cid!r}"
                     )
-                record = self._load_record_file(path)
+                generation = _record_generation(path)
+                record = self._load_record_file(path, generation)
+                if _record_generation(path) != generation:
+                    raise LegalProofIntegrityError("proof record generation changed during lookup")
             if record.content_cid != cid:
                 raise LegalProofIntegrityError(
                     "on-disk proof record CID does not match requested CID"
@@ -1414,8 +1438,18 @@ class LegalProofCache:
         profile_index: dict[str, str] = {}
         source_index: dict[str, dict[str, str]] = {}
 
-        for path in sorted(records_dir.glob("*.json")):
-            record = self._load_record_file(path)
+        # Pin selector mode before scanning. Restoring an index or removing
+        # one during the scan must not change how this population is selected.
+        index_path = self._index_path()
+        assert index_path is not None
+        try:
+            index_stat = index_path.lstat()
+        except FileNotFoundError:
+            index_stat = None
+        index_stamp = None if index_stat is None else _file_generation(index_stat)
+        generations = _record_inventory(records_dir)
+        for path, generation in generations.items():
+            record = self._load_record_file(path, generation)
             if path != self._record_path(record.content_cid):
                 raise LegalProofIntegrityError(
                     "proof record filename does not match content CID"
@@ -1426,13 +1460,6 @@ class LegalProofCache:
                 )
             loaded[record.content_cid] = record
 
-        index_path = self._index_path()
-        assert index_path is not None
-        try:
-            index_stat = index_path.lstat()
-        except FileNotFoundError:
-            index_stat = None
-        index_stamp = None if index_stat is None else _index_generation(index_stat)
         inventory: set[str] = set(loaded)
         if index_stat is not None:
             if not stat.S_ISREG(index_stat.st_mode):
@@ -1441,15 +1468,17 @@ class LegalProofCache:
                 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
                 descriptor = os.open(index_path, flags)
                 try:
-                    if _index_generation(os.fstat(descriptor)) != index_stamp:
+                    if _file_generation(os.fstat(descriptor)) != index_stamp:
                         raise LegalProofIntegrityError("proof index generation changed during reload")
                     with os.fdopen(descriptor, "r", encoding="utf-8", closefd=False) as stream:
                         raw = stream.read()
-                    if _index_generation(os.fstat(descriptor)) != index_stamp:
+                    if _file_generation(os.fstat(descriptor)) != index_stamp:
                         raise LegalProofIntegrityError("proof index generation changed during reload")
                 finally:
                     os.close(descriptor)
                 index_payload = _decode_disk_json(raw)
+            except FileNotFoundError as exc:
+                raise LegalProofIntegrityError("proof index generation changed during reload") from exc
             except LegalProofIntegrityError:
                 raise
             except (OSError, ValueError) as exc:
@@ -1569,6 +1598,10 @@ class LegalProofCache:
             if profile not in ambiguous_profiles:
                 profile_index.setdefault(profile, cid)
 
+        # The records may have been restored independently of the index.
+        # Legacy recovery also relies on the absence of competing revisions.
+        if _record_inventory(records_dir) != generations:
+            raise LegalProofIntegrityError("proof record generation changed during reload")
         # Record the generation of the parsed selectors, never the generation
         # of a replacement that arrived between the read and publication.
         if self._current_disk_index_stamp() != index_stamp:
@@ -1701,9 +1734,19 @@ class LegalProofCache:
             "legacy_file_authoritative": False,
         }
 
-    def _load_record_file(self, path: Path) -> LegalProofRecord:
+    def _load_record_file(self, path: Path, generation: tuple[int, ...]) -> LegalProofRecord:
         try:
-            raw = path.read_bytes()
+            flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+            descriptor = os.open(path, flags)
+            try:
+                if _file_generation(os.fstat(descriptor)) != generation:
+                    raise LegalProofIntegrityError("proof record generation changed before read")
+                with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                    raw = stream.read()
+                if _file_generation(os.fstat(descriptor)) != generation:
+                    raise LegalProofIntegrityError("proof record generation changed during read")
+            finally:
+                os.close(descriptor)
         except OSError as exc:
             raise LegalProofIntegrityError(
                 f"unable to read proof record {path}: {exc}"

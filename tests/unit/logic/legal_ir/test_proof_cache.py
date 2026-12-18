@@ -4118,3 +4118,158 @@ def test_policy_callback_cannot_publish_an_edit_to_the_selected_proof(tmp_path, 
     assert cache.get_by_profile(record.profile).to_dict() == original
     if disk:
         assert LegalProofCache(root=tmp_path).get(record.content_cid).to_dict() == original
+
+
+@pytest.mark.parametrize("boundary", ("cid", "profile", "index"))
+@pytest.mark.parametrize("change", ("replace", "rewrite", "remove", "stable"))
+def test_disk_record_generation_is_checked_before_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary: str, change: str
+) -> None:
+    from ipfs_datasets_py.logic.legal_ir import proof_cache
+
+    cache = LegalProofCache(root=tmp_path)
+    record, _, receipt, _, context = _bound_record()
+    cache.put(record)
+    cache.clear()
+    path = tmp_path / "records" / f"{record.content_cid}.json"
+    saved = path.read_bytes()
+    broken = saved.replace(record.content_cid.encode(), b"z" * len(record.content_cid))
+    assert broken != saved and len(broken) == len(saved)
+    decode = proof_cache._decode_disk_json
+    observed = []
+
+    def change_after_read(raw):
+        value = decode(raw)
+        if not observed and ("record_cids" if boundary == "index" else "content_cid") in value:
+            observed.append(path.name)
+            if change == "replace":
+                other = tmp_path / "incoming"
+                other.write_bytes(broken)
+                other.replace(path)
+            elif change == "rewrite":
+                import os
+                stamp = path.stat()
+                path.write_bytes(broken)
+                os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1_000_000_000))
+            elif change == "remove":
+                path.unlink()
+        return value
+
+    monkeypatch.setattr(proof_cache, "_decode_disk_json", change_after_read)
+    if boundary == "cid":
+        select, key = cache.get, record.content_cid
+    elif boundary == "profile":
+        select, key = cache.get_by_profile, record.profile
+    else:
+        select, key = cache.get_by_source_digest, record.source_digest
+    if change != "stable":
+        with pytest.raises(LegalProofIntegrityError, match="record generation changed"):
+            select(key)
+        assert cache.cids() == cache.profiles() == cache.source_digests() == ()
+        path.write_bytes(saved)
+    restored = select(key)
+    assert observed == [path.name]
+    assert restored.theorem_receipt_results(
+        expected_context=context, obligation_id=receipt.obligation_id
+    ) == (receipt,)
+
+
+@pytest.mark.parametrize("change", ("drop-index", "add-index", "competing-record"))
+def test_legacy_cache_requires_stable_record_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    from ipfs_datasets_py.logic.legal_ir import proof_cache
+
+    cache = LegalProofCache(root=tmp_path)
+    original = cache.put(_legal_artifact(), profile="trial", jurisdiction="fictional-a")
+    other = LegalProofRecord.build(_legal_artifact(), profile="trial", jurisdiction="fictional-b")
+    assert original.source_digest == other.source_digest and original.content_cid != other.content_cid
+    cache.clear()
+    index = tmp_path / "index.json"
+    saved = index.read_bytes()
+    if change != "drop-index":
+        index.unlink()
+    decode = proof_cache._decode_disk_json
+    observed = []
+
+    def restore_during_scan(raw):
+        value = decode(raw)
+        if not observed and "content_cid" in value:
+            observed.append(value["content_cid"])
+            if change == "drop-index":
+                index.unlink()
+            elif change == "add-index":
+                index.write_bytes(saved)
+            else:
+                path = tmp_path / "records" / f"{other.content_cid}.json"
+                path.write_text(json.dumps(other.to_dict()), encoding="utf-8")
+        return value
+
+    monkeypatch.setattr(proof_cache, "_decode_disk_json", restore_during_scan)
+    with pytest.raises(LegalProofIntegrityError, match="generation changed|inventory changed"):
+        cache.get_by_profile(original.profile)
+    assert observed == [original.content_cid]
+    assert cache.cids() == cache.profiles() == cache.source_digests() == ()
+    if change == "competing-record":
+        assert cache.reload() == 2
+        with pytest.raises(LegalProofCacheError, match="no proof record"):
+            cache.get_by_profile(original.profile)
+    else:
+        assert cache.get_by_profile(original.profile) == original
+
+
+@pytest.mark.parametrize("lookup", ("cid", "reload"))
+def test_proof_record_read_uses_the_opening_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookup: str
+) -> None:
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    original = cache.put(_legal_artifact(), profile="trial")
+    cache.clear()
+    record = tmp_path / "records" / f"{original.content_cid}.json"
+    # A restored copy may even have the right content. Do not combine
+    # metadata for one file with data read through a different descriptor.
+    other = tmp_path / "incoming"
+    other.write_bytes(record.read_bytes())
+    observed = []
+    real_open = os.open
+
+    def replace_at_open(path, flags, *args, **kwargs):
+        if path == record and not observed:
+            other.replace(record)
+            observed.append(path)
+        return real_open(path, flags, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", replace_at_open)
+        with pytest.raises(LegalProofIntegrityError, match="record generation changed before read"):
+            if lookup == "cid":
+                cache.get(original.content_cid)
+            else:
+                cache.reload()
+    assert observed == [record] and cache.cids() == ()
+    assert cache.get_by_profile(original.profile) == original
+
+
+def test_reload_preserves_previous_selection_on_failed_record_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = LegalProofCache(root=tmp_path)
+    original = cache.put(_legal_artifact(), profile="trial")
+    records = tmp_path / "records"
+    (tmp_path / "index.json").unlink()
+    real_scan = Path.iterdir
+
+    def unavailable(path):
+        if path == records:
+            raise PermissionError("restore still in progress")
+        return real_scan(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", unavailable)
+        with pytest.raises(LegalProofIntegrityError, match="unable to enumerate proof records"):
+            cache.reload()
+    assert cache.cids() == (original.content_cid,)
+    assert cache.profiles() == (original.profile,)
+    assert cache.get_by_profile(original.profile) == original

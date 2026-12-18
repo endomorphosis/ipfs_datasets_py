@@ -789,6 +789,125 @@ def test_wire_profile_legacy_package_is_refused_by_strict_intake_v2():
         _wire_profile_intake(_build_fixture_release())
 
 
+
+_WIRE_REISSUE_CONTROL_PATHS = {
+    MANIFEST_FILENAME,
+    README_FILENAME,
+    RELEASE_METADATA_FILENAME,
+    "dataset_configs.json",
+    DATASET_INFOS_FILENAME,
+    "reports/admission.json",
+    "reports/quality.json",
+    "reports/reproducibility.json",
+}
+
+
+def _wire_reissue_inputs(release):
+    controls = {name: release.artifact(name).content for name in _WIRE_REISSUE_CONTROL_PATHS}
+    pins = {
+        "expected_manifest_sha256": release.artifact(MANIFEST_FILENAME).sha256,
+        "expected_readme_sha256": release.artifact(README_FILENAME).sha256,
+    }
+    return controls, pins
+
+
+def test_wire_metadata_reissue_retains_data_and_binds_fresh_control_identity():
+    import hashlib
+    from ipfs_datasets_py.processors.legal_data.uscode_hf_release import prepare_uscode_wire_metadata_reissue
+
+    parent = _build_fixture_release(max_rows_per_shard=1)
+    assert "wire_metadata" not in parent.manifest_dict()
+    controls, pins = _wire_reissue_inputs(parent)
+    controls[README_FILENAME] += b"\nIndependently observed parent card prose.\n"
+    pins["expected_readme_sha256"] = hashlib.sha256(controls[README_FILENAME]).hexdigest()
+    assert pins["expected_readme_sha256"] != parent.artifact(README_FILENAME).sha256
+    captured_controls = dict(controls)
+    loaded = []
+
+    def load_parquet(path):
+        assert path.startswith("data/") and path.endswith(".parquet")
+        loaded.append(path)
+        return parent.artifact(path).content
+
+    replacements = prepare_uscode_wire_metadata_reissue(controls, load_parquet=load_parquet, **pins)
+    assert set(replacements) == _WIRE_REISSUE_CONTROL_PATHS
+    assert all(type(raw) is bytes for raw in replacements.values())
+    assert controls == captured_controls
+    candidate = parent
+    for path, raw in replacements.items():
+        candidate = _replace_release_artifact(candidate, path, raw)
+    manifest = candidate.manifest_dict()
+    candidate = replace(candidate,
+        build_config_cid=manifest["build_config_cid"],
+        release_root_cid=manifest["release_root_cid"],
+        manifest_digest=manifest["manifest_digest"],
+    )
+    assert candidate.build_config_cid != parent.build_config_cid
+    assert candidate.release_root_cid != parent.release_root_cid
+    assert candidate.manifest_digest != parent.manifest_digest
+    assert set(loaded) == {
+        item.relative_path for item in parent.artifacts
+        if item.relative_path.startswith("data/") and item.relative_path.endswith(".parquet")
+    }
+    parent_by_path = {row["relative_path"]: row for row in parent.manifest_dict()["artifacts"]}
+    candidate_by_path = {row["relative_path"]: row for row in manifest["artifacts"]}
+    assert parent_by_path.keys() == candidate_by_path.keys()
+    for path in parent_by_path.keys() - _WIRE_REISSUE_CONTROL_PATHS:
+        assert candidate.artifact(path) == parent.artifact(path)
+        assert candidate_by_path[path] == parent_by_path[path]
+    for path in ("reports/admission.json", "reports/quality.json", "reports/reproducibility.json"):
+        original = json.loads(parent.artifact(path).content)
+        updated = json.loads(candidate.artifact(path).content)
+        assert updated == {**original, "build_config_cid": candidate.build_config_cid}
+    assert candidate.artifact(LINEAGE_REPORT_PATH) == parent.artifact(LINEAGE_REPORT_PATH)
+    profile = manifest["wire_metadata"]
+    assert profile == _wire_profile_fixture(max_rows_per_shard=1).manifest_dict()["wire_metadata"]
+    assert validate_uscode_hf_release(candidate)["metadata_profile"] == profile["profile"]
+    intake = _wire_profile_intake(candidate)
+    assert intake["status"] == "selected_wire_metadata_reconciled"
+    assert intake["issues"] == []
+    assert intake["authority"]["accepted"] is False
+
+
+@pytest.mark.parametrize("damage", ["manifest-pin", "stale-readme", "report-bytes"])
+def test_wire_metadata_reissue_refuses_bad_parent_controls_before_loading_shards(damage):
+    from ipfs_datasets_py.processors.legal_data.uscode_hf_release import prepare_uscode_wire_metadata_reissue
+
+    parent = _build_fixture_release()
+    controls, pins = _wire_reissue_inputs(parent)
+    if damage == "manifest-pin":
+        pins["expected_manifest_sha256"] = "0" * 64
+    elif damage == "stale-readme":
+        controls[README_FILENAME] += b"\nUnpinned replacement card.\n"
+    else:
+        path = "reports/admission.json"
+        original = json.loads(controls[path])
+        original["admitted_count"] += 1
+        controls[path] = canonical_json_bytes(original) + b"\n"
+
+    def load_parquet(_path):
+        pytest.fail("invalid parent controls reached Parquet measurement")
+
+    with pytest.raises(UscodeHFReleaseIntegrityError):
+        prepare_uscode_wire_metadata_reissue(controls, load_parquet=load_parquet, **pins)
+
+
+def test_wire_metadata_reissue_refuses_parquet_bytes_that_differ_from_parent_manifest():
+    from ipfs_datasets_py.processors.legal_data.uscode_hf_release import prepare_uscode_wire_metadata_reissue
+
+    parent = _build_fixture_release()
+    controls, pins = _wire_reissue_inputs(parent)
+    visited = []
+
+    def load_parquet(path):
+        original = parent.artifact(path).content
+        visited.append(path)
+        return bytes((original[0] ^ 1,)) + original[1:]
+
+    with pytest.raises(UscodeHFReleaseIntegrityError):
+        prepare_uscode_wire_metadata_reissue(controls, load_parquet=load_parquet, **pins)
+    assert visited
+
 def _remote_viewer_canary():
     from importlib.util import module_from_spec, spec_from_file_location
 
