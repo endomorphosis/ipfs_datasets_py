@@ -328,6 +328,9 @@ def release_main(argv: list[str]) -> int:
         noun_check.add_argument("--"+kind+"-sha256",required=True)
     offline = commands.add_parser("check-snapshot-feedback", help="reconstruct archived train forecasts and rewards")
     nominals = commands.add_parser("nominals", help="compare noun restrictions in the locally rebuilt corpus")
+    trees_in = commands.add_parser("tree-pairs", help="bind indented text and checked nested expressions")
+    trees_in.add_argument("--items",type=Path,required=True)
+    trees_in.add_argument("--items-sha256",required=True)
     items = commands.add_parser("group-items", help="check list items, alternatives and counterexamples")
     items.add_argument("--out", type=Path, required=True)
     nouns = commands.add_parser("noun-pairs", help="join the locally rebuilt noun alternatives to source splits")
@@ -347,11 +350,11 @@ def release_main(argv: list[str]) -> int:
     nlearn.add_argument("--evidence",type=Path,required=True)
     nlearn.add_argument("--evidence-sha256",required=True)
     neval=commands.add_parser("evaluate-nouns",help="check frozen noun predictions and local stability in Lean")
-    for selector in (items,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (trees_in,items,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--rebuilt", type=Path, required=True)
         selector.add_argument("--rebuilt-sha256", required=True)
         selector.add_argument("--lake", type=Path, required=True)
-    for selector in (items,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (trees_in,items,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--nominals", type=Path, required=True)
         selector.add_argument("--nominals-sha256", required=True)
     for selector in (nupdate,npackage,nresume,nprove,nlearn,neval):
@@ -364,7 +367,7 @@ def release_main(argv: list[str]) -> int:
                     rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
                     nominals=args.nominals, nominals_sha256=args.nominals_sha256)
     nominals.add_argument("--out", type=Path, required=True)
-    for selector in (items,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
+    for selector in (trees_in,items,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
         for kind in ("proof", "coordinates", "projections"):
             selector.add_argument("--" + kind, type=Path, required=True)
             selector.add_argument("--" + kind + "-sha256", required=True)
@@ -599,7 +602,9 @@ def release_main(argv: list[str]) -> int:
     gfit = commands.add_parser("fit-classes",help="train in both directions on local classifications")
     nfit = commands.add_parser("fit-nouns",help="train the open noun constructor in both directions")
     nfit.add_argument("--schedule",choices=("once","uniform","relations"),default="once")
-    for cmd in (cfit,gfit,nfit):
+    tree_fit = commands.add_parser("fit-trees", help="learn both directions of nested group constructors")
+    tree_fit.add_argument("--schedule",choices=("once","uniform","mixed"),default="once")
+    for cmd in (tree_fit,cfit,gfit,nfit):
         cmd.add_argument("--pairs",type=Path,required=True)
         cmd.add_argument("--pairs-sha256",required=True)
         cmd.add_argument("--parent-report",type=Path)
@@ -609,7 +614,7 @@ def release_main(argv: list[str]) -> int:
         cmd.add_argument("--seed",type=int,default=1729)
     cfit.add_argument("--schedule",choices=("once","uniform","alternatives","length"),default="once")
     gfit.add_argument("--schedule",choices=("once","uniform","polarity","readings","articles","verbs"),default="once")
-    for command in (nouns, nfit, nupdate, npackage, nresume,nprove,nlearn,neval, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
+    for command in (trees_in, tree_fit, nouns, nfit, nupdate, npackage, nresume,nprove,nlearn,neval, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
                     apairs, afit, aruns, spairs, sfit, sruns):
         command.add_argument("--corpus", type=Path, required=True)
         command.add_argument("--source-census", type=Path, required=True)
@@ -1481,7 +1486,7 @@ def release_main(argv: list[str]) -> int:
                 return 0 if result["passed"] else 1
         if args.command in ("definition-pairs", "fit-definitions", "clause-pairs", "fit-clauses", "clause-runs",
                             "list-pairs", "fit-lists", "action-pairs", "fit-actions", "action-runs",
-                            "attribution-pairs", "fit-attributions", "attribution-runs", "quantity-pairs", "fit-quantities", "fit-chains", "fit-classes", "fit-nouns"):
+                            "attribution-pairs", "fit-attributions", "attribution-runs", "quantity-pairs", "fit-quantities", "fit-chains", "fit-classes", "fit-nouns", "fit-trees"):
             from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
             prepare = args.command in ("definition-pairs", "clause-pairs", "clause-runs", "list-pairs", "action-pairs", "action-runs",
                                        "attribution-pairs", "attribution-runs", "quantity-pairs")
@@ -1542,7 +1547,7 @@ def release_main(argv: list[str]) -> int:
                 else:
                     import torch
                     torch.set_num_threads(1)
-                    fit = {"fit-nouns":pairs.train_noun_model, "fit-classes":pairs.train_class_model, "fit-chains":pairs.train_chain_model, "fit-quantities":pairs.train_quantity_model, "fit-clauses":pairs.train_clause_model, "fit-definitions":pairs.train_definition_model,
+                    fit = {"fit-trees":pairs.train_tree_model, "fit-nouns":pairs.train_noun_model, "fit-classes":pairs.train_class_model, "fit-chains":pairs.train_chain_model, "fit-quantities":pairs.train_quantity_model, "fit-clauses":pairs.train_clause_model, "fit-definitions":pairs.train_definition_model,
                            "fit-lists":pairs.train_list_model, "fit-actions":pairs.train_action_model,
                            "fit-attributions":pairs.train_attribution_model}[args.command]
                     result = fit(args.pairs, manifest_sha256=args.pairs_sha256,
@@ -2127,6 +2132,16 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])
+        if args.command=="tree-pairs":
+            from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+            with acquire_resource_lease(ResourceLane.VALIDATION,cpu_slots=1,memory_mb=5000,
+                                        child_process_slots=0,timeout=600):
+                _,partitions=uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
+                    inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
+                result=pairs.prepare_tree_pairs(**noun_options(),items=args.items,items_sha256=args.items_sha256,
+                                               partitions=partitions,out=args.out)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"manifest.json"),"counts":result["counts"]}))
+                return 0
         if args.command=="noun-pairs":
             from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
             with acquire_resource_lease(ResourceLane.VALIDATION,cpu_slots=1,memory_mb=4500,

@@ -1,5 +1,115 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "nested_outline_initial": {
+    "items": "8f38f057e48cedf273ae5adb96264292e83c19dd624ef83d3ed336fd19bd86f0",
+    "receipt": "27d175f25f43e1775306f208f4aed55f22eb0290e269ba5d3c326b9a42c6b2b6",
+    "item_snapshot": {
+      "tag": "group-public-01",
+      "suffix": "group-items-25100926",
+      "proof": "2d8355fb47afd20e3ed584142d9441382e831751095071b400390d1533cf1e73",
+      "receipt": "publication-11-group-items",
+      "fp_proof": "2cd64fa16383a7511d9053a2d2db2e033c8c2b6074ab516cff8d834d3ad89ab6",
+      "rev_proof": "a15166ef148b8e86e0ab4c7eb5def0b099a6d654"
+    },
+    "train": 4801,
+    "validation": 97,
+    "canary": 32,
+    "holdout": 51,
+    "holdout_opened_for_training": false,
+    "interpretation_selected": false,
+    "validation_only": [
+      {
+        "report_sha256": "471b4018821ba6416040b69ada1f6e00a1e9bb67ec2deea9ddeddf324c2561be",
+        "parameters": 27531,
+        "hidden": 8,
+        "steps": 302,
+        "seed": 1729,
+        "schedule": "once",
+        "epochs_per_stage": 2,
+        "seconds": 44.359,
+        "state": "efbc45d09c98bac745526cc6f3d07fc2c0aa309c7c1cc48654bfc30a353d0c71",
+        "checkpoint_sha256": "3151ba2d258c8e34afdb26ad34628852b2729dc89aed6465e01346b13dc84094",
+        "parent": null,
+        "loss": {
+          "decode": 1.7468477,
+          "encode": 1.7148111
+        },
+        "counts": {
+          "readings": 97,
+          "parsed": 0,
+          "encode_exact": 0,
+          "decode_exact": 0,
+          "both_exact": 0,
+          "operators_exact": 0,
+          "mixed:both": 0,
+          "deep:both": 0,
+          "through_prose_exact": 0,
+          "through_lean_exact": 0,
+          "preserved_text_wrong_roles": 0
+        }
+      },
+      {
+        "report_sha256": "6952c66ee1d3b76ca05c0d039b086bfd799704ea7acec50905c944174e4c1675",
+        "parameters": 27531,
+        "hidden": 8,
+        "steps": 604,
+        "seed": 1739,
+        "schedule": "once",
+        "epochs_per_stage": 4,
+        "seconds": 72.247,
+        "state": "3914fbab2cc37417129d49905ef34bb18f5791ef1cd7c122a5d84bcf39068bcc",
+        "checkpoint_sha256": "af7c70143803de720f7dce43b39e9171a89ebe84036891ce01ebd652888f0108",
+        "parent": "471b4018821ba6416040b69ada1f6e00a1e9bb67ec2deea9ddeddf324c2561be",
+        "loss": {
+          "decode": 1.4108842,
+          "encode": 1.3716928
+        },
+        "counts": {
+          "readings": 97,
+          "parsed": 0,
+          "encode_exact": 0,
+          "decode_exact": 0,
+          "both_exact": 0,
+          "operators_exact": 0,
+          "mixed:both": 0,
+          "deep:both": 0,
+          "through_prose_exact": 0,
+          "through_lean_exact": 0,
+          "preserved_text_wrong_roles": 0
+        }
+      },
+      {
+        "report_sha256": "7b64f47b4c37e776d5f6dc6e2880a35e02e8a88940b6756254017ecfcc38d1c5",
+        "parameters": 55539,
+        "hidden": 16,
+        "steps": 906,
+        "seed": 1729,
+        "schedule": "once",
+        "epochs_per_stage": 6,
+        "seconds": 106.089,
+        "state": "bdb247030c1f0ef1412d311be1aff92d8df6db88f14b5812ea11d6fe378cbc87",
+        "checkpoint_sha256": "f1d33114bce7f8d82629370af599944c21b28f547a1afeccfe5bcc04f746b166",
+        "parent": null,
+        "loss": {
+          "decode": 0.7483311,
+          "encode": 0.7457715
+        },
+        "counts": {
+          "readings": 97,
+          "parsed": 37,
+          "encode_exact": 15,
+          "decode_exact": 29,
+          "both_exact": 15,
+          "operators_exact": 15,
+          "mixed:both": 0,
+          "deep:both": 0,
+          "through_prose_exact": 15,
+          "through_lean_exact": 29,
+          "preserved_text_wrong_roles": 14
+        }
+      }
+    ]
+  },
   "group_item_implications": {
     "source_sha256": "aacea990c56f889d1dc3bd2f12abd6f1975b73a8669f41b554497cf064dfcf35",
     "files": {

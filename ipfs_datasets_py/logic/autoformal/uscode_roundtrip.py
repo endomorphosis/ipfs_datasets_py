@@ -1148,6 +1148,8 @@ def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, ep
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
     if alphabet_check is not None:
         settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
+    if schema==_TREE_FIT:
+        settings["slot_policy"]+=" with visible indentation, punctuation and postorder group operators"
     if schema==_NOUN_FIT:
         settings["slot_policy"]+=" with visible determiners and competing connector spellings"
     if schema==_CLASS_FIT:
@@ -4622,6 +4624,13 @@ def _save_modal_pairs(out,partitions,pool,counts,groups,pair,*,exposure=_EXPOSUR
             split=row["split"]
             require(partitions.binding_for(row["parents"][0]["parent"])["split"]==split,"different split")
             counts[split]+=1
+            if "layout" in row and "root_program" in row:
+                counts[split+":mixed"]+=int(row["mixed"])
+                counts[split+":nested_groups"]+=len(row["modes"])
+                counts[split+":depth:"+str(row["depth"])]+=1
+                counts[split+":blocks"]+=len(row["parents"])
+                groups[split].append(row)
+                continue
             counts[split+":ambiguous"]+=int(row["ambiguous"] if "windows" in row else len(row["readings"])>1)
             if "windows" in row:
                 counts[split+":sites"]+=row["arity"]
@@ -8931,3 +8940,352 @@ def evaluate_noun_models(directory,*,manifest_sha256,partitions,models,out,updat
         "Shared native check per exact forward occurrence. Keep predictions and abstentions by arm. The "
         "stability theorem covers every offered reading under an explicit predicate agreement assumption. "
         "References are grammar hypotheses. The property, attachment and statutory meaning remain open.")
+
+
+# Typed grouping of indented, normalized USLM passages. A slot remains a
+# predicate variable. No modal inheritance or lexical interpretation here.
+_TREE_COHORT = "legal-uslm-nested-pairs/v1"
+_TREE_FIT = "legal-uslm-nested-copy/v1"
+_TREE_END = {**_LIST_END, " .": "spaceStop", " :": "spaceColon", " -": "spaceHyphen"}
+_TREE_TAIL = re.compile("(?:" + "|".join(map(re.escape, sorted(_TREE_END, key=lambda v: -len(v)))) + r")\Z")
+_TREE_SUFFIX = {value: key for key, value in _TREE_END.items()}
+_TREE_OPERATORS = {"": "leaf", **_LIST_JOIN}
+_TREE_WORDS = {v: k for k, v in _TREE_OPERATORS.items()}
+_TREE_ENTRY = re.compile(r"\(\.([a-z]+), (0|[1-9][0-9]?), ("+_LIST_STR+r"), ("+_LIST_STR+r")\)")
+
+
+def _tree_levels(levels):
+    """Only the printed hierarchy is known. Do not supply connector labels to the encoder."""
+    require(5 <= len(levels) <= 4096, "unsupported nested extent")
+    children = [[] for _ in levels]
+    pending = []
+    for i, depth in enumerate(levels):
+        require(type(depth) is int and 0 <= depth <= min(len(pending), 64)
+                and (depth == 0) == (i == 0), "invalid nested indentation")
+        del pending[depth:]
+        if pending:
+            children[pending[-1]].append(i)
+        pending.append(i)
+    require(sum(map(bool, children)) >= 2 and all(not c or 2 <= len(c) <= 64 for c in children),
+            "invalid nested siblings")
+    return children
+
+
+def _tree_parts(text):
+    require(type(text) is str and 0 < len(text.encode()) <= 131072, "unbounded nested input")
+    levels, stems, tails = [], [], []
+    for line in text.split("\n"):
+        value = line.lstrip(" ")
+        require(value and value == value.strip() and not re.search(r"[\x00-\x1f]", value),
+                "invalid nested line")
+        levels.append(len(line)-len(value))
+        m = _TREE_TAIL.search(value)
+        require(m and m.start() and not value[m.start()-1].isspace(), "unsupported nested ending")
+        stems.append(value[:m.start()])
+        tails.append(m[0])
+    _tree_levels(levels)
+    return levels, stems, tails
+
+
+def _tree_shape(fields):
+    from . import legal_relational_contrast as contrast
+    levels, stems, tails, readings = fields
+    children = _tree_levels(levels)
+    require(len(levels) == len(stems) == len(tails) == len(readings), "missing nested position")
+    return contrast.nested_signatures([dict(depth=depth, block=i+1, arity=len(children[i]), join=readings[i])
+                                       for i, depth in enumerate(levels)])
+
+
+def _tree_text(fields):
+    return "\n".join(" "*i + s + t for i, s, t in zip(*fields[:3], strict=True))
+
+
+def _tree_controls(fields):
+    """Literal penultimate endpoints from sibling depth, with no predicted labels."""
+    levels, _, tails = fields[:3]
+    ends = _tree_levels(levels)
+    result = []
+    for i, children in enumerate(ends):
+        if not children:
+            result.append("")
+            continue
+        # Each direct operand ends just before its following sibling,
+        # even if it has many descendants of its own.
+        suffix = tails[children[-1]-1]
+        match = re.fullmatch(r" ?([;,]?) (and|or)", suffix)
+        require(match and (match[1] or len(children) == 2) and tails[i].strip() in ("—", ":", "-")
+                and all(tails[k-1].strip() == match[1] for k in children[1:-1]), "unsupported nested connective")
+        result.append(match[2])
+    require(tails[-1].strip() == ".", "unclosed nested group")
+    return result
+
+
+def tree_term(fields):
+    """Canonical Lean term. Type-check shape without correcting the operator against the prose."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+    _tree_shape(fields)
+    levels, stems, tails, readings = fields
+    require(all(type(s) is str and s and s == s.strip() and not re.search(r"[\x00-\x1f]", s)
+                for s in stems) and all(t in _TREE_END for t in tails), "unsafe nested wording")
+    require(_tree_parts(_tree_text(fields)) == (levels, stems, tails), "ambiguous nested literal cuts")
+    body = ", ".join("(." + _TREE_OPERATORS[q] + ", " + str(level) + ", " + string(s) + ", " + string(t) + ")"
+                     for level, s, t, q in zip(*fields, strict=True))
+    result = "outlineOf [" + body + "]"
+    require(len(result.encode()) <= 262144, "unbounded nested term")
+    return result
+
+
+def parse_tree_term(value):
+    """Strict data parser, including punctuation slots. No model text is evaluated."""
+    prefix = "outlineOf ["
+    require(type(value) is str and len(value.encode()) <= 262144 and value.startswith(prefix),
+            "invalid nested term")
+    fields = [[], [], [], []]
+    pos = len(prefix)
+    while True:
+        m = _TREE_ENTRY.match(value, pos)
+        require(m and len(fields[0]) < 4096 and m[1] in _TREE_WORDS, "malformed nested element")
+        for dest, item in zip(fields, (int(m[2]), json.loads(m[3]), json.loads(m[4]), _TREE_WORDS[m[1]]),
+                              strict=True):
+            dest.append(item)
+        pos = m.end()
+        if not value.startswith(", ", pos):
+            break
+        pos += 2
+    require(value[pos:] == "]" and tree_term(fields) == value, "different nested spelling")
+    return fields
+
+
+def tree_prose(term):
+    return _tree_text(parse_tree_term(term))
+
+
+def _tree_stream(value, direction, *, inputs=None):
+    """Expose indentation, source punctuation and input-local literal handles only.
+
+    Operators in a term are emitted when their final child closes. No role
+    prediction, ground truth, citation or lookup can enter the prose input.
+    """
+    require(direction in ("encode", "decode"), "bad nested direction")
+    decode = direction == "decode"
+    levels, stems, tails, labels = parse_tree_term(value) if decode else (*_tree_parts(value), None)
+    if inputs is None:
+        inputs, table = _literal_map(stems, reserved=(), run_handle=True)
+    else:
+        table = {v:k for k,v in inputs.items()}
+    tokens, stack = [], []
+    for k, depth in enumerate(levels):
+        while stack and levels[stack[-1]] >= depth:
+            slot = stack.pop()
+            tokens.append("use" + _LIST_JOIN[labels[slot]])
+        if decode and labels[k]:
+            stack.append(k)
+        require(stems[k] in inputs, "unknown nested literal")
+        tokens.extend(("level" + str(depth), inputs[stems[k]], _TREE_END[tails[k]]))
+    for slot in reversed(stack):
+        tokens.append("use" + _LIST_JOIN[labels[slot]])
+    require(0 < len(tokens) < 192, "nested token budget")
+    return " ".join(tokens), table
+
+
+def _tree_output(tokens, direction, table):
+    require(direction in ("encode", "decode") and 0 < len(tokens) < 192, "invalid nested emission")
+    levels, stems, tails, supplied = [], [], [], []
+    i = 0
+    while i < len(tokens):
+        word = tokens[i]
+        if word in ("useconjunction", "usedisjunction"):
+            require(direction == "encode", "unexpected prose operator")
+            supplied.append((len(levels), _TREE_WORDS[word[3:]]))
+            i += 1
+            continue
+        require(re.fullmatch(r"level(?:0|[1-9][0-9]?)", word) and i+2 < len(tokens)
+                and tokens[i+1] in table and tokens[i+2] in _TREE_SUFFIX, "invalid nested sequence")
+        levels.append(int(word[5:]))
+        stems.append(table[tokens[i+1]])
+        tails.append(_TREE_SUFFIX[tokens[i+2]])
+        i += 3
+    children = _tree_levels(levels)
+    labels = [""]*len(levels)
+    fields = [levels, stems, tails, labels]
+    if direction == "encode":
+        remaining = iter(supplied)
+        stack = []
+        for k, depth in enumerate([*levels, 0]):
+            while stack and levels[stack[-1]] >= depth:
+                end, label = next(remaining, (-1, ""))
+                require(end == k, "missing nested operator")
+                labels[stack.pop()] = label
+            if k < len(levels) and children[k]:
+                stack.append(k)
+        require(next(remaining, None) is None, "extra nested operator")
+        result = tree_term(fields)
+    else:
+        result = _tree_text(fields)
+    reverse, _ = _tree_stream(result, "decode" if direction == "encode" else "encode",
+                              inputs={s:k for k,s in table.items()})
+    require(reverse.split() == list(tokens), "noncanonical nested stream")
+    return result
+
+
+def _tree_pair(row, direction):
+    return _literal_pair(row, direction, _tree_stream, _tree_output)
+
+
+def _tree_row(member, base, key, lead, pieces, shape, material):
+    from . import uscode_definitions as defs
+    links, levels, stems, tails = [], [], [], []
+    start = material[base][1]
+    for i, piece in enumerate(pieces):
+        link, path = material[base+i]
+        value = piece[8] + piece[9]
+        require(path[:len(start)] == start and link["block"] == base+i and
+                link["sha256"] == sha(value.encode()) and path[-1]["node"] == int(piece[2]),
+                "different nested occurrence")
+        levels.append(len(path)-len(start))
+        links.append(link)
+        stems.append(piece[8])
+        tails.append(piece[9])
+    fields = [levels, stems, tails, [s for _, s in shape]]
+    require(_tree_shape(fields) == shape and lead[0] == f"{member}:{base}"
+            and lead[3] == shape[0][1], "different nested source hierarchy")
+    op = [s for _, s in shape if s]
+    text = _tree_text(fields)
+    row = dict(source=lead[0], id=lead[0], member=member, base=base, layout=key, parents=links,
+               normalized=text.replace("\n", " "), wording=text, modes=op,
+               root_program=lead[1:], mixed=len(set(op)) > 1, depth=max(levels),
+               split=links[0]["split"] if defs._joint_section(links) else None)
+    # Every inner connective can be replaced for a contrast. No alternative
+    # supplies a target for a second source, even if a literal is repeated.
+    require(_tree_controls(fields) == fields[3], "disagreement with checked connectors")
+    try:
+        row["term"] = tree_term(fields)
+    except ValueError as exc:
+        if str(exc) not in ("unsupported nested ending", "ambiguous nested literal cuts",
+                            "unbounded nested input", "unbounded nested term"):
+            raise
+        row["unsupported"] = str(exc)
+    return row
+
+
+def _tree_rows(local, opt):
+    from itertools import groupby
+    from . import corpus_index as index, uscode_definitions as defs
+
+    groups = {}
+    sources = index._item_archive(local)
+    layouts = index._item_layouts(sources)
+    for member, rows in groupby(index._item_groups("N", sources["N"], layouts), key=lambda r: r[0]):
+        require(member not in groups, "repeated nested title")
+        groups[member] = list(rows)
+    blocks = defs._nominal_contexts(opt, defs._modal_sources(opt))
+    for member, entries in groupby(blocks, key=lambda r: r[0].member):
+        rows = groups.pop(member, ())
+        used = {base+i for _, base, _, _, _, pieces in rows for i in range(len(pieces))}
+        material = {ctx.row["block"]: (link, ctx.path) for ctx, link, _ in entries if ctx.row["block"] in used}
+        require(material.keys() == used, "missing nested group source")
+        for _, base, key, _, lead, pieces in rows:
+            yield _tree_row(member, base, key, lead, pieces, layouts[key][0], material)
+    require(not groups, "nested title without crosswalk")
+
+
+def prepare_tree_pairs(*, items, items_sha256, partitions, out, **local):
+    """Bind the nested-only population to the checked occurrence index and original splits."""
+    from . import corpus_index as index, uscode_definitions as defs
+    header, modules, _ = index.local_group_items(items=items, items_sha256=items_sha256, **local)
+    del modules
+    _, _, ix, table = source._snapshot_plan(local["proof"], local["proof_sha256"])
+    opt = {}
+    for key in ("inventory", "crosswalk", "bodies"):
+        record = ix["inputs"][key]
+        opt[key] = (local["proof"] if key == "bodies" else local["coordinates"]) / Path(record["path"]).parent
+        opt[key+"_sha256"] = table[record["path"]]["sha256"] if key == "bodies" else record["sha256"]
+    cross = source.open_crosswalk(opt["crosswalk"], inventory_sha256=opt["inventory_sha256"],
+                                  crosswalk_sha256=opt["crosswalk_sha256"])
+    require(cross["splits"] == partitions.verification_summary(), "foreign list partitions")
+    counts, groups, examples, pool = Counter(), defaultdict(list), {}, []
+
+    def pair(item, direction):
+        key = item["id"], direction
+        if key not in examples:
+            examples[key] = _tree_pair(item, direction)
+        return examples[key]
+
+    for row in _tree_rows(local, opt):
+        if "unsupported" not in row:
+            _screen_modal_pair(row, counts, pair, "nested token budget")
+        else:
+            counts["original:"+str(row["split"])] += 1
+        pool.append(row)
+    require(len(pool) == len({a["id"] for a in pool}) == header["counts"]["groups:N"] and
+            file_sha(items/"receipt.json") == items_sha256, "incomplete checked nested grouping")
+    files = _save_modal_pairs(out, partitions, pool, counts, groups, pair, exposure=_NOUN_EXPOSURE)
+    result = dict(schema=_TREE_COHORT, partitions=partitions.verification_summary(), files=files, counts=counts,
+                  parents={k:v for k,v in local.items() if k.endswith("_sha256")}, items_sha256=items_sha256,
+                  observed_sha256=header["dispatch"]["observed_sha256"], items_producers=header["producers"],
+                  source_archive_sha256=header["source_archive_sha256"], producer=file_sha(Path(__file__)),
+                  decisions=file_sha(out/"decisions.jsonl"), exposure_titles=sorted(_NOUN_EXPOSURE),
+                  near_duplicate_threshold=_NEAR, unit="All normalized blocks in one indented pre-order tree",
+                  target="typed positive grouping with every literal, depth, suffix and connective",
+                  independent_review_required=False, meaning_selected=False, **_LIMITS)
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+def read_tree_pairs(directory, *, manifest_sha256, partitions, split, operation):
+    from . import corpus_index as index, uscode_definitions as defs
+    m = defs._pinned_json(directory/"manifest.json", manifest_sha256)
+    require(m["independent_review_required"] is False and m["near_duplicate_threshold"] == _NEAR
+            and m["exposure_titles"] == sorted(_NOUN_EXPOSURE) and m["items_producers"] == index._item_producers()
+            and m["decisions"] == file_sha(directory/"decisions.jsonl"), "different nested exclusions")
+    rows = _read_modal_pairs(directory, manifest_sha256, partitions, split, operation, _TREE_COHORT)
+    for row in rows:
+        parents, member, base = row["parents"], row["member"], row["base"]
+        require(defs._joint_section(parents) and row["split"] == parents[0]["split"] == split
+                and row["id"] == row["source"] == f"{member}:{base}"
+                and (split == "train" or member not in _NOUN_EXPOSURE)
+                and partitions.binding_for(parents[0]["parent"])["split"] == split, "different nested stem")
+        fields = parse_tree_term(row["term"])
+        shape = _tree_shape(fields)
+        modes = [s for _,s in shape if s]
+        require(row["wording"] == _tree_text(fields) and row["normalized"] == row["wording"].replace("\n"," ")
+                and len(parents) == len(shape) and row["modes"] == modes and row["mixed"] is (len(set(modes)) > 1)
+                and row["depth"] == max(fields[0]) and row["root_program"][2] == modes[0]
+                and fields[3] == _tree_controls(fields)
+                and all(parent["block"] == base+i and parent["sha256"] == sha((s+t).encode())
+                        for i,(parent,s,t) in enumerate(zip(parents, fields[1], fields[2], strict=True))),
+                "changed nested target")
+    return rows
+
+
+def _tree_examples(rows):
+    return [_tree_pair(row,d) for row in rows for d in ("encode","decode")]
+
+
+def _tree_schedule(rows, schedule):
+    return _repeated_pairs(rows, schedule, _tree_examples, "mixed", "mixed", (True, False))
+
+
+def _tree_strata(row):
+    return ("mixed" if row["mixed"] else "uniform", "deep" if row["depth"] > 2 else "two",
+            "opaque" if row["root_program"][0] == "-" else "headed", row["modes"][0])
+
+
+def _tree_metrics(loaded, rows, *, ablation=None, cycles=True):
+    def generate(v,d):
+        return _copy_generate(loaded, v, d, ablation=ablation, stream_for=_tree_stream, emit=_tree_output, maximum=191)
+    return _copy_metrics(loaded, rows, ablation=ablation, cycles=cycles, examples=_tree_examples(rows),
+                         generate=generate, parse=parse_tree_term, prose=tree_prose,
+                         roles=("depths", "stems", "endings", "operators"), keys=_tree_strata)
+
+
+def train_tree_model(directory, *, manifest_sha256, partitions, out, hidden=8, epochs=1, seed=1729,
+                     parent_report=None, parent_sha256=None, schedule="once"):
+    """Train the shared pointer generator on the train split. Evaluate both directions on validation."""
+    train, valid = [read_tree_pairs(directory, manifest_sha256=manifest_sha256, partitions=partitions,
+                                    split=k, operation=_OPERATIONS[k]) for k in ("train","validation")]
+    batches = [_tree_schedule(items,schedule) for items in _definition_batches(train)]
+    return _fit_copy(train, valid, batches, _tree_examples(valid), manifest_sha256=manifest_sha256,
+                     out=out, hidden=hidden, epochs=epochs, seed=seed, parent_report=parent_report,
+                     parent_sha256=parent_sha256, schedule=schedule, schema=_TREE_FIT,
+                     evaluate=_tree_metrics, alphabet_check=manifest_sha256)

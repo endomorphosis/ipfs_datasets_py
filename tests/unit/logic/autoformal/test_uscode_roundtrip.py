@@ -1542,3 +1542,68 @@ def test_noun_evaluation_does_not_open_holdout_when_validation_replay_fails(monk
         p.evaluate_noun_models(tmp_path,manifest_sha256="c"*64,partitions=None,models=[(model,plan)],out=out,
                               nominals_sha256="d"*64,rebuilt_sha256="1"*64)
     assert not (out/"lock.json").exists()
+
+
+def _nested_sample():
+    return [[0,1,2,2,1], ["Head", "Part", 'α "x"', "β", "α \\ y"], ["—", ":", ", or", "; and", "."],
+            ["and", "or", "", "", ""]]
+
+
+def test_nested_literal_pair_preserves_inner_punctuation_and_levels(monkeypatch):
+    fields = _nested_sample()
+    term = p.tree_term(fields)
+    assert term.startswith('outlineOf [(.conjunction, 0, "Head", "—"), (.disjunction, 1, "Part", ":")')
+    assert p.parse_tree_term(term) == fields and p._tree_controls(fields) == fields[-1]
+    text = 'Head—\n Part:\n  α "x", or\n  β; and\n α \\ y.'
+    assert p.tree_prose(term) == text
+    monkeypatch.setattr(p, "_tree_controls", lambda *_: pytest.fail("oracle visible to network"))
+    row = dict(term=term, wording=text, id="training-key")
+    a,b = p._tree_examples([row])
+    assert a["source"] == b["target"] and a["target"] == b["source"]
+    assert "training" not in a["source"] and "Head" not in a["source"] and "use" not in a["source"]
+    tokens = b["source"].split()
+    assert tokens[12] == "usedisjunction" and tokens[13] == "level1" and tokens[-1] == "useconjunction"
+    _, table = p._tree_stream(text, "encode")
+    for invalid in [tokens[:-1], tokens + [tokens[-1]], tokens[:12]+tokens[13:]+[tokens[12]],
+                    ["level1"]+tokens[1:], [tokens[0],"foreign"]+tokens[2:]]:
+        with pytest.raises(ValueError):
+            p._tree_output(invalid, "encode", table)
+    with pytest.raises(ValueError):
+        p._tree_output(tokens, "decode", table)
+
+
+def test_even_a_reversible_tree_may_invert_the_parent():
+    fields = _nested_sample()
+    expected = p.tree_term(fields)
+    fields[-1][0] = "or"
+    reversed_parent = p.tree_term(fields)
+    assert p.tree_prose(expected) == p.tree_prose(reversed_parent) and expected != reversed_parent
+    assert p._tree_controls(p.parse_tree_term(reversed_parent)) != fields[-1]
+    for invalid in (expected+" ", expected.replace("α", "α\n"), expected.replace(".leaf", ".conjunction", 1),
+                    expected.replace(" 0,", " 00,", 1), expected.replace(".conjunction", ".leaf", 1)):
+        with pytest.raises(ValueError):
+            p.parse_tree_term(invalid)
+
+
+@pytest.mark.parametrize("bad", ["and", ";", "", "\n", "; also", "."])
+def test_nested_control_abstains_on_missing_endpoint(bad):
+    fields = _nested_sample()
+    fields[2][3] = bad
+    with pytest.raises(ValueError):
+        p._tree_controls(fields)
+
+
+def test_nested_budget_and_outline_are_strict():
+    for levels in [[0,1,2,3,4], [0,1,3,3,1], [0,1,1,1,1], [0,1,2,1,1], [False,1,2,2,1]]:
+        with pytest.raises(ValueError):
+            p._tree_levels(levels)
+    for n in (60,61):
+        # 3 fixed slots + n inner siblings, two operator tokens on decode.
+        fields = [[0,1]+[2]*n+[1], ["a"]*(n+3), ["—","—"]+[";"]*(n-2)+["; or","; and","."],
+                  ["and","or"]+[""]*(n+1)]
+        assert p._tree_controls(fields) == fields[-1]
+        if n == 60:
+            assert len(p._tree_stream(p.tree_term(fields), "decode")[0].split()) == 191
+        else:
+            with pytest.raises(ValueError, match="budget"):
+                p._tree_stream(p.tree_term(fields), "decode")

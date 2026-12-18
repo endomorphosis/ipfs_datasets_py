@@ -620,7 +620,13 @@
         "train_noun_model",
         "package_noun_models",
         "recover_noun_parent",
-        "evaluate_noun_models"
+        "evaluate_noun_models",
+        "tree_term",
+        "parse_tree_term",
+        "tree_prose",
+        "prepare_tree_pairs",
+        "read_tree_pairs",
+        "train_tree_model"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"

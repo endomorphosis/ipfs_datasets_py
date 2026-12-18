@@ -4899,6 +4899,65 @@ readers, leaving 120,671 without either a prior anchor or a whole-item
 link. Retain the empty `usc50A.xml` book. The direct reading count
 remains 352,937 of 771,908. Item links add no direct or legal coverage.
 
+### Training the nested outline in both directions
+
+The checked item archive is available in
+[the group release](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/a15166ef148b8e86e0ab4c7eb5def0b099a6d654/releases/20261218-uslm-119-102-group-items-25100926).
+Use the native receipt from your own rebuild in the commands below.
+The published process summaries have separate digests.
+
+```bash
+tree_ground=("${ground[@]}" --nominals "$WORK/nominals"
+  --nominals-sha256 "$(file_pin "$WORK/nominals/receipt.json")"
+  --items "$WORK/group-items" --items-sha256 "$(file_pin "$WORK/group-items/receipt.json")")
+"${usc[@]}" tree-pairs "${hf[@]}" "${tree_ground[@]}" --out "$WORK/tree-pairs"
+tree_pairs=("${hf[@]}" --pairs "$WORK/tree-pairs"
+  --pairs-sha256 "$(file_pin "$WORK/tree-pairs/manifest.json")")
+fit_tree () {
+  local dst=$1 width=$2 epochs=$3 seed=$4 parent=${5-} schedule=${6-once}
+  local prior=()
+  if [[ -n "$parent" ]]; then
+    prior=(--parent-report "$WORK/tree-fit-$parent/report.json"
+           --parent-sha256 "$(file_pin "$WORK/tree-fit-$parent/report.json")")
+  fi
+  "${usc[@]}" fit-trees "${tree_pairs[@]}" "${prior[@]}" --hidden "$width" \
+    --schedule "$schedule" --epochs "$epochs" --seed "$seed" --out "$WORK/tree-fit-$dst"
+}
+fit_tree 01 8 2 1729
+fit_tree 02 8 4 1739 01
+fit_tree 03 16 6 1729
+```
+
+The encoder sees printed punctuation, opaque handles for the text in
+each block and one level per block from the USLM hierarchy. It must
+emit the connective at the end of each group, including a group that
+finishes before a further sibling. The decoder sees the typed outline
+and reconstructs the normalized indented blocks. Evaluate both directions
+and both cycles separately. A different connective can preserve every
+character. The input hierarchy is supplied. This task does not learn
+to segment plain text or interpret each predicate.
+
+All 12,156 nested groups have a disposition. Two exceed the token bound,
+5,822 more have no joint split, 939 are excluded by title exposure,
+178 by cluster and 234 by overlap. There are 4,801 train, 97 validation,
+32 canary and 51 holdout groups. A total of 1,434 training and 28 validation
+groups have mixed connectives. Training uses two digest-balanced stages.
+Continue or scale on validation alone. The labels are structural hypotheses.
+No result here increases direct semantic coverage or selects
+a binding interpretation.
+
+| Fit | Forward loss | Reverse loss | Forward exact | Reverse exact | Both | Both on mixed |
+|---|---:|---:|---:|---:|---:|---:|
+| 01 | 1.715 | 1.747 | 0 | 0 | 0 | 0 |
+| 02 | 1.372 | 1.411 | 0 | 0 | 0 | 0 |
+| 03 | 0.746 | 0.748 | 15 | 29 | 15 | 0 |
+
+Loss uses teacher forcing in nats per token. Exact counts use free
+predictions. Of the 29 text-preserving forward predictions in fit 03,
+14 changed a connective. The 8-wide continuation resets optimizer
+moments, so the two runs at six cumulative epochs differ in schedule
+as well as capacity.
+
 ### Learning noun alternatives in both directions
 
 Use the pinned `hf` source and split options from the classification

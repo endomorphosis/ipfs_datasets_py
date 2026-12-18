@@ -498,6 +498,10 @@ and unspecified connectors, counterexamples and pivotal assignments.
 Use `parts.tsv.gz` for unique counts. The 195,464 whole-item links
 among previously unanchored parts still have open predicate meanings.
 
+[Train the nested outline](guides/uscode_source_coordinates.md#training-the-nested-outline-in-both-directions)
+with `tree-pairs` and `fit-trees`. Compare the recovered operators,
+including mixed connective groups, as well as literal reconstruction.
+
 [Reproduce the noun experiments](guides/uscode_source_coordinates.md#replaying-the-four-noun-snapshots-offline)
 with `check-noun-snapshots`. The four public releases reproduced the
 training forecasts and 53 updates, followed by all selected predictions
