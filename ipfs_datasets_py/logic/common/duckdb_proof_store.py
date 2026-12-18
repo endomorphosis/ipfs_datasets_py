@@ -114,6 +114,7 @@ PROOFS_CATALOG_TABLES: Final[tuple[str, ...]] = (
     "attestations",
     "invalidations",
     "revocations",
+    "proof_key_revocations",
     "singleflight_claims",
     "access_statistics",
 )
@@ -222,6 +223,14 @@ CREATE TABLE IF NOT EXISTS revocations (
     reason VARCHAR NOT NULL,
     created_at DOUBLE NOT NULL,
     actor_id VARCHAR NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS proof_key_revocations (
+    revocation_id VARCHAR PRIMARY KEY REFERENCES revocations(revocation_id),
+    key_digest VARCHAR NOT NULL,
+    backend VARCHAR NOT NULL,
+    verification_key_digest VARCHAR NOT NULL,
+    key_payload_json VARCHAR NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS singleflight_claims (
@@ -1983,15 +1992,85 @@ class DuckDBProofStore:
             raise DuckDBProofStoreIntegrityError("SQL normalized proof evidence differs")
         return entry
 
-    def _sql_entry_is_revoked(self, entry_digest: str) -> bool:
-        # A recorded revocation is an immediate veto, as in the catalog query.
-        # This also covers detached coordinator handoffs, which have no
-        # surrounding store transaction or lock.
+    def _sql_revocation_exists(self, key_digest: str, entry_digest: str = "") -> bool:
+        # A persisted veto is effective immediately, including for detached
+        # coordinator handoffs evaluated outside the lookup transaction.
         with self._lock:
             return self._sql(
-                "SELECT EXISTS (SELECT 1 FROM revocations WHERE entry_digest=?)",
-                [entry_digest],
+                """SELECT EXISTS (
+                    SELECT 1 FROM revocations WHERE ? <> '' AND entry_digest=?
+                    UNION ALL
+                    SELECT 1 FROM proof_key_revocations WHERE key_digest=?
+                )""",
+                [entry_digest, entry_digest, key_digest],
             ).fetchone()[0]
+
+    def _sql_revocation_record(self, clause: str, parameters: list[str]) -> dict[str, Any] | None:
+        rows = self._sql_rows(
+            """(SELECT r.*, COALESCE(k.key_digest, '') AS key_digest,
+                       COALESCE(k.backend, '') AS backend
+                FROM revocations r LEFT JOIN proof_key_revocations k USING (revocation_id))""",
+            ("revocation_id", "entry_digest", "reason", "created_at", "actor_id", "key_digest", "backend"),
+            clause, parameters, limit=1,
+            text_limits={"revocation_id": 4096, "entry_digest": 71, "reason": 4096,
+                         "actor_id": 4096, "key_digest": 71, "backend": 4096},
+        )
+        if not rows:
+            return None
+        rid, entry_digest, reason, created_at, actor_id, key_digest, backend = rows[0]
+        if type(created_at) not in {int, float} or not math.isfinite(created_at):
+            raise DuckDBProofStoreIntegrityError("SQL proof revocation timestamp is invalid")
+        return {
+            "revocation_id": rid, "entry_digest": entry_digest, "reason": reason,
+            "created_at": created_at, "actor_id": actor_id, "key_digest": key_digest,
+            "backend": backend,
+        }
+
+    def revocation_for(self, entry_digest: str = "", *, key_digest: str = "") -> dict[str, Any] | None:
+        """Read a retained exact-entry or key revocation from the injected catalog."""
+        if self._connection is None or not (entry_digest or key_digest):
+            return None
+        with self._lock, self._sql_transaction():
+            return self._sql_revocation_record(
+                "WHERE (? <> '' AND entry_digest=?) OR (? <> '' AND key_digest=?) "
+                "ORDER BY created_at DESC, revocation_id DESC",
+                [entry_digest, entry_digest, key_digest, key_digest],
+            )
+
+    def record_key_revocation(self, entry: UnifiedProofEntry, record: Mapping[str, Any]) -> None:
+        """Commit the selected proof and full-key veto together, when SQL-backed."""
+        if self._connection is None:
+            return
+        key = entry.key
+        expected: dict[str, Any] = {
+            name: _text(record[name], name)
+            for name in ("revocation_id", "entry_digest", "reason", "actor_id", "key_digest", "backend")
+        }
+        created_at = record["created_at"]
+        if (type(created_at) not in {int, float} or not math.isfinite(created_at)
+                or expected["entry_digest"] != entry.entry_digest or expected["key_digest"] != key.digest):
+            raise DuckDBProofStoreAuthorityError("proof revocation differs from the selected entry")
+        expected["created_at"] = created_at
+        key_raw = _canonical_bytes(key.to_dict())
+        if (len(key_raw) > SQL_MAX_KEY_JSON_BYTES
+                or any(len(value.encode("utf-8")) > 4096 for value in expected.values() if isinstance(value, str))):
+            raise DuckDBProofStoreError("proof revocation exceeds storage bounds")
+        rid = expected["revocation_id"]
+        association = [rid, key.digest, expected["backend"], key.to_verification_cache_key().digest,
+                       key_raw.decode("utf-8")]
+        with self._lock, self._sql_transaction():
+            self._sql_count()
+            selected = self._sql_entry(key)
+            if selected is None or selected.entry_digest != entry.entry_digest:
+                raise DuckDBProofStoreAuthorityError("proof entry changed before revocation")
+            self._sql("INSERT INTO revocations VALUES (?,?,?,?,?)", [
+                rid, entry.entry_digest, expected["reason"], created_at, expected["actor_id"],
+            ])
+            self._sql("INSERT INTO proof_key_revocations VALUES (?,?,?,?,?)", association)
+            if (self._sql_revocation_record("WHERE revocation_id=?", [rid]) != expected
+                    or self._sql("SELECT * FROM proof_key_revocations WHERE revocation_id=?", [rid]).fetchone()
+                    != tuple(association)):
+                raise DuckDBProofStoreIntegrityError("SQL revocation write readback differs")
 
     def _sql_delete(self, digest):
         self._sql("DELETE FROM proof_evidence WHERE entry_digest IN (SELECT entry_digest FROM proof_entries WHERE key_digest=?)", [digest])
@@ -2025,7 +2104,7 @@ class DuckDBProofStore:
         key = entry.key
         with self._sql_transaction():
             self._sql_count()
-            if self._sql_entry_is_revoked(entry.entry_digest):
+            if self._sql_revocation_exists(key.digest, entry.entry_digest):
                 raise DuckDBProofStoreAuthorityError("cannot store a revoked proof entry")
             self._sql_entry(key)
             self._sql_delete(key.digest)
@@ -2065,7 +2144,7 @@ class DuckDBProofStore:
             return key.require_all_dimensions()
         if isinstance(key, VerificationCacheKey):
             if self._connection is not None:
-                with self._lock:
+                with self._lock, self._sql_transaction():
                     self._sql_count()
                     ids = self._sql_rows("proof_keys", ("key_digest",), "ORDER BY key_digest", [],
                         limit=self.max_entries + 1, text_limits={"key_digest": 71})
@@ -2074,6 +2153,19 @@ class DuckDBProofStore:
                         stored, _ = self._sql_key(digest)
                         if stored.to_verification_cache_key().digest == key.digest:
                             matches.append(stored)
+                    retained = self._sql_rows(
+                        "proof_key_revocations", ("key_digest", "key_payload_json"),
+                        "WHERE verification_key_digest=? GROUP BY key_digest, key_payload_json",
+                        [key.digest], limit=2,
+                        text_limits={"key_digest": 71, "key_payload_json": SQL_MAX_KEY_JSON_BYTES},
+                    )
+                    for digest, raw in retained:
+                        revoked = UnifiedProofKey.from_dict(self._sql_json(raw, SQL_MAX_KEY_JSON_BYTES))
+                        if (revoked.digest != digest or revoked.to_verification_cache_key().digest != key.digest
+                                or _canonical_bytes(revoked.to_dict()).decode("utf-8") != raw):
+                            raise DuckDBProofStoreIntegrityError("SQL revoked verification key differs")
+                        if revoked not in matches:
+                            matches.append(revoked)
                     if len(matches) > 1:
                         raise DuckDBProofStoreIntegrityError("SQL verification key is ambiguous")
                     return matches[0] if matches else UnifiedProofKey.from_verification_cache_key(key)
@@ -2192,6 +2284,18 @@ class DuckDBProofStore:
             )
         )
 
+    def _revoked_lookup(
+        self, key_digest: str, *, now: float, entry: UnifiedProofEntry | None = None,
+        single_flight_shared: bool = False,
+    ) -> VerificationCacheLookup:
+        self._stats["rejections"] += 1
+        self._access_touch(key_digest, rejection=True, now=now)
+        return VerificationCacheLookup(
+            entry=None, hit=entry is not None, usable=False, reason=CacheLookupReason.REJECTED,
+            key_digest=key_digest, age_seconds=entry.age_seconds(now=now) if entry is not None else 0.0,
+            single_flight_shared=single_flight_shared,
+        )
+
     def _evaluate_entry(
         self,
         entry: UnifiedProofEntry,
@@ -2249,17 +2353,9 @@ class DuckDBProofStore:
                 key_digest=key.digest,
                 single_flight_shared=single_flight_shared,
             )
-        if self._connection is not None and self._sql_entry_is_revoked(entry.entry_digest):
-            self._stats["rejections"] += 1
-            self._access_touch(key.digest, rejection=True, now=now)
-            return VerificationCacheLookup(
-                entry=None,
-                hit=True,
-                usable=False,
-                reason=CacheLookupReason.REJECTED,
-                key_digest=key.digest,
-                age_seconds=entry.age_seconds(now=now),
-                single_flight_shared=single_flight_shared,
+        if self._connection is not None and self._sql_revocation_exists(entry.key.digest, entry.entry_digest):
+            return self._revoked_lookup(
+                key.digest, now=now, entry=entry, single_flight_shared=single_flight_shared,
             )
         if _unqualified_legal_coverage(entry):
             self._stats["rejections"] += 1
@@ -2361,6 +2457,8 @@ class DuckDBProofStore:
                     self._sql_count()
                     entry = self._sql_entry(unified)
                     if entry is None:
+                        if self._sql_revocation_exists(unified.digest):
+                            return self._revoked_lookup(unified.digest, now=current)
                         self._entries.pop(unified.digest, None)
                         self._verification_index.pop(unified.to_verification_cache_key().digest, None)
                         self._stats["misses"] += 1

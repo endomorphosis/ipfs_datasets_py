@@ -9448,3 +9448,13 @@ artifact ID, those bytes must match the digest in the reviewed manifest.
 A disagreement blocks semantic use even when the review signatures are
 valid. Matching bodies and digest-only dependency observations retain
 their previous eligibility.
+
+### Retain proof-key withdrawals across SQL catalog reopening
+
+When the proof repository uses DuckDB, a withdrawal records the exact proof
+receipt and its full normalized key in one checked transaction. A new
+repository retains the reason and refuses that key even after eviction or
+cache clear. The projected verification key resolves to the same withdrawn
+key, and the coordinator withholds the result without retrying production.
+Catalog queries also report the key withdrawal after the proof row is gone.
+Existing entry-only revocation rows still apply only to their selected digest.
