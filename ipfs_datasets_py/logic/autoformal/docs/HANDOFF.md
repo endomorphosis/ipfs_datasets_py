@@ -1149,6 +1149,13 @@ typed scope evidence. The flat profiles abstain even when those words
 are split across atoms or embedded in a qualifier. Quoted titles keep
 their literal wording.
 
+The controlled compiler and source-withheld renderer preserve both
+deadlines in a conjunction when the whole phrase matches its separately
+typed temporal qualifiers. The source-only scan still withholds an
+unresolved attachment, including exclusions and unclear scope. The
+authored comparison keeps the two undeclared identity conditions
+withheld while accepting its completely matched deadline examples.
+
 The comparison reader checked the saved versioned experiment across
 12 branches, three initial states and 400 recorded optimizer steps per
 branch before opening challenge references. This was a check of saved

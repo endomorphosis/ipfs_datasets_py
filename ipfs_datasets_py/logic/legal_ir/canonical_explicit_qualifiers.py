@@ -226,6 +226,13 @@ def _split_clauses(text, *, source_commas=False):
 
 
 def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_commas=False):
+    rule, _ = _parse_with_temporal(
+        source, vocabulary, modal_surfaces, calendar_dates=calendar_dates, source_commas=source_commas,
+    )
+    return rule
+
+
+def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_commas=False):
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_override_clause_details
 
     if len(source) > MAX_SOURCE_CHARS or any(ord(character) > 127 for character in source):
@@ -260,18 +267,18 @@ def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_c
                         last_error = error
                         continue
                     rule = CanonicalRule(modality, actor, action, object_atom, conditions, exceptions, temporal)
-                    rules[rule.rule_cid] = rule
+                    rules[rule.rule_cid] = rule, temporal_text
     if len(rules) > 1:
         raise _ParseError("explicit_qualifier.ambiguous_complete_parse", "Multiple distinct complete parses require clarification.")
     if not rules:
         if last_error is not None:
             raise last_error
         raise _ParseError("explicit_qualifier.unmapped_core_or_unsupported_syntax", "Named actor, modality, action, object, and complete clause structure must match exactly.")
-    rule = next(iter(rules.values()))
+    rule, temporal_text = next(iter(rules.values()))
     if calendar_dates and any(contains_named_calendar_date(atom) for atom in (rule.actor, rule.action, rule.object)):
         raise _ParseError("explicit_qualifier.opaque_calendar_date",
                           "A named calendar boundary requires a separate temporal atom.")
-    return rule
+    return rule, temporal_text
 
 
 def _provenance(compiler, request, terminal_stage):
@@ -331,15 +338,8 @@ class ExplicitQualifierCanonicalCompiler:
         if guard["requires_clarification"]:
             diagnostic = guard["diagnostics"][0]
             return _abstain(self, request, diagnostic["code"], diagnostic["message"], (diagnostic["start"], diagnostic["end"]))
-        modifiers = unresolved_duration_spans(request.source_text)
-        if modifiers:
-            start, end, reason = modifiers[0]
-            message = ("An explicit day-count convention requires a separate calendar interpretation."
-                       if reason == DAY_COUNT_MODIFIER_UNREPRESENTED else
-                       "The attached deadline qualification requires separate scope resolution.")
-            return _abstain(self, request, reason, message, (start, end))
         try:
-            rule = _parse(
+            rule, temporal_text = _parse_with_temporal(
                 request.source_text,
                 request.atom_vocabulary,
                 self._modal_surfaces,
@@ -347,7 +347,17 @@ class ExplicitQualifierCanonicalCompiler:
                 source_commas=self.profile == CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE,
             )
         except _ParseError as error:
-            return _abstain(self, request, error.code, str(error))
+            modifiers = unresolved_duration_spans(request.source_text)
+            if not modifiers:
+                return _abstain(self, request, error.code, str(error))
+        else:
+            modifiers = unresolved_duration_spans(request.source_text, typed_temporal_text=temporal_text)
+        if modifiers:
+            start, end, reason = modifiers[0]
+            message = ("An explicit day-count convention requires a separate calendar interpretation."
+                       if reason == DAY_COUNT_MODIFIER_UNREPRESENTED else
+                       "The attached deadline qualification requires separate scope resolution.")
+            return _abstain(self, request, reason, message, (start, end))
         ir = CanonicalRoundTripIR((rule,))
         source_map = tuple(SourceMapEntry(rule.rule_cid, "/rules/0/" + facet, request.source_cid, 0,
                                           len(request.source_text), "coarse:complete_single_rule_source")
