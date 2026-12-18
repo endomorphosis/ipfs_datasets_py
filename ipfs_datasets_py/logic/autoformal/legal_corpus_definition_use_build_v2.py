@@ -232,7 +232,7 @@ def _probes(probes, lake, toolchain):
             ),
             "bounded native version diagnostics required",
         )
-        _need(_installed_version_matches(row["stdout"], row["stderr"], expected),
+        _need(_installed_version_matches(row["stdout"], row["stderr"], expected, tool=label),
               "native version differs from declared toolchain")
 
 

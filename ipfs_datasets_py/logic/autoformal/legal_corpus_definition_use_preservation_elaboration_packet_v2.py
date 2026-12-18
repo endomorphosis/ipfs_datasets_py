@@ -422,7 +422,7 @@ def _historical_observations(observation, files, arguments, owners):
         _integer(probe["returncode"], "historical version probe exit", 0, 0)
         _need(probe["command"] == [names[name], "--version"] and type(probe["stdout"]) is str and type(probe["stderr"]) is str
               and len(probe["stdout"].encode()) <= MAX_RECORD_BYTES and len(probe["stderr"].encode()) <= MAX_RECORD_BYTES
-              and _installed_version_matches(probe["stdout"], probe["stderr"], version),
+              and _installed_version_matches(probe["stdout"], probe["stderr"], version, tool=name),
               "historical version probe differs from explicit toolchain")
     _keys(observation["log_sha256"], _LOG_FILES, "historical full log hashes")
     _keys(observation["log_bytes"], _LOG_FILES, "historical full log lengths")

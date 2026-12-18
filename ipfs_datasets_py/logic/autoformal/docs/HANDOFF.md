@@ -9845,3 +9845,172 @@ Component identities in the manifest come from the checked graph. Changes
 to the caller's pin list after graph validation cannot alter them. Rebuild
 fresh review evidence with the current producer hashes. Existing reviewed
 records keep their original provenance and eligibility limits.
+
+### Keep withdrawn cached proofs and changed cross-references out of reuse
+
+The DuckDB proof store treats an existing revocation as an immediate veto
+for its exact entry digest. Regular lookups, refetched snapshots and
+coordinator handoffs withhold the evidence and stop automatic retry on that
+result. Reinserting the same digest fails before replacing the current row.
+A separately written entry with a different digest keeps its own eligibility.
+The revocation record survives replacement of the proof row.
+
+If reviewed V3 callers supply optional bytes under a selected cross-reference
+artifact ID, those bytes must match the digest in the reviewed manifest.
+A disagreement blocks semantic use even when the review signatures are
+valid. Matching bodies and digest-only dependency observations retain
+their previous eligibility.
+
+### Retain proof-key withdrawals across SQL catalog reopening
+
+When the proof repository uses DuckDB, a withdrawal records the exact proof
+receipt and its full normalized key in one checked transaction. A new
+repository retains the reason and refuses that key even after eviction or
+cache clear. The projected verification key resolves to the same withdrawn
+key, and the coordinator withholds the result without retrying production.
+Catalog queries also report the key withdrawal after the proof row is gone.
+Existing entry-only revocation rows still apply only to their selected digest.
+
+### Check and retain the managed V7 runner's elapsed time
+
+The managed V7 capture checks the admitted runner's elapsed time through
+cleanup against the request's wall-clock limit. A nonfinite, negative or
+over-limit duration produces the existing refusal. Successful timed body
+replay has sealed the exact duration since receipt v2. Offline replay
+checks that recorded duration against the requested wall limit, which
+covers admission and cleanup. The tighter process limit covers execution
+after admission. Version 1 receipts keep their original replay shape and
+provide no elapsed measurement. The saved duration supports historical
+consistency checks. It grants no live admission or proof authority.
+
+### Bind each compiler version banner to its own command
+
+The Lake and Lean version probes require the banner for their own tool
+and the selected Lean version. The same role check applies during
+receipt replay, including retained preservation and elaboration
+packets. A swapped banner or two banners from one tool can no longer
+satisfy a compiler-pair check.
+
+### Borrow an SDK parent for the original V7 native build
+
+The source-bound physical issuer accepts an optional live parent lease.
+Its SDK child covers both compiler version probes and the original Lake
+invocation. The child remains charged through confirmed process and
+workspace cleanup. The existing per-command limits and any enclosing
+proof deadline still apply.
+
+`read_reviewed_physical_definition_realization_sdk_custody_v2` reads the
+separate custody observation from the original issued handle with the
+same live parent and exact receipt and packet pins. The original proof
+receipt keeps its existing fields. The observation concerns SDK
+reservation and cleanup in the issuing process. Source and storage
+admission and legal approval have their own evidence.
+
+### Keep the original V7 build and managed capture under one SDK parent
+
+Call `build_source_bound_physical_modal_type_capture_native_v2` with
+`require_original_sdk_custody=True` when the original build and probe
+must use the same live parent. The check uses the original handle,
+borrowed parent, and independently selected receipt and packet hashes.
+The capture checks that custody before dispatch and again before
+accepting a successful result. A late mismatch retains the probe's
+refusal and logs. Existing retained capture packets keep their format
+and authority fields.
+
+### Confirm scheduler release before reporting managed proof checks
+
+A clean compiler exit and workspace cleanup establish the process result.
+The default native runner also requires the scheduler to acknowledge
+release and confirm that the validation reservation and its descendants
+are absent before returning success. A cancellation arriving during
+release retains the existing cancelled result.
+
+Standalone V7 retained-type replay requires the independently selected
+graph record CID in addition to its SHA-256 and reviewed unit. Both
+carried eligibility declarations must name that CID. Physical closure
+compares the offered CID and digest with the replayed graph before
+attaching the handoff. A sealed record for a different graph is refused.
+
+### Replay the exact V7 probe input and limit retained body-check output
+
+A reopened managed packet must carry the canonical probe input regenerated
+from its independently selected request, original project files and build
+receipt and packet digests. This applies to ordinary capture replay and
+body replay. The packet cannot substitute a different request or project
+by presenting a different set of internally consistent saved hashes.
+
+Managed body checks count their exact retained type and replay observation
+bytes along with returned tool streams and files. The writer retains a
+refusal when the total crosses the selected output ceiling. Offline replay
+applies the same ceiling to the packet's verified bytes. Existing schemas,
+raw tool output counts and historical observation scopes stay intact.
+
+For timed replay, `retained_output_accounting` also reports the exact
+sealed terminal receipt size and the complete retained output total. The
+budget comparison uses that total against the selected output limit. It
+can report an overage for a packet that fit the historical writer's
+ceiling, which counted the returned evidence and both generated sidecars.
+The total counts retained UTF-8 streams and the `executed-inputs/` readbacks.
+The regenerated `project/` copy, retained probe and observer inputs, and
+original native pipe lengths are outside that measurement.
+
+New successful managed body checks use receipt v3. The writer measures the
+complete retained output before writing success, and the offline reader
+requires the same canonical receipt encoding and enforces the same ceiling.
+At one byte over, the writer
+keeps the existing refusal packet with the diagnostics and bounded
+artifact groups. The type and replay sidecars are present only on success.
+
+When the owned runner has both complete pipes and every declared output
+file, the managed receipt also records their byte counts before decoding
+and redaction. Only the counts are retained. Both the retained packet
+and the observed native output plus generated evidence must fit the
+selected ceiling. Replay checks the recorded counts and limits while
+using the retained bytes for its independent packet accounting. A
+historical receipt without the measurement supplies retained accounting.
+
+The release CLI checks the selected graph CID when preparing the handoff
+and when attaching it to the replayed graph. It passes the exact capture
+and request pins to the body replay under the capture reader's own contract.
+
+The current-reviewed V7 closure returns the verified default corpus row
+for each selected occurrence in reviewed unit order. Each descriptor
+joins the unit, occurrence, source version and document revision to the
+row CID, canonical record digest, release manifest and Parquet artifact
+from the independently selected source repository and revision. Distinct
+uses of one law can share a row. The existing attachment still determines
+the V7 request, and the corpus row descriptors carry evidence only.
+
+The generic result and receipt protocol reserves the existing prospective
+kernel wire identities. Changing or omitting the qualification flags
+cannot confer theorem or disproof authority on requests with those
+identities. Native execution and release admission require their own
+qualified evidence.
+
+### Reuse source replay work and reopen the signed fixture in a clean CLI
+
+Parent occurrence replay checks canonical report bounds and compares the
+offered collection with the exact bytes produced by regeneration. Both
+child owners still verify the pinned physical parent source. In the
+authored Parquet fixture, all 69 projected records matched and median
+CPU time for eight validations fell from 1.50 to 1.34 seconds.
+
+The physical release operation can reuse an authenticated official HTML
+view for another occurrence on the same pinned row. The cache is local
+to that operation. Each occurrence still checks exact coordinates and
+quotation ambiguity. Mixed preservation takes one opening snapshot and
+uses the existing bounded fingerprint for the closing input comparisons.
+The matched fixture produced the same 35 generated files and retained
+its producer identity in the manifest.
+
+The fresh signed fictional V7 fixture generated both ordered opening
+lists from the current manifest. After its fixture lease closed, the
+clean CLI reopened the managed packet, matched all 30 empty axiom
+reports, and retained both distinct source uses. The test used authored
+compiler output. Proof stayed pending and both gold masks stayed zero.
+
+The combined replay and CLI suite passed 166 controls. A further 22
+tests on the current integration base covered view reuse, exact bounds,
+legacy CLI output and late preservation input changes. The full signed
+case was verified separately with the parent replay change and clean
+CLI harness.
