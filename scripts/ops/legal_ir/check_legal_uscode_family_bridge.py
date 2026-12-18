@@ -211,7 +211,7 @@ def _choose_dated_response(slots):
     return "one_supported_reading", eligible[0]
 
 
-def select_indexed_printed_day_prediction(source, proposals, *, day, convention, toolchain):
+def select_indexed_printed_day_prediction(source, proposals, *, day, convention, toolchain, listed_object=False):
     """Screen frozen source-only predictions before the full comparison.
 
     Supply one to eight ordered pairs of checkpoint digest and unaltered
@@ -223,11 +223,16 @@ def select_indexed_printed_day_prediction(source, proposals, *, day, convention,
     Keep the first identical reading in caller order. Never splice, repair,
     choose between conflicting readings or treat missing time as implicit.
     The returned request still needs preparation and external proof checks.
+    Opting into listed_object requires a complete, explicitly marked series.
+    Use the same option during preparation and validation.
     """
+    _require(type(listed_object) is bool, "explicit_listed_object_boolean_required")
     _require(type(source) is dict and set(source) == {"id", "source_text", "source_sha256"}
              and all(type(v) is str and v.strip() for v in source.values()), "one_dated_source_required")
     _require(type(proposals) in (list, tuple) and 1 <= len(proposals) <= 8, "bounded_dated_predictions_required")
     inputs = [source, proposals, day, convention, toolchain]
+    if listed_object:
+        inputs.append("listed_object")
     raw = bridge._wire(inputs, bound=bridge.MAX_REPORT_BYTES)
     result = gate.prepare_printed_day_comparison([day], convention=convention, toolchain=toolchain)
     clock, = result["comparisons"]
@@ -264,7 +269,7 @@ def select_indexed_printed_day_prediction(source, proposals, *, day, convention,
         try:
             item = indexed_printed_day_request_for_prediction(source, prediction, checkpoint, day=day)
             # Reuse the exact layout validation used when emitting the Lean comparison.
-            gate._dated_response(item, clock)
+            gate._dated_response(item, clock, listed_object=listed_object)
         except ValueError as error:
             slot.update(status="refused", reason=str(error))
             continue
@@ -274,7 +279,8 @@ def select_indexed_printed_day_prediction(source, proposals, *, day, convention,
         requests[i] = item
     status, index = _choose_dated_response(slots)
     _require(raw == bridge._wire(inputs, bound=bridge.MAX_REPORT_BYTES), "dated_inputs_changed")
-    return dict(schema="legal-uscode-dated-prediction-screen/v1", input_sha256=hashlib.sha256(raw).hexdigest(),
+    schema = "legal-uscode-dated-list-prediction-screen/v1" if listed_object else "legal-uscode-dated-prediction-screen/v1"
+    return dict(schema=schema, input_sha256=hashlib.sha256(raw).hexdigest(),
                 source_id=source["id"], source_sha256=source["source_sha256"], request_id=day["request_id"],
                 date_evidence_sha256=clock["date_evidence_sha256"], calendar_input_sha256=result["input_sha256"],
                 toolchain=toolchain, convention=result["convention"], status=status, slots=slots,
