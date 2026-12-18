@@ -370,6 +370,16 @@ the checked file and reload the selection on the next lookup. The original
 content ID never identifies the edited payload. In-memory callers retain
 the supplied instance and must keep its nested values stable.
 
+On disk reads the cache compares the open file with the record selected
+at the start of the read. A reload also checks the index and the full set
+of record filenames and file generations again before replacing any
+in-memory selections. This matters when restoring an older cache without
+an index. One new file can turn a unique match into an ambiguous one.
+A failed scan leaves the previous selection intact. Finish restoring the
+files, then retry the reload. Use the cache lock for coordinated writes.
+These metadata checks cover observed changes during a read. A memory hit
+does not inspect the backing file.
+
 The [reviewed-use tracker](../legal_norm_content_adjudication_v1.py)
 compares recognized U.S. Code provision identifiers in canonical form.
 It preserves each signed spelling and includes the identity parser in the

@@ -1,5 +1,19 @@
 # Current handoff
 
+## Reopen a consistent set of proof records
+
+The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) now
+checks record files throughout disk reads, including the interval when
+the index is decoded. A missing or newly restored index cannot switch the
+selection rules mid-scan. A partial restore that adds a competing record
+during legacy recovery requires a fresh read.
+
+Twelve changes to files or index membership previously went undetected.
+All 48 focused checks passed after the fix, including retries, a failed
+directory scan and a same-content replacement at open. The installed
+Lean fixture loader uses the updated test digest. These checks exercise
+local cache behavior with fictional records.
+
 ## Keep proof records intact during publication
 
 The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) retains
