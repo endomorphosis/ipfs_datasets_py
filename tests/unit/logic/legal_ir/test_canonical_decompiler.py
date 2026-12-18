@@ -1162,3 +1162,56 @@ def test_three_joined_rules_preserve_internal_citations_and_decimal(calendar_pro
     assert result.text == " ".join(decompile_rule(rule) for rule in ir.rules)
     assert len(segment_legal_text(result.text)) == 3
     assert receipt["input_attribution"]["canonical_ir_cid"] == ir.ir_cid
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("qualifier", "action", "object_atom"), [
+    pytest.param("for_10_days", "retain", "files_for_10_days", id="opaque-duration"),
+    pytest.param("for_10_business_days", "retain_files_for", "10_business_days", id="cross-role-duration"),
+    pytest.param("annually", "retain", "files_annually", id="opaque-annual"),
+    pytest.param("monthly", "retain_files_monthly", "", id="opaque-monthly-action"),
+    pytest.param("weekly", "retain", "files_weekly", id="opaque-weekly"),
+    pytest.param("daily", "retain", "files_daily", id="opaque-daily"),
+    pytest.param("by_01/15/2027", "retain", "files_by_01/15/2027", id="opaque-numeric-date"),
+])
+def test_opaque_timing_suffix_cannot_become_a_typed_temporal_facet(
+    calendar_profile, qualifier, action, object_atom,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    typed = CanonicalRule("O", "clerk", "retain", "files", temporal=(qualifier,))
+    opaque = CanonicalRule("O", "clerk", action, object_atom)
+    assert typed.rule_cid != opaque.rule_cid
+    typed_ir = CanonicalRoundTripIR((typed,))
+    typed_request = _calendar_request(typed_ir) if calendar_profile else _request(typed)
+    owner = SourceWithheldCanonicalDecompiler(profile=typed_request.profile)
+
+    accepted = owner.decompile(typed_request)
+    assert accepted.status is OperationStatus.SUCCESS
+    assert accepted.text == "Clerk must retain files " + qualifier.replace("_", " ") + "."
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("retain",), objects=("files",), qualifiers=(qualifier,),
+    )
+    replay = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(accepted.text, "typed-timing-suffix", vocabulary)
+    )
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir == typed_ir
+
+    request = _calendar_request(CanonicalRoundTripIR((opaque,))) if calendar_profile else _request(opaque)
+    refused, receipt = owner.decompile_with_receipt(request)
+    if refused.status is OperationStatus.SUCCESS:
+        assert refused.text_cid == accepted.text_cid
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.request_cid == request.request_cid
+    assert refused.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert refused.error.details == {"facet": "temporal", "delimiter": "opaque_temporal_suffix"}
+    assert refused.text is None and refused.text_cid is None
+    assert refused.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("object_atom", ["files_weekly_schedule", "files_for10_days"])
+def test_non_suffix_or_unrecognized_timing_remains_in_its_opaque_facet(object_atom):
+    rule = CanonicalRule("O", "clerk", "retain", object_atom)
+    result = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == "Clerk must retain " + object_atom.replace("_", " ") + "."

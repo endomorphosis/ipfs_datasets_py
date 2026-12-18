@@ -276,7 +276,10 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
         )
     # Match only the parser's complete numeric comparators. Their clause
     # boundary also keeps a label like "no later than 10 days guidance" opaque.
-    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _TEMPORAL_PATTERNS
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        _TEMPORAL_PATTERNS,
+        extract_temporal_constraint_details,
+    )
 
     if any(
         kind in {"no_later_than", "not_later_than"}
@@ -287,6 +290,16 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
             "temporal", "opaque_later_than_deadline",
             message="opaque comparative deadline requires a separate typed temporal facet",
         )
+    # A recognized terminal timing phrase gives the same prose whether
+    # embedded in a predicate or supplied as its separate temporal facet.
+    for timing in extract_temporal_constraint_details(rendered_prior):
+        if timing["span"][1] == len(rendered_prior) and (
+            timing["type"] in {"duration", "period"} or timing["temporal_kind"] == "by_numeric_date"
+        ):
+            raise _UnsupportedQualifierSurface(
+                "temporal", "opaque_temporal_suffix",
+                message="opaque timing suffix requires a separate typed temporal facet",
+            )
     return rule.temporal
 
 
