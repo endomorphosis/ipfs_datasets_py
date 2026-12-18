@@ -119,6 +119,124 @@ def test_development_selection_is_stable_and_has_no_test_inputs():
         pr._select(arms)
 
 
+def _checkpoint_metrics(train_exact=3):
+    return {
+        "train": {"counts": {"both_exact": train_exact}},
+        "validation": {
+            "counts": {
+                "both_exact": 2,
+                "force_and_full_arguments_bound": 3,
+                "through_prose_exact": 2,
+                "through_lean_exact": 2,
+            },
+            "teacher_forced": {"encode": {"nats_per_token": 0.2}, "decode": {"nats_per_token": 0.2}},
+        },
+    }
+
+
+@pytest.mark.parametrize("regression", [
+    "both_exact", "force_and_full_arguments_bound", "through_prose_exact", "through_lean_exact",
+])
+def test_development_selection_keeps_each_parent_validation_floor(regression):
+    arms = {name: _checkpoint_metrics() for name in ("parent", "matched", "checked", "blend")}
+    candidate = arms["checked"] = _checkpoint_metrics(train_exact=4)
+    candidate["validation"]["counts"][regression] -= 1
+    candidate["validation"]["teacher_forced"]["encode"]["nats_per_token"] = 0.1
+    if regression.startswith("through_"):
+        other = "through_lean_exact" if regression == "through_prose_exact" else "through_prose_exact"
+        candidate["validation"]["counts"][other] += 2
+    assert pr._select(arms) == "parent"
+
+
+@pytest.mark.parametrize(("version", "selected", "accepted"), [
+    (1, "checked", True),
+    (1, "parent", False),
+    (2, "parent", True),
+    (2, "checked", False),
+])
+def test_frozen_report_replays_the_pinned_development_selection_rule(
+    tmp_path, monkeypatch, version, selected, accepted,
+):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+
+    options = {
+        "manifest_sha256": "a" * 64,
+        "report_sha256": "b" * 64,
+        "report_path": tmp_path / "parent-report.json",
+        "evidence_sha256": "c" * 64,
+        "partitions": object(),
+    }
+    train = [row()]
+    validation = [{"id": "distinct-development-input", "split": "validation"}]
+    precursor = train[0]
+    comparisons = [(precursor, dict.fromkeys(pr.STRATEGIES, 0.8),
+                    [pr._flip(precursor["term"], kind) for kind in ("duplicate", "modal")])]
+    settings = {"epochs": 4, "seed": 1729, "learning_rate": 0.00075}
+    choice_hash = fb.sha(fb.raw(pr._fit_choices(train, comparisons)))
+    design = {
+        "schema": f"legal-uslm-checked-translation-update/v{version}",
+        "cohort": options["manifest_sha256"], "parent": options["report_sha256"],
+        "evidence": options["evidence_sha256"], "producer": fb._producer(),
+        "canary_read": False, "holdout_read": False, "runtime": "fixture-runtime",
+        "weights": "parent-weights", "train": 1, "positive_proofs": 2, "negative_controls": 2,
+        "settings": settings, **pr.pairs._LIMITS,
+    }
+    arms, states, metrics = {}, {}, {}
+    for name in ("parent", "matched", "checked", "blend"):
+        arms[name] = arm = _checkpoint_metrics(train_exact=int(name == "checked"))
+        counts = arm["validation"]["counts"]
+        counts.update(dict.fromkeys(counts, int(name != "checked")))
+        arm.update(descriptor={"name": name, "sha256": name}, weights=name + "-weights",
+                   feedback={"updates": 4, "schedule_sha256": "same-schedule"})
+        states[name] = {"final_state_sha256": arm["weights"]}
+        for split, rows in (("train", train), ("validation", validation)):
+            arm[split].update(checkpoint_weights_sha256=arm["weights"],
+                              teacher_forced=arm[split].get("teacher_forced", {}))
+            data = metrics[name, split] = {**arm[split], "rows": [{"id": rows[0]["id"]}]}
+            path = tmp_path / f"{name}-{split}.json"
+            path.write_bytes(pr.wire(data))
+            arm[split]["sha256"] = pr.file_sha(path)
+    for name, weight in (("matched", 0.0), ("checked", 0.5)):
+        states[name].update(arms[name]["feedback"], **settings, choices_sha256=choice_hash, reward_weight=weight)
+    states["blend"].update(control="matched", treatment="checked", coefficient=0.5)
+
+    (tmp_path / "design.json").write_bytes(pr.wire(design))
+    report = dict(design, arms=arms, selected=selected, design_sha256=pr.file_sha(tmp_path / "design.json"))
+    path = tmp_path / "report.json"
+    path.write_bytes(pr.wire(report))
+    pin = pr.file_sha(path)
+    splits = []
+    loads = []
+
+    def read(_directory, *, split, **_options):
+        splits.append(split)
+        return {"train": train, "validation": validation}[split]
+
+    def load(descriptor, **_options):
+        name = descriptor["name"]
+        loads.append(name)
+        return {"training": states[name], "name": name}
+
+    parent = {"checkpoint": arms["parent"]["descriptor"], "weights": design["weights"]}
+    monkeypatch.setattr(pr, "replay", lambda *_args, **_options: (comparisons, design["runtime"]))
+    monkeypatch.setattr(pr.pairs, "read_pairs", read)
+    monkeypatch.setattr(pr.pairs, "reopen_model", lambda *_args, **_options: (parent, None))
+    monkeypatch.setattr(fb.aligned, "load_paired_copy_continuation", load)
+    monkeypatch.setattr(fb, "load_update", load)
+    monkeypatch.setattr(pr.pairs, "_arm_metrics", lambda model, rows: metrics[
+        model["name"], "train" if rows is train else "validation"])
+
+    if accepted:
+        reopened, loaded, _, _ = pr._select_frozen(None, fitted=tmp_path, fitted_sha256=pin, **options)
+        assert reopened == report and loaded["name"] == selected
+        assert loads == ["blend", "checked", "matched", "parent", selected]
+    else:
+        with pytest.raises(ValueError, match="replaced selection or parent"):
+            pr._select_frozen(None, fitted=tmp_path, fitted_sha256=pin, **options)
+        assert not loads
+    assert splits == ["train", "validation"]
+
+
 @pytest.mark.parametrize("compact", [False, True])
 def test_checked_training_preserves_same_wording_alternatives(compact):
     from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c

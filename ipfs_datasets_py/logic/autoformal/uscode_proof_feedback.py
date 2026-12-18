@@ -578,8 +578,15 @@ def _summary(metrics):
     return {k: v for k, v in metrics.items() if k != "rows"}
 
 
-def _select(arms):
-    """Development selection before protected evaluation. No recipe or legal preference."""
+_MATCHED_UPDATE_V1 = "legal-uslm-checked-translation-update/v1"
+_MATCHED_UPDATE_V2 = "legal-uslm-checked-translation-update/v2"
+_VALIDATION_RETENTION_COUNTS = (
+    "both_exact", "force_and_full_arguments_bound", "through_prose_exact", "through_lean_exact",
+)
+
+
+def _select(arms, *, schema=_MATCHED_UPDATE_V2):
+    """Rank on development only, retaining the parent's validation fidelity in v2."""
     def score(name):
         arm = arms[name]
         training = arm["train"]["counts"]
@@ -594,7 +601,17 @@ def _select(arms):
                 -sum(side["nats_per_token"] for side in valid["teacher_forced"].values()))
     order = ("parent", "matched", "checked", "blend")
     require(set(arms) == set(order), "missing matched arm")
-    return max(order, key=score)
+    require(schema in (_MATCHED_UPDATE_V1, _MATCHED_UPDATE_V2), "unknown development selection schema")
+    scores = {name: score(name) for name in order}
+    if schema == _MATCHED_UPDATE_V2:
+        baseline = arms["parent"]["validation"]["counts"]
+
+        def retains_validation(name):
+            counts = arms[name]["validation"]["counts"]
+            return all(counts[key] >= baseline[key] for key in _VALIDATION_RETENTION_COUNTS)
+
+        order = tuple(name for name in order if retains_validation(name))
+    return max(order, key=scores.__getitem__)
 
 
 def train_matched(directory, *, out, epochs=20, seed=1729, **options):
@@ -611,7 +628,7 @@ def train_matched(directory, *, out, epochs=20, seed=1729, **options):
     choices = _fit_choices(train, observations)
     inputs = pairs.training_pairs(train, variant=parent["variant"])
     args = dict(parent_descriptor=parent["checkpoint"], evidence_sha256=options["evidence_sha256"])
-    design = {"schema": "legal-uslm-checked-translation-update/v1", "weights": parent["weights"],
+    design = {"schema": _MATCHED_UPDATE_V2, "weights": parent["weights"],
               "parent": options["report_sha256"], "cohort": options["manifest_sha256"],
               "evidence": options["evidence_sha256"], "runtime": runtime, "train": len(train),
               "positive_proofs": 2*len(choices), "negative_controls": 2*len(choices),
@@ -619,7 +636,8 @@ def train_matched(directory, *, out, epochs=20, seed=1729, **options):
               "participant": file_sha(Path(__file__)), "producer": feedback._producer(),
               "profiles": ["parent", "matched", "checked", "blend"], "canary_read": False,
               "holdout_read": False, "from_scratch": False, "control_order": ["duplicate", "modal"],
-              "selection": "max train both, validation both, source binding, cycles, negative sum of NLL",
+              "selection": ("validation exactness, source binding and each cycle at least parent. "
+                            "Rank by train both, validation both, source binding, cycles, negative sum of NLL"),
               "provider_calls": 0, "translation_reward": "fixed reading binary native support",
               "weight_interpolation": "halfway between matched and checked, same parent",
               "scope": "weak syntactic comparison only", **pairs._LIMITS}
@@ -649,7 +667,8 @@ def train_matched(directory, *, out, epochs=20, seed=1729, **options):
             path.write_bytes(wire(metrics))
             arm[label] = {**_summary(metrics), "sha256": file_sha(path)}
         arms[name] = arm
-    report = {**design, "arms": arms, "selected": _select(arms), "design_sha256": file_sha(out/"design.json")}
+    report = {**design, "arms": arms, "selected": _select(arms, schema=design["schema"]),
+              "design_sha256": file_sha(out/"design.json")}
     (out/"report.json").write_bytes(wire(report))
     return report
 
@@ -662,7 +681,7 @@ def _select_frozen(directory, *, fitted, fitted_sha256, **options):
     design = _pinned(fitted/"design.json", report["design_sha256"])
     require(report == dict(design, arms=report["arms"], selected=report["selected"],
                            design_sha256=report["design_sha256"])
-            and report["schema"] == "legal-uslm-checked-translation-update/v1"
+            and report["schema"] in (_MATCHED_UPDATE_V1, _MATCHED_UPDATE_V2)
             and report["producer"] == fb._producer() and report["canary_read"] is False
             and report["holdout_read"] is False and report["cohort"] == options["manifest_sha256"]
             and report["parent"] == options["report_sha256"] and report["evidence"] == options["evidence_sha256"]
@@ -679,7 +698,8 @@ def _select_frozen(directory, *, fitted, fitted_sha256, **options):
             == 2*len(train), "proof roster changed")
     choice_hash = fb.sha(fb.raw(_fit_choices(train, comparisons)))
     arms = report["arms"]
-    require(_select(arms) == report["selected"] and arms["parent"]["descriptor"] == parent["checkpoint"],
+    require(_select(arms, schema=report["schema"]) == report["selected"]
+            and arms["parent"]["descriptor"] == parent["checkpoint"],
             "replaced selection or parent")
     def loaded(name):
         desc = arms[name]["descriptor"]
